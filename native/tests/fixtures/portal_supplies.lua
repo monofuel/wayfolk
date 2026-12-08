@@ -72,4 +72,21 @@ blocker=nativePortalMiningToolBlocker(exhausted,exhausted,tool)
 assert(blocker.notice:find("couldn't find enough diamonds",1,true))
 blocker=nativePortalMiningToolBlocker('metadata is unavailable',exhausted,tool)
 assert(blocker.reason=='metadata is unavailable' and blocker.notice:find('need a usable',1,true))
+local ledger={needed=14,baseline=2,mined=4,used=5,fetched=6}
+local request={id=35,kind='portal',materials={obsidian=ledger}}
+local transfer={direction='withdraw',item='obsidian',count=3,payload={id=35,fetched=6}}
+local ok,changed=nativeCreditPortalMaterial(request,transfer,2)
+assert(ok and changed and ledger.fetched==8 and ledger.mined==4 and ledger.used==5 and ledger.baseline==2)
+ok,changed=nativeCreditPortalMaterial(request,transfer,2)
+assert(ok and not changed and ledger.fetched==8)
+assert(not nativeCreditPortalMaterial(request,transfer,4))
+assert(not nativeCreditPortalMaterial(request,transfer,1))
+transfer.payload.id=34
+assert(not nativeCreditPortalMaterial(request,transfer,2))
+transfer.payload={id=35,fetched=8}
+transfer.direction='deposit'
+assert(not nativeCreditPortalMaterial(request,transfer,1))
+transfer.direction='withdraw'
+ok,changed=nativeCreditPortalMaterial(request,transfer,0)
+assert(ok and not changed and ledger.fetched==8)
 return 'passed'

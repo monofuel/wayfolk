@@ -26,26 +26,25 @@ function portal.plan(r)
   end
   return false,'need an observed clear, supported portal site with room on both sides, away from crops, roads and existing builds'
 end
-function portal.resolvePlacement(pending)
-  local r=portalOrder(pending.id)
-  local c=r and r.portal and r.portal.cells[pending.index]
-  if not c then return false,'the portal placement has no matching accepted request' end
-  if c.placed then jobs.intent(nil);return true end
+function portal.resolvePlacement(pending,owner)
+  local read=nativeBeginPortalPlacementRead(portalOrder(pending.id),pending,owner)
+  if read.problem then return false,read.problem end
+  if read.settled then jobs.intent(nil);return true end
+  local c=read.cell
   local v,why=inspectBlock(c.x,c.y,c.z)
   local now=tools.observe() and crafting.plainCount('obsidian')
-  if not v or type(now)~='number' then return false,why or 'portal placement observation unavailable' end
-  local settled,changed=nativePortalPlacement(r.materials,c,v.block,pending.before,now)
-  if settled then
-    if changed then portal.save(r) end
-    jobs.intent(nil);return true
-  end
-  return false,'the portal placement changed before confirmation; retaining its receipt without placing another block'
+  local r=portalOrder(pending.id)
+  local settled,changed,problem=nativeSettlePortalPlacement(r,pending,owner,c,v,now,why)
+  if not settled then return false,problem end
+  if changed then portal.save(r) end
+  jobs.intent(nil)
+  return true
 end
 jobs.registerTransfer('portal_material',function(receipt,moved)
-  local r=assert(portalOrder(receipt.payload.id),'missing portal material request')
-  assert(receipt.direction=='withdraw','unexpected portal material direction')
-  local m=assert(r.materials[receipt.item],'unexpected portal material')
-  m.fetched=receipt.payload.fetched+moved;portal.save(r)
+  local r=portalOrder(receipt.payload and receipt.payload.id)
+  local ok,changed,why=nativeCreditPortalMaterial(r,receipt,moved)
+  assert(ok,why)
+  if changed then portal.save(r) end
 end)
 function portal.observeConstruction(p,work,requireLit)
   local b,map=work.bounds,Site.new()
@@ -78,7 +77,7 @@ local function placeFrameCell(r,index,map)
     local c=placement.cell
     jobs.intent(placement.pending)
     local _,reason=placeOrdinaryAt(map,c.x,c.y,c.z,'obsidian',placement.slot,placement.held,{crouch=false})
-    local ok,why=portal.resolvePlacement(placement.pending)
+    local ok,why=portal.resolvePlacement(placement.pending,r.id)
     sneak(false)
     if not ok then return r,false,why end
     r=portalOrder(r.id)

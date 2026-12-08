@@ -87,7 +87,7 @@ proc luaStagePortalFramePlacement(L: PState): cint {.cdecl.} =
     slot = L.observedCount(3)
     before = L.observedCount(4)
     held = L.heldFrameStock(before)
-  if slot.isNone or held.isNone:
+  if slot.isNone or slot.get() notin 0..8 or held.isNone:
     L.pushnil()
     L.pushstring("need more ordinary unreserved obsidian")
     return 2
@@ -96,9 +96,87 @@ proc luaStagePortalFramePlacement(L: PState): cint {.cdecl.} =
     L.pushstring("the portal placement has no matching unplaced frame cell")
     return 2
   let (x, y, z) = L.portalCell(-1)
-  L.pushRecord(PortalFramePlacement(cell: PortalPoint(x: x, y: y, z: z),
-    slot: slot.get(), held: held.get(), pending: portalPendingPlacement(L.intField(1, "id").get(), index, before.get())))
+  let cell = PortalPoint(x: x, y: y, z: z)
+  L.pushRecord(PortalFramePlacement(cell: cell, slot: slot.get(), held: held.get(),
+    pending: portalPendingPlacement(L.intField(1, "id").get(), index, before.get(), cell)))
   1
+
+proc observedPoint(L: PState, index: cint): Option[PortalPoint] =
+  ## Read complete block coordinates from a retained cell or the issued observation plan.
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome: result = some(PortalPoint(x: x.get(), y: y.get(), z: z.get()))
+
+proc readPendingPlacement(L: PState, index: cint): PortalPendingPlacement =
+  ## Accept the older request-and-index wire and validate coordinates when retained.
+  if L.kind(index) != TTABLE: return
+  result = PortalPendingPlacement(kind: L.textField(index, "kind"), id: L.intField(index, "id").get(0),
+    index: L.intField(index, "index").get(0), before: L.intField(index, "before").get(-1))
+  if L.getfield(index, "cell") != TNIL:
+    result.cell = L.observedPoint(-1)
+    if result.cell.isNone: result.kind = ""
+  L.pop()
+
+proc placementRead(L: PState; pending: PortalPendingPlacement; cell: var cint): PortalPlacementRead =
+  ## Decode the matching accepted request and leave its indexed frame cell available for settlement.
+  var requestId: Option[int]
+  if L.kind(1) == TTABLE and L.textField(1, "kind") == "portal":
+    requestId = L.intField(1, "id")
+    if L.frameCell(pending.index) != 0: cell = L.gettop()
+  let point = if cell > 0: L.observedPoint(cell) else: none(PortalPoint)
+  portalPlacementRead(pending, requestId, L.observedCount(3), point, cell > 0 and L.boolField(cell, "placed"))
+
+proc luaBeginPortalPlacementRead(L: PState): cint {.cdecl.} =
+  ## Select the exact cell to inspect, or retire a receipt that has already been applied.
+  var cell: cint
+  L.pushRecord(L.placementRead(L.readPendingPlacement(2), cell))
+  1
+
+proc obsidianLedger(L: PState, materials: cint): cint =
+  ## Leave the accepted obsidian ledger on the stack when it is available.
+  if L.kind(materials) == TTABLE and L.getfield(materials, "obsidian") == TTABLE:
+    result = L.gettop()
+
+proc applyPortalPlacement(L: PState; cell, ledger: cint; receipt: PortalPlacementReceipt) =
+  ## Commit only the confirmed frame flag and used count.
+  if receipt.used.isSome:
+    L.pushbool(true)
+    L.setfield(cell, "placed")
+    L.pushRecord(receipt.used.get())
+    L.setfield(ledger, "used")
+
+proc luaSettlePortalPlacement(L: PState): cint {.cdecl.} =
+  ## Recheck the current accepted cell and apply the genuine block and inventory observations.
+  let
+    pending = L.readPendingPlacement(2)
+    observedCell = L.observedPoint(4)
+    observed = if L.kind(5) == TTABLE: L.optionalTextField(5, "block") else: none(string)
+    carried = L.observedCount(6)
+    failure = if L.kind(7) == TSTRING: some(L.toString(7)) else: none(string)
+  var cell: cint
+  let read = L.placementRead(pending, cell)
+  var ledger: cint
+  if L.kind(1) == TTABLE:
+    discard L.getfield(1, "materials")
+    ledger = L.obsidianLedger(L.gettop())
+  let used = if ledger > 0: L.intField(ledger, "used") else: none(int)
+  let receipt = settlePortalPlacement(read, observedCell, used, observed, pending.before, carried, failure)
+  L.applyPortalPlacement(cell, ledger, receipt)
+  L.pushbool(receipt.settled)
+  L.pushbool(receipt.used.isSome)
+  L.pushRecord(receipt.problem)
+  3
+
+proc luaPortalPlacement(L: PState): cint {.cdecl.} =
+  ## Keep the earlier placement binding available during a paired native and Lua reload.
+  let ledger = L.obsidianLedger(1)
+  let used = if ledger > 0: L.intField(ledger, "used") else: none(int)
+  let receipt = portalPlacementReceipt(L.boolField(2, "placed"), used, L.toString(3),
+    L.toInt(4, -1).int, L.toInt(5, -1).int)
+  L.applyPortalPlacement(2, ledger, receipt)
+  L.pushbool(receipt.settled)
+  L.pushbool(receipt.used.isSome)
+  2
 
 proc luaPortalFrameOutcome(L: PState): cint {.cdecl.} =
   let
@@ -151,6 +229,9 @@ proc registerPortalFrame*(L: PState) =
   L.register("nativeAdmitPortalFrameCell", luaAdmitPortalFrameCell)
   L.register("nativePortalFrameHeld", luaPortalFrameHeld)
   L.register("nativeStagePortalFramePlacement", luaStagePortalFramePlacement)
+  L.register("nativeBeginPortalPlacementRead", luaBeginPortalPlacementRead)
+  L.register("nativeSettlePortalPlacement", luaSettlePortalPlacement)
+  L.register("nativePortalPlacement", luaPortalPlacement)
   L.register("nativePortalFrameOutcome", luaPortalFrameOutcome)
   L.register("nativeNextPortalScaffoldRead", luaNextPortalScaffoldRead)
   L.register("nativePortalScaffoldDirtReserve", luaPortalScaffoldDirtReserve)

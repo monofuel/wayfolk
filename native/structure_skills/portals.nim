@@ -9,6 +9,16 @@ type
   PortalPoint* = object
     x*, y*, z*: int
 
+  PortalPendingPlacement* = object
+    kind*: string
+    id*, index*, before*: int
+    cell*: Option[PortalPoint]
+
+  PortalPlacementRead* = object
+    cell*: Option[PortalPoint]
+    settled*: bool
+    problem*: Option[string]
+
   PortalFootprint* = object of Footprint
     y0*, y1*: int
 
@@ -86,6 +96,9 @@ type
   PortalPlacementReceipt* = object
     settled*: bool
     used*: Option[int]
+    problem*: Option[string]
+
+const PortalPlacementKind = "portal placement"
 
 proc portalPoint(frame: PortalFrame, u, v: int): TerrainCell =
   ## Convert an aperture-relative coordinate into an actual world position.
@@ -260,6 +273,19 @@ proc portalSiteReservation*(id: int; target: PortalPose; exact: bool; site: Terr
   let frame = plan.get()
   some(PortalSiteReservation(plan: frame, entry: portalSettlementEntry(id, (frame.x, frame.y, frame.z))))
 
+proc portalPendingPlacement*(id, index, before: int; cell: PortalPoint): PortalPendingPlacement =
+  ## Keep the legacy receipt fields and record the coordinates of newly issued placements.
+  PortalPendingPlacement(kind: PortalPlacementKind, id: id, index: index, before: before, cell: some(cell))
+
+proc portalPlacementRead*(pending: PortalPendingPlacement; requestId, jobOwner: Option[int];
+    cell: Option[PortalPoint]; placed: bool): PortalPlacementRead =
+  ## Admit only the accepted frame cell, including legacy receipts keyed by request and index.
+  if pending.kind != PortalPlacementKind or pending.id <= 0 or pending.index <= 0 or
+      requestId != some(pending.id) or jobOwner != none(int) and jobOwner != requestId or
+      cell.isNone or pending.cell.isSome and pending.cell != cell:
+    return PortalPlacementRead(problem: some("the portal placement has no matching accepted request and frame cell"))
+  PortalPlacementRead(cell: cell, settled: placed)
+
 proc portalPlacementReceipt*(placed: bool, used: Option[int], observed: string,
     before, carried: int): PortalPlacementReceipt =
   ## Reuse exact ordinary material debit while honoring the original site-cover rule.
@@ -270,6 +296,20 @@ proc portalPlacementReceipt*(placed: bool, used: Option[int], observed: string,
     if used.isSome: result = PortalPlacementReceipt(settled: true, used: some(used.get() + 1))
   of wpUnchanged: result.settled = true
   of wpUnknown: discard
+
+proc settlePortalPlacement*(read: PortalPlacementRead; cell: Option[PortalPoint];
+    used: Option[int]; observed: Option[string]; before: int; carried: Option[int];
+    failure: Option[string]): PortalPlacementReceipt =
+  ## Apply the measured one-block debit only to the cell inspected for this pending action.
+  if read.problem.isSome: return PortalPlacementReceipt(problem: read.problem)
+  if cell.isNone or cell != read.cell:
+    return PortalPlacementReceipt(problem: some("the accepted portal frame cell changed during observation"))
+  if read.settled: return PortalPlacementReceipt(settled: true)
+  if observed.isNone or carried.isNone:
+    return PortalPlacementReceipt(problem: some(failure.get("portal placement observation unavailable")))
+  result = portalPlacementReceipt(false, used, observed.get(), before, carried.get())
+  if not result.settled:
+    result.problem = some("the portal placement changed before confirmation; retaining its receipt without placing another block")
 
 proc insidePortal*(frame: PortalFrame, at: TerrainCell): bool =
   ## Restrict a portal touch to its own two-by-three opening.

@@ -1,7 +1,7 @@
 local bottom={x=5,y=64,z=7,item='obsidian',placed=true}
 local upper={x=8,y=68,z=7,item='obsidian'}
 local receipt={baseline=2,fetched=10,mined=4,used=1,needed=14}
-local r={id=35,portal={x=5,y=64,z=7,cells={bottom,upper}},materials={obsidian=receipt,dirt={baseline=3}}}
+local r={id=35,kind='portal',portal={x=5,y=64,z=7,cells={bottom,upper}},materials={obsidian=receipt,dirt={baseline=3}}}
 
 local i,cell=nativeNextPortalFrameCell(r,0)
 assert(i==1 and cell==bottom)
@@ -55,9 +55,24 @@ local placement=nativeStagePortalFramePlacement(r,2,0,3)
 local pending=placement.pending
 assert(placement.slot==0 and placement.cell.x==8 and placement.cell.y==68 and placement.held==2)
 assert(pending.kind=='portal placement' and pending.id==35 and pending.index==2 and pending.before==3)
+assert(pending.cell.x==8 and pending.cell.y==68 and pending.cell.z==7)
 assert(not upper.placed and receipt.used==1)
 
-local settled,changed=nativePortalPlacement(r.materials,upper,'air',pending.before,3)
+local legacy={kind=pending.kind,id=pending.id,index=pending.index,before=pending.before}
+local read=nativeBeginPortalPlacementRead(r,legacy,35)
+assert(read.cell.x==8 and not read.settled and not read.problem)
+assert(nativeBeginPortalPlacementRead(r,pending,36).problem)
+assert(nativeBeginPortalPlacementRead(nil,pending,35).problem)
+local settled,changed,issue=nativeSettlePortalPlacement(r,legacy,35,read.cell,nil,3,'not loaded')
+assert(not settled and not changed and issue=='not loaded')
+settled,changed,issue=nativeSettlePortalPlacement(r,pending,35,read.cell,{block='gold_block'},2)
+assert(not settled and not changed and issue:find('changed before confirmation',1,true))
+upper.x=7
+assert(nativeBeginPortalPlacementRead(r,pending,35).problem)
+settled,changed,issue=nativeSettlePortalPlacement(r,legacy,35,read.cell,{block='obsidian'},2)
+assert(not settled and not changed and issue=='the accepted portal frame cell changed during observation')
+upper.x=8
+settled,changed=nativeSettlePortalPlacement(r,legacy,35,read.cell,{block='air'},3)
 assert(settled and not changed)
 local outcome=nativePortalFrameOutcome(r,2,1,'the ordinary block supply changed')
 assert(outcome.retry==2 and not outcome.placed)
@@ -66,11 +81,12 @@ assert(not outcome.retry and outcome.problem=='the ordinary obsidian changed bef
 assert(not nativePortalFrameOutcome(r,2,1,'cannot reach the support').retry)
 assert(not nativePortalFrameOutcome(r,2,1).problem)
 
-settled,changed=nativePortalPlacement(r.materials,upper,'obsidian',pending.before,2)
+settled,changed=nativeSettlePortalPlacement(r,pending,35,read.cell,{block='obsidian'},2)
 assert(settled and changed and upper.placed and receipt.used==2 and receipt.fetched==10 and receipt.mined==4)
 outcome=nativePortalFrameOutcome(r,2,2,'the ordinary block supply changed')
 assert(outcome.placed and not outcome.retry and not outcome.problem)
-settled,changed=nativePortalPlacement(r.materials,upper,'obsidian',pending.before,2)
+assert(nativeBeginPortalPlacementRead(r,pending,35).settled)
+settled,changed=nativeSettlePortalPlacement(r,pending,35,read.cell,nil,nil)
 assert(settled and not changed and receipt.used==2)
 
 local window=nativePortalIgnitionWindow(nil,100)

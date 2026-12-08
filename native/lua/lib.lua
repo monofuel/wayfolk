@@ -346,7 +346,7 @@ local recoveryActions={
     return true
   end,
   recoverPasture=function(record) return pasture.resolvePlacement(record.pending) end,
-  recoverPortal=function(record) return portal.resolvePlacement(record.pending) end,
+  recoverPortal=function(record) return portal.resolvePlacement(record.pending,goalSkills.requestId(record)) end,
   recoverRoadHalfStep=function(record) return settlement.recoverHalfStep(record) end,
   recoverRoadFloor=function(record) return settlement.recoverRoadFloor(record) end,
   recoverExcavationRefill=function(record) return jobs.recoverExcavationRefill(record) end,

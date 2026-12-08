@@ -1,8 +1,8 @@
 ## Plan ordinary supplies and confirm carried progress for the same portal frame.
 
 import
-  std/options,
-  ../storage_skills/recipe_budget
+  std/[options, sequtils],
+  ../storage_skills/[recipe_budget, transfer_recovery]
 
 type
   PortalIgnition* = object
@@ -34,9 +34,9 @@ type
   PortalMiningToolBlocker* = object
     reason*, notice*: string
 
-  PortalPendingPlacement* = object
-    kind*: string
-    id*, index*, before*: int
+  PortalMaterialTransfer* = object
+    id*, before*, count*, moved*: Option[int]
+    direction*, item*: string
 
 const PortalMaterialNeeds* = [
   PortalMaterialNeed(item: "obsidian", count: 14),
@@ -83,9 +83,23 @@ proc portalFrameHeld*(baseline, observed: Option[int]): Option[int] =
   ## A portal spends one observed ordinary obsidian above its original carried reserve.
   if baseline.isSome and observed.isSome and observed.get() > baseline.get(): result = baseline
 
-proc portalPendingPlacement*(id, index, before: int): PortalPendingPlacement =
-  ## Preserve the original interruption receipt for the exact request and frame index.
-  PortalPendingPlacement(kind: "portal placement", id: id, index: index, before: before)
+proc portalMaterialCredit*(transfer: PortalMaterialTransfer; requestId, fetched: Option[int]):
+    tuple[fetched: Option[int], problem: string] =
+  ## Settle the exact withdrawal once, changing only the accepted material's fetched count.
+  if requestId.isNone or transfer.id != requestId:
+    return (none(int), "the portal transfer has no matching accepted request")
+  if transfer.direction != "withdraw" or
+      not PortalMaterialNeeds.anyIt(it.item == transfer.item) or
+      transfer.count.get(0) <= 0 or transfer.moved.isNone or
+      not validTransferConfirmation(transfer.moved.get(), transfer.count.get()):
+    return (none(int), "invalid portal material withdrawal receipt")
+  if fetched.isNone or transfer.before.get(-1) < 0 or transfer.before.get() > int.high - transfer.moved.get():
+    return (none(int), "the portal transfer has no matching material receipt")
+  let after = transfer.before.get() + transfer.moved.get()
+  if fetched == some(after): return (none(int), "")
+  if fetched != transfer.before:
+    return (none(int), "the portal material receipt changed during withdrawal")
+  (some(after), "")
 
 proc nextPortalObsidianPass*(recovery: PortalSupplyRecovery; target: int;
     carried: Option[int]; prior: Option[PortalObsidianPass]): PortalObsidianPass =

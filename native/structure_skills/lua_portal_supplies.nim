@@ -83,6 +83,31 @@ proc luaPortalSupplyDeficit(L: PState): cint {.cdecl.} =
   else: L.pushnil()
   1
 
+proc luaCreditPortalMaterial(L: PState): cint {.cdecl.} =
+  ## Reconcile the confirmed physical withdrawal against the exact saved material row.
+  var requestId, fetched: Option[int]
+  var ledger: cint
+  let item = L.textField(2, "item")
+  if L.kind(1) == TTABLE and L.textField(1, "kind") == "portal":
+    requestId = L.intField(1, "id")
+    if L.getfield(1, "materials") == TTABLE and L.getfield(-1, item.cstring) == TTABLE:
+      ledger = L.gettop()
+      fetched = L.intField(ledger, "fetched")
+  let moved = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  var transfer = PortalMaterialTransfer(item: item, direction: L.textField(2, "direction"),
+    count: L.intField(2, "count"), moved: moved)
+  if L.getfield(2, "payload") == TTABLE:
+    transfer.id = L.intField(-1, "id")
+    transfer.before = L.intField(-1, "fetched")
+  let credit = portalMaterialCredit(transfer, requestId, fetched)
+  if credit.fetched.isSome:
+    L.pushRecord(credit.fetched)
+    L.setfield(ledger, "fetched")
+  L.pushbool(credit.problem == "")
+  L.pushbool(credit.fetched.isSome)
+  L.pushstring(credit.problem)
+  3
+
 proc luaNextPortalObsidianPass(L: PState): cint {.cdecl.} =
   let recovery = if L.toString(1) == "restockAfterReturn": restockAfterReturn else: readSupplies
   let carried = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
@@ -195,6 +220,7 @@ proc registerPortalSupplies*(L: PState) =
   L.register("nativePortalSupplyReserve", luaPortalSupplyReserve)
   L.register("nativePreparePortalMaterial", luaPreparePortalMaterial)
   L.register("nativePortalSupplyDeficit", luaPortalSupplyDeficit)
+  L.register("nativeCreditPortalMaterial", luaCreditPortalMaterial)
   L.register("nativeNextPortalObsidianPass", luaNextPortalObsidianPass)
   L.register("nativePortalObsidianTools", luaPortalObsidianTools)
   L.register("nativePortalMiningToolBlocker", luaPortalMiningToolBlocker)

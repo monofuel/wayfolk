@@ -233,23 +233,6 @@ proc luaPortalFrameStep(L: PState): cint {.cdecl.} =
   L.pushRecord(portalFrameStep(L.portalCell(1), L.portalCell(2)))
   1
 
-proc luaPortalPlacement(L: PState): cint {.cdecl.} =
-  ## Update only the accepted cell and its ordinary-material receipt.
-  var used = none(int)
-  let observed = L.toString(3)
-  if L.getfield(1, "obsidian") == TTABLE:
-    used = L.intField(-1, "used")
-  let receipt = portalPlacementReceipt(L.boolField(2, "placed"), used, observed,
-    L.toInt(4, -1).int, L.toInt(5, -1).int)
-  if receipt.used.isSome:
-    L.pushbool(true)
-    L.setfield(2, "placed")
-    L.pushRecord(receipt.used.get())
-    L.setfield(-2, "used")
-  L.pushbool(receipt.settled)
-  L.pushbool(receipt.used.isSome)
-  2
-
 proc luaInsidePortal(L: PState): cint {.cdecl.} =
   ## Compare a known block coordinate with the current frame, including its axis.
   L.pushbool(insidePortal(L.readFrame(1), (L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)))
@@ -485,7 +468,6 @@ proc registerPortals*(L: PState) =
   L.register("nativeCommitPortalLit", luaCommitPortalLit)
   L.register("nativePortalFrameCellIssue", luaPortalFrameCellIssue)
   L.register("nativePortalFrameStep", luaPortalFrameStep)
-  L.register("nativePortalPlacement", luaPortalPlacement)
   L.register("nativeInsidePortal", luaInsidePortal)
   L.register("nativePortalFrameIssue", luaPortalFrameIssue)
   L.register("nativePortalDiscoveryBounds", luaPortalDiscoveryBounds)
