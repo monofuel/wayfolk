@@ -26,27 +26,13 @@ proc tripProgress(L: PState, row: cint): PortalTrip =
     entry: L.savedFrame(row, "entry"), arrival: L.savedFrame(row, "arrival"),
     returnArrival: L.savedFrame(row, "returnArrival"))
 
-proc observedPose(L: PState, index: cint): Option[PortalPose] =
-  ## Require the actual three coordinates, retaining fractional locations.
-  if L.kind(index) != TTABLE: return
-  let pose = L.absIndex(index)
-  for field in ["x".cstring, "y".cstring, "z".cstring]:
-    let present = L.getfield(pose, field) == TNUMBER
-    L.pop()
-    if not present: return
-  some(PortalPose(x: L.numberField(pose, "x"), y: L.numberField(pose, "y"), z: L.numberField(pose, "z")))
-
 proc requestTripOwner(L: PState, request: cint): Option[PortalTripOwner] =
   ## Read the accepted owner, lifecycle state and original requested target.
-  if L.kind(request) != TTABLE or L.textField(request, "kind") != "portal": return
-  let id = L.intField(request, "id")
-  if id.isNone: return
-  discard L.getfield(request, "target")
-  let target = L.observedPose(-1)
-  L.pop()
-  result = some(PortalTripOwner(id: id.get(), status: L.textField(request, "status"),
-    actor: L.optionalTextField(request, "actor"), recipient: L.optionalTextField(request, "recipient"),
-    sender: L.optionalTextField(request, "sender"), exact: L.boolField(request, "exact"), target: target))
+  let accepted = L.readAcceptedPortalOwner(request)
+  if accepted.isNone: return
+  let owner = accepted.get()
+  some(PortalTripOwner(id: owner.id, status: owner.status, actor: owner.actor,
+    recipient: owner.recipient, sender: owner.sender, exact: owner.exact, target: owner.target))
 
 proc tripSnapshot(L: PState, request: cint): Option[PortalTripSnapshot] =
   ## Bind the journal row and exact departure to its retained progress.

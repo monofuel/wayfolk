@@ -53,6 +53,29 @@ proc readPortalOwner*(L: PState, index: cint): Option[PortalConstructionOwner] =
   if id.isSome and bottom.isSome:
     result = some(PortalConstructionOwner(id: id.get(), buildingId: buildingId, bottom: bottom.get()))
 
+proc observedPose*(L: PState, index: cint): Option[PortalPose] =
+  ## Require three observed coordinates and preserve fractional locations.
+  if L.kind(index) != TTABLE: return
+  let pose = L.absIndex(index)
+  for field in ["x".cstring, "y".cstring, "z".cstring]:
+    let present = L.getfield(pose, field) == TNUMBER
+    L.pop()
+    if not present: return
+  some(PortalPose(x: L.numberField(pose, "x"), y: L.numberField(pose, "y"), z: L.numberField(pose, "z")))
+
+proc readAcceptedPortalOwner*(L: PState, index: cint): Option[AcceptedPortalOwner] =
+  ## Read the request identity shared by portal construction and visits.
+  if L.kind(index) != TTABLE or L.textField(index, "kind") != "portal": return
+  let row = L.absIndex(index)
+  let id = L.intField(row, "id")
+  if id.isNone: return
+  discard L.getfield(row, "target")
+  let target = L.observedPose(-1)
+  L.pop()
+  some(AcceptedPortalOwner(id: id.get(), status: L.textField(row, "status"),
+    actor: L.optionalTextField(row, "actor"), recipient: L.optionalTextField(row, "recipient"),
+    sender: L.optionalTextField(row, "sender"), exact: L.boolField(row, "exact"), target: target))
+
 proc frameCell(L: PState, index: int): cint =
   ## Leave the accepted portal and its indexed cell on the stack.
   if index <= 0 or L.kind(1) != TTABLE or L.getfield(1, "portal") != TTABLE: return 0

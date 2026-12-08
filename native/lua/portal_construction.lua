@@ -188,29 +188,39 @@ function portal.light(r,observed)
     attempt=outcome.retry
   end
 end
+local portalRunActions={
+  resolveTransfer=function() return jobs.resolveTransfer() end,
+  reserve=function(r) return portal.plan(r) end,
+  supply=function(r) return portal.prepare(r) end,
+  frame=function(r)
+    local ok,why,observed=portal.build(r)
+    return ok,why,nil,observed
+  end,
+  light=function(r,_,framed) return portal.light(r,framed) end,
+  approach=function(_,step)
+    local at=step.approach
+    return goTo(at.x,at.z,.15,600,nil,at.y)
+  end,
+  verify=function(r) return portal.verify(r) end,
+  register=function(r)
+    local registry=settlement.get()
+    local ok,why=nativeCompletePortalSite(r,registry.buildings)
+    if ok then memory.set('settlement',registry) end
+    return ok,why
+  end,
+}
+
 function portal.run(r)
   jobs.plan({portal=true})
   local scene,why=inspectSurvival()
-  if not scene or scene.dimension~='minecraft:overworld' then return false,why or 'portal construction needs the known Overworld worksite' end
-  local ok;ok,why=jobs.resolveTransfer();if not ok then return false,why end
-  ok,why=portal.plan(r);if not ok then return false,why end
-  r=portalOrder(r.id)
-  local notice
-  ok,why,notice=portal.prepare(r);if not ok then return false,why,notice end
-  r=portalOrder(r.id)
-  local framed
-  ok,why,framed=portal.build(r);if not ok then return false,why end
-  r=portalOrder(r.id)
-  ok,why=portal.light(r,framed);if not ok then return false,why end
-  local approach=nativePortalConstruction(r.portal).approach
-  if not goTo(approach.x,approach.z,.15,600,nil,approach.y) then return false,'the lit portal still needs a verified safe approach' end
-  local recorded=portalOrder(r.id)
-  if not recorded then return false,'the confirmed portal has no matching accepted request' end
-  ok,why=portal.verify(recorded)
-  if not ok then return false,why end
-  local registry=settlement.get()
-  ok,why=nativeCompletePortalSite(recorded,registry.buildings)
-  if not ok then return false,why end
-  memory.set('settlement',registry)
-  return true
+  local ordinal,ok,notice,framed=0,true
+  while true do
+    local latest=portalOrder(r.id)
+    local step=nativeNextPortalRunStep(r,latest,ordinal,ok,why,notice,scene)
+    if not step.action then return step.done,step.problem,step.notice end
+    r,ordinal=latest,step.ordinal
+    local observed
+    ok,why,notice,observed=portalRunActions[step.action](r,step,framed)
+    if observed then framed=observed end
+  end
 end

@@ -161,6 +161,26 @@ proc luaPortalConstruction(L: PState): cint {.cdecl.} =
   L.pushRecord(portalConstruction(L.portalCell(1)))
   1
 
+proc portalRunRequest(L: PState, row: cint): Option[PortalRunRequest] =
+  ## Decode only identity, frame and terminal flags from the retained request.
+  let owner = L.readAcceptedPortalOwner(row)
+  if owner.isNone: return
+  var request = PortalRunRequest(owner: owner.get(), frame: L.readPortalOwner(row))
+  if L.getfield(row, "portal") == TTABLE:
+    request.framed = L.boolField(-1, "framed")
+    request.lit = L.boolField(-1, "lit")
+  L.pop()
+  some(request)
+
+proc luaNextPortalRunStep(L: PState): cint {.cdecl.} =
+  ## Return the next saved-work continuation from the last physical action.
+  let problem = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  let notice = if L.kind(6) == TSTRING: some(L.toString(6)) else: none(string)
+  let dimension = if L.kind(7) == TTABLE: L.textField(7, "dimension") else: ""
+  L.pushRecord(nextPortalRunStep(L.portalRunRequest(1), L.portalRunRequest(2),
+    L.toInt(3).int, L.toBool(4), problem, notice, dimension))
+  1
+
 proc placedPortalCells(L: PState; portal: cint): HashSet[TerrainCell] =
   ## Read the actual saved and committed placement flags.
   let kind = L.getfield(portal, "cells")
@@ -480,6 +500,7 @@ proc registerPortals*(L: PState) =
   L.register("nativeReservePortalSite", luaReservePortalSite)
   L.register("nativeCompletePortalSite", luaCompletePortalSite)
   L.register("nativePortalConstruction", luaPortalConstruction)
+  L.register("nativeNextPortalRunStep", luaNextPortalRunStep)
   L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)
   L.register("nativeCommitPortalFramed", luaCommitPortalFramed)
   L.register("nativePortalIgnitionWindow", luaPortalIgnitionWindow)

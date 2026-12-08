@@ -54,6 +54,35 @@ type
     buildingId*: string
     bottom*: PortalPoint
 
+  AcceptedPortalOwner* = object
+    id*: int
+    status*: string
+    actor*, recipient*, sender*: Option[string]
+    exact*: bool
+    target*: Option[PortalPose]
+
+  PortalRunRequest* = object
+    owner*: AcceptedPortalOwner
+    frame*: Option[PortalConstructionOwner]
+    framed*, lit*: bool
+
+  PortalRunAction* = enum
+    runResolve = "resolveTransfer"
+    runReserve = "reserve"
+    runSupply = "supply"
+    runFrame = "frame"
+    runLight = "light"
+    runApproach = "approach"
+    runVerify = "verify"
+    runRegister = "register"
+
+  PortalRunStep* = object
+    ordinal*: int
+    action*: Option[PortalRunAction]
+    approach*: Option[PortalPose]
+    problem*, notice*: Option[string]
+    done*: bool
+
   PortalFrameStep* = object
     approaches*: seq[PortalPose]
     baseY*, lift*: int
@@ -157,6 +186,36 @@ proc portalConstruction*(bottom: TerrainCell): PortalConstruction =
   result.ignition = PortalPoint(x: x, y: y, z: z)
   result.approach = PortalPose(x: x.float64 + 0.5, y: y.float64, z: z.float64 - 1.5)
   result.aim = PortalPose(x: x.float64 + 0.5, y: y.float64 + 0.99, z: z.float64 + 0.5)
+
+proc nextPortalRunStep*(prior, latest: Option[PortalRunRequest]; previous: int;
+    successful: bool; problem, notice: Option[string]; dimension: string): PortalRunStep =
+  ## Advance only the same accepted work and carry forward its physical result and original notice.
+  if previous notin 0..ord(high(PortalRunAction)) + 1:
+    return PortalRunStep(problem: some("the portal construction step is unavailable"))
+  if previous == 0 and dimension != "minecraft:overworld":
+    return PortalRunStep(problem: some(problem.get("portal construction needs the known Overworld worksite")))
+  if not successful:
+    let failure = if previous == ord(runApproach) + 1:
+      some("the lit portal still needs a verified safe approach")
+    else: problem
+    let carriedNotice = if previous == ord(runSupply) + 1: notice else: none(string)
+    return PortalRunStep(problem: failure, notice: carriedNotice)
+  if prior.isNone or latest.isNone or prior.get().owner != latest.get().owner:
+    return PortalRunStep(problem: some("the portal construction has no matching accepted request"))
+  let current = latest.get()
+  if prior.get().frame != current.frame:
+    return PortalRunStep(problem: some("the accepted portal frame changed during construction"))
+  if previous >= ord(runReserve) + 1 and current.frame.isNone:
+    return PortalRunStep(problem: some("the retained portal site is unavailable"))
+  if previous >= ord(runLight) + 1 and not (current.framed and current.lit):
+    return PortalRunStep(problem: some("the confirmed portal no longer matches its settlement reservation"))
+  if previous == ord(high(PortalRunAction)) + 1:
+    return PortalRunStep(done: true)
+  let action = PortalRunAction(previous)
+  result = PortalRunStep(action: some(action), ordinal: previous + 1)
+  if action == runApproach:
+    let bottom = current.frame.get().bottom
+    result.approach = some(portalConstruction((bottom.x, bottom.y, bottom.z)).approach)
 
 proc portalAir*(name: string): bool =
   ## Recognize the ordinary empty block states in a portal opening.
