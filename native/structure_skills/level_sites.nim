@@ -36,6 +36,17 @@ type
     requested*, surveyTerrain*: bool
     lots*: seq[BuildingLot]
 
+  BuildingSiteCursor* = object
+    lot*, height*: int
+
+  BuildingSiteRefusal* = object
+    phase*, building*: string
+    x*, z*: int
+
+  BuildingSiteAttempt* = object
+    plan*: BuildingPlan
+    refusal*: BuildingSiteRefusal
+
 const
   LevelSiteRadius = 14
   LevelSiteDrop = 4
@@ -63,15 +74,17 @@ proc buildingSiteSearch*(home: BuildingPlan, anchor: Option[TerrainCell], strict
       for (dx, dz) in HomesteadBuildingSpokes:
         result.lots.add BuildingLot(x: x + radius * dx, z: z + radius * dz, dx: some(dx), dz: some(dz))
 
-proc buildingLotPlans*(search: BuildingSiteSearch, lot: BuildingLot, material: Option[string],
-    actor: Option[Feet]): seq[BuildingPlan] =
+proc buildingLotReachable(search: BuildingSiteSearch, lot: BuildingLot, actor: Option[Feet]): bool =
   ## Let the requested lot proceed to the real loaded-region and reach checks.
-  if not search.requested:
-    if actor.isNone: return
-    let
-      dx = lot.x.float - actor.get().x
-      dz = lot.z.float - actor.get().z
-    if dx * dx + dz * dz > (HomesteadLocalSurveyRange * HomesteadLocalSurveyRange).float: return
+  if search.requested: return true
+  if actor.isNone: return false
+  let
+    dx = lot.x.float - actor.get().x
+    dz = lot.z.float - actor.get().z
+  dx * dx + dz * dz <= (HomesteadLocalSurveyRange * HomesteadLocalSurveyRange).float
+
+proc buildingLotPlans(search: BuildingSiteSearch, lot: BuildingLot, material: Option[string]): seq[BuildingPlan] =
+  ## Keep the original heights, direction and requested material for one admitted lot.
   let
     dz = lot.dz.get(lot.z - search.center.z)
     offsetX = lot.dx.get(lot.x - search.center.x)
@@ -84,6 +97,32 @@ proc buildingLotPlans*(search: BuildingSiteSearch, lot: BuildingLot, material: O
     var plan = housePlan(area, height, search.wood, door)
     plan.material = material
     result.add plan
+
+proc buildingLotPlans*(search: BuildingSiteSearch, lot: BuildingLot, material: Option[string],
+    actor: Option[Feet]): seq[BuildingPlan] =
+  if search.buildingLotReachable(lot, actor): search.buildingLotPlans(lot, material) else: @[]
+
+proc nextBuildingSiteAttempt*(search: BuildingSiteSearch, lots: openArray[BuildingLot],
+    cursor: var BuildingSiteCursor; id: string; material: Option[string]; actor: Option[Feet]): Option[BuildingSiteAttempt] =
+  ## Admit a lot once, then try its heights in order across the actor's survey yields.
+  while cursor.lot < lots.len:
+    let lot = lots[cursor.lot]
+    if cursor.height > 0 or search.buildingLotReachable(lot, actor):
+      let plans = search.buildingLotPlans(lot, material)
+      let attempt = BuildingSiteAttempt(plan: plans[cursor.height],
+        refusal: BuildingSiteRefusal(phase: "surveying building sites", building: id, x: lot.x, z: lot.z))
+      inc cursor.height
+      if cursor.height == plans.len:
+        inc cursor.lot
+        cursor.height = 0
+      return some(attempt)
+    inc cursor.lot
+
+proc buildingSiteFailure*(search: BuildingSiteSearch, lastProblem: Option[string]): string =
+  ## Preserve the actual last refusal and the terrain survey's empty-result reason.
+  let fallback = if search.surveyTerrain: "no reachable, unprotected level ground was observed nearby"
+    else: "the nearby survey found no candidate"
+  "no clear, level building site found: " & lastProblem.get(fallback)
 
 proc levelSiteRegions*(center: TerrainCell, shape: Option[LevelSiteShape]): seq[LevelSiteRegion] =
   ## Include each candidate's full footprint in the existing bounded terrain survey.

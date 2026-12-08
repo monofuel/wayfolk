@@ -12,6 +12,17 @@ proc footprint*(L: PState, index: cint): Footprint =
   Footprint(x0: L.intField(index, "x0").get(), x1: L.intField(index, "x1").get(),
     z0: L.intField(index, "z0").get(), z1: L.intField(index, "z1").get())
 
+proc anchorCoordinate(L: PState, index: cint, name: cstring): Option[float] =
+  if L.getfield(index, name) == TNUMBER: result = some(L.coordinateNumber(-1))
+  L.pop()
+
+proc readAnchor*(L: PState, index: cint): Option[TerrainCell] =
+  ## Decode the accepted player's fractional position using the same block and floor rules.
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.anchorCoordinate(index, "x"), L.anchorCoordinate(index, "y"), L.anchorCoordinate(index, "z"))
+  if x.isSome and y.isSome and z.isSome:
+    result = some(buildingAnchor(Feet(x: x.get(), y: y.get(), z: z.get())))
+
 proc plan*(L: PState, index: cint): BuildingPlan =
   ## Keep observed and saved building plans on the same representation.
   Footprint(result) = L.footprint(index)

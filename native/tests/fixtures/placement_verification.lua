@@ -175,6 +175,34 @@ do
   assert(not localWork.requested and #localWork.lots==24 and localWork.center.x==-7)
   assert(#nativeBuildingLotPlans(localWork,localWork.lots[1],nil,{x=-7,y=64,z=0})==3)
   assert(#nativeBuildingLotPlans(localWork,localWork.lots[1],nil,{x=10,y=64,z=0})==0)
+
+  local buildings={}
+  local retained,search=nativeBeginBuildingSite(buildings,'fixed',home,{x=-12.5,y=67.5,z=7.5})
+  assert(not retained and search.requested and not search.surveyTerrain)
+  for _,height in ipairs({67,66,68}) do
+    local attempt=nativeNextBuildingSite(search,search.lots,'fixed','cobblestone')
+    assert(attempt.plan.floorY==height and attempt.plan.material=='cobblestone')
+    assert(attempt.refusal.phase=='surveying building sites' and attempt.refusal.building=='fixed'
+      and attempt.refusal.x==-13 and attempt.refusal.z==7)
+  end
+  local absent,reason=nativeNextBuildingSite(search,search.lots,'fixed','cobblestone',nil,'floor changed')
+  assert(not absent and reason=='no clear, level building site found: floor changed')
+  local _,nearby=nativeBeginBuildingSite(buildings,'upkeep',home)
+  local first=nativeNextBuildingSite(nearby,nearby.lots,'upkeep',nil,{x=-7,y=64,z=0})
+  local second=nativeNextBuildingSite(nearby,nearby.lots,'upkeep',nil,{x=100,y=64,z=100})
+  assert(first.plan.floorY==63 and second.plan.floorY==62 and first.plan.x0==second.plan.x0)
+
+  assert(not nativeReserveBuildingSite(buildings,'fixed','requested storage',plans[1],false,'blocked'))
+  assert(not buildings.fixed)
+  local chosen=plans[1]
+  chosen.savedExtension='original'
+  local entry,checkpoint=nativeReserveBuildingSite(buildings,'fixed','requested storage',chosen,true)
+  assert(buildings.fixed==entry and entry.plan==chosen and entry.plan.savedExtension=='original'
+    and checkpoint.phase=='planning building' and checkpoint.building=='fixed')
+  local same,ignored=nativeBeginBuildingSite(buildings,'fixed',nil,nil)
+  assert(same==entry and not ignored)
+  same,ignored=nativeReserveBuildingSite(buildings,'fixed','new purpose',{},true)
+  assert(same==entry and not ignored and same.purpose=='requested storage')
 end
 assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
 assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))

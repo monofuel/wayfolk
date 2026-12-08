@@ -1496,42 +1496,38 @@ function settlement.survey(plan, entry)
 end
 
 function settlement.reserve(id, purpose, plan)
-  local value = settlement.get()
-  if value.buildings[id] then return value.buildings[id] end
-  if settlement.protected(plan) then return nil, "building footprint overlaps a protected home or farm" end
-  local site, reason = settlement.survey(plan)
-  if not site then return nil, reason end
-  local entry = buildingEntry(id, purpose, plan, "planned")
-  saveBuilding(entry)
-  jobs.checkpoint({phase = "planning building", building = id})
+  local retained=nativeReserveBuildingSite(settlement.get().buildings,id,purpose,plan,false,nil)
+  if retained then return retained end
+  local site,reason=settlement.survey(plan)
+  local value=settlement.get()
+  local entry,outcome=nativeReserveBuildingSite(value.buildings,id,purpose,plan,site~=nil,reason)
+  if not entry then return nil,outcome end
+  if outcome then
+    memory.set("settlement",value)
+    jobs.checkpoint(outcome)
+  end
   return entry
 end
 
 function settlement.findSite(id, purpose, anchor, material)
-  local existing = settlement.get().buildings[id]
-  if existing then return existing end
-  local home = memory.get("house")
-  if not home then return nil, "need a remembered home before choosing a building site" end
-  local search=nativeBuildingSiteSearch(home,anchor)
-  if not search then return nil,"the requested building site is unavailable" end
-  local lastReason
+  local retained,search,why=nativeBeginBuildingSite(settlement.get().buildings,id,memory.get("house"),anchor)
+  if not search then return retained,why end
   local sites=search.lots
   if search.surveyTerrain then
     local center=search.center
     sites=settlement.levelSites(center.x,center.z,center.y,'building')
-    lastReason="no reachable, unprotected level ground was observed nearby"
   end
-  for _,site in ipairs(sites) do
-    for _,plan in ipairs(nativeBuildingLotPlans(search,site,material,me)) do
-      local entry,reason = settlement.reserve(id, purpose, plan)
-      if entry then return entry end
-      lastReason=reason
-      jobs.checkpoint({phase = "surveying building sites", building = id, x = site.x, z = site.z})
-      -- Protected candidates fail without a world query; spread them over ticks.
-      coroutine.yield()
-    end
+  local problem
+  while true do
+    local attempt,reason=nativeNextBuildingSite(search,sites,id,material,me,problem)
+    if not attempt then return nil,reason end
+    local entry
+    entry,problem=settlement.reserve(id,purpose,attempt.plan)
+    if entry then return entry end
+    jobs.checkpoint(attempt.refusal)
+    -- Protected candidates fail without a world query; spread them over ticks.
+    coroutine.yield()
   end
-  return nil, "no clear, level building site found: "..tostring(lastReason or "the nearby survey found no candidate")
 end
 
 local function enterBuilding(entry)

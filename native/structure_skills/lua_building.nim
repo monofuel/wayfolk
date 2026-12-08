@@ -8,7 +8,7 @@ import
   ../observations/queries,
   ../storage_skills/physical_chests,
   ../tree_skills/ground,
-  ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection,
+  ./[blueprint, building, clearance, furniture, level_sites, lua_building_sites, lua_plan, lua_portals, lua_protection,
     lua_road_lighting, lua_road_materials, lua_road_records, lua_survey, lua_wide_roads, placement,
     request_sites, road_materials, survey, workstation_site]
 
@@ -16,16 +16,6 @@ proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
   StructureSpec(shape: L.textField(index, "shape"), width: L.intField(index, "width").get(0),
     height: L.intField(index, "height").get(0), depth: L.intField(index, "depth").get(0))
-
-proc anchorCoordinate(L: PState, index: cint, name: cstring): Option[float] =
-  if L.getfield(index, name) == TNUMBER: result = some(L.coordinateNumber(-1))
-  L.pop()
-
-proc readAnchor(L: PState, index: cint): Option[TerrainCell] =
-  if L.kind(index) != TTABLE: return
-  let (x, y, z) = (L.anchorCoordinate(index, "x"), L.anchorCoordinate(index, "y"), L.anchorCoordinate(index, "z"))
-  if x.isSome and y.isSome and z.isSome:
-    result = some(buildingAnchor(Feet(x: x.get(), y: y.get(), z: z.get())))
 
 proc luaBuildingAnchor(L: PState): cint {.cdecl.} =
   ## Give the actor the exact floor and center to survey.
@@ -173,13 +163,6 @@ proc surveyedCell(L: PState, index: cint): TerrainCell =
   ## Decode a single observed coordinate from the placement or sign record.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
 
-proc luaBuildingEntry(L: PState): cint {.cdecl.} =
-  ## Preserve the saved plan itself, including fields owned by other skills.
-  L.pushRecord(buildingEntry(L.toString(1), L.toString(2), L.toString(4), L.plan(3)))
-  L.pushvalue(3)
-  L.setfield(-2, "plan")
-  1
-
 proc luaEnterBuilding(L: PState): cint {.cdecl.} =
   ## Decode the actual retained doorway and current position for the movement adapter.
   let actor = L.observedRoutePoint(2)
@@ -210,36 +193,6 @@ proc siteSurveyShape(L: PState, index: cint): Option[LevelSiteShape] =
 proc luaLevelSiteRegions(L: PState): cint {.cdecl.} =
   ## Request bounded terrain pages through the existing actor observation adapter.
   L.pushRecord(levelSiteRegions(L.surveyedCell(1), L.siteSurveyShape(2)))
-  1
-
-proc luaBuildingSiteSearch(L: PState): cint {.cdecl.} =
-  ## Decode the existing home area and the accepted fractional player anchor.
-  let anchor = L.readAnchor(2)
-  if L.gettop() >= 2 and L.kind(2) != TNIL and anchor.isNone:
-    L.pushnil()
-    return 1
-  var home: BuildingPlan
-  if anchor.isNone:
-    Footprint(home) = L.footprint(1)
-    home.floorY = L.intField(1, "floorY").get()
-  let wood = L.optionalTextField(1, "wood").get("oak")
-  let strict = anchor.isNone or not L.provenFalse(2, "strict")
-  L.pushRecord(buildingSiteSearch(home, anchor, strict, wood))
-  1
-
-proc luaBuildingLotPlans(L: PState): cint {.cdecl.} =
-  ## Present the exact proposed footprints in their existing survey order.
-  discard L.getfield(1, "center")
-  let (cx, cy, cz) = L.surveyedCell(-1)
-  L.pop()
-  let search = BuildingSiteSearch(center: BlockPosition(x: cx, y: cy, z: cz), wood: L.textField(1, "wood"),
-    requested: L.boolField(1, "requested"))
-  let lot = BuildingLot(x: L.intField(2, "x").get(), z: L.intField(2, "z").get(),
-    dx: L.intField(2, "dx"), dz: L.intField(2, "dz"), y: L.intField(2, "y"))
-  let material = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
-  let at = L.observedRoutePoint(4)
-  let actor = if at.isSome: some(Feet(x: at.get().x, y: at.get().y, z: at.get().z)) else: none(Feet)
-  L.pushRecord(buildingLotPlans(search, lot, material, actor))
   1
 
 proc levelSiteBlocks(L: PState, pages: cint): seq[LevelSiteBlock] =
@@ -764,6 +717,7 @@ proc registerBuilding*(L: PState) =
   L.registerProtection()
   L.registerPortals()
   L.registerBuildingShell()
+  L.registerBuildingSites()
   L.register("nativeHousePlan", luaHousePlan)
   L.register("nativeHouseInside", luaInside)
   L.register("nativeHouseDoorInward", luaDoorInward)
@@ -782,13 +736,10 @@ proc registerBuilding*(L: PState) =
   L.register("nativeBuildingAnchor", luaBuildingAnchor)
   L.register("nativeLevelSiteRegions", luaLevelSiteRegions)
   L.register("nativeLevelSiteWindows", luaLevelSiteWindows)
-  L.register("nativeBuildingSiteSearch", luaBuildingSiteSearch)
-  L.register("nativeBuildingLotPlans", luaBuildingLotPlans)
   L.register("nativeRepeatsBuilding", luaRepeatsBuilding)
   L.register("nativePlanBuildingWork", luaPlanBuildingWork)
   L.register("nativeAdmitBuildingWork", luaAdmitBuildingWork)
   L.register("nativeFinishBuildingWork", luaFinishBuildingWork)
-  L.register("nativeBuildingEntry", luaBuildingEntry)
   L.register("nativeEnterBuilding", luaEnterBuilding)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)
