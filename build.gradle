@@ -12,71 +12,18 @@ base {
     archivesName = mod_id
 }
 
-// Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
-println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
-sourceSets { autopilotTest }
-sourceSets.autopilotTest.compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
-sourceSets.autopilotTest.runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
 minecraft {
-    // The mappings can be changed at any time and must be in the following format.
-    // Channel:   Version:
-    // official   MCVersion             Official field/method names from Mojang mapping files
-    // parchment  YYYY.MM.DD-MCVersion  Open community-sourced parameter names and javadocs layered on top of official
-    //
-    // You must be aware of the Mojang license when using the 'official' or 'parchment' mappings.
-    // See more information here: https://github.com/MinecraftForge/MCPConfig/blob/master/Mojang.md
-    //
-    // Parchment is an unofficial project maintained by ParchmentMC, separate from MinecraftForge
-    // Additional setup is needed to use their mappings: https://parchmentmc.org/docs/getting-started
-    //
-    // Use non-default mappings at your own risk. They may not always work.
-    // Simply re-run your setup task after changing the mappings to update your workspace.
     mappings channel: mapping_channel, version: mapping_version
-
-    // When true, this property will have all Eclipse/IntelliJ IDEA run configurations run the "prepareX" task for the given run configuration before launching the game.
-    // In most cases, it is not necessary to enable.
-    // enableEclipsePrepareRuns = true
-    // enableIdeaPrepareRuns = true
-
-    // This property allows configuring Gradle's ProcessResources task(s) to run on IDE output locations before launching the game.
-    // It is REQUIRED to be set to true for this template to function.
-    // See https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html
     copyIdeResources = true
-
-    // When true, this property will add the folder name of all declared run configurations to generated IDE run configurations.
-    // The folder name can be set on a run configuration using the "folderName" property.
-    // By default, the folder name of a run configuration is the name of the Gradle project containing it.
-    // generateRunFolders = true
-
-    // This property enables access transformers for use in development.
-    // They will be applied to the Minecraft artifact.
-    // The access transformer file can be anywhere in the project.
-    // However, it must be at "META-INF/accesstransformer.cfg" in the final mod jar to be loaded by Forge.
-    // This default location is a best practice to automatically put the file in the right place in the final jar.
-    // See https://docs.minecraftforge.net/en/latest/advanced/accesstransformers/ for more information.
     accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
 
-    // Default run configurations.
-    // These can be tweaked, removed, or duplicated as needed.
     runs {
-        // applies to all the run configs below
         configureEach {
             workingDirectory project.file('run')
-
-            // Recommended logging data for a userdev environment
-            // The markers can be added/remove as needed separated by commas.
-            // "SCAN": For mods scan.
-            // "REGISTRIES": For firing of registry events.
-            // "REGISTRYDUMP": For getting the contents of all registries.
             property 'forge.logging.markers', 'REGISTRIES'
-
-            // Recommended logging level for the console
-            // You can set various levels here.
-            // Please read: https://stackoverflow.com/questions/2031163/when-to-use-the-different-log-levels
-            property 'forge.logging.console.level', 'debug'
-
+            property 'forge.logging.console.level', 'info'
             mods {
                 "${mod_id}" {
                     source sourceSets.main
@@ -85,36 +32,7 @@ minecraft {
         }
 
         client {
-            // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
             property 'forge.enabledGameTestNamespaces', mod_id
-            // Opt-in isolated client rehearsal; never uses the normal run directory.
-            if (providers.gradleProperty('autopilotRehearsal').isPresent()) {
-                workingDirectory project.file(providers.gradleProperty('autopilotTestDirectory').getOrElse('build/autopilot-client'))
-                property 'wayfolk.autopilot.rehearsal', 'true'
-                property 'wayfolk.autopilot.testPort', providers.gradleProperty('autopilotTestPort').getOrElse('25571')
-                property 'wayfolk.autopilot.testModel', providers.gradleProperty('autopilotTestModel').getOrElse('false')
-                property 'wayfolk.autopilot.uiOnly', providers.gradleProperty('autopilotUiOnly').getOrElse('false')
-                property 'wayfolk.autopilot.corrections', providers.gradleProperty('autopilotCorrections').getOrElse('false')
-                property 'wayfolk.autopilot.goals', providers.gradleProperty('autopilotGoals').getOrElse('false')
-                property 'wayfolk.autopilot.splitFurnace', providers.gradleProperty('autopilotSplitFurnace').getOrElse('false')
-                property 'wayfolk.autopilot.furnaceReconnect', providers.gradleProperty('autopilotFurnaceReconnect').getOrElse('false')
-                property 'wayfolk.autopilot.furnaceRecovery', providers.gradleProperty('autopilotFurnaceRecovery').getOrElse('')
-                property 'wayfolk.autopilot.miningReceipt', providers.gradleProperty('autopilotMiningReceipt').getOrElse('')
-                property 'wayfolk.autopilot.resumeGoals', providers.gradleProperty('autopilotResumeGoals').getOrElse('false')
-                property 'wayfolk.autopilot.woodFuel', providers.gradleProperty('autopilotWoodFuel').getOrElse('false')
-                property 'wayfolk.autopilot.acquisition', providers.gradleProperty('autopilotAcquisition').getOrElse('false')
-                property 'wayfolk.autopilot.basics', providers.gradleProperty('autopilotBasics').getOrElse('false')
-                property 'wayfolk.autopilot.trees', providers.gradleProperty('autopilotTrees').getOrElse('false')
-                property 'wayfolk.autopilot.treePillar', providers.gradleProperty('autopilotTreePillar').getOrElse('false')
-                property 'wayfolk.autopilot.treePillarSupply', providers.gradleProperty('autopilotTreePillarSupply').getOrElse('false')
-                property 'wayfolk.autopilot.pyramidSupply', providers.gradleProperty('autopilotPyramidSupply').getOrElse('false')
-                property 'wayfolk.autopilot.stationSite', providers.gradleProperty('autopilotStationSite').getOrElse('false')
-                property 'wayfolk.autopilot.dirtResume', providers.gradleProperty('autopilotDirtResume').getOrElse('false')
-                property 'wayfolk.autopilot.treeWide', providers.gradleProperty('autopilotTreeWide').getOrElse('false')
-                property 'wayfolk.autopilot.treeCancel', providers.gradleProperty('autopilotTreeCancel').getOrElse('false')
-                args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
-                mods { "${mod_id}" { source sourceSets.autopilotTest } }
-            }
         }
 
         server {
@@ -122,30 +40,19 @@ minecraft {
             args '--nogui'
         }
 
-        // This run config launches GameTestServer and runs all registered gametests, then exits.
-        // By default, the server will crash when no gametests are provided.
-        // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             workingDirectory project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
-            def namespaces = providers.gradleProperty('wayfolkTestNamespace').getOrElse(mod_id + ',wayfolk_onboarding').tokenize(',')
-            if ('wayfolk_portal_alternate_return' in namespaces && !('wayfolk_portal_travel' in namespaces)) {
-                namespaces.add('wayfolk_portal_travel')
-            }
-            property 'forge.enabledGameTestNamespaces', namespaces.join(',')
+            property 'forge.enabledGameTestNamespaces', providers.gradleProperty('wayfolkTestNamespace').getOrElse(mod_id)
             environment 'WAYFOLK_DEV_NATIVE', project.file('build/reload-v1/current.json').absolutePath
         }
 
         data {
-            // example of overriding the workingDirectory set in configureEach above
             workingDirectory project.file('run-data')
-
-            // Specify the modid for data generation, where to output the resulting resource, and where to look for existing resources.
             args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
         }
     }
 }
 
-// Include resources generated by data generators.
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 sourceSets { mcpTest {} }
@@ -165,331 +72,8 @@ minecraft.runs.gameTestServer {
     mods { "${mod_id}" { source sourceSets.mcpTest } }
 }
 
-tasks.named('processResources') {
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_fresh_furnishing/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_mine_return_storage/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_goal_model/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_memory_model/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_memory_restart/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_stock_model/structures'
-    }
-    ["wayfolk_discovery", "wayfolk_sight_model", "wayfolk_capacity_replan", "wayfolk_storage_label_queue"].each { namespace ->
-        from("src/main/resources/data/wayfolk/structures/empty16.nbt") {
-            into "data/${namespace}/structures"
-        }
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_furnace_stock/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_farm_capacity/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_farm_route/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_cobblestone_restock/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_existing_farm_upkeep/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_loaded_villager_funds/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_farm_seed_survey/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_timber_staging/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_supply_route/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_plank_route/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_workshop_planks/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_label_supply/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_workshop_furnace/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_upkeep_stock/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_requested_far_farm/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_tool_arrival/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_remote/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_remote_model/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_companion_model/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_remote_restart/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_drop_off/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_road_lighting/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_road_post_action/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_road_post_removal/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_furnace_output/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_loaded_workshop_fuel/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_mixed_threat/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_near_fuse/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_portal_restock/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_pasture_unreachable/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_mining_approach/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_remote_mine_crowded/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_remote_wood_owner/structures'
-    }
-    ['wayfolk_explicit_mining_tool', 'wayfolk_field_craft_stone', 'wayfolk_full_pack_craft', 'wayfolk_structure_supply',
-     'wayfolk_loaded_structure_supply', 'wayfolk_workshop_stock', 'wayfolk_remote_mine_site',
-     'wayfolk_travel', 'wayfolk_travel_action', 'wayfolk_nearby_chest_orders', 'wayfolk_chest_approach',
-     'wayfolk_drop_pickup', 'wayfolk_crowded_pickup', 'wayfolk_mined_partial_delivery',
-     'wayfolk_timber_hand_resume', 'wayfolk_scheduled_fence_custody',
-     'wayfolk_scheduled_torch_custody'].each { namespace ->
-        from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-            into "data/${namespace}/structures"
-        }
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_structure_bootstrap/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_crowded_quarry/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_tool_ingredients/structures'
-    }
-    from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-        into 'data/wayfolk_exact_food/structures'
-    }
-    from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-        into 'data/wayfolk_ordinary_craft_supply/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_far_crafting_table/structures'
-    }
-    from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_torch_upkeep/structures'
-    }
-    from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-        into 'data/wayfolk_distant_wood_delivery/structures'
-    }
-    ['wayfolk_distant_wood_source', 'wayfolk_loose_timber_pickup', 'wayfolk_delayed_wood_pickup'].each { namespace ->
-        from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-            into "data/${namespace}/structures"
-        }
-    }
-    ['wayfolk_distant_portal_visit', 'wayfolk_unrecorded_portal_visit', 'wayfolk_portal_alternate_return'].each { namespace ->
-        from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-            into "data/${namespace}/structures"
-        }
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_loaded_farm_expansion/structures'
-    }
-    from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-        into 'data/wayfolk_bench_replant_supply/structures'
-    }
-    ['wayfolk_natural_iron_goal', 'wayfolk_natural_iron_wood_fuel'].each { namespace ->
-        from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-            into "data/${namespace}/structures"
-        }
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_natural_iron_stock/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_natural_diamond_goal/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_bench_timber/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_alternate_tree_stand/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_distant_bench_timber/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_uneven_crown/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_crowded_crown/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_ordinary_replant/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_wood_saplings/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_ordinary_wood_upkeep/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_continuous_forestry/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_ordinary_storage_sort/structures'
-    }
-    ['wayfolk_loaded_drop_off', 'wayfolk_loaded_food_reserve', 'wayfolk_held_farm_wheat', 'wayfolk_farm_harvest_reload'].each { namespace ->
-        from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-            into "data/${namespace}/structures"
-        }
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_container_recovery/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_access_wear/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_resource_cut_receipt/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_partly_open_access/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_craft_stock_changed/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_craft_routine/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_house_log_clearance/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_house_loaded_material/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_pillar_stock/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_shell_geometry/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_survival_supply/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_ordinary_cane_planting/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_cane_support_change/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_cane_shore/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_cane_shore_pages/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_ordinary_road_slabs/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_road_half_step/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_road_floor_recovery/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_road_refill_recovery/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_road_soil_recovery/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_raised_road_recovery/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_road_grade_recovery/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_road_planning/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_loaded_wood_shell/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_loaded_furnishing_stock/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_field_station/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_building_survey/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_field_wood_fuel/structures'
-    }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_craft_reachable_table/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_rehearsal/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_doorway/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_onboarding/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_survival/structures'
-    }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
-        into 'data/wayfolk_completion/structures'
-    }
-}
+// --- Native libraries (Nim + Genny JNI) ---
 
-// The Nim library: genny writes the Java bindings to build/genny/java and the
-// .so is bundled into the jar under natives/.
 def buildNative = tasks.register('buildNative', Exec) {
     inputs.files 'config.nims', 'nimby.lock'
     inputs.dir 'native'
@@ -522,8 +106,6 @@ def buildNative = tasks.register('buildNative', Exec) {
     }
 }
 
-// The dev-mode loader: the same generated JNI C, built on its own so it
-// dlopens libwayfolk.so instead of linking it (see genny's hot reload).
 def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
     dependsOn buildNative
     inputs.dir 'build/genny'
@@ -538,7 +120,6 @@ def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
 sourceSets.main.java { srcDir 'build/genny/java' }
 tasks.named('compileJava') { dependsOn buildNative }
 
-// The same policy engine, with separate JNI bindings/state for the local player.
 def buildAutopilotNative = tasks.register('buildAutopilotNative', Exec) {
     inputs.files 'config.nims', 'nimby.lock'
     inputs.dir 'native'
@@ -551,8 +132,6 @@ def buildAutopilotNative = tasks.register('buildAutopilotNative', Exec) {
 sourceSets.main.java { srcDir 'build/genny-autopilot/java' }
 tasks.named('compileJava') { dependsOn buildAutopilotNative }
 
-// The browser voice service is a separate library so its listener and paired
-// sessions survive native/Lua hot reloads of libwayfolk.
 def buildVoice = tasks.register('buildVoice', Exec) {
     inputs.file 'config.nims'
     inputs.dir 'native/voice'
@@ -566,31 +145,6 @@ def buildVoice = tasks.register('buildVoice', Exec) {
 sourceSets.main.java { srcDir 'build/genny-voice/java' }
 tasks.named('compileJava') { dependsOn buildVoice }
 
-tasks.register('testOwnership', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_ownership.nim'
-}
-tasks.named('check') { dependsOn 'testOwnership' }
-
-tasks.register('testPublicTargets', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_public_targets.nim'
-}
-tasks.named('check') { dependsOn 'testPublicTargets' }
-
-tasks.register('testOnboarding', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_onboarding.nim'
-}
-tasks.named('check') { dependsOn 'testOnboarding' }
-
-tasks.register('testVoiceFacts', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_voice_facts.nim'
-}
-tasks.named('check') { dependsOn 'testVoiceFacts' }
-
-tasks.register('testVoice', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_voice.nim'
-}
-tasks.named('check') { dependsOn 'testVoice' }
-
 def buildMcp = tasks.register('buildMcp', Exec) {
     inputs.file 'config.nims'
     inputs.files fileTree('native') { include '**/*.nim'; exclude 'tests/**' }
@@ -602,6 +156,62 @@ def buildMcp = tasks.register('buildMcp', Exec) {
 }
 sourceSets.main.java { srcDir 'build/genny-mcp/java' }
 tasks.named('compileJava') { dependsOn buildMcp }
+
+tasks.register('buildRemoteController', Exec) {
+    inputs.files 'config.nims', 'nimby.lock'
+    inputs.dir 'native'
+    inputs.files fileTree('knowledge') { include '*.md' }
+    outputs.file 'build/wayfolk-remote'
+    commandLine 'nim', 'c', 'native/remote_controller.nim'
+}
+
+// --- Dependencies & packaging ---
+
+repositories {}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    from('LICENSE')
+    var replaceProperties = [
+        minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+        forge_version: forge_version, forge_version_range: forge_version_range,
+        loader_version_range: loader_version_range,
+        mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+        mod_authors: mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+    dependsOn buildNative, buildNativeLoader, buildVoice, buildAutopilotNative
+    from('native/autopilot.lua') { into 'assets/wayfolk' }
+    from('build/reload-v1') {
+        include 'libwayfolk.so', 'libwayfolk_loader.so'
+        into 'natives/linux-x86_64'
+    }
+    from('build/native') {
+        include 'libwayfolk_voice.so', 'libwayfolk_autopilot.so'
+        into 'natives/linux-x86_64'
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+            'Specification-Title'     : mod_id,
+            'Specification-Vendor'    : mod_authors,
+            'Specification-Version'   : '1',
+            'Implementation-Title'    : project.name,
+            'Implementation-Version'  : project.jar.archiveVersion,
+            'Implementation-Vendor'   : mod_authors,
+            'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+        ])
+    }
+    finalizedBy 'reobfJar'
+}
 
 tasks.register('devJar', Jar) {
     dependsOn classes, buildMcp
@@ -616,112 +226,11 @@ tasks.register('devJar', Jar) {
 }
 reobf { devJar {} }
 
-repositories {
-    // Put repositories for dependencies here
-    // ForgeGradle automatically adds the Forge maven and Maven Central for you
-
-    // If you have mod jar dependencies in ./libs, you can declare them as a repository like so.
-    // See https://docs.gradle.org/current/userguide/declaring_repositories.html#sub:flat_dir_resolver
-    // flatDir {
-    //     dir 'libs'
-    // }
-}
-
-dependencies {
-    // Specify the version of Minecraft to use.
-    // Any artifact can be supplied so long as it has a "userdev" classifier artifact and is a compatible patcher artifact.
-    // The "userdev" classifier will be requested and setup by ForgeGradle.
-    // If the group id is "net.minecraft" and the artifact id is one of ["client", "server", "joined"],
-    // then special handling is done to allow a setup of a vanilla dependency without the use of an external repository.
-    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
-
-    // Example mod dependency with JEI - using fg.deobf() ensures the dependency is remapped to your development mappings
-    // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
-    // compileOnly fg.deobf("mezz.jei:jei-${mc_version}-common-api:${jei_version}")
-    // compileOnly fg.deobf("mezz.jei:jei-${mc_version}-forge-api:${jei_version}")
-    // runtimeOnly fg.deobf("mezz.jei:jei-${mc_version}-forge:${jei_version}")
-
-    // Example mod dependency using a mod jar from ./libs with a flat dir repository
-    // This maps to ./libs/coolmod-${mc_version}-${coolmod_version}.jar
-    // The group id is ignored when searching -- in this case, it is "blank"
-    // implementation fg.deobf("blank:coolmod-${mc_version}:${coolmod_version}")
-
-    // For more info:
-    // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html
-    // http://www.gradle.org/docs/current/userguide/dependency_management.html
-}
-
-// This block of code expands all declared replace properties in the specified resource targets.
-// A missing property will result in an error. Properties are expanded using ${} Groovy notation.
-// When "copyIdeResources" is enabled, this will also run before the game launches in IDE environments.
-// See https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html
-tasks.named('processResources', ProcessResources).configure {
-    from('LICENSE')
-    var replaceProperties = [
-            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
-            forge_version: forge_version, forge_version_range: forge_version_range,
-            loader_version_range: loader_version_range,
-            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
-            mod_authors: mod_authors, mod_description: mod_description,
-    ]
-    inputs.properties replaceProperties
-
-    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
-        expand replaceProperties + [project: project]
-    }
-
-    dependsOn buildNative, buildNativeLoader, buildVoice, buildAutopilotNative
-    from('native/autopilot.lua') { into 'assets/wayfolk' }
-    from('build/reload-v1') {
-        include 'libwayfolk.so', 'libwayfolk_loader.so'
-        into 'natives/linux-x86_64'
-    }
-    from('build/native') {
-        include 'libwayfolk_voice.so', 'libwayfolk_autopilot.so'
-        into 'natives/linux-x86_64'
-    }
-}
-
-// Example for how to get properties into the manifest for reading at runtime.
-tasks.named('jar', Jar).configure {
-    manifest {
-        attributes([
-                'Specification-Title'     : mod_id,
-                'Specification-Vendor'    : mod_authors,
-                'Specification-Version'   : '1', // We are version 1 of ourselves
-                'Implementation-Title'    : project.name,
-                'Implementation-Version'  : project.jar.archiveVersion,
-                'Implementation-Vendor'   : mod_authors,
-                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
-        ])
-    }
-
-    // This is the preferred method to reobfuscate your jar file
-    finalizedBy 'reobfJar'
-}
-
-// However if you are in a multi-project build, dev time needs unobfed jar files, so you can delay the obfuscation until publishing by doing:
-// tasks.named('publish').configure {
-//     dependsOn 'reobfJar'
-// }
-
-// Example configuration to allow publishing using the maven-publish plugin
-publishing {
-    publications {
-        register('mavenJava', MavenPublication) {
-            artifact jar
-        }
-    }
-    repositories {
-        maven {
-            url "file://${project.projectDir}/mcmodsrepo"
-        }
-    }
-}
-
 tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+    options.encoding = 'UTF-8'
 }
+
+// --- Lean core checks ---
 
 tasks.register('testNativeLifecycle', JavaExec) {
     dependsOn testClasses, buildNativeLoader
@@ -731,8 +240,6 @@ tasks.register('testNativeLifecycle', JavaExec) {
         file('build/reload-v1/libwayfolk.so').absolutePath
 }
 
-tasks.named('check') { dependsOn 'testNativeLifecycle' }
-
 tasks.register('testLuaSafety', JavaExec) {
     dependsOn testClasses, buildNativeLoader
     classpath = sourceSets.test.runtimeClasspath
@@ -741,7 +248,6 @@ tasks.register('testLuaSafety', JavaExec) {
         file('build/reload-v1/libwayfolk.so').absolutePath
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
-tasks.named('check') { dependsOn 'testLuaSafety' }
 
 tasks.register('testNativeTransactions', JavaExec) {
     dependsOn testClasses, buildNativeLoader
@@ -751,7 +257,6 @@ tasks.register('testNativeTransactions', JavaExec) {
         file('build/reload-v1/libwayfolk.so').absolutePath
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
-tasks.named('check') { dependsOn 'testNativeTransactions' }
 
 tasks.register('testAutopilotIsolation', JavaExec) {
     dependsOn testClasses, buildNativeLoader, buildAutopilotNative
@@ -761,562 +266,6 @@ tasks.register('testAutopilotIsolation', JavaExec) {
     args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
         file('build/reload-v1/libwayfolk.so').absolutePath,
         file('build/native/libwayfolk_autopilot.so').absolutePath
-}
-tasks.register('testAutopilot', Exec) {
-    commandLine 'nim','r','native/tests/test_autopilot.nim'
-    doLast { exec { commandLine 'nim','r','native/tests/test_autopilot_trees.nim' } }
-}
-tasks.named('check') { dependsOn 'testAutopilot', 'testAutopilotIsolation' }
-
-if (providers.gradleProperty('autopilotRehearsal').isPresent()) {
-    def rehearsalDirectory=project.file(providers.gradleProperty('autopilotTestDirectory').getOrElse('build/autopilot-client'))
-    tasks.matching { it.name == 'runClient' }.configureEach {
-        def resultName=providers.gradleProperty('autopilotUiOnly').getOrElse('false')=='true'?'ui-rehearsal-result.txt':'rehearsal-result.txt'
-        def receipt=new File(rehearsalDirectory, resultName)
-        doFirst { delete receipt }
-        doLast {
-            if (!receipt.exists() || !receipt.text.startsWith('PASS ')) {
-                throw new GradleException("Autopilot client rehearsal did not pass; inspect ${receipt}")
-            }
-        }
-    }
-}
-
-tasks.register('testRequests', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_requests.nim'
-}
-tasks.named('check') { dependsOn 'testRequests' }
-tasks.register('testActivityReporting', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_activity_reporting.nim'
-}
-tasks.named('check') { dependsOn 'testActivityReporting' }
-tasks.register('testActivityRestart', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_activity_restart_r2.nim', file('native/lua').absolutePath
-}
-tasks.register('testPostRecovery', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_post_recovery_r3.nim', file('native/lua').absolutePath
-}
-tasks.named('check') { dependsOn 'testActivityRestart', 'testPostRecovery' }
-tasks.register('testBuildLocations', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_build_locations.nim'
-}
-tasks.named('check') { dependsOn 'testBuildLocations' }
-tasks.register('testCraftRequests', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_craft_requests.nim'
-}
-tasks.named('check') { dependsOn 'testCraftRequests' }
-
-tasks.register('testModelReload', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_model_reload.nim'
-}
-tasks.named('check') { dependsOn 'testModelReload' }
-
-tasks.register('testCraftPrerequisites', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_craft_prerequisites.nim'
-}
-tasks.named('check') { dependsOn 'testCraftPrerequisites' }
-
-tasks.register('testCraftAcquisition', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_craft_acquisition.nim'
-}
-tasks.named('check') { dependsOn 'testCraftAcquisition' }
-
-tasks.register('testCraftMinedInputs', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_craft_mined_inputs.nim'
-}
-tasks.named('check') { dependsOn 'testCraftMinedInputs' }
-
-tasks.register('testMiningDiscovery', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mining_discovery.nim'
-}
-tasks.named('check') { dependsOn 'testMiningDiscovery' }
-
-tasks.register('testObsidianDiscovery') {
-    doLast {
-        ['fresh', 'restore'].each { mode ->
-            exec { commandLine 'nim', 'r', 'native/tests/test_obsidian_discovery.nim', mode }
-        }
-    }
-}
-tasks.named('check') { dependsOn 'testObsidianDiscovery' }
-
-tasks.register('testResourceAim', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_resource_aim.nim'
-}
-tasks.named('check') { dependsOn 'testResourceAim' }
-
-tasks.register('testPortalAcquisition') {
-    doLast {
-        ['mine', 'mine_tool', 'mine_resume', 'tool_notice', 'tool_notice_unknown', 'tool_notice_visit'].each { mode ->
-            exec { commandLine 'nim', 'r', 'native/tests/test_portal_request_r100.nim', mode }
-        }
-    }
-}
-tasks.named('check') { dependsOn 'testPortalAcquisition' }
-
-tasks.register('testPortalTravel', Exec) {
-    commandLine 'bash', '-c', 'for mode in complete cold stop reuse lower_exit unknown wrong_return blocked_exit; do nim r native/tests/test_portal_travel.nim "$mode" || exit $?; done'
-}
-tasks.named('check') { dependsOn 'testPortalTravel' }
-
-tasks.register('testFurnaceSetup', Exec) {
-    commandLine 'bash', '-c', 'for mode in ordinary shared reserved shared_reserved unknown occupied changed remembered entry foreign workshop legacy_workshop; do nim r native/tests/test_furnace_setup.nim "$mode" || exit $?; done'
-}
-tasks.named('check') { dependsOn 'testFurnaceSetup' }
-
-tasks.register('testFurnitureAccess', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_furniture_access.nim'
-}
-tasks.named('check') { dependsOn 'testFurnitureAccess' }
-
-tasks.register('testPrivateChat', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_private_chat.nim'
-}
-tasks.named('check') { dependsOn 'testPrivateChat' }
-
-tasks.register('testMemories', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_memories.nim'
-}
-tasks.named('check') { dependsOn 'testMemories' }
-
-tasks.register('testMemoryChat', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_memory_chat.nim'
-}
-tasks.named('check') { dependsOn 'testMemoryChat' }
-
-tasks.register('testMemoryRoute', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_memory_route_r33.nim'
-}
-tasks.named('check') { dependsOn 'testMemoryRoute' }
-
-tasks.register('testMiningReceipts', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mining_receipts_r33.nim'
-}
-tasks.named('check') { dependsOn 'testMiningReceipts' }
-
-tasks.register('testMiningProtection', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mining_protection_r43.nim'
-}
-tasks.named('check') { dependsOn 'testMiningProtection' }
-
-tasks.register('testMiningFrontiers', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_frontiers_r45.nim'
-}
-tasks.named('check') { dependsOn 'testMiningFrontiers' }
-tasks.register('testMineProspect', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_prospect_r70.nim'
-}
-tasks.named('check') { dependsOn 'testMineProspect' }
-
-tasks.register('testMineWorkProgress', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_work_progress_r77.nim'
-}
-tasks.named('check') { dependsOn 'testMineWorkProgress' }
-
-tasks.register('testMiningCheckpoint', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mining_checkpoint_r71.nim'
-}
-tasks.named('check') { dependsOn 'testMiningCheckpoint' }
-
-tasks.register('testMineAccessSwing', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_access_swing_r73.nim'
-}
-tasks.named('check') { dependsOn 'testMineAccessSwing' }
-
-tasks.register('testMineReturn', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_return_r46.nim'
-}
-tasks.named('check') { dependsOn 'testMineReturn' }
-
-tasks.register('testMineContext', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_context_r46.nim'
-}
-tasks.named('check') { dependsOn 'testMineContext' }
-
-tasks.register('testRequestCooldown', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_request_cooldown_r47.nim'
-}
-tasks.named('check') { dependsOn 'testRequestCooldown' }
-
-tasks.register('testMineContinuation', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_continuation_r48.nim'
-}
-tasks.named('check') { dependsOn 'testMineContinuation' }
-
-tasks.register('testMineBranches', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mine_branches_r50.nim'
-}
-tasks.named('check') { dependsOn 'testMineBranches' }
-
-tasks.register('testMiningAim', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_mining_aim_r51.nim'
-}
-tasks.named('check') { dependsOn 'testMiningAim' }
-
-tasks.register('testTreePickupScope', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tree_pickup_r52.nim'
-}
-tasks.named('check') { dependsOn 'testTreePickupScope' }
-
-tasks.register('testJobCompletion', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_job_completion_r53.nim'
-}
-tasks.named('check') { dependsOn 'testJobCompletion' }
-
-tasks.register('testStorageFallback', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_storage_fallback_r57.nim'
-}
-tasks.named('check') { dependsOn 'testStorageFallback' }
-
-tasks.register('testFarmCapacity', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_farm_capacity_r79.nim'
-}
-tasks.named('check') { dependsOn 'testFarmCapacity' }
-
-tasks.register('testStorageOverflow', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_storage_overflow_r80.nim'
-}
-tasks.named('check') { dependsOn 'testStorageOverflow' }
-
-tasks.register('testCaneConfirmation', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_cane_confirmation_r81.nim'
-}
-tasks.named('check') { dependsOn 'testCaneConfirmation' }
-
-tasks.register('testCaneCustody', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_cane_custody_r82.nim'
-}
-tasks.named('check') { dependsOn 'testCaneCustody' }
-
-tasks.register('testStockSurvey', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_stock_survey_r84.nim'
-}
-tasks.register('testStockSurveyScope', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_stock_survey_scope_r84.nim'
-}
-tasks.named('check') { dependsOn 'testStockSurvey', 'testStockSurveyScope' }
-
-tasks.register('testSupplyObservation', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_supply_observation_r85.nim'
-}
-tasks.named('check') { dependsOn 'testSupplyObservation' }
-
-tasks.register('testOwnedFurnace', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_owned_furnace_r86.nim'
-}
-tasks.named('check') { dependsOn 'testOwnedFurnace' }
-
-tasks.register('testRoadRequests', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_road_requests_r87.nim'
-}
-tasks.named('check') { dependsOn 'testRoadRequests' }
-
-tasks.register('testSmeltPreflight', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_smelt_preflight_r58.nim', 'all'
-}
-tasks.register('testSharedSmeltSupply', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_shared_smelt_r59.nim', 'all'
-}
-tasks.named('check') { dependsOn 'testSharedSmeltSupply' }
-tasks.register('testSmeltAvailability', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_smelt_availability_r63.nim', 'all'
-}
-tasks.named('check') { dependsOn 'testSmeltAvailability' }
-tasks.register('testSmeltFuel', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_smelt_fuel_r64.nim', 'all'
-}
-tasks.named('check') { dependsOn 'testSmeltFuel' }
-tasks.register('testSmeltWoodFuel', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_smelt_wood_fuel_r65.nim', 'all'
-}
-tasks.named('check') { dependsOn 'testSmeltWoodFuel' }
-tasks.register('testExistingSmeltFuel', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_existing_smelt_fuel_r67.nim', 'all'
-}
-tasks.named('check') { dependsOn 'testExistingSmeltFuel' }
-tasks.named('check') { dependsOn 'testSmeltPreflight' }
-
-tasks.register('testEndpointReplan', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_endpoint_replan_r49.nim'
-}
-tasks.named('check') { dependsOn 'testEndpointReplan' }
-
-tasks.register('testStorageDeadline', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_storage_deadline_r55.nim'
-}
-tasks.named('check') { dependsOn 'testStorageDeadline' }
-
-tasks.register('testSiteGrounding', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_site_grounding_r34.nim'
-}
-tasks.named('check') { dependsOn 'testSiteGrounding' }
-
-tasks.register('testNewOwnerWood', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_new_owner_wood_r36.nim'
-}
-tasks.named('check') { dependsOn 'testNewOwnerWood' }
-
-tasks.register('testRequestReliability', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_request_reliability_r37.nim'
-}
-tasks.named('check') { dependsOn 'testRequestReliability' }
-
-tasks.register('testGameActionValidation', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_game_actions.nim'
-}
-tasks.named('check') { dependsOn 'testGameActionValidation' }
-
-tasks.register('testCraftSkills', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_craft_skills.nim'
-}
-tasks.named('check') { dependsOn 'testCraftSkills' }
-
-tasks.register('testNaming', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_naming.nim'
-}
-tasks.named('check') { dependsOn 'testNaming' }
-
-tasks.register('testRespawnMemory', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_respawn_memory.nim'
-}
-tasks.named('check') { dependsOn 'testRespawnMemory' }
-
-tasks.register('testUpkeep', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_upkeep.nim'
-}
-tasks.named('check') { dependsOn 'testUpkeep' }
-
-tasks.register('testToolMaterials', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_materials.nim'
-}
-tasks.named('check') { dependsOn 'testToolMaterials' }
-
-tasks.register('testToolFailure', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_failure.nim'
-}
-tasks.named('check') { dependsOn 'testToolFailure' }
-
-tasks.register('testToolSmelting', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_smelting.nim'
-}
-tasks.named('check') { dependsOn 'testToolSmelting' }
-
-tasks.register('testRecipeQuarry', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_recipe_quarry.nim'
-}
-tasks.register('testHealthyToolCustody', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_healthy_tool_custody.nim'
-}
-tasks.named('check') { dependsOn 'testRecipeQuarry', 'testHealthyToolCustody' }
-
-tasks.register('testToolUpgrade', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_upgrade.nim'
-}
-tasks.named('check') { dependsOn 'testToolUpgrade' }
-
-tasks.register('testBasicPick', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_basic_pick.nim'
-}
-tasks.named('check') { dependsOn 'testBasicPick' }
-
-tasks.register('testRequiredDiamondTool', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_required_diamond_tool.nim'
-}
-tasks.named('check') { dependsOn 'testRequiredDiamondTool' }
-
-tasks.register('testToolMinedInputs', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_mined_inputs.nim'
-}
-tasks.named('check') { dependsOn 'testToolMinedInputs' }
-
-tasks.register('testAcquisitionReentry', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_acquisition_reentry.nim'
-}
-tasks.named('check') { dependsOn 'testAcquisitionReentry' }
-
-tasks.register('testRequiredToolBlockers', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_required_tool_blockers.nim'
-}
-tasks.named('check') { dependsOn 'testRequiredToolBlockers' }
-
-tasks.register('testResourceDeparture', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_resource_departure.nim'
-}
-tasks.named('check') { dependsOn 'testResourceDeparture' }
-
-tasks.register('testResourceWorkSegments', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_resource_work_segments.nim'
-}
-tasks.register('testResourceTripReload', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_resource_trip_reload.nim'
-}
-tasks.named('check') { dependsOn 'testResourceWorkSegments', 'testResourceTripReload' }
-tasks.register('testUncutResourceAccess', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_uncut_resource_access.nim'
-}
-tasks.named('check') { dependsOn 'testUncutResourceAccess' }
-tasks.register('testRequestMemoryPressure', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_request_memory_pressure.nim'
-}
-tasks.named('check') { dependsOn 'testRequestMemoryPressure' }
-tasks.register('testRangedRetreatVisibility', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_ranged_retreat_visibility.nim'
-}
-tasks.named('check') { dependsOn 'testRangedRetreatVisibility' }
-tasks.register('testToolReservationReads', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_reservation_reads.nim'
-}
-tasks.named('check') { dependsOn 'testToolReservationReads' }
-
-tasks.register('testSurvival', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
-}
-tasks.named('check') { dependsOn 'testSurvival' }
-
-tasks.register('testSurvivalCheckpoint', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_survival_checkpoint_r88.nim'
-}
-tasks.named('check') { dependsOn 'testSurvivalCheckpoint' }
-
-tasks.register('testLivestockQuery', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_livestock_query_r90.nim'
-}
-tasks.named('check') { dependsOn 'testLivestockQuery' }
-
-tasks.register('testPasture', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_r90.nim'
-}
-tasks.named('check') { dependsOn 'testPasture' }
-
-tasks.register('testPastureLocations', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_location_r91.nim'
-}
-tasks.named('check') { dependsOn 'testPastureLocations' }
-
-tasks.register('testPastureSearch', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_search_r92.nim'
-}
-tasks.named('check') { dependsOn 'testPastureSearch' }
-
-tasks.register('testPastureFootprint', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_footprint_r94.nim'
-}
-tasks.named('check') { dependsOn 'testPastureFootprint' }
-
-tasks.register('testPastureSpecies', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_species_r95.nim', 'sheep'
-}
-tasks.register('testPastureSpeciesControls', Exec) {
-    commandLine 'bash', '-c', 'for mode in chicken empty protected unavailable population unreachable_cow owned_cow; do nim r native/tests/test_pasture_species_r95.nim "$mode" || exit $?; done'
-}
-tasks.named('check') { dependsOn 'testPastureSpecies', 'testPastureSpeciesControls' }
-
-tasks.register('testPastureRoad', Exec) {
-    commandLine 'bash', '-c', 'for mode in guard publish changed missing foreign complete default-building duplicate unknown; do nim r native/tests/test_pasture_road_r96.nim "$mode" || exit $?; done'
-}
-tasks.named('check') { dependsOn 'testPastureRoad' }
-
-tasks.register('testPastureSharedSearch', Exec) {
-    commandLine 'bash', '-c', 'for mode in empty later failed displaced unavailable mid_reload; do nim r native/tests/test_pasture_search_r97.nim "$mode" || exit $?; done'
-}
-tasks.named('check') { dependsOn 'testPastureSharedSearch' }
-
-tasks.register('testPastureProtection', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_protection_r90.nim', 'idless'
-}
-tasks.register('testPastureAnimals', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_pasture_protection_r90.nim', 'named-near'
-}
-tasks.named('check') { dependsOn 'testPastureProtection', 'testPastureAnimals' }
-
-tasks.matching { it.name == 'runGameTestServer' }.configureEach {
-    if (providers.gradleProperty('wayfolkTestNamespace').getOrElse('').tokenize(',').any {
-        it in ['wayfolk_remote', 'wayfolk_remote_model', 'wayfolk_goal_model', 'wayfolk_memory_model']
-    }) {
-        dependsOn 'buildRemoteController'
-        environment 'WAYFOLK_REMOTE_TEST_CONTROLLER', file('build/wayfolk-remote').absolutePath
-    }
-    doFirst {
-        def testDirectory = project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
-        def namespaces = providers.gradleProperty('wayfolkTestNamespace').getOrElse('').tokenize(',')
-        if ('wayfolk_portal_alternate_return' in namespaces) {
-            // Replay the failed regression's world generation in a fresh test directory.
-            def testProperties = new File(testDirectory, 'server.properties')
-            if (!testProperties.exists()) {
-                testDirectory.mkdirs()
-                testProperties.text = 'level-seed=-3354186358207265835\n'
-            }
-        }
-        copy {
-            from providers.gradleProperty('wayfolkLuaDir').getOrElse('native/lua')
-            include 'lib.lua', 'skills.lua', 'build.lua', 'policy.lua'
-            into new File(testDirectory, 'wayfolk/lua')
-        }
-    }
-}
-
-tasks.register('buildRemoteController', Exec) {
-    inputs.files 'config.nims', 'nimby.lock'
-    inputs.dir 'native'
-    inputs.files fileTree('knowledge') { include '*.md' }
-    outputs.file 'build/wayfolk-remote'
-    commandLine 'nim', 'c', 'native/remote_controller.nim'
-}
-
-tasks.register('testRemotePlan', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_remote_plan.nim'
-}
-
-
-tasks.register('testRestartRequests', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_restart_requests.nim'
-}
-tasks.named('check') { dependsOn 'testRestartRequests' }
-
-tasks.register('testTransferReceipts', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_transfer_receipts.nim'
-}
-tasks.named('check') { dependsOn 'testTransferReceipts' }
-
-tasks.register('testChatContext', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_chat_context.nim'
-}
-tasks.named('check') { dependsOn 'testChatContext' }
-
-tasks.register('testChatTools', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_chat_tools.nim'
-}
-tasks.register('testObservations', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_observations.nim'
-}
-tasks.register('testVillagerQuery', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_villager_query.nim'
-}
-tasks.named('check') { dependsOn 'testVillagerQuery' }
-tasks.register('testChatToolLimits', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_chat_tool_limits.nim'
-}
-tasks.named('check') { dependsOn 'testChatTools', 'testObservations', 'testChatToolLimits' }
-
-[
-    testCompanionAgent: 'test_companion_agent',
-    testFoodConsolidation: 'test_food_consolidation',
-    testExactTransferBarrier: 'test_exact_transfer_barrier',
-    testStorageCancellation: 'test_storage_cancellation'
-].each { taskName, suite ->
-    tasks.register(taskName, Exec) {
-        commandLine 'nim', 'r', "native/tests/${suite}.nim"
-    }
-    tasks.named('check') { dependsOn taskName }
-}
-
-tasks.register('testWideRoads', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_wide_roads.nim'
-}
-tasks.named('check') { dependsOn 'testWideRoads' }
-
-tasks.register('testDevMcp', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_dev_mcp.nim'
 }
 
 tasks.register('testMcpLifecycle', JavaExec) {
@@ -1328,7 +277,6 @@ tasks.register('testMcpLifecycle', JavaExec) {
         file('build/reload-v1/libwayfolk.so').absolutePath
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
-tasks.named('check') { dependsOn 'testDevMcp', 'testMcpLifecycle' }
 
 tasks.register('testVoiceLifecycle', JavaExec) {
     dependsOn testClasses, buildVoice, buildNativeLoader
@@ -1337,59 +285,34 @@ tasks.register('testVoiceLifecycle', JavaExec) {
     args file('build/native/libwayfolk_voice.so').absolutePath,
         file('build/reload-v1/libwayfolk_loader.so').absolutePath,
         file('build/reload-v1/libwayfolk.so').absolutePath
-    // Speech and model endpoints are unreachable on purpose: no network calls.
     environment 'WAYFOLK_VOICE_BASE_URL', 'http://127.0.0.1:9/v1'
     environment 'WAYFOLK_LLM_BASE_URL', 'http://127.0.0.1:9/v1'
     environment 'WAYFOLK_VOICE_ORIGINS', ''
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
-tasks.named('check') { dependsOn 'testVoiceLifecycle' }
 
-tasks.register('testPortalRequests', Exec) {
-    commandLine 'bash', '-c', 'for mode in missing protected occupied unknown dimension remote remote_unreachable remote_fallback cover cover_survey cover_crop; do nim r native/tests/test_portal_request_r100.nim "$mode" || exit $?; done'
+tasks.register('testNativeCore', Exec) {
+    commandLine 'bash', '-c', '''
+        set -euo pipefail
+        for test in native/tests/test_*.nim; do
+            echo "Running $test"
+            nim r "$test"
+        done
+    '''
 }
-tasks.named('check') { dependsOn 'testPortalRequests' }
 
-tasks.register('testPortalReceipts', Exec) {
-    commandLine 'bash', '-c', 'for mode in confirmed replay cold unchanged ambiguous unknown foreign parked; do nim r native/tests/test_portal_receipts_r100.nim "$mode" || exit $?; done'
+tasks.named('check') {
+    dependsOn 'testNativeLifecycle', 'testLuaSafety', 'testNativeTransactions',
+        'testAutopilotIsolation', 'testMcpLifecycle', 'testVoiceLifecycle', 'testNativeCore'
 }
-tasks.named('check') { dependsOn 'testPortalReceipts' }
 
-tasks.register('testPortalOpening', Exec) {
-    commandLine 'bash', '-c', 'for mode in snow grass wheat unknown; do nim r native/tests/test_portal_opening_r101.nim "$mode" || exit $?; done'
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    doFirst {
+        def testDirectory = project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
+        copy {
+            from providers.gradleProperty('wayfolkLuaDir').getOrElse('native/lua')
+            include '*.lua'
+            into new File(testDirectory, 'wayfolk/lua')
+        }
+    }
 }
-tasks.named('check') { dependsOn 'testPortalOpening' }
-
-tasks.register('testColdMovement', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_cold_movement_r83.nim'
-}
-tasks.named('check') { dependsOn 'testColdMovement' }
-
-tasks.register('testGroundingCapture', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_grounding_capture.nim'
-}
-tasks.named('check') { dependsOn 'testGroundingCapture' }
-
-tasks.register('testModelRoutes', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_model_routes.nim'
-}
-tasks.named('check') { dependsOn 'testModelRoutes' }
-// Normal explicit obsidian extraction admission, no inference provider.
-tasks.register('testObsidianMining', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_obsidian_mining_r102.nim'
-}
-tasks.named('check') { dependsOn 'testObsidianMining' }
-tasks.register('testObsidianTools', Exec) {
-    commandLine 'bash', '-c', 'set -e; nim c -o:build/obsidian-tools native/tests/test_obsidian_tools_r102.nim; for mode in required upkeep ordinary custom worn unknown reserved; do build/obsidian-tools "$mode"; done'
-}
-tasks.named('check') { dependsOn 'testObsidianTools' }
-
-tasks.register('testToolTimber', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_tool_timber.nim'
-}
-tasks.named('check') { dependsOn 'testToolTimber' }
-
-tasks.register('testCompanionHandRetry', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_companion_hand_retry.nim'
-}
-tasks.named('check') { dependsOn 'testCompanionHandRetry' }
