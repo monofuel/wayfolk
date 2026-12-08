@@ -547,6 +547,27 @@ do
 end
 
 do
+  local cut={x=2,y=64,z=3,block='iron_ore',stage='breaking',before=2,tool='stone_pickaxe',
+    toolSlot=1,damage=0,maxDamage=131,stand={x=.5,y=64,z=2.5}}
+  local step={cut=cut,breaks=2,harvested=5,count=8,mineOrigin={x=1,y=64,z=2}}
+  local pick={slot=1,item='stone_pickaxe',count=1,custom=false,damage=1,maxDamage=131}
+  assert(nativeCommitResourceCut(step,cut,nil,{pick}):find('unavailable',1,true))
+  assert(nativeCommitResourceCut(step,cut,{block='void_air'},{pick}):find('unavailable',1,true))
+  assert(nativeCommitResourceCut(step,cut,{block='iron_ore'},{pick}):find('has not opened',1,true))
+  assert(nativeCommitResourceCut(step,cut,{block='granite'},{pick}):find('changed',1,true))
+  assert(nativeCommitResourceCut(step,{}, {block='air'},{pick}):find('pending extraction changed',1,true))
+  pick.slot=2
+  assert(nativeCommitResourceCut(step,cut,{block='air'},{pick}):find('tool-use',1,true))
+  pick.slot=1
+  assert(cut.stage=='breaking' and step.breaks==2 and step.harvested==5)
+  local issue,applied=nativeCommitResourceCut(step,cut,{block='cave_air'},{pick})
+  assert(issue=='' and applied and step.cut==cut and cut.stage=='pickup' and step.breaks==3)
+  issue,applied=nativeCommitResourceCut(step,cut,nil,nil)
+  assert(issue=='' and not applied and step.breaks==3 and step.harvested==5 and cut.stand.z==2.5
+    and step.mineOrigin.x==1 and cut.before==2)
+end
+
+do
   local stand={x=10.5,y=64,z=10.5,grounded=true}
   local dig={attempted={},heading={1,0},steps=1,opened={{block='dirt'}}}
   local candidates=nativeProspectCandidates(stand,dig.heading,dig.attempted)

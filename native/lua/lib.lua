@@ -3476,12 +3476,11 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
         local function bindTool(slot) return recordMiningUse(active,slot,function() persist(request) end) end
         local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource',nil,bindTool)
         if not ok then return false,why end
-      elseif seen.block~='air' and seen.block~='cave_air' then return false,'the retained mining block changed before its break was confirmed' end
-      local view=inspectInventory()
-      if not nativeConfirmMiningUse(active,view and view.items) then
-        return false,'the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction'
       end
-      active.stage='pickup';step.breaks=(step.breaks or 0)+1;persist(request)
+      local view=inspectInventory()
+      local issue,applied=nativeCommitResourceCut(step,active,inspectBlock(active.x,active.y,active.z),view and view.items)
+      if issue~='' then return false,issue end
+      if applied then persist(request) end
     end
     mining.collect(active,wanted)
     local ground,complete=pickup.oreDrops(active,wanted)

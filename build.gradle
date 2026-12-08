@@ -389,6 +389,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_access_wear/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_resource_cut_receipt/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_partly_open_access/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {

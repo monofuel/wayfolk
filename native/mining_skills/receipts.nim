@@ -1,7 +1,8 @@
 ## Preserve starting ore, observed drops, and confirmed request quantities.
 
 import
-  std/[algorithm, options, tables]
+  std/[algorithm, options, tables],
+  ./access
 
 type
   MineCounts* = Table[string, int]
@@ -154,6 +155,16 @@ proc miningPickupWork*(preexisting, recordedBreak: bool, expected: string,
   elif recordedBreak: pickupRecordedCut
   elif observed.get() == expected: pickupUncut
   else: pickupConfirmCut
+
+proc resourceCutIssue*(state: AccessCutState, confirmedUse: bool): string =
+  ## Require an open face and one observed ordinary tool use before pickup.
+  case state
+  of accessCutUnobserved: "the retained mining block is unavailable"
+  of accessCutIntact: "the retained mining block has not opened"
+  of accessCutChanged: "the retained mining block changed before its break was confirmed"
+  of accessCutOpen:
+    if confirmedUse: ""
+    else: "the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction"
 
 proc miningPickupUpdate*(receipt: MiningPickup, ordinary, total, ground, previous: MineCounts,
     complete: bool, target: MinedCell, minedBlocks, recordedCells: int): MiningPickupUpdate =

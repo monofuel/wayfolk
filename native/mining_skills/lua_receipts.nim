@@ -4,7 +4,7 @@ import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../navigation/[recorded_route_lua, recorded_routes],
-  ./[receipts, resource_trip]
+  ./[access, lua_tools, receipts, resource_trip]
 
 proc mineCounts(L: PState, index: cint): MineCounts =
   ## An absent map in an older saved request means no recorded quantity.
@@ -162,6 +162,31 @@ proc luaApplyMiningPickup(L: PState): cint {.cdecl.} =
   L.pushRecord(cut)
   2
 
+proc luaCommitResourceCut(L: PState): cint {.cdecl.} =
+  ## Advance the exact pending cut after a fresh world and ordinary-tool observation.
+  discard L.getfield(1, "cut")
+  let cut = L.gettop()
+  var reason: string
+  var applied = false
+  if L.kind(cut) != TTABLE or L.rawEqual(cut, 2) == 0:
+    reason = "the pending extraction changed before pickup"
+  elif L.textField(cut, "stage") == "breaking":
+    let observed = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
+    let state = if observed == "void_air": accessCutUnobserved
+      else: accessCutState(L.textField(cut, "block"), observed)
+    reason = resourceCutIssue(state, state == accessCutOpen and L.confirmedMiningUse(cut, 4))
+    if reason == "":
+      L.pushstring("pickup")
+      L.setfield(cut, "stage")
+      L.pushinteger(L.intField(1, "breaks").get(0) + 1)
+      L.setfield(1, "breaks")
+      applied = true
+  elif L.textField(cut, "stage") != "pickup":
+    reason = "the retained extraction has no confirmed cut phase"
+  L.pushstring(reason)
+  L.pushbool(applied)
+  2
+
 proc luaApplyResourcePickup(L: PState): cint {.cdecl.} =
   ## Credit ordinary gain once and clear the exact pending extraction on the same saved step.
   discard L.getfield(1, "cut")
@@ -309,6 +334,7 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
   L.register("nativePickupGroundState", luaPickupGroundState)
   L.register("nativeConfirmResourcePickup", luaConfirmResourcePickup)
+  L.register("nativeCommitResourceCut", luaCommitResourceCut)
   L.register("nativeApplyResourcePickup", luaApplyResourcePickup)
   L.register("nativeResourceTripAction", luaResourceTripAction)
   L.register("nativeResumeResourceTrip", luaResumeResourceTrip)
