@@ -36,6 +36,16 @@ type
   FieldStationCraftReceipt* = enum
     stationStepCrafted, stationRecheckSources, stationStepBlocked
 
+  FieldFurnacePreparationAction* = enum
+    craftFieldFurnace, quarryFieldFurnaceStone, fieldFurnaceMaterialsUnavailable
+
+  FieldFurnacePreparation* = object
+    action*: FieldFurnacePreparationAction
+    count*, heldStone*: int
+
+const
+  FieldFurnaceCobblestoneLimit = 8
+
 proc recipePreparation*(fieldSmelting: bool; quarry: Option[QuarryPreparation]): RecipePreparation =
   ## Reconcile the preparation already in progress before planning fresh stock.
   if fieldSmelting: return resumeFieldSmelting
@@ -89,6 +99,24 @@ proc fieldStationCraftReceipt*(crafted, sourcesChanged: bool): FieldStationCraft
   if crafted: stationStepCrafted
   elif sourcesChanged: stationRecheckSources
   else: stationStepBlocked
+
+proc fieldFurnacePreparation*(steps: openArray[CraftStep]; gap: Option[MissingIngredient];
+    plannedStone: int; quarryRetained: bool): FieldFurnacePreparation =
+  ## Admit the observed furnace recipe or one bounded fresh cobblestone prerequisite.
+  if steps.len == 1 and steps[0].plan.isSome:
+    return FieldFurnacePreparation(action: craftFieldFurnace)
+  if quarryRetained or gap.isNone:
+    return FieldFurnacePreparation(action: fieldFurnaceMaterialsUnavailable)
+  let missing = gap.get()
+  if missing.count notin 1..FieldFurnaceCobblestoneLimit or not missing.accepted.getOrDefault("cobblestone"):
+    return FieldFurnacePreparation(action: fieldFurnaceMaterialsUnavailable)
+  FieldFurnacePreparation(action: quarryFieldFurnaceStone, count: missing.count,
+    heldStone: plannedStone + missing.count)
+
+proc replanFieldFurnaceSources*(sourcesChanged, placementPending, furnacePresent, transferPending,
+    quarryPending: bool): bool =
+  ## Drop a fresh source assumption only when no in-flight work still owns physical materials.
+  sourcesChanged and not (placementPending or furnacePresent or transferPending or quarryPending)
 
 proc recipeTimberProjection*(ordinary: Table[string, int], log: string, observed: int): Table[string, int] =
   ## Trial planning can use the selected trunk without crediting it as carried stock.

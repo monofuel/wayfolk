@@ -87,6 +87,15 @@ proc luaRequestRecipeBudget(L: PState): cint {.cdecl.} =
   L.pushRecord(observed.names)
   2
 
+proc luaFieldFurnaceMaterialBudget(L: PState): cint {.cdecl.} =
+  ## Transfer the confirmed ordinary slot and loaded census observations to the furnace budget.
+  proc retained(item: string): int =
+    ## Read the caller's current reserve while using this exact observation.
+    L.recipeAmount(3, item).get()
+
+  L.pushRecord(fieldFurnaceMaterialBudget(L.readCarriedStock(1), L.loadedRecipeCounts(2), retained))
+  1
+
 proc luaWorkshopStockBalance(L: PState): cint {.cdecl.} =
   ## Split known ordinary stock between usable carried items and holds still left in storage.
   L.pushRecord(workshopStockBalance(L.toWholeNumber(1).int, L.toWholeNumber(2).int))
@@ -148,6 +157,7 @@ proc registerRecipeBudget*(L: PState) =
   L.register("nativeWorkingStockFloor", luaWorkingStockFloor)
   L.register("nativeRecipeStockBudget", luaRecipeStockBudget)
   L.register("nativeRequestRecipeBudget", luaRequestRecipeBudget)
+  L.register("nativeFieldFurnaceMaterialBudget", luaFieldFurnaceMaterialBudget)
   L.register("nativeObservedRecipeBudget", luaObservedRecipeBudget)
   L.register("nativeWorkshopStockBalance", luaWorkshopStockBalance)
   L.register("nativeCharcoalCarriedLogs", luaCharcoalCarriedLogs)

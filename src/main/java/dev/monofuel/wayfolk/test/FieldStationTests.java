@@ -19,7 +19,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_field_station")
 @PrefixGameTestTemplate(false)
 public class FieldStationTests {
-    private enum Scenario { STOCK, TIMBER, PROTECTED, SMELT, SHARED_METAL, TWO_BATCHES, REMOVED_INPUT }
+    private enum Scenario { STOCK, TIMBER, PROTECTED, SMELT, QUARRY, SHARED_METAL, TWO_BATCHES, REMOVED_INPUT }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "field_station_supplied")
     public static void privateIronPickMakesItsOwnTable(GameTestHelper h) {
@@ -39,6 +39,11 @@ public class FieldStationTests {
     @GameTest(template = "empty64x16", timeoutTicks = 5000, batch = "field_station_smelting")
     public static void privateIronPickSmeltsRawIronWithoutBase(GameTestHelper h) {
         request(h, Scenario.SMELT);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 5000, batch = "field_station_quarry")
+    public static void privateIronPickQuarriesOnlyTheMissingFurnaceStone(GameTestHelper h) {
+        request(h, Scenario.QUARRY);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 5000, batch = "field_station_loaded_metal")
@@ -62,7 +67,8 @@ public class FieldStationTests {
         boolean removedInput = scenario == Scenario.REMOVED_INPUT;
         boolean sharedMetal = scenario == Scenario.SHARED_METAL;
         boolean twoBatches = scenario == Scenario.TWO_BATCHES;
-        boolean smelting = scenario == Scenario.SMELT || removedInput || sharedMetal || twoBatches;
+        boolean quarry = scenario == Scenario.QUARRY;
+        boolean smelting = scenario == Scenario.SMELT || quarry || removedInput || sharedMetal || twoBatches;
         int goal = twoBatches ? 3 : 1;
         int firstBatch = twoBatches ? 8 : 3;
         var server = h.getLevel().getServer();
@@ -74,11 +80,20 @@ public class FieldStationTests {
         var root = new BlockPos(11, 1, 7);
         var unreachableWood = new BlockPos(17, 1, 8);
         var metals = new BlockPos(36, 1, 7);
+        var firstStone = new BlockPos(8, 1, 8);
+        var secondStone = firstStone.east();
         h.setBlock(delivery, Blocks.CHEST);
         var namedOre = new ItemStack(Items.RAW_IRON, 4);
         namedOre.setHoverName(Component.literal("Keep the named ore"));
         var namedFuel = new ItemStack(Items.COAL, 2);
         namedFuel.setHoverName(Component.literal("Keep the named coal"));
+        if (quarry) {
+            NewOwnerWoodTests.label(h, delivery, "Tool Order");
+            for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+                h.setBlock(new BlockPos(x, 0, z), Blocks.DIRT);
+            h.setBlock(firstStone, Blocks.STONE);
+            h.setBlock(secondStone, Blocks.STONE);
+        }
         if (sharedMetal) {
             NewOwnerWoodTests.label(h, delivery, "Tool Order");
             // Open the eastern wall left by floor() and continue the supported corridor.
@@ -118,13 +133,14 @@ public class FieldStationTests {
             case TIMBER -> "FieldTimber";
             case PROTECTED -> "FieldGround";
             case SMELT -> "FieldOre";
+            case QUARRY -> "FieldQuarry";
             case SHARED_METAL -> "FieldShared";
             case TWO_BATCHES -> "FieldBatch";
             case REMOVED_INPUT -> "FieldMissing";
         };
         var owner = NewOwnerWoodTests.player(h, ownerName, new BlockPos(4, 1, 11));
         var actor = owner.getUUID().toString();
-        boolean namedDestination = timber || sharedMetal;
+        boolean namedDestination = timber || sharedMetal || quarry;
         String message = namedDestination ? "Make one iron pickaxe and put it in Tool Order."
             : twoBatches ? "Make three iron pickaxes and put them in shared storage."
             : "Make one iron pickaxe and put it in shared storage.";
@@ -207,8 +223,9 @@ public class FieldStationTests {
             personalIron.setHoverName(Component.literal("Keep my named raw iron"));
             inventory.setItem(6, personalIron);
         }
+        if (quarry) inventory.setItem(7, new ItemStack(Items.STONE_PICKAXE));
         h.runAfterDelay(3, () -> {
-            String setup = sharedMetal ? "" : WayfolkTests.legacyChestHint(h, "tools", delivery);
+            String setup = sharedMetal || quarry ? "" : WayfolkTests.legacyChestHint(h, "tools", delivery);
             if (protectedSite) {
                 var low = h.absolutePos(new BlockPos(2, 1, 4));
                 var high = h.absolutePos(new BlockPos(8, 1, 10));
@@ -227,7 +244,8 @@ public class FieldStationTests {
                   retryClock=deadline,retryAt=tick+36000,retryClockTick=tick+36000,actor='%s',recipient='%s',
                   outputs={{item='chest',count=1,delivered=0,ingredientReserve={oak_planks=4%s}}}}})
                 return not (settlement.get().buildings or {}).workshop and not memory.get('house') and not memory.get('furnace')
-                """.formatted(actor, actor, smelting ? ",raw_iron=2,coal=1" : ""))), "fixture starts with no base or furnace");
+                """.formatted(actor, actor, quarry ? ",raw_iron=2,coal=1,cobblestone=2"
+                    : smelting ? ",raw_iron=2,coal=1" : ""))), "fixture starts with no base or furnace");
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
             ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, actor);
@@ -309,6 +327,12 @@ public class FieldStationTests {
                         h.assertTrue("true".equals(WayfolkTests.lua(name, """
                             return storage.requestedOutstanding('raw_iron',true)==2 and not memory.get('metal_batch')
                             """)), "field input was recorded as communal or consumed another request's reserve");
+                        if (quarry) {
+                            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                                local w=memory.get('requests')[2].outputs[1].metalPreparation.stationStone
+                                return w and w.returned and w.step.harvested==2
+                                """)), "the two mined blocks were not returned to the owned furnace job");
+                        }
                         furnace[0] = p;
                         if (removedInput) {
                             block.getItem(0).shrink(1);
@@ -351,7 +375,8 @@ public class FieldStationTests {
                     && block.getItem(0).isEmpty() && block.getItem(2).isEmpty(), "field furnace did not finish its real input or collect its output");
                 h.assertTrue(WayfolkTests.count(name, Items.RAW_IRON) == 5 &&
                     inventory.getItem(6).hasCustomHoverName() && inventory.getItem(6).getCount() == 3 &&
-                    WayfolkTests.count(name, Items.COAL) == 1 && WayfolkTests.count(name, Items.COBBLESTONE) == 0 &&
+                    WayfolkTests.count(name, Items.COAL) == 1
+                    && WayfolkTests.count(name, Items.COBBLESTONE) == (quarry ? 2 : 0) &&
                     "true".equals(WayfolkTests.lua(name, """
                         local rows=memory.get('requests')
                         local reserve=rows[1].outputs[1].ingredientReserve
@@ -363,6 +388,22 @@ public class FieldStationTests {
                     local c=memory.get('requests')[2].outputs[1].fieldFurnace.cell
                     return c.x==%d and c.y==%d and c.z==%d
                     """.formatted(p.getX(), p.getY(), p.getZ()))), "the original field furnace site was not retained");
+            }
+            if (quarry) {
+                h.assertBlockPresent(Blocks.AIR, firstStone);
+                h.assertBlockPresent(Blocks.AIR, secondStone);
+                h.assertBlockPresent(Blocks.DIRT, firstStone.below());
+                h.assertBlockPresent(Blocks.DIRT, secondStone.below());
+                h.assertTrue(inventory.items.stream().anyMatch(s -> s.is(Items.STONE_PICKAXE) && s.getDamageValue() == 2),
+                    "the field furnace used anything other than the two actual stone cuts");
+                var target = h.absolutePos(delivery);
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local rows=memory.get('requests')
+                    local d=rows[2].outputs[1].destination
+                    return rows[1].outputs[1].ingredientReserve.cobblestone==2
+                      and d and d.x==%d and d.y==%d and d.z==%d
+                    """.formatted(target.getX(), target.getY(), target.getZ()))),
+                    "the other request's reserve or the original named destination changed");
             }
             if (sharedMetal) {
                 var stock = (Container) h.getBlockEntity(metals);

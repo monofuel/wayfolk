@@ -111,6 +111,43 @@ proc missingIngredient(L: PState, index: cint): MissingIngredient =
         result.accepted[L.toString(-2)] = true
       L.pop()
   L.settop(row)
+
+proc luaFieldFurnacePreparation(L: PState): cint {.cdecl.} =
+  ## Resolve the current furnace plan and a single observed recipe shortfall.
+  let
+    top = L.gettop()
+    quarry = L.toBool(3)
+    steps = if L.kind(1) == TTABLE: L.readCraftSteps(1, 1) else: @[]
+  var
+    gap: Option[MissingIngredient]
+    plannedStone = 0
+  if L.kind(2) == TTABLE and not L.boolField(2, "incomplete"):
+    if L.getfield(2, "missing") == TTABLE and L.rawLen(-1) == 1 and L.geti(-1, 1) == TTABLE:
+      gap = some(L.missingIngredient(L.absIndex(-1)))
+    discard L.getfield(2, "use")
+    if L.kind(-1) == TTABLE: plannedStone = L.intField(-1, "cobblestone").get(0)
+    L.settop(top)
+  L.pushRecord(fieldFurnacePreparation(steps, gap, plannedStone, quarry))
+  1
+
+proc luaReplanFieldFurnaceSources(L: PState): cint {.cdecl.} =
+  ## Replan displaced ordinary sources only before a placement, transfer or quarry is in flight.
+  var sourcesChanged = false
+  if L.kind(1) == TTABLE:
+    L.pushnil()
+    sourcesChanged = L.next(1) != 0
+    if sourcesChanged: L.pop(2)
+  discard L.getfield(2, "pending")
+  let placement = L.toBool(-1)
+  L.pop()
+  discard L.getfield(3, "furnace")
+  let furnace = L.toBool(-1)
+  L.pop()
+  let quarry = L.getfield(3, "stationStone") == TTABLE and not L.boolField(-1, "returned")
+  L.pop()
+  L.pushbool(replanFieldFurnaceSources(sourcesChanged, placement, furnace, L.toBool(4), quarry))
+  1
+
 proc luaRecipePrerequisite(L: PState): cint {.cdecl.} =
   if L.kind(2) != TTABLE: L.pushnil()
   else: L.pushRecord(recipePrerequisite(L.missingIngredient(2), L.itemCounts(1)))
@@ -228,6 +265,8 @@ proc registerRequestPlanning*(L: PState) =
   L.register("nativeFieldStationTimberStep", luaFieldStationTimberStep)
   L.register("nativeFieldStationRecipeProblem", luaFieldStationRecipeProblem)
   L.register("nativeFieldStationCraftReceipt", luaFieldStationCraftReceipt)
+  L.register("nativeFieldFurnacePreparation", luaFieldFurnacePreparation)
+  L.register("nativeReplanFieldFurnaceSources", luaReplanFieldFurnaceSources)
   L.register("nativeRecipeTimberProjection", luaRecipeTimberProjection)
   L.register("nativeRecipeTimberNeed", luaRecipeTimberNeed)
   L.register("nativeRecipePrerequisite", luaRecipePrerequisite)

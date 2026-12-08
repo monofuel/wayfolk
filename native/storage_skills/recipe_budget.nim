@@ -89,6 +89,19 @@ proc restoreStationMaterials*(projected, available, prior: Table[string, int]): 
   for item, count in prior:
     result.mgetOrPut(item, 0) += min(count, available.getOrDefault(item))
 
+proc fieldFurnaceMaterialBudget*(carried: openArray[CarriedStockEntry]; loaded: Table[string, int];
+    retained: proc(item: string): int): Table[string, int] =
+  ## Pool loaded stock and the confirmed ordinary carried slots before applying current commitments.
+  var stocks: Table[string, RecipeStock]
+  for item, count in loaded:
+    stocks[item] = RecipeStock(stored: count)
+  for slot in carried:
+    if slot.ordinary == some(true):
+      stocks.mgetOrPut(slot.item, RecipeStock()).carried += slot.count
+  for item, stock in stocks.mpairs:
+    stock.retained = retained(item)
+  recipeStockBudget(stocks, reserveCombined)
+
 proc requestRecipeBudget*(carried: CarriedStock; loaded: Table[string, int]; output: string;
     mode: RecipeReserveMode; retained: proc(item: string): int): Option[RequestRecipeBudget] =
   ## Budget all observed ingredient names except this output, preserving unknown carried metadata.

@@ -3015,7 +3015,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
     local unavailable=declined and {}
     recipe,why=storage.fieldMetalRecipe(work.item,work.count,supplies,key,unavailable)
     if not recipe then
-      if unavailable and next(unavailable) and not station.pending and not work.furnace and not memory.get('__transfer') then
+      if nativeReplanFieldFurnaceSources(unavailable,station,work,memory.get('__transfer')) then
         for key,source in pairs(unavailable) do declined[key]=source end
         output.metalPreparation=nil
         save()
@@ -3064,22 +3064,15 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
       local have=tools.observe() and crafting.plainCount('furnace')
       if type(have)~='number' then return fail('ordinary furnace inventory is unavailable') end
       if have<=retained('furnace') then
-        local budget={}
-        for _,s in ipairs(inventory) do
-          local meta=tools.carried(s)
-          if meta and meta.custom==false then budget[s.item]=(budget[s.item] or 0)+s.count end
-        end
-        for name,s in pairs(supplies) do budget[name]=(budget[name] or 0)+s.count end
-        for name,n in pairs(budget) do budget[name]=math.max(0,n-retained(name)) end
+        local budget=nativeFieldFurnaceMaterialBudget(tools.slotObservations(),supplies,retained)
         local chain,_,_,_,plan=goalSkills.recipePlan('furnace',1,budget)
-        local step=chain and #chain==1 and chain[1]
-        if not step or step.gather then
-          local gap=plan and not plan.incomplete and #plan.missing==1 and plan.missing[1]
-          if work.stationStone or not gap or not gap.accepted.cobblestone or gap.count>8 or not mining.carriedTool(mining.prospectTools) then
+        local preparation=nativeFieldFurnacePreparation(chain,plan,work.stationStone)
+        if preparation.action~="craftFieldFurnace" then
+          if preparation.action~="quarryFieldFurnaceStone" or not mining.carriedTool(mining.prospectTools) then
             return fail('the field furnace needs ordinary unreserved recipe materials')
           end
-          reserve({cobblestone=(plan.use.cobblestone or 0)+gap.count})
-          local ok,why=quarry(gap.count)
+          reserve({cobblestone=preparation.heldStone})
+          local ok,why=quarry(preparation.count)
           if not ok then return fail(why) end
           supplies,why=storage.loadedIngredients()
           if not supplies then return fail(why) end
@@ -3087,7 +3080,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
           return goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
         end
         local ok
-        ok,why=goalSkills.makeRequestRecipe(request,output,'furnace',countItem('^furnace$')+1,step,supplies,reserve,persist,retained)
+        ok,why=goalSkills.makeRequestRecipe(request,output,'furnace',countItem('^furnace$')+1,chain[1],supplies,reserve,persist,retained)
         if not ok then return fail(why) end
       end
       local ok
