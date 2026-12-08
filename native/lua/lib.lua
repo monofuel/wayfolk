@@ -2423,11 +2423,11 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
     end
     persist(request)
   end
-  local target=dig.destination
+  local target,window,radius=nativePlanAccessLanding(search,dig)
   local site=Site.new()
-  if not site:scan(math.floor(target.x)-2,target.y-1,math.floor(target.z)-2,math.floor(target.x)+2,target.y+2,math.floor(target.z)+2) or
-      not mining.standable(site,math.floor(target.x),target.y,math.floor(target.z)) then return false,'the excavated step is not safely supported' end
-  if not move(target.x,target.z,.2,240,nil,target.y) or not nativeFinishAccessStep(search,dig,goalPoint()) then
+  if not target or not site:scan(table.unpack(window)) or
+      not nativeAccessLandingSupported(search,dig,target,site.bounds,site.cells) then return false,'the excavated step is not safely supported' end
+  if not move(target.x,target.z,radius,240,nil,target.y) or not nativeFinishAccessStep(search,dig,goalPoint(),target) then
     return false,'the excavated step was not actually reached'
   end
   persist(request)

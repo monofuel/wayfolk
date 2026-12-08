@@ -17,7 +17,9 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_access_wear")
 @PrefixGameTestTemplate(false)
 public final class AccessWearTests {
-    private enum Scenario { EXTERNAL_EDIT, CONFIRMED, CHANGED_FACE, TWO_CELLS, ORE_NEXT, ALTERNATE, PARTLY_OPEN, FLUID }
+    private enum Scenario {
+        EXTERNAL_EDIT, CONFIRMED, CHANGED_FACE, TWO_CELLS, UNSAFE_LANDING, ORE_NEXT, ALTERNATE, PARTLY_OPEN, FLUID
+    }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_unrelated_tool")
     public static void anotherWornPickDoesNotConfirmAnEditedAccessBlock(GameTestHelper h) throws Exception {
@@ -37,6 +39,11 @@ public final class AccessWearTests {
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_two_cells")
     public static void actualFirstCutSurvivesReloadBeforeTheSecondCut(GameTestHelper h) throws Exception {
         exercise(h, Scenario.TWO_CELLS);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_unsafe_landing")
+    public static void changedLandingSupportKeepsBothActualOpeningsWithoutCreditingAStep(GameTestHelper h) throws Exception {
+        exercise(h, Scenario.UNSAFE_LANDING);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_ore_next")
@@ -64,7 +71,8 @@ public final class AccessWearTests {
         boolean changedFace = scenario == Scenario.CHANGED_FACE;
         boolean edited = removedByEdit || changedFace;
         boolean oreNext = scenario == Scenario.ORE_NEXT;
-        boolean twoCells = scenario == Scenario.TWO_CELLS || oreNext;
+        boolean unsafeLanding = scenario == Scenario.UNSAFE_LANDING;
+        boolean twoCells = scenario == Scenario.TWO_CELLS || unsafeLanding || oreNext;
         boolean partlyOpen = scenario == Scenario.PARTLY_OPEN || scenario == Scenario.FLUID;
         boolean alternateHeading = scenario == Scenario.ALTERNATE || partlyOpen;
         boolean fluid = scenario == Scenario.FLUID;
@@ -174,6 +182,7 @@ public final class AccessWearTests {
                 h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "access reload did not start");
             }
             if (generation[0] >= 0 && WayfolkTests.reloaded(h, folk, generation[0])) {
+                if (unsafeLanding) h.setBlock(secondFace.below(), Blocks.MAGMA_BLOCK);
                 WayfolkTests.lua(name, "memory.set('access_reload_finished',true)");
                 resumed[0] = true;
             }
@@ -201,6 +210,22 @@ public final class AccessWearTests {
             h.assertTrue(edited || resumed[0], "actual access cut did not resume: " + result);
             h.assertBlockPresent(changedFace ? Blocks.GRANITE : Blocks.AIR, face);
             h.assertTrue(ItemStack.matches(pack.getItem(1),worn), "the unrelated worn tool changed");
+            if (unsafeLanding) {
+                h.assertTrue(result.contains("not safely supported"), "the changed support did not block the landing: " + result);
+                h.assertBlockPresent(Blocks.AIR, secondFace);
+                h.assertBlockPresent(Blocks.MAGMA_BLOCK, secondFace.below());
+                h.assertTrue(pack.getItem(0).getDamageValue()==2 && WayfolkTests.count(name,Items.COBBLESTONE)==2,
+                    "the access cuts or pickups were lost or repeated");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local s=memory.get('access_search');local dig=s.dig;local second=dig.opened[2]
+                    return not dig.pending and dig.steps==0 and dig.index==3 and #dig.cells==2 and #dig.opened==2 and
+                      second.x==%d and second.y==%d and second.z==%d and
+                      #s.visited==0 and not s.workHops and not s.access
+                    """.formatted(second.getX(),second.getY(),second.getZ()))),
+                    "the blocked landing changed the opening receipts or credited a visit");
+                WayfolkTests.despawn(h,name);
+                return;
+            }
             if (edited) {
                 h.assertTrue(result.contains(changedFace ? "changed to another block" : "no confirmed tool-use receipt"),
                     "an intervening edit was not retained as a blocker: " + result);

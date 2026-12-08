@@ -986,15 +986,44 @@ do
   dig.destination={x=2.5,y=63,z=3.5}
   local prior={steps=1}
   local search={dig=dig,access={prior},visited={},workHops=3}
+  assert(not nativePlanAccessLanding(search,dig) and not nativeFinishAccessStep(search,dig,
+    {x=2.5,y=63,z=3.5,grounded=true}))
+  dig.index=#dig.cells+1
+  local landing,window,radius=nativePlanAccessLanding(search,dig)
+  assert(landing.x==2.5 and landing.y==63 and landing.z==3.5 and radius==.2)
+  assert(table.concat(window,',')=='0,62,1,4,65,5')
+  assert(not nativeAccessLandingSupported(search,dig,landing,nil,nil))
+  local blocks={['2,62,3']='stone'}
+  assert(nativeAccessLandingSupported(search,dig,landing,window,blocks))
+  assert(not nativeAccessLandingSupported(search,dig,landing,{2,62,3,2,64,3},blocks))
+  blocks['2,62,3']='magma_block'
+  assert(not nativeAccessLandingSupported(search,dig,landing,window,blocks))
+  blocks['2,62,3']='stone'
+  blocks['2,64,3']='stone'
+  assert(not nativeAccessLandingSupported(search,dig,landing,window,blocks))
+  blocks['2,64,3']=nil
+  blocks['2,65,3']='water'
+  assert(not nativeAccessLandingSupported(search,dig,landing,window,blocks))
+  blocks['2,65,3']=nil
+  dig.destination.x=2.625
+  assert(not nativeAccessLandingSupported(search,dig,landing,window,blocks))
+  assert(not nativeFinishAccessStep(search,dig,{x=2.625,y=63,z=3.5,grounded=true},landing))
+  dig.destination.x=2.5
   assert(not nativeFinishAccessStep(search,dig,{x=2.5,y=63,z=3.5,grounded=false}))
   assert(not nativeFinishAccessStep(search,dig,{x=2.5,y=64,z=3.5,grounded=true}))
+  assert(not nativeFinishAccessStep(search,dig,{x=2.8,y=63,z=3.5,grounded=true},landing))
+  assert(not nativeFinishAccessStep(search,dig,{x=2.5,y=63,grounded=true},landing))
+  dig.pending=cut
+  assert(not nativePlanAccessLanding(search,dig) and not nativeFinishAccessStep(search,dig,{x=2.5,y=63,z=3.5,grounded=true}))
+  dig.pending=nil
   assert(dig.steps==2 and dig.cells and #search.visited==0 and search.workHops==3)
   local arrived={x=2.5,y=63,z=3.5,grounded=true}
-  local initial={steps=0,cells={{x=2,y=64,z=3}},destination=dig.destination}
+  local initial={steps=0,index=2,cells={{x=2,y=64,z=3}},destination=dig.destination}
   local localLeg={dig=initial,visited={}}
-  assert(nativeFinishAccessStep(localLeg,initial,arrived) and initial.steps==1 and initial.cells==nil)
+  assert(nativeFinishAccessStep(localLeg,initial,{x=2.73,y=63,z=3.5,grounded=true})
+    and initial.steps==1 and initial.cells==nil)
   assert(not nativeFinishAccessStep(localLeg,initial,arrived) and initial.steps==1)
-  assert(nativeFinishAccessStep(search,dig,arrived))
+  assert(nativeFinishAccessStep(search,dig,arrived,landing))
   assert(search.dig==nil and search.access[1]==prior and search.access[2]==dig and #search.access==2)
   assert(dig.steps==3 and dig.cells==nil and search.visited[1]==arrived and search.workHops==4)
   assert(not nativeFinishAccessStep(search,dig,arrived) and #search.access==2 and search.workHops==4)

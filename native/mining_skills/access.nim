@@ -3,7 +3,7 @@
 import
   std/[math, options, sets],
   ../terrain_skills,
-  ../navigation/passage_search,
+  ../navigation/[passage_search, recorded_routes],
   ./observed_block
 
 type
@@ -46,12 +46,19 @@ type
     cells*: seq[AccessPosition]
     key*: string
 
+  AccessLanding* = object
+    target*: Feet
+    cell*: TerrainCell
+    window*: ObservedBox
+
 const
   CardinalHeadings = [[1, 0], [0, 1], [-1, 0], [0, -1]]
   AccessStone = ["stone", "deepslate", "granite", "diorite", "andesite", "tuff"]
   AccessSoil = ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium"]
   AccessFloorBias = 0.05
   AccessFloorTolerance = 0.2
+  AccessLandingRadius* = 0.2
+  AccessLandingSurveyRadius = 2
 
 proc accessFloor(y: float): int =
   ## Retain the vertical grid shared by prospecting candidates and refused destinations.
@@ -60,6 +67,24 @@ proc accessFloor(y: float): int =
 proc groundedForProspecting*(feet: Feet, grounded: bool): bool =
   ## Start excavation only at observed grounded feet on the existing stair grid.
   grounded and abs(feet.y - accessFloor(feet.y).float) <= AccessFloorTolerance
+
+proc accessLanding*(target: Feet): Option[AccessLanding] =
+  ## Keep the selected stance and its exact floor, headroom and surrounding observation.
+  if floor(target.y) != target.y: return
+  let (x, y, z) = (floor(target.x).int, target.y.int, floor(target.z).int)
+  let radius = AccessLandingSurveyRadius
+  some(AccessLanding(target: target, cell: (x, y, z),
+    window: ObservedBox(low: (x - radius, y - 1, z - radius), high: (x + radius, y + 2, z + radius))))
+
+proc supportedAccessLanding*(landing: AccessLanding, survey: ObservedBox): bool =
+  ## Use only the complete landing observation to confirm floor and clearance.
+  survey.low == landing.window.low and survey.high == landing.window.high and survey.standable(landing.cell)
+
+proc reachedAccessLanding*(landing: AccessLanding, actual: Feet, grounded: bool): bool =
+  ## Count a stair only within the existing exact-level walking tolerance.
+  let target = landing.target
+  reachedRouteEndpoint((actual.x, actual.y, actual.z), (target.x, target.y, target.z),
+    AccessLandingRadius, grounded, true)
 
 proc hasAccessWork*(progress: AccessPlanProgress): bool =
   ## Continue checking an already selected face, an issued cut or a reached step.

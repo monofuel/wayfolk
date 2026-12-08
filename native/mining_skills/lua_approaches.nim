@@ -596,16 +596,54 @@ proc luaArchiveAccess(L: PState): cint {.cdecl.} =
   if L.getfield(1, "dig") == TTABLE: L.archiveAccess(1, L.gettop())
   0
 
+proc retainedAccessLanding(L: PState, search, dig: cint): Option[AccessLanding] =
+  ## Require the original active stair with all planned faces observed and no cut outstanding.
+  let top = L.gettop()
+  defer: L.settop(top)
+  if L.getfield(search, "dig") != TTABLE or L.rawEqual(-1, dig) == 0 or
+      L.getfield(dig, "pending") != TNIL or L.getfield(dig, "cells") != TTABLE: return
+  let index = L.intField(dig, "index")
+  if index.isNone or index.get() <= L.rawLen(-1).int: return
+  discard L.getfield(dig, "destination")
+  let point = L.observedRoutePoint(-1)
+  if point.isSome:
+    let p = point.get()
+    result = accessLanding(Feet(x: p.x, y: p.y, z: p.z))
+
+proc sameAccessLanding(L: PState, landing: AccessLanding, expected: cint): bool =
+  ## Compare with the exact landing captured before the yielding survey and walk.
+  let point = L.observedRoutePoint(expected)
+  point.isSome and point.get() == (landing.target.x, landing.target.y, landing.target.z)
+
+proc luaPlanAccessLanding(L: PState): cint {.cdecl.} =
+  ## Return a frozen stance and its bounded survey to the actor's observation adapter.
+  let retained = L.retainedAccessLanding(1, 2)
+  if retained.isNone: return 0
+  let landing = retained.get()
+  let (low, high) = (landing.window.low, landing.window.high)
+  L.pushRecord(landing.target)
+  L.pushRecord(@[low.x, low.y, low.z, high.x, high.y, high.z])
+  L.pushnumber(AccessLandingRadius)
+  3
+
+proc luaAccessLandingSupported(L: PState): cint {.cdecl.} =
+  ## Check the completed survey only for the same still-pending landing.
+  let retained = L.retainedAccessLanding(1, 2)
+  L.pushbool(retained.isSome and L.sameAccessLanding(retained.get(), 3) and
+    L.kind(4) == TTABLE and L.kind(5) == TTABLE and
+    retained.get().supportedAccessLanding(L.readBox(4, 5)))
+  1
+
 proc luaFinishAccessStep(L: PState): cint {.cdecl.} =
-  ## Advance only the retained staircase after the actor reaches its settled elevation.
+  ## Advance the original stair only after an observed grounded arrival at its exact landing.
   const StaircaseSteps = 3
-  if L.getfield(1, "dig") != TTABLE or L.rawEqual(-1, 2) == 0 or
-      L.getfield(2, "cells") != TTABLE or L.getfield(2, "pending") != TNIL or
-      not L.boolField(3, "grounded") or L.getfield(2, "destination") != TTABLE:
+  let retained = L.retainedAccessLanding(1, 2)
+  let point = L.observedRoutePoint(3)
+  if retained.isNone or point.isNone or (L.gettop() >= 4 and not L.sameAccessLanding(retained.get(), 4)):
     L.pushbool(false)
     return 1
-  let elevation = L.intField(-1, "y")
-  if elevation.isNone or not (abs(L.numberField(3, "y") - elevation.get().float) <= 0.2):
+  let p = point.get()
+  if not retained.get().reachedAccessLanding(Feet(x: p.x, y: p.y, z: p.z), L.boolField(3, "grounded")):
     L.pushbool(false)
     return 1
   let steps = L.intField(2, "steps").get(0) + 1
@@ -674,5 +712,7 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeBeginResourceAccessSurvey", luaBeginResourceAccessSurvey)
   L.register("nativeRetireUnissuedAccess", luaRetireUnissuedAccess)
   L.register("nativeArchiveAccess", luaArchiveAccess)
+  L.register("nativePlanAccessLanding", luaPlanAccessLanding)
+  L.register("nativeAccessLandingSupported", luaAccessLandingSupported)
   L.register("nativeFinishAccessStep", luaFinishAccessStep)
   L.registerMiningKinds()
