@@ -166,8 +166,13 @@ proc resolveRoadFloorEdit(L: PState; road, roads, edit: cint): bool =
 
 proc luaResolveRoadFloorEdit(L: PState): cint {.cdecl.} =
   ## Resolve legacy material fields only for the edit still attached to this recorded road.
-  L.pushbool(L.resolveRoadFloorEdit(1, 2, 3))
-  1
+  let protected = L.toBool(4)
+  let matches = not protected and L.resolveRoadFloorEdit(1, 2, 3)
+  L.pushbool(matches)
+  if matches: L.pushnil()
+  elif protected: L.pushstring("the lower road cell now intersects a building or farm")
+  else: L.pushstring("the opening no longer matches the recorded road floor")
+  2
 
 proc currentRoadFloorEdit(L: PState; edit: cint): Option[RoadFloorEdit] =
   if L.kind(edit) != TTABLE: return
@@ -182,6 +187,30 @@ proc currentRoadFloorEdit(L: PState; edit: cint): Option[RoadFloorEdit] =
   some(RoadFloorEdit(kind: kind.get(), x: x.get(), y: y.get(), z: z.get(),
     material: L.textField(edit, "material"), original: L.textField(edit, "original"),
     cover: L.optionalTextField(edit, "cover"), slabType: L.optionalTextField(edit, "slabType"), spur: spur))
+
+proc luaRoadFloorRefill(L: PState): cint {.cdecl.} =
+  ## Bind the exact excavation to its retained ordinary material supply.
+  let edit = L.currentRoadFloorEdit(2)
+  if edit.isNone:
+    L.pushnil()
+    return 1
+  let floor = edit.get()
+  let opening = roadFloorRefillReceipt(floor)
+  if opening.isNone:
+    L.pushnil()
+    return 1
+  let lower = floor.kind == roadEditLower
+  let field = if lower: "restorationSupply" else: "slabSupply"
+  discard L.getfield(1, field.cstring)
+  if lower and not L.toBool(-1):
+    L.pop()
+    discard L.getfield(1, "slabSupply")
+  if L.kind(-1) != TTABLE or L.textField(-1, "item") != floor.material:
+    L.pushnil()
+    return 1
+  L.pushRecord(opening.get())
+  L.pushvalue(-2)
+  2
 
 proc luaReconcileRoadFloorConflict(L: PState): cint {.cdecl.} =
   ## Use the current saved road and exact observed edit before mutating its conflict.
@@ -340,6 +369,7 @@ proc registerRoadRestoration*(L: PState) =
   L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)
   L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)
   L.register("nativeResolveRoadFloorEdit", luaResolveRoadFloorEdit)
+  L.register("nativeRoadFloorRefill", luaRoadFloorRefill)
   L.register("nativeReconcileRoadFloorConflict", luaReconcileRoadFloorConflict)
   L.register("nativeResolveRoadHalfStep", luaResolveRoadHalfStep)
   L.register("nativeRoadRestoreStep", luaRoadRestoreStep)

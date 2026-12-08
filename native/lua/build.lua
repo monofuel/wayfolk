@@ -2441,28 +2441,28 @@ local function admitRoadRefill(road,cell,pending,recovery)
   return action,reason
 end
 
+local function resolveRoadRefill(road,pending,recovery)
+  local receipt,why=observeRoadFloor(pending)
+  if not receipt then return "floorWait",why end
+  local action,reason=applyRoadFloorReceipt(road,pending,receipt,why,recovery)
+  if action~="floorRefill" then return action,reason end
+  action,reason=admitRoadRefill(road,pending,pending,recovery)
+  if action~="floorRefill" then return action,reason end
+  local opening,supply=nativeRoadFloorRefill(road,pending)
+  if not opening then return "floorWait","the recorded ordinary road refill supply is unavailable" end
+  jobs.confirmExcavation(opening.x,opening.y,opening.z,opening.replacement,supply,opening.reclaim)
+  opening.supply=supply
+  return action,nil,opening
+end
+
 function settlement.recoverRoadFloor(record)
   local pending=record.pending
   local roads=settlement.get().roads
   local road=roads[(record.plan or {}).road]
-  if not nativeResolveRoadFloorEdit(road,roads,pending) then
-    return false,"the opening no longer matches the recorded road floor"
-  end
-  local x,y,z=pending.x,pending.y,pending.z
-  local receipt,why=observeRoadFloor(pending)
-  if not receipt then return false,why end
-  local action,reason=applyRoadFloorReceipt(road,pending,receipt,why,true)
-  if action=="floorComplete" or action=="floorPreserve" then return true end
-  if action~="floorRefill" then return false,reason end
-  action,reason=admitRoadRefill(road,pending,pending,true)
-  if action=="floorComplete" or action=="floorPreserve" then return true end
-  if action~="floorRefill" then return false,reason end
-  local supply,reclaim=nativeRoadFloorRefillSupply(road,pending)
-  if not supply then
-    return false,"the recorded ordinary road refill supply is unavailable"
-  end
-  jobs.confirmExcavation(x,y,z,pending.material,supply,reclaim)
-  return true
+  local matches,why=nativeResolveRoadFloorEdit(road,roads,pending)
+  if not matches then return false,why end
+  local action,reason=resolveRoadRefill(road,pending,true)
+  return action=="floorComplete" or action=="floorPreserve" or action=="floorRefill",reason
 end
 
 local function recessRoadTile(site,node,road)
@@ -2591,22 +2591,22 @@ local function restoreRoadFloor(road,cell,spur)
   local supply=road.restorationSupply
   local options=storage.materialPlacement(supply)
   if not options or not options.verify(options.slot) then return false,"need ordinary dirt to restore the lower road floor" end
-  local seen
-  seen,why=inspectBlock(x,y,z)
+  local slot=toHotbar("_axe$")
+  if not slot then return false,"need an axe to recover the lower road slab" end
+  selectSlot(slot);waitTicks(2)
+  local seen,why=inspectBlock(x,y,z)
   if not seen then return false,why end
   local pending=nativeLowerRoadCut(cell,seen,spur)
   if not pending then return false,"the lower road slab changed before the cut" end
-  local slot=toHotbar("_axe$")
-  if not slot then return false,"need an axe to recover the lower road slab" end
-  selectSlot(slot);waitTicks(2);jobs.intent(pending)
+  local roads=settlement.get().roads
+  local matches,reason=nativeResolveRoadFloorEdit(roads[road.id],roads,pending,roadProtected(x,z))
+  if not matches then return false,reason end
+  jobs.intent(pending)
   mineAt(pending.x,pending.y,pending.z,200,pending.original)
-  local receipt
-  receipt,why=observeRoadFloor(pending)
-  local action,reason=applyRoadFloorReceipt(road,pending,receipt,why)
+  local action,reason,opening=resolveRoadRefill(road,pending,false)
   if action=="floorComplete" then return true end
   if action~="floorRefill" then return false,reason end
-  jobs.confirmExcavation(x,y,z,"dirt",supply,cell.block)
-  if not refillPits({{x=x,y=y,z=z,replacement="dirt",supply=supply,reclaim=cell.block}},site) then
+  if not refillPits({opening},site) then
     return false,"cannot restore the owned road floor"
   end
   return true

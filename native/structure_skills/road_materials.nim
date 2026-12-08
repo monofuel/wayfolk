@@ -4,6 +4,7 @@ import
   std/[options, strformat, strutils],
   ../[placement_skills, terrain_skills],
   ../observations/queries,
+  ../terrain_skills/restoration,
   ./[building, road_records, survey]
 
 type
@@ -488,6 +489,13 @@ proc roadFloorEditMaterial*(kind: RoadFloorEditKind; saved: Option[string]; road
 proc roadFloorNeedsCover*(kind: RoadFloorEditKind, material: string): bool =
   ## Shovel recovery needs the current cover as well as the floor.
   kind == roadEditSoil or (kind == roadEditGround and material == "dirt_path")
+
+proc roadFloorRefillReceipt*(edit: RoadFloorEdit): Option[ExcavationReceipt] =
+  ## Keep the opened cell, replacement and original lower-slab reclaim together.
+  let lower = edit.kind == roadEditLower
+  if edit.material == "" or (lower and (edit.material != "dirt" or edit.original == "")): return
+  some(ExcavationReceipt(x: edit.x, y: edit.y, z: edit.z, replacement: some(edit.material),
+    reclaim: if lower: some(edit.original) else: none(string)))
 
 proc observedRoadFloorReceipt*(edit: RoadFloorEdit; observed: RoadFloorObservation; cover: string): RoadFloorReceipt =
   ## Classify the observation using the original edit and its own completion condition.

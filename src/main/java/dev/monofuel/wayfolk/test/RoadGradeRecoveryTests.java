@@ -24,22 +24,32 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_road_grade_recovery")
 @PrefixGameTestTemplate(false)
 public final class RoadGradeRecoveryTests {
+    private enum Interruption { RELOAD, REPLACEMENT, SUPPORT_REMOVED }
+
     @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "lower_road_cut_then_reload")
     public static void resumesTheOriginalGradeAfterActuallyCuttingTheOldSlab(GameTestHelper h) {
-        verify(h, false, false);
+        verify(h, false, Interruption.RELOAD);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "lower_road_replaced_before_refill")
     public static void preservesAChangedLowerGradeWithoutSpendingDirt(GameTestHelper h) {
-        verify(h, false, true);
+        verify(h, false, Interruption.REPLACEMENT);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "retired_road_loaded_dirt")
     public static void restoresTheOldSpurWithOrdinaryDirtFromALoadedChest(GameTestHelper h) {
-        verify(h, true, false);
+        verify(h, true, Interruption.RELOAD);
     }
 
-    private static void verify(GameTestHelper h, boolean spur, boolean replaced) {
+    @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "lower_road_support_removed")
+    public static void keepsTheLiveLowerCutWhenItsSupportDisappears(GameTestHelper h) {
+        verify(h, false, Interruption.SUPPORT_REMOVED);
+    }
+
+    private static void verify(GameTestHelper h, boolean spur, Interruption interruption) {
+        boolean replaced = interruption == Interruption.REPLACEMENT;
+        boolean unsupported = interruption == Interruption.SUPPORT_REMOVED;
+        boolean blocked = replaced || unsupported;
         WayfolkTests.floor(h);
         var lower = new BlockPos(4, -1, spur ? 4 : 6);
         var surface = lower.above();
@@ -148,6 +158,12 @@ public final class RoadGradeRecoveryTests {
                 h.assertTrue(inventory.getItem(4).getDamageValue() == 1, "one real lower-slab cut was expected");
                 h.assertTrue(plainDirt(inventory.items) == 3,
                     "expected two held and one ordinary refill dirt before the cut; observed " + plainDirt(inventory.items));
+                if (unsupported) {
+                    h.setBlock(lower.below(), Blocks.AIR);
+                    WayfolkTests.lua(name, "memory.set('fixture_resume',true)");
+                    released[0] = true;
+                    return;
+                }
                 WayfolkTests.lua(name, "tasks.cancel()");
                 server.saveEverything(true, false, true);
                 h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "native reload not admitted");
@@ -156,18 +172,28 @@ public final class RoadGradeRecoveryTests {
         });
         h.succeedWhen(() -> {
             String status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
-            if (!replaced && status.equals("blocked")) h.fail(WayfolkTests.lua(name, "return memory.get('requests')[2].error"));
-            h.assertTrue(released[0] && status.equals(replaced ? "blocked" : "done"), "original road still working");
+            if (!blocked && status.equals("blocked")) h.fail(WayfolkTests.lua(name, "return memory.get('requests')[2].error"));
+            if (unsupported && status.equals("done")) h.fail("the road filled an opening whose support disappeared");
+            h.assertTrue(released[0] && status.equals(blocked ? "blocked" : "done"), "original road still working");
             h.assertTrue(inventory.getItem(4).getDamageValue() == 1, "the same lower slab was cut twice");
-            h.assertTrue(plainDirt(inventory.items) == (replaced ? 3 : 2)
+            h.assertTrue(plainDirt(inventory.items) == (blocked ? 3 : 2)
                 && inventory.items.stream().anyMatch(stack -> ItemStack.matches(stack, namedDirt)), "dirt debit or named stock changed");
-            h.assertBlockPresent(replaced ? Blocks.POLISHED_ANDESITE : Blocks.DIRT, lower);
-            h.assertBlockPresent(Blocks.STONE, lower.below());
+            h.assertBlockPresent(replaced ? Blocks.POLISHED_ANDESITE : unsupported ? Blocks.AIR : Blocks.DIRT, lower);
+            h.assertBlockPresent(unsupported ? Blocks.AIR : Blocks.STONE, lower.below());
             if (replaced) h.assertTrue(WayfolkTests.lua(name, "return memory.get('requests')[2].error")
                 .contains("the road floor changed; preserving the new block"), "the retained grade lost its concrete blocker");
+            if (unsupported) h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[2]
+                local j=memory.get('__job')
+                local p=j and j.pending
+                return r.error:find('the road opening no longer has safe dry support',1,true)~=nil
+                  and j and j.id==memory.get('fixture_cut') and p and p.kind=='restore lower road floor'
+                  and p.original=='oak_slab' and p.material=='dirt' and p.slabType=='bottom' and not p.spur
+                  and next(j.excavations)==nil
+                """)), "the unsupported opening lost its cut receipt or was recorded as ready to refill");
             if (loadedDirt != null) h.assertTrue(loadedDirt.getItem(1).isEmpty() && ItemStack.matches(loadedDirt.getItem(0), namedDirt),
                 "the spur did not use exactly the one ordinary dirt from the loaded chest");
-            if (!replaced) {
+            if (!blocked) {
                 for (int x = 3; x <= 7; x++) for (int z = 6; z <= 7; z++) {
                     h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(x, 0, z));
                 }

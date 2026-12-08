@@ -535,11 +535,21 @@ do
   assert(finished.action=='floorComplete' and finished.clearIntent)
   road.restorationSupply={item='dirt',held=2}
   road.slabSupply={item='oak_slab',held=4}
-  local supply,reclaim=nativeRoadFloorRefillSupply(road,lower)
-  assert(supply==road.restorationSupply and reclaim=='oak_slab')
-  supply,reclaim=nativeRoadFloorRefillSupply(road,raised)
-  assert(supply==road.slabSupply and reclaim==nil)
-  assert(nativeRoadFloorRefillSupply(road,soil)==nil)
+  local opening,supply=nativeRoadFloorRefill(road,lower)
+  assert(supply==road.restorationSupply and opening.reclaim=='oak_slab' and opening.replacement=='dirt')
+  assert(opening.x==lower.x and opening.y==lower.y and opening.z==lower.z)
+  opening,supply=nativeRoadFloorRefill(road,raised)
+  assert(supply==road.slabSupply and opening.reclaim==nil and opening.replacement=='oak_slab')
+  assert(nativeRoadFloorRefill(road,soil)==nil)
+  assert(not nativeResolveRoadFloorEdit(road,{road},lower,true))
+  road.restorationSupply=nil
+  road.slabSupply={item='dirt',held=2}
+  opening,supply=nativeRoadFloorRefill(road,lower)
+  assert(supply==road.slabSupply and opening.replacement=='dirt' and opening.reclaim=='oak_slab')
+  lower.material='gravel'
+  road.slabSupply={item='gravel'}
+  assert(nativeRoadFloorRefill(road,lower)==nil)
+  lower.material='dirt'
   road.grade['1,2,3'].done=true
   assert(not nativeRoadRestorationMatches(road,{road},lower))
   road.previousRoute='1,2,3,oak_slab;1,2,5,oak_slab;1,2,5,oak_slab'

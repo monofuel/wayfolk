@@ -757,21 +757,6 @@ proc luaObserveRoadFloor(L: PState): cint {.cdecl.} =
   L.pushRecord(observedRoadFloorReceipt(edit, L.roadFloorObservation(2), cover))
   1
 
-proc luaRoadFloorRefillSupply(L: PState): cint {.cdecl.} =
-  ## Return the retained ordinary supply and original lower slab, when applicable.
-  let restoring = roadFloorEditKind(L.textField(2, "kind")) == some(roadEditLower)
-  let field = if restoring: "restorationSupply" else: "slabSupply"
-  discard L.getfield(1, field.cstring)
-  if restoring and not L.toBool(-1):
-    L.pop()
-    discard L.getfield(1, "slabSupply")
-  if L.kind(-1) != TTABLE or L.textField(-1, "item") != L.textField(2, "material"):
-    L.pushnil()
-    return 1
-  let reclaim = if restoring: L.optionalTextField(2, "original") else: none(string)
-  L.pushRecord(reclaim)
-  2
-
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
   ## Test clearance against a single received block name.
   L.pushbool(roadClearance(L.toString(1)))
@@ -962,7 +947,6 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadRestorationReceipt", luaRoadRestorationReceipt)
   L.register("nativeRoadFloorCoverCell", luaRoadFloorCoverCell)
   L.register("nativeObserveRoadFloor", luaObserveRoadFloor)
-  L.register("nativeRoadFloorRefillSupply", luaRoadFloorRefillSupply)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadGroundTool", luaRoadGroundTool)
   L.register("nativeRoadSoilWork", luaRoadSoilWork)
