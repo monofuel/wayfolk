@@ -1812,11 +1812,11 @@ function settlement.requestedFarm(id,anchor)
     if settlement.protected(plan,nil,nil,true) then return false,"the requested farm site overlaps an existing building, field or road" end
     if not goTo(anchor.x,anchor.z,2,1200) then return false,"cannot reach the requested farm site" end
     local observed=surveyWheatPlot(plan)
-    if not observed then return false,"cannot inspect the requested farm site" end
-    if not observed.newSite then return false,observed.siteBlocker end
-    plots[#plots+1]=plan
+    plots=memory.get("farm_plots") or {}
+    local checkpoint,reason=nativeReserveRequestedWheat(plots,plan,observed)
+    if not checkpoint then return false,reason end
     memory.set("farm_plots",plots)
-    jobs.checkpoint({phase="reserved requested farm",farm=id})
+    jobs.checkpoint(checkpoint)
   end
   if plan.state=="complete" then return true end
   local centre=nativeWheatPlotCenter(plan)
@@ -1824,11 +1824,13 @@ function settlement.requestedFarm(id,anchor)
   local centreX,centreZ,fieldY=centre.x,centre.z,centre.y
   -- A reserved plot can resume from the supply shed after interruption.
   -- Observe its remaining work before a tool or material trip leaves it.
-  if eyeDistance(centreX+.5,fieldY+.5,centreZ+.5)>21 and
-      not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then
-    return false,"cannot reach the requested field to check its remaining work"
-  end
   local observed=surveyWheatPlot(plan)
+  if not observed then
+    if not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then
+      return false,"cannot reach the requested field to check its remaining work"
+    end
+    observed=surveyWheatPlot(plan)
+  end
   local supply=nativeRequestedWheatSupplies(observed)
   if supply.problem~="" then return false,supply.problem end
   if supply.seeds>0 then
@@ -1843,10 +1845,10 @@ function settlement.requestedFarm(id,anchor)
   end
   if not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then return false,"cannot return to the requested field" end
   observed=surveyWheatPlot(plan)
-  if not observed then return false,"cannot inspect the requested field" end
-  if observed.occupied then return false,"the requested field changed; preserving its contents" end
-  for _,cell in ipairs(observed.vegetation) do
-    if not goTo(cell.x+.5,cell.z+.5,2,600) or not mineAt(cell.x,fieldY,cell.z,100,cell.crop) then
+  local clearing=nativeRequestedWheatClearing(plan,observed)
+  if clearing.problem~="" then return false,clearing.problem end
+  for _,cell in ipairs(clearing.cells) do
+    if not goTo(cell.x+.5,cell.z+.5,2,600) or not mineAt(cell.x,clearing.fieldY,cell.z,100,cell.crop) then
       return false,"cannot clear vegetation at the requested field"
     end
   end

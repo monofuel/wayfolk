@@ -69,7 +69,11 @@ do
     local plan,retained=nativeRequestedWheatPlan({other},'farm_2',{x=-2,y=63,z=-2})
     assert(not retained and plan.requested and plan.state=='reserved' and plan.id=='farm_2')
     assert(plan.x0==-3 and plan.x1==-1 and plan.z0==-3 and plan.z1==-1 and plan.floorY==63)
-    local plots={other,plan}
+    local plots={other}
+    assert(not nativeReserveRequestedWheat(plots,plan,nil) and #plots==1)
+    local reserved=nativeReserveRequestedWheat(plots,plan,empty)
+    assert(reserved.phase=='reserved requested farm' and reserved.farm=='farm_2' and plots[2]==plan)
+    assert(not nativeReserveRequestedWheat(plots,plan,empty) and #plots==2)
     local existing,found=nativeRequestedWheatPlan(plots,'farm_2',{x=5,y=66,z=4})
     assert(found and existing==plan)
     local centre=nativeWheatPlotCenter(existing)
@@ -78,6 +82,10 @@ do
     assert(supplies.problem=='' and supplies.seeds==8 and supplies.torch)
     assert(nativeRequestedWheatSupplies(nil).problem=='cannot inspect the requested field')
     assert(nativeRequestedWheatSupplies(resumed).problem:find('preserving its contents'))
+    assert(nativeRequestedWheatClearing(plan,resumed).problem:find('preserving its contents'))
+    assert(nativeRequestedWheatClearing(plan,nil).problem=='cannot inspect the requested field')
+    local clearing=nativeRequestedWheatClearing(plan,{observed=true,vegetation={{x=-2,z=-2,crop='fern'}}})
+    assert(clearing.problem=='' and clearing.fieldY==64 and clearing.cells[1].crop=='fern')
     assert(not nativeCompleteRequestedWheat(plots,plan,resumed) and plan.state=='reserved')
     local finalSoil={}
     for x=-3,-1 do for z=-3,-1 do

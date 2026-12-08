@@ -125,10 +125,58 @@ proc luaWheatFieldWork(L: PState): cint {.cdecl.} =
 proc readRequestedWheatStudy(L: PState, row: cint): WheatPlotStudy =
   if L.kind(row) != TTABLE: return
   WheatPlotStudy(observed: L.boolField(row, "observed"), occupied: L.boolField(row, "occupied"),
+    newSite: L.boolField(row, "newSite"), siteBlocker: L.textField(row, "siteBlocker"),
     missing: L.intField(row, "missing").get(1), lit: L.boolField(row, "lit"))
+
+proc luaReserveRequestedWheat(L: PState): cint {.cdecl.} =
+  ## Append only the actual newly observed plot and preserve other saved entries.
+  let id = L.textField(2, "id")
+  let reservation = reserveRequestedWheat(id, L.readRequestedWheatStudy(3))
+  if reservation.work.isNone:
+    L.pushnil()
+    L.pushRecord(reservation.problem)
+    return 2
+  let count = L.rawLen(1).int
+  for index in 1..count:
+    let sameId = L.geti(1, index) == TTABLE and L.textField(-1, "id") == id
+    L.pop()
+    if sameId:
+      L.pushnil()
+      L.pushstring("the requested farm already has a retained plot")
+      return 2
+  L.pushvalue(2)
+  L.seti(1, count + 1)
+  L.pushRecord(reservation.work)
+  1
 
 proc luaRequestedWheatSupplies(L: PState): cint {.cdecl.} =
   L.pushRecord(requestedWheatSupplies(L.readRequestedWheatStudy(1)))
+  1
+
+proc luaRequestedWheatClearing(L: PState): cint {.cdecl.} =
+  ## Reuse the post-travel observation and its exact original clearing cells.
+  let plot = L.readWheatPlot(1)
+  if plot.isNone:
+    L.pushRecord(RequestedWheatClearing(problem: "cannot inspect the requested field"))
+    return 1
+  var study = L.readRequestedWheatStudy(2)
+  if not study.observed or L.getfield(2, "vegetation") != TTABLE:
+    study.observed = false
+  else:
+    let rows = L.gettop()
+    var index = 1
+    while L.geti(rows, index) == TTABLE:
+      let x = L.intField(-1, "x")
+      let z = L.intField(-1, "z")
+      let crop = L.textField(-1, "crop")
+      if x.isSome and z.isSome and crop != "":
+        study.vegetation.add WheatWorkCell(x: x.get(), z: z.get(), crop: crop)
+      else:
+        study.observed = false
+      L.pop()
+      inc index
+    L.pop(2)
+  L.pushRecord(requestedWheatClearing(plot.get(), study))
   1
 
 proc luaCompleteRequestedWheat(L: PState): cint {.cdecl.} =
@@ -368,6 +416,8 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatTorchCell", luaWheatTorchCell)
   L.register("nativeWheatFieldWork", luaWheatFieldWork)
   L.register("nativeRequestedWheatSupplies", luaRequestedWheatSupplies)
+  L.register("nativeReserveRequestedWheat", luaReserveRequestedWheat)
+  L.register("nativeRequestedWheatClearing", luaRequestedWheatClearing)
   L.register("nativeCompleteRequestedWheat", luaCompleteRequestedWheat)
   L.register("nativeWheatGrowthScope", luaWheatGrowthScope)
   L.register("nativeWheatGrowthKey", luaWheatGrowthKey)

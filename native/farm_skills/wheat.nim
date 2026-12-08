@@ -20,6 +20,9 @@ type
     torch*: bool
     problem*: string
 
+  RequestedWheatReservation* = object
+    phase*, farm*: string
+
   WheatWorkCell* = object
     x*, z*: int
     soil*, crop*: string
@@ -30,6 +33,11 @@ type
     wheat*, missing*: int
     observed*, newSite*, lit*, occupied*: bool
     siteBlocker*: string
+
+  RequestedWheatClearing* = object
+    fieldY*: int
+    cells*: seq[WheatWorkCell]
+    problem*: string
 
   WheatFieldAction* = enum
     wheatInspectFailed, wheatFetchTorch, wheatPlaceTorch, wheatStartPlanting
@@ -105,6 +113,19 @@ proc requestedWheatSupplies*(observed: WheatPlotStudy): RequestedWheatSupplies =
   if not observed.observed: return RequestedWheatSupplies(problem: "cannot inspect the requested field")
   if observed.occupied: return RequestedWheatSupplies(problem: "the requested field changed; preserving its contents")
   RequestedWheatSupplies(seeds: observed.missing, torch: not observed.lit)
+
+proc reserveRequestedWheat*(id: string, study: WheatPlotStudy): tuple[work: Option[RequestedWheatReservation], problem: string] =
+  ## Commit the original plot only when its planting and overhead cells were observed.
+  if not study.observed: return (none(RequestedWheatReservation), "cannot inspect the requested farm site")
+  if not study.newSite: return (none(RequestedWheatReservation), study.siteBlocker)
+  (some(RequestedWheatReservation(phase: "reserved requested farm", farm: id)), "")
+
+proc requestedWheatClearing*(plot: WheatPlot, study: WheatPlotStudy): RequestedWheatClearing =
+  ## Use the same observed crop height and leave a changed plot alone after gathering supplies.
+  result.problem = study.requestedWheatSupplies.problem
+  if result.problem != "": return
+  result.fieldY = plot.floorY + 1
+  result.cells = study.vegetation
 
 proc requestedWheatFinished*(observed: WheatPlotStudy): bool =
   ## Confirm the exact retained plot is planted and lit.
