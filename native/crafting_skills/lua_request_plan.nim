@@ -124,7 +124,58 @@ proc luaCraftBatchInputProblem(L: PState): cint {.cdecl.} =
   1
 
 proc luaDebitedCraftBatch(L: PState): cint {.cdecl.} =
+  ## Expose the standalone allowance calculation for the preceding Lua bundle during native reload.
   L.pushItemMap(debitedCraftBatch(L.itemCounts(1), L.readBatchStock(2), L.itemCounts(3)))
+  1
+
+proc readCraftBatchRun(L: PState, index: cint): CraftBatchRun =
+  ## Decode the transient batch run kept by the actor coroutine between observations.
+  CraftBatchRun(ordinary: L.boolField(index, "ordinary"), target: L.intField(index, "target").get(),
+    remaining: L.intField(index, "remaining").get())
+
+proc luaStartCraftBatches(L: PState): cint {.cdecl.} =
+  ## Retain the existing ordinary and total target forms and copy the original ingredient allowance.
+  var run = CraftBatchRun(remaining: L.toInt(2).int)
+  if L.kind(1) == TTABLE:
+    run.ordinary = true
+    run.target = L.intField(1, "ordinary").get()
+  else:
+    run.target = L.toInt(1).int
+  L.pushRecord(run)
+  L.pushinteger(craftConfirmationTicks(run))
+  L.setfield(-2, "confirmationTicks")
+  L.pushItemMap(L.itemCounts(3))
+  L.setfield(-2, "allowance")
+  1
+
+proc observedCraftOutput(L: PState, index: cint): Option[int] =
+  ## Keep an unavailable output read distinct from an observed empty inventory.
+  if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
+
+proc luaCraftBatchPhase(L: PState): cint {.cdecl.} =
+  ## Identify the next batch or exact terminal state from the current output observation.
+  L.pushRecord(craftBatchPhase(L.readCraftBatchRun(1), L.observedCraftOutput(2)))
+  1
+
+proc luaCraftOutputIncreased(L: PState): cint {.cdecl.} =
+  ## Check an actual output observation during the actor's confirmation window.
+  L.pushbool(craftOutputIncreased(L.toInt(1).int, L.observedCraftOutput(2)))
+  1
+
+proc luaSettleCraftBatch(L: PState): cint {.cdecl.} =
+  ## Apply the confirmed inventory receipt and expose the next allowance for checkpointing.
+  var run = L.readCraftBatchRun(1)
+  discard L.getfield(1, "allowance")
+  var allowance = L.itemCounts(L.absIndex(-1))
+  L.pop()
+  let applied = settleCraftBatch(run, L.toInt(2).int, L.observedCraftOutput(3), allowance,
+    L.readBatchStock(4), L.itemCounts(5))
+  if applied:
+    L.pushinteger(run.remaining)
+    L.setfield(1, "remaining")
+    L.pushItemMap(allowance)
+    L.setfield(1, "allowance")
+  L.pushbool(applied)
   1
 
 proc luaPrefetchCraftSlots(L: PState): cint {.cdecl.} =
@@ -147,4 +198,8 @@ proc registerRequestPlanning*(L: PState) =
   L.register("nativeToolMetalBatch", luaToolMetalBatch)
   L.register("nativeCraftBatchInputProblem", luaCraftBatchInputProblem)
   L.register("nativeDebitedCraftBatch", luaDebitedCraftBatch)
+  L.register("nativeStartCraftBatches", luaStartCraftBatches)
+  L.register("nativeCraftBatchPhase", luaCraftBatchPhase)
+  L.register("nativeCraftOutputIncreased", luaCraftOutputIncreased)
+  L.register("nativeSettleCraftBatch", luaSettleCraftBatch)
   L.register("nativePrefetchCraftSlots", luaPrefetchCraftSlots)

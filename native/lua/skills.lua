@@ -2116,15 +2116,6 @@ end
 
 function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly,recoverStation,unavailableSources)
   local pattern="^"..item.."$"
-  local ordinaryTarget=type(target)=="table" and target.ordinary
-  target=ordinaryTarget or target
-  local function outputCount()
-    if ordinaryTarget then
-      if tools.observe() then return crafting.plainCount(item) end
-      return nil
-    end
-    return countItem(pattern)
-  end
   local function retained(ingredient)
     if reserveFloor then return reserveFloor(ingredient) end
     local n=storage.reserved(ingredient)
@@ -2176,37 +2167,48 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     local reached,why=recoverStation()
     if not reached then return false,why or "cannot reach a crafting table" end
   end
-  local allowance={}
-  for ingredient,n in pairs(plan.use) do allowance[ingredient]=n end
-  for _=1,plan.batches do
+  local batch=nativeStartCraftBatches(target,plan.batches,plan.use)
+  local function outputCount()
+    if batch.ordinary then
+      if tools.observe() then return crafting.plainCount(item) end
+      return nil
+    end
+    return countItem(pattern)
+  end
+  while true do
     local have=outputCount()
-    if have==nil then return false,"cannot verify ordinary crafted output" end
-    if have>=target then return true end
-    if not ordinaryTarget and not tools.observe() then return false,"carried ingredient metadata is unavailable" end
+    local phase=nativeCraftBatchPhase(batch,have)
+    if phase=="craftTargetReached" then return true end
+    if phase=="craftBatchesExhausted" then break end
+    if phase=="craftOutputUnavailable" then return false,"cannot verify ordinary crafted output" end
+    if not batch.ordinary and not tools.observe() then return false,"carried ingredient metadata is unavailable" end
     local before={}
-    for ingredient in pairs(allowance) do
+    for ingredient in pairs(batch.allowance) do
       before[ingredient]={ordinary=crafting.plainCount(ingredient),retained=retained(ingredient),carried=countItem("^"..ingredient.."$")}
     end
-    local problem=nativeCraftBatchInputProblem(allowance,before)
+    local problem=nativeCraftBatchInputProblem(batch.allowance,before)
     if problem then return false,problem end
-    local result,reason=craftRecipe(plan.recipe,item,allowance)
+    local result,reason=craftRecipe(plan.recipe,item,batch.allowance)
     if not result then return false,reason end
+    local observed
+    local function confirmsOutput()
+      observed=outputCount()
+      return nativeCraftOutputIncreased(have,observed)
+    end
     local confirmed
-    if ordinaryTarget then
-      local observed=outputCount()
-      confirmed=observed~=nil and observed>have
-    else confirmed=waitUntil(function() return countItem(pattern)>have end,10) end
+    if batch.confirmationTicks>0 then confirmed=waitUntil(confirmsOutput,batch.confirmationTicks)
+    else confirmed=confirmsOutput() end
     if not confirmed then
       return false,"crafting "..crafting.label(item).." was not confirmed"
     end
     local after={}
-    for ingredient in pairs(allowance) do after[ingredient]=countItem("^"..ingredient.."$") end
-    allowance=nativeDebitedCraftBatch(allowance,before,after)
-    if reserveInputs then reserveInputs(allowance) end
+    for ingredient in pairs(batch.allowance) do after[ingredient]=countItem("^"..ingredient.."$") end
+    if not nativeSettleCraftBatch(batch,have,observed,before,after) then
+      return false,"crafting "..crafting.label(item).." was not confirmed"
+    end
+    if reserveInputs then reserveInputs(batch.allowance) end
     jobs.checkpoint({phase="crafting requested items",item=item})
   end
-  local observed=outputCount()
-  if observed and observed>=target then return true end
   return false,"crafting "..crafting.label(item).." stopped early"
 end
 -- Explicit container fixtures reuse shared supplies and the survival placer.

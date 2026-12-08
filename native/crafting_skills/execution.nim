@@ -7,6 +7,31 @@ type
     ordinary*: Option[int]
     carried*, retained*: int
 
+  CraftBatchRun* = object
+    ordinary*: bool
+    target*, remaining*: int
+
+  CraftBatchPhase* = enum
+    craftBatchReady, craftTargetReached, craftOutputUnavailable, craftBatchesExhausted
+
+const
+  CraftOutputWaitTicks = 10
+
+proc craftConfirmationTicks*(run: CraftBatchRun): int =
+  ## Wait for the actor's tick inventory when crafting counts total output, or read ordinary slots once.
+  if run.ordinary: 0 else: CraftOutputWaitTicks
+
+proc craftBatchPhase*(run: CraftBatchRun, observedOutput: Option[int]): CraftBatchPhase =
+  ## Decide whether an observed output reached the target or still permits another planned batch.
+  if observedOutput.isSome and observedOutput.get() >= run.target: return craftTargetReached
+  if run.remaining <= 0: return craftBatchesExhausted
+  if observedOutput.isNone: return craftOutputUnavailable
+  craftBatchReady
+
+proc craftOutputIncreased*(beforeOutput: int, observedOutput: Option[int]): bool =
+  ## Confirm an actual increase in the output count chosen for this run.
+  observedOutput.isSome and observedOutput.get() > beforeOutput
+
 proc craftBatchInputProblem*(allowance: Table[string, int], stock: Table[string, CraftBatchStock]): string =
   ## Verify each batch can preserve the current ordinary material holds.
   for item, count in allowance:
@@ -21,6 +46,15 @@ proc debitedCraftBatch*(allowance: Table[string, int], before: Table[string, Cra
   for item, count in allowance:
     let consumed = if item in before and item in after: max(0, before[item].carried - after[item]) else: 0
     result[item] = max(0, count - consumed)
+
+proc settleCraftBatch*(run: var CraftBatchRun; beforeOutput: int; afterOutput: Option[int];
+    allowance: var Table[string, int]; before: Table[string, CraftBatchStock]; after: Table[string, int]): bool =
+  ## Spend one planned batch and debit its allowance only after observing its output.
+  if craftBatchPhase(run, some(beforeOutput)) != craftBatchReady or
+      not craftOutputIncreased(beforeOutput, afterOutput): return false
+  allowance = debitedCraftBatch(allowance, before, after)
+  dec run.remaining
+  true
 
 proc prefetchCraftSlots*(output: int, allowances: Table[string, int], stock: Table[string, CraftBatchStock],
     remainders: Table[string, int]): int =
