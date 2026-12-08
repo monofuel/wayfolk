@@ -128,6 +128,27 @@ do
 end
 
 do
+  local source,target={x=-2,y=64,z=3},{x=1,y=64,z=3}
+  local steps={source,{x=-1,y=64,z=3},{x=0,y=64,z=3},target}
+  local prior={route='-2,63,3,oak_slab',shoulder='-2,63,4',retained='-2,63,2,birch_slab'}
+  local request={destination='mill',label='Mill',surface='dirt_path',block='dirt_path',sourceRoad='known branch'}
+  local observed={['-1,63,3']='podzol',['0,63,3']='stone'}
+  local existing={['-2,63,3']='oak_slab'}
+  local plan=nativeSavedRoadPlan(steps,source,target,request,existing,observed,prior)
+  assert(plan.id==nativeRequestedRoadId('mill',source,target) and plan.id=='home:mill:-2,64,3:1,64,3')
+  assert(plan.source.x==-2 and plan.target.x==1 and plan.target.y==64 and plan.destination=='mill')
+  assert(plan.route=='-2,63,3,oak_slab;-1,63,3,dirt_path;0,63,3,stone')
+  assert(plan.state=='planned' and plan.recessed and plan.progress==0 and plan.networkRouting==2)
+  assert(plan.sourceRoad=='known branch' and plan.previousRoute==prior.route)
+  assert(plan.previousShoulder==prior.shoulder and plan.previousRetained==prior.retained)
+  observed['-1,63,3']=nil
+  local missing,reason=nativeSavedRoadPlan(steps,source,target,request,existing,observed,prior)
+  assert(missing==nil and reason=='road route has unknown support')
+  for i=5,129 do steps[i]=target end
+  assert(nativeSavedRoadPlan(steps,source,target,request,existing,observed,prior)==nil)
+end
+
+do
   local cell={x=7,y=64,z=2,block='dirt_path'}
   local observed={['7,63,2']='stone',['7,64,2']='podzol'}
   assert(nativeRoadTileWork(cell,observed).action=='flattenRoadPath')

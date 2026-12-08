@@ -58,6 +58,11 @@ proc roadPosition(L: PState, index: cint): RouteCell =
   ## Decode the exact retained road or observed floor position.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
 
+proc luaRequestedRoadId(L: PState): cint {.cdecl.} =
+  ## Return the same identity used to retain this requested connection.
+  L.pushstring(requestedRoadId(L.toString(1), L.roadPosition(2), L.roadPosition(3)))
+  1
+
 proc roadPositions(L: PState, list: cint): seq[RouteCell] =
   var row = 1
   while L.geti(list, row) == TTABLE:
@@ -65,6 +70,32 @@ proc roadPositions(L: PState, list: cint): seq[RouteCell] =
     L.pop()
     inc row
   L.pop()
+
+proc luaSavedRoadPlan(L: PState): cint {.cdecl.} =
+  ## Turn the actual route and surveyed support into one durable road row.
+  if L.kind(1) != TTABLE or not requestedRoadRouteFits(L.rawLen(1).int):
+    L.pushnil()
+    L.pushstring("no short supported road route preserves the buildings and farm")
+    return 2
+  var request = RoadRequestPlan(source: L.roadPosition(2), target: L.roadPosition(3),
+    destination: L.textField(4, "destination"), label: L.textField(4, "label"),
+    surface: L.textField(4, "surface"), material: L.textField(4, "block"), sourceRoad: L.optionalTextField(4, "sourceRoad"))
+  if L.kind(7) == TTABLE:
+    request.previousRoute = L.optionalTextField(7, "route")
+    request.previousShoulder = L.optionalTextField(7, "shoulder")
+    request.previousRetained = L.optionalTextField(7, "retained")
+  proc existingAt(cell: RouteCell): string =
+    ## Keep the surface of a previously observed physical road.
+    L.textField(5, cell.surveyCellKey().cstring)
+  proc observedAt(cell: RouteCell): string =
+    ## Read the actual support below this planned foot position.
+    L.textField(6, cell.surveyCellKey().cstring)
+  let plan = savedRoadPlan(request, L.roadPositions(1), existingAt, observedAt)
+  L.pushRecord(plan)
+  if plan.isNone:
+    L.pushstring("road route has unknown support")
+    return 2
+  1
 
 proc observedRoadTiles(L: PState, list: cint): seq[SavedRoadTile] =
   var row = 1
@@ -543,6 +574,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)
+  L.register("nativeRequestedRoadId", luaRequestedRoadId)
+  L.register("nativeSavedRoadPlan", luaSavedRoadPlan)
   L.register("nativeCommitRoadEndpoint", luaCommitRoadEndpoint)
   L.register("nativeCommitRoadSteps", luaCommitRoadSteps)
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)

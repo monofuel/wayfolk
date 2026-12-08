@@ -2101,10 +2101,6 @@ function settlement.endpoints(value)
   return endpoints
 end
 
-local function roadId(destination, source, target)
-  return "home:" .. destination .. ":" .. source.x .. "," .. source.y .. "," .. source.z .. ":" .. target.x .. "," .. target.y .. "," .. target.z
-end
-
 function settlement.pendingRoad()
   local value=settlement.get()
   return nativePendingRoadDestination(settlement.endpoints(value),value.roads)
@@ -2497,7 +2493,7 @@ function settlement.planRoad(destination, repair)
     source,sourceRoad=settlement.connectedRoadSource(value,destination,source,target)
     if not source then return nil,sourceRoad end
   end
-  local id = roadId(destination, source, target)
+  local id = nativeRequestedRoadId(destination,source,target)
   if math.abs(source.x - target.x) > 24 or math.abs(source.z - target.z) > 24 or math.abs(source.y - target.y) > 8 then
     return nil, "road endpoints exceed the local survey range"
   end
@@ -2592,26 +2588,9 @@ function settlement.planRoad(destination, repair)
   coroutine.yield()
   local route = planRoute({{x0,y0,z0},{x1,y1,z1}}, terrain,
     {source.x,source.y,source.z}, target.x + 0.5, target.z + 0.5, 0.2, 0)
-  if not route or #route.steps > 128 then return nil, "no short supported road route preserves the buildings and farm" end
-  local encoded = {}
-  for _, step in ipairs(route.steps) do
-    if step.x ~= target.x or step.z ~= target.z then
-      local key = step.x .. "," .. (step.y - 1) .. "," .. step.z
-      local expected = existing[key] or block
-      if not existing[key] and surface == "dirt_path" then
-        local support = site:get(step.x, step.y - 1, step.z)
-        expected = pathSoil(support) and "dirt_path" or support
-      end
-      if not expected then return nil, "road route has unknown support" end
-      encoded[#encoded + 1] = key .. "," .. expected
-    end
-  end
-  local road = {id = id, source = source, target = target, destination = destination, recessed=true,
-    label = label, surface = surface,
-    route = table.concat(encoded, ";"), block = block, progress = 0, state = "planned",networkRouting=2,sourceRoad=sourceRoad}
-  if repair then
-    road.previousRoute,road.previousShoulder,road.previousRetained=repair.route,repair.shoulder,repair.retained
-  end
+  local road,blocked=nativeSavedRoadPlan(route and route.steps,source,target,
+    {destination=destination,label=label,surface=surface,block=block,sourceRoad=sourceRoad},existing,site.cells,repair)
+  if not road then return nil,blocked end
   saveRoad(road)
   jobs.checkpoint({phase = "planning road", road = id})
   return road

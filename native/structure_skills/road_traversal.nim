@@ -1,9 +1,10 @@
 ## Verify both lanes using retained road cells and newly observed surfaces.
 
 import
-  std/[algorithm, options, sets, strutils, tables],
+  std/[algorithm, options, sets, strformat, strutils, tables],
   ../terrain_skills,
-  ./road_records
+  ../observations/queries,
+  ./[road_materials, road_records]
 
 type
   RoadWalkCell* = object
@@ -16,6 +17,18 @@ type
 
   RoadStepCommit* = enum
     roadStepsUnchanged, roadStepsPlanned, roadStepsNeedReplan
+
+  RoadRequestPlan* = object
+    destination*, label*, surface*, material*: string
+    source*, target*: TerrainCell
+    sourceRoad*, previousRoute*, previousShoulder*, previousRetained*: Option[string]
+
+  SavedRoadPlan* = object
+    id*, destination*, label*, surface*, route*, `block`*, state*: string
+    source*, target*: BlockPosition
+    recessed*: bool
+    progress*, networkRouting*: int
+    sourceRoad*, previousRoute*, previousShoulder*, previousRetained*: Option[string]
 
   RoadSourceLink* = object
     complete*: bool
@@ -38,6 +51,40 @@ const
   RoadSourceRange* = 24
   RoadSourceRise = 8
   RoadSourceChecks = 4
+  MaxRequestedRoadSteps = 128
+
+proc requestedRoadId*(destination: string; source, target: TerrainCell): string =
+  ## Retain the established road identity for its destination and exact endpoints.
+  &"home:{destination}:{source.x},{source.y},{source.z}:{target.x},{target.y},{target.z}"
+
+proc savedRoadPlan*(request: RoadRequestPlan; route: openArray[TerrainCell];
+    existingAt, observedAt: proc(cell: TerrainCell): string): Option[SavedRoadPlan] =
+  ## Record the supported route in order and leave the destination to the shoulder planner.
+  var tiles: seq[SavedRoadTile]
+  for step in route:
+    if (step.x, step.z) == (request.target.x, request.target.z): continue
+    let floor: TerrainCell = (step.x, step.y - 1, step.z)
+    var material = existingAt(floor)
+    if material == "":
+      if request.surface == "dirt_path":
+        let support = observedAt(floor)
+        material = if support.pathSoil: "dirt_path" else: support
+      else:
+        material = request.material
+    if material == "": return
+    tiles.add SavedRoadTile(x: floor.x, y: floor.y, z: floor.z, `block`: material)
+  let
+    source = BlockPosition(x: request.source.x, y: request.source.y, z: request.source.z)
+    target = BlockPosition(x: request.target.x, y: request.target.y, z: request.target.z)
+  some(SavedRoadPlan(id: requestedRoadId(request.destination, request.source, request.target),
+    source: source, target: target, destination: request.destination, recessed: true,
+    label: request.label, surface: request.surface, route: writeRoadTiles(tiles), `block`: request.material,
+    state: "planned", networkRouting: 2, sourceRoad: request.sourceRoad, previousRoute: request.previousRoute,
+    previousShoulder: request.previousShoulder, previousRetained: request.previousRetained))
+
+proc requestedRoadRouteFits*(steps: int): bool =
+  ## Keep the existing bounded route work for one connection.
+  steps <= MaxRequestedRoadSteps
 
 proc connectedRoadSources*(links: Table[string, RoadSourceLink], home: TerrainCell): seq[string] =
   ## Only follow completed recorded links that eventually reach the home door.
