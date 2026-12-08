@@ -4,9 +4,6 @@ import com.mojang.authlib.GameProfile;
 import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -47,9 +44,8 @@ public class SharedSmeltSupplyTests {
         source.setItem(0,named(Items.RAW_IRON,3,"Preserve shared named ore"));
         source.setItem(1,new ItemStack(Items.RAW_IRON,8));
         ((FurnaceBlockEntity)h.getBlockEntity(oven)).setItem(2,new ItemStack(Items.IRON_INGOT));
-        String production=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
+        String production=OrdinaryCraftSupplyTests.requestPolicy("smelt_iron", "{}");
         production+="\nlocal normalUpdate=update;function update() if memory.get('fixture_ready') then normalUpdate() end end\n"+
-            "decide=function(key) fixtureDecision=key;return true end\n"+
             "function fixtureSmelt() for _,r in ipairs(memory.get('requests') or {}) do if r.kind=='smelt_iron' then return r end end end\n";
         final String policy=production;
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
@@ -70,7 +66,7 @@ public class SharedSmeltSupplyTests {
             "memory.set('house',{wood='oak'});memory.set('furnace',"+point(f)+");"+
             "local due=tick+100000;local wall=wallClock()+5000;memory.set('request_sequence',0);memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',item='raw_iron',family='iron',unit='items',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={},target={x="+(origin.getX()+5.5)+",y="+(origin.getY()+1)+",z="+(origin.getZ()+5.5)+"}},"+
             "{id=901,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('fixture_ready',true)";
-        boolean[] configured={false},routed={false},interpreted={false},finished={false};
+        boolean[] configured={false},finished={false};
         Set<String> restarted=new HashSet<>();
         h.onEachTick(()->{
             if(finished[0]) return;
@@ -82,18 +78,6 @@ public class SharedSmeltSupplyTests {
                 configured[0]=true;
                 owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(),"tell "+name+" please smelt the iron");
                 return;
-            }
-            if(!routed[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                WayfolkTests.lua(name,"on_decision('"+key.replace("intent:","chat_route:")+"','task')");
-                routed[0]=true;return;
-            }
-            if(!interpreted[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                WayfolkTests.lua(name,"on_decision('"+key+"','smelt_iron')");
-                interpreted[0]=true;return;
             }
             String operation=WayfolkTests.lua(name,"local r=memory.get('__transfer');return r and r.handler=='metal' and r.payload.operation or ''");
             boolean applied=switch(operation) {
@@ -111,8 +95,9 @@ public class SharedSmeltSupplyTests {
             }
             String state=WayfolkTests.lua(name,"local r=fixtureSmelt();return r and r.status or 'pending'");
             String delivered=WayfolkTests.lua(name,"local r=fixtureSmelt();return r and r.delivered or 0");
-            if(state.equals("blocked") && !delivered.equals("8")) h.fail("smelt blocked before useful batch: "+WayfolkTests.lua(name,"fixtureSmelt().error"));
-            if(!state.equals("blocked") || !delivered.equals("8")) return;
+            if(state.equals("blocked")) h.fail("smelt did not finish: "+WayfolkTests.lua(name,"fixtureSmelt().error"));
+            if(!state.equals("done")) return;
+            h.assertTrue(delivered.equals("8"),"expected the eight ordinary inputs to be delivered as ingots");
             h.assertTrue(restarted.containsAll(Set.of("load","fuel","collect","store")),"not all four owned transfer boundaries restarted");
             h.assertTrue(WayfolkTests.stored(h,near,Items.IRON_INGOT)==9,"expected1existing+8new stored, separate from delivered8");
             h.assertTrue(plain(name,Items.RAW_IRON)==4 && custom(name,Items.RAW_IRON)==2,"mining reserve or named ore consumed");
