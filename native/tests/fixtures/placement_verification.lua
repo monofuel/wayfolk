@@ -78,6 +78,26 @@ do
   assert(not fromInside.approach and fromInside.inside.z==-7)
   assert(not nativeEnterBuilding({plan=plan},{x=-8.5,y=64,z=-7.5}))
 end
+do
+  local home={x0=-9,x1=-5,z0=-2,z1=2,floorY=63,wood='spruce'}
+  local here={x=-12.5,y=67.5,z=7.5,strict=true}
+  local exact=nativeBuildingSiteSearch(home,here)
+  assert(exact.requested and not exact.surveyTerrain and exact.center.x==-13 and exact.center.y==67)
+  assert(#exact.lots==1 and exact.lots[1].x==-13 and exact.lots[1].z==7)
+  local plans=nativeBuildingLotPlans(exact,exact.lots[1],'cobblestone',{x=-11,y=64,z=7})
+  assert(#plans==3 and plans[1].floorY==67 and plans[2].floorY==66 and plans[3].floorY==68)
+  assert(plans[1].material=='cobblestone' and plans[1].planks=='spruce_planks' and plans[1].doorX==-11)
+  here.strict=false
+  local flexible=nativeBuildingSiteSearch(home,here)
+  assert(flexible.requested and flexible.surveyTerrain and #flexible.lots==0)
+  local observed={x=0,y=70,z=20}
+  plans=nativeBuildingLotPlans(flexible,observed,'stone_bricks',{x=-17,y=68,z=7})
+  assert(#plans==1 and plans[1].floorY==70 and plans[1].material=='stone_bricks')
+  local localWork=nativeBuildingSiteSearch(home)
+  assert(not localWork.requested and #localWork.lots==24 and localWork.center.x==-7)
+  assert(#nativeBuildingLotPlans(localWork,localWork.lots[1],nil,{x=-7,y=64,z=0})==3)
+  assert(#nativeBuildingLotPlans(localWork,localWork.lots[1],nil,{x=10,y=64,z=0})==0)
+end
 assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
 assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
 

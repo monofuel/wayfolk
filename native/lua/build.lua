@@ -1564,41 +1564,26 @@ function settlement.findSite(id, purpose, anchor, material)
   if existing then return existing end
   local home = memory.get("house")
   if not home then return nil, "need a remembered home before choosing a building site" end
-  local selected=anchor and nativeBuildingAnchor(anchor)
-  if anchor and not selected then return nil,"the requested building site is unavailable" end
-  local cx, cz = selected and selected.x or math.floor((home.x0 + home.x1) / 2), selected and selected.z or math.floor((home.z0 + home.z1) / 2)
-  local floorY=selected and selected.y or home.floorY
+  local search=nativeBuildingSiteSearch(home,anchor)
+  if not search then return nil,"the requested building site is unavailable" end
   local lastReason
-  local sites={}
-  if anchor and anchor.strict==false then
-    sites=settlement.levelSites(cx,cz,floorY,'building')
+  local sites=search.lots
+  if search.surveyTerrain then
+    local center=search.center
+    sites=settlement.levelSites(center.x,center.z,center.y,'building')
     lastReason="no reachable, unprotected level ground was observed nearby"
-  else
-    for _, radius in ipairs(anchor and {0} or {10,14,18}) do
-      for _, offset in ipairs(anchor and {{-1, 0}} or {{-1, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) do
-        sites[#sites+1]={x=cx+radius*offset[1],z=cz+radius*offset[2],dx=offset[1],dz=offset[2]}
-      end
+  end
+  for _,site in ipairs(sites) do
+    for _,plan in ipairs(nativeBuildingLotPlans(search,site,material,me)) do
+      local entry,reason = settlement.reserve(id, purpose, plan)
+      if entry then return entry end
+      lastReason=reason
+      jobs.checkpoint({phase = "surveying building sites", building = id, x = site.x, z = site.z})
+      -- Protected candidates fail without a world query; spread them over ticks.
+      coroutine.yield()
     end
   end
-  for _,s in ipairs(sites) do
-    local x, z = s.x, s.z
-    if distanceTo(x, z) <= 20 then
-      local dx,dz=s.dx or x-cx,s.dz or z-cz
-      if math.abs(dz)>math.abs(dx) then dx=0 end
-      local door = dx < 0 and "east" or dx > 0 and "west" or dz < 0 and "south" or dz > 0 and "north" or "east"
-      for _, dy in ipairs(s.y and {s.y-floorY} or {0, -1, 1}) do
-        local plan = housePlan(x - 2, z - 2, x + 2, z + 2, floorY + dy, home.wood or "oak", door)
-        plan.material=material
-        local entry,reason = settlement.reserve(id, purpose, plan)
-        if entry then return entry end
-        lastReason=reason
-        jobs.checkpoint({phase = "surveying building sites", building = id, x = x, z = z})
-        -- Protected candidates fail without a world query; spread them over ticks.
-        coroutine.yield()
-      end
-    end
-  end
-  return nil, "no clear, level building site found: "..tostring(lastReason or "the nearby sites are outside observation range")
+  return nil, "no clear, level building site found: "..tostring(lastReason or "the nearby survey found no candidate")
 end
 
 local function verifyBuilding(site, plan)

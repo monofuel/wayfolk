@@ -75,7 +75,8 @@ public final class RequestedSiteTests {
     }
 
     /** Seeds the base and sends the request through normal chat; returns the folk name. */
-    private static String start(GameTestHelper h, String message, net.minecraft.server.level.ServerPlayer visitor, Vec3 target) {
+    private static String start(GameTestHelper h, String message, net.minecraft.server.level.ServerPlayer visitor,
+            Vec3 target, BlockPos spawn) {
         BlockPos wood = new BlockPos(7, 1, 2), stone = new BlockPos(7, 1, 4), food = new BlockPos(7, 1, 6), tools = new BlockPos(7, 1, 8), metals = new BlockPos(7, 1, 10);
         for (BlockPos p : new BlockPos[]{wood, stone, food, tools, metals}) h.setBlock(p, Blocks.CHEST);
         ((Container) h.getBlockEntity(wood)).setItem(0, new ItemStack(Items.OAK_LOG, 64));
@@ -91,7 +92,7 @@ public final class RequestedSiteTests {
         visitor.teleportTo(h.getLevel(), target.x, target.y, target.z, 0, 0);
         String policy = OrdinaryCraftSupplyTests.requestPolicy("build_storage",
             "{name='',items={{item='cobblestone',count=1}}}");
-        String name = WayfolkTests.spawn(h, new BlockPos(8, 1, 4), policy);
+        String name = WayfolkTests.spawn(h, spawn, policy);
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.STONE_AXE));
         bot.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
@@ -119,13 +120,25 @@ public final class RequestedSiteTests {
 
     @GameTest(template = "empty16", timeoutTicks = 20000, batch = "site_observed")
     public static void nonexactCobblestoneStorageUsesObservedRaisedSite(GameTestHelper h) {
+        buildAtObservedSite(h, false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "site_observed_farther")
+    public static void nonexactCobblestoneStorageUsesFartherObservedSite(GameTestHelper h) {
+        buildAtObservedSite(h, true);
+    }
+
+    private static void buildAtObservedSite(GameTestHelper h, boolean farther) {
         WayfolkTests.floor(h);
         var forced = terrain(h);
         int waterBefore = water(h);
         var visitor = visitor(h, "SiteAsker");
-        Vec3 target = h.absoluteVec(new Vec3(9.5, 1, 9.5));
+        // Keep the farther lot's doorway on the raised site's existing north approach.
+        Vec3 localTarget = farther ? new Vec3(2.5, 1, 4.5) : new Vec3(9.5, 1, 9.5);
+        Vec3 target = h.absoluteVec(localTarget);
         BlockPos origin = h.absolutePos(BlockPos.ZERO);
-        String name = start(h, "wayfarer can you make us a storage building out of cobblestone?", visitor, target);
+        BlockPos spawn = farther ? new BlockPos(0, 1, 2) : new BlockPos(8, 1, 4);
+        String name = start(h, "wayfarer can you make us a storage building out of cobblestone?", visitor, target, spawn);
         String id = "requested_store_1";
         int[] generation = {0};
         org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger("WayfolkSite");
@@ -141,10 +154,17 @@ public final class RequestedSiteTests {
             String plan = WayfolkTests.lua(name, "local p=settlement.get().buildings['" + id + "'].plan; return p.x0..','..p.z0..','..p.floorY..','..tostring(p.material)");
             log.info("reserved observed site plan x0,z0,floorY,material={} origin={}", plan, origin);
             String[] p = plan.split(",");
-            int x0 = Integer.parseInt(p[0]) - origin.getX(), z0 = Integer.parseInt(p[1]) - origin.getZ(), dx = x0 + 2 - 9, dz = z0 + 2 - 9;
+            int x0 = Integer.parseInt(p[0]) - origin.getX(), z0 = Integer.parseInt(p[1]) - origin.getZ();
+            int dx = x0 + 2 - (int) localTarget.x, dz = z0 + 2 - (int) localTarget.z;
             h.assertTrue(Integer.parseInt(p[2]) == origin.getY() + 2 && p[3].equals("cobblestone"), "site did not use the observed raised elevation and material: " + plan);
             h.assertTrue(plateau(x0 - 1, z0 - 1) && plateau(x0 + 5, z0 + 5), "site is not on the clear plateau: " + plan);
-            h.assertTrue(dx != 0 && dz != 0 && Math.abs(dx) != Math.abs(dz), "fixture site lies on an old fixed spoke");
+            if (farther) {
+                double fromActorX = x0 + 2 - (spawn.getX() + 0.5), fromActorZ = z0 + 2 - (spawn.getZ() + 0.5);
+                h.assertTrue(fromActorX * fromActorX + fromActorZ * fromActorZ > 20 * 20,
+                    "fixture site is inside the former actor-distance filter");
+            } else {
+                h.assertTrue(dx != 0 && dz != 0 && Math.abs(dx) != Math.abs(dz), "fixture site lies on an old fixed spoke");
+            }
             generation[0] = dev.monofuel.wayfolk.ReloadCoordinator.generation();
             dev.monofuel.wayfolk.ReloadCoordinator.request("lua");
           })
@@ -185,7 +205,8 @@ public final class RequestedSiteTests {
         var forced = terrain(h);
         var visitor = visitor(h, "SiteHere");
         Vec3 target = h.absoluteVec(new Vec3(9.5, 1, 9.5));
-        String name = start(h, "wayfarer can you make us a storage building out of cobblestone here?", visitor, target);
+        String name = start(h, "wayfarer can you make us a storage building out of cobblestone here?", visitor, target,
+            new BlockPos(8, 1, 4));
         long[] blockedAt = {0};
         h.startSequence()
           .thenWaitUntil(() -> {

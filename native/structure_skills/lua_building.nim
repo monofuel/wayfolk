@@ -211,6 +211,36 @@ proc luaLevelSiteRegions(L: PState): cint {.cdecl.} =
   L.pushRecord(levelSiteRegions(L.surveyedCell(1), L.siteSurveyShape(2)))
   1
 
+proc luaBuildingSiteSearch(L: PState): cint {.cdecl.} =
+  ## Decode the existing home area and the accepted fractional player anchor.
+  let anchor = L.readAnchor(2)
+  if L.gettop() >= 2 and L.kind(2) != TNIL and anchor.isNone:
+    L.pushnil()
+    return 1
+  var home: BuildingPlan
+  if anchor.isNone:
+    Footprint(home) = L.footprint(1)
+    home.floorY = L.intField(1, "floorY").get()
+  let wood = L.optionalTextField(1, "wood").get("oak")
+  let strict = anchor.isNone or not L.provenFalse(2, "strict")
+  L.pushRecord(buildingSiteSearch(home, anchor, strict, wood))
+  1
+
+proc luaBuildingLotPlans(L: PState): cint {.cdecl.} =
+  ## Present the exact proposed footprints in their existing survey order.
+  discard L.getfield(1, "center")
+  let (cx, cy, cz) = L.surveyedCell(-1)
+  L.pop()
+  let search = BuildingSiteSearch(center: BlockPosition(x: cx, y: cy, z: cz), wood: L.textField(1, "wood"),
+    requested: L.boolField(1, "requested"))
+  let lot = BuildingLot(x: L.intField(2, "x").get(), z: L.intField(2, "z").get(),
+    dx: L.intField(2, "dx"), dz: L.intField(2, "dz"), y: L.intField(2, "y"))
+  let material = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  let at = L.observedRoutePoint(4)
+  let actor = if at.isSome: some(Feet(x: at.get().x, y: at.get().y, z: at.get().z)) else: none(Feet)
+  L.pushRecord(buildingLotPlans(search, lot, material, actor))
+  1
+
 proc levelSiteBlocks(L: PState, pages: cint): seq[LevelSiteBlock] =
   ## Decode returned pages without filling unavailable columns.
   var page = 1
@@ -849,6 +879,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeBuildingAnchor", luaBuildingAnchor)
   L.register("nativeLevelSiteRegions", luaLevelSiteRegions)
   L.register("nativeLevelSiteWindows", luaLevelSiteWindows)
+  L.register("nativeBuildingSiteSearch", luaBuildingSiteSearch)
+  L.register("nativeBuildingLotPlans", luaBuildingLotPlans)
   L.register("nativeRepeatsBuilding", luaRepeatsBuilding)
   L.register("nativePlanBuildingWork", luaPlanBuildingWork)
   L.register("nativeAdmitBuildingWork", luaAdmitBuildingWork)

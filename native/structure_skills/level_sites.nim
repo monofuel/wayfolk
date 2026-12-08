@@ -1,8 +1,9 @@
 ## Rank level footprints using only the terrain received by the actor.
 
 import
-  std/[algorithm, options, tables],
+  std/[algorithm, math, options, tables],
   ../[pasture_skills, terrain_skills],
+  ../observations/queries,
   ./[building, portals, survey]
 
 type
@@ -25,6 +26,16 @@ type
     x*, y*, z*, d*: int
     protection*: Footprint
 
+  BuildingLot* = object
+    x*, z*: int
+    dx*, dz*, y*: Option[int]
+
+  BuildingSiteSearch* = object
+    center*: BlockPosition
+    wood*: string
+    requested*, surveyTerrain*: bool
+    lots*: seq[BuildingLot]
+
 const
   LevelSiteRadius = 14
   LevelSiteDrop = 4
@@ -32,6 +43,47 @@ const
   LevelSiteHeadroom = 5
   LevelSitePage = 16
   LevelSitePathChecks* = 8
+
+const
+  HomesteadBuildingSpokes = [(-1, 0), (0, -1), (1, 0), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+  HomesteadBuildingRadii = [10, 14, 18]
+  HomesteadLocalSurveyRange = 20
+
+proc buildingSiteSearch*(home: BuildingPlan, anchor: Option[TerrainCell], strict: bool,
+    wood: string): BuildingSiteSearch =
+  ## Retain the exact or flexible player anchor, or the existing local upkeep search.
+  let (x, y, z) = anchor.get((floorDiv(home.x0 + home.x1, 2), home.floorY, floorDiv(home.z0 + home.z1, 2)))
+  result = BuildingSiteSearch(center: BlockPosition(x: x, y: y, z: z), wood: wood,
+    requested: anchor.isSome, surveyTerrain: anchor.isSome and not strict)
+  if result.surveyTerrain: return
+  if result.requested:
+    result.lots.add BuildingLot(x: x, z: z, dx: some(-1), dz: some(0))
+  else:
+    for radius in HomesteadBuildingRadii:
+      for (dx, dz) in HomesteadBuildingSpokes:
+        result.lots.add BuildingLot(x: x + radius * dx, z: z + radius * dz, dx: some(dx), dz: some(dz))
+
+proc buildingLotPlans*(search: BuildingSiteSearch, lot: BuildingLot, material: Option[string],
+    actor: Option[Feet]): seq[BuildingPlan] =
+  ## Let the requested lot proceed to the real loaded-region and reach checks.
+  if not search.requested:
+    if actor.isNone: return
+    let
+      dx = lot.x.float - actor.get().x
+      dz = lot.z.float - actor.get().z
+    if dx * dx + dz * dz > (HomesteadLocalSurveyRange * HomesteadLocalSurveyRange).float: return
+  let
+    dz = lot.dz.get(lot.z - search.center.z)
+    offsetX = lot.dx.get(lot.x - search.center.x)
+    dx = if abs(dz) > abs(offsetX): 0 else: offsetX
+    door = if dx < 0: "east" elif dx > 0: "west" elif dz < 0: "south" elif dz > 0: "north" else: "east"
+    area = Footprint(x0: lot.x - 2, z0: lot.z - 2, x1: lot.x + 2, z1: lot.z + 2)
+    y = search.center.y
+    floors = if lot.y.isSome: @[lot.y.get()] else: @[y, y - 1, y + 1]
+  for height in floors:
+    var plan = housePlan(area, height, search.wood, door)
+    plan.material = material
+    result.add plan
 
 proc levelSiteRegions*(center: TerrainCell, shape: Option[LevelSiteShape]): seq[LevelSiteRegion] =
   ## Include each candidate's full footprint in the existing bounded terrain survey.
