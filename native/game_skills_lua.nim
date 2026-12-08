@@ -547,25 +547,6 @@ proc luaBulkBatches(L: PState): cint {.cdecl.} =
   L.pushRecord(bulkBatches(L.readOrdinaryStock(1)))
   1
 
-proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
-  ## Plan exact withdrawals from the observed slots.
-  let reserve = max(0, L.toInt(4).int)
-  let (choices, keep, observed) = plannedWithdrawals(L.readOrdinaryStock(1), L.toString(2), L.toInt(3).int, reserve)
-  L.createtable(choices.len.cint, 0)
-  for i, choice in choices:
-    L.createtable(0, 2)
-    L.pushinteger(choice.slot)
-    L.setfield(-2, "slot")
-    L.pushinteger(choice.count)
-    L.setfield(-2, "count")
-    if choice.held > 0:
-      L.pushinteger(choice.held)
-      L.setfield(-2, "held")
-    L.seti(-2, i + 1)
-  L.pushinteger(keep)
-  L.pushinteger(observed)
-  3
-
 proc luaRequiredFuel(L: PState): cint {.cdecl.} =
   ## Size fuel from reported game ticks rather than an item-name estimate.
   let need = requiredFuel(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -874,7 +855,6 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeStorageAddress", luaStorageAddress)
   L.register("nativeDropOffChests", luaDropOffChests)
   L.register("nativeIngredientCensus", luaIngredientCensus)
-  L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
   L.register("nativeBulkBatches", luaBulkBatches)
   L.register("nativeRequestActive", luaRequestActive)
   L.register("nativeRestoreRequestRetry", luaRestoreRequestRetry)

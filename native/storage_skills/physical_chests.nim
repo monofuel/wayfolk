@@ -109,25 +109,8 @@ proc luaSameStorageCapacitySource(L: PState): cint {.cdecl.} =
     L.pushbool(L.kind(1) == TNIL and L.kind(2) == TNIL)
   1
 
-proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
-  ## Return the same fresh stack record so a caller can also inspect tool metadata.
-  let item = L.toString(2)
-  let planned = OrdinaryWithdrawal(slot: L.intField(3, "slot").get(-1),
-    count: L.intField(3, "count").get(0), held: L.intField(3, "held").get(0))
-  var row = 1
-  while L.geti(1, row) == TTABLE:
-    let stack = OrdinaryStockSlot(item: L.textField(-1, "item"), slot: L.intField(-1, "slot").get(-2),
-      count: L.intField(-1, "count").get(0))
-    if L.provenFalse(-1, "custom") and confirmsWithdrawalSlot(stack, item, planned):
-      return 1
-    L.pop()
-    inc row
-  L.pop()
-  L.pushnil()
-  1
-
-iterator observedStock(L: PState, items: cint): ObservedStockSlot =
-  ## Decode observed inventory rows without defaulting unknown stack metadata.
+iterator observedStockRows(L: PState; items: cint): tuple[ordinal: int, stock: ObservedStockSlot] =
+  ## Read known slot metadata and retain the raw row's ordinal for exact callbacks.
   var index = 1
   while L.geti(items, index) == TTABLE:
     let
@@ -139,20 +122,94 @@ iterator observedStock(L: PState, items: cint): ObservedStockSlot =
     L.pop()
     let stock = ObservedStockSlot(item: L.textField(row, "item"), slot: slot, count: count, custom: custom)
     L.pop()
-    yield stock
+    yield (index, stock)
     inc index
   L.pop()
 
 proc readOrdinaryStock*(L: PState, items: cint): seq[OrdinaryStockSlot] =
   ## Decode only freshly observed, explicitly ordinary slots.
-  for row in L.observedStock(items):
-    if row.slot.isSome and row.count.isSome and row.custom == some(false):
-      result.add OrdinaryStockSlot(item: row.item, slot: row.slot.get(), count: row.count.get())
+  for (_, stock) in L.observedStockRows(items):
+    let slot = ordinaryStockSlot(stock)
+    if slot.isSome: result.add slot.get()
+
+proc eligibleWithdrawalStock(L: PState; items, eligible: cint; item: string): Option[seq[OrdinaryStockSlot]] =
+  ## Require known custom metadata for this item and apply the caller's synchronous slot predicate.
+  var slots: seq[OrdinaryStockSlot]
+  for (ordinal, stock) in L.observedStockRows(items):
+    if stock.item != item: continue
+    if stock.custom.isNone: return
+    if L.toBool(eligible):
+      L.pushvalue(eligible)
+      discard L.geti(items, ordinal)
+      let issue = L.call(1, 1)
+      if issue != "": raise newException(LuaError, issue)
+      let accepted = L.toBool(-1)
+      L.pop()
+      if not accepted: continue
+    let slot = ordinaryStockSlot(stock)
+    if slot.isSome: slots.add slot.get()
+  some(slots)
+
+proc pushOrdinaryWithdrawals(L: PState; choices: openArray[OrdinaryWithdrawal]) =
+  ## Keep the current Lua receipt format, including the optional per-slot hold.
+  L.createtable(choices.len.cint, 0)
+  for i, choice in choices:
+    L.createtable(0, 3)
+    L.pushinteger(choice.slot)
+    L.setfield(-2, "slot")
+    L.pushinteger(choice.count)
+    L.setfield(-2, "count")
+    if choice.held > 0:
+      L.pushinteger(choice.held)
+      L.setfield(-2, "held")
+    L.seti(-2, i + 1)
+
+proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
+  ## Plan exact withdrawals from the available ordinary slots for existing callers.
+  let (choices, keep, observed) = plannedWithdrawals(L.readOrdinaryStock(1), L.toString(2),
+    L.toInt(3).int, max(0, L.toInt(4).int))
+  L.pushOrdinaryWithdrawals(choices)
+  L.pushinteger(keep)
+  L.pushinteger(observed)
+  3
+
+proc luaObservedOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
+  ## Plan one observed container, reporting an unavailable matching stack instead of treating it as ordinary.
+  let item = L.toString(2)
+  let source = L.eligibleWithdrawalStock(1, 5, item)
+  if source.isNone:
+    L.pushnil()
+    L.pushnil()
+    L.pushstring("supply stack metadata is unavailable")
+    return 3
+  let (choices, keep, _) = plannedWithdrawals(source.get(), item, L.toInt(3).int, max(0, L.toInt(4).int))
+  L.pushOrdinaryWithdrawals(choices)
+  L.pushinteger(keep)
+  2
+
+proc luaMatchesWithdrawalContainer(L: PState): cint {.cdecl.} =
+  ## Confirm the original observed container shape, leaving the live connection check to its own map.
+  L.pushbool(sameWithdrawalContainer(L.textField(1, "block"), L.textField(2, "block"),
+    L.intField(1, "containerSlots"), L.intField(2, "containerSlots")))
+  1
+
+proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
+  ## Return the same fresh stack record so a caller can also inspect tool metadata.
+  let item = L.toString(2)
+  let planned = OrdinaryWithdrawal(slot: L.intField(3, "slot").get(-1),
+    count: L.intField(3, "count").get(0), held: L.intField(3, "held").get(0))
+  for (ordinal, observed) in L.observedStockRows(1):
+    let stack = ordinaryStockSlot(observed)
+    if stack.isSome and confirmsWithdrawalSlot(stack.get(), item, planned):
+      discard L.geti(1, ordinal)
+      return 1
+  L.pushnil()
+  1
 
 proc luaSelectOrdinaryInventory(L: PState): cint {.cdecl.} =
   ## Select exact slots from the adapter's matching inventory observation.
   var items: seq[ObservedStockSlot]
-  for stock in L.observedStock(1): items.add stock
+  for (_, stock) in L.observedStockRows(1): items.add stock
   L.pushRecord(selectOrdinaryInventory(items))
   1
 
@@ -256,6 +313,9 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeStorageCapacityFull", luaStorageCapacityFull)
   L.register("nativeSameStorageCapacitySource", luaSameStorageCapacitySource)
   L.register("nativeSelectOrdinaryInventory", luaSelectOrdinaryInventory)
+  L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
+  L.register("nativeObservedOrdinaryWithdrawals", luaObservedOrdinaryWithdrawals)
+  L.register("nativeMatchesWithdrawalContainer", luaMatchesWithdrawalContainer)
   L.register("nativeConfirmedWithdrawalSlot", luaConfirmedWithdrawalSlot)
   L.register("nativeAvailableStock", luaAvailableStock)
   L.register("nativeIngredientOrder", luaIngredientOrder)

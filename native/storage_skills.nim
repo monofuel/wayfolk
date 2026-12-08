@@ -70,6 +70,15 @@ proc selectOrdinaryInventory*(stacks: openArray[ObservedStockSlot]): OrdinaryInv
       result.rows.add stack
       result.total += stack.count.get()
 
+proc ordinaryStockSlot*(stock: ObservedStockSlot): Option[OrdinaryStockSlot] =
+  ## Keep the exact ordinary slot only when its item metadata and count were observed.
+  if stock.custom == some(false) and stock.slot.isSome and stock.count.isSome:
+    result = some(OrdinaryStockSlot(item: stock.item, slot: stock.slot.get(), count: stock.count.get()))
+
+proc sameWithdrawalContainer*(blockName, observed: string; slots, observedSlots: Option[int]): bool =
+  ## Recheck the original block kind and available inventory shape before spending a slot observation.
+  blockName == observed and slots == observedSlots
+
 proc ordinaryChestRoom*(slots: int, stacks: openArray[ChestStackRoom], item: string): Option[bool] =
   ## Report known capacity for an exact item or for a still-unspecified natural log.
   if slots <= 0 or stacks.len > slots: return none(bool)

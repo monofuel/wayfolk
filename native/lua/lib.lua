@@ -3722,7 +3722,7 @@ function storage.ordinaryWithdrawalGuard(source,view,item,take,connections,reser
   return function()
     local current,why=inspectBlock(source.x,source.y,source.z)
     if not current or not current.items then return false,why or 'the supply chest is unavailable' end
-    if current.block~=view.block or current.containerSlots~=view.containerSlots then
+    if not nativeMatchesWithdrawalContainer(view,current) then
       return false,'the supply chest changed'
     end
     local connection,why=storage.firstStockRead(connections,stockKey(source),current)
@@ -3757,14 +3757,9 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
       local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
       if first==nil then return nil,why end
       if first then
-        local slots={}
-        for _,s in ipairs(view.items) do
-          if s.item==item then
-            if type(s.custom)~='boolean' then return nil,'supply stack metadata is unavailable' end
-            if not eligible or eligible(s) then slots[#slots+1]=s end
-          end
-        end
-        local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(slots,item,deficit,keep)
+        local withdrawals,uncovered,issue=nativeObservedOrdinaryWithdrawals(view.items,item,deficit,keep,eligible)
+        if not withdrawals then return nil,issue end
+        keep=uncovered
         for _,take in ipairs(withdrawals) do
           local verify=storage.ordinaryWithdrawalGuard(source,view,item,take,connections,reservationStillHolds,eligible)
           local remaining,why=move(source,take,verify)
