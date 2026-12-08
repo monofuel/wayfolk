@@ -3,7 +3,7 @@
 import
   std/[math, options, tables],
   ../terrain_skills,
-  ./portals
+  ./[portal_trip, portals]
 
 type
   PortalLegKind* = enum
@@ -22,10 +22,40 @@ type
     speed*: float64
     jump*: bool
 
+  PortalPathCursor* = object
+    index*: int
+    deadline*: float64
+    contacted*: bool
+
+  PortalContactClock* = object
+    deadline*, nextRead*: float64
+
+  PortalContactAction* = enum
+    pcCheckpoint = "checkpoint"
+    pcReadDimension = "readDimension"
+    pcMove = "move"
+    pcReached = "reached"
+    pcStop = "stop"
+
+  PortalContactTurn* = object
+    action*: PortalContactAction
+    accepted*: bool
+    reason*: Option[string]
+
+  PortalPathStep* = object
+    leg*: Option[PortalLeg]
+    walkTicks*: Option[float64]
+    clock*: Option[PortalContactClock]
+    accepted*: bool
+    reason*: string
+
 const
   ContactTolerance* = 0.2
   ApproachHorizontal = 6.0
   ApproachVertical = 3.0
+  ApproachLegTicks = 180.0
+  DimensionReadTicks = 5.0
+  ApproachExpired = "the portal approach time expired"
 
 proc validPortalContact*(frame: Option[PortalFrame], dimension: string, deadline: Option[float64], tick: float64): bool =
   ## A crossing starts with a real frame axis, a current dimension and time to make contact.
@@ -84,3 +114,52 @@ proc portalContactMotion*(leg: PortalLeg, actor: PortalPose, grounded: bool): Po
 proc portalMotionSupported*(floor, feet, head: string): bool =
   ## Require the still-lit body cells and the actual obsidian support immediately before movement.
   floor == "obsidian" and feet == "nether_portal" and head == "nether_portal"
+
+proc nextPortalPathStep*(cursor: var PortalPathCursor; leg: Option[PortalLeg];
+    tick: float64): PortalPathStep =
+  ## Admit the next original path node after the adapter finishes the preceding leg.
+  if leg.isNone:
+    return PortalPathStep(accepted: cursor.contacted, reason:
+      if cursor.contacted: "actual portal contact" else: "the path did not reach the observed portal")
+  if tick >= cursor.deadline: return PortalPathStep(reason: ApproachExpired)
+  let current = leg.get()
+  if current.kind == plBlocked: return PortalPathStep(reason: current.issue)
+  inc cursor.index
+  result.leg = leg
+  let remaining = min(ApproachLegTicks, cursor.deadline - tick)
+  if current.kind == plContact:
+    result.clock = some(PortalContactClock(deadline: min(cursor.deadline, tick + ApproachLegTicks), nextRead: tick))
+  else:
+    result.walkTicks = some(remaining)
+
+proc stopContact(reason: string): PortalContactTurn =
+  ## Report a physical blocker without crediting the crossing.
+  PortalContactTurn(action: pcStop, reason: some(reason))
+
+proc portalContactTurn*(cursor: var PortalPathCursor; clock: PortalContactClock;
+    target, actor: PortalPose; grounded: bool; tick: float64): PortalContactTurn =
+  ## Confirm actual grounded arrival before checking the remaining contact budget.
+  if portalReached(actor, target, grounded, ContactTolerance, ContactTolerance):
+    cursor.contacted = true
+    return PortalContactTurn(action: pcReached)
+  if tick >= clock.deadline: return stopContact("the observed portal step did not finish in time")
+  PortalContactTurn(action: pcCheckpoint)
+
+proc portalContactCheckpoint*(cursor: var PortalPathCursor; clock: PortalContactClock;
+    frame: PortalFrame; before, actor: PortalPose; feet: string; tick: float64): PortalContactTurn =
+  ## Check the same local leg after a yield and ask for actual dimension evidence when due.
+  if tick >= clock.deadline: return stopContact(ApproachExpired)
+  if portalContactShifted(before, actor): return stopContact("the portal path changed after a checkpoint")
+  if observedPortalContact(frame, actor, feet): cursor.contacted = true
+  PortalContactTurn(action: if tick >= clock.nextRead: pcReadDimension else: pcMove)
+
+proc portalContactDimension*(cursor: PortalPathCursor; clock: var PortalContactClock;
+    origin: string; observed, failure: Option[string]; tick: float64): PortalContactTurn =
+  ## Count the read when it returns and keep actual contact distinct from a dimension change.
+  clock.nextRead = tick + DimensionReadTicks
+  if observed.isNone: return PortalContactTurn(action: pcStop, reason: failure)
+  if observed.get() != origin:
+    return PortalContactTurn(action: pcStop, accepted: cursor.contacted,
+      reason: some("dimension changed during portal contact"))
+  if tick >= clock.deadline: return stopContact(ApproachExpired)
+  PortalContactTurn(action: pcMove)

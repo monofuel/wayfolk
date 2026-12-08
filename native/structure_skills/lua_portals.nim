@@ -356,16 +356,81 @@ proc luaPortalPathLegs(L: PState): cint {.cdecl.} =
   L.pushRecord(portalPathLegs(L.readFrame(1), nodes, L.readSparseCells(3)))
   1
 
-proc luaPortalContactMotion(L: PState): cint {.cdecl.} =
-  ## Compute movement and support offsets from the latest actor snapshot.
+proc readPortalLeg(L: PState, index: cint): PortalLeg =
+  ## Read one retained path node with its original kind and coordinates.
+  let row = L.absIndex(index)
   let
-    (x, y, z) = L.portalCell(1)
-  if L.getfield(1, "target") != TTABLE:
+    (x, y, z) = L.portalCell(row)
+    kind = case L.textField(row, "kind")
+      of "walk": plWalk
+      of "contact": plContact
+      else: plBlocked
+    issue = L.textField(row, "issue")
+  if L.getfield(row, "target") != TTABLE:
     raise newException(ValueError, "the portal step is missing its target")
   let target = L.portalPose(-1)
   L.pop()
-  L.pushRecord(portalContactMotion(PortalLeg(x: x, y: y, z: z, target: target),
-    L.portalPose(2), L.boolField(2, "onGround")))
+  PortalLeg(kind: kind, target: target, x: x, y: y, z: z, issue: issue)
+
+proc readPortalCursor(L: PState, index: cint): PortalPathCursor =
+  ## Read the transient path state without changing the durable trip.
+  PortalPathCursor(index: L.intField(index, "index").get(0), deadline: L.numberField(index, "deadline"),
+    contacted: L.boolField(index, "contacted"))
+
+proc updatePortalCursor(L: PState, index: cint, cursor: PortalPathCursor) =
+  ## Keep the admitted leg and actual contact through actor yields.
+  L.pushRecord(cursor.index)
+  L.setfield(index, "index")
+  L.pushRecord(cursor.contacted)
+  L.setfield(index, "contacted")
+
+proc readPortalContactClock(L: PState, index: cint): PortalContactClock =
+  ## Read the original leg deadline and the next scheduled dimension query.
+  PortalContactClock(deadline: L.numberField(index, "deadline"), nextRead: L.numberField(index, "nextRead"))
+
+proc luaNextPortalPathStep(L: PState): cint {.cdecl.} =
+  ## Read only the next ordered path row, preserving its surveyed support and target.
+  var cursor = L.readPortalCursor(2)
+  let leg = if L.geti(1, cursor.index + 1) == TTABLE: some(L.readPortalLeg(-1)) else: none(PortalLeg)
+  L.pop()
+  let step = nextPortalPathStep(cursor, leg, L.toNumber(3))
+  L.updatePortalCursor(2, cursor)
+  L.pushRecord(step)
+  1
+
+proc luaPortalContactTurn(L: PState): cint {.cdecl.} =
+  ## Credit contact only from grounded arrival or actual membrane observation.
+  var cursor = L.readPortalCursor(1)
+  let turn = portalContactTurn(cursor, L.readPortalContactClock(2), L.portalPose(3), L.portalPose(4),
+    L.boolField(4, "onGround"), L.toNumber(5))
+  L.updatePortalCursor(1, cursor)
+  L.pushRecord(turn)
+  1
+
+proc luaPortalContactCheckpoint(L: PState): cint {.cdecl.} =
+  ## Check the same observed leg after the actor's interruptible checkpoint.
+  var cursor = L.readPortalCursor(1)
+  let turn = portalContactCheckpoint(cursor, L.readPortalContactClock(2), L.readFrame(3),
+    L.portalPose(4), L.portalPose(5), L.toString(6), L.toNumber(7))
+  L.updatePortalCursor(1, cursor)
+  L.pushRecord(turn)
+  1
+
+proc luaPortalContactDimension(L: PState): cint {.cdecl.} =
+  ## Schedule the next query from the actual return tick.
+  var clock = L.readPortalContactClock(2)
+  let
+    observed = if L.kind(4) == TTABLE: some(L.textField(4, "dimension")) else: none(string)
+    failure = if L.kind(6) == TSTRING: some(L.toString(6)) else: none(string)
+    turn = portalContactDimension(L.readPortalCursor(1), clock, L.toString(3), observed, failure, L.toNumber(5))
+  L.pushRecord(clock.nextRead)
+  L.setfield(2, "nextRead")
+  L.pushRecord(turn)
+  1
+
+proc luaPortalContactMotion(L: PState): cint {.cdecl.} =
+  ## Compute movement and support offsets from the latest actor snapshot.
+  L.pushRecord(portalContactMotion(L.readPortalLeg(1), L.portalPose(2), L.boolField(2, "onGround")))
   1
 
 proc luaPortalMotionSupported(L: PState): cint {.cdecl.} =
@@ -411,5 +476,9 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalReached", luaPortalReached)
   L.register("nativePortalApproach", luaPortalApproach)
   L.register("nativePortalPathLegs", luaPortalPathLegs)
+  L.register("nativeNextPortalPathStep", luaNextPortalPathStep)
+  L.register("nativePortalContactTurn", luaPortalContactTurn)
+  L.register("nativePortalContactCheckpoint", luaPortalContactCheckpoint)
+  L.register("nativePortalContactDimension", luaPortalContactDimension)
   L.register("nativePortalContactMotion", luaPortalContactMotion)
   L.register("nativePortalMotionSupported", luaPortalMotionSupported)

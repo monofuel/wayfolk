@@ -16,9 +16,10 @@ const Scenarios = [staticRead("fixtures/request_recovery.lua") & "\nreturn 'pass
   staticRead("fixtures/smelting_request.lua"),
   staticRead("fixtures/portal_site_reservation.lua"),
   staticRead("fixtures/portal_frame_placement.lua"),
+  staticRead("fixtures/portal_contact.lua") & "\nreturn 'passed'",
   staticRead("fixtures/portal_supplies.lua"),
   staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
-    staticRead("fixtures/upkeep_facts.lua") & staticRead("fixtures/portal_contact.lua") &
+    staticRead("fixtures/upkeep_facts.lua") &
     staticRead("fixtures/resource_preparation.lua") & staticRead("fixtures/road_traversal.lua") &
     staticRead("fixtures/pasture_observations.lua") & staticRead("fixtures/cane_planning.lua") &
     staticRead("fixtures/dirt_recovery.lua") &

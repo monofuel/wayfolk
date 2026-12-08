@@ -2,6 +2,31 @@
 -- keeps treating portal membranes as unsuitable destinations; only this short
 -- observed frame crossing uses normal move/jump inputs through those cells.
 
+local function walkPortalContact(f,dimension,cursor,leg,clock)
+  local target=leg.target
+  while true do
+    local turn=nativePortalContactTurn(cursor,clock,target,me,tick)
+    if turn.action=='checkpoint' then
+      local before={x=me.x,y=me.y,z=me.z}
+      jobs.checkpoint({phase='walking through the observed Nether portal'})
+      turn=nativePortalContactCheckpoint(cursor,clock,f,before,me,blocks.name(0,0,0),tick)
+      if turn.action=='readDimension' then
+        local view,why=inspectSurvival()
+        turn=nativePortalContactDimension(cursor,clock,dimension,view,tick,why)
+      end
+    end
+    if turn.action~='move' then return turn.action=='reached',turn.accepted,turn.reason end
+    local step=nativePortalContactMotion(leg,me)
+    local dx,dy,dz=step.dx,step.dy,step.dz
+    if not nativePortalMotionSupported(blocks.name(dx,dy-1,dz),blocks.name(dx,dy,dz),blocks.name(dx,dy+1,dz)) then
+      return false,false,'the portal step no longer has its observed frame and support'
+    end
+    lookAt(target.x,me.y+EYE_HEIGHT,target.z);move(step.speed,0)
+    if step.jump then jump() end
+    coroutine.yield()
+  end
+end
+
 function goalSkills.enterPortal(f,dimension,deadline)
   if not nativeValidPortalContact(f,dimension,deadline,tick) then
     return false,'need an observed portal frame and remaining approach time'
@@ -22,43 +47,20 @@ function goalSkills.enterPortal(f,dimension,deadline)
   if tick>=deadline then return false,'the portal approach time expired' end
   local path;path,why=minecraftPath(f.x+.5,f.z+.5,.2,nil,f.y)
   if not path or not path.reached then return false,why or 'no complete Minecraft path into the portal' end
-  local contact=false
-  for _,leg in ipairs(nativePortalPathLegs(f,path.nodes or {},site.cells)) do
-    if tick>=deadline then return false,'the portal approach time expired' end
-    if leg.kind=='blocked' then return false,leg.issue end
-    local n=leg.target
-    if leg.kind=='contact' then
-      local untilTick=math.min(deadline,tick+180)
-      local lastRead=tick-5
-      while not nativePortalReached(me,n,.2,.2) do
-        if tick>=untilTick then return false,'the observed portal step did not finish in time' end
-        local before={x=me.x,y=me.y,z=me.z}
-        jobs.checkpoint({phase='walking through the observed Nether portal'})
-        if tick>=untilTick then return false,'the portal approach time expired' end
-        if nativePortalContactShifted(before,me) then return false,'the portal path changed after a checkpoint' end
-        if nativeObservedPortalContact(f,me,blocks.name(0,0,0)) then contact=true end
-        if tick-lastRead>=5 then
-          view,why=inspectSurvival();lastRead=tick
-          if not view then return false,why end
-          if view.dimension~=dimension then return contact,'dimension changed during portal contact' end
-        end
-        if tick>=untilTick then return false,'the portal approach time expired' end
-        local step=nativePortalContactMotion(leg,me)
-        local dx,dy,dz=step.dx,step.dy,step.dz
-        if not nativePortalMotionSupported(blocks.name(dx,dy-1,dz),blocks.name(dx,dy,dz),blocks.name(dx,dy+1,dz)) then
-          return false,'the portal step no longer has its observed frame and support'
-        end
-        lookAt(n.x,me.y+EYE_HEIGHT,n.z);move(step.speed,0)
-        if step.jump then jump() end
-        coroutine.yield()
-      end
-      contact=true
+  local legs=nativePortalPathLegs(f,path.nodes or {},site.cells)
+  local cursor={deadline=deadline}
+  while true do
+    local step=nativeNextPortalPathStep(legs,cursor,tick)
+    if not step.leg then return step.accepted,step.reason end
+    local n=step.leg.target
+    if step.clock then
+      local reached,accepted,reason=walkPortalContact(f,dimension,cursor,step.leg,step.clock)
+      if not reached then return accepted,reason end
     else
-      local ok;ok,why=goTo(n.x,n.z,.2,math.min(180,deadline-tick),n.y)
+      local ok;ok,why=goTo(n.x,n.z,.2,step.walkTicks,n.y)
       if not ok then return false,why or 'the ordinary portal approach is blocked' end
     end
   end
-  return contact,contact and 'actual portal contact' or 'the path did not reach the observed portal'
 end
 
 -- An explicitly requested short Nether visit returns through the observed
