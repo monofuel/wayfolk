@@ -2312,10 +2312,19 @@ function settlement.recoverRoadPost(record)
   return true
 end
 
-local function placeRoadPostItem(site,post,index,relocation,item,allowed)
+local function placeRoadPostItem(site,post,index,relocation,item,allowed,failureMessage)
   local base=relocation and post.relocation or post
   local target=nativeRoadPostTarget(base,post.fence,item)
   if not target then return false,"the recorded road-post target is unavailable" end
+  local observed=nativeRoadLightComponent(item,site:get(target.x,target.y,target.z))
+  if observed=="lightPresent" then return true end
+  if observed=="lightObstructed" then return false,failureMessage end
+  if relocation then
+    local ready,why
+    if item=="torch" then ready,why=storage.prepareTorches(1)
+    else ready,why=storage.prepareRoadFences(item,1) end
+    if not ready then return false,why end
+  end
   local function held() return storage.workshopReserve(item) end
   local options,why=ordinaryFixtureOptions(item,held)
   if not options then return false,why end
@@ -2341,7 +2350,12 @@ local function placeRoadPostItem(site,post,index,relocation,item,allowed)
     return receipt=="wpConfirmed",failure
   end
   local placed,failure=placeFurniture(site,target.x,target.y,target.z,"^"..item.."$",base.y,allowed,options)
-  return placed,failure or why
+  return placed,failure or why or failureMessage
+end
+
+local function confirmRoadPost(road,posts,index,base,relocation)
+  local column=regionBlocks(base.x,base.y,base.z,base.x,base.y+1,base.z)
+  return nativeConfirmRoadPost(road,posts,index,base,column,relocation)
 end
 
 function settlement.recoverOldRoadPost(record)
@@ -2390,29 +2404,15 @@ local function relocateRoadLights(road)
       local next=p.relocation
       local site=Site.new()
       if not site:scan(next.x-2,next.y-1,next.z-2,next.x+2,next.y+2,next.z+2) then return false,"replacement torch site is unavailable" end
-      if site:get(next.x,next.y,next.z)~=p.fence then
-        local ok,reason=storage.prepareRoadFences(p.fence,1)
-        if not ok then return false,reason end
-        local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
-        if not replaceableSite(site:get(next.x,next.y,next.z)) then return false,"cannot place the replacement torch post" end
-        ok,reason=placeRoadPostItem(site,p,index,true,p.fence,allowed)
-        if not ok then return false,reason or "cannot place the replacement torch post" end
-      end
-      next.fencePlaced=true
+      local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
+      local ready,reason=placeRoadPostItem(site,p,index,true,p.fence,allowed,"cannot place the replacement torch post")
+      if not ready then return false,reason end
+      if not nativeMarkReplacementFence(p,site:get(next.x,next.y,next.z)) then return false,"replacement fence was not confirmed" end
       memory.set("settlement",value)
       jobs.checkpoint({phase="placing replacement torch post",road=road.id,post=index})
-      if site:get(next.x,next.y+1,next.z)~="torch" then
-        local ok,reason=storage.prepareTorches(1)
-        if not ok then return false,reason end
-        local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
-        if not replaceableSite(site:get(next.x,next.y+1,next.z)) then return false,"cannot light the replacement torch post" end
-        ok,reason=placeRoadPostItem(site,p,index,true,"torch",allowed)
-        if not ok then return false,reason or "cannot light the replacement torch post" end
-      end
-      local torch=inspectBlock(next.x,next.y+1,next.z)
-      local fence=inspectBlock(next.x,next.y,next.z)
-      if not torch or torch.block~="torch" or not fence or fence.block~=p.fence then return false,"replacement road lighting was not confirmed" end
-      next.lit=true
+      ready,reason=placeRoadPostItem(site,p,index,true,"torch",allowed,"cannot light the replacement torch post")
+      if not ready then return false,reason end
+      if not confirmRoadPost(road,value.streetlights,index,next,true) then return false,"replacement road lighting was not confirmed" end
       memory.set("settlement",value)
       jobs.checkpoint({phase="recovering old torch post",road=road.id,post=index})
       local oldFence=inspectBlock(p.x,p.y,p.z)
@@ -2489,6 +2489,7 @@ local function relocateRoadLights(road)
         torches,fences,why=observeRoadPostStock(p.fence,recovery)
         if torches==nil or fences==nil then return false,why or "cannot confirm recovered road-post materials" end
       end
+      if not confirmRoadPost(road,value.streetlights,index,next,true) then return false,"replacement road lighting changed during recovery" end
       local issue=nativeFinishRoadPostRelocation(p,torches,fences,tick)
       if issue then
         log("road lighting: old post materials remain unconfirmed; torch shortfall="..issue.torchShortfall..
@@ -3259,23 +3260,15 @@ function settlement.lightRoad(id)
     local allowed=function(x,z)
       return not roadProtected(x,z) and not occupied[x..","..z] and naturalFloor(site:get(x,p.y-1,z))
     end
-    if site:get(p.x,p.y,p.z)~=p.fence then
-      if not replaceableSite(site:get(p.x,p.y,p.z)) then return false,"cannot place a roadside torch post" end
-      ok,reason=placeRoadPostItem(site,p,k,false,p.fence,allowed)
-      if not ok then return false,reason or "cannot place a roadside torch post" end
-    end
-    if site:get(p.x,p.y+1,p.z)~="torch" then
-      if not replaceableSite(site:get(p.x,p.y+1,p.z)) then return false,"cannot light a roadside torch post" end
-      ok,reason=placeRoadPostItem(site,p,k,false,"torch",allowed)
-      if not ok then return false,reason or "cannot light a roadside torch post" end
-    end
-    local seen=inspectBlock(p.x,p.y+1,p.z)
-    if not seen or seen.block~="torch" then return false,"road lighting was not confirmed" end
-    p.state="complete"
+    ok,reason=placeRoadPostItem(site,p,k,false,p.fence,allowed,"cannot place a roadside torch post")
+    if not ok then return false,reason end
+    ok,reason=placeRoadPostItem(site,p,k,false,"torch",allowed,"cannot light a roadside torch post")
+    if not ok then return false,reason end
+    if not confirmRoadPost(road,value.streetlights,k,p,false) then return false,"road lighting was not confirmed" end
     memory.set("settlement",value)
     jobs.checkpoint({phase="lighting road",road=id,post=k})
   end
-  road.lit=true
+  if not nativeFinishRoadLighting(road,value.streetlights) then return false,"road lighting was not confirmed" end
   memory.set("settlement",value)
   return true
 end

@@ -47,6 +47,7 @@ type
     at*, torchShortfall*, fenceShortfall*: int
     reason*: string
 
+  RoadLightComponent* = enum lightPresent, lightReplaceable, lightObstructed
   OldPostComponent* = enum oldPostUnknown, oldPostCleared, oldPostPresent, oldPostChanged
 
 const
@@ -59,6 +60,18 @@ proc roadPostTarget*(base: RoadPost; fence, item: string): Option[RoadPost] =
   if fence == "": return
   if item == fence: return some(base)
   if item == "torch": return some(RoadPost(x: base.x, y: base.y + 1, z: base.z))
+
+proc roadLightComponent*(item, observed: string): RoadLightComponent =
+  ## Classify a cell in a successful site survey, whose sparse air cells have no name.
+  if item == "": return lightObstructed
+  if item == observed: return lightPresent
+  if observed.replaceableSite: return lightReplaceable
+  lightObstructed
+
+proc roadPostLit*(post: RoadPost; fence: string; observed: Table[RoadPost, string]): bool =
+  ## Confirm a standing torch directly on the intended fence in one observed column.
+  fence != "" and observed.getOrDefault(post) == fence and
+    observed.getOrDefault(RoadPost(x: post.x, y: post.y + 1, z: post.z)) == "torch"
 
 proc roadPostReceipt*(item, replaced, observed: string; before, after: int): WorkstationPlacement =
   ## Recognize the exact ordinary debit or the unchanged replaceable cell.

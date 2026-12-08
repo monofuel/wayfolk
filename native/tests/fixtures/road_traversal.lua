@@ -100,6 +100,27 @@ do
   for i=3,32 do posts[i]={x=i,y=64,z=0} end
   local ok,reason=nativeBindRoadLight(lights,posts,nil,{x=0,y=65,z=1},'oak_fence')
   assert(not ok and reason=='road lighting registry is full' and #posts==32 and #lights==2)
+  assert(nativeRoadLightComponent('oak_fence','oak_fence')=='lightPresent')
+  assert(nativeRoadLightComponent('torch',nil)=='lightReplaceable')
+  assert(nativeRoadLightComponent('torch','lantern')=='lightObstructed')
+  local road={state='complete',lights=lights}
+  local unfinished={state='building',progress=1,lights=lights}
+  local column={{x=-1,y=65,z=0,block='stone'},{x=-1,y=66,z=0,block='torch'}}
+  assert(not nativeConfirmRoadPost(road,posts,2,site,column,false))
+  assert(posts[2].state==nil and not nativeFinishRoadLighting(road,posts) and road.lit==nil)
+  column[1].block='oak_fence'
+  assert(not nativeConfirmRoadPost(road,posts,1,site,column,false))
+  assert(nativeConfirmRoadPost(road,posts,2,site,column,false))
+  assert(nativeFinishRoadLighting(road,posts) and road.lit)
+  assert(not nativeFinishRoadLighting(unfinished,posts) and unfinished.lit==nil and unfinished.progress==1)
+  retained.fence='oak_fence'
+  column={{x=3,y=64,z=-1,block='oak_fence'},{x=3,y=65,z=-1,block='wall_torch'}}
+  assert(nativeMarkReplacementFence(retained,'oak_fence') and retained.relocation.fencePlaced)
+  assert(not nativeConfirmRoadPost(road,posts,1,retained.relocation,column,true))
+  assert(retained.relocation.lit==nil)
+  column[2].block='torch'
+  assert(nativeConfirmRoadPost(road,posts,1,retained.relocation,column,true))
+  assert(retained.z==0 and retained.relocation.lit)
   local needs=nativeRoadLightNeeds({{plannedFence='oak_fence',fence='oak_fence',lamp='air'},
     {plannedFence='spruce_fence',fence='air',lamp='air'},
     {plannedFence='spruce_fence',fence='air',lamp='torch'}})

@@ -43,6 +43,14 @@ inspectBlock=function(x,y,z)
   if x==5 and z==7 and y==2 then return {block='torch'} end
   return {block='air'}
 end
+regionBlocks=function(x1,y1,z1,x2,y2,z2)
+  assert(x1==x2 and z1==z2)
+  local rows={}
+  for y=y1,y2 do
+    rows[#rows+1]={x=x1,y=y,z=z1,block=inspectBlock(x1,y,z1).block}
+  end
+  return rows
+end
 settlement.planRoad=function() return settlement.get().roads.fixture end
 settlement.planWideRoad=function() return true end
 settlement.levelRoad=function() return true end

@@ -1,7 +1,7 @@
 ## Adapt retained roads and observed blocks without making world edits.
 
 import
-  std/[options, sets],
+  std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values],
   ../terrain_skills/lua_box,
   ./[lua_wide_roads, road_lighting, road_records]
@@ -103,6 +103,16 @@ proc luaSelectRoadLightSite(L: PState): cint {.cdecl.} =
     return 2
   1
 
+proc hasRoadLight(L: PState, lights: cint, index: int): bool =
+  ## Find the exact saved post index in a road's lighting plan.
+  if L.kind(lights) != TTABLE: return false
+  let table = L.absIndex(lights)
+  for row in 1..L.rawLen(table).int:
+    discard L.geti(table, row)
+    let same = L.toInt(-1).int == index
+    L.pop()
+    if same: return true
+
 proc luaBindRoadLight(L: PState): cint {.cdecl.} =
   ## Keep saved post rows intact and record each selected index once for the road.
   let count = L.rawLen(2).int
@@ -117,17 +127,9 @@ proc luaBindRoadLight(L: PState): cint {.cdecl.} =
     index = count + 1
     L.pushvalue(4)
     L.seti(2, index)
-  if index > 0:
-    let bound = L.rawLen(1).int
-    for row in 1..bound:
-      discard L.geti(1, row)
-      let same = L.toInt(-1).int == index
-      L.pop()
-      if same:
-        L.pushbool(true)
-        return 1
+  if index > 0 and not L.hasRoadLight(1, index):
     L.pushRecord(index)
-    L.seti(1, bound + 1)
+    L.seti(1, L.rawLen(1).int + 1)
   L.pushbool(true)
   1
 
@@ -170,6 +172,78 @@ proc luaRoadPostTarget(L: PState): cint {.cdecl.} =
   let base = L.observedPost(1)
   if base.isNone: L.pushnil()
   else: L.pushRecord(roadPostTarget(base.get(), L.toString(2), L.toString(3)))
+  1
+
+proc luaRoadLightComponent(L: PState): cint {.cdecl.} =
+  ## Distinguish a present component, a replaceable cell and a real obstruction.
+  L.pushRecord(roadLightComponent(L.toString(1), L.toString(2)))
+  1
+
+proc confirmRoadPost(L: PState): bool =
+  ## Apply one exact observed fence and torch pair to its retained post.
+  let index = L.toInt(3).int
+  let moving = L.toBool(6)
+  if index <= 0 or L.kind(5) != TTABLE: return false
+  if not moving:
+    discard L.getfield(1, "lights")
+    if not L.hasRoadLight(-1, index): return false
+  if L.geti(2, index) != TTABLE: return false
+  let fence = L.textField(-1, "fence")
+  if moving and L.getfield(-1, "relocation") != TTABLE: return false
+  let target = L.absIndex(-1)
+  let position = L.observedPost(target)
+  if position.isNone or position != L.observedPost(4): return false
+  var observed: Table[RoadPost, string]
+  for row in 1..L.rawLen(5).int:
+    discard L.geti(5, row)
+    let cell = L.observedPost(-1)
+    if cell.isSome: observed[cell.get()] = L.textField(-1, "block")
+    L.pop()
+  if not roadPostLit(position.get(), fence, observed): return false
+  if moving:
+    L.pushbool(true)
+    L.setfield(target, "lit")
+  else:
+    L.pushstring("complete")
+    L.setfield(target, "state")
+  true
+
+proc luaConfirmRoadPost(L: PState): cint {.cdecl.} =
+  ## Record confirmation only after the observed column matches the intended post.
+  L.pushbool(L.confirmRoadPost())
+  1
+
+proc luaFinishRoadLighting(L: PState): cint {.cdecl.} =
+  ## Publish the whole-road result only once every planned row has completed.
+  discard L.getfield(1, "lights")
+  let lights = L.absIndex(-1)
+  let count = L.rawLen(lights).int
+  if L.textField(1, "state") != "complete" or count == 0:
+    L.pushbool(false)
+    return 1
+  for row in 1..count:
+    discard L.geti(lights, row)
+    let index = L.toInt(-1).int
+    L.pop()
+    let complete = L.geti(2, index) == TTABLE and L.textField(-1, "state") == "complete"
+    L.pop()
+    if not complete:
+      L.pushbool(false)
+      return 1
+  L.pushbool(true)
+  L.setfield(1, "lit")
+  L.pushbool(true)
+  1
+
+proc luaMarkReplacementFence(L: PState): cint {.cdecl.} =
+  ## Checkpoint a confirmed replacement fence before attempting the lamp.
+  if L.getfield(1, "relocation") != TTABLE or
+      roadLightComponent(L.textField(1, "fence"), L.toString(2)) != lightPresent:
+    L.pushbool(false)
+  else:
+    L.pushbool(true)
+    L.setfield(-2, "fencePlaced")
+    L.pushbool(true)
   1
 
 proc matchesRoadPostIntent(L: PState): bool =
@@ -284,6 +358,10 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeRoadPostRelocationSites", luaRoadPostRelocationSites)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)
+  L.register("nativeRoadLightComponent", luaRoadLightComponent)
+  L.register("nativeConfirmRoadPost", luaConfirmRoadPost)
+  L.register("nativeFinishRoadLighting", luaFinishRoadLighting)
+  L.register("nativeMarkReplacementFence", luaMarkReplacementFence)
   L.register("nativeMatchesRoadPostIntent", luaMatchesRoadPostIntent)
   L.register("nativeRoadPostReceipt", luaRoadPostReceipt)
   L.register("nativeOldPostComponent", luaOldPostComponent)
