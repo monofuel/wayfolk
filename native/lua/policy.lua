@@ -1561,38 +1561,32 @@ local function prospectMine(request,site,mayCraft)
   end
   local seen,why=inspectBlock(point.x,point.y,point.z)
   if not seen then return request,false,why or "cannot observe the visible mine face" end
-  if not ({air=true,cave_air=true,void_air=true})[seen.block] then
-    if seen.block~=point.block then return request,false,"the visible mine face changed" end
+  local face=nativeAccessCutState(point,seen)
+  if face~="accessCutOpen" then
+    if face~="accessCutIntact" then return request,false,"the visible mine face changed" end
     if not mining.carriedTool(mining.prospectTools) then
       local ready,reason=mining.prepareTool(mining.prospectTools,mayCraft)
       return loadRequest(request.id),ready,reason
     end
     request=loadRequest(request.id)
     p=request.prospect or p
-    if not p.active then
-      p.active=point
-      p.attempted[#p.attempted+1]=point.key
-    end
-    p.work=1
+    nativeBeginProspectOpening(p,point)
     request.prospect=p
     saveRequest(request)
     jobs.checkpoint({phase="opening a visible mine face",request=request.id,target=point})
-    local opened
-    opened,why=mining.openProspect(point,request.target,site)
+    local _,why=mining.openProspect(point,request.target,site)
     seen=inspectBlock(point.x,point.y,point.z)
     request=loadRequest(request.id)
     p=request.prospect
-    if not seen or not ({air=true,cave_air=true,void_air=true})[seen.block] then
+    if nativeAccessCutState(point,seen)~="accessCutOpen" then
       return request,false,why or "the visible mine face did not open"
     end
   end
   request=loadRequest(request.id)
   p=request.prospect or p
-  p.active=nil
-  p.work=1
-  local recorded=false
-  for _,key in ipairs(p.opened) do if key==point.key then recorded=true end end
-  if not recorded then p.opened[#p.opened+1]=point.key end
+  if not nativeFinishProspectOpening(p,point,seen) then
+    return request,false,"the retained mine opening changed"
+  end
   request.prospect=p
   saveRequest(request)
   return request,true

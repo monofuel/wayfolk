@@ -11,6 +11,9 @@ type
   AccessFaceKind* = enum
     unseenAccess, openAccess, stoneAccess, soilAccess, oreAccess, blockedAccess
 
+  AccessCutState* = enum
+    accessCutUnobserved, accessCutIntact, accessCutChanged, accessCutOpen
+
   AccessPosition* = object
     x*, y*, z*: int
 
@@ -38,6 +41,14 @@ proc accessFaceKind*(blockName: string, ore: bool): AccessFaceKind =
   elif blockName in AccessStone: stoneAccess
   elif blockName in AccessSoil: soilAccess
   else: blockedAccess
+
+proc accessCutState*(original, observed: string): AccessCutState =
+  ## Distinguish a successfully opened access face from a missing read or a changed solid block.
+  case accessFaceKind(observed, false)
+  of unseenAccess: accessCutUnobserved
+  of openAccess: accessCutOpen
+  else:
+    if observed == original: accessCutIntact else: accessCutChanged
 
 proc prospectCandidates*(actor: Feet, retained: Option[ProspectHeading],
     attempted: HashSet[string]): seq[AccessCandidate] =

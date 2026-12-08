@@ -547,6 +547,23 @@ do
 end
 
 do
+  local point={x=2,y=64,z=3,key='2,64,3',block='stone'}
+  local prospect={attempted={},opened={'1,64,3'},work=0,unrelated='retained'}
+  assert(nativeAccessCutState(point,nil)=='accessCutUnobserved')
+  assert(nativeAccessCutState(point,{block='stone'})=='accessCutIntact')
+  assert(nativeAccessCutState(point,{block='granite'})=='accessCutChanged')
+  nativeBeginProspectOpening(prospect,point)
+  nativeBeginProspectOpening(prospect,point)
+  assert(prospect.active==point and #prospect.attempted==1 and prospect.work==1)
+  assert(not nativeFinishProspectOpening(prospect,point,{block='granite'}) and prospect.active==point)
+  assert(not nativeFinishProspectOpening(prospect,{key='3,64,3',block='stone'},{block='air'}))
+  assert(prospect.active==point and #prospect.opened==1)
+  assert(nativeFinishProspectOpening(prospect,point,{block='cave_air'}) and prospect.active==nil)
+  assert(nativeFinishProspectOpening(prospect,point,{block='air'}))
+  assert(#prospect.opened==2 and prospect.opened[2]=='2,64,3' and prospect.unrelated=='retained')
+end
+
+do
   local target={x=0,y=64,z=0}
   local view={block='chest',containerSlots=2,items={
     {item='oak_log',count=62,maxCount=64,custom=false},

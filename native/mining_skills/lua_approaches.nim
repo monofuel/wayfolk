@@ -87,6 +87,60 @@ proc luaAccessFaceKind(L: PState): cint {.cdecl.} =
   L.pushRecord(kind)
   1
 
+proc observedAccessCut(L: PState, cut, seen: cint): AccessCutState =
+  ## Classify only the observed state of the original plan's access face.
+  let observed = if L.kind(seen) == TTABLE: L.textField(seen, "block") else: ""
+  accessCutState(L.textField(cut, "block"), observed)
+
+proc luaAccessCutState(L: PState): cint {.cdecl.} =
+  ## Share actual face classification between prospecting and resource trips.
+  L.pushRecord(L.observedAccessCut(1, 2))
+  1
+
+proc luaBeginProspectOpening(L: PState): cint {.cdecl.} =
+  ## Record the first attempted face before the actor issues a swing.
+  if L.getfield(1, "active") != TTABLE:
+    if L.getfield(1, "attempted") != TTABLE:
+      raise newException(LuaError, "invalid saved prospect attempts")
+    let slot = L.rawLen(-1).int + 1
+    L.pushstring(L.textField(2, "key"))
+    L.seti(-2, slot)
+    L.pushvalue(2)
+    L.setfield(1, "active")
+  L.pushinteger(1)
+  L.setfield(1, "work")
+  0
+
+proc luaFinishProspectOpening(L: PState): cint {.cdecl.} =
+  ## Credit an actually open face once, retaining the saved chronological key list.
+  if L.observedAccessCut(2, 3) != accessCutOpen:
+    L.pushbool(false)
+    return 1
+
+  let key = L.textField(2, "key")
+  if L.getfield(1, "active") == TTABLE and L.textField(-1, "key") != key:
+    L.pushbool(false)
+    return 1
+  L.pop()
+  if L.getfield(1, "opened") != TTABLE:
+    raise newException(LuaError, "invalid saved prospect openings")
+  let count = L.rawLen(-1).int
+  var recorded = false
+  for row in 1..count:
+    discard L.geti(-1, row)
+    recorded = L.toString(-1) == key
+    L.pop()
+    if recorded: break
+  if not recorded:
+    L.pushstring(key)
+    L.seti(-2, count + 1)
+  L.pushnil()
+  L.setfield(1, "active")
+  L.pushinteger(1)
+  L.setfield(1, "work")
+  L.pushbool(true)
+  1
+
 proc luaProspectCandidates(L: PState): cint {.cdecl.} =
   ## Return only fresh candidates for the actor's real world queries.
   var
@@ -140,6 +194,9 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeMiningBlockHazard", luaMiningBlockHazard)
   L.register("nativeOrdinarySoilCut", luaOrdinarySoilCut)
   L.register("nativeAccessFaceKind", luaAccessFaceKind)
+  L.register("nativeAccessCutState", luaAccessCutState)
+  L.register("nativeBeginProspectOpening", luaBeginProspectOpening)
+  L.register("nativeFinishProspectOpening", luaFinishProspectOpening)
   L.register("nativeProspectCandidates", luaProspectCandidates)
   L.register("nativeReachedAccessStep", luaReachedAccessStep)
   L.registerMiningKinds()

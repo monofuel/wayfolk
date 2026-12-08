@@ -2389,8 +2389,9 @@ function goalSkills.resolveAccess(request,search,persist)
   if not cut then return true end
   local view,why=inspectBlock(cut.x,cut.y,cut.z)
   if not view then return false,why or 'the retained access cut is unavailable' end
-  if view.block==cut.block then return false,'the retained access cut has not finished' end
-  if not airBlock(view) then return false,'the retained access cut changed to another block' end
+  local face=nativeAccessCutState(cut,view)
+  if face=='accessCutIntact' then return false,'the retained access cut has not finished' end
+  if face~='accessCutOpen' then return false,'the retained access cut changed to another block' end
   local inventory=inspectInventory()
   if not nativeConfirmMiningUse(cut,inventory and inventory.items) then
     return false,'the opened access face has no confirmed tool-use receipt'
