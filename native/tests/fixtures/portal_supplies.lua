@@ -89,4 +89,33 @@ assert(not nativeCreditPortalMaterial(request,transfer,1))
 transfer.direction='withdraw'
 ok,changed=nativeCreditPortalMaterial(request,transfer,0)
 assert(ok and not changed and ledger.fetched==8)
+
+assert(nativePortalWithdrawalIssue(nil,true)=='the portal supply transfer is still pending')
+assert(nativePortalWithdrawalIssue('source changed',true)=='source changed')
+assert(not nativePortalWithdrawalIssue(nil,false))
+assert(nativePortalSupplyContinuation('obsidian',nil).problem)
+assert(nativePortalSupplyContinuation('obsidian',2,'source changed').problem=='source changed')
+assert(nativePortalSupplyContinuation('obsidian',2).action=='minePortalObsidian')
+assert(nativePortalSupplyContinuation('obsidian',-1,'old refusal').action=='portalStockReady')
+assert(nativePortalSupplyContinuation('dirt',2).problem=='need 2 more ordinary dirt for the portal scaffold')
+assert(nativePortalSupplyContinuation('flint_and_steel',1).action=='craftPortalIgnition')
+
+local r={id=35,kind='portal',status='working',actor='owner',recipient='recipient',buildingId='portal_35',
+  target={x=2,y=64,z=5},portal={x=2,y=63,z=5},materials={flint_and_steel={needed=1,baseline=0,used=0}}}
+local craft=nativePreparePortalIgnitionOutput(r,r,1)
+assert(craft==r.materialCraft and craft.item=='flint_and_steel' and craft.count==1 and craft.delivered==0)
+craft.ingredientReserve={iron_ingot=1}
+assert(nativePreparePortalIgnitionOutput(r,r,1)==craft and craft.ingredientReserve.iron_ingot==1)
+local output,why=nativePortalIgnitionRecipeTarget(craft,nil,2)
+assert(not output and why=='need an ordinary usable flint and steel')
+craft.blocked='no supported source'
+output,why=nativePortalIgnitionRecipeTarget(craft,nil,2)
+assert(not output and why=='no supported source')
+local recipe={recipe='minecraft:flint_and_steel',batches=1,output_count=1}
+assert(nativePortalIgnitionRecipeTarget(craft,recipe,2)==3)
+assert(not nativePortalIgnitionRecipeTarget(craft,recipe,nil))
+assert(nativeConfirmPortalIgnitionSupply(r,r,1,nil,false)=='the usable ignition tool is not confirmed')
+assert(nativeConfirmPortalIgnitionSupply(r,r,1,1,true)=='the portal supply transfer is still pending')
+assert(r.materialCraft==craft and craft.ingredientReserve.iron_ingot==1)
+assert(not nativeConfirmPortalIgnitionSupply(r,r,1,1,false) and not r.materialCraft)
 return 'passed'

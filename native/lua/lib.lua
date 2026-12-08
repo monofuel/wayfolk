@@ -3414,6 +3414,47 @@ local function portalHave(item)
   if item~='flint_and_steel' then return crafting.plainCount(item) end
   return nativePortalIgnitionCount(inspectInventory())
 end
+
+local function confirmPortalIgnition(r,target,usable,loadRequest,saveRequest)
+  local latest=loadRequest(r.id)
+  local issue=nativeConfirmPortalIgnitionSupply(r,latest,target,usable,memory.get('__transfer'))
+  if issue then return nil,issue end
+  saveRequest(latest)
+  return latest
+end
+
+local function craftPortalIgnition(r,item,target,remaining,loadRequest,planCraft,reserveCraftInputs,saveRequest)
+  local supplies,why=storage.loadedIngredients()
+  if not supplies then return nil,why end
+  local latest=loadRequest(r.id)
+  local output,why=nativePreparePortalIgnitionOutput(r,latest,remaining)
+  if not output then return nil,why end
+  r=latest
+  saveRequest(r)
+  local plan=planCraft(r,output,output.count,supplies)
+  local absolute,why=nativePortalIgnitionRecipeTarget(output,plan,countItem('^'..item..'$'))
+  if not absolute then return nil,why end
+  local ok,why=crafting.make(item,absolute,plan,supplies,
+    function(left) reserveCraftInputs(r,output,left) end,r.id)
+  if not ok then return nil,why end
+  local usable=tools.observe() and portalHave(item)
+  return confirmPortalIgnition(r,target,usable,loadRequest,saveRequest)
+end
+
+local function minePortalSupply(r,recovery,target,have,loadRequest)
+  local pass=nativeNextPortalObsidianPass(recovery,target,have)
+  while pass.quantity do
+    local ok,why,notice=goalSkills.portalObsidian(r,pass.quantity)
+    if not ok then return nil,'obsidian acquisition is unfinished: '..tostring(why),notice end
+    r=loadRequest(r.id)
+    if not tools.observe() then return nil,'cannot verify acquired obsidian' end
+    pass=nativeNextPortalObsidianPass(recovery,target,portalHave('obsidian'),pass)
+  end
+  if pass.exhausted then return nil,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
+  if pass.problem then return nil,pass.problem end
+  return r
+end
+
 function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,saveRequest)
   if not tools.observe() then return false,'cannot inspect the portal supplies' end
   local recovery=nativePortalSupplyRecovery(r.portalMining,r.toolPreparation,memory.get('mine_exit'),memory.get('__transfer'))
@@ -3435,12 +3476,13 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     local work,created=nativePreparePortalMaterial(r.materials,need,have,reserve)
     if created then saveRequest(r) end
     if item=='flint_and_steel' and portal.verify(r,true) then return true end
-    local target,deficit=work.target,work.deficit
-    if deficit>0 then
+    local target,remaining,why=work.target,work.deficit
+    if remaining>0 then
       local function move(source,take,verify)
         local _,why=jobs.transfer('portal_material',source,item,'withdraw',take.count,take.slot,
           {id=r.id,fetched=r.materials[item].fetched},nil,true,verify)
-        if why or memory.get('__transfer') then return nil,why or 'the portal supply transfer is still pending' end
+        local issue=nativePortalWithdrawalIssue(why,memory.get('__transfer'))
+        if issue then return nil,issue end
         r=loadRequest(r.id)
         have=tools.observe() and portalHave(item)
         local left=nativePortalSupplyDeficit(target,have)
@@ -3448,38 +3490,20 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
         return left
       end
       local eligible=item=='flint_and_steel' and portal.usableIgnition or nil
-      local remaining,why=storage.withdrawLoadedOrdinary(item,deficit,work.keepStored,
+      remaining,why=storage.withdrawLoadedOrdinary(item,remaining,work.keepStored,
         function() return retained()<=reserve end,move,nil,eligible)
-      if remaining==nil or remaining>0 and why then return false,why end
-      deficit=remaining
     end
-    if deficit>0 then
-      if item=='obsidian' then
-        local pass=nativeNextPortalObsidianPass(recovery,target,have)
-        while pass.quantity do
-          local ok,why,notice=goalSkills.portalObsidian(r,pass.quantity)
-          if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why),notice end
-          r=loadRequest(r.id)
-          if not tools.observe() then return false,'cannot verify acquired obsidian' end
-          pass=nativeNextPortalObsidianPass(recovery,target,portalHave(item),pass)
-        end
-        if pass.exhausted then return false,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
-        if pass.problem then return false,pass.problem end
-      elseif item=='dirt' then return false,'need '..deficit..' more ordinary dirt for the portal scaffold'
-      else
-      local supplies,why=storage.loadedIngredients()
-      if not supplies then return false,why end
-      r.materialCraft={item=item,count=deficit,delivered=0};saveRequest(r)
-      local output=r.materialCraft
-      local plan=planCraft(r,output,deficit,supplies)
-      if not plan then return false,output.blocked or output.unsupported or 'need an ordinary usable flint and steel' end
-      local ok,why=crafting.make(item,countItem('^'..item..'$')+deficit,plan,supplies,
-        function(remaining) reserveCraftInputs(r,output,remaining) end,r.id)
-      if not ok then return false,why end
-      if not tools.observe() or (portalHave(item) or 0)<target then return false,'the usable ignition tool is not confirmed' end
-      r.materialCraft=nil;saveRequest(r)
-      end
+    local nextSupply=nativePortalSupplyContinuation(item,remaining,why)
+    if nextSupply.problem then return false,nextSupply.problem end
+    local notice
+    if nextSupply.action=='minePortalObsidian' then
+      r,why,notice=minePortalSupply(r,recovery,target,have,loadRequest)
+    elseif nextSupply.action=='craftPortalIgnition' then
+      r,why=craftPortalIgnition(r,item,target,nextSupply.remaining,loadRequest,planCraft,reserveCraftInputs,saveRequest)
+    elseif item=='flint_and_steel' and r.materialCraft then
+      r,why=confirmPortalIgnition(r,target,have,loadRequest,saveRequest)
     end
+    if not r then return false,why,notice end
     jobs.checkpoint({phase='preparing real portal supplies',item=item})
   end
   return true

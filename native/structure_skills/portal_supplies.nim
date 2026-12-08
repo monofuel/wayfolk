@@ -25,6 +25,17 @@ type
   PortalSupplyBalance* = object
     target*, deficit*, keepStored*: int
 
+  PortalSupplyAction* = enum portalStockReady, minePortalObsidian, craftPortalIgnition
+
+  PortalSupplyContinuation* = object
+    action*: PortalSupplyAction
+    remaining*: int
+    problem*: Option[string]
+
+  PortalIgnitionOutput* = object
+    item*: string
+    count*, delivered*: int
+
   PortalObsidianPass* = object
     quantity*: Option[int]
     problem*: Option[string]
@@ -78,6 +89,51 @@ proc portalSupplyBalance*(ledger: PortalMaterialLedger; carried, reserved: int):
   let target = portalMaterialTarget(ledger)
   PortalSupplyBalance(target: target, deficit: portalSupplyDeficit(target, carried),
     keepStored: workshopStockBalance(carried, reserved).keepStored)
+
+proc portalWithdrawalIssue*(failure: Option[string]; pending: bool): Option[string] =
+  ## Keep a transfer in custody until its physical result and receipt are settled.
+  if pending: return some(failure.get("the portal supply transfer is still pending"))
+  failure
+
+proc portalSupplyContinuation*(item: string; remaining: Option[int];
+    failure: Option[string]): PortalSupplyContinuation =
+  ## Route the observed ordinary shortfall and keep a source refusal on unresolved stock.
+  if remaining.isNone:
+    return PortalSupplyContinuation(problem: some(failure.get("cannot verify the ordinary portal supplies")))
+  let count = remaining.get()
+  if count <= 0: return
+  if failure.isSome: return PortalSupplyContinuation(problem: failure)
+  case item
+  of "obsidian": PortalSupplyContinuation(action: minePortalObsidian, remaining: count)
+  of "dirt":
+    PortalSupplyContinuation(problem: some("need " & $count & " more ordinary dirt for the portal scaffold"))
+  of "flint_and_steel": PortalSupplyContinuation(action: craftPortalIgnition, remaining: count)
+  else: PortalSupplyContinuation(problem: some("the portal material requirement changed"))
+
+proc preparePortalIgnitionOutput*(remaining: int; retained: Option[PortalIgnitionOutput]): Option[PortalIgnitionOutput] =
+  ## Requote the measured deficit while keeping an existing ignition recipe and its holds.
+  if remaining <= 0: return
+  if retained.isSome and (retained.get().item != "flint_and_steel" or retained.get().delivered != 0): return
+  some(PortalIgnitionOutput(item: "flint_and_steel", count: remaining))
+
+proc portalIgnitionRecipeTarget*(output: PortalIgnitionOutput; recipe: string; batches, outputCount: int;
+    carried: Option[int]; blocked, unsupported: Option[string]): tuple[target: Option[int], problem: string] =
+  ## Count the exact additional production above all existing copies, including worn and named ones.
+  if recipe.len == 0:
+    return (none(int), blocked.get(unsupported.get("need an ordinary usable flint and steel")))
+  if output.item != "flint_and_steel" or output.count <= 0 or output.delivered != 0 or
+      batches <= 0 or outputCount <= 0 or batches < (output.count - 1) div outputCount + 1:
+    return (none(int), "the ignition recipe no longer matches the portal supply")
+  if carried.isNone or carried.get() < 0 or carried.get() > int.high - output.count:
+    return (none(int), "cannot verify the carried ignition tools")
+  (some(carried.get() + output.count), "")
+
+proc confirmPortalIgnitionSupply*(target: int; usable: Option[int]; pending: bool): Option[string] =
+  ## Clear recipe custody only after the actual usable count covers the retained target.
+  let problem = portalWithdrawalIssue(none(string), pending)
+  if problem.isSome: return problem
+  if usable.isNone or usable.get() < target:
+    return some("the usable ignition tool is not confirmed")
 
 proc portalFrameHeld*(baseline, observed: Option[int]): Option[int] =
   ## A portal spends one observed ordinary obsidian above its original carried reserve.
