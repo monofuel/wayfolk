@@ -21,9 +21,26 @@ type
     work*: WorkOutcome
     opened*, noProgress*: int
 
+  RequestedBuildingPoint* = object
+    x*, y*, z*: float64
+
+  RequestedBuildingAnchor* = object
+    x*, y*, z*: float64
+    strict*: bool
+
+  RequestedBuildingSpecInput* = object
+    text*: string
+    target*: Option[RequestedBuildingPoint]
+
   RequestedBuildingWork* = object
     kind*, buildingId*, roadPhase*: string
     needsSpec*, roadOnly*, strict*: bool
+    material*: Option[string]
+    anchor*: Option[RequestedBuildingAnchor]
+    specInput*: Option[RequestedBuildingSpecInput]
+
+  RequestedBuildingRoad* = object
+    phase*, building*: string
 
   RequestedBuildingOutcome* = object
     work*: WorkOutcome
@@ -65,8 +82,9 @@ proc miningWorkOutcome*(completed: bool, reason: Option[string], tick: int,
     result.opened = retry.opened
     result.noProgress = retry.noProgress
 
-proc requestedBuildingWork*(kind, buildingId, phase: string, id: int,
-    strict: Option[bool]): Option[RequestedBuildingWork] =
+proc requestedBuildingWork*(kind, buildingId, phase: string, id: int, strict: Option[bool];
+    target = none(RequestTarget), material = none(string), sourceText = "",
+    locationSource = ""): Option[RequestedBuildingWork] =
   ## Resume the retained building and road without selecting a different site.
   let building = case kind
     of "house_building": "house"
@@ -77,9 +95,23 @@ proc requestedBuildingWork*(kind, buildingId, phase: string, id: int,
     prefix = if building == "storage": "store" else: building
     retainedId = if buildingId == "": "requested_" & prefix & "_" & $id else: buildingId
     roadOnly = phase == ConnectingRoad
-  some(RequestedBuildingWork(kind: building, buildingId: retainedId, roadPhase: ConnectingRoad,
+  var work = RequestedBuildingWork(kind: building, buildingId: retainedId, roadPhase: ConnectingRoad,
     needsSpec: building != "farm" and not roadOnly and strict.isNone, roadOnly: roadOnly,
-    strict: strict.get(true)))
+    strict: strict.get(true), material: material)
+  if work.needsSpec:
+    work.specInput = some(RequestedBuildingSpecInput(text: sourceText))
+  if target.isSome and not roadOnly and building != "farm":
+    let point = target.get()
+    work.anchor = some(RequestedBuildingAnchor(x: point.x.float64, y: point.y.float64, z: point.z.float64,
+      strict: work.strict))
+    if work.needsSpec and locationSource == "explicit coordinates":
+      work.specInput.get().target = some(RequestedBuildingPoint(x: point.x.float64, y: point.y.float64, z: point.z.float64))
+  some(work)
+
+proc requestedBuildingRoad*(work: RequestedBuildingWork; shellReady: bool): Option[RequestedBuildingRoad] =
+  ## Continue the retained building's road only after the building is ready or the road phase was already saved.
+  if shellReady or work.roadOnly:
+    result = some(RequestedBuildingRoad(phase: "connecting the requested " & work.kind, building: work.buildingId))
 
 proc requestedBuildingOutcome*(kind: string, roadFinished: bool, blocker: Option[string],
     endpoint: Option[RequestTarget], tick: int): RequestedBuildingOutcome =

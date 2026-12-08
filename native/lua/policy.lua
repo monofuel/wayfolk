@@ -1764,16 +1764,13 @@ jobs.registerTransfer('goal_structure_supply',function(receipt,moved)
 end)
 
 local function requestedBuildingJob(request,work)
-  request.buildingId=work.buildingId
   saveRequest(request)
   local ok,reason
-  if work.needsSpec then
+  if work.specInput then
     local spec
-    spec,reason=settlement.buildSpec({text=request.source and request.source.text or "",
-      target=request.locationSource=="explicit coordinates" and request.target or nil})
+    spec,reason=settlement.buildSpec(work.specInput)
     if spec then
-      request.material,request.siteStrict=spec.material,spec.strict
-      work.strict=spec.strict
+      work=nativeSetRequestedBuildingSpec(request,spec)
       saveRequest(request)
     end
   end
@@ -1781,15 +1778,13 @@ local function requestedBuildingJob(request,work)
   elseif work.roadOnly then ok=true
   elseif work.kind=="farm" then ok,reason=settlement.requestedFarm(work.buildingId,request.target)
   else
-    local target=request.target
-    local anchor={x=target.x,y=target.y,z=target.z,strict=work.strict}
-    ok,reason=settlement.work(work.buildingId,anchor,work.kind,request.material)
+    ok,reason=settlement.work(work.buildingId,work.anchor,work.kind,work.material)
   end
-  if ok then
-    request.phase=work.roadPhase
+  local road=nativeStageRequestedBuildingRoad(request,ok)
+  if road then
     saveRequest(request)
-    jobs.checkpoint({phase="connecting the requested "..work.kind,building=work.buildingId})
-    ok,reason=settlement.buildRoad(work.buildingId)
+    jobs.checkpoint(road)
+    ok,reason=settlement.buildRoad(road.building)
   end
   local endpoint=ok and settlement.endpoints()[work.buildingId]
   local changed=nativeFinishRequestedBuilding(request,work.kind,ok,reason,endpoint,tick)
@@ -1923,7 +1918,7 @@ local function requestJob(payload)
     saveRequest(request)
     return true
   end
-  local building=nativeRequestedBuildingWork(request)
+  local building=nativeBeginRequestedBuilding(request)
   if building then return requestedBuildingJob(request,building) end
   if request.kind=="sugar_cane" then
     local ok,reason=runCanePlanting(request,saveRequest)

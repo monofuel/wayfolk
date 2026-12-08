@@ -230,16 +230,6 @@ proc luaFinishRequestedRoad(L: PState): cint {.cdecl.} =
     L.pushnil()
   1
 
-proc luaRequestedBuildingWork(L: PState): cint {.cdecl.} =
-  ## Load only the existing request's building identity and phase.
-  let kind = L.textField(1, "kind")
-  if kind notin ["storage_building", "house_building", "farm_building"]: return 0
-  let strict = if L.getfield(1, "siteStrict") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
-  L.pop()
-  L.pushRecord(requestedBuildingWork(kind, L.textField(1, "buildingId"),
-    L.textField(1, "phase"), L.intField(1, "id").get(0), strict))
-  1
-
 proc requestEndpoint(L: PState, index: cint): Option[RequestTarget] =
   ## Read a recorded endpoint without replacing absent coordinates with zero.
   if L.kind(index) != TTABLE: return
@@ -250,6 +240,60 @@ proc requestEndpoint(L: PState, index: cint): Option[RequestTarget] =
   if x.isSome and y.isSome and z.isSome:
     result = some(RequestTarget(x: RequestCoordinate(x.get()), y: RequestCoordinate(y.get()),
       z: RequestCoordinate(z.get())))
+
+proc readRequestedBuilding(L: PState): Option[RequestedBuildingWork] =
+  ## Decode the accepted building and its original coordinates and specification.
+  let kind = L.textField(1, "kind")
+  if kind notin ["storage_building", "house_building", "farm_building"]: return
+  let strict = if L.getfield(1, "siteStrict") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
+  L.pop()
+  discard L.getfield(1, "target")
+  let target = L.requestEndpoint(-1)
+  L.pop()
+  let text = if L.getfield(1, "source") == TTABLE: L.textField(-1, "text") else: ""
+  L.pop()
+  requestedBuildingWork(kind, L.textField(1, "buildingId"), L.textField(1, "phase"),
+    L.intField(1, "id").get(0), strict, target, L.optionalTextField(1, "material"), text,
+    L.textField(1, "locationSource"))
+
+proc luaRequestedBuildingWork(L: PState): cint {.cdecl.} =
+  ## Project the existing accepted request without changing its saved fields.
+  L.pushRecord(L.readRequestedBuilding())
+  1
+
+proc luaBeginRequestedBuilding(L: PState): cint {.cdecl.} =
+  ## Attach the generated building identity exactly once while retaining an older saved identity.
+  let work = L.readRequestedBuilding()
+  if work.isSome:
+    L.pushstring(work.get().buildingId)
+    L.setfield(1, "buildingId")
+  L.pushRecord(work)
+  1
+
+proc luaSetRequestedBuildingSpec(L: PState): cint {.cdecl.} =
+  ## Commit the resolved constraints only for a retained request still missing its specification.
+  let work = L.readRequestedBuilding()
+  if work.isSome and work.get().needsSpec and L.kind(2) == TTABLE:
+    let strict = L.boolField(2, "strict")
+    L.pushRecord(L.optionalTextField(2, "material"))
+    L.setfield(1, "material")
+    L.pushbool(strict)
+    L.setfield(1, "siteStrict")
+  L.pushRecord(L.readRequestedBuilding())
+  1
+
+proc luaStageRequestedBuildingRoad(L: PState): cint {.cdecl.} =
+  ## Persist the connecting-road phase on the same request before any new walking or building.
+  let work = L.readRequestedBuilding()
+  if work.isNone:
+    L.pushnil()
+    return 1
+  let road = requestedBuildingRoad(work.get(), L.toBool(2))
+  if road.isSome:
+    L.pushstring(work.get().roadPhase)
+    L.setfield(1, "phase")
+  L.pushRecord(road)
+  1
 
 proc miningCount(L: PState, index: cint, field: cstring): Option[int] =
   ## Accept only an exact retained count, independent of the coordinate range.
@@ -480,6 +524,9 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeMiningAttemptStart", luaMiningAttemptStart)
   L.register("nativeFinishMiningWork", luaFinishMiningWork)
   L.register("nativeRequestedBuildingWork", luaRequestedBuildingWork)
+  L.register("nativeBeginRequestedBuilding", luaBeginRequestedBuilding)
+  L.register("nativeSetRequestedBuildingSpec", luaSetRequestedBuildingSpec)
+  L.register("nativeStageRequestedBuildingRoad", luaStageRequestedBuildingRoad)
   L.register("nativeFinishRequestedBuilding", luaFinishRequestedBuilding)
   L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)
   L.register("nativeApplyRequestDelivery", luaApplyRequestDelivery)

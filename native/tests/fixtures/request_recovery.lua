@@ -243,6 +243,26 @@ do
   assert(r.notice=='the storage and its road are ready at 64, 70, 82.')
   assert(r.id==19 and r.target==site and r.buildingId=='existing_store' and r.material=='cobblestone')
   assert(r.actor=='owner' and r.recipient=='owner' and r.retryClock==1700000030)
+
+  local source={text='Build a stone storage building here'}
+  local retained={kind='storage_building',id=20,target=site,source=source,actor='owner',recipient='owner',
+    locationSource='explicit coordinates',retryClock=1700000080}
+  work=nativeBeginRequestedBuilding(retained)
+  assert(retained.buildingId=='requested_store_20' and work.specInput.text==source.text)
+  assert(work.specInput.target.x==64.5 and work.specInput.target.y==70 and work.specInput.target.z==82.5)
+  assert(not nativeStageRequestedBuildingRoad(retained,false) and not retained.phase)
+  work=nativeSetRequestedBuildingSpec(retained,{material='stone',strict=true})
+  assert(work.anchor.x==64.5 and work.anchor.y==70 and work.anchor.z==82.5 and work.anchor.strict)
+  assert(work.material=='stone' and not work.specInput and retained.material=='stone')
+  local road=nativeStageRequestedBuildingRoad(retained,true)
+  assert(road.building=='requested_store_20' and retained.phase=='connecting road')
+  work=nativeBeginRequestedBuilding(retained)
+  assert(work.roadOnly and work.buildingId==road.building and not work.needsSpec)
+  nativeSetRequestedBuildingSpec(retained,{material='oak_planks',strict=false})
+  assert(retained.target==site and retained.source==source and retained.material=='stone' and retained.siteStrict)
+  assert(retained.actor=='owner' and retained.recipient=='owner' and retained.retryClock==1700000080)
+  local farm={kind='farm_building',id=21,target=site,locationSource='captured speaker position'}
+  assert(not nativeBeginRequestedBuilding(farm).specInput and farm.buildingId=='requested_farm_21')
 end
 do
   local job={plan={treeScaffold={},trade={}},pending={kind='container transfer'}}
