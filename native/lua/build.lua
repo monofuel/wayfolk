@@ -526,24 +526,12 @@ local function surveyWheatPlot(plan,margin)
   if observed.observed then return observed,site end
 end
 
+local applyWheatPlantSteps
+
 local function plantWheatCell(x,y,z,seedbed,supplyHoe,radius,timeout)
-  if not goTo(x+.5,z+.5,radius,timeout) then return false,"cannot reach farm cell" end
-  for _,step in ipairs(nativeWheatPlantSteps(x,y,z,seedbed,supplyHoe)) do
-    local cell=step.target
-    if step.action=="clearSeedbed" then
-      if not mineAt(cell.x,cell.y,cell.z,100,"snow") then return false,"cannot plant through snow" end
-    elseif step.action=="prepareHoe" then
-      local ok,reason=ensureTool("hoe")
-      if not ok then return false,reason end
-      if not goTo(cell.x+.5,cell.z+.5,radius,timeout) then return false,"cannot prepare farm soil" end
-    else
-      local top=step.top
-      if not useOnTop(cell.x,cell.y,cell.z,top.pattern,top.resultY,top.expected,top.ordinarySeed) then
-        return false,step.action=="tillSeedbed" and "cannot prepare farm soil" or "cannot replant farm cell"
-      end
-    end
-  end
-  return true
+  local function approach() return goTo(x+.5,z+.5,radius,timeout) end
+  if not approach() then return false,"cannot reach farm cell" end
+  return applyWheatPlantSteps(x,y,z,seedbed,supplyHoe and approach or nil)
 end
 
 function beginFarm(plan)
@@ -3227,7 +3215,7 @@ function maintainSugarCane()
   return true
 end
 
-installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
+applyWheatPlantSteps=installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
 
 -- Yielding: prepare one ordinary table for a new or retained furniture cell.
 function crafting.prepareTable(supplies,followingPlan,requestId)

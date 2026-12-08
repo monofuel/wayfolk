@@ -67,6 +67,7 @@ type
     action*: WheatPlantAction
     target*: BlockPosition
     top*: Option[WheatTopUse]
+    failure*: string
 
   FarmStockOutput* = object
     item*: string
@@ -145,18 +146,22 @@ proc wheatPlanting*(crop, soil: string): WheatPlanting =
   if crop notin ["air", "snow"] or not soil.farmSoil: return
   WheatPlanting(ready: true, clearSnow: crop == "snow", till: soil != "farmland")
 
-proc wheatPlantSteps*(floor: BlockPosition; seedbed: WheatPlanting; supplyHoe: bool): seq[WheatPlantStep] =
+proc wheatPlantSteps*(floor: BlockPosition; seedbed: WheatPlanting; supplyHoe, expansion: bool): seq[WheatPlantStep] =
   ## Keep snow removal, hoeing and ordinary sowing on the same observed block column.
   if not seedbed.ready: return
   let cropY = floor.y + 1
   if seedbed.clearSnow:
-    result.add WheatPlantStep(action: clearSeedbed, target: BlockPosition(x: floor.x, y: cropY, z: floor.z))
+    result.add WheatPlantStep(action: clearSeedbed, target: BlockPosition(x: floor.x, y: cropY, z: floor.z),
+      failure: if expansion: "cannot clear snow from the farm extension" else: "cannot plant through snow")
   if seedbed.till:
-    if supplyHoe: result.add WheatPlantStep(action: prepareHoe, target: floor)
+    if supplyHoe:
+      result.add WheatPlantStep(action: prepareHoe, target: floor, failure: "cannot prepare farm soil")
     result.add WheatPlantStep(action: tillSeedbed, target: floor,
-      top: some(WheatTopUse(pattern: "_hoe$", expected: "farmland", resultY: floor.y)))
+      top: some(WheatTopUse(pattern: "_hoe$", expected: "farmland", resultY: floor.y)),
+      failure: if expansion: "cannot till the farm extension" else: "cannot prepare farm soil")
   result.add WheatPlantStep(action: sowWheat, target: floor,
-    top: some(WheatTopUse(pattern: "^wheat_seeds$", expected: "wheat", resultY: cropY, ordinarySeed: true)))
+    top: some(WheatTopUse(pattern: "^wheat_seeds$", expected: "wheat", resultY: cropY, ordinarySeed: true)),
+    failure: if expansion: "cannot plant the farm extension" else: "cannot replant farm cell")
 
 proc nextWheatCell*(plot: WheatPlot; previous: Option[TerrainCell]): Option[TerrainCell] =
   ## Visit the original plot one column at a time, preserving its x-then-z order.

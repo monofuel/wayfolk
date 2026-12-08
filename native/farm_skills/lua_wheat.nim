@@ -329,7 +329,7 @@ proc luaWheatPlantSteps(L: PState): cint {.cdecl.} =
     floor = BlockPosition(x: L.toInt(1).int, y: L.toInt(2).int, z: L.toInt(3).int)
     seedbed = WheatPlanting(ready: not L.provenFalse(4, "ready"),
       clearSnow: L.boolField(4, "clearSnow"), till: L.boolField(4, "till"))
-  L.pushRecord(wheatPlantSteps(floor, seedbed, L.toBool(5)))
+  L.pushRecord(wheatPlantSteps(floor, seedbed, L.toBool(5), L.toBool(6)))
   1
 
 proc readWheatCounts(L: PState, row: cint): WheatCropCounts =

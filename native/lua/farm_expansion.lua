@@ -1,4 +1,23 @@
 function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
+  local function applyWheatPlantSteps(x,y,z,seedbed,reapproach,expansion)
+    for _,step in ipairs(nativeWheatPlantSteps(x,y,z,seedbed,reapproach~=nil,expansion)) do
+      local cell=step.target
+      if step.action=="clearSeedbed" then
+        if not mineAt(cell.x,cell.y,cell.z,100,"snow") then return false,step.failure end
+      elseif step.action=="prepareHoe" then
+        local ok,reason=ensureTool("hoe")
+        if not ok then return false,reason end
+        if not reapproach() then return false,step.failure end
+      else
+        local top=step.top
+        if not useOnTop(cell.x,cell.y,cell.z,top.pattern,top.resultY,top.expected,top.ordinarySeed) then
+          return false,step.failure
+        end
+      end
+    end
+    return true
+  end
+
   -- Farm enlargement. The remembered farm stays one rectangle so every reader
   -- (upkeep, protection, roads, navigation masking, inspect_farm) sees the
   -- enlarged bounds; inspect_farm observes at most 8x8 cells.
@@ -30,9 +49,8 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
     if not scope then return nil,"the farm already fills its observed area" end
     if seeds<scope.minSeeds then return nil,"need at least "..scope.minSeeds.." wheat seeds to enlarge the farm" end
     local y=farm.floorY
-    local torchX=farm.torchX or math.floor((farm.x0+farm.x1)/2)
-    local torchZ=farm.torchZ or math.floor((farm.z0+farm.z1)/2)
-    if not goTo(torchX+0.5,torchZ+0.5,3,600) then return nil,"cannot reach the farm to survey it" end
+    local light=nativeWheatTorchCell(farm)
+    if not goTo(light.x+0.5,light.z+0.5,3,600) then return nil,"cannot reach the farm to survey it" end
     local site=Site.new()
     if not site:scan(scope.x0,y,scope.z0,scope.x1,y+2,scope.z1) then return nil,"cannot survey around the farm" end
     local claims=farmClaims(scope)
@@ -43,7 +61,7 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
       end
       return nil,chosen.reason
     end
-    local update=nativeReserveWheatGrowth(farm,chosen,site:get(torchX,y+1,torchZ)=="torch")
+    local update=nativeReserveWheatGrowth(farm,chosen,site:get(light.x,light.y,light.z)=="torch")
     local plan=update.plan
     if update.plot then memory.set("farm_plots",{update.plot})
     else memory.set("farm",farm) end
@@ -142,9 +160,8 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
       if not work then return false,why end
       if work.state~="growthReady" then return true end
       if not arrived then return false,"cannot reach the farm extension" end
-      if work.clearSnow and not mineAt(x,y+1,z,100,"snow") then return false,"cannot clear snow from the farm extension" end
-      if work.till and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false,"cannot till the farm extension" end
-      if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then return false,"cannot plant the farm extension" end
+      local ok,reason=applyWheatPlantSteps(x,y,z,work,nil,true)
+      if not ok then return false,reason end
       local seen=inspectBlock(x,y+1,z)
       if not seen or seen.block~="wheat" then return false,"farm extension planting was not confirmed" end
       planted=planted+1
@@ -172,4 +189,5 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
     log("farm: enlarged to "..(farm.x1-farm.x0+1).."x"..(farm.z1-farm.z0+1).."; planted "..planted.." new wheat crops")
     return true
   end
+  return applyWheatPlantSteps
 end
