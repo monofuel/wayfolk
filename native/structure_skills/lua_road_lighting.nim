@@ -6,8 +6,14 @@ import
   ../terrain_skills/lua_box,
   ./[lua_wide_roads, road_lighting, road_records]
 
+proc observedPost(L: PState, index: cint): Option[RoadPost] =
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome:
+    return some(RoadPost(x: x.get(), y: y.get(), z: z.get()))
+
 proc readPost(L: PState, index: cint): RoadPost =
-  RoadPost(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(), z: L.intField(index, "z").get())
+  L.observedPost(index).get()
 
 proc includeEndpoint(L: PState, index: cint, columns: var HashSet[RoadColumn]) =
   ## Read a recorded entrance as a column, independent of its height.
@@ -161,12 +167,35 @@ proc luaRoadLightNeeds(L: PState): cint {.cdecl.} =
 
 proc luaRoadPostTarget(L: PState): cint {.cdecl.} =
   ## Decode an actual saved post without inventing a location for a missing entry.
-  if L.kind(1) != TTABLE:
-    L.pushnil()
-    return 1
-  let (x, y, z) = (L.intField(1, "x"), L.intField(1, "y"), L.intField(1, "z"))
-  if x.isNone or y.isNone or z.isNone: L.pushnil()
-  else: L.pushRecord(roadPostTarget(RoadPost(x: x.get(), y: y.get(), z: z.get()), L.toString(2), L.toString(3)))
+  let base = L.observedPost(1)
+  if base.isNone: L.pushnil()
+  else: L.pushRecord(roadPostTarget(base.get(), L.toString(2), L.toString(3)))
+  1
+
+proc matchesRoadPostIntent(L: PState): bool =
+  ## Bind recovery to the recorded road, post index, and exact component cell.
+  if L.kind(2) != TTABLE: return false
+  let road = L.toString(3)
+  let row = L.intField(2, "post").get(0)
+  let changed = L.observedPost(2)
+  if road == "" or row <= 0 or changed.isNone or L.getfield(1, "roads") != TTABLE: return false
+  if L.getfield(-1, road.cstring) != TTABLE or L.getfield(1, "streetlights") != TTABLE: return false
+  if L.geti(-1, row) != TTABLE: return false
+  let post = L.gettop()
+  let fence = L.textField(post, "fence")
+  let recoveringCut = L.toBool(4)
+  var base = L.observedPost(post)
+  if recoveringCut:
+    if L.getfield(post, "relocation") != TTABLE or not L.boolField(-1, "lit") or
+        L.getfield(-1, "recovery") != TTABLE: return false
+  elif L.boolField(2, "relocation"):
+    discard L.getfield(post, "relocation")
+    base = L.observedPost(-1)
+  let item = if recoveringCut: L.textField(2, "original") else: L.textField(2, "item")
+  base.isSome and roadPostTarget(base.get(), fence, item) == changed
+
+proc luaMatchesRoadPostIntent(L: PState): cint {.cdecl.} =
+  L.pushbool(L.matchesRoadPostIntent())
   1
 
 proc luaRoadPostReceipt(L: PState): cint {.cdecl.} =
@@ -255,6 +284,7 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeRoadPostRelocationSites", luaRoadPostRelocationSites)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)
+  L.register("nativeMatchesRoadPostIntent", luaMatchesRoadPostIntent)
   L.register("nativeRoadPostReceipt", luaRoadPostReceipt)
   L.register("nativeOldPostComponent", luaOldPostComponent)
   L.register("nativePlanRoadPostRecovery", luaPlanRoadPostRecovery)

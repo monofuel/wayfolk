@@ -280,6 +280,22 @@ do
   assert(nativeOldPostComponent('torch','air')=='oldPostCleared')
   assert(nativeOldPostComponent('torch','torch')=='oldPostPresent')
   assert(nativeOldPostComponent('torch','lantern')=='oldPostChanged')
+  local layout={roads={path={}},streetlights={{x=0,y=65,z=0,fence='oak_fence',
+    relocation={x=2,y=65,z=0,lit=true,recovery={}}}}}
+  local pending={post=1,item='oak_fence',x=0,y=65,z=0}
+  assert(nativeMatchesRoadPostIntent(layout,pending,'path',false))
+  pending.relocation=true
+  assert(not nativeMatchesRoadPostIntent(layout,pending,'path',false))
+  pending.x=2
+  assert(nativeMatchesRoadPostIntent(layout,pending,'path',false))
+  assert(not nativeMatchesRoadPostIntent(layout,pending,'other',false))
+  local cut={post=1,original='torch',x=0,y=66,z=0}
+  assert(nativeMatchesRoadPostIntent(layout,cut,'path',true))
+  layout.streetlights[1].relocation.lit=false
+  assert(not nativeMatchesRoadPostIntent(layout,cut,'path',true))
+  layout.streetlights[1].relocation.lit=true
+  cut.y=nil
+  assert(not nativeMatchesRoadPostIntent(layout,cut,'path',true))
   local recovery=nativePlanRoadPostRecovery(nil,'oak_fence','oak_fence','torch',4,0)
   assert(recovery.ordinary and recovery.torch==5 and recovery.fence==1)
   assert(nativeRoadPostShortfall(recovery,4,1).missingTorch==1)

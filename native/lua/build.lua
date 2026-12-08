@@ -2303,12 +2303,7 @@ end
 
 function settlement.recoverRoadPost(record)
   local pending=record.pending
-  local value=settlement.get()
-  local road=value.roads[(record.plan or {}).road]
-  local post=(value.streetlights or {})[pending.post]
-  local base=post and (pending.relocation and post.relocation or not pending.relocation and post)
-  local target=base and nativeRoadPostTarget(base,post.fence,pending.item)
-  if not road or not target or not nativeSameStorageCell(target,pending) then
+  if not nativeMatchesRoadPostIntent(settlement.get(),pending,(record.plan or {}).road,false) then
     return false,"the pending component no longer matches the recorded road post"
   end
   local receipt,why=observeRoadPost(pending)
@@ -2351,12 +2346,7 @@ end
 
 function settlement.recoverOldRoadPost(record)
   local pending=record.pending
-  local value=settlement.get()
-  local post=(value.streetlights or {})[pending.post]
-  local other=post and post.relocation
-  local target=post and nativeRoadPostTarget(post,post.fence,pending.original)
-  if not value.roads[(record.plan or {}).road] or not other or not other.lit or not other.recovery or
-      not target or not nativeSameStorageCell(target,pending) then
+  if not nativeMatchesRoadPostIntent(settlement.get(),pending,(record.plan or {}).road,true) then
     return false,"the pending cut no longer matches the recorded old road post"
   end
   local seen,why=inspectBlock(pending.x,pending.y,pending.z)
