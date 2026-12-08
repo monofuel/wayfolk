@@ -13,6 +13,29 @@ type RoadSourcePlan = object
   roads, count, approachRange: int
   candidates: seq[RoadSourceCandidate]
 
+proc luaPendingRoadDestination(L: PState): cint {.cdecl.} =
+  ## Read the same saved road order and currently known destination IDs used for homestead work.
+  discard L.getfield(1, "home")
+  let homeKnown = L.toBool(-1)
+  L.pop()
+  var destinations: seq[string]
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-2) == TSTRING:
+      let id = L.toString(-2)
+      if id != "home": destinations.add id
+    L.pop()
+  var roads: seq[RetainedRoadWork]
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.kind(-1) == TTABLE:
+      let row = L.gettop()
+      roads.add RetainedRoadWork(destination: L.textField(row, "destination"), state: L.textField(row, "state"),
+        progress: L.intField(row, "progress").get(0), width: L.intField(row, "width").get(0))
+    L.pop()
+  L.pushRecord(pendingRoadDestination(homeKnown, destinations, roads))
+  1
+
 proc readRoadSteps(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
   if L.kind(index) != TTABLE: return
   for tile in tiles.mitems:
@@ -330,6 +353,7 @@ proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
   1
 
 proc registerWideRoads*(L: PState) =
+  L.register("nativePendingRoadDestination", luaPendingRoadDestination)
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)

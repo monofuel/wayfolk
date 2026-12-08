@@ -2081,9 +2081,10 @@ function settlement.rememberHome(player)
   return entry
 end
 
-function settlement.endpoints()
+function settlement.endpoints(value)
+  value=value or settlement.get()
   local endpoints = {}
-  for id, building in pairs(settlement.get().buildings) do
+  for id, building in pairs(value.buildings) do
     if building.entrance and (building.state == "existing" or building.state == "shell" or building.state == "complete") then
       endpoints[id] = building.entrance
     end
@@ -2093,7 +2094,7 @@ function settlement.endpoints()
     if plot.requested and plot.state=="complete" then endpoints[plot.id]={x=math.floor((plot.x0+plot.x1)/2),y=plot.floorY+1,z=plot.z0-1} end
   end
   if farm then
-    local road=roadForDestination(settlement.get(),"farm")
+    local road=roadForDestination(value,"farm")
     endpoints.farm=road and road.widthPlan==2 and road.target or
       {x=farm.x0-1,y=farm.floorY+1,z=math.floor((farm.z0+farm.z1)/2)}
   end
@@ -2105,22 +2106,8 @@ local function roadId(destination, source, target)
 end
 
 function settlement.pendingRoad()
-  local endpoints = settlement.endpoints()
-  if not endpoints.home then return nil end
-  local ids = {}
-  for id in pairs(endpoints) do if id ~= "home" then ids[#ids + 1] = id end end
-  table.sort(ids)
-  for _, destination in ipairs(ids) do
-    local road = roadForDestination(settlement.get(),destination)
-    if road and road.state == "building" and (road.progress or 0) > 0 then return destination end
-  end
-  for _, destination in ipairs(ids) do
-    local endpoint = endpoints[destination]
-    local road = roadForDestination(settlement.get(),destination)
-    if not road or road.state ~= "complete" or road.width~=2 then
-      return destination
-    end
-  end
+  local value=settlement.get()
+  return nativePendingRoadDestination(settlement.endpoints(value),value.roads)
 end
 
 local function roadProtected(x, z, protection)

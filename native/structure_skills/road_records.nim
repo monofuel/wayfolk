@@ -1,7 +1,7 @@
 ## Decode the original compact road format retained in settlement saves.
 
 import
-  std/[options, sets, strutils]
+  std/[algorithm, options, sets, strutils, tables]
 
 type
   RoadColumn* = tuple[x, z: int]
@@ -10,6 +10,26 @@ type
     x*, y*, z*: int
     `block`*: string
     double*: Option[bool]
+
+  RetainedRoadWork* = object
+    destination*, state*: string
+    progress*, width*: int
+
+proc pendingRoadDestination*(homeKnown: bool, destinations: openArray[string],
+    roads: openArray[RetainedRoadWork]): Option[string] =
+  ## Resume a reached partial road before considering new work on known endpoints.
+  if not homeKnown: return
+  var byDestination: Table[string, RetainedRoadWork]
+  for road in roads:
+    discard byDestination.mgetOrPut(road.destination, road)
+  var ordered = @destinations
+  ordered.sort()
+  for destination in ordered:
+    let road = byDestination.getOrDefault(destination)
+    if road.state == "building" and road.progress > 0: return some(destination)
+  for destination in ordered:
+    let road = byDestination.getOrDefault(destination)
+    if road.state != "complete" or road.width != 2: return some(destination)
 
 proc roadCoordinate(row: string, cursor: var int): int =
   ## Read one signed decimal coordinate without consuming the next field.

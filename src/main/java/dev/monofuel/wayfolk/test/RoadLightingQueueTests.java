@@ -3,6 +3,7 @@ package dev.monofuel.wayfolk.test;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
@@ -12,6 +13,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -25,12 +28,14 @@ public final class RoadLightingQueueTests {
         lightCompletedRoad(h, Supplies.ORDINARY);
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "road_light_custody")
+    @GameTest(templateNamespace = "wayfolk_scheduled_torch_custody", template = "empty16",
+        timeoutTicks = 6000, batch = "road_light_custody")
     public static void completedRoadUsesOrdinaryUnreservedTorches(GameTestHelper h) {
         lightCompletedRoad(h, Supplies.TORCH);
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "road_fence_custody")
+    @GameTest(templateNamespace = "wayfolk_scheduled_fence_custody", template = "empty16",
+        timeoutTicks = 6000, batch = "road_fence_custody")
     public static void completedRoadUsesOrdinaryUnreservedFences(GameTestHelper h) {
         lightCompletedRoad(h, Supplies.FENCE);
     }
@@ -103,6 +108,7 @@ public final class RoadLightingQueueTests {
         boolean protectedTorches = supplies == Supplies.TORCH;
         boolean protectedFences = supplies == Supplies.FENCE;
         boolean protectedStock = supplies != Supplies.ORDINARY;
+        boolean scheduled = !higherLevel && !atClick;
         var guardedItem = protectedFences ? Items.OAK_FENCE : Items.TORCH;
         String guardedName = protectedFences ? "oak_fence" : "torch";
         int namedSlot = protectedFences ? 4 : 5;
@@ -111,7 +117,7 @@ public final class RoadLightingQueueTests {
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {
             h.setBlock(x, 0, z, Blocks.STONE);
-            if (atClick) for (int y = 1; y <= 3; y++) h.setBlock(x, y, z, Blocks.AIR);
+            if (atClick || scheduled) for (int y = 1; y <= 3; y++) h.setBlock(x, y, z, Blocks.AIR);
         }
         for (int x = 4; x <= 11; x++) for (int z = 5; z <= 6; z++) h.setBlock(x, 0, z, Blocks.OAK_SLAB);
         h.setBlock(8, 0, 4, Blocks.OAK_SLAB);
@@ -143,7 +149,9 @@ public final class RoadLightingQueueTests {
             woodStock.setItem(5, keptPlanks.copy());
         }
         ((Container) h.getBlockEntity(metals)).setItem(0, new ItemStack(Items.COAL, 8));
-        ((Container) h.getBlockEntity(food)).setItem(0, new ItemStack(Items.WHEAT_SEEDS, 16));
+        var foodStock = (Container) h.getBlockEntity(food);
+        foodStock.setItem(0, new ItemStack(Items.WHEAT_SEEDS, 16));
+        if (scheduled && !protectedStock) stockWheat(foodStock);
         var owned = new ItemStack(Items.DIAMOND, 3);
         owned.setHoverName(Component.literal("Owner's chest beside the boardwalk"));
         ((Container) h.getBlockEntity(human)).setItem(0, owned.copy());
@@ -171,18 +179,26 @@ public final class RoadLightingQueueTests {
               return place(site,x,y,z,pattern,options)
             end
             """.formatted(guardedName) : "";
-        String choose = higherLevel || atClick ? "assert(settlement.pendingLighting()=='boardwalk'); local choice='road_lights'" : """
-            local _,choice=observeBaseWork()
-            assert(choice=='road_lights','completed boardwalk lighting omitted while another road is unfinished')
-            """;
+        String choose = !scheduled ? "assert(settlement.pendingLighting()=='boardwalk'); local logs,choice=64,'road_lights'" : """
+            if not memory.get('road_lighting_first_choice') then
+              assert(settlement.pendingLighting()=='boardwalk','the completed boardwalk is not eligible for lighting')
+              local _,first=observeBaseWork()
+              assert(first=='%s','expected the unmet higher-priority chore, got '..tostring(first))
+              memory.set('road_lighting_first_choice',first)
+            end
+            while not memory.get('road_lighting_supplied') do coroutine.yield() end
+            local logs,choice=observeBaseWork()
+            assert(choice=='road_lights','completed boardwalk lighting omitted while another road is unfinished: '..tostring(choice))
+            """.formatted(protectedStock ? "expand_farm" : "workshop");
         var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 7), WayfolkTests.normalPolicy("road_lights") + """
             jobs.register('road_light_fixture',function()
               local pending=memory.get('road_light_fixture_choice')
               if not pending then
                 %s
                 memory.set('road_light_fixture_choice',choice)
+                memory.set('road_light_fixture_logs',logs)
               end
-              local ok,reason=runChore('road_lights',64)
+              local ok,reason=runChore(memory.get('road_light_fixture_choice'),memory.get('road_light_fixture_logs'))
               assert(ok,reason)
               memory.set('road_light_fixture_done',true)
               return true
@@ -231,10 +247,14 @@ public final class RoadLightingQueueTests {
             ? "local upper=" + point(h.absolutePos(higherPost))
                 + "; upper.state='complete'; upper.fence='oak_fence'; s.streetlights={upper}"
             : "";
+        String stockTargets = scheduled ? """
+            memory.set('stock_targets',{logs=64,planks=%d,torches=%d,seeds=4,fuel=8,wheat=128})
+            """.formatted(protectedFences ? 4 : 32, protectedTorches ? 5 : 32) : "";
         String setup = WayfolkTests.legacyChestHint(h, "wood", wood)
             + WayfolkTests.legacyChestHint(h, "stone", stone)
             + WayfolkTests.legacyChestHint(h, "metals", metals)
             + WayfolkTests.legacyChestHint(h, "food", food)
+            + stockTargets
             + """
             memory.set('house',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d,wood='oak',door='east'})
             memory.set('farm',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d})
@@ -254,7 +274,7 @@ public final class RoadLightingQueueTests {
                 crop.getX(), crop.getX(), crop.getZ(), crop.getZ(), crop.getY() - 1,
                 point(h.absolutePos(furnace)), point(h.absolutePos(new BlockPos(12, 1, 5))),
                 complete, shoulder, unfinished, savedHigherPost, reservation);
-        boolean[] armed = {false}, restored = {false}, slotRestored = {false};
+        boolean[] armed = {false}, restored = {false}, slotRestored = {false}, upkeepSatisfied = {false};
         int[] selected = {-1};
         int[] generation = {-1};
         h.runAfterDelay(5, () -> {
@@ -264,6 +284,15 @@ public final class RoadLightingQueueTests {
         });
         h.onEachTick(() -> {
             if (!armed[0]) return;
+            if (scheduled && !upkeepSatisfied[0] && ("workshop".equals(WayfolkTests.lua(name, "memory.get('road_lighting_first_choice')"))
+                    || "expand_farm".equals(WayfolkTests.lua(name, "memory.get('road_lighting_first_choice')")))) {
+                stockWheat(foodStock);
+                if (!protectedFences) putAway(bot.getInventory(), woodStock, Items.OAK_FENCE, 8, 0);
+                if (!protectedTorches) putAway(bot.getInventory(), stoneStock, Items.TORCH, 0, 4);
+                String supplied = WayfolkTests.lua(name, completedUpkeep(h, furnace));
+                h.assertTrue("true".equals(supplied), "stocked-road fixture setup failed: " + supplied);
+                upkeepSatisfied[0] = true;
+            }
             if (generation[0] >= 0 && !restored[0]) {
                 if (!WayfolkTests.reloaded(h, bot, generation[0])) return;
                 restored[0] = true;
@@ -328,16 +357,26 @@ public final class RoadLightingQueueTests {
                     && !(x >= 8 && x <= 11 && z == 4), "a post obstructed a current or planned lane");
                 posts++;
             }
-            h.assertTrue(posts >= 2 && WayfolkTests.count(name, Items.OAK_FENCE) + posts == (protectedFences && !atClick ? 8 : 6)
-                && WayfolkTests.count(name, Items.TORCH) + WayfolkTests.stored(h, stone, Items.TORCH) + posts
-                    == (protectedTorches ? 21 : 40),
-                "post and torch materials did not reconcile");
+            int storedFences = scheduled && !protectedFences ? woodStock.getItem(8).getCount() : 0;
+            int carriedFences = WayfolkTests.count(name, Items.OAK_FENCE);
+            int carriedTorches = WayfolkTests.count(name, Items.TORCH);
+            int storedTorches = WayfolkTests.stored(h, stone, Items.TORCH);
+            h.assertTrue(posts >= 2 && carriedFences + storedFences + posts == (protectedFences && !atClick ? 8 : 6)
+                && carriedTorches + storedTorches + posts == (protectedTorches ? 21 : 40),
+                "post and torch materials did not reconcile: posts=" + posts + ", carried fences=" + carriedFences
+                    + ", stored fences=" + storedFences + ", carried torches=" + carriedTorches + ", stored torches=" + storedTorches);
             if (higherLevel) {
                 h.assertTrue(posts == 2, "expected exactly two physical posts on the lower road");
                 h.assertBlockPresent(Blocks.OAK_FENCE, higherPost);
                 h.assertBlockPresent(Blocks.TORCH, higherPost.above());
                 h.assertTrue(h.getLevel().getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
                     h.absolutePos(new BlockPos(4, 1, 5))) > 0, "the lower road entrance is still dark");
+            }
+            if (scheduled) {
+                h.assertTrue(upkeepSatisfied[0] && "road_lights".equals(WayfolkTests.lua(name, "memory.get('road_light_fixture_choice')")),
+                    "the normal scheduler did not select the completed road after the other work was satisfied");
+                h.assertTrue(foodStock.getItem(1).getCount()==64 && foodStock.getItem(2).getCount()==64,
+                    "ordinary wheat stock changed while lighting the road");
             }
             if (protectedStock) {
                 h.assertTrue(slotRestored[0] && posts == 2, "the changed slot refusal and two posts were not observed");
@@ -384,13 +423,112 @@ public final class RoadLightingQueueTests {
         });
     }
 
+    private static void stockWheat(Container food) {
+        food.setItem(1, new ItemStack(Items.WHEAT, 64));
+        food.setItem(2, new ItemStack(Items.WHEAT, 64));
+    }
+
+    private static void putAway(Container carried, Container storage, net.minecraft.world.item.Item item, int target, int keep) {
+        for (int slot = 0; slot < carried.getContainerSize(); slot++) {
+            var stack = carried.getItem(slot);
+            if (!stack.is(item) || stack.hasTag()) continue;
+            int retained = Math.min(stack.getCount(), keep);
+            int moved = stack.getCount() - retained;
+            keep -= retained;
+            if (moved == 0) continue;
+            var previous = storage.getItem(target);
+            storage.setItem(target, new ItemStack(item, previous.getCount() + moved));
+            carried.setItem(slot, retained == 0 ? ItemStack.EMPTY : new ItemStack(item, retained));
+        }
+    }
+
+    private static String completedUpkeep(GameTestHelper h, BlockPos oldFurnace) {
+        var workshop = completedRoom(h, "workshop", 1, 4);
+        var shed = completedRoom(h, "storage_shed", 9, 12);
+        var furnace = new BlockPos(2, 1, 12);
+        h.setBlock(oldFurnace, Blocks.AIR);
+        h.setBlock(furnace, Blocks.FURNACE);
+        h.setBlock(3, 1, 12, Blocks.CRAFTING_TABLE);
+        var tools = new BlockPos(10, 1, 12);
+        var dropOff = new BlockPos(11, 1, 12);
+        h.setBlock(tools, Blocks.CHEST);
+        h.setBlock(dropOff, Blocks.CHEST);
+        var spares = (Container) h.getBlockEntity(tools);
+        spares.setItem(0, new ItemStack(Items.STONE_AXE));
+        spares.setItem(1, new ItemStack(Items.STONE_PICKAXE));
+        spares.setItem(2, new ItemStack(Items.STONE_SHOVEL));
+        spares.setItem(3, new ItemStack(Items.STONE_HOE));
+        h.setBlock(2, 1, 9, Blocks.TORCH);
+        h.setBlock(12, 1, 9, Blocks.TORCH);
+        return """
+            local s=settlement.get()
+            s.buildings.workshop=%s
+            s.buildings.storage_shed=%s
+            s.roads.workshop=%s
+            s.roads.storage_shed=%s
+            memory.set('settlement',s)
+            memory.set('furnace',%s)
+            local drop=%s
+            drop.state='complete'
+            memory.set('drop_off',drop)
+            memory.set('road_lighting_supplied',true)
+            return true
+            """.formatted(workshop, shed, completedPath(h, "workshop", 2),
+                completedPath(h, "storage_shed", 10), point(h.absolutePos(furnace)), point(h.absolutePos(dropOff)));
+    }
+
+    private static String completedRoom(GameTestHelper h, String id, int left, int right) {
+        int door = left + 1;
+        var oak = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.NORTH);
+        for (int x = left; x <= right; x++) for (int z = 11; z <= 14; z++) {
+            h.setBlock(x, 3, z, Blocks.OAK_PLANKS);
+            if (x == left || x == right || z == 11 || z == 14) {
+                h.setBlock(x, 1, z, Blocks.OAK_PLANKS);
+                h.setBlock(x, 2, z, Blocks.OAK_PLANKS);
+            }
+        }
+        h.setBlock(door, 1, 11, oak);
+        h.setBlock(door, 2, 11, oak.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        var low = h.absolutePos(new BlockPos(left, 0, 11));
+        var high = h.absolutePos(new BlockPos(right, 0, 14));
+        var entry = h.absolutePos(new BlockPos(door, 1, 10));
+        var doorPos = h.absolutePos(new BlockPos(door, 1, 11));
+        return """
+            {id='%s',state='complete',entrance=%s,footprint={x0=%d,x1=%d,z0=%d,z1=%d,y0=%d,y1=%d},
+              plan={x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d,height=2,wood='oak',door='north',doorX=%d,doorZ=%d}}
+            """.formatted(id, point(entry), low.getX(), high.getX(), low.getZ(), high.getZ(), low.getY(),
+                high.getY() + 3, low.getX(), high.getX(), low.getZ(), high.getZ(), low.getY(), doorPos.getX(), doorPos.getZ());
+    }
+
+    private static String completedPath(GameTestHelper h, String id, int door) {
+        var route = new java.util.ArrayList<String>();
+        var shoulder = new java.util.ArrayList<String>();
+        for (int z = 5; z <= 10; z++) {
+            route.add(roadCell(h, 3, z, "stone"));
+            shoulder.add(roadCell(h, 2, z, "stone"));
+        }
+        int direction = Integer.compare(door, 3);
+        for (int x = 3 + direction; x != door + direction; x += direction) {
+            route.add(roadCell(h, x, 10, "stone"));
+            shoulder.add(roadCell(h, x, 9, "stone"));
+        }
+        return """
+            {id='%s',destination='%s',state='complete',width=2,widthPlan=2,lit=true,recessed=true,block='stone',
+              source=s.buildings.home.entrance,target=s.buildings.%s.entrance,route='%s',shoulder='%s'}
+            """.formatted(id, id, id, String.join(";", route), String.join(";", shoulder));
+    }
+
     private static String road(GameTestHelper h, int start, int end, int z) {
         var cells = new java.util.ArrayList<String>();
         for (int x = start; x <= end; x++) {
-            var p = h.absolutePos(new BlockPos(x, 0, z));
-            cells.add(p.getX() + "," + p.getY() + "," + p.getZ() + ",oak_slab");
+            cells.add(roadCell(h, x, z, "oak_slab"));
         }
         return String.join(";", cells);
+    }
+
+    private static String roadCell(GameTestHelper h, int x, int z, String block) {
+        var p = h.absolutePos(new BlockPos(x, 0, z));
+        return p.getX() + "," + p.getY() + "," + p.getZ() + "," + block;
     }
 
     private static String point(BlockPos p) {

@@ -145,3 +145,22 @@ do
   assert(not nativeRoadSourceStandable(chosen.node,{block='oak_slab',slabType='bottom'},{block='air'},{block='air'}))
   assert(not nativeRoadSourceStandable(chosen.node,{block='oak_slab',slabType='double'},nil,{block='air'}))
 end
+do
+  local origin={x=1,y=64,z=1}
+  local endpoints={home=origin,a=origin,m=origin,z=origin}
+  local roads={
+    {destination='a',state='complete',width=1},
+    {destination='m',state='complete',width=2},
+    {destination='z',state='building',progress=2},
+    {destination='obsolete',state='building',progress=7}
+  }
+  assert(nativePendingRoadDestination(endpoints,roads)=='z')
+  roads[3].progress=0
+  assert(nativePendingRoadDestination(endpoints,roads)=='a')
+  roads[1].width=2
+  assert(nativePendingRoadDestination(endpoints,roads)=='z')
+  roads[3].state='complete';roads[3].width=2
+  assert(not nativePendingRoadDestination(endpoints,roads))
+  assert(not nativePendingRoadDestination({a=origin},{}))
+  assert(nativePendingRoadDestination({home=origin,new=origin},roads)=='new')
+end
