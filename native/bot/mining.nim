@@ -442,20 +442,21 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let ny = if descending: by - 1 else: by
     let nz = bz + task.mineDirZ
 
-    # Safety check: check the exact blocks that would be exposed when carving (nx, ny..by+1, nz)
-    # (the 6 face-neighbors of each carved cell, not far diagonals that would lock all 4 turns).
+    # Safety check: require the full 3x5x3 shell around the next step to be completely free of
+    # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
     var hazard = false
-    for cy in ny .. (by + 1):
+    for dx in -1..1:
       if hazard: break
-      for (dx, dy, dz) in [(0,0,0), (1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (0,1,0), (0,-1,0)]:
-        let p: BlockPos = (nx + dx, cy + dy, nz + dz)
-        let b = blocks.getOrDefault(p)
-        if isUnsafeFluid(b) or (dx == 0 and dz == 0 and dy == 0 and b == "bedrock"):
-          hazard = true
-          break
-        if p != (bx, by, bz) and isShaftBuildingHazard(b):
-          hazard = true
-          break
+      for dz in -1..1:
+        for dy in -1..3:
+          let p: BlockPos = (nx + dx, ny + dy, nz + dz)
+          let b = blocks.getOrDefault(p)
+          if isUnsafeFluid(b) or (dx == 0 and dz == 0 and dy in 0..2 and b == "bedrock"):
+            hazard = true
+            break
+          if p != (bx, by, bz) and isShaftBuildingHazard(b):
+            hazard = true
+            break
     if hazard:
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
@@ -490,21 +491,20 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let b = blocks.getOrDefault(p)
       if not isAirLike(b) and p notin task.clearCells:
         task.clearCells.add p
-    for dx in -1..1:
-      for dz in -1..1:
-        for dy in 0..2:
-          let p: BlockPos = (nx + dx, ny + dy, nz + dz)
-          let b = blocks.getOrDefault(p)
-          let bonusOre = b in ["iron_ore", "deepslate_iron_ore", "diamond_ore", "deepslate_diamond_ore"]
-          if (b in task.mineBlocks or bonusOre) and p notin task.clearCells:
-            var oreSafe = true
-            for ox in -1..1:
-              for oy in -1..1:
-                for oz in -1..1:
-                  if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
-                    oreSafe = false
-            if oreSafe:
-              task.clearCells.add p
+    # Only mine opportunistic ore directly adjacent to the carved step (never diagonally into unseen fluids).
+    for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1)]:
+      let p: BlockPos = (nx + dx, ny + dy, nz + dz)
+      let b = blocks.getOrDefault(p)
+      let bonusOre = b in ["iron_ore", "deepslate_iron_ore", "diamond_ore", "deepslate_diamond_ore"]
+      if (b in task.mineBlocks or bonusOre) and p notin task.clearCells:
+        var oreSafe = true
+        for ox in -1..1:
+          for oy in -1..1:
+            for oz in -1..1:
+              if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
+                oreSafe = false
+        if oreSafe:
+          task.clearCells.add p
 
     task.mineNextPos = (nx, ny, nz)
     if task.clearCells.len > 0:
@@ -870,6 +870,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if task.mineWaypoints.len == 0:
       task.minePhase = mnFindChestOut
       return
+    # Always swim upward if in water while climbing back up!
+    if not view.onGround and view.vy < 0.05:
+      input.jump = true
     if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
       discard task.mineWaypoints.pop()
       if task.mineWaypoints.len > 0:
