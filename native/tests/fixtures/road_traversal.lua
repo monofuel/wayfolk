@@ -165,6 +165,35 @@ do
     feet,true,'birch_slab','birch_slab','stone'))
   feet.onGround=false
   assert(not nativeRoadWalkArrived(lane,dry,feet,true,'oak_slab','oak_slab','stone'))
+
+  local supply={item='oak_slab',held=3}
+  local branch={id='verified',destination='workshop',state='building',block='oak_slab',
+    target={x=2,y=64,z=1},route='0,63,0',shoulder='1,63,0;0,63,1;1,63,1',
+    offset={x=1,z=1},progress=4,slabSupply=supply}
+  local walk=nativeBeginRoadVerification(branch)
+  assert(#walk.cells==4 and not nativeRoadWalkDestination(walk))
+  assert(not nativeFinishRoadVerification(branch,walk) and branch.slabSupply==supply)
+  local function credit(cell)
+    local goal=nativeRoadWalkTarget(cell,dry)
+    local feet={x=goal.x,y=goal.y,z=goal.z,onGround=true}
+    return nativeRoadWalkArrived(cell,dry,feet,true,'oak_slab','oak_slab','stone',walk)
+  end
+  assert(not credit(walk.cells[2]) and walk.visited==0)
+  for _,cell in ipairs(walk.cells) do
+    assert(credit(cell) and not credit(cell))
+  end
+  local dest=nativeRoadWalkDestination(walk)
+  assert(dest.x==2.5 and dest.y==64 and dest.z==1.5)
+  assert(not nativeConfirmRoadWalkDestination(walk,{x=2.5,y=64,z=1.5,onGround=false},true,'air','air','stone'))
+  assert(nativeConfirmRoadWalkDestination(walk,{x=2.5,y=64,z=1.5,onGround=true},true,'air','air','stone'))
+  branch.target.x=3
+  assert(not nativeFinishRoadVerification(branch,walk) and branch.slabSupply==supply)
+  branch.target.x=2
+  branch.steps={['0,63,0']=true}
+  assert(not nativeFinishRoadVerification(branch,walk) and branch.slabSupply==supply)
+  branch.steps=nil
+  assert(nativeFinishRoadVerification(branch,walk) and branch.state=='complete' and branch.width==2)
+  assert(branch.progress==4 and branch.slabSupply==nil and branch.destination=='workshop')
 end
 
 do

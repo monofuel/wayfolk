@@ -40,3 +40,13 @@ proc roadKeySet*(L: PState, row: cint): HashSet[string] =
   while L.next(row) != 0:
     if L.toBool(-1): result.incl L.toString(-2)
     L.pop()
+
+proc completeRoadBuild*(L: PState, road: cint) =
+  ## Finish the road's durable row and release only its temporary build supply records.
+  L.pushstring("complete")
+  L.setfield(road, "state")
+  L.pushinteger(2)
+  L.setfield(road, "width")
+  for field in ["raised", "slabSupply", "slabPlanks", "slabLogs", "restorationSupply"]:
+    L.pushnil()
+    L.setfield(road, field.cstring)

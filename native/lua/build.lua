@@ -2928,8 +2928,10 @@ function settlement.buildRoad(destination,repairNetwork)
     saveRoad(road)
     jobs.checkpoint(checkpoint)
   end
+  local verification=nativeBeginRoadVerification(road)
+  if not verification then return false,"cannot verify the retained road destination" end
   if not goTo(road.source.x + 0.5, road.source.z + 0.5, 0.2, 600) then return false, "cannot verify the road from its starting point" end
-  for _,cell in ipairs(nativeRoadWalkCells(road)) do
+  for _,cell in ipairs(verification.cells) do
     local x,z,surface=cell.x,cell.z,cell.surface
     local seen=surface and inspectBlock(x,surface.y,z)
     local target=nativeRoadWalkTarget(cell,seen)
@@ -2938,7 +2940,7 @@ function settlement.buildRoad(destination,repairNetwork)
       seen=inspectBlock(x,surface.y,z)
       local offset=math.floor(target.y)-math.floor(me.y)
       arrived=nativeRoadWalkArrived(cell,seen,me,true,blocks.name(0,0,0),
-        blocks.name(0,offset,0),blocks.name(0,offset-1,0))
+        blocks.name(0,offset,0),blocks.name(0,offset-1,0),verification)
     end
     if not arrived then
       log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
@@ -2946,10 +2948,16 @@ function settlement.buildRoad(destination,repairNetwork)
     end
     jobs.checkpoint({phase="walking both road lanes",road=road.id})
   end
-  if not goTo(road.target.x + 0.5, road.target.z + 0.5, 0.2, 200, road.target.y) then return false, "cannot reach the road destination" end
+  local destination=nativeRoadWalkDestination(verification)
+  if not destination or not goTo(destination.x,destination.z,destination.radius,200,destination.y) then
+    return false,"cannot reach the road destination"
+  end
+  local offset=math.floor(destination.y)-math.floor(me.y)
+  if not nativeConfirmRoadWalkDestination(verification,me,true,blocks.name(0,0,0),
+      blocks.name(0,offset,0),blocks.name(0,offset-1,0)) then return false,"cannot reach the road destination" end
   wide,reason=retireRoadSpur(road)
   if not wide then return false,reason end
-  nativeFinishRoadBuild(road)
+  if not nativeFinishRoadVerification(road,verification) then return false,"the road changed before completion" end
   saveRoad(road)
   log("road complete: "..road.id..", both lanes walked")
   return true

@@ -8,7 +8,7 @@ import
   ../observations/queries,
   ../storage_skills/physical_chests,
   ../tree_skills/ground,
-  ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_wide_roads,
+  ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_road_records, lua_wide_roads,
     placement, request_sites, road_materials, road_records, survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
@@ -489,13 +489,7 @@ proc luaRoadTileWork(L: PState): cint {.cdecl.} =
 
 proc luaFinishRoadBuild(L: PState): cint {.cdecl.} =
   ## Settle the recorded road after both lanes, destination and obsolete spur are physically handled.
-  L.pushstring("complete")
-  L.setfield(1, "state")
-  L.pushinteger(2)
-  L.setfield(1, "width")
-  for field in ["raised", "slabSupply", "slabPlanks", "slabLogs", "restorationSupply"]:
-    L.pushnil()
-    L.setfield(1, field.cstring)
+  L.completeRoadBuild(1)
   0
 
 proc luaRaisedRoadWork(L: PState): cint {.cdecl.} =

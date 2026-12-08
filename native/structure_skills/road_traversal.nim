@@ -19,6 +19,10 @@ type
     phase*, road*: string
     tile*: int
 
+  RoadWalkProgress* = object
+    visited*, count*: int
+    destinationReached*: bool
+
   RoadStepPlan* = object
     steps*: seq[string]
     replan*: bool
@@ -285,6 +289,19 @@ proc roadTileCheckpoint*(road, state: string; ordinal: int; tile: SavedRoadTile;
   if road.len > 0 and state == "building" and ordinal > 0 and
       roadWalkingHeight(tile, actual, slabType, not dry).isSome:
     result = some(RoadTileCheckpoint(phase: "building road", road: road, tile: ordinal))
+
+proc nextRoadWalkCell*(progress: RoadWalkProgress): Option[int] =
+  ## Permit the next observed cell once and in the retained two-lane order.
+  if progress.visited >= 0 and progress.visited < progress.count:
+    result = some(progress.visited + 1)
+
+proc roadWalkComplete*(progress: RoadWalkProgress): bool =
+  ## Settle road construction only after all planned cells and the real destination were reached.
+  progress.visited >= 0 and progress.visited == progress.count and progress.destinationReached
+
+proc roadEndpointTarget*(cell: TerrainCell): RoadWalkTarget =
+  ## Keep the planned destination block and the standard walking tolerance for its feet.
+  RoadWalkTarget(x: cell.x.float64 + 0.5, y: cell.y.float64, z: cell.z.float64 + 0.5, radius: RoadWalkRadius)
 
 proc roadSourceStandable*(surface: SavedRoadTile, actual, slabType, body, head: string,
     waterlogged: bool): bool =

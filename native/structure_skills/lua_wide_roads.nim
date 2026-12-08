@@ -1,7 +1,7 @@
 ## Adapt the observed road survey to one two-wide route comparison.
 
 import
-  std/[options, sets, tables],
+  std/[algorithm, options, sets, strutils, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
   ../terrain_skills,
@@ -342,13 +342,69 @@ proc luaProtectedRoadSteps(L: PState): cint {.cdecl.} =
     L.setfield(-2, key.cstring)
   1
 
-proc luaRoadWalkCells(L: PState): cint {.cdecl.} =
-  let centres = readRoadTiles([L.textField(1, "route")], L.optionalTextField(1, "block"))
-  discard L.getfield(1, "offset")
+proc readRoadWalkCells(L: PState; road: cint): seq[RoadWalkCell] =
+  ## Decode both walked lanes with the original saved road order and surface flags.
+  let centres = readRoadTiles([L.textField(road, "route")], L.optionalTextField(road, "block"))
+  discard L.getfield(road, "offset")
   let (dx, dz) = (L.intField(-1, "x").get(), L.intField(-1, "z").get())
   L.pop()
-  L.pushRecord(roadWalkCells(centres, L.recordedRoad(1), dx, dz))
+  roadWalkCells(centres, L.recordedRoad(road), dx, dz)
+
+proc luaRoadWalkCells(L: PState): cint {.cdecl.} =
+  ## Expose the current road lanes to the actor.
+  L.pushRecord(L.readRoadWalkCells(1))
   1
+
+const RoadWalkIdentity = ["id", "destination", "block", "route", "shoulder", "retained"]
+
+proc roadWalkLayout(L: PState; road: cint): string =
+  ## Include the exact lane offset and full-step positions in the verified geometry.
+  discard L.getfield(road, "offset")
+  let x = L.intField(-1, "x").get(0)
+  let z = L.intField(-1, "z").get(0)
+  L.pop()
+  discard L.getfield(road, "steps")
+  var steps: seq[string]
+  for key in L.roadKeySet(L.gettop()): steps.add key
+  L.pop()
+  steps.sort()
+  $x & "," & $z & ":" & steps.join(";")
+
+proc luaBeginRoadVerification(L: PState): cint {.cdecl.} =
+  ## Retain one fresh physical verification, bound to the original road and destination.
+  let target = L.roadPointField(1, "target")
+  if target.isNone:
+    L.pushnil()
+    return 1
+  let cells = L.readRoadWalkCells(1)
+  L.pushRecord(RoadWalkProgress(count: cells.len))
+  let walk = L.gettop()
+  for field in RoadWalkIdentity:
+    discard L.getfield(1, field.cstring)
+    L.setfield(walk, field.cstring)
+  L.pushstring(L.roadWalkLayout(1))
+  L.setfield(walk, "layout")
+  let point = target.get()
+  L.pushRecord(BlockPosition(x: point.x, y: point.y, z: point.z))
+  L.setfield(walk, "target")
+  L.pushRecord(cells)
+  L.setfield(walk, "cells")
+  1
+
+proc roadWalkProgress(L: PState; walk: cint): RoadWalkProgress =
+  ## Read the transient verification counters from the same invocation of the road builder.
+  RoadWalkProgress(visited: L.intField(walk, "visited").get(-1), count: L.intField(walk, "count").get(-1),
+    destinationReached: L.boolField(walk, "destinationReached"))
+
+proc recordWalkCell(L: PState; walk, cell: cint): bool =
+  ## Advance only the next retained cell after the actual current surface and feet were verified.
+  let next = nextRoadWalkCell(L.roadWalkProgress(walk))
+  if next.isNone or L.getfield(walk, "cells") != TTABLE: return false
+  discard L.geti(-1, next.get())
+  if L.rawEqual(-1, cell) == 0: return false
+  L.pushinteger(next.get())
+  L.setfield(walk, "visited")
+  true
 
 proc luaRoadWalkingHeight(L: PState): cint {.cdecl.} =
   if L.kind(1) != TTABLE or L.kind(2) != TTABLE: return 0
@@ -378,13 +434,56 @@ proc luaRoadWalkTarget(L: PState): cint {.cdecl.} =
 
 proc luaRoadWalkArrived(L: PState): cint {.cdecl.} =
   ## Credit the exact surface again after the walk, with a currently grounded actor at that height.
+  let tracking = L.kind(8) == TTABLE
   let target = L.readRoadWalkTarget(1, 2)
   if target.isNone or L.kind(3) != TTABLE:
     L.pushbool(false)
     return 1
   let feet = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
-  L.pushbool(roadWalkArrived(target.get(), feet, L.boolField(3, "onGround"), L.toBool(4),
-    L.toString(5), L.toString(6), L.toString(7)))
+  let arrived = roadWalkArrived(target.get(), feet, L.boolField(3, "onGround"), L.toBool(4),
+    L.toString(5), L.toString(6), L.toString(7))
+  L.pushbool(arrived and (not tracking or L.recordWalkCell(8, 1)))
+  1
+
+proc luaRoadWalkDestination(L: PState): cint {.cdecl.} =
+  ## Only request the retained destination after every previously checked lane position.
+  let progress = L.roadWalkProgress(1)
+  let cell = L.roadPointField(1, "target")
+  if progress.visited != progress.count or cell.isNone:
+    L.pushnil()
+  else:
+    L.pushRecord(roadEndpointTarget(cell.get()))
+  1
+
+proc luaConfirmRoadWalkDestination(L: PState): cint {.cdecl.} =
+  ## Record the grounded destination before the actor proceeds to obsolete-spur cleanup.
+  let progress = L.roadWalkProgress(1)
+  let cell = L.roadPointField(1, "target")
+  if progress.visited != progress.count or cell.isNone or L.kind(2) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let feet = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
+  let reached = roadWalkArrived(roadEndpointTarget(cell.get()), feet, L.boolField(2, "onGround"),
+    L.toBool(3), L.toString(4), L.toString(5), L.toString(6))
+  if reached:
+    L.pushbool(true)
+    L.setfield(1, "destinationReached")
+  L.pushbool(reached)
+  1
+
+proc luaFinishRoadVerification(L: PState): cint {.cdecl.} =
+  ## Complete the same saved lane geometry only once full physical verification has finished.
+  if L.textField(1, "state") != "building" or not roadWalkComplete(L.roadWalkProgress(2)) or
+      L.roadPointField(1, "target") != L.roadPointField(2, "target") or
+      L.roadWalkLayout(1) != L.textField(2, "layout"):
+    L.pushbool(false)
+    return 1
+  for field in RoadWalkIdentity:
+    if L.textField(1, field.cstring) != L.textField(2, field.cstring):
+      L.pushbool(false)
+      return 1
+  L.completeRoadBuild(1)
+  L.pushbool(true)
   1
 
 proc luaBeginRoadBuild(L: PState): cint {.cdecl.} =
@@ -740,6 +839,10 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
   L.register("nativeRoadWalkTarget", luaRoadWalkTarget)
   L.register("nativeRoadWalkArrived", luaRoadWalkArrived)
+  L.register("nativeBeginRoadVerification", luaBeginRoadVerification)
+  L.register("nativeRoadWalkDestination", luaRoadWalkDestination)
+  L.register("nativeConfirmRoadWalkDestination", luaConfirmRoadWalkDestination)
+  L.register("nativeFinishRoadVerification", luaFinishRoadVerification)
   L.register("nativeBeginRoadBuild", luaBeginRoadBuild)
   L.register("nativeRoadTileCheckpoint", luaRoadTileCheckpoint)
   L.register("nativeRoadSourcePlan", luaRoadSourcePlan)
