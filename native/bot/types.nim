@@ -104,7 +104,7 @@ type
     smWalkFurnace, smLoadInput, smLoadFuel, smCollect, smFindChestOut, smWalkChestOut, smDepositOut
 
   MinePhase* = enum
-    mnCheckChests, mnWalkChest, mnWithdraw, mnCraftPick,
+    mnCheckChests, mnWalkChest, mnWithdraw, mnFindTable, mnWalkTable, mnCraftPick,
     mnScan, mnInspect, mnWalk, mnMine, mnPickup,
     mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
     mnShaftStep, mnShaftTorch, mnBranchScan, mnReturnSurface,
@@ -162,6 +162,8 @@ type
     mineDirX*, mineDirZ*: int
     mineSteps*: int
     mineTurns*: int
+    mineBypassSteps*: int
+    mineShaftRetries*: int
     mineNextPos*: BlockPos
     mineBridgePos*: Option[BlockPos]
     mineWaypoints*: seq[BlockPos]

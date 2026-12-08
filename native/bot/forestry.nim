@@ -216,7 +216,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsFindChest
       return
     task.status = "scanning for nearby trees"
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: pattern, radius: 32))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: pattern, radius: 48))
 
   of fsInspectTrunk:
     if task.candidateIdx >= task.candidates.len:
