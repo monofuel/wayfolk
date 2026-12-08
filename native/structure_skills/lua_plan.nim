@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields],
   ../terrain_skills/lua_box,
   ../terrain_skills,
-  building
+  ./[blueprint, building]
 
 proc footprint*(L: PState, index: cint): Footprint =
   ## Read the four world-coordinate edges of an existing site.
@@ -72,6 +72,45 @@ proc luaShellJoineryWork(L: PState): cint {.cdecl.} =
   L.pushRecord(shellJoineryWork(work, L.toInt(2).int, L.toInt(3).int))
   1
 
+proc luaBlueprintProgress(L: PState): cint {.cdecl.} =
+  L.pushRecord(BlueprintProgress())
+  1
+
+proc luaBlueprintPlacement(L: PState): cint {.cdecl.} =
+  ## A confirmed placement invalidates the earlier placement refusals.
+  if L.toBool(3):
+    L.createtable(0, 0)
+    L.setfield(1, "failed")
+  elif L.getfield(1, "failed") == TTABLE:
+    let key = L.textField(2, "key")
+    if key != "":
+      L.pushbool(true)
+      L.setfield(-2, key.cstring)
+  0
+
+proc luaBlueprintRefresh(L: PState): cint {.cdecl.} =
+  ## Preserve failures across a repeated observation of the same geometry.
+  if not sameBlueprintGeometry(L.readSparseCells(2), L.readSparseCells(3)):
+    for field in ["failed", "unreachable"]:
+      L.createtable(0, 0)
+      L.setfield(1, field.cstring)
+  0
+
+proc luaBlueprintStand(L: PState): cint {.cdecl.} =
+  ## Bind the actor's real path and pillar outcomes to the exact selected stand.
+  let stand = BuildingStand(x: L.intField(2, "x").get(), z: L.intField(2, "z").get(),
+    h: L.intField(2, "h").get())
+  let outcome = blueprintStandOutcome(stand, L.toInt(3).int, L.toBool(4), L.toBool(5))
+  if outcome.active.isSome:
+    L.pushRecord(outcome.active)
+    L.setfield(1, "active")
+    L.pushRecord(outcome.stance)
+    L.setfield(1, "stance")
+  if outcome.unreachable.isSome and L.getfield(1, "unreachable") == TTABLE:
+    L.pushbool(true)
+    L.setfield(-2, outcome.unreachable.get().cstring)
+  0
+
 proc registerBuildingShell*(L: PState) =
   L.register("nativeBuildingShellMode", luaBuildingShellMode)
   L.register("nativeStageBuildingShell", luaStageBuildingShell)
@@ -79,3 +118,7 @@ proc registerBuildingShell*(L: PState) =
   L.register("nativeFinishBuildingShell", luaFinishBuildingShell)
   L.register("nativeShellMaterialWork", luaShellMaterialWork)
   L.register("nativeShellJoineryWork", luaShellJoineryWork)
+  L.register("nativeBlueprintProgress", luaBlueprintProgress)
+  L.register("nativeBlueprintPlacement", luaBlueprintPlacement)
+  L.register("nativeBlueprintRefresh", luaBlueprintRefresh)
+  L.register("nativeBlueprintStand", luaBlueprintStand)

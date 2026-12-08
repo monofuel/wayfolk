@@ -475,7 +475,7 @@ proc luaImmediatePlacement(L: PState): cint {.cdecl.} =
 
 proc luaUnchangedShell(L: PState): cint {.cdecl.} =
   ## Retain failed stance observations only for the same observed geometry.
-  L.pushbool(L.readSparseCells(1) == L.readSparseCells(2))
+  L.pushbool(sameBlueprintGeometry(L.readSparseCells(1), L.readSparseCells(2)))
   1
 
 proc luaBuildingFloorPath(L: PState): cint {.cdecl.} =

@@ -14,6 +14,15 @@ type
     index*: int
     key*: string
 
+  BlueprintProgress* = object
+    active*: int
+    stance*: string
+    failed*, unreachable*: Table[string, bool]
+
+  BlueprintStandOutcome* = object
+    active*: Option[int]
+    stance*, unreachable*: Option[string]
+
 proc pendingLayer*(blocks: Table[TerrainCell, string], cells: openArray[TerrainCell]): PendingLayer =
   ## Choose the lowest unfilled layer within the accepted blueprint.
   var lowest = int.high
@@ -28,6 +37,19 @@ proc pendingLayer*(blocks: Table[TerrainCell, string], cells: openArray[TerrainC
 proc standKey*(stand: BuildingStand): string =
   ## Keep the same key used by the actor's failed reach and placement observations.
   $stand.x & "," & $stand.z & "," & $stand.h
+
+proc sameBlueprintGeometry*(first, second: Table[TerrainCell, string]): bool =
+  ## Compare observed blocks independent of their order in either host table.
+  first == second
+
+proc blueprintStandOutcome*(stand: BuildingStand, index: int, walked, climbed: bool): BlueprintStandOutcome =
+  ## Keep the walked stance identity and record a failed approach or incomplete climb.
+  let key = stand.standKey
+  if walked:
+    result.active = some(index)
+    result.stance = some(key)
+  if not walked or not climbed:
+    result.unreachable = some(key)
 
 proc placementKey(stance: string, cell: TerrainCell): string =
   ## Match the rejected-at-this-stance key across planning and physical placement.

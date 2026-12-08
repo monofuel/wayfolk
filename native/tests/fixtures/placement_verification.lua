@@ -44,6 +44,30 @@ local slots={{item='crafting_table',slot=3,count=2,custom=false},
   {item='crafting_table',slot=4,count=5,custom=true},{item='crafting_table',slot=5,count=7}}
 assert(nativeOrdinaryInventory(slots).crafting_table==2)
 do
+  local progress=nativeBlueprintProgress()
+  local stand={x=3,z=-4,h=1}
+  local offer={index=2,key='3,-4,1:3,65,-3'}
+  nativeBlueprintPlacement(progress,offer,false)
+  assert(progress.failed[offer.key] and progress.active==0)
+  nativeBlueprintStand(progress,stand,4,true,false)
+  assert(progress.active==4 and progress.stance=='3,-4,1' and progress.unreachable[progress.stance])
+  nativeBlueprintStand(progress,{x=5,z=-4,h=0},5,false,false)
+  assert(progress.active==4 and progress.unreachable['5,-4,0'])
+  local before={['3,64,-4']='dirt'}
+  nativeBlueprintRefresh(progress,before,{['3,64,-4']='dirt'})
+  assert(progress.failed[offer.key] and progress.unreachable[progress.stance])
+  local first,reordered={},{}
+  for x=1,80 do first[x..',64,0']='dirt' end
+  for x=80,1,-1 do reordered[x..',64,0']='dirt' end
+  assert(nativeUnchangedShell(first,reordered))
+  nativeBlueprintRefresh(progress,first,reordered)
+  assert(progress.failed[offer.key] and progress.unreachable[progress.stance])
+  nativeBlueprintPlacement(progress,offer,true)
+  assert(not _G.next(progress.failed) and progress.unreachable[progress.stance])
+  nativeBlueprintRefresh(progress,before,{['3,64,-4']='stone'})
+  assert(not _G.next(progress.unreachable) and not _G.next(progress.failed) and progress.active==4)
+end
+do
   local plan=nativeHousePlan(1,2,5,6,64,'oak','west')
   plan.material='cobblestone'
   local entry=nativeBuildingEntry('retained_shell','requested storage',plan,'planned')

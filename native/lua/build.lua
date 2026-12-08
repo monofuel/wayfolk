@@ -208,10 +208,6 @@ end
 -- Standing spots: {x, z, h} where h is how many pillar blocks to stand on
 -- above the ground at floorY.
 
-local function spotKey(spot)
-  return spot.x .. "," .. spot.z .. "," .. spot.h
-end
-
 -- Yielding: mine our own pillar back down and forget it in the site map.
 function comeDown(site, pillar)
   if not next(pillar) then return end
@@ -244,25 +240,20 @@ end
 -- needed. Pillars (dirt) are taken down again. True when complete.
 function buildBlueprint(site, cells, spots, floorY, supply)
   local pillar = {}
-  local current,currentIndex
-  local failed = {}
-  local unreachable = {}
+  local progress=nativeBlueprintProgress()
   for _ = 1, 200 do
     while true do
-      local offer=nativeImmediatePlacement(site.cells,cells,me,current and spotKey(current) or "",failed,REACH,PLACE_EYE_HEIGHT)
+      local offer=nativeImmediatePlacement(site.cells,cells,me,progress.stance,progress.failed,REACH,PLACE_EYE_HEIGHT)
       if not offer then break end
       local c=cells[offer.index]
       local options=supply and storage.materialPlacement(supply)
       if supply and not options then comeDown(site,pillar);return false end
-      if placeAt(site,c.x,c.y,c.z,c.item,options) then
-        failed={}
-      else
-        failed[offer.key]=true
-        if not supply and not toHotbar(c.item,"^dirt$") then
-          log("build: out of " .. c.item)
-          comeDown(site, pillar)
-          return false
-        end
+      local placed=placeAt(site,c.x,c.y,c.z,c.item,options)
+      nativeBlueprintPlacement(progress,offer,placed)
+      if not placed and not supply and not toHotbar(c.item,"^dirt$") then
+        log("build: out of " .. c.item)
+        comeDown(site, pillar)
+        return false
       end
     end
     if site.bounds then
@@ -272,7 +263,7 @@ function buildBlueprint(site, cells, spots, floorY, supply)
         comeDown(site, pillar)
         return false
       end
-      if not nativeUnchangedShell(previous,site.cells) then failed,unreachable={},{} end
+      nativeBlueprintRefresh(progress,previous,site.cells)
     end
     local layer,left = nextLayer(site,cells)
     log("build: choosing a spot for " .. left .. " blocks")
@@ -284,10 +275,10 @@ function buildBlueprint(site, cells, spots, floorY, supply)
     local bestIndex,bestScore=nil,0
     local scaffoldCount=countItem("^dirt$")+countItem("_planks$")
     for _ in pairs(pillar) do scaffoldCount=scaffoldCount+1 end
-    local options={floorY=floorY,scaffolds=scaffoldCount,current=currentIndex,reach=REACH,eye=PLACE_EYE_HEIGHT}
+    local options={floorY=floorY,scaffolds=scaffoldCount,current=progress.active,reach=REACH,eye=PLACE_EYE_HEIGHT}
     for first=1,#spots,8 do
       coroutine.yield()
-      local index,score=nativeBestShellStand(site.cells,layer,spots,failed,unreachable,options,first,math.min(first+7,#spots))
+      local index,score=nativeBestShellStand(site.cells,layer,spots,progress.failed,progress.unreachable,options,first,math.min(first+7,#spots))
       if score>bestScore then bestIndex,bestScore=index,score end
     end
     if not bestIndex then
@@ -301,19 +292,20 @@ function buildBlueprint(site, cells, spots, floorY, supply)
     local best=spots[bestIndex]
     log(string.format("build: moving to %d %d, pillar %d, score %d", best.x, best.z, best.h, bestScore))
     comeDown(site, pillar)
-    if not walkSite(site, best.x + 0.5, best.z + 0.5, floorY) then
+    local walked=walkSite(site,best.x+0.5,best.z+0.5,floorY)
+    local climbed=walked
+    if not walked then
       log(string.format("build: can't reach spot %d %d from %.2f %.2f %.2f, ground %s", best.x, best.z, me.x, me.y, me.z, tostring(blocks.name(0, -1, 0))))
-      unreachable[spotKey(best)] = true
     else
       for _ = 1, best.h do
         local scaffoldPattern=countItem("^dirt$") > 0 and "^dirt$" or "_planks$"
         local px, py, pz, material = pillarStep(scaffoldPattern)
-        if not px then unreachable[spotKey(best)] = true break end
+        if not px then climbed=false; break end
         pillar[px .. "," .. py .. "," .. pz] = true
         site:set(px, py, pz, material)
       end
-      current,currentIndex = best,bestIndex
     end
+    nativeBlueprintStand(progress,best,bestIndex,walked,climbed)
   end
   return false
 end
