@@ -1812,44 +1812,12 @@ function goalSkills.reservePosts(item,observed)
   return (memory.get('settlement') or {}).streetlights or {}
 end
 function goalSkills.reservationSnapshot()
-  local observed={byItem={},posts={}}
+  local observed={}
   for _,key in ipairs({'requests','__job','background_job','metal_batch','field_metal_batches','survival_weapon','survival_food',
       'sugar_cane_harvest','settlement','storage_balance','storage_expansion','surface_stone_batch'}) do
     observed[key]=memory.get(key)
   end
-  for _,request in ipairs(observed.requests or {}) do
-    local items={}
-    local function fields(value)
-      for item in pairs(type(value)=='table' and value or {}) do if type(item)=='string' then items[item]=true end end
-    end
-    if type(request.item)=='string' then items[request.item]=true end
-    if request.kind=='place_chests' then items.chest=true end
-    local food=(request.consolidation or {}).batch
-    if food and type(food.item)=='string' then items[food.item]=true end
-    fields((request.toolPreparation or {}).reserve)
-    fields(request.materials);fields((request.materialCraft or {}).ingredientReserve)
-    local wood=request.wood or {}
-    fields(wood.original);fields(wood.yield);fields(wood.stored)
-    fields(request.original);fields(request.preexisting);fields(request.yield);fields(request.stored)
-    fields((request.active or {}).baseline)
-    for _,output in ipairs(request.outputs or {}) do
-      if type(output.item)=='string' then items[output.item]=true end
-      fields(output.ingredientReserve)
-    end
-    for item in pairs(items) do
-      observed.byItem[item]=observed.byItem[item] or {}
-      observed.byItem[item][#observed.byItem[item]+1]=request
-    end
-  end
-  for _,post in ipairs((observed.settlement or {}).streetlights or {}) do
-    if post.relocation and post.relocation.recovery then
-      observed.posts.torch=observed.posts.torch or {};observed.posts.torch[#observed.posts.torch+1]=post
-      if type(post.fence)=='string' and post.fence~='torch' then
-        observed.posts[post.fence]=observed.posts[post.fence] or {}
-        observed.posts[post.fence][#observed.posts[post.fence]+1]=post
-      end
-    end
-  end
+  observed.byItem,observed.posts=nativeReservationIndex(observed.requests,observed.settlement)
   return observed
 end
 

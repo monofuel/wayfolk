@@ -65,7 +65,8 @@ task('tool reservation read pass',function()
    {id=5,kind='portal',status='blocked',materials={obsidian={baseline=1,needed=14,used=2}},materialCraft={ingredientReserve={flint_and_steel=1}}},
    {id=6,kind='structure',status='working',materials={stone={baseline=0,needed=3,used=1}}},
    {id=7,kind='place_chests',status='queued',count=3,chestConsumed=1},
-   {id=8,kind='craft',status='done',outputs={{item='diamond',count=99,delivered=0,ingredientReserve={diamond=99}}}}
+   {id=8,kind='craft',status='done',outputs={{item='diamond',count=99,delivered=0,ingredientReserve={diamond=99}}}},
+   {id=9,kind='consolidate_food',status='cancelled',retryClock=1266,consolidation={batch={item='wheat',count=4}}}
   })
   memory.set('__job',{id='base',kind='homestead',plan={toolPreparation={reserve={iron_ingot=2,coal=1}}}})
   memory.set('background_job',memory.get('__job'))
@@ -75,13 +76,29 @@ task('tool reservation read pass',function()
   memory.set('sugar_cane_harvest',{beforeHave=2,expected=6,stored=1})
   memory.set('storage_balance',{item='coal',collected=4,stored=1})
   memory.set('storage_expansion',{phase='planned'});memory.set('surface_stone_batch',{goal=9})
+  local site=memory.get('settlement')
+  local posts=site.streetlights
+  posts[121]={x=121,y=64,z=2,fence='torch',relocation={recovery={torch=7,fence=20}}}
+  posts[122]={x=122,y=64,z=2,fence='spruce_fence',relocation={recovery={torch=1,fence=5}}}
+  posts[123]={x=123,y=64,z=2,fence='spruce_fence',relocation={destination={x=8,y=64,z=2}}}
+  memory.set('settlement',site)
   local s=goalSkills.reservationSnapshot()
+  local indexed=s.byItem.raw_iron
+  assert(#indexed==2 and rawequal(indexed[1],s.requests[1]) and rawequal(indexed[2],s.requests[3]))
+  assert(rawequal(s.byItem.wheat[1],s.requests[9]) and s.requests[9].retryClock==1266)
+  local duplicates=nativeReservationIndex({s.requests[3],s.requests[3]},nil)
+  assert(#duplicates.raw_iron==2 and rawequal(duplicates.raw_iron[2],s.requests[3]))
+  assert(#s.posts.oak_fence==120 and #s.posts.torch==122 and #s.posts.spruce_fence==1)
+  assert(rawequal(s.posts.torch[121],s.settlement.streetlights[121]))
+  assert(rawequal(s.posts.spruce_fence[1],s.settlement.streetlights[122]))
+  assert(storage.reserved('torch',nil,nil,s)==7 and storage.reserved('spruce_fence',nil,nil,s)==5)
+  assert(storage.requestedOutstanding('wheat',true,nil,nil,s)==4)
   assert(storage.reserved('raw_iron',nil,nil,s)==11 and storage.reserved('oak_log',nil,nil,s)==5 and storage.reserved('oak_fence',nil,nil,s)==7)
   assert(storage.reserved('iron_ingot',nil,nil,s)==3 and storage.reserved('sugar_cane',nil,nil,s)==7 and storage.reserved('chest',nil,nil,s)==2)
   assert(storage.reserved('oak_planks',nil,nil,s)==0 and storage.requestedOutstanding('oak_planks',true,nil,nil,s)==6)
   assert(storage.requestedOutstanding('diamond',true,nil,nil,s)==4 and storage.requestedOutstanding('diamond',true,nil,'task',s)==3)
   for _,exceptRequest in ipairs({false,1,3}) do for _,exceptTool in ipairs({false,'task','job:base','request:1'}) do
-   for _,item in ipairs({'raw_iron','diamond','diamond_pickaxe','stick','oak_log','oak_fence','oak_planks','obsidian','stone','chest','iron_ingot','coal','sugar_cane','torch','bread','wheat','dirt','wheat_seeds','cobblestone','iron_sword'}) do
+   for _,item in ipairs({'raw_iron','diamond','diamond_pickaxe','stick','oak_log','oak_fence','oak_planks','obsidian','stone','chest','iron_ingot','coal','sugar_cane','torch','bread','wheat','dirt','wheat_seeds','cobblestone','iron_sword','spruce_fence'}) do
     local er,et=exceptRequest or nil,exceptTool or nil
     assert(storage.reserved(item,er,et)==storage.reserved(item,er,et,s),'changed reserve for '..item)
     assert(storage.requestedOutstanding(item,false,er,et)==storage.requestedOutstanding(item,false,er,et,s),'changed requested output for '..item)

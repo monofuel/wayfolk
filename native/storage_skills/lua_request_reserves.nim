@@ -3,7 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields, lua_values],
-  ./request_reservations
+  ./[lua_reservation_index, request_reservations]
 
 proc stockInMap(L: PState; index: cint; key, item: cstring): Option[int] =
   ## Keep absent quantities distinct from observed zero pickup baselines.
@@ -197,6 +197,7 @@ proc luaCarriedStockFloor(L: PState): cint {.cdecl.} =
 
 proc registerRequestReserves*(L: PState) =
   ## Supply the request-held quantity to every ordinary material caller.
+  L.registerReservationIndex()
   L.register("nativeRequestStockOutstanding", luaRequestStockOutstanding)
   L.register("nativeJobStockHeld", luaJobStockHeld)
   L.register("nativeFoodLoanOutstanding", luaFoodLoanOutstanding)
