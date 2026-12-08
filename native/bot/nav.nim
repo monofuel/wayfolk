@@ -7,7 +7,7 @@ import
 const
   EyeHeight* = 1.62
   RepathInterval = 30
-  MaxStuckTicks = 50
+  MaxStuckTicks = 60
 
 proc aimAt*(view: ActorView, x, y, z: float64, input: var ActorInput) =
   ## Aim the actor's eyes directly at a world coordinate.
@@ -71,8 +71,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     }
     outQuery = some(BotQueryReq(kind: "path", payload: $req, radius: 0))
 
-  # Track horizontal motion to detect snags on corners/ledges.
-  if dist2(view.x, view.z, nav.lastX, nav.lastZ) < 0.04:
+  # Track real horizontal progress (requiring >= 0.8 blocks from anchor so strafe-bouncing
+  # against a fence/ledge never resets stuckTicks and traps the bot forever).
+  if nav.lastX == 0.0 and nav.lastZ == 0.0:
+    nav.lastX = view.x
+    nav.lastZ = view.z
+  elif dist2(view.x, view.z, nav.lastX, nav.lastZ) < 0.8:
     inc nav.stuckTicks
   else:
     nav.stuckTicks = 0

@@ -94,7 +94,7 @@ type
   BuildPhase* = enum
     bsApproachAnchor, bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood,
     bsWalkChest, bsWithdraw, bsCraftMissing, bsClearWalk, bsClearMine,
-    bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsExitBuilding
+    bsPickupDrops, bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsExitBuilding
 
   CraftPhase* = enum
     cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfWalkPlayer, cfDrop

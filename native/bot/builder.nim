@@ -158,9 +158,9 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of bsClearWalk:
     if task.clearIdx >= task.clearCells.len:
-      task.finished = true
-      task.ok = true
-      task.message = &"Dismantled {task.placedCount} building blocks cleanly."
+      task.pickupTicks = 0
+      task.buildPhase = bsPickupDrops
+      task.status = &"picking up salvaged materials"
       return
     let c = task.clearCells[task.clearIdx]
     let d = dist3(view.x, view.y + EyeHeight, view.z,
@@ -210,6 +210,29 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
         let nc = task.clearCells[task.clearIdx]
         task.nav = initNav(nc.x.float64 + 0.5, nc.y.float64, nc.z.float64 + 0.5, 3.2)
       task.buildPhase = bsClearWalk
+
+  of bsPickupDrops:
+    inc task.pickupTicks
+    let cx = (task.targetPos.x + task.origin.x).float64 * 0.5 + 0.5
+    let cz = (task.targetPos.z + task.origin.z).float64 * 0.5 + 0.5
+    var nearestDist = 1e18
+    var targetDrop = none(DropInfo)
+    for d in view.drops:
+      if dist2(cx, cz, d.x, d.z) <= 10.0:
+        let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
+        if dist < nearestDist:
+          nearestDist = dist
+          targetDrop = some(d)
+    if targetDrop.isNone or task.pickupTicks > 120:
+      task.finished = true
+      task.ok = true
+      task.message = &"Dismantled {task.placedCount} building blocks and picked up salvaged items."
+      return
+    let d = targetDrop.get()
+    if dist2(task.nav.targetX, task.nav.targetZ, d.x, d.z) > 0.8 or task.nav.radius == 0:
+      task.nav = initNav(d.x, d.y, d.z, 0.8)
+    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      task.nav.radius = 0
 
   else:
     task.buildPhase = bsSurveySite
@@ -872,6 +895,9 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.buildPhase = bsClearWalk
       else:
         task.buildPhase = bsPlaceWalk
+
+  of bsPickupDrops:
+    task.buildPhase = bsPlaceWalk
 
   of bsPlaceWalk:
     # Skip any blueprint cell for which we don't carry the material (e.g. optional torch/furnace).
