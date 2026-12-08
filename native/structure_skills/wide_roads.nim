@@ -24,10 +24,14 @@ type
     cell*: TerrainCell
     fence*: string
 
+  WideRoadObstruction* = object
+    x*, y*, z*: int
+    expected*: string
+
   WideningObservations* = object
     existing*: Table[string, string]
     sharedBottom*, sharedDouble*, confirmedFull*: Table[string, bool]
-    clear*: seq[RoadSurveyPoint]
+    clear*: seq[WideRoadObstruction]
 
   WideRoadSurvey* = object
     low*, high*: RouteCell
@@ -72,6 +76,7 @@ type
 const
   SurveyMargin = 3
   MaxSurveySpan = 31
+  WideRoadSlabReadRange = 23.0
   RoadAlignments = [(-1, 1), (-1, -1), (1, 1), (1, -1)]
 
 proc surveyPoint(point: RouteCell): RoadSurveyPoint =
@@ -110,6 +115,13 @@ proc wideRoadSurveyPlan*(source, target: RouteCell; original: openArray[RouteCel
   if result.x1 - result.x0 > MaxSurveySpan or result.z1 - result.z0 > MaxSurveySpan:
     result.problem = "wider road exceeds the local survey range"
 
+proc wideRoadNeedsMidpoint*(bounds: HorizontalBounds; actorX, actorZ: float): bool =
+  ## Reposition when the detailed survey would extend past the current stance's local read range.
+  let
+    dx = max(abs(bounds.x0 - actorX), abs(bounds.x1 - actorX))
+    dz = max(abs(bounds.z0 - actorZ), abs(bounds.z1 - actorZ))
+  dx * dx + dz * dz > WideRoadSlabReadRange * WideRoadSlabReadRange
+
 proc wideRoadAttempts*(targets: openArray[RouteCell], reroute: bool): seq[WideRoadAttempt] =
   ## Keep alignment precedence so equally good plans preserve their prior selection.
   for target in targets:
@@ -143,13 +155,18 @@ proc wideningObservations*(lanes: openArray[RoadSourceLanes]; current: string;
         if tile.double.get(false): result.sharedDouble[key] = true
         else: result.sharedBottom[key] = true
   for post in posts:
-    let lamp: TerrainCell = (post.cell.x, post.cell.y + 1, post.cell.z)
-    if roadPostLit(post.fence, blockAt(post.cell), blockAt(lamp)):
-      result.clear.add [post.cell.surveyPoint(), lamp.surveyPoint()]
+    let
+      (x, y, z) = post.cell
+      fence = blockAt(post.cell)
+      lamp = blockAt((x, y + 1, z))
+    if roadPostLit(post.fence, fence, lamp):
+      result.clear.add [WideRoadObstruction(x: x, y: y, z: z, expected: fence),
+        WideRoadObstruction(x: x, y: y + 1, z: z, expected: lamp)]
   for tile in raised:
-    let above: TerrainCell = (tile.x, tile.y + 1, tile.z)
-    if tile.`block`.endsWith("_slab") and blockAt(above) == roadRaisedMaterial(tile.`block`):
-      result.clear.add above.surveyPoint()
+    if not tile.`block`.endsWith("_slab"): continue
+    let planks = roadRaisedMaterial(tile.`block`)
+    if blockAt((tile.x, tile.y + 1, tile.z)) == planks:
+      result.clear.add WideRoadObstruction(x: tile.x, y: tile.y + 1, z: tile.z, expected: planks)
 
 proc wideRoadSurface*(column: RoadColumn; band: WideRoadSurfaceBand;
     blockAt: proc(cell: TerrainCell): string;

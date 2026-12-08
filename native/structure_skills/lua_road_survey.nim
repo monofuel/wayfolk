@@ -4,7 +4,9 @@ import
   std/options,
   ../[lua53, lua_fields, terrain_skills],
   ../terrain_skills/survey_windows,
-  ./[building, lua_protection, lua_road_records, road_materials, road_traversal]
+  ./[building, lua_protection, lua_road_records, road_materials, road_traversal, wide_roads]
+
+const RoadMaskCellsPerSlice = 128
 
 proc requestedRoadSurface(L: PState, repair: cint): Option[string] =
   ## Keep a retained road's material decision, including an explicitly empty legacy surface.
@@ -101,9 +103,130 @@ proc luaAppendRoadSurveyTerrainRow(L: PState): cint {.cdecl.} =
     L.seti(1, index)
   0
 
+proc luaWideningObservations(L: PState): cint {.cdecl.} =
+  ## Project actual surveyed slabs and eligible owned obstructions without modifying live blocks.
+  let road = L.kind(4) == TTABLE
+  let current = if road: L.textField(4, "id") else: L.toString(4)
+  var
+    lanes: seq[RoadSourceLanes]
+    posts: seq[WideningRoadPost]
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.kind(-1) == TTABLE:
+      let index = L.gettop()
+      lanes.add RoadSourceLanes(id: L.textField(index, "id"), tiles: L.recordedRoad(index))
+    L.pop()
+  if L.kind(3) == TTABLE:
+    var row = 1
+    while L.geti(3, row) == TTABLE:
+      let index = L.gettop()
+      if L.textField(index, "state") == "complete":
+        posts.add WideningRoadPost(cell: L.roadPosition(index), fence: L.textField(index, "fence"))
+      L.pop()
+      inc row
+    L.pop()
+  let raised = if L.kind(5) == TTABLE and (not road or L.boolField(4, "raised")):
+    L.observedRoadTiles(5)
+  else:
+    @[]
+  proc blockAt(cell: TerrainCell): string =
+    ## Read a witnessed snapshot entry without treating missing data as material.
+    L.textField(1, cell.surveyCellKey().cstring)
+  L.pushRecord(wideningObservations(lanes, current, posts, raised, blockAt))
+  1
+
+proc luaWideRoadSurveyMidpoint(L: PState): cint {.cdecl.} =
+  ## Return the recorded midpoint when the actor needs to reposition for the detailed reads.
+  if not wideRoadNeedsMidpoint(L.horizontalBounds(1), L.numberField(2, "x"), L.numberField(2, "z")):
+    return 0
+  discard L.getfield(1, "middle")
+  1
+
+proc luaApplyWideRoadSurveyMask(L: PState): cint {.cdecl.} =
+  ## Omit matching owned obstructions in bounded batches from this survey snapshot.
+  discard L.getfield(2, "clear")
+  let
+    mask = L.gettop()
+    first = L.toInt(3).int
+    count = L.rawLen(mask).int
+  if first notin 1..count: return 0
+  let last = min(count, first + RoadMaskCellsPerSlice - 1)
+  for row in first..last:
+    discard L.geti(mask, row)
+    let
+      cell = L.gettop()
+      key = L.roadPosition(cell).surveyCellKey()
+      expected = L.textField(cell, "expected")
+    if expected != "" and L.textField(1, key.cstring) == expected:
+      L.pushnil()
+      L.setfield(1, key.cstring)
+    L.pop()
+  if last == count: return 0
+  L.pushinteger(last + 1)
+  1
+
+proc luaWideRoadSlabReads(L: PState): cint {.cdecl.} =
+  ## List only the snapshot cells that need an actual detailed slab read.
+  let source = L.roadPointField(3, "source")
+  if source.isNone: return 0
+  proc blockAt(cell: TerrainCell): string =
+    ## Look up the selected row without inventing any unobserved cells.
+    L.textField(2, cell.surveyCellKey().cstring)
+  let
+    x = L.toInt(4).int
+    floor = source.get().y - 1
+    firstZ = L.intField(1, "z0").get()
+    lastZ = L.intField(1, "z1").get()
+  var reads = wideRoadSlabReads(x, floor, firstZ, lastZ, L.textField(3, "block"), blockAt)
+  if L.kind(5) == TTABLE and L.getfield(5, "sharedDouble") == TTABLE:
+    let shared = L.gettop()
+    proc sharedAt(cell: TerrainCell): bool =
+      ## Require a match from the same recorded road observation.
+      L.boolField(shared, cell.surveyCellKey().cstring)
+    reads.add wideRoadFullStepReads(x, L.intField(1, "lowFloor").get(), floor - 1,
+      firstZ, lastZ, blockAt, sharedAt)
+  L.pushRecord(reads)
+  1
+
+proc luaRecordWideRoadSlab(L: PState): cint {.cdecl.} =
+  ## Record only the exact detailed result for this physical inspection.
+  let seen = L.kind(3) == TTABLE
+  let key = L.roadPosition(2).surveyCellKey()
+  if L.boolField(2, "sharedFull"):
+    if L.kind(5) != TTABLE or L.getfield(5, "confirmedFull") != TTABLE: return 0
+    let confirmed = seen and observedWideRoadFullStep(L.textField(1, key.cstring), L.textField(3, "block"),
+      L.textField(3, "slabType"), L.provenFalse(3, "waterlogged"))
+    L.pushbool(confirmed)
+    L.setfield(-2, key.cstring)
+    return 0
+  let observed = if seen: observedWideRoadSlab(L.toString(4), L.textField(3, "block"),
+    L.textField(3, "slabType"), L.provenFalse(3, "waterlogged")) else: none(string)
+  L.pushRecord(observed)
+  L.setfield(1, key.cstring)
+  0
+
+proc luaNextWideRoadSlabRead(L: PState): cint {.cdecl.} =
+  ## Check protection at the time of the next observation and keep the row's original query order.
+  let count = L.rawLen(1).int
+  for row in max(1, L.toInt(2).int)..count:
+    if L.geti(1, row) == TTABLE:
+      let (x, _, z) = L.roadPosition(L.gettop())
+      if not L.protectedColumn(x, z, 3, 4, 5, 6):
+        if row == count: L.pushnil()
+        else: L.pushinteger(row + 1)
+        return 2
+    L.pop()
+  0
+
 proc registerRoadSurvey*(L: PState) =
   ## Expose deterministic per-row work and material choice to the yielding observer.
   L.register("nativeRoadSurveyStockItems", luaRoadSurveyStockItems)
   L.register("nativeRoadSurveyMaterial", luaRoadSurveyMaterial)
   L.register("nativeRoadSurveySoilRow", luaRoadSurveySoilRow)
   L.register("nativeAppendRoadSurveyTerrainRow", luaAppendRoadSurveyTerrainRow)
+  L.register("nativeWideningObservations", luaWideningObservations)
+  L.register("nativeWideRoadSurveyMidpoint", luaWideRoadSurveyMidpoint)
+  L.register("nativeApplyWideRoadSurveyMask", luaApplyWideRoadSurveyMask)
+  L.register("nativeWideRoadSlabReads", luaWideRoadSlabReads)
+  L.register("nativeNextWideRoadSlabRead", luaNextWideRoadSlabRead)
+  L.register("nativeRecordWideRoadSlab", luaRecordWideRoadSlab)

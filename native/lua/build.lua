@@ -2040,21 +2040,28 @@ function settlement.planWideRoad(road)
   if not goTo(road.source.x+0.5,road.source.z+0.5,0.2,600) then return false,"cannot reach the road starting point" end
   local site=Site.new()
   if not site:scan(x0,lowFloor-3,z0,x1,highFloor+2,z1) then return false,"cannot survey the wider road" end
-  local surveyRadius=math.max(distanceTo(x0,z0),distanceTo(x1,z0),distanceTo(x0,z1),distanceTo(x1,z1))
-  if surveyRadius>23 then
-    local middle=survey.middle
-    if not goTo(middle.x+0.5,middle.z+0.5,0.2,600) then return false,"cannot reach the road survey midpoint" end
+  local middle=nativeWideRoadSurveyMidpoint(survey,me)
+  if middle and not goTo(middle.x+0.5,middle.z+0.5,0.2,600) then
+    return false,"cannot reach the road survey midpoint"
   end
   local value=settlement.get()
   local protection={buildings=value.buildings,farm=memory.get("farm")}
-  local observed=nativeWideningObservations(site.cells,value.roads,value.streetlights,road.id,road.raised and original)
+  local observed=nativeWideningObservations(site.cells,value.roads,value.streetlights,road,original)
   local existing=observed.existing
-  for _,cell in ipairs(observed.clear) do site:set(cell.x,cell.y,cell.z,nil) end
+  local mask=1
+  repeat
+    mask=nativeApplyWideRoadSurveyMask(site.cells,observed,mask)
+    if mask then coroutine.yield() end
+  until not mask
   for x=x0,x1 do
-    for _,cell in ipairs(nativeWideRoadSlabReads(survey,site.cells,road,x,observed)) do
-      if not roadProtected(cell.x,cell.z,protection) then
-        nativeRecordWideRoadSlab(existing,cell,inspectBlock(cell.x,cell.y,cell.z),road.block,observed)
-      end
+    local reads=nativeWideRoadSlabReads(survey,site.cells,road,x,observed)
+    local nextRead=1
+    while nextRead do
+      local cane=memory.get("sugar_cane_patch")
+      local cell
+      cell,nextRead=nativeNextWideRoadSlabRead(reads,nextRead,protection.buildings,cane and cane.cells,
+        memory.get("farm_plots"),protection.farm)
+      if cell then nativeRecordWideRoadSlab(existing,cell,inspectBlock(cell.x,cell.y,cell.z),road.block,observed) end
     end
     coroutine.yield()
     jobs.checkpoint({phase="checking existing road surfaces",road=road.id})

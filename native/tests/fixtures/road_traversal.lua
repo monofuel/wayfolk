@@ -426,6 +426,11 @@ do
   cells['1,63,2']='oak_slab'
   local reads=nativeWideRoadSlabReads(survey,cells,road,1)
   assert(#reads==1 and reads[1].x==1 and reads[1].y==63 and reads[1].z==2)
+  local midpoint={x=1,y=64,z=4}
+  survey.middle=midpoint
+  assert(nativeWideRoadSurveyMidpoint(survey,{x=1,z=4})==nil)
+  assert(nativeWideRoadSurveyMidpoint(survey,{x=1,z=-16})==nil)
+  assert(nativeWideRoadSurveyMidpoint(survey,{x=1,z=-16.1})==midpoint)
   local observed={existing={},sharedBottom={},sharedDouble={}}
   nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='bottom',waterlogged=false},road.block)
   assert(observed.existing['1,63,2']=='oak_slab')
@@ -434,6 +439,14 @@ do
   nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='bottom'},road.block)
   assert(observed.existing['1,63,2']==nil)
   local function at(z) return {x0=1,x1=1,z0=z,z1=z} end
+  local candidates={}
+  for z=2,7 do candidates[#candidates+1]={x=1,y=63,z=z,sharedFull=z==7} end
+  local buildings={workshop={footprint=at(2)}}
+  local nextRead,cursor=nativeNextWideRoadSlabRead(candidates,1,buildings,{{x=1,z=3}},{at(4)},at(5))
+  assert(nextRead==candidates[5] and cursor==6)
+  assert(nativeNextWideRoadSlabRead(candidates,cursor,buildings,{{x=1,z=7}})==nil)
+  local final,done=nativeNextWideRoadSlabRead(candidates,cursor,buildings)
+  assert(final==candidates[6] and final.sharedFull and done==nil)
   local surfaces={}
   nativeAppendWideRoadSurfaces(surfaces,survey,1,cells,road,observed,
     {workshop={footprint=at(2)}},{{x=1,z=3}},{at(4)},at(5))
@@ -456,6 +469,23 @@ do
   assert(survey.existing['3,63,1']==nil and not survey.sharedBottom['3,63,1'])
   assert(#survey.clear==3 and survey.clear[1].z==0 and survey.clear[2].y==65 and survey.clear[3].x==4)
   assert(cells['0,65,0']=='torch' and cells['4,64,1']=='oak_planks')
+  local unraised=nativeWideningObservations(cells,roads,posts,roads.home,raised)
+  assert(#unraised.clear==2)
+  roads.home.raised=true
+  local renovation=nativeWideningObservations(cells,roads,posts,roads.home,raised)
+  assert(#renovation.clear==3 and renovation.existing['1,63,1']=='oak_slab')
+  cells['4,64,1']='bricks'
+  assert(nativeApplyWideRoadSurveyMask(cells,renovation,1)==nil)
+  assert(cells['0,64,0']==nil and cells['0,65,0']==nil and cells['4,64,1']=='bricks')
+  assert(cells['0,64,1']=='birch_fence' and cells['0,65,1']=='torch' and cells['5,64,1']=='spruce_planks')
+  local mask={clear={}}
+  for x=1,129 do
+    mask.clear[x]={x=x,y=64,z=9,expected='oak_planks'}
+    cells[x..',64,9']='oak_planks'
+  end
+  local nextSlice=nativeApplyWideRoadSurveyMask(cells,mask,1)
+  assert(nextSlice==129 and cells['128,64,9']==nil and cells['129,64,9']=='oak_planks')
+  assert(nativeApplyWideRoadSurveyMask(cells,mask,nextSlice)==nil and cells['129,64,9']==nil)
 end
 
 do

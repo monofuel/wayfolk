@@ -15,6 +15,18 @@ proc roadPosition*(L: PState, index: cint): RouteCell =
   ## Decode the exact retained road or observed floor position.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
 
+proc observedRoadTiles*(L: PState, list: cint): seq[SavedRoadTile] =
+  ## Decode an ordered list of observed tiles without interpreting their material.
+  var row = 1
+  while L.geti(list, row) == TTABLE:
+    let
+      index = L.gettop()
+      (x, y, z) = L.roadPosition(index)
+    result.add SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(index, "block"))
+    L.pop()
+    inc row
+  L.pop()
+
 proc recordedRoad*(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
   ## Decode the lanes and optional retained surfaces of a saved road.
   let
