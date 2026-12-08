@@ -37,31 +37,34 @@ proc luaSameStorageCell(L: PState): cint {.cdecl.} =
   L.pushbool(first.isSome and first == L.observedPosition(2))
   1
 
+proc stockKey(cell: BlockPosition): string =
+  ## Key a connection by its physical cell within this level.
+  $cell.x & "," & $cell.y & "," & $cell.z
+
+proc readStockConnection(L: PState; connections, observedPeer: cint; key: string):
+    tuple[read: ChestRead, issue: string] =
+  ## Record only a consistent fresh connection and count a joined inventory once.
+  var peer = key
+  if L.kind(observedPeer) > TNIL:
+    let cell = L.observedPosition(observedPeer)
+    if cell.isNone: return (connectionChanged, "Minecraft did not confirm the chest connection")
+    peer = cell.get().stockKey()
+  let read = inventoryRead(key, peer, L.optionalTextField(connections, key.cstring),
+    L.optionalTextField(connections, peer.cstring))
+  if read == connectionChanged: return (read, "the chest connection changed during the inventory check")
+  L.pushstring(peer)
+  L.setfield(connections, key.cstring)
+  L.pushstring(key)
+  L.setfield(connections, peer.cstring)
+  (read, "")
+
 proc luaFirstStockRead(L: PState): cint {.cdecl.} =
   ## Keep the caller's per-pass connection map and identify newly seen inventories.
-  let key = L.toString(2)
-  var peer = key
-  if L.kind(3) > TNIL:
-    if L.kind(3) != TTABLE:
-      L.pushnil()
-      L.pushstring("Minecraft did not confirm the chest connection")
-      return 2
-    let (x, y, z) = (L.intField(3, "x"), L.intField(3, "y"), L.intField(3, "z"))
-    if x.isNone or y.isNone or z.isNone:
-      L.pushnil()
-      L.pushstring("Minecraft did not confirm the chest connection")
-      return 2
-    peer = $x.get() & "," & $y.get() & "," & $z.get()
-  let read = inventoryRead(key, peer, L.optionalTextField(1, key.cstring),
-    L.optionalTextField(1, peer.cstring))
-  if read == connectionChanged:
+  let (read, issue) = L.readStockConnection(1, 3, L.toString(2))
+  if issue != "":
     L.pushnil()
-    L.pushstring("the chest connection changed during the inventory check")
+    L.pushstring(issue)
     return 2
-  L.pushstring(peer)
-  L.setfield(1, key.cstring)
-  L.pushstring(key)
-  L.setfield(1, peer.cstring)
   L.pushbool(read == first)
   1
 
@@ -173,24 +176,35 @@ proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
   L.pushinteger(observed)
   3
 
+proc planObservedWithdrawals(L: PState; items, eligible: cint; item: string; deficit, keep: int):
+    Option[tuple[choices: seq[OrdinaryWithdrawal], uncovered: int]] =
+  ## Plan one physical inventory and distinguish unknown matching metadata from ordinary stock.
+  let source = L.eligibleWithdrawalStock(items, eligible, item)
+  if source.isSome:
+    let (choices, uncovered, _) = plannedWithdrawals(source.get(), item, deficit, max(0, keep))
+    result = some((choices, uncovered))
+
 proc luaObservedOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
-  ## Plan one observed container, reporting an unavailable matching stack instead of treating it as ordinary.
-  let item = L.toString(2)
-  let source = L.eligibleWithdrawalStock(1, 5, item)
+  ## Expose one observed inventory plan for the earlier Lua bundle during native reload.
+  let source = L.planObservedWithdrawals(1, 5, L.toString(2), L.toInt(3).int, L.toInt(4).int)
   if source.isNone:
     L.pushnil()
     L.pushnil()
     L.pushstring("supply stack metadata is unavailable")
     return 3
-  let (choices, keep, _) = plannedWithdrawals(source.get(), item, L.toInt(3).int, max(0, L.toInt(4).int))
+  let (choices, keep) = source.get()
   L.pushOrdinaryWithdrawals(choices)
   L.pushinteger(keep)
   2
 
+proc matchesWithdrawalContainer(L: PState; original, current: cint): bool =
+  ## Confirm the same block kind and inventory size before reconciling its actual connection.
+  sameWithdrawalContainer(L.textField(original, "block"), L.textField(current, "block"),
+    L.intField(original, "containerSlots"), L.intField(current, "containerSlots"))
+
 proc luaMatchesWithdrawalContainer(L: PState): cint {.cdecl.} =
-  ## Confirm the original observed container shape, leaving the live connection check to its own map.
-  L.pushbool(sameWithdrawalContainer(L.textField(1, "block"), L.textField(2, "block"),
-    L.intField(1, "containerSlots"), L.intField(2, "containerSlots")))
+  ## Expose the shape check for the earlier Lua bundle during native reload.
+  L.pushbool(L.matchesWithdrawalContainer(1, 2))
   1
 
 proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
@@ -292,16 +306,101 @@ proc removeObservedSource(L: PState, entry: cint, rejected: BlockPosition): bool
     L.pop()
   L.pop()
 
-proc luaExcludeIngredientSource(L: PState): cint {.cdecl.} =
-  ## Invalidate a failed reachable-source assumption for this plan before reconsidering a recipe.
-  let rejected = L.position(2)
-  var changed = false
+proc excludeIngredientSource(L: PState; supplies: cint; rejected: BlockPosition): bool =
+  ## Remove the same unreachable physical source from each affected ingredient total.
   L.pushnil()
-  while L.next(1) != 0:
+  while L.next(supplies) != 0:
     if L.kind(-1) == TTABLE:
-      changed = L.removeObservedSource(L.absIndex(-1), rejected) or changed
+      result = L.removeObservedSource(L.absIndex(-1), rejected) or result
     L.pop()
-  L.pushbool(changed)
+
+proc luaExcludeIngredientSource(L: PState): cint {.cdecl.} =
+  ## Invalidate a failed reach assumption before reconsidering a recipe.
+  L.pushbool(L.excludeIngredientSource(1, L.position(2)))
+  1
+
+proc luaNextOrdinarySource(L: PState): cint {.cdecl.} =
+  ## Take the next census row in its recorded order while the request or reserve is outstanding.
+  let
+    deficit = L.intField(1, "deficit").get()
+    keep = L.intField(1, "keep").get()
+    ordinal = L.intField(1, "ordinal").get(0) + 1
+  if (deficit > 0 or keep > 0) and L.kind(2) == TTABLE and L.getfield(2, "chests") == TTABLE:
+    if L.geti(-1, ordinal) == TTABLE:
+      L.pushinteger(ordinal)
+      L.setfield(1, "ordinal")
+      return 1
+  L.pushnil()
+  1
+
+proc luaRejectOrdinarySource(L: PState): cint {.cdecl.} =
+  ## Preserve the first physical refusal and update only the optional current recipe census.
+  if L.kind(4) == TSTRING and L.optionalTextField(1, "reason").isNone:
+    L.pushvalue(4)
+    L.setfield(1, "reason")
+  if L.kind(5) == TTABLE:
+    let cell = L.position(3)
+    if L.excludeIngredientSource(2, cell):
+      L.pushvalue(3)
+      L.setfield(5, cell.stockKey().cstring)
+  0
+
+proc observedStockConnection(L: PState; connections, source, view: cint): tuple[read: ChestRead, issue: string] =
+  ## Compare the physical source and its other lid with the caller's prior observations.
+  let key = L.position(source).stockKey()
+  discard L.getfield(view, "chestPeer")
+  result = L.readStockConnection(connections, L.absIndex(-1), key)
+  L.pop()
+
+proc scanStockConnection(L: PState): tuple[read: ChestRead, issue: string] =
+  ## Keep the original connection map alongside the ordered source cursor.
+  if L.getfield(1, "connections") != TTABLE:
+    L.pop()
+    L.createtable(0, 0)
+    L.pushvalue(-1)
+    L.setfield(1, "connections")
+  result = L.observedStockConnection(L.absIndex(-1), 2, 3)
+  L.pop()
+
+proc luaPlanOrdinarySource(L: PState): cint {.cdecl.} =
+  ## Plan from the current observed inventory once and carry forward its uncovered reserve.
+  L.settop(5)
+  if L.getfield(3, "items") != TTABLE:
+    L.pushnil()
+    L.pushstring("the supply chest is unavailable")
+    return 2
+  let items = L.absIndex(-1)
+  let (read, issue) = L.scanStockConnection()
+  if issue != "":
+    L.pushnil()
+    L.pushstring(issue)
+    return 2
+  if read == alreadyCounted:
+    L.createtable(0, 0)
+    return 1
+  let planned = L.planObservedWithdrawals(items, 5, L.toString(4),
+    L.intField(1, "deficit").get(), L.intField(1, "keep").get())
+  if planned.isNone:
+    L.pushnil()
+    L.pushstring("supply stack metadata is unavailable")
+    return 2
+  let (choices, uncovered) = planned.get()
+  L.pushinteger(uncovered)
+  L.setfield(1, "keep")
+  L.pushOrdinaryWithdrawals(choices)
+  1
+
+proc luaRecheckOrdinarySource(L: PState): cint {.cdecl.} =
+  ## Confirm the same observed container shape and connection before the caller transfers a slot.
+  if not L.matchesWithdrawalContainer(3, 4):
+    L.pushbool(false)
+    L.pushstring("the supply chest changed")
+    return 2
+  let (_, issue) = L.observedStockConnection(1, 2, 4)
+  L.pushbool(issue == "")
+  if issue != "":
+    L.pushstring(issue)
+    return 2
   1
 
 proc registerPhysicalChests*(L: PState) =
@@ -321,3 +420,7 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeIngredientOrder", luaIngredientOrder)
   L.register("nativeSetIngredientSourceCount", luaSetIngredientSourceCount)
   L.register("nativeExcludeIngredientSource", luaExcludeIngredientSource)
+  L.register("nativeNextOrdinarySource", luaNextOrdinarySource)
+  L.register("nativeRejectOrdinarySource", luaRejectOrdinarySource)
+  L.register("nativePlanOrdinarySource", luaPlanOrdinarySource)
+  L.register("nativeRecheckOrdinarySource", luaRecheckOrdinarySource)

@@ -3722,11 +3722,8 @@ function storage.ordinaryWithdrawalGuard(source,view,item,take,connections,reser
   return function()
     local current,why=inspectBlock(source.x,source.y,source.z)
     if not current or not current.items then return false,why or 'the supply chest is unavailable' end
-    if not nativeMatchesWithdrawalContainer(view,current) then
-      return false,'the supply chest changed'
-    end
-    local connection,why=storage.firstStockRead(connections,stockKey(source),current)
-    if connection==nil then return false,why end
+    local same,why=nativeRecheckOrdinarySource(connections,source,view,current)
+    if not same then return false,why end
     if not reservationStillHolds() then return false,'another accepted material reservation changed' end
     local slot=nativeConfirmedWithdrawalSlot(current.items,item,take)
     if slot and (not eligible or eligible(slot)) then return true end
@@ -3740,37 +3737,28 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
   local reason
   if not supplies then supplies,reason=storage.loadedIngredients() end
   if not supplies then return nil,reason end
-  local connections={}
-  for _,source in ipairs((supplies[item] or {}).chests or {}) do
-    if deficit<=0 and keep<=0 then break end
-    local view
+  local scan={deficit=deficit,keep=keep}
+  while true do
+    local source=nativeNextOrdinarySource(scan,supplies[item])
+    if not source then return scan.deficit,scan.reason,scan.keep end
+    local view,why
     if approachContainer(source.x,source.y,source.z) then
-      local why
       view,why=inspectBlock(source.x,source.y,source.z)
-      if not view or not view.items then reason=reason or why or 'cannot inspect a chest containing '..crafting.label(item) end
-    else reason=reason or 'cannot reach a chest containing '..crafting.label(item) end
+    else why='cannot reach a chest containing '..crafting.label(item) end
     if not view or not view.items then
-      if declined and nativeExcludeIngredientSource(supplies,source) then
-        declined[source.x..','..source.y..','..source.z]=source
-      end
+      nativeRejectOrdinarySource(scan,supplies,source,why or 'cannot inspect a chest containing '..crafting.label(item),declined)
     else
-      local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
-      if first==nil then return nil,why end
-      if first then
-        local withdrawals,uncovered,issue=nativeObservedOrdinaryWithdrawals(view.items,item,deficit,keep,eligible)
-        if not withdrawals then return nil,issue end
-        keep=uncovered
-        for _,take in ipairs(withdrawals) do
-          local verify=storage.ordinaryWithdrawalGuard(source,view,item,take,connections,reservationStillHolds,eligible)
-          local remaining,why=move(source,take,verify)
-          if remaining==nil then return nil,why end
-          deficit=remaining
-          if deficit<=0 then break end
-        end
+      local withdrawals,issue=nativePlanOrdinarySource(scan,source,view,item,eligible)
+      if not withdrawals then return nil,issue end
+      for _,take in ipairs(withdrawals) do
+        local verify=storage.ordinaryWithdrawalGuard(source,view,item,take,scan.connections,reservationStillHolds,eligible)
+        local remaining,why=move(source,take,verify)
+        if remaining==nil then return nil,why end
+        scan.deficit=remaining
+        if remaining<=0 then break end
       end
     end
   end
-  return deficit,reason,keep
 end
 
 function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies,declined)
