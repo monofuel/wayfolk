@@ -1,7 +1,7 @@
 ## Prepare an ordinary metal batch using observed ingredient stock and recipe heat.
 
 import
-  std/[algorithm, options, sets, strutils, tables],
+  std/[algorithm, options, tables],
   ../furnace_skills,
   ../storage_skills/recipe_budget,
   ./[batch, workshop]
@@ -14,9 +14,6 @@ type
     state*: SmeltSupplyState
     count*: int
     problem*: Option[string]
-
-const FieldWoodSpecies = [
-  "acacia", "bamboo", "birch", "cherry", "dark_oak", "jungle", "mangrove", "oak", "spruce"]
 
 proc metalRecipeInputs*(output: string): seq[string] =
   ## Keep stable input order across field and workshop recipes for the requested output.
@@ -70,17 +67,6 @@ proc fieldSmeltStockAfterFetch*(available: Option[int]; observationProblem, tran
     let problem = if observationProblem.isSome: observationProblem else: transferProblem
     return SmeltSupplyReceipt(state: smeltSupplyUnavailable, problem: problem)
   smeltInputReceipt(available, observationProblem, high(int))
-
-proc fieldWoodFuelNames*(materials: openArray[string]): seq[string] =
-  ## Derive supported wood fuels from ordinary observed logs or planks.
-  var candidates: HashSet[string]
-  for item in materials:
-    let species = if item.endsWith("_log"): item[0..^5]
-      elif item.endsWith("_planks"): item[0..^8]
-      else: ""
-    if species in FieldWoodSpecies: candidates.incl(species & "_planks")
-  for candidate in candidates: result.add candidate
-  result.sort()
 
 proc observedFuelNeeds*(names: openArray[string]; burnTicks: Table[string, int];
     amount, cookingTicks: int): seq[FurnaceFuel] =

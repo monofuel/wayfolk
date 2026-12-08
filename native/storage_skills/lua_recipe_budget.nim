@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, lua_values],
   ./recipe_budget
 
-proc readCarriedStock(L: PState; rows: cint): seq[CarriedStockEntry] =
+proc readCarriedStock*(L: PState; rows: cint): seq[CarriedStockEntry] =
   ## Read physical slots in their observed order without inventing missing item metadata.
   var i = 1
   while L.geti(rows, i) == TTABLE:
@@ -56,7 +56,7 @@ proc recipeAmount(L: PState, observer: cint, item: string): Option[int] =
   if L.kind(-1) == TNUMBER: result = some(L.toInt(-1).int)
   L.pop()
 
-proc loadedRecipeCounts(L: PState, index: cint): Table[string, int] =
+proc loadedRecipeCounts*(L: PState, index: cint): Table[string, int] =
   ## Take the observed census counts while retaining item names with zero available stock.
   L.pushnil()
   while L.next(index) != 0:

@@ -4,7 +4,12 @@ do
   assert(#nativeMetalRecipeInputs(nil)==9 and #nativeMetalRecipeInputs('coal')==0)
   assert(nativeSmeltSupplyNeed(3,1,8,6,4)==4)
   assert(nativeSmeltSupplyNeed(3,1,2,6,4)==0)
-  local fuels=nativeFieldWoodFuelNames({'spruce_log','oak_planks','spruce_planks','warped_planks','coal'})
+  local fuels=nativeFieldWoodFuelNames({
+    {item='spruce_log',count=1,metadata={custom=false}},
+    {item='spruce_planks',count=3,metadata={custom=false}},
+    {item='birch_log',count=4,metadata={custom=true}},
+    {item='cherry_log',count=5},
+  },{oak_planks={count=2},acacia_log={count=0},warped_planks={count=9},coal={count=10}})
   assert(table.concat(fuels,',')=='oak_planks,spruce_planks')
   local needs=nativeObservedFuelNeeds(fuels,{oak_planks=300,spruce_planks=0},3,200)
   assert(#needs==1 and needs[1].item=='oak_planks' and needs[1].count==2)
@@ -12,6 +17,30 @@ do
   assert(field.inputRemaining==3 and field.remaining==0 and field.fuelRemaining==2)
   local workshop=nativePrepareMetalBatch('iron_ore','iron_ingot','coal',3,0,true)
   assert(workshop.inputRemaining==0 and workshop.remaining==3 and workshop.fuelRemaining==0)
+end
+
+do
+  assert(nativeWoodFuelLog('dark_oak_planks')=='dark_oak_log')
+  assert(nativeWoodFuelFetch(5,2,0).count==3 and nativeWoodFuelFetch(5,2,8).count==0)
+  assert(nativeWoodFuelFetch(9,0,0).problem=='wood fuel needs a larger material batch')
+  assert(nativeWoodFuelFetchProgress(0,0,1,2))
+  assert(nativeWoodFuelFetchProgress(3,4,1,nil))
+  assert(not nativeWoodFuelFetchProgress(0,0,2,2) and not nativeWoodFuelFetchProgress(2,2,nil,nil))
+
+  local recipe={id='minecraft:acacia_planks',type='minecraft:crafting',output_count=4,
+    ingredients_complete=true,slots={{constraint={item='acacia_log'},candidates={'acacia_log'}}}}
+  local seen={complete=true,remainders_reported=true,recipes={recipe}}
+  local hold=nativePlanWoodFuelConversion(seen,'acacia_planks',6,1,1,false)
+  assert(hold.logs==2 and not hold.plan and not hold.problem)
+  local ready=nativePlanWoodFuelConversion(seen,'acacia_planks',6,1,2,true)
+  assert(ready.outputCount==8 and ready.plan.use.acacia_log==2 and ready.plan.source==recipe)
+  assert(nativePlanWoodFuelConversion(seen,'acacia_planks',6,1,1,true,'source changed').problem=='source changed')
+  assert(nativePlanWoodFuelConversion(seen,'acacia_planks',36,0,9,true).problem=='wood fuel needs a larger material batch')
+  seen.remainders_reported=false
+  assert(nativePlanWoodFuelConversion(seen,'acacia_planks',6,1,2,false).problem=='cannot inspect the wood fuel recipe')
+  seen.remainders_reported=true
+  recipe.slots[1]={constraint={item='birch_log'},candidates={'birch_log'}}
+  assert(nativePlanWoodFuelConversion(seen,'acacia_planks',6,1,1,false).problem=='need different ordinary ingredients for wood fuel')
 end
 
 do

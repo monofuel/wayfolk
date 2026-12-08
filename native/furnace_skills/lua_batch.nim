@@ -185,11 +185,6 @@ proc luaFieldSmeltStockAfterFetch(L: PState): cint {.cdecl.} =
   L.pushRecord(fieldSmeltStockAfterFetch(L.optionalSmeltCount(1), L.smeltProblem(2), L.smeltProblem(3)))
   1
 
-proc luaFieldWoodFuelNames(L: PState): cint {.cdecl.} =
-  ## Present field fuel candidates derived from observed ordinary materials.
-  L.pushRecord(fieldWoodFuelNames(L.furnaceNames()))
-  1
-
 proc luaObservedFuelNeeds(L: PState): cint {.cdecl.} =
   ## Convert the recipe adapter's reported burn times into whole-item requirements.
   let names = L.furnaceNames()
@@ -364,7 +359,6 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeSmeltWithdrawalReceipt", luaSmeltWithdrawalReceipt)
   L.register("nativeSmeltInputReceipt", luaSmeltInputReceipt)
   L.register("nativeFieldSmeltStockAfterFetch", luaFieldSmeltStockAfterFetch)
-  L.register("nativeFieldWoodFuelNames", luaFieldWoodFuelNames)
   L.register("nativeObservedFuelNeeds", luaObservedFuelNeeds)
   L.register("nativePrepareMetalBatch", luaPrepareMetalBatch)
   L.register("nativeCharcoalFuel", luaCharcoalFuel)

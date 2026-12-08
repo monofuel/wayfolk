@@ -7,7 +7,8 @@ import
   crafting_skills/[chain_planner, lua_request_plan, lua_stations, lua_torch, lua_wire, lua_workshop_wood],
   farm_skills/[lua_cane, lua_wheat],
   food_storage/[lua_controls, lua_guards],
-  furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_break, lua_receipts, lua_tools, tools],
+  furnace_skills/[lua_batch, lua_wood_fuel],
+  mining_skills/[lua_approaches, lua_break, lua_receipts, lua_tools, tools],
   navigation/[lua_walking, passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
   placement_skills/lua_placement, structure_skills/lua_building,
   observations/queries, storage_skills/[bulk_transfer, drop_off, lua_capacity_network, lua_chest_places,
@@ -801,6 +802,7 @@ proc registerGameSkills*(L: PState) =
   L.registerPasturePlan()
   L.registerWheat()
   L.registerFurnaceBatch()
+  L.registerWoodFuel()
   L.registerTradeOffer()
   L.registerTradeReceipts()
   L.registerTradeFunds()
