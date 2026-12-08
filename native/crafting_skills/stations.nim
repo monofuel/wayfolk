@@ -1,7 +1,7 @@
 ## Decide which observed crafting tables to keep, approach or try next.
 
 import
-  std/options,
+  std/[math, options, tables],
   ../crafting_skills,
   ../observations/queries
 
@@ -16,6 +16,22 @@ type
   TableChoice* = object
     cell*: Option[BlockPosition]
     remember*: bool
+
+  StationSurveyWindow* = object
+    x0*, y0*, z0*, x1*, y1*, z1*: int
+
+const StationSurveyRadius = 3
+
+proc stationSurveyWindow*(x, y, z: float64): StationSurveyWindow =
+  ## Use the actor's block column and the existing immediate placement survey.
+  let
+    blockX = floor(x).int
+    blockY = floor(y + 0.05).int
+    blockZ = floor(z).int
+  StationSurveyWindow(x0: blockX - StationSurveyRadius, y0: blockY - 1,
+    z0: blockZ - StationSurveyRadius, x1: blockX + StationSurveyRadius,
+    y1: blockY + 2, z1: blockZ + StationSurveyRadius)
+
 
 proc tableObservation*(cell, remembered: Option[BlockPosition], blockName: Option[string]): TableObservation =
   ## An unknown read preserves a remembered table as a navigation hint.
@@ -56,3 +72,13 @@ proc settleStation*(item, observed: string; target, settled, pending: Option[Blo
   if target.isNone or (settled.isSome and settled != target) or (pending.isSome and pending != target):
     return stationUnconfirmed
   recoverStation(item, observed, settled.isSome, pending.isSome, before, carried)
+
+proc stationPlacementReady*(target, fixedCell: Option[BlockPosition]; before: int64): bool =
+  ## Record the chosen game position and positive ordinary baseline before issuing a placement.
+  target.isSome and before > 0 and (fixedCell.isNone or fixedCell == target)
+
+proc stationReserves*(prior, additional: Table[string, int]): Table[string, int] =
+  ## Keep previously committed ingredients while setting only this placement's new hold.
+  result = prior
+  for item, quantity in additional:
+    result.mgetOrPut(item, 0) += quantity

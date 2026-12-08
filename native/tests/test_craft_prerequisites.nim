@@ -44,6 +44,12 @@ do
   local pending={before=2}
   local prior={stick=2}
   local work={cell=cell,pending=pending,prior=prior}
+  local area=nativeStationSurveyWindow({x=-1.2,y=63.98,z=2.5})
+  assert(area.x0==-5 and area.x1==1 and area.y0==63 and area.y1==66 and area.z0==-1 and area.z1==5)
+  assert(not nativeStageStation(work,elsewhere,2) and work.pending==pending)
+  assert(not nativeStageStation(work,cell,nil) and work.pending==pending)
+  assert(nativeStageStation(work,cell,2) and work.pending.before==2 and work.pending.x==nil)
+  pending=work.pending
   assert(nativeSettleStation(work,'crafting_table',elsewhere,'crafting_table',1)=='stationUnconfirmed')
   assert(nativeSettleStation(work,'crafting_table',cell,'crafting_table',2)=='stationUnconfirmed')
   assert(nativeSettleStation(work,'crafting_table',cell,'air',2)=='stationRetry' and work.pending==pending)
@@ -53,6 +59,9 @@ do
   assert(nativeSettleStation(work,'crafting_table',cell,'crafting_table')=='stationConfirmed')
 
   local client={pending={x=3,y=64,z=2,before=1},acquire={target=1}}
+  local chosen={x=3,y=64,z=2,order=1}
+  assert(nativeStageStation(client,chosen,1) and client.pending==chosen)
+  assert(chosen.before==1 and chosen.order==1)
   assert(nativeSettleStation(client,'crafting_table',cell,'crafting_table',0)=='stationConfirmed')
   assert(client.position.x==3 and client.position.before==nil and client.pending==nil and client.acquire.target==1)
   local station={cell=cell,pending={before=1}}
@@ -61,6 +70,10 @@ do
   assert(station.pending~=nil)
   assert(nativeSettleStation(station,'furnace',cell,'furnace',0,metal)=='stationConfirmed')
   assert(metal.furnace==cell and metal.prior==prior and station.position==nil and station.pending==nil)
+  local held=nativeStationReserves({stick=2,iron_ingot=1},{iron_ingot=3,furnace=1})
+  assert(held.stick==2 and held.iron_ingot==4 and held.furnace==1)
+  held=nativeStationReserves(prior,nil)
+  assert(held~=prior and held.stick==2 and prior.iron_ingot==nil)
 end
 
 local function ingredient(item,n)

@@ -4,7 +4,7 @@ import
   std/options,
   ../[lua53, lua_fields],
   ../observations/queries,
-  stations
+  ./[lua_wire, stations]
 
 proc tableCell(L: PState, index: cint): Option[BlockPosition] =
   if L.kind(index) != TTABLE: return none(BlockPosition)
@@ -84,6 +84,32 @@ proc luaSettleStation(L: PState): cint {.cdecl.} =
   L.pushRecord(outcome)
   1
 
+proc luaStationSurveyWindow(L: PState): cint {.cdecl.} =
+  ## Bind the native survey to the caller's observed standing position.
+  L.pushRecord(stationSurveyWindow(L.numberField(1, "x"), L.numberField(1, "y"), L.numberField(1, "z")))
+  1
+
+proc luaStageStation(L: PState): cint {.cdecl.} =
+  ## Save the before-count on the actor's own pending layout without changing its chosen site.
+  let
+    hasFieldCell = L.getfield(1, "cell") == TTABLE
+    fixedCell = L.tableCell(-1)
+    before = if L.kind(3) == TNUMBER: L.toInt(3) else: -1
+    ready = (not hasFieldCell or fixedCell.isSome) and stationPlacementReady(L.tableCell(2), fixedCell, before)
+  if ready:
+    if hasFieldCell: L.createtable(0, 1)
+    else: L.pushvalue(2)
+    L.pushinteger(before)
+    L.setfield(-2, "before")
+    L.setfield(1, "pending")
+  L.pushbool(ready)
+  1
+
+proc luaStationReserves(L: PState): cint {.cdecl.} =
+  ## Return a fresh reservation preserving the request's original ingredient floor.
+  L.pushItemMap(stationReserves(L.itemCounts(1), L.itemCounts(2)))
+  1
+
 proc registerCraftingStations*(L: PState) =
   ## Expose the same station decisions to Wayfarer and the Autopilot client.
   L.register("nativeTableObservation", luaTableObservation)
@@ -91,3 +117,6 @@ proc registerCraftingStations*(L: PState) =
   L.register("nativeAlternateTables", luaAlternateTables)
   L.register("nativeRecoverStation", luaRecoverStation)
   L.register("nativeSettleStation", luaSettleStation)
+  L.register("nativeStationSurveyWindow", luaStationSurveyWindow)
+  L.register("nativeStageStation", luaStageStation)
+  L.register("nativeStationReserves", luaStationReserves)

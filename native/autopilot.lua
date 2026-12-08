@@ -768,9 +768,8 @@ station=function(r,item,depth)
   local slot,why=goalSkills.plainSlot(item)
   if not slot then return nil,why end
   local before,why=goalSkills.stationInventory(item,0,slot)
-  if not before then return nil,why or 'the ordinary workstation stack changed' end
-  selected.before=before
-  work.pending=selected;save(r)
+  if not nativeStageStation(work,selected,before) then return nil,why or 'the ordinary workstation stack changed' end
+  save(r)
   phase(r,'working','Setting up a '..crafting.label(item)..' for this goal.')
   local function verify(chosen)
     return goalSkills.stationGround(selected,'air',false)==floor and

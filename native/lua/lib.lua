@@ -2819,9 +2819,9 @@ end
 local fieldStationGround=goalSkills.stationGround
 
 function goalSkills.stationSites(stand,preferred,excluded,bounds)
-  local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
+  local area=nativeStationSurveyWindow(stand)
   local site=Site.new()
-  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil end
+  if not site:scan(area.x0,area.y0,area.z0,area.x1,area.y1,area.z1) then return nil end
   return site,nativeWorkstationSites(site.bounds,site.cells,stand,REACH,preferred,excluded,bounds)
 end
 
@@ -2869,8 +2869,8 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm,metalW
   local slot,why=goalSkills.plainSlot(item)
   if not slot then return false,why end
   local have,why=goalSkills.stationInventory(item,retained(item),slot)
-  if not have then return false,why or 'no ordinary unreserved field '..label..' is confirmed' end
-  work.pending={before=have};reserve({[item]=1})
+  if not nativeStageStation(work,c,have) then return false,why or 'no ordinary unreserved field '..label..' is confirmed' end
+  reserve({[item]=1})
   local function verify(selected)
     return fieldStationGround(c)==work.floor and goalSkills.stationSupply(item,have,retained(item),selected)
   end
@@ -2913,10 +2913,7 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
     return base+(work.prior[name] or 0)
   end
   local function reserve(remaining)
-    local held={}
-    for name,n in pairs(work.prior) do held[name]=n end
-    for name,n in pairs(remaining or {}) do held[name]=(held[name] or 0)+n end
-    output[holdKey]=held;persist(request)
+    output[holdKey]=nativeStationReserves(work.prior,remaining);persist(request)
   end
   local function confirm()
     memory.set('crafting_table',c)
@@ -3027,10 +3024,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
       return math.max(storage.reserved(name,request.id),storage.requestedOutstanding(name,true,request.id))+(work.prior[name] or 0)
     end
     local function reserve(remaining)
-      local held={}
-      for name,n in pairs(work.prior) do held[name]=n end
-      for name,n in pairs(remaining or {}) do held[name]=(held[name] or 0)+n end
-      output.ingredientReserve=held;save()
+      output.ingredientReserve=nativeStationReserves(work.prior,remaining);save()
     end
     local function confirm()
       reserve()
@@ -3111,10 +3105,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
   if not ok then return fail(why) end
   batch=storage.metalBatch(key)
   if not batch or batch.collected<=0 or batch.remaining~=0 then return fail('field furnace output is not confirmed') end
-  local held={}
-  for name,n in pairs(work.prior) do held[name]=n end
-  held[batch.output]=(held[batch.output] or 0)+batch.collected
-  output.ingredientReserve=held
+  output.ingredientReserve=nativeStationReserves(work.prior,{[batch.output]=batch.collected})
   output.fieldFurnace=work.station
   output.preparationBlocker=nil
   -- Record the released batch before removing the transfer state. Re-entry
