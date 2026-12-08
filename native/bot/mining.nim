@@ -267,7 +267,60 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.message = &"I need {needName} to mine {task.mineDropItem}, and I didn't find one in the nearby chests."
       return
 
-    # 2. Grab or craft torches for deep underground runs so staircases stay well lit.
+    # 2. For deep high-tier runs (e.g. diamond), also prepare up to 3 cheap stone pickaxes
+    #    so equipDigTool burns stone pickaxes on plain stone/deepslate and saves iron+ for rare ore.
+    if task.mineUnderground and task.mineMinTier >= 2:
+      var stonePicks = view.countCarried("stone_pickaxe")
+      if stonePicks < 3:
+        for c in chests:
+          if stonePicks >= 3: break
+          let avail = c.items.getOrDefault("stone_pickaxe")
+          if avail > 0:
+            let take = min(3 - stonePicks, avail)
+            task.withdrawQueue.add (c.pos, "stone_pickaxe", take)
+            stonePicks += take
+      if stonePicks < 3:
+        let wantStone = 3 - stonePicks
+        var cobbleHave = view.countCarried("cobblestone")
+        var cobblePull: seq[tuple[pos: BlockPos, item: string, count: int]]
+        for c in chests:
+          if cobbleHave >= wantStone * 3: break
+          let avail = c.items.getOrDefault("cobblestone")
+          if avail > 0:
+            let take = min(wantStone * 3 - cobbleHave, avail)
+            cobblePull.add (c.pos, "cobblestone", take)
+            cobbleHave += take
+        let canStone = min(wantStone, cobbleHave div 3)
+        if canStone > 0:
+          let extraSticks = canStone * 2
+          var sticksAvail = view.countCarried("stick")
+          var woodPull: seq[tuple[pos: BlockPos, item: string, count: int]]
+          for c in chests:
+            if sticksAvail >= extraSticks: break
+            let avail = c.items.getOrDefault("stick")
+            if avail > 0:
+              let take = min(extraSticks - sticksAvail, avail)
+              woodPull.add (c.pos, "stick", take)
+              sticksAvail += take
+          var pNeed = max(0, ((extraSticks - sticksAvail + 3) div 4) * 2)
+          var pHave = view.countCarried("*_planks")
+          if pHave < pNeed:
+            for c in chests:
+              if pHave >= pNeed: break
+              for k, v in c.items:
+                if k.endsWith("_planks") and v > 0:
+                  let take = min(pNeed - pHave, v)
+                  woodPull.add (c.pos, k, take)
+                  pHave += take
+                  if pHave >= pNeed: break
+          if sticksAvail >= extraSticks or pHave >= pNeed:
+            for w in cobblePull: task.withdrawQueue.add w
+            for w in woodPull: task.withdrawQueue.add w
+            if pNeed > 0:
+              task.craftQueue.add ("stick", (extraSticks - sticksAvail + 3) div 4)
+            task.craftQueue.add ("stone_pickaxe", canStone)
+
+    # 3. Grab or craft torches for deep underground runs so staircases stay well lit.
     if task.mineUnderground:
       var torchHave = view.countCarried("torch")
       if torchHave < 12:
@@ -530,10 +583,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           transitionToSurfaceReturn(task, view, "hit a cave drop with no bridge blocks — climbing back up")
         return
 
-    # Collect blocks to clear: open the 1x3 staircase/tunnel cells FIRST so wall ores are exposed cleanly.
+    # Collect blocks to clear: open 4 blocks vertically on descending steps (by+2 down to ny)
+    # so climbing back up NEVER head-bonks the ceiling, and 2 high on horizontal branch tunnels.
     task.clearCells.setLen(0)
     task.clearIdx = 0
-    for y in countdown(by + 1, ny):
+    let topClear = if descending: by + 2 else: by + 1
+    for y in countdown(topClear, ny):
       let p: BlockPos = (nx, y, nz)
       let b = blocks.getOrDefault(p)
       if not isAirLike(b) and p notin task.clearCells:
@@ -633,7 +688,18 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         else: &"Didn't find any {task.mineDropItem} in that shaft."
 
   of mnDepositOut:
+    # Check if there is still bonus ore or excess stone (>64) to deposit before finishing.
     let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
+    var moreToDrop = false
+    for extra in [task.mineDropItem, "raw_iron", "diamond"]:
+      if view.countCarried(extra) > 0:
+        moreToDrop = true
+        break
+    if not moreToDrop and (view.countCarried("cobblestone") > 64 or view.countCarried("cobbled_deepslate") > 64):
+      moreToDrop = true
+    if moreToDrop and task.placeRetries < 8:
+      inc task.placeRetries
+      return
     task.finished = true
     task.ok = gained > 0
     task.message = if gained > 0: &"Mined {gained} {task.mineDropItem} and put it in the chest!"
@@ -897,13 +963,15 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       let curPos: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
       if task.mineSteps mod 4 == 0:
         task.mineWaypoints.add curPos
-      # Turn 90 degrees every 16 steps while descending (spiral staircase stays inside a 20x20
-      # loaded-chunk footprint right under base!) and every 20 steps while branch-mining.
+      # Turn 90 degrees every 16 steps while descending on a 1-step flat landing (spiral
+      # staircase stays inside a 20x20 loaded-chunk footprint and never pinches at corners!).
       let turnPeriod = if curPos.y > task.mineTargetY: 16 else: 20
       if task.mineSteps mod turnPeriod == 0:
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
         task.mineDirZ = oldX
+        if curPos.y > task.mineTargetY:
+          task.mineBypassSteps = max(task.mineBypassSteps, 1)
         task.mineWaypoints.add curPos
       if task.mineGained >= task.targetCount or task.mineSteps >= 400:
         transitionToSurfaceReturn(task, view)
@@ -992,8 +1060,22 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
   of mnDepositOut:
     let cp = task.targetChest.get()
     aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
-    let count = clamp(view.countCarried(task.mineDropItem), 1, 64)
-    if count <= 0:
+    var dropItem = ""
+    var dropCount = 0
+    for candidate in [task.mineDropItem, "raw_iron", "diamond"]:
+      let c = view.countCarried(candidate)
+      if c > 0:
+        dropItem = candidate
+        dropCount = min(64, c)
+        break
+    if dropItem == "":
+      for stone in ["cobbled_deepslate", "cobblestone"]:
+        let c = view.countCarried(stone)
+        if c > 64:
+          dropItem = stone
+          dropCount = min(64, c - 64)
+          break
+    if dropItem == "":
       task.finished = true
       task.ok = task.mineGained > 0
       task.message = &"Finished mining {task.mineDropItem}."
@@ -1001,6 +1083,6 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let req = %*{
       "action": "transfer", "direction": "deposit",
       "x": cp.x, "y": cp.y, "z": cp.z,
-      "item": "minecraft:" & task.mineDropItem, "count": count
+      "item": "minecraft:" & dropItem, "count": dropCount
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
