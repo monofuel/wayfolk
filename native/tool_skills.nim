@@ -24,6 +24,11 @@ type
   HotbarSwap* = object
     source*, hotbar*: int
 
+  EmptyHandPlan* = object
+    slot*: int
+    bag*: Option[int]
+    issue*: string
+
   PatternInventorySlot* = object
     slot*: int
     matching*, retained*: bool
@@ -130,6 +135,56 @@ proc firstOpenHotbar(occupied: set[0..35]): Option[int] =
 proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
   ## Return the first unoccupied hotbar slot from a complete carried inventory.
   firstOpenHotbar(inventory.occupiedSlots)
+
+proc emptyHandPlan*(inventory: openArray[ObservedTool], movable: set[0..8],
+    transferPending, keepTools: bool): EmptyHandPlan =
+  ## Use a free hand or park one eligible ordinary stack in an observed empty bag slot.
+  var occupied: set[0..35]
+  for stack in inventory:
+    if stack.slot notin 0..35: continue
+    if stack.slot in occupied:
+      return EmptyHandPlan(slot: -1, issue: "the carried slots could not be verified")
+    occupied.incl stack.slot
+  let empty = firstOpenHotbar(occupied)
+  if empty.isSome: return EmptyHandPlan(slot: empty.get())
+  if transferPending:
+    return EmptyHandPlan(slot: -1, issue: "the current inventory transfer must settle before freeing a hand")
+  var bag = none(int)
+  for slot in 9..35:
+    if slot notin occupied:
+      bag = some(slot)
+      break
+  if bag.isNone:
+    return EmptyHandPlan(slot: -1, issue: "the hotbar and carried inventory are full")
+  result = EmptyHandPlan(slot: -1, issue: "no ordinary hotbar stack is available to move")
+  for stack in inventory:
+    if stack.slot notin 0..8 or stack.slot notin movable or stack.item.len == 0 or
+        stack.count.get(0) <= 0 or stack.durability.custom != some(false) or
+        (keepTools and stack.durability.maximum != some(0.0)):
+      continue
+    if result.slot < 0 or stack.slot < result.slot:
+      result = EmptyHandPlan(slot: stack.slot, bag: bag)
+
+proc handParkingConfirmed*(before, after: openArray[ObservedTool], hand, bag: int): bool =
+  ## Verify the whole stack and the newly empty hand after the physical swap.
+  if hand notin 0..8 or bag notin 9..35: return false
+  var original: Option[ObservedTool]
+  for stack in before:
+    if stack.slot == bag: return false
+    if stack.slot == hand:
+      if original.isSome: return false
+      original = some(stack)
+  if original.isNone: return false
+  let stack = original.get()
+  if stack.item == "" or stack.count.get(0) <= 0 or stack.durability.custom != some(false): return false
+  var found = false
+  for actual in after:
+    if actual.slot == hand: return false
+    if actual.slot == bag:
+      if found or actual.item != stack.item or actual.count != stack.count or actual.durability != stack.durability:
+        return false
+      found = true
+  found
 
 proc toolUpkeepPlan*(inventory: openArray[ObservedTool]; kind: string;
     tiers: Table[string, bool]; minimum, fraction: float64; wornOnly: bool): ToolUpkeepPlan =

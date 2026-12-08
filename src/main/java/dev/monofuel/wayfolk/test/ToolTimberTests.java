@@ -11,4 +11,9 @@ public class ToolTimberTests {
     public static void missingBasicToolUsesNaturalTimberAndReplantsAcrossReload(GameTestHelper h) {
         CraftAcquisitionTests.pickaxe(h,true,false,false,true,false,true,true);
     }
+
+    @GameTest(templateNamespace="wayfolk_timber_hand_resume",template="empty16",timeoutTicks=10000)
+    public static void fullHotbarDoesNotStopAnInterruptedHandCut(GameTestHelper h) {
+        CraftAcquisitionTests.handTimberPickaxe(h);
+    }
 }

@@ -52,6 +52,41 @@ proc luaEmptyHotbarSlot(L: PState): cint {.cdecl.} =
   if inventory.isNone: return L.pushSlot(none(int))
   L.pushSlot(emptyHotbarSlot(inventory.get()))
 
+proc luaEmptyHandPlan(L: PState): cint {.cdecl.} =
+  ## Plan a verified inventory swap while retaining the actor's policy about reserved slots.
+  let inventory = L.observedTools(false)
+  if inventory.isNone:
+    L.pushRecord(EmptyHandPlan(slot: -1, issue: "the carried slots could not be verified"))
+    return 1
+  var movable: set[0..8]
+  if L.kind(2) == TTABLE:
+    for slot in 0..8:
+      if L.geti(2, slot) == TBOOLEAN and L.toBool(-1): movable.incl slot
+      L.pop()
+  L.pushRecord(emptyHandPlan(inventory.get(), movable, L.toBool(3), L.toBool(4)))
+  1
+
+proc luaHandParkingConfirmed(L: PState): cint {.cdecl.} =
+  ## Compare the after-swap inventory with the same original slot and item metadata.
+  let before = L.observedTools(false)
+  let after = L.observedTools(false, 2)
+  L.pushbool(before.isSome and after.isSome and
+    handParkingConfirmed(before.get(), after.get(), L.toInt(3).int, L.toInt(4).int))
+  1
+
+proc luaSelectedHandClear(L: PState): cint {.cdecl.} =
+  ## Check the live selected slot immediately before issuing a hand action.
+  let slot = L.toInt(2).int
+  let inventory = L.observedTools(false)
+  var clear = inventory.isSome and slot in 0..8 and L.toInt(3).int == slot
+  if clear:
+    for stack in inventory.get():
+      if stack.slot == slot:
+        clear = false
+        break
+  L.pushbool(clear)
+  1
+
 proc luaFreeInventorySlots(L: PState): cint {.cdecl.} =
   ## Preserve unknown inventory as unknown instead of counting absent rows as free.
   let inventory = L.observedTools(false)
@@ -134,6 +169,9 @@ proc luaToolUpkeepNeed(L: PState): cint {.cdecl.} =
 proc registerHotbar*(L: PState) =
   ## Install inventory selection bindings for both player adapters.
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
+  L.register("nativeEmptyHandPlan", luaEmptyHandPlan)
+  L.register("nativeHandParkingConfirmed", luaHandParkingConfirmed)
+  L.register("nativeSelectedHandClear", luaSelectedHandClear)
   L.register("nativeFreeInventorySlots", luaFreeInventorySlots)
   L.register("nativeParkCarriedOutput", luaParkCarriedOutput)
   L.register("nativeHarvestSlot", luaHarvestSlot)

@@ -740,22 +740,40 @@ treeHarvest = {}
 
 treeHarvest.emptyHotbarSlot=nativeEmptyHotbarSlot
 
-local function handClear(slot)
-  if me.slot~=slot then return false end
-  for _,stack in ipairs(inventory) do if stack.slot==slot then return false end end
-  return true
-end
-
 local HAND_CHANGED="the selected hand did not stay empty"
-local function holdTreeHand(ownedSupport)
+local function selectEmptyHand(movable,keepTools)
   local seen,why=inspectInventory()
   if not seen then return nil,why end
-  local slot=treeHarvest.emptyHotbarSlot(seen.items)
-  if not slot then return nil,"need an empty hotbar slot to cut this tree by hand" end
-  selectSlot(slot);waitTicks(1)
-  if not handClear(slot) then return nil,HAND_CHANGED end
+  local transfer=memory.get('__transfer')
+  local allowed={}
+  if not transfer and not nativeEmptyHotbarSlot(seen.items) then
+    for _,stack in ipairs(seen.items or {}) do
+      if stack.slot>=0 and stack.slot<9 and stack.custom==false and movable(stack) then allowed[stack.slot]=true end
+    end
+  end
+  local plan=nativeEmptyHandPlan(seen.items,allowed,transfer,keepTools)
+  if plan.slot<0 then return nil,plan.issue end
+  if plan.bag then
+    swapSlots(plan.bag,plan.slot);waitTicks(2)
+    local after;after,why=inspectInventory()
+    if not after then return nil,why end
+    if not nativeHandParkingConfirmed(seen.items,after.items,plan.slot,plan.bag) then
+      return nil,'the inventory swap did not leave a confirmed empty hand'
+    end
+    seen=after
+  end
+  selectSlot(plan.slot);waitTicks(1)
+  if not nativeSelectedHandClear(inventory,plan.slot,me.slot) then return nil,HAND_CHANGED end
+  return plan.slot,nil,seen
+end
+
+local function holdTreeHand(ownedSupport)
+  local slot,why=selectEmptyHand(function(stack)
+    return storage.requestedOutstanding(stack.item,true)==0 and storage.reserved(stack.item)==0
+  end,true)
+  if not slot then return nil,why end
   return function(x,y,z)
-    if not handClear(slot) then return false,HAND_CHANGED end
+    if not nativeSelectedHandClear(inventory,slot,me.slot) then return false,HAND_CHANGED end
     if not me.onGround or (not ownedSupport and x==math.floor(me.x) and z==math.floor(me.z) and y<me.y) or
         settlement.protected({x0=x,x1=x,z0=z,z1=z}) then
       return false,"the observed hand-cut position or tree cell is no longer safe"
@@ -1533,35 +1551,13 @@ function trading.deliver(record,s)
 end
 
 local function emptyTradeHand()
-  local seen,why=inspectInventory();if not seen then return nil,why end
-  local occupied={};for _,stack in ipairs(seen.items or {}) do occupied[stack.slot]=stack end
-  for slot=0,8 do if not occupied[slot] then selectSlot(slot);waitTicks(1);return seen end end
-  if memory.get('__transfer') then return nil,'the current inventory transfer must settle before opening a shop' end
-  local free
-  for slot=9,35 do if not occupied[slot] then free=slot;break end end
-  if not free then return nil,'need one free carried slot before opening a shop' end
-  local record=jobRecord();local state=record and (record.plan or {}).trade
-  for slot=0,8 do
-    local stack=occupied[slot]
-    local funded=state and ((state.fundSlots or {})[stack.item] or {})[tostring(slot)] or 0
-    local held=state and state.holding and state.holding.count>0 and state.holding.slot==slot
-    if stack.custom==false and funded==0 and not held and storage.requestedOutstanding(stack.item,true)==0 then
-      -- Same inventory action as tool preparation: park the whole ordinary
-      -- stack, without touching custom slots or another operation's sources.
-      swapSlots(free,slot);waitTicks(2)
-      local after;after,why=inspectInventory();if not after then return nil,why end
-      local parked
-      for _,current in ipairs(after.items or {}) do
-        if current.slot==slot then return nil,'the hand-clearing swap did not leave an empty hotbar slot' end
-        if current.slot==free then parked=current end
-      end
-      if not parked or parked.item~=stack.item or parked.count~=stack.count or parked.custom~=false or parked.damage~=stack.damage then
-        return nil,'the parked ordinary stack changed during the inventory swap'
-      end
-      selectSlot(slot);waitTicks(1);return after
-    end
-  end
-  return nil,'no ordinary hotbar stack can be parked without disturbing protected supplies'
+  local _,why,seen=selectEmptyHand(function(stack)
+    local record=jobRecord();local state=record and (record.plan or {}).trade
+    local funded=state and ((state.fundSlots or {})[stack.item] or {})[tostring(stack.slot)] or 0
+    local held=state and state.holding and state.holding.count>0 and state.holding.slot==stack.slot
+    return funded==0 and not held and storage.requestedOutstanding(stack.item,true)==0
+  end,false)
+  return seen,why
 end
 
 -- One bounded autonomous work segment, on the existing job/checkpoint system.

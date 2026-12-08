@@ -291,7 +291,8 @@ tasks.named('processResources') {
     ['wayfolk_explicit_mining_tool', 'wayfolk_field_craft_stone', 'wayfolk_full_pack_craft', 'wayfolk_structure_supply',
      'wayfolk_loaded_structure_supply', 'wayfolk_workshop_stock', 'wayfolk_remote_mine_site',
      'wayfolk_travel', 'wayfolk_travel_action', 'wayfolk_nearby_chest_orders', 'wayfolk_chest_approach',
-     'wayfolk_drop_pickup', 'wayfolk_crowded_pickup', 'wayfolk_mined_partial_delivery'].each { namespace ->
+     'wayfolk_drop_pickup', 'wayfolk_crowded_pickup', 'wayfolk_mined_partial_delivery',
+     'wayfolk_timber_hand_resume'].each { namespace ->
         from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
             into "data/${namespace}/structures"
         }

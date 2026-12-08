@@ -65,6 +65,12 @@ public class CraftAcquisitionTests {
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap) { pickaxe(h,mine,missingFurnace,narrow,quarryTool,sharedBasic,woodBootstrap,false); }
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap,boolean timber) { pickaxe(h,mine,missingFurnace,narrow,quarryTool,sharedBasic,woodBootstrap,timber,false); }
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap,boolean timber,boolean woodFuel) {
+        pickaxe(h,mine,missingFurnace,narrow,quarryTool,sharedBasic,woodBootstrap,timber,woodFuel,false);
+    }
+    static void handTimberPickaxe(GameTestHelper h) {
+        pickaxe(h,true,false,false,true,false,true,true,false,true);
+    }
+    private static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap,boolean timber,boolean woodFuel,boolean parkHand) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         if(mine) {
@@ -106,6 +112,10 @@ public class CraftAcquisitionTests {
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         folk.getInventory().setItem(0,namedRaw.copy());folk.getInventory().setItem(1,namedIngots.copy());
         folk.getInventory().setItem(2,namedPick.copy());folk.getInventory().setItem(3,new ItemStack(Items.TORCH,4));
+        if(parkHand) {
+            folk.getInventory().setItem(3,new ItemStack(Items.FLINT,7));
+            folk.getInventory().setItem(15,new ItemStack(Items.TORCH,4));
+        }
         var namedFurnace=named(Items.FURNACE,1,"Keep personal furnace");
         var namedCobble=named(Items.COBBLESTONE,8,"Keep personal stone");
         if(missingFurnace) {
@@ -130,6 +140,8 @@ public class CraftAcquisitionTests {
             for(int x=17;x<=19;x++)for(int z=5;z<=7;z++)if(x!=18||z!=6)h.setBlock(x,4,z,Blocks.OAK_LEAVES);
         }
         boolean[] timberReload={false};
+        int[] fullBarGeneration={-1}, flint={0};
+        boolean[] parkedFlint={false}, resumedFullBar={false};
         boolean[] basicReload={false};
         boolean[] quarryReload={false};
         boolean[] sent={false},reloaded={false},walkReloaded={false};int[] generation={0},walkGeneration={-1};
@@ -156,7 +168,29 @@ public class CraftAcquisitionTests {
         });
         h.onEachTick(()->{
             if(!sent[0])return;
-            if(timber&&!timberReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];local w=r and r.toolPreparation;return w and w.timber and forestry.pendingCut()~=nil and countItem('^oak_log$')>1 or false"))) {ReloadCoordinator.request("lua");timberReload[0]=true;}
+            if(parkHand && !timberReload[0]) {
+                int stillStanding = 0;
+                for(int y=1;y<=4;y++) if(h.getBlockState(new BlockPos(18,y,6)).is(Blocks.OAK_LOG)) stillStanding++;
+                if(stillStanding>0 && stillStanding<4 && "true".equals(WayfolkTests.lua(name,
+                        "local c=forestry.pendingCut();return c~=nil and c.hand==true"))) {
+                    for(int slot=0;slot<9;slot++) if(folk.getInventory().getItem(slot).isEmpty()) {
+                        folk.getInventory().setItem(slot,new ItemStack(Items.FLINT));
+                        flint[0]++;
+                    }
+                    fullBarGeneration[0]=ReloadCoordinator.generation();
+                    ReloadCoordinator.request("lua");
+                    timberReload[0]=true;
+                }
+            }
+            if(parkHand && timberReload[0] && "true".equals(WayfolkTests.lua(name,
+                    "local c=forestry.pendingCut();return c~=nil and c.hand==true"))) {
+                for(int slot=9;slot<36;slot++) {
+                    var stack=folk.getInventory().getItem(slot);
+                    if(stack.is(Items.FLINT)&&stack.getCount()==7) parkedFlint[0]=true;
+                }
+                if(WayfolkTests.reloaded(h,folk,fullBarGeneration[0])) resumedFullBar[0]=true;
+            }
+            if(timber&&!parkHand&&!timberReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];local w=r and r.toolPreparation;return w and w.timber and forestry.pendingCut()~=nil and countItem('^oak_log$')>1 or false"))) {ReloadCoordinator.request("lua");timberReload[0]=true;}
             if(woodBootstrap&&!basicReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];local w=r and r.toolPreparation;return w and w.upgrade and countItem('^oak_planks$')>0 and countItem('^wooden_pickaxe$')==0 or false"))) {ReloadCoordinator.request("lua");basicReload[0]=true;}
             if(quarryTool&&!quarryReload[0]&&"true".equals(WayfolkTests.lua(name,"return (memory.get('surface_stone_mined') or 0)>0 and memory.get('surface_stone_batch')~=nil"))) {ReloadCoordinator.request("lua");quarryReload[0]=true;}
             if(missingFurnace) {
@@ -206,13 +240,22 @@ public class CraftAcquisitionTests {
             if(timber) {
                 h.assertTrue(timberReload[0],"owned timber cut was not actually interrupted");
                 h.assertTrue(ItemStack.matches(stock.getItem(6),namedSaplings)&&plain(stock,Items.OAK_SAPLING)==1,"named source saplings moved or ordinary replant withdrawal was not exactly one");
-                h.assertTrue(ItemStack.matches(destination.getItem(0),namedAxe)&&plain(destination,Items.STONE_AXE)==0,"shared ordinary axe was not fetched exactly once or named axe moved");
+                h.assertTrue(ItemStack.matches(destination.getItem(0),namedAxe)
+                    &&plain(destination,Items.STONE_AXE)==(parkHand?1:0),"named or ordinary axe moved unexpectedly");
                 h.assertBlockPresent(Blocks.OAK_SAPLING,new BlockPos(18,1,6));
                 for(int y=2;y<=4;y++)h.assertBlockPresent(Blocks.AIR,new BlockPos(18,y,6));
                 h.assertTrue(plain(stock,Items.OAK_LOG)+plain(folk.getInventory(),Items.OAK_LOG)==2,"four tree logs minus two actual recipe inputs not conserved");
-                h.assertTrue(folk.getInventory().items.stream().anyMatch(v->v.is(Items.STONE_AXE)&&!v.hasCustomHoverName()&&v.getDamageValue()==4),"four actual trunk axe uses not retained");
+                if(parkHand) {
+                    h.assertTrue(parkedFlint[0]&&resumedFullBar[0],"the interrupted hand cut did not park its ordinary flint and resume after reload");
+                    h.assertTrue(WayfolkTests.count(name,Items.FLINT)==7+flint[0]&&plain(folk.getInventory(),Items.STONE_AXE)==0,
+                        "fixture filler changed or an axe replaced the hand cut");
+                } else {
+                    h.assertTrue(folk.getInventory().items.stream().anyMatch(v->v.is(Items.STONE_AXE)&&!v.hasCustomHoverName()&&v.getDamageValue()==4),"four actual trunk axe uses not retained");
+                }
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local l=memory.get('forestry_ledger');return l and l.felled==1 and l.planted==1 and forestry.pendingCut()==nil and memory.get('requests')[2].toolPreparation==nil")),"timber/replant/tool ownership was not settled");
-                System.out.println("PASS same private iron goal from natural timber: four actual trunk breaks/replant -> two ordinary log recipes -> wood/stone/iron tool progression; shared plain axe and one replant sapling fetched with named source stock retained, no supplied ordinary logs/sticks, original named/reserved/private receipts retained through owned-cut reload");
+                System.out.println(parkHand
+                    ?"PASS full hotbar during hand cut: ordinary flint parked intact, original four trunk cuts/replant and iron pick delivered across reload, named stock and both axes retained"
+                    :"PASS same private iron goal from natural timber: four actual trunk breaks/replant -> two ordinary log recipes -> wood/stone/iron tool progression; shared plain axe and one replant sapling fetched with named source stock retained, no supplied ordinary logs/sticks, original named/reserved/private receipts retained through owned-cut reload");
             }
             if(woodFuel) {
                 h.assertTrue(ItemStack.matches(stock.getItem(6),namedLog)&&ItemStack.matches(stock.getItem(7),namedCoal),"named wood or fuel changed");
