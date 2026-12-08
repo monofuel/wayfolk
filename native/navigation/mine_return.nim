@@ -4,7 +4,7 @@ import
   std/[math, options, sets],
   ../structure_skills/building,
   ../terrain_skills,
-  passage_search
+  ./[passage_search, resource_search]
 
 type
   MineSurvey* = object
@@ -16,6 +16,17 @@ type
   MineSurveyRoute* = object
     indices*: seq[int]
     points*: seq[Feet]
+
+  MineBacktrack* = object
+    `from`*, parent*: int
+    countWork*: Option[bool]
+
+  MineBacktrackOutcome* = enum
+    mineJunctionChanged, mineParentBlocked, mineParentReached
+
+const
+  MineParentRadius* = 0.8
+  MineParentHeight* = 0.6
 
 proc mineSurveyRoute*(entrance: Feet, survey: MineSurvey, historyLimit: int): Option[MineSurveyRoute] =
   ## Coverage includes abandoned branches. Only the active reached prefix leads home.
@@ -47,6 +58,28 @@ proc mineSurveyRoute*(entrance: Feet, survey: MineSurvey, historyLimit: int): Op
       route.points.add Feet(x: previous.x.float + 0.5, y: previous.y.float, z: previous.z.float + 0.5)
   if survey.center.get(previous) != previous or survey.center.isNone and cells.len > 1: return
   some(route)
+
+proc planMineBacktrack*(route: MineSurveyRoute, countWork: Option[bool],
+    spent, limit: int): Option[MineBacktrack] =
+  ## Choose the preceding reached junction inside the original work allowance.
+  if route.indices.len < 2 or (countWork.get(false) and spent >= limit): return
+  some(MineBacktrack(`from`: route.indices[^1], parent: route.indices[^2], countWork: countWork))
+
+proc mineBacktrackTarget*(route: MineSurveyRoute, pending: MineBacktrack): Option[Feet] =
+  ## Match the two saved indices to the current reached prefix.
+  if route.indices.len >= 2 and route.indices[^1] == pending.`from` and route.indices[^2] == pending.parent:
+    some(route.points[^2])
+  else:
+    none(Feet)
+
+proc mineBacktrackOutcome*(route: MineSurveyRoute, pending: MineBacktrack,
+    target: Feet, actual: Option[Feet], grounded, moved: bool): MineBacktrackOutcome =
+  ## Allow a route pop only for the same observed parent and real grounded arrival.
+  if route.mineBacktrackTarget(pending) != some(target): return mineJunctionChanged
+  if not moved or actual.isNone or
+      not groundedResourcePoint(actual.get(), target, grounded, MineParentRadius, MineParentHeight):
+    return mineParentBlocked
+  mineParentReached
 
 proc distance(a, b: Feet): float =
   ## Use the actual block height when comparing routes out of a shaft.

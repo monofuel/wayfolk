@@ -1409,14 +1409,7 @@ end
 -- useful parents. Those walks consume this pass's existing work allowance;
 -- they neither append history nor invent a new traversal leg.
 local function beginSurveyBacktrack(request,countWork)
-  local explore=request.explore
-  local route=explore and surveyRoute(request,explore)
-  if not route or #route<2 then return request,false end
-  if countWork and (explore.workHops or explore.hops or 0)+(request.prospect and request.prospect.work or 0)>=mining.explore.hops then
-    return request,false
-  end
-  explore.route,explore.pathSchema=route,1
-  explore.backtrack={from=route[#route],parent=route[#route-1],countWork=countWork}
+  if not nativeBeginMineBacktrack(request,countWork,mining.explore.memory,mining.explore.hops) then return request,false end
   saveRequest(request)
   return request,true
 end
@@ -1424,16 +1417,11 @@ end
 -- Commit the route pop only after actual grounded arrival at the parent.
 -- Re-entry above may follow a reached prefix; global coverage stays intact.
 local function finishSurveyBacktrack(request)
-  local explore=request.explore
-  local route,points=surveyRoute(request,explore)
-  local pending=explore.backtrack
-  if not route or #route<2 or not pending or pending.from~=route[#route] or pending.parent~=route[#route-1] then
-    return request,false,"the recorded mine junction changed"
-  end
+  local pending,p=nativeMineBacktrackTarget(request,mining.explore.memory)
+  if not pending then return request,false,"the recorded mine junction changed" end
   local priority=readyRequest()
   if priority and priority.id~=request.id then return request,nil end
-  local p=points[#route-1]
-  local arrived=me.onGround and distanceTo(p.x,p.z)<=0.8 and math.abs(me.y-p.y)<=0.6
+  local arrived=nativeGroundedResourcePoint(p,me,0.8,0.6)
   if not arrived then
     status("returning to a recorded mine junction")
     jobs.checkpoint({phase="returning to a recorded mine junction",request=request.id,target=p})
@@ -1441,26 +1429,15 @@ local function finishSurveyBacktrack(request)
     if arrived and not me.onGround then waitUntil(function() return me.onGround end,20) end
   end
   request=loadRequest(request.id)
-  explore=request.explore
-  route=surveyRoute(request,explore)
-  if not route or #route<2 or route[#route]~=pending.from or route[#route-1]~=pending.parent or
-      not explore.backtrack or explore.backtrack.from~=pending.from or explore.backtrack.parent~=pending.parent then
-    return request,false,"the recorded mine junction changed"
-  end
-  if not arrived or not me.onGround or distanceTo(p.x,p.z)>0.8 or math.abs(me.y-p.y)>0.6 then
-    explore.approachBlocked={leg=#route-1,x=p.x,y=p.y,z=p.z}
+  local outcome=nativeFinishMineBacktrack(request,pending,p,me,arrived,mining.explore.memory)
+  if outcome=="mineJunctionChanged" then return request,false,"the recorded mine junction changed" end
+  if outcome=="mineParentBlocked" then
     saveRequest(request)
     return request,false,"the recorded passage to an earlier mine junction is blocked"
   end
-  table.remove(route)
-  local parent=explore.visited[route[#route]]
-  explore.route,explore.pathSchema=route,1
-  explore.center={x=parent.x,y=parent.y,z=parent.z}
-  if pending.countWork then explore.workHops=(explore.workHops or 0)+1 end
-  explore.backtrack,explore.approachBlocked=nil,nil
-  explore.approachNext=#route+1
-  mineReturn.capture(request,explore)
+  mineReturn.capture(request,request.explore)
   saveRequest(request)
+  local parent=request.explore.center
   log("mining request "..request.id..": returned to a recorded junction at "..parent.x..","..parent.y..","..parent.z)
   return request,true
 end

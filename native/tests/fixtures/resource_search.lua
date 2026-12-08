@@ -48,6 +48,43 @@ do
 end
 
 do
+  local first={x=0,y=64,z=0}
+  local abandoned={x=3,y=64,z=0}
+  local junction={x=0,y=64,z=3,tag='original'}
+  local leaf={x=0,y=64,z=6}
+  local explore={visited={first,abandoned,junction,leaf},center=leaf,route={1,3,4},
+    pathSchema=1,hops=3,workHops=4,approachNext=4}
+  local request={target={x=.4,y=64,z=.5},explore=explore,prospect={work=2}}
+  assert(not nativeBeginMineBacktrack(request,true,24,6) and explore.backtrack==nil)
+  explore.workHops=3
+  assert(nativeBeginMineBacktrack(request,true,24,6))
+  local pending,target=nativeMineBacktrackTarget(request,24)
+  assert(pending.from==4 and pending.parent==3 and pending.countWork and target.z==3.5)
+  local saved={from=4,parent=3,countWork=true}
+  assert(nativeFinishMineBacktrack(request,saved,target,{x=.5,y=64,z=3.5,onGround=false},true,24)=='mineParentBlocked')
+  assert(nativeFinishMineBacktrack(request,saved,target,{x=.5,y=64,onGround=true},true,24)=='mineParentBlocked')
+  assert(explore.approachBlocked.leg==2 and explore.approachBlocked.z==3.5
+    and explore.backtrack==pending and explore.workHops==3 and #explore.route==3)
+  pending.countWork=false
+  assert(nativeFinishMineBacktrack(request,saved,target,{x=.5,y=64,z=3.5,onGround=true},true,24)=='mineJunctionChanged')
+  pending.countWork=true
+  assert(nativeFinishMineBacktrack(request,saved,{x=.5,y=64,z=1.5},{x=.5,y=64,z=3.5,onGround=true},true,24)=='mineJunctionChanged')
+  assert(nativeFinishMineBacktrack(request,saved,target,{x=.5,y=64,z=3.5,onGround=true},true,24)=='mineParentReached')
+  assert(not explore.backtrack and not explore.approachBlocked and explore.pathSchema==1 and explore.approachNext==3)
+  assert(explore.route[1]==1 and explore.route[2]==3 and #explore.route==2 and explore.center.z==3)
+  assert(#explore.visited==4 and explore.visited[2]==abandoned and explore.visited[3].tag=='original'
+    and explore.hops==3 and explore.workHops==4 and request.prospect.work==2)
+  assert(nativeFinishMineBacktrack(request,saved,target,{x=.5,y=64,z=3.5,onGround=true},true,24)=='mineJunctionChanged')
+
+  local legacy={target=request.target,explore={visited={first,junction},center=junction,hops=1}}
+  assert(nativeBeginMineBacktrack(legacy,nil,24,6))
+  local old,entrance=nativeMineBacktrackTarget(legacy,24)
+  assert(old.from==2 and old.parent==1 and old.countWork==nil and entrance.x==.4)
+  assert(nativeFinishMineBacktrack(legacy,old,entrance,{x=.4,y=64,z=.5,onGround=true},true,24)=='mineParentReached')
+  assert(legacy.explore.workHops==nil and legacy.explore.hops==1 and #legacy.explore.visited==2)
+end
+
+do
   local origin={x=5.5,y=64,z=4.5,onGround=true}
   local here={x=32.54,y=60,z=4.5,onGround=true}
   local a={returnTo=origin,search={workHops=6,flatHops=4,visited={origin,here}},step={count=3,harvested=1}}

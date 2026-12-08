@@ -248,18 +248,19 @@ iterator surveyEntries(L: PState, array: cint, limit: int): cint =
     yield L.absIndex(-1)
     L.pop()
 
-proc readMineSurvey(L: PState, limit: int): MineSurvey =
-  if L.getfield(2, "visited") != TTABLE: raise newException(LuaError, "missing mine survey history")
+proc readMineSurvey(L: PState, explore: cint, limit: int): MineSurvey =
+  ## Decode ordered observations and active route indices without mutating the save.
+  if L.getfield(explore, "visited") != TTABLE: raise newException(LuaError, "missing mine survey history")
   for entry in L.surveyEntries(L.absIndex(-1), limit):
     if L.kind(entry) != TTABLE: raise newException(LuaError, "invalid reached survey cell")
     result.visited.add L.surveyCell(entry)
   L.pop()
-  case L.getfield(2, "center")
+  case L.getfield(explore, "center")
   of TNIL: discard
   of TTABLE: result.center = some(L.surveyCell(L.absIndex(-1)))
   else: raise newException(LuaError, "invalid mine survey center")
   L.pop()
-  case L.getfield(2, "route")
+  case L.getfield(explore, "route")
   of TNIL: discard
   of TTABLE:
     var indices: seq[int]
@@ -269,23 +270,25 @@ proc readMineSurvey(L: PState, limit: int): MineSurvey =
     result.indices = some(indices)
   else: raise newException(LuaError, "invalid mine survey route")
   L.pop()
-  result.schema = L.optionalInt(2, "pathSchema").map(proc (x: int64): int = x.int)
-  result.hops = L.optionalInt(2, "hops").map(proc (x: int64): int = x.int)
+  result.schema = L.optionalInt(explore, "pathSchema").map(proc (x: int64): int = x.int)
+  result.hops = L.optionalInt(explore, "hops").map(proc (x: int64): int = x.int)
 
-proc luaMineSurveyRoute(L: PState): cint {.cdecl.} =
-  ## Keep index validation and coordinate translation independent of movement.
+proc observedMineRoute(L: PState, target, explore: cint, limit: int): Option[MineSurveyRoute] =
+  ## An incomplete or incompatible saved route does not establish a parent.
   let top = L.gettop()
-  var route: Option[MineSurveyRoute]
   try:
-    if L.kind(1) == TTABLE and L.kind(2) == TTABLE:
-      let limit = L.toInt(3).int
-      let entrance = Feet(x: L.observedCoordinate(1, "x"), y: L.observedCoordinate(1, "y"),
-        z: L.observedCoordinate(1, "z"))
-      route = mineSurveyRoute(entrance, L.readMineSurvey(limit), limit)
+    if L.kind(target) == TTABLE and L.kind(explore) == TTABLE:
+      let entrance = Feet(x: L.observedCoordinate(target, "x"), y: L.observedCoordinate(target, "y"),
+        z: L.observedCoordinate(target, "z"))
+      result = mineSurveyRoute(entrance, L.readMineSurvey(explore, limit), limit)
   except ValueError, LuaError:
     discard
   finally:
     L.settop(top)
+
+proc luaMineSurveyRoute(L: PState): cint {.cdecl.} =
+  ## Keep index validation and coordinate translation independent of movement.
+  let route = L.observedMineRoute(1, 2, L.toInt(3).int)
   if route.isNone:
     L.pushnil()
     return 1
@@ -293,6 +296,113 @@ proc luaMineSurveyRoute(L: PState): cint {.cdecl.} =
   L.pushRecord(confirmed.indices)
   L.pushRecord(confirmed.points)
   2
+
+proc requestMineRoute(L: PState, request, explore: cint, limit: int): Option[MineSurveyRoute] =
+  ## Use the request's original entrance, even when its reached center has moved.
+  discard L.getfield(request, "target")
+  result = L.observedMineRoute(L.gettop(), explore, limit)
+  L.pop()
+
+proc optionalBool(L: PState, table: cint, name: cstring): Option[bool] =
+  ## Preserve an omitted legacy flag independently of an explicit false.
+  if L.getfield(table, name) == TBOOLEAN: result = some(L.toBool(-1))
+  L.pop()
+
+proc readMineBacktrack(L: PState, pending: cint): Option[MineBacktrack] =
+  ## Read the exact pending request instead of reconstructing it from fresh indices.
+  if L.kind(pending) != TTABLE: return
+  let (leaf, parent) = (L.intField(pending, "from"), L.intField(pending, "parent"))
+  if leaf.isSome and parent.isSome:
+    result = some(MineBacktrack(`from`: leaf.get(), parent: parent.get(),
+      countWork: L.optionalBool(pending, "countWork")))
+
+proc writeMineRoute(L: PState, explore: cint, indices: seq[int]) =
+  ## Persist the current route with its existing schema, retaining coverage rows.
+  L.pushRecord(indices)
+  L.setfield(explore, "route")
+  L.pushinteger(1)
+  L.setfield(explore, "pathSchema")
+
+proc beginMineBacktrack(L: PState): bool =
+  ## Start a recorded parent move without crediting any motion or changing history.
+  if L.getfield(1, "explore") != TTABLE: return false
+  let explore = L.gettop()
+  let route = L.requestMineRoute(1, explore, L.toInt(3).int)
+  if route.isNone: return false
+  let countWork = if L.kind(2) == TBOOLEAN: some(L.toBool(2)) else: none(bool)
+  var spent = L.intField(explore, "workHops").get(L.intField(explore, "hops").get(0))
+  if L.getfield(1, "prospect") == TTABLE: spent += L.intField(-1, "work").get(0)
+  let pending = route.get().planMineBacktrack(countWork, spent, L.toInt(4).int)
+  if pending.isNone: return false
+  L.writeMineRoute(explore, route.get().indices)
+  L.pushRecord(pending.get())
+  L.setfield(explore, "backtrack")
+  true
+
+proc luaBeginMineBacktrack(L: PState): cint {.cdecl.} =
+  ## Schedule the previous actual junction in the durable survey.
+  L.pushbool(L.beginMineBacktrack())
+  1
+
+proc luaMineBacktrackTarget(L: PState): cint {.cdecl.} =
+  ## Return the saved pending row and the observed parent for the actor to walk toward.
+  if L.getfield(1, "explore") == TTABLE:
+    let explore = L.gettop()
+    let route = L.requestMineRoute(1, explore, L.toInt(2).int)
+    discard L.getfield(explore, "backtrack")
+    let pending = L.readMineBacktrack(L.gettop())
+    if route.isSome and pending.isSome:
+      let target = route.get().mineBacktrackTarget(pending.get())
+      if target.isSome:
+        L.pushRecord(target.get())
+        return 2
+  L.pushnil()
+  1
+
+proc observedFeet(L: PState, index: cint): Option[Feet] =
+  ## Keep absent actor coordinates distinct from a legitimate position at zero.
+  L.observedRoutePoint(index).map(proc (p: RoutePoint): Feet = Feet(x: p.x, y: p.y, z: p.z))
+
+proc finishMineBacktrack(L: PState): MineBacktrackOutcome =
+  ## Revalidate the original pending move before changing the current route.
+  if L.getfield(1, "explore") != TTABLE: return mineJunctionChanged
+  let explore = L.gettop()
+  let route = L.requestMineRoute(1, explore, L.toInt(6).int)
+  let pending = L.readMineBacktrack(2)
+  discard L.getfield(explore, "backtrack")
+  if route.isNone or pending.isNone or L.readMineBacktrack(L.gettop()) != pending: return mineJunctionChanged
+  let target = L.observedFeet(3)
+  if target.isNone: return mineJunctionChanged
+  let path = route.get()
+  result = path.mineBacktrackOutcome(pending.get(), target.get(), L.observedFeet(4),
+    L.kind(4) == TTABLE and L.boolField(4, "onGround"), L.toBool(5))
+  case result
+  of mineJunctionChanged: discard
+  of mineParentBlocked:
+    L.pushRecord(target.get())
+    L.keyNumber("leg", path.indices.len - 1)
+    L.setfield(explore, "approachBlocked")
+  of mineParentReached:
+    let parent = pending.get()
+    discard L.getfield(explore, "visited")
+    discard L.geti(-1, parent.parent)
+    let (x, y, z) = L.surveyCell(L.gettop())
+    L.writeMineRoute(explore, path.indices[0 ..< path.indices.high])
+    L.pushRecord(BlockPosition(x: x, y: y, z: z))
+    L.setfield(explore, "center")
+    if parent.countWork.get(false):
+      L.pushinteger(L.intField(explore, "workHops").get(0) + 1)
+      L.setfield(explore, "workHops")
+    for field in ["backtrack", "approachBlocked"]:
+      L.pushnil()
+      L.setfield(explore, field.cstring)
+    L.pushinteger(path.indices.len)
+    L.setfield(explore, "approachNext")
+
+proc luaFinishMineBacktrack(L: PState): cint {.cdecl.} =
+  ## Publish whether a parent move was reached, blocked or superseded.
+  L.pushRecord(L.finishMineBacktrack())
+  1
 
 proc luaMineReturnBaseFloor(L: PState): cint {.cdecl.} =
   ## Request fresh support on the recorded home floor without consulting chest state.
@@ -378,6 +488,9 @@ proc registerPassages*(L: PState) =
   L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
   L.register("nativeAscendingMineReturn", luaAscendingMineReturn)
   L.register("nativeMineSurveyRoute", luaMineSurveyRoute)
+  L.register("nativeBeginMineBacktrack", luaBeginMineBacktrack)
+  L.register("nativeMineBacktrackTarget", luaMineBacktrackTarget)
+  L.register("nativeFinishMineBacktrack", luaFinishMineBacktrack)
   L.register("nativeMineReturnBaseFloor", luaMineReturnBaseFloor)
   L.register("nativePlanResourceBacktrack", luaPlanResourceBacktrack)
   L.register("nativeCommitResourceBacktrack", luaCommitResourceBacktrack)
