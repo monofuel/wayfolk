@@ -41,8 +41,8 @@ proc definitions*(): seq[FunctionTool] =
   ## Describe the clean read-only tools available to companions.
   @[
     functionTool(ChestReadTool,
-      "Count an item across all ordinary loaded Minecraft chests (no registration or permissions needed). Pass empty string for all items, or an item ID like wheat, oak_log, cobblestone, pickaxes, or seeds.",
-      [("item", stringArgument("Minecraft item ID, pickaxes, seeds, or empty string for everything."))],
+      "Count an item across all ordinary loaded Minecraft chests (no registration or permissions needed). Pass empty string for all items, a category (logs, planks, wood, fuel, pickaxes, axes, shovels, swords, seeds), or an item ID like wheat, cobblestone, stick, or coal.",
+      [("item", stringArgument("Minecraft item ID, category (logs, planks, wood, fuel, pickaxes, seeds), or empty string for everything."))],
       ["item"]),
     functionTool("inspect_self",
       "Read your current position, carried inventory, and active task or mode.",

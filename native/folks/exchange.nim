@@ -117,7 +117,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     tool_choice: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")),
     input: some(@[message("system", ChatPrompt)]))
-  body.input.get().add message("user", "Game-supplied conversation context: " & toJson(job.context))
+  body.input.get().add message("user",
+    "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
+    toJson(job.context))
   if job.transcript.legacyText.isSome:
     body.input.get().add message("user", job.transcript.legacyText.get())
   else:

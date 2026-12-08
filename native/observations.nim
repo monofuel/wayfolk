@@ -41,6 +41,16 @@ proc storageItem(arguments: StorageReadArguments): string =
   of "sugarcane": result = "sugar_cane"
   of "pickaxe": result = "pickaxes"
   of "seed": result = "seeds"
+  of "log": result = "logs"
+  of "plank": result = "planks"
+  of "axe": result = "axes"
+  of "shovel": result = "shovels"
+  of "sword": result = "swords"
+  of "sticks": result = "stick"
+  of "torches": result = "torch"
+  of "iron_ingots": result = "iron_ingot"
+  of "gold_ingots": result = "gold_ingot"
+  of "diamonds": result = "diamond"
   else: discard
   if result.len > 128 or (result.len > 0 and not result.allCharsInSet({'a'..'z', '0'..'9', '_'})):
     raise newException(ValueError, "item must be an exact Minecraft item identifier")
@@ -50,7 +60,7 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
   case request.read.kind
   of readStockTool:
     let item = storageItem(request.read.stock)
-    let validate = item notin ["", "pickaxes", "seeds"]
+    let validate = item notin ["", "pickaxes", "seeds", "logs", "planks", "wood", "fuel", "axes", "shovels", "swords"]
     result = Observation(kind: obStock, request: request, stock: LoadedChestRead(item: item),
       itemValidation: validate, queries: @[selectItem(item)])
     if validate: result.queries.add selectItem(item)

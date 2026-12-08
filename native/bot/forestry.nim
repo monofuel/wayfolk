@@ -18,6 +18,22 @@ proc isGround(name: string): bool =
   ## Identify natural soil blocks under a tree stump.
   name in ["dirt", "grass_block", "podzol", "coarse_dirt", "rooted_dirt", "moss_block", "mud", "mycelium"]
 
+proc isBuildingBlock(name: string): bool =
+  ## Detect player-placed structural blocks so forestry never chops a house or fence.
+  if name == "" or name in ["air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern"]:
+    return false
+  if name.endsWith("_planks") or name.endsWith("_stairs") or name.endsWith("_slab") or
+     name.endsWith("_door") or name.endsWith("_trapdoor") or name.endsWith("_fence") or
+     name.endsWith("_fence_gate") or name.endsWith("_wall") or name.endsWith("_glass") or
+     name.endsWith("_glass_pane") or name.endsWith("_bed") or name.endsWith("_sign") or
+     name.endsWith("_wall_sign") or name.endsWith("_wool") or name.endsWith("_carpet") or
+     name.startsWith("stripped_"):
+    return true
+  name in ["cobblestone", "mossy_cobblestone", "stone_bricks", "bricks", "glass", "glass_pane",
+    "crafting_table", "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
+    "torch", "wall_torch", "lantern", "soul_lantern", "bookshelf", "ladder", "campfire",
+    "anvil", "enchanting_table", "brewing_stand", "iron_bars"]
+
 proc parseBlockScan(rawJson: string): seq[BlockPos] =
   ## Parse BlockDiscovery JSON rows into block positions.
   try:
@@ -99,20 +115,30 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       dec base.y
     let below = blocks.getOrDefault((base.x, base.y - 1, base.z))
     var trunk: seq[BlockPos]
+    var allClusterLogs: seq[BlockPos]
     var sawLeaves = false
+    var nearBuilding = false
     for dy in 0..7:
-      for dx in -1..1:
-        for dz in -1..1:
+      for dx in -2..2:
+        for dz in -2..2:
           let p: BlockPos = (base.x + dx, base.y + dy, base.z + dz)
           let b = blocks.getOrDefault(p)
-          if isNaturalLog(b) and (task.species == "" or b == task.species):
-            if dx == 0 and dz == 0 or (abs(dx) + abs(dz) <= 1 and dy <= 4):
+          if isBuildingBlock(b) and dy <= 5:
+            nearBuilding = true
+          elif isNaturalLog(b):
+            allClusterLogs.add p
+            if (task.species == "" or b == task.species) and
+                (dx == 0 and dz == 0 or (abs(dx) + abs(dz) <= 1 and dy <= 4)):
               trunk.add p
-          elif isLeaves(b):
+          elif isLeaves(b) and abs(dx) <= 2 and abs(dz) <= 2:
             sawLeaves = true
-    # Protect player builds: require either natural soil below or leaves attached.
-    if trunk.len == 0 or (not isGround(below) and not sawLeaves):
+    # Protect player builds: require BOTH natural soil below AND attached leaves,
+    # and reject any log column adjacent to building blocks (planks, cobble, glass, doors, etc.).
+    if trunk.len == 0 or not isGround(below) or not sawLeaves or nearBuilding:
       task.skippedTrees.add seed
+      for p in allClusterLogs:
+        if p notin task.skippedTrees:
+          task.skippedTrees.add p
       inc task.candidateIdx
       if task.candidateIdx >= task.candidates.len:
         task.forestPhase = fsScan

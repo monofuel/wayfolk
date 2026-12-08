@@ -83,8 +83,20 @@ final class LoadedChests {
                         if (stack.isEmpty()) continue;
                         var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
                         String id = key.getNamespace().equals("minecraft") ? key.getPath() : key.toString();
-                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && stack.getItem() instanceof PickaxeItem)
-                            && !(item.equals("seeds") && key.getPath().endsWith("_seeds"))) continue;
+                        String path = key.getPath();
+                        boolean categoryMatch = switch (item) {
+                            case "pickaxes" -> stack.getItem() instanceof PickaxeItem;
+                            case "seeds" -> path.endsWith("_seeds");
+                            case "logs" -> path.endsWith("_log") || path.endsWith("_stem");
+                            case "planks" -> path.endsWith("_planks");
+                            case "wood" -> path.endsWith("_log") || path.endsWith("_planks") || path.endsWith("_stem");
+                            case "fuel" -> path.equals("coal") || path.equals("charcoal") || path.equals("coal_block") || path.equals("blaze_rod");
+                            case "axes" -> path.endsWith("_axe");
+                            case "shovels" -> path.endsWith("_shovel");
+                            case "swords" -> path.endsWith("_sword");
+                            default -> false;
+                        };
+                        if (!item.isEmpty() && !id.equals(item) && !categoryMatch) continue;
                         counts.merge(id, (long) stack.getCount(), Long::sum);
                     }
                 }

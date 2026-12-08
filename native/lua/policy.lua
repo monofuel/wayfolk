@@ -3,9 +3,10 @@
 -- Edit this file live while Minecraft runs; it hot-reloads in under a second.
 
 local ACTIONS = {
-  harvest_trees = "Chop nearby natural trees, pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
+  harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
   build_building = "Construct a survival building using real materials (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, or storage_building. Optional x, y, z.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
+  smelt_item = "Smelt items in a nearby furnace (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal. Set items to [{item, count}] or name + count.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -57,10 +58,10 @@ function on_chat(senderId, sender, text, key, recipient, actor)
 
   local task = bot.task()
   local hint = string.format(
-    "You are %s at (%.1f, %.1f, %.1f). Current task: %s (%s). " ..
-    "Ordinary Minecraft chests work without any permissions or registration.",
-    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0,
-    task.kind or "none", task.status or "idle"
+    "You are %s talking to player %s. Your position is (%.1f, %.1f, %.1f). Current task: %s (%s). " ..
+    "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished.",
+    me.displayName or me.name, sender, me.x or 0, me.y or 0, me.z or 0,
+    task.kind or "none", task.status or "idle", sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
@@ -78,7 +79,7 @@ function on_agent_action(turnKey, choice, args)
     end
     local chest = args.destination or ""
     bot.harvest_trees(count, species, chest)
-    say("On it — heading out to harvest trees.")
+    say("Task started (in progress, not finished yet): heading out to harvest " .. tostring(count) .. " logs.")
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"
     if args.x and args.y and args.z then
@@ -86,7 +87,7 @@ function on_agent_action(turnKey, choice, args)
     else
       bot.build(kind)
     end
-    say("Starting on a " .. kind:gsub("_", " ") .. " right away.")
+    say("Task started (in progress, not finished yet): building a " .. kind:gsub("_", " ") .. ".")
   elseif choice == "craft_item" then
     local entry = args.items and args.items[1]
     local item = (entry and entry.item) or args.name or ""
@@ -95,8 +96,14 @@ function on_agent_action(turnKey, choice, args)
       say("Tell me which item you'd like me to craft.")
     else
       bot.craft(item, count, speakerName)
-      say("On it — crafting " .. tostring(count) .. " " .. item .. " and bringing it over.")
+      say("Task started (in progress, not finished yet): going to gather ingredients, craft " .. tostring(count) .. " " .. item .. ", and bring it over to " .. speakerName .. ".")
     end
+  elseif choice == "smelt_item" then
+    local entry = args.items and args.items[1]
+    local item = (entry and entry.item) or args.name or "charcoal"
+    local count = (entry and entry.count) or args.count or 8
+    bot.smelt(item, count)
+    say("Task started (in progress, not finished yet): going to smelt " .. tostring(count) .. " " .. item .. " in a nearby furnace.")
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then

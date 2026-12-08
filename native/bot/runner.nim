@@ -3,7 +3,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, forestry, nav, types]
+  ./[blueprints, builder, crafting, forestry, nav, smelting, types]
 
 export types, blueprints
 
@@ -63,6 +63,10 @@ proc startCraft*(task: var BotTask, view: ActorView, item: string, count = 1,
     deliverPlayer = "", recipient = "") =
   ## Craft an item (pulling missing ingredients from ordinary chests and delivering if requested).
   startCrafting(task, view, item, count, deliverPlayer, recipient)
+
+proc startSmelt*(task: var BotTask, view: ActorView, item: string, count = 8, recipient = "") =
+  ## Smelt an item in a nearby furnace (harvesting trees automatically for charcoal if needed).
+  startSmelting(task, view, item, count, recipient)
 
 proc startChestTransfer*(task: var BotTask, view: ActorView, pos: BlockPos,
     item: string, count: int, deposit: bool, recipient = "") =
@@ -128,6 +132,16 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
         doc{"error"}.getStr("could not transfer items")
   of tkCraft:
     handleCraftReply(task, view, kind, reply)
+  of tkSmelt:
+    if task.subHarvest:
+      handleForestryReply(task, view, kind, reply)
+      if task.finished:
+        task.finished = false
+        task.subHarvest = false
+        task.logsGained = max(1, task.logsGained)
+        task.smeltPhase = smCheckChests
+    else:
+      handleSmeltReply(task, view, kind, reply)
   of tkHarvestTrees:
     handleForestryReply(task, view, kind, reply)
   of tkBuild:
@@ -221,6 +235,23 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   of tkCraft:
     stepCrafting(task, view, input, outQuery, itemIds)
 
+  of tkSmelt:
+    if task.subHarvest:
+      let gained = max(0, view.countCarried("*_log") - task.startLogs)
+      if gained >= task.logsWanted:
+        task.subHarvest = false
+        task.logsGained = gained
+        task.smeltPhase = smCheckChests
+      else:
+        stepForestry(task, view, input, outQuery)
+        if task.finished:
+          task.finished = false
+          task.subHarvest = false
+          task.logsGained = max(1, gained)
+          task.smeltPhase = smCheckChests
+    else:
+      stepSmelting(task, view, input, outQuery)
+
   of tkChestTransfer:
     if task.waitingQueryId != 0: return
     let p = task.targetPos
@@ -306,6 +337,11 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       if item == "": return (false, "Specify an item to craft.")
       startCraft(task, view, item, count, deliver, recipient)
       return (true, &"Crafting {count} {item}.")
+    of "smelt", "smelt_item":
+      let item = doc{"item"}.getStr("charcoal")
+      let count = doc{"count"}.getInt(8)
+      startSmelt(task, view, item, count, recipient)
+      return (true, &"Smelting {count} {item}.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

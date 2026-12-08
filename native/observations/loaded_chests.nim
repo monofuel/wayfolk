@@ -81,7 +81,7 @@ proc loadedStock(snapshot: LoadedChestSnapshot, wanted: string, tick: int64, reg
     breakdown: Option[ItemCounts]
   if checked > 0 or complete:
     case wanted
-    of "pickaxes":
+    of "pickaxes", "logs", "planks", "wood", "fuel", "axes", "shovels", "swords":
       var
         count: int64
         kinds: ItemCounts
@@ -92,7 +92,7 @@ proc loadedStock(snapshot: LoadedChestSnapshot, wanted: string, tick: int64, reg
             return
           count += quantity
           kinds[id] = quantity
-      totals["pickaxes"] = count
+      totals[wanted] = count
       breakdown = some(kinds)
     of "seeds":
       for id, quantity in items:

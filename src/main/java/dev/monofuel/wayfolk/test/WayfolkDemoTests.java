@@ -93,6 +93,12 @@ public final class WayfolkDemoTests {
                 helper.getLevel().setBlock(treeBase.offset(dx, 4, dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
             }
         }
+        // Place a closer log-cornered house wall on grass (NO leaves) — must NEVER be chopped!
+        BlockPos houseCorner = origin.offset(0, 0, 6);
+        for (int dy = 0; dy < 3; dy++) {
+            helper.getLevel().setBlock(houseCorner.above(dy), Blocks.OAK_LOG.defaultBlockState(), 3);
+            helper.getLevel().setBlock(houseCorner.offset(1, dy, 0), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+        }
         // Place an ordinary UNLABELED chest nearby (zero registration, zero sign, zero permissions).
         BlockPos chestPos = origin.offset(1, 0, 2);
         helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
@@ -125,7 +131,15 @@ public final class WayfolkDemoTests {
             for (int dy = 0; dy < 4; dy++) {
                 if (helper.getLevel().getBlockState(treeBase.above(dy)).is(Blocks.OAK_LOG)) remainingStanding++;
             }
+            int houseLogsIntact = 0;
+            for (int dy = 0; dy < 3; dy++) {
+                if (helper.getLevel().getBlockState(houseCorner.above(dy)).is(Blocks.OAK_LOG)) houseLogsIntact++;
+            }
             Folks.despawn(helper.getLevel().getServer(), name);
+            if (houseLogsIntact < 3) {
+                helper.fail("forestry chopped player house corner logs! intact=" + houseLogsIntact + "/3");
+                return;
+            }
             if (remainingStanding >= 4) {
                 helper.fail("bot with no axe failed to chop any trunk logs by hand");
                 return;

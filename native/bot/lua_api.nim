@@ -92,6 +92,15 @@ proc luaBotCraft(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotSmelt(L: PState): cint {.cdecl.} =
+  ## bot.smelt(item, [count]) -> smelt an item in a nearby furnace (harvesting wood for charcoal if needed).
+  let item = L.toString(1)
+  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 8
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startSmelt(cur.task, cur.lastView, item, count, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotMineBlock(L: PState): cint {.cdecl.} =
   ## bot.mine_block(x, y, z) -> walk to and mine one block.
   let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -163,13 +172,14 @@ proc luaBotRunAction(L: PState): cint {.cdecl.} =
 
 proc registerBotApi*(L: PState) =
   ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
-  L.createtable(0, 14)
+  L.createtable(0, 15)
   L.setFn("stop", luaBotStop)
   L.setFn("goto_pos", luaBotGoto)
   L.setFn("follow", luaBotFollow)
   L.setFn("harvest_trees", luaBotHarvestTrees)
   L.setFn("build", luaBotBuild)
   L.setFn("craft", luaBotCraft)
+  L.setFn("smelt", luaBotSmelt)
   L.setFn("mine_block", luaBotMineBlock)
   L.setFn("place_block", luaBotPlaceBlock)
   L.setFn("chest_put", luaBotChestPut)
