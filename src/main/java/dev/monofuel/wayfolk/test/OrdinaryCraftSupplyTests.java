@@ -14,6 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -56,6 +57,16 @@ public class OrdinaryCraftSupplyTests {
     @GameTest(templateNamespace = "wayfolk_craft_stock_changed", template = "empty16",
         timeoutTicks = 2800, batch = "craft_stock_changed")
     public static void changedOrdinaryStockReplansTheSameRequestedBench(GameTestHelper h) {
+        craftBenchAfterSourceEdit(h, false);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_craft_stock_changed", template = "empty16",
+        timeoutTicks = 2800, batch = "craft_stock_blocked")
+    public static void blockedLoadedStockReplansTheSameRequestedBench(GameTestHelper h) {
+        craftBenchAfterSourceEdit(h, true);
+    }
+
+    private static void craftBenchAfterSourceEdit(GameTestHelper h, boolean blockLid) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -100,6 +111,7 @@ public class OrdinaryCraftSupplyTests {
         ItemStack[] displaced = {ItemStack.EMPTY};
         ItemStack[] named = {ItemStack.EMPTY};
         Container[] changed = {null};
+        BlockPos[] obstructed = {null};
         h.onEachTick(() -> {
             if (changed[0] == null) {
                 var selected = WayfolkTests.lua(name, "return memory.get('fixture_selected_supply')");
@@ -107,16 +119,30 @@ public class OrdinaryCraftSupplyTests {
                 changed[0] = selected.equals("a") ? a : b;
                 displaced[0] = changed[0].getItem(0).copy();
                 h.assertTrue(displaced[0].getCount() == 4, "selected ordinary stock was touched before the edit");
-                owner.getInventory().setItem(0, displaced[0].copy());
-                named[0] = displaced[0].copy();
-                named[0].setHoverName(Component.literal("Player's named planks"));
-                changed[0].setItem(0, named[0].copy());
+                if (blockLid) {
+                    obstructed[0] = selected.equals("a") ? sourceA : sourceB;
+                    h.setBlock(obstructed[0].above(), Blocks.STONE);
+                    var pos = h.absolutePos(obstructed[0]);
+                    h.assertTrue(ChestBlock.getContainer((ChestBlock) Blocks.CHEST, h.getBlockState(obstructed[0]),
+                        h.getLevel(), pos, false) == null, "the lid obstruction did not close the actual container");
+                } else {
+                    owner.getInventory().setItem(0, displaced[0].copy());
+                    named[0] = displaced[0].copy();
+                    named[0].setHoverName(Component.literal("Player's named planks"));
+                    changed[0].setItem(0, named[0].copy());
+                }
                 WayfolkTests.lua(name, "memory.set('fixture_stock_changed',true)");
                 return;
             }
             var other = changed[0] == a ? b : a;
-            h.assertTrue(ItemStack.matches(changed[0].getItem(0), named[0])
-                && ItemStack.matches(owner.getInventory().getItem(0), displaced[0]), "changed stock left its actual owner or slot");
+            if (blockLid) {
+                h.assertTrue(ItemStack.matches(changed[0].getItem(0), displaced[0])
+                    && h.getBlockState(obstructed[0].above()).is(Blocks.STONE),
+                    "blocked stock or its obstruction changed");
+            } else {
+                h.assertTrue(ItemStack.matches(changed[0].getItem(0), named[0])
+                    && ItemStack.matches(owner.getInventory().getItem(0), displaced[0]), "changed stock left its actual owner or slot");
+            }
             var status = WayfolkTests.lua(name, "local r=memory.get('requests')[1];return r.status");
             if (status.equals("blocked")) h.fail("same bench request stopped after the observed stock edit; "
                 + WayfolkTests.lua(name, "return memory.get('requests')[1].error")

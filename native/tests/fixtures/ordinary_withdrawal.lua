@@ -85,3 +85,55 @@ do
   assert(nativeNextOrdinarySource(reserveOnly,entry)==unavailable)
   assert(#nativePlanOrdinarySource(reserveOnly,unavailable,{items={}},'coal')==0 and reserveOnly.keep==1)
 end
+
+do
+  local depleted={x=1,y=64,z=8,count=0}
+  local blocked={x=2,y=64,z=8,count=2}
+  local changed={x=3,y=64,z=8,count=6}
+  local joined={x=4,y=64,z=8,count=2}
+  local peer={x=5,y=64,z=8,count=2}
+  local entry={count=12,chests={depleted,blocked,changed,joined,peer}}
+  local supplies={oak_planks=entry}
+  local excluded={}
+  local scan=nativeStartRecipeSource(4,2,1,excluded)
+  assert(scan.deficit==5 and scan.keep==0 and not scan.replan)
+  assert(nativeNextOrdinarySource(scan,entry)==blocked)
+  nativeRejectOrdinarySource(scan,supplies,blocked,'path blocked',excluded)
+  assert(scan.replan and scan.reason=='path blocked' and excluded['2,64,8']==blocked)
+  assert(blocked.count==0 and entry.count==10)
+  nativeRejectOrdinarySource(scan,supplies,blocked,'container unavailable',excluded)
+  assert(scan.reason=='container unavailable' and entry.count==10)
+
+  assert(nativeNextOrdinarySource(scan,entry)==changed)
+  local view={items={
+    {item='oak_planks',slot=1,count=4,custom=true},
+    {item='oak_planks',slot=5,count=3,custom=false},
+  }}
+  local takes=nativePlanOrdinarySource(scan,changed,view,'oak_planks',nil,entry)
+  assert(#takes==1 and takes[1].count==3 and takes[1].slot==5 and not takes[1].held)
+  assert(changed.count==3 and entry.count==7 and scan.deficit==5)
+  nativeApplyRecipeSourceTransfer(scan,entry,changed,view,2)
+  assert(changed.count==1 and entry.count==5 and scan.deficit==3)
+
+  assert(nativeNextOrdinarySource(scan,entry)==joined)
+  local combined={chestPeer=peer,items={{item='oak_planks',slot=0,count=3,custom=false}}}
+  takes=nativePlanOrdinarySource(scan,joined,combined,'oak_planks',nil,entry)
+  assert(#takes==1 and takes[1].count==3 and joined.count==2 and entry.count==5)
+  nativeApplyRecipeSourceTransfer(scan,entry,joined,combined,1)
+  assert(joined.count==2 and peer.count==2 and entry.count==5 and scan.deficit==2)
+  assert(nativeNextOrdinarySource(scan,entry)==peer)
+  assert(#nativePlanOrdinarySource(scan,peer,{chestPeer=joined,items=combined.items},'oak_planks',nil,entry)==0)
+  assert(not nativeNextOrdinarySource(scan,entry))
+
+  local refreshed={x=7,y=64,z=8,count=4}
+  local material={count=4,chests={refreshed}}
+  scan=nativeStartRecipeSource(4,0,0,excluded)
+  assert(nativeNextOrdinarySource(scan,material)==refreshed)
+  local empty={items={}}
+  assert(#nativePlanOrdinarySource(scan,refreshed,empty,'oak_planks',nil,material)==0)
+  assert(scan.replan and not scan.reason and refreshed.count==0 and material.count==0)
+  refreshed.count=4
+  material.count=4
+  scan=nativeStartRecipeSource(4,0,0)
+  assert(#nativePlanOrdinarySource(scan,refreshed,empty,'oak_planks',nil,material)==0 and not scan.replan)
+end

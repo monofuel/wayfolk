@@ -324,18 +324,24 @@ proc luaNextOrdinarySource(L: PState): cint {.cdecl.} =
   let
     deficit = L.intField(1, "deficit").get()
     keep = L.intField(1, "keep").get()
-    ordinal = L.intField(1, "ordinal").get(0) + 1
+    skipDepleted = L.boolField(1, "recipe")
   if (deficit > 0 or keep > 0) and L.kind(2) == TTABLE and L.getfield(2, "chests") == TTABLE:
-    if L.geti(-1, ordinal) == TTABLE:
-      L.pushinteger(ordinal)
-      L.setfield(1, "ordinal")
-      return 1
+    let sources = L.absIndex(-1)
+    var ordinal = L.intField(1, "ordinal").get(0) + 1
+    while L.geti(sources, ordinal) == TTABLE:
+      if not skipDepleted or L.quantity(-1) > 0:
+        L.pushinteger(ordinal)
+        L.setfield(1, "ordinal")
+        return 1
+      L.pop()
+      inc ordinal
   L.pushnil()
   1
 
 proc luaRejectOrdinarySource(L: PState): cint {.cdecl.} =
-  ## Preserve the first physical refusal and update only the optional current recipe census.
-  if L.kind(4) == TSTRING and L.optionalTextField(1, "reason").isNone:
+  ## Retain the scan's original refusal priority and update the optional current recipe census.
+  let recipe = L.boolField(1, "recipe")
+  if L.kind(4) == TSTRING and (recipe or L.optionalTextField(1, "reason").isNone):
     L.pushvalue(4)
     L.setfield(1, "reason")
   if L.kind(5) == TTABLE:
@@ -343,6 +349,9 @@ proc luaRejectOrdinarySource(L: PState): cint {.cdecl.} =
     if L.excludeIngredientSource(2, cell):
       L.pushvalue(3)
       L.setfield(5, cell.stockKey().cstring)
+      if recipe:
+        L.pushbool(true)
+        L.setfield(1, "replan")
   0
 
 proc observedStockConnection(L: PState; connections, source, view: cint): tuple[read: ChestRead, issue: string] =
@@ -362,9 +371,34 @@ proc scanStockConnection(L: PState): tuple[read: ChestRead, issue: string] =
   result = L.observedStockConnection(L.absIndex(-1), 2, 3)
   L.pop()
 
+proc updateSingleSource(L: PState; entry, source, view: cint; remaining: int64) =
+  ## Update one census source only when the read represents a single physical inventory.
+  let single = L.getfield(view, "chestPeer") <= TNIL
+  L.pop()
+  if single:
+    L.replaceSourceCount(entry, source, remaining)
+
+proc luaStartRecipeSource(L: PState): cint {.cdecl.} =
+  ## Fetch the missing ingredients and the reserve carried into crafting.
+  let
+    needed = L.toInt(1)
+    held = L.toInt(2)
+    carried = L.toInt(3)
+    canReplan = L.toBool(4)
+  L.createtable(0, 4)
+  L.pushinteger(needed + held - carried)
+  L.setfield(-2, "deficit")
+  L.pushinteger(0)
+  L.setfield(-2, "keep")
+  L.pushbool(true)
+  L.setfield(-2, "recipe")
+  L.pushbool(canReplan)
+  L.setfield(-2, "canReplan")
+  1
+
 proc luaPlanOrdinarySource(L: PState): cint {.cdecl.} =
-  ## Plan from the current observed inventory once and carry forward its uncovered reserve.
-  L.settop(5)
+  ## Plan once from a fresh inventory, using the caller's actual reserve and census policy.
+  L.settop(6)
   if L.getfield(3, "items") != TTABLE:
     L.pushnil()
     L.pushstring("the supply chest is unavailable")
@@ -378,8 +412,18 @@ proc luaPlanOrdinarySource(L: PState): cint {.cdecl.} =
   if read == alreadyCounted:
     L.createtable(0, 0)
     return 1
-  let planned = L.planObservedWithdrawals(items, 5, L.toString(4),
-    L.intField(1, "deficit").get(), L.intField(1, "keep").get())
+  let
+    item = L.toString(4)
+    deficit = L.intField(1, "deficit").get()
+  if L.boolField(1, "recipe"):
+    let (choices, _, observed) = plannedWithdrawals(L.readOrdinaryStock(items), item, deficit, 0)
+    if L.boolField(1, "canReplan") and observed.int64 < L.quantity(2):
+      L.pushbool(true)
+      L.setfield(1, "replan")
+    L.updateSingleSource(6, 2, 3, observed.int64)
+    L.pushOrdinaryWithdrawals(choices)
+    return 1
+  let planned = L.planObservedWithdrawals(items, 5, item, deficit, L.intField(1, "keep").get())
   if planned.isNone:
     L.pushnil()
     L.pushstring("supply stack metadata is unavailable")
@@ -389,6 +433,14 @@ proc luaPlanOrdinarySource(L: PState): cint {.cdecl.} =
   L.setfield(1, "keep")
   L.pushOrdinaryWithdrawals(choices)
   1
+
+proc luaApplyRecipeSourceTransfer(L: PState): cint {.cdecl.} =
+  ## Account for the confirmed debit and outstanding carried demand before the adapter handles a transfer error.
+  let moved = L.toInt(5)
+  L.updateSingleSource(2, 3, 4, L.quantity(3) - moved)
+  L.pushinteger(L.intField(1, "deficit").get().int64 - moved)
+  L.setfield(1, "deficit")
+  0
 
 proc luaRecheckOrdinarySource(L: PState): cint {.cdecl.} =
   ## Confirm the same observed container shape and connection before the caller transfers a slot.
@@ -422,5 +474,7 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeExcludeIngredientSource", luaExcludeIngredientSource)
   L.register("nativeNextOrdinarySource", luaNextOrdinarySource)
   L.register("nativeRejectOrdinarySource", luaRejectOrdinarySource)
+  L.register("nativeStartRecipeSource", luaStartRecipeSource)
   L.register("nativePlanOrdinarySource", luaPlanOrdinarySource)
+  L.register("nativeApplyRecipeSourceTransfer", luaApplyRecipeSourceTransfer)
   L.register("nativeRecheckOrdinarySource", luaRecheckOrdinarySource)

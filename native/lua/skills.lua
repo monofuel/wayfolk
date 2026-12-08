@@ -2140,49 +2140,33 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     local plain=crafting.plainCount(ingredient)
     if plain==nil then return false,"carried ingredient metadata is unavailable" end
     local held=retained(ingredient)
-    local short=held+n-plain
     local entry=supplies[ingredient]
-    local sourceBlocker,replan
-    local connections={}
+    local scan=nativeStartRecipeSource(n,held,plain,unavailableSources)
     local function keepsReserve() return retained(ingredient)<=held end
-    for _,chest in ipairs(entry and entry.chests or {}) do
-      if short<=0 then break end
-      if chest.count>0 then
-        local view,why
-        if approachContainer(chest.x,chest.y,chest.z) then
-          view,why=inspectBlock(chest.x,chest.y,chest.z)
-        else
-          why='cannot reach a chest containing '..crafting.label(ingredient)
-        end
-        if not view or not view.items then
-          sourceBlocker=why or 'cannot inspect the chest containing '..crafting.label(ingredient)
-          if unavailableSources and nativeExcludeIngredientSource(supplies,chest) then
-            local key=chest.x..','..chest.y..','..chest.z
-            unavailableSources[key]=chest
-            replan=true
-          end
-        else
-          local first,why=storage.firstStockRead(connections,chest.x..','..chest.y..','..chest.z,view)
-          if first==nil then return false,why end
-          if first then
-            local takes,_,actual=nativeOrdinaryWithdrawals(view.items,ingredient,short)
-            if unavailableSources and actual<chest.count then replan=true end
-            -- The reached inventory can include both halves. Only a single
-            -- chest read can update one physical contribution to the census.
-            if not view.chestPeer then nativeSetIngredientSourceCount(entry,chest,actual) end
-            for _,take in ipairs(takes) do
-              local verify=storage.ordinaryWithdrawalGuard(chest,view,ingredient,take,connections,keepsReserve)
-              local moved,why=jobs.transfer("ordinary_supply",chest,ingredient,'withdraw',take.count,take.slot,nil,nil,true,verify)
-              if not view.chestPeer then nativeSetIngredientSourceCount(entry,chest,chest.count-moved) end
-              short=short-moved
-              if why then return false,why end
-            end
-          end
+    while true do
+      local chest=nativeNextOrdinarySource(scan,entry)
+      if not chest then break end
+      local view,why
+      if approachContainer(chest.x,chest.y,chest.z) then
+        view,why=inspectBlock(chest.x,chest.y,chest.z)
+      else
+        why='cannot reach a chest containing '..crafting.label(ingredient)
+      end
+      if not view or not view.items then
+        nativeRejectOrdinarySource(scan,supplies,chest,why or 'cannot inspect the chest containing '..crafting.label(ingredient),unavailableSources)
+      else
+        local takes,issue=nativePlanOrdinarySource(scan,chest,view,ingredient,nil,entry)
+        if not takes then return false,issue end
+        for _,take in ipairs(takes) do
+          local verify=storage.ordinaryWithdrawalGuard(chest,view,ingredient,take,scan.connections,keepsReserve)
+          local moved,why=jobs.transfer("ordinary_supply",chest,ingredient,'withdraw',take.count,take.slot,nil,nil,true,verify)
+          nativeApplyRecipeSourceTransfer(scan,entry,chest,view,moved)
+          if why then return false,why end
         end
       end
     end
-    if short>0 then
-      return false,sourceBlocker or "cannot collect "..crafting.label(ingredient).." from the available chests",replan
+    if scan.deficit>0 then
+      return false,scan.reason or "cannot collect "..crafting.label(ingredient).." from the available chests",scan.replan
     end
   end
   -- Resolve the worktable after fetching ingredients. A reported position
