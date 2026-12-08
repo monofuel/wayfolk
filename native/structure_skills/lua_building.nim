@@ -498,6 +498,23 @@ proc luaFinishRoadBuild(L: PState): cint {.cdecl.} =
     L.setfield(1, field.cstring)
   0
 
+proc luaRaisedRoadWork(L: PState): cint {.cdecl.} =
+  ## Bind the observed block above the recorded floor to the raised-road edit.
+  L.pushRecord(raisedRoadWork(L.roadMaterialTile(1), L.toString(2), L.toString(3)))
+  1
+
+proc luaRecessedRoadGroundWork(L: PState): cint {.cdecl.} =
+  ## Prepare the exact ground edit after the actor has reached a stance.
+  L.pushRecord(recessedRoadGroundWork(L.roadMaterialTile(1), L.toString(2)))
+  1
+
+proc luaRoadFloorHit(L: PState): cint {.cdecl.} =
+  ## Match the player's actual ray against the same pending floor and original block.
+  let target = L.observedPosition(1)
+  let hit = L.observedPosition(2)
+  L.pushbool(target.isSome and target == hit and L.textField(1, "original") == L.textField(2, "block"))
+  1
+
 proc halfStepState(L: PState): RoadHalfStepState =
   if L.kind(2) != TTABLE: return halfStepUnknown
   roadHalfStepState(L.toString(1), L.textField(2, "block"), L.textField(2, "slabType"),
@@ -712,6 +729,9 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadSlabWork", luaRoadSlabWork)
   L.register("nativeRoadTileWork", luaRoadTileWork)
   L.register("nativeFinishRoadBuild", luaFinishRoadBuild)
+  L.register("nativeRaisedRoadWork", luaRaisedRoadWork)
+  L.register("nativeRecessedRoadGroundWork", luaRecessedRoadGroundWork)
+  L.register("nativeRoadFloorHit", luaRoadFloorHit)
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)

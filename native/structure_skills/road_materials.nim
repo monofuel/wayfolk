@@ -53,6 +53,27 @@ type
     finished*, blocked*: bool
     raisedMaterial*, tool*: string
 
+  RoadFloorEditKind* = enum
+    roadEditGround = "replace road ground"
+    roadEditRaised = "remove raised road"
+    roadEditSoil = "flattening road soil"
+    roadEditLower = "restore lower road floor"
+
+  RoadFloorEdit* = object
+    kind*: RoadFloorEditKind
+    x*, y*, z*: int
+    material*, original*: string
+    cover*, slabType*: Option[string]
+    spur*: Option[bool]
+
+  RoadRecessAction* = enum
+    keepRoadBlock, clearRoadSnow, cutRoadBlock, refillRoadBlock, refuseRoadBlock
+
+  RoadRecessWork* = object
+    action*: RoadRecessAction
+    edit*: Option[RoadFloorEdit]
+    tool*, reason*: string
+
   RoadFlattenStep* = enum flattenComplete, flattenBlocked, flattenClear, flattenSoil
 
   RoadHalfStepState* = enum halfStepUnknown, halfStepChanged, halfStepBottom, halfStepDouble
@@ -155,6 +176,32 @@ proc roadRecession*(slab, above, floor: string, raised: bool): RoadRecession =
   result.finished = floor == slab and above.roadClearance and above != "snow"
   result.blocked = not above.roadClearance and result.raisedMaterial == ""
   if floor != slab and floor notin ["", "snow"]: result.tool = floor.roadGroundTool()
+
+proc raisedRoadWork*(tile: RoadMaterialTile; original, above: string): RoadRecessWork =
+  ## Resume the raised-road cut only if the same plank is still observed.
+  if above == "":
+    return RoadRecessWork(action: refuseRoadBlock, reason: "the raised road observation is unavailable")
+  if original != "":
+    if above == original:
+      let edit = RoadFloorEdit(kind: roadEditRaised, x: tile.x, y: tile.y + 1, z: tile.z,
+        material: tile.`block`, original: original)
+      return RoadRecessWork(action: cutRoadBlock, edit: some(edit), tool: "axe")
+    if not above.replaceableSite:
+      return RoadRecessWork(action: refuseRoadBlock, reason: "the raised road changed; preserving the new block")
+  if above == "snow": RoadRecessWork(action: clearRoadSnow)
+  else: RoadRecessWork(action: keepRoadBlock)
+
+proc recessedRoadGroundWork*(tile: RoadMaterialTile, observed: string): RoadRecessWork =
+  ## Identify the authorized floor cut or refill from the fresh ground observation.
+  if observed == "":
+    return RoadRecessWork(action: refuseRoadBlock, reason: "the road floor observation is unavailable")
+  if observed == tile.`block`: return RoadRecessWork(action: keepRoadBlock)
+  if observed in ["air", "snow"]: return RoadRecessWork(action: refillRoadBlock)
+  if not observed.naturalFloor and observed != "dirt_path":
+    return RoadRecessWork(action: refuseRoadBlock, reason: "road replacement would remove an unexpected block")
+  let edit = RoadFloorEdit(kind: roadEditGround, x: tile.x, y: tile.y, z: tile.z,
+    material: tile.`block`, original: observed)
+  RoadRecessWork(action: cutRoadBlock, edit: some(edit), tool: observed.roadGroundTool())
 
 proc roadRaisedReceipt*(surface, original, observed: string): RoadFloorReceipt =
   ## Continue after the actual cut, or retry only the expected old road plank.

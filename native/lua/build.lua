@@ -2727,17 +2727,18 @@ local function recessRoadTile(site,node,road)
   if old~="" then
     local fresh,reason=inspectBlock(node.x,node.y+1,node.z)
     if not fresh then return false,reason end
-    if fresh.block~=old and not replaceableSite(fresh.block) then return false,"the raised road changed; preserving the new block" end
     above=fresh.block
   end
-  if old~="" and above==old then
-    local slot=toHotbar("_axe$")
+  local raised=nativeRaisedRoadWork(node,old,above)
+  if raised.reason~="" then return false,raised.reason end
+  if raised.edit then
+    local slot=toHotbar("_"..raised.tool.."$")
     if not slot then return false,"need an axe to recover the raised road" end
     selectSlot(slot)
     waitTicks(2)
-    local pending={kind="remove raised road",x=node.x,y=node.y+1,z=node.z,material=node.block,original=old}
+    local pending=raised.edit
     jobs.intent(pending)
-    mineAt(node.x,node.y+1,node.z,200,old)
+    mineAt(pending.x,pending.y,pending.z,200,pending.original)
     local receipt,why=observeRoadFloor(pending)
     if not receipt or receipt=="roadFloorUncertain" then return false,why or "the raised road cut is unavailable" end
     if receipt=="roadFloorChanged" then
@@ -2746,26 +2747,23 @@ local function recessRoadTile(site,node,road)
     end
     jobs.intent(nil)
     if receipt~="roadFloorComplete" then return false,"cannot remove the recorded raised road tile" end
-    above="air"
-  elseif above=="snow" then
+  elseif raised.action=="clearRoadSnow" then
     if not mineAt(node.x,node.y+1,node.z,100,"snow") then return false,"cannot clear target road snow" end
-    above="air"
   end
   local ground,reason=inspectBlock(node.x,node.y,node.z)
   if not ground then return false,reason end
-  if ground.block~=node.block then
+  local work=nativeRecessedRoadGroundWork(node,ground.block)
+  if work.reason~="" then return false,work.reason end
+  if work.action~="keepRoadBlock" then
     local options=storage.materialPlacement(supply)
     if not options or not options.verify(options.slot) then return false,"need an ordinary slab to restore the road surface" end
-    if ground.block~="air" and ground.block~="snow" then
-      if not naturalFloor(ground.block) and ground.block~="dirt_path" then return false,"road replacement would remove an unexpected block" end
-      local tool=nativeRoadGroundTool(ground.block)
+    if work.edit then
+      local pending,tool=work.edit,work.tool
       local toolSlot=toHotbar("_"..tool.."$")
       if not toolSlot then return false,"need a usable "..tool.." for the road ground" end
       selectSlot(toolSlot)
       waitTicks(2)
-      local function groundHit(hit)
-        return hit.x==node.x and hit.y==node.y and hit.z==node.z and hit.block==ground.block
-      end
+      local function groundHit(hit) return nativeRoadFloorHit(pending,hit) end
       local _,aim=aimBlockFace(node,groundHit)
       if not aim then
         for i,spot in ipairs(stances) do
@@ -2777,12 +2775,11 @@ local function recessRoadTile(site,node,road)
       end
       if not aim then return false,"the recorded road floor is hidden from the safe standing spots I reached" end
       if not options.verify(options.slot) then return false,"need an ordinary slab to restore the road surface" end
-      local pending={kind="replace road ground",x=node.x,y=node.y,z=node.z,original=ground.block,material=node.block}
       jobs.intent(pending)
-      mineAt(node.x,node.y,node.z,200,ground.block,nil,aim)
-      local opened,why=inspectBlock(node.x,node.y,node.z)
+      mineAt(pending.x,pending.y,pending.z,200,pending.original,nil,aim)
+      local opened,why=inspectBlock(pending.x,pending.y,pending.z)
       if not opened then return false,why end
-      local receipt=nativeRoadFloorReceipt(ground.block,opened.block)
+      local receipt=nativeRoadFloorReceipt(pending.original,opened.block)
       if receipt=="roadFloorUnchanged" then jobs.intent(nil);return false,"cannot open the recorded road floor" end
       if receipt=="roadFloorChanged" then
         rememberRoadFloorChange(road,pending)
