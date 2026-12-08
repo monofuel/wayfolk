@@ -1919,28 +1919,30 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
   local job=current and current.job and (jobRecord() or {}).id
+  local function travel(p,pending,leg,alreadyReached)
+    local ok,why=alreadyReached,nil
+    if not ok then ok,why=move(p.x,p.z,.3,1800,nil,p.y) end
+    if not nativeCommitResourceTravel(a,pending,me,ok,leg) then return false,why end
+    save()
+    return true
+  end
   local function endTrip(exhausted)
-    if not a.trip then a.trip={point={x=me.x,y=me.y,z=me.z,grounded=me.onGround},job=job};save() end
-    if exhausted then a.trip.exhausted=true;save() end
-    local p=a.returnTo
-    if not a.trip.returned or not nativeResourceReturnReached(me,p) then
-      local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
-      if not ok then return false,why or 'the known resource trip return is blocked' end
-    end
-    a.trip.returned=true;save()
-    if a.trip.exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
+    local pending,changed=nativeRetainResourceTrip(a,me,job,exhausted)
+    if not pending then return false,'the resource frontier is unavailable' end
+    if changed then save() end
+    local ok,why=travel(a.returnTo,pending,'parkTrip',pending.returned and nativeResourceReturnReached(me,a.returnTo))
+    if not ok then return false,why or 'the known resource trip return is blocked' end
+    if pending.exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
     return false,'the bounded resource trip ended; the same goal and reached progress are retained at base'
   end
-  local tripWork=nativeResourceTripAction(a.trip,a.returning,a.trip and a.trip.job and a.trip.job==job)
+  local tripWork=nativeResumeResourceTrip(a,job)
   if tripWork=='finishRecordedReturn' then
-    a.trip=nil;save()
+    save()
   elseif tripWork=='returnExhausted' then return endTrip(true)
   elseif tripWork=='returnToOrigin' then return endTrip()
   elseif tripWork=='reenterFrontier' then
-    local p=a.trip.point
-    local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
+    local ok,why=travel(a.trip.point,a.trip,'resumeTrip')
     if not ok then return false,why or 'the known resource trip re-entry is blocked' end
-    a.search.workHops=0;a.trip=nil;save()
   end
   -- Prerequisite stone can use or fetch a tool without starting a nested tool recipe.
   local existingToolOnly=key=='toolAcquisition' or key=='stationStone'
@@ -2035,11 +2037,8 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     end
     jobs.checkpoint({phase='finding resources for accepted request',item=a.step.item,confirmed=a.step.harvested})
   end
-  local p=a.returnTo
-  local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
-  if not ok then return false,why or 'the known material return route is blocked' end
-  a.returned=true;a.returning=nil;save()
-  return true
+  local ok,why=travel(a.returnTo,nil,'returnMaterials')
+  return ok,not ok and (why or 'the known material return route is blocked') or nil
 end
 
 function goalSkills.portalObsidian(request,needed)

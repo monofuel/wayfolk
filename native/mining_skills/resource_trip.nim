@@ -10,6 +10,9 @@ type
   ResourceTripAction* = enum
     continueSearch, finishRecordedReturn, returnExhausted, returnToOrigin, reenterFrontier
 
+  ResourceTravelLeg* = enum
+    parkTrip, resumeTrip, returnMaterials
+
 const ReturnHeightTolerance = 0.2
 
 proc resourceTripAction*(state: ResourceTripState): ResourceTripAction =
@@ -19,6 +22,13 @@ proc resourceTripAction*(state: ResourceTripState): ResourceTripAction =
   if state.exhausted: return returnExhausted
   if not state.returned or state.sameJob: return returnToOrigin
   reenterFrontier
+
+proc permitsResourceTravel*(state: ResourceTripState, leg: ResourceTravelLeg): bool =
+  ## Keep a parked search, its re-entry and the final material return distinct.
+  case leg
+  of parkTrip: state.exists
+  of resumeTrip: state.exists and state.returned and not state.exhausted and not state.finishing
+  of returnMaterials: state.finishing and not state.exists
 
 proc resourcePositionNear*(feet, target: Feet, radius: float): bool =
   ## Compare the recorded horizontal and vertical positions without issuing movement.

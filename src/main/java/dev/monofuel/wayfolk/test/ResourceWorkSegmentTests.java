@@ -74,7 +74,8 @@ public class ResourceWorkSegmentTests {
         var namedTool=new ItemStack(Items.IRON_PICKAXE);namedTool.setHoverName(Component.literal("Keep personal pickaxe"));
         folk.getInventory().setItem(0,new ItemStack(Items.DIAMOND,2));folk.getInventory().setItem(1,namedDiamond.copy());
         folk.getInventory().setItem(2,new ItemStack(Items.IRON_PICKAXE));folk.getInventory().setItem(3,namedTool.copy());folk.getInventory().setItem(4,new ItemStack(Items.TORCH,4));
-        boolean[] sent={false},returned={false},resumed={false},pickupReload={false};int[] generation={0};
+        boolean[] sent={false},returned={false},resumed={false},pickupReload={false};
+        int[] generation={0},outboundReload={-1};
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
@@ -86,8 +87,32 @@ public class ResourceWorkSegmentTests {
         h.onEachTick(()->{
             if(!sent[0])return;
             String state=WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r and r.status or 'none'");
+            if(outboundReload[0]<0&&"true".equals(WayfolkTests.lua(name,"""
+                local r=memory.get('requests')[2]
+                local a=r and r.discovery
+                local trip=a and a.trip
+                if not (trip and trip.point and not trip.returned and a.search.workHops==6) then return false end
+                memory.set('fixture_pending_trip',{job=trip.job,point=trip.point,visits=#a.search.visited})
+                return true
+                """))) {
+                var base=h.absolutePos(new BlockPos(5,1,4));
+                h.assertTrue(folk.position().distanceToSqr(new net.minecraft.world.phys.Vec3(base.getX()+.5,base.getY(),base.getZ()+.5))>1,
+                    "the first reload must interrupt travel before the base is reached");
+                h.assertBlockPresent(Blocks.DIAMOND_ORE,ore);
+                outboundReload[0]=ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"trip reload was not admitted");
+                return;
+            }
             boolean atTrip="true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r and r.discovery;return r and r.status=='blocked' and a and a.trip and a.trip.returned and a.search.workHops==6 or false"));
             if(atTrip&&!returned[0]) {
+                h.assertTrue(outboundReload[0]>=0&&WayfolkTests.reloaded(h,folk,outboundReload[0]),"the pending return was not reloaded");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"""
+                    local saved=memory.get('fixture_pending_trip')
+                    local a=memory.get('requests')[2].discovery
+                    local point=a.trip.point
+                    return saved and a.trip.job==saved.job and point.x==saved.point.x and point.y==saved.point.y
+                      and point.z==saved.point.z and #a.search.visited==saved.visits and not a.returned
+                    """)),"the return changed the original frontier, job, visits or material delivery");
                 var p=h.absolutePos(new BlockPos(5,1,4));
                 h.assertTrue(folk.onGround()&&folk.position().distanceToSqr(new net.minecraft.world.phys.Vec3(p.getX()+.5,p.getY(),p.getZ()+.5))<.2,"trip was parked before an actual grounded base return");
                 h.assertBlockPresent(Blocks.DIAMOND_ORE,ore);

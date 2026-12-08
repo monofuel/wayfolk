@@ -46,3 +46,37 @@ do
   stopped.y=-59.3
   assert(not nativeGroundedResourcePoint(home,stopped,.3))
 end
+
+do
+  local origin={x=5.5,y=64,z=4.5,onGround=true}
+  local here={x=32.54,y=60,z=4.5,onGround=true}
+  local a={returnTo=origin,search={workHops=6,flatHops=4,visited={origin,here}},step={count=3,harvested=1}}
+  assert(not nativeRetainResourceTrip(a,{x=32.54,y=60},'first',false) and not a.trip)
+  local trip,changed=nativeRetainResourceTrip(a,here,'first',false)
+  assert(changed and a.trip==trip and trip.job=='first' and trip.point.x==here.x and trip.point.grounded)
+  local retry,created=nativeRetainResourceTrip(a,origin,'second',false)
+  assert(retry==trip and not created and retry.job=='first' and retry.point.x==here.x)
+  assert(nativeResumeResourceTrip(a,'second')=='returnToOrigin')
+  assert(not nativeCommitResourceTravel(a,trip,here,true,'parkTrip'))
+  assert(not nativeCommitResourceTravel(a,trip,{x=5.5,y=64,onGround=true},true,'parkTrip'))
+  assert(nativeCommitResourceTravel(a,trip,origin,true,'parkTrip') and trip.returned and not a.returned)
+  assert(nativeResumeResourceTrip(a,'first')=='returnToOrigin' and nativeResumeResourceTrip(a,'second')=='reenterFrontier')
+  assert(nativeResourceTripAction(trip,false,true)=='returnToOrigin')
+  assert(nativeResourceTripAction(trip,false,false)=='reenterFrontier')
+  assert(not nativeCommitResourceTravel(a,trip,origin,true,'resumeTrip'))
+  assert(not nativeCommitResourceTravel(a,{},here,true,'resumeTrip') and a.search.workHops==6)
+  assert(nativeCommitResourceTravel(a,trip,here,true,'resumeTrip') and not a.trip)
+  assert(not nativeCommitResourceTravel(a,trip,here,true,'resumeTrip') and a.search.workHops==0
+    and a.search.flatHops==4 and #a.search.visited==2 and a.step.harvested==1)
+
+  trip=nativeRetainResourceTrip(a,here,'second',true)
+  assert(trip.exhausted and nativeResumeResourceTrip(a,'third')=='returnExhausted')
+  assert(nativeCommitResourceTravel(a,trip,origin,true,'parkTrip') and trip.returned and trip.exhausted)
+  assert(not nativeCommitResourceTravel(a,trip,here,true,'resumeTrip') and nativeResumeResourceTrip(a,'third')=='returnExhausted')
+  assert(not nativeCommitResourceTravel(a,nil,origin,true,'returnMaterials') and a.trip==trip)
+  a.returning=true
+  assert(nativeResumeResourceTrip(a,'third')=='finishRecordedReturn' and not a.trip and a.returning)
+  assert(not nativeCommitResourceTravel(a,nil,here,true,'returnMaterials') and a.returning)
+  assert(nativeCommitResourceTravel(a,nil,origin,true,'returnMaterials') and a.returned and not a.returning
+    and a.step.harvested==1 and a.step.count==3)
+end

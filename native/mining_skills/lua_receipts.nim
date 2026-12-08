@@ -3,6 +3,7 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, terrain_skills],
+  ../navigation/[recorded_route_lua, recorded_routes],
   ./[receipts, resource_trip]
 
 proc mineCounts(L: PState, index: cint): MineCounts =
@@ -183,14 +184,103 @@ proc luaApplyResourcePickup(L: PState): cint {.cdecl.} =
   L.pushstring(reason)
   1
 
+proc readResourceTrip(L: PState, trip: cint, finishing: bool): ResourceTripState =
+  ## Preserve the saved search exhaustion and final-delivery distinction.
+  result.finishing = finishing
+  result.exists = L.kind(trip) == TTABLE
+  if result.exists:
+    result.returned = L.boolField(trip, "returned")
+    result.exhausted = L.boolField(trip, "exhausted")
+
 proc luaResourceTripAction(L: PState): cint {.cdecl.} =
-  ## Choose a retained trip action without renewing its search or job identity.
-  var state = ResourceTripState(finishing: L.toBool(2), sameJob: L.toBool(3))
-  if L.kind(1) == TTABLE:
-    state.exists = true
-    state.returned = L.boolField(1, "returned")
-    state.exhausted = L.boolField(1, "exhausted")
+  ## Keep the selector available to the previously mounted Lua during native reload.
+  var state = L.readResourceTrip(1, L.toBool(2))
+  state.sameJob = L.toBool(3)
   L.pushRecord(resourceTripAction(state))
+  1
+
+proc luaResumeResourceTrip(L: PState): cint {.cdecl.} =
+  ## Select the existing trip for this job and retire it only for the final return.
+  discard L.getfield(1, "trip")
+  let trip = L.gettop()
+  var state = L.readResourceTrip(trip, L.boolField(1, "returning"))
+  if state.exists:
+    discard L.getfield(trip, "job")
+    state.sameJob = L.toBool(-1) and L.rawEqual(-1, 2) != 0
+    L.pop()
+  let action = resourceTripAction(state)
+  if action == finishRecordedReturn:
+    L.pushnil()
+    L.setfield(1, "trip")
+  L.pushRecord(action)
+  1
+
+proc luaRetainResourceTrip(L: PState): cint {.cdecl.} =
+  ## Keep the first frontier and job through retries, even when exhausted later.
+  var changed = false
+  if L.getfield(1, "trip") != TTABLE:
+    if L.observedRoutePoint(2).isNone:
+      L.pushnil()
+      L.pushbool(false)
+      return 2
+    L.pop()
+    L.createtable(0, 3)
+    L.createtable(0, 4)
+    for key in ["x", "y", "z"]:
+      discard L.getfield(2, key.cstring)
+      L.setfield(-2, key.cstring)
+    discard L.getfield(2, "onGround")
+    L.setfield(-2, "grounded")
+    L.setfield(-2, "point")
+    L.pushvalue(3)
+    L.setfield(-2, "job")
+    L.pushvalue(-1)
+    L.setfield(1, "trip")
+    changed = true
+  if L.toBool(4) and not L.boolField(-1, "exhausted"):
+    L.pushbool(true)
+    L.setfield(-2, "exhausted")
+    changed = true
+  L.pushbool(changed)
+  2
+
+proc commitResourceTravel(L: PState, leg: ResourceTravelLeg): bool =
+  ## Apply a physically reached leg to the exact retained trip and its counters.
+  if not L.toBool(4): return false
+  discard L.getfield(1, "trip")
+  let trip = L.gettop()
+  if L.rawEqual(trip, 2) == 0 or not L.readResourceTrip(trip, L.boolField(1, "returning")).permitsResourceTravel(leg):
+    return false
+  if leg == resumeTrip: discard L.getfield(trip, "point")
+  else: discard L.getfield(1, "returnTo")
+  let (actual, target) = (L.observedRoutePoint(3), L.observedRoutePoint(-1))
+  if actual.isNone or target.isNone or not reachedRouteEndpoint(
+      actual.get(), target.get(), 0.3, L.boolField(3, "onGround"), true): return false
+  case leg
+  of parkTrip:
+    L.pushbool(true)
+    L.setfield(trip, "returned")
+  of resumeTrip:
+    if L.getfield(1, "search") != TTABLE: return false
+    L.pushinteger(0)
+    L.setfield(-2, "workHops")
+    L.pushnil()
+    L.setfield(1, "trip")
+  of returnMaterials:
+    L.pushbool(true)
+    L.setfield(1, "returned")
+    L.pushnil()
+    L.setfield(1, "returning")
+  true
+
+proc luaCommitResourceTravel(L: PState): cint {.cdecl.} =
+  ## Bind the actor's observed arrival to one of the existing resource legs.
+  let committed = case L.toString(5)
+    of "parkTrip": L.commitResourceTravel(parkTrip)
+    of "resumeTrip": L.commitResourceTravel(resumeTrip)
+    of "returnMaterials": L.commitResourceTravel(returnMaterials)
+    else: false
+  L.pushbool(committed)
   1
 
 proc resourceFeet(L: PState, index: cint): Feet =
@@ -199,7 +289,8 @@ proc resourceFeet(L: PState, index: cint): Feet =
 
 proc luaResourceReturnReached(L: PState): cint {.cdecl.} =
   ## Require a grounded arrival at the saved material origin.
-  L.pushbool(L.boolField(1, "onGround") and resourcePositionNear(L.resourceFeet(1), L.resourceFeet(2), 0.3))
+  L.pushbool(L.observedRoutePoint(1).isSome and L.observedRoutePoint(2).isSome and
+    L.boolField(1, "onGround") and resourcePositionNear(L.resourceFeet(1), L.resourceFeet(2), 0.3))
   1
 
 proc luaResourceSourceReentry(L: PState): cint {.cdecl.} =
@@ -220,6 +311,9 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeConfirmResourcePickup", luaConfirmResourcePickup)
   L.register("nativeApplyResourcePickup", luaApplyResourcePickup)
   L.register("nativeResourceTripAction", luaResourceTripAction)
+  L.register("nativeResumeResourceTrip", luaResumeResourceTrip)
+  L.register("nativeRetainResourceTrip", luaRetainResourceTrip)
+  L.register("nativeCommitResourceTravel", luaCommitResourceTravel)
   L.register("nativeResourceReturnReached", luaResourceReturnReached)
   L.register("nativeResourceSourceReentry", luaResourceSourceReentry)
   L.register("nativeMiningPickupWork", luaMiningPickupWork)
