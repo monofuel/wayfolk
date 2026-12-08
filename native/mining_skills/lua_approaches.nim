@@ -398,18 +398,75 @@ proc luaPreparedAccessFace(L: PState): cint {.cdecl.} =
   else: L.pushnil()
   1
 
-proc luaReachedAccessStep(L: PState): cint {.cdecl.} =
+proc reachedAccessStep(L: PState, dig, actor: cint): bool =
   ## Recognize a physically reached, settled step before choosing another cut.
-  let reached = L.kind(1) == TTABLE and L.intField(1, "steps").get(0) > 0
-  var confirmed = false
-  if reached:
-    let cells = L.getfield(1, "cells")
-    let pending = L.getfield(1, "pending")
-    let destination = L.getfield(1, "destination")
-    if cells == TNIL and pending == TNIL and destination == TTABLE:
-      confirmed = groundedResourcePoint(L.feetAt(2), L.feetAt(-1), L.boolField(2, "onGround"), 0.3)
-    L.pop(3)
-  L.pushbool(confirmed)
+  if L.kind(dig) != TTABLE or L.intField(dig, "steps").get(0) <= 0: return false
+  let cells = L.getfield(dig, "cells")
+  let pending = L.getfield(dig, "pending")
+  let destination = L.getfield(dig, "destination")
+  result = cells == TNIL and pending == TNIL and destination == TTABLE and
+    groundedResourcePoint(L.feetAt(actor), L.feetAt(-1), L.boolField(actor, "onGround"), 0.3)
+  L.pop(3)
+
+proc luaReachedAccessStep(L: PState): cint {.cdecl.} =
+  ## Expose the same grounded access observation to the actor adapters.
+  L.pushbool(L.reachedAccessStep(1, 2))
+  1
+
+proc accessProgress(L: PState, dig: cint): AccessPlanProgress =
+  ## Observe pending work and even sparsely recorded openings in the existing stair.
+  if L.kind(dig) != TTABLE: return
+  let top = L.gettop()
+  defer: L.settop(top)
+  discard L.getfield(dig, "cells")
+  result.planned = L.toBool(-1)
+  L.pop()
+  discard L.getfield(dig, "pending")
+  result.pending = L.toBool(-1)
+  L.pop()
+  result.steps = L.intField(dig, "steps").get(0)
+  if L.getfield(dig, "opened") == TTABLE:
+    let opened = L.gettop()
+    L.pushnil()
+    result.opened = L.next(opened) != 0
+
+proc luaBeginResourceAccessSurvey(L: PState): cint {.cdecl.} =
+  ## Keep the original domain and choose whether to resume access or check an open passage.
+  discard L.getfield(2, "mineOrigin")
+  L.setfield(1, "mineDomain")
+  discard L.getfield(1, "dig")
+  let dig = L.gettop()
+  let canProspect = L.textField(2, "item") != "cobblestone"
+  let retained = canProspect and L.accessProgress(dig).hasAccessWork()
+  L.pushbool(canProspect)
+  L.pushbool(retained)
+  L.pushbool(retained and L.reachedAccessStep(dig, 3))
+  3
+
+proc luaRetireUnissuedAccess(L: PState): cint {.cdecl.} =
+  ## Record a refused unissued plan without dropping any evidence of physical work.
+  var action = accessRefusalUnchanged
+  if L.getfield(1, "dig") == TTABLE:
+    let dig = L.gettop()
+    discard L.getfield(dig, "destination")
+    let point = L.observedRoutePoint(-1)
+    L.pop()
+    action = L.accessProgress(dig).accessRefusal(point.isSome)
+    if action == accessRefusalRelease:
+      let p = point.get()
+      let key = refusedAccessKey(Feet(x: p.x, y: p.y, z: p.z))
+      if L.getfield(dig, "attempted") != TTABLE:
+        L.pop()
+        L.createtable(0, 1)
+        L.pushvalue(-1)
+        L.setfield(dig, "attempted")
+      L.pushbool(true)
+      L.setfield(-2, key.cstring)
+      L.pop()
+      for field in ["cells", "index", "destination", "stand"]:
+        L.pushnil()
+        L.setfield(dig, field.cstring)
+  L.pushRecord(action)
   1
 
 proc archiveAccess(L: PState, search, dig: cint) =
@@ -502,6 +559,8 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeAccessAction", luaAccessAction)
   L.register("nativePreparedAccessFace", luaPreparedAccessFace)
   L.register("nativeReachedAccessStep", luaReachedAccessStep)
+  L.register("nativeBeginResourceAccessSurvey", luaBeginResourceAccessSurvey)
+  L.register("nativeRetireUnissuedAccess", luaRetireUnissuedAccess)
   L.register("nativeArchiveAccess", luaArchiveAccess)
   L.register("nativeFinishAccessStep", luaFinishAccessStep)
   L.registerMiningKinds()

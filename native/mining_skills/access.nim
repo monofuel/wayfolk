@@ -21,6 +21,13 @@ type
   AccessAction* = enum
     advanceOpenFace, refuseHiddenFace, handOffOre, refuseUnsafeFace, cutAccessStone, cutAccessSoil
 
+  AccessPlanProgress* = object
+    planned*, pending*, opened*: bool
+    steps*: int
+
+  AccessRefusal* = enum
+    accessRefusalUnchanged, accessRefusalRetain, accessRefusalMissingDestination, accessRefusalRelease
+
   AccessPosition* = object
     x*, y*, z*: int
 
@@ -43,6 +50,21 @@ const
   CardinalHeadings = [[1, 0], [0, 1], [-1, 0], [0, -1]]
   AccessStone = ["stone", "deepslate", "granite", "diorite", "andesite", "tuff"]
   AccessSoil = ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium"]
+
+proc hasAccessWork*(progress: AccessPlanProgress): bool =
+  ## Continue checking an already selected face, an issued cut or a reached step.
+  progress.planned or progress.pending or progress.steps > 0
+
+proc accessRefusal*(progress: AccessPlanProgress, destinationKnown: bool): AccessRefusal =
+  ## Permit a different passage only when the refused plan owns no cut, opening or reached step.
+  if progress.pending or progress.opened or progress.steps > 0: return accessRefusalRetain
+  if not progress.planned: return accessRefusalUnchanged
+  if not destinationKnown: return accessRefusalMissingDestination
+  accessRefusalRelease
+
+proc refusedAccessKey*(destination: Feet): string =
+  ## Encode the exact plan destination using the existing prospecting column and height.
+  passageKey((floor(destination.x).int, floor(destination.y + 0.05).int, floor(destination.z).int))
 
 proc accessFaceKind*(blockName: string, ore: bool): AccessFaceKind =
   ## Classify the accessed face from the actor's current block observation.

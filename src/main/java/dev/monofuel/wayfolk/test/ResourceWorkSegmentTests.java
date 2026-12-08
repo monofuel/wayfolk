@@ -67,8 +67,44 @@ public class ResourceWorkSegmentTests {
               return normalUpdate()
             end
             """;
-        if(refuseUncutAccess) policy+="local observedBlock=inspectBlock;inspectBlock=function(x,y,z) local v,why=observedBlock(x,y,z);"+
-            "if v and v.block=='stone' and y=="+h.absolutePos(new BlockPos(0,0,0)).getY()+" then v.visible=false;memory.set('fixture_refused_access',(memory.get('fixture_refused_access') or 0)+1) end;return v,why end\n";
+        if (refuseUncutAccess) policy += """
+            local observedBlock,extract,searchHop=inspectBlock,goalSkills.extract,goalSkills.searchHop
+            goalSkills.extract=function(work,step,...)
+              local found,why,outcome=extract(work,step,...)
+              if outcome=='source_missing' and not memory.get('fixture_access_plan') then
+                assert(not work.search.dig and me.onGround)
+                local p=nativeProspectCandidates(me,nil,{})[1]
+                assert(p and observedBlock(p.support.x,p.support.y,p.support.z).block=='stone')
+                local floor=p.cells[#p.cells]
+                assert(observedBlock(floor.x,floor.y,floor.z).block=='stone')
+                work.search.dig={steps=0,opened={},attempted={}}
+                nativeRecordAccessCandidate(work.search.dig,p,{x=me.x,y=me.y,z=me.z,grounded=true})
+                memory.set('fixture_access_plan',{key=p.key,cell=floor})
+              end
+              return found,why,outcome
+            end
+            inspectBlock=function(x,y,z)
+              local v,why=observedBlock(x,y,z)
+              local plan=memory.get('fixture_access_plan')
+              local floor=plan and plan.cell
+              if floor and not memory.get('fixture_retired_access') and v and v.block=='stone' and
+                  x==floor.x and y==floor.y and z==floor.z then
+                v.visible=false
+                memory.set('fixture_refused_access',true)
+              end
+              return v,why
+            end
+            goalSkills.searchHop=function(request,search,...)
+              local plan=memory.get('fixture_access_plan')
+              if plan and not memory.get('fixture_retired_access') then
+                local dig=assert(search.dig)
+                assert(memory.get('fixture_refused_access') and dig.attempted[plan.key] and
+                  not dig.cells and not dig.pending and not dig.destination and dig.steps==0 and not next(dig.opened))
+                memory.set('fixture_retired_access',true)
+              end
+              return searchHop(request,search,...)
+            end
+            """;
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         var namedDiamond=new ItemStack(Items.DIAMOND,2);namedDiamond.setHoverName(Component.literal("Keep personal diamonds"));
         var namedTool=new ItemStack(Items.IRON_PICKAXE);namedTool.setHoverName(Component.literal("Keep personal pickaxe"));
@@ -139,7 +175,8 @@ public class ResourceWorkSegmentTests {
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedDiamond)).mapToInt(ItemStack::getCount).sum()==2&&folk.getInventory().items.stream().anyMatch(s->ItemStack.matches(s,namedTool)),"custom stock changed");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==1)&&WayfolkTests.count(name,Items.TORCH)==4,"actual tool/unrelated supply conservation failed");
             if(refuseUncutAccess) {
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"(memory.get('fixture_refused_access') or 0)>0")),"the controlled access refusal was never exercised");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"memory.get('fixture_retired_access')")),
+                    "the refused unissued access plan was not retired before open passage travel");
                 for(int x=0;x<=76;x++)for(int z=0;z<=8;z++) {
                     h.assertBlockPresent(Blocks.STONE,new BlockPos(x,0,z));h.assertBlockPresent(Blocks.STONE,new BlockPos(x,-1,z));
                 }

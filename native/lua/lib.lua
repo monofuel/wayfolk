@@ -1891,7 +1891,6 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
   local a,changed,issue=nativePrepareResourceWork(request,output,key,raw,count,me)
   if not a then return false,issue end
   if changed then persist(request) end
-  local exposedStone=a.step.item=='cobblestone'
   nativeReserveResourceWorkCells(a,request,output,key)
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
@@ -1963,12 +1962,10 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     local ok,why,kind=goalSkills.extract(a,a.step,save,matches,prepare,move,goTo)
     if ok then a.returning=true;save();break end
     if kind~='source_missing' then return false,why end
-    a.search.mineDomain=a.step.mineOrigin;save()
+    local canProspect,triedAccess,reachedAccess=nativeBeginResourceAccessSurvey(a.search,a.step,me)
+    save()
     local advanced,reason,state
-    local dig=a.search.dig
-    local committed=dig and (dig.cells or dig.pending or (dig.steps or 0)>0)
-    local triedAccess=not exposedStone and committed
-    if triedAccess and nativeReachedAccessStep(dig,me) then
+    if reachedAccess then
       advanced,reason,state=goalSkills.searchFromAccess(a,a.search,save,move)
       if state=='unknown' then return false,reason end
       if state=='exhausted' then return endTrip(true) end
@@ -1976,19 +1973,11 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     end
     if not advanced and triedAccess and (a.search.workHops or 0)<mining.explore.hops then
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
-      dig=a.search.dig
-      if not advanced and dig then
-        -- Planned cells alone are not an issued cut. Retain every ambiguous
-        -- action/opened face/reached step, but let an untouched refused plan
-        -- yield to a genuinely observed open passage.
-        if dig.pending or (dig.steps or 0)>0 or next(dig.opened or {}) then return false,reason end
-        if dig.cells then
-          local p=dig.destination
-          if not p then return false,'the retained access plan has no observed destination' end
-          dig.attempted=dig.attempted or {}
-          dig.attempted[math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z)]=true
-          dig.cells,dig.index,dig.destination,dig.stand=nil,nil,nil,nil;save()
-        end
+      if not advanced then
+        local refusal=nativeRetireUnissuedAccess(a.search)
+        if refusal=='accessRefusalRetain' then return false,reason end
+        if refusal=='accessRefusalMissingDestination' then return false,'the retained access plan has no observed destination' end
+        if refusal=='accessRefusalRelease' then save() end
       end
     end
     if not advanced then
@@ -1998,7 +1987,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
       if reason=='segment' then return endTrip() end
       if state=='exhausted' then return endTrip(true) end
       if state=='unknown' then return false,reason end
-      if not triedAccess and not exposedStone then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
+      if not triedAccess and canProspect then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
       if reason=='segment' then return endTrip() end
       if not advanced then return false,reason or why end
     end

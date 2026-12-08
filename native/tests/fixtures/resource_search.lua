@@ -237,6 +237,31 @@ end
 
 do
   local origin={x=5.5,y=64,z=4.5,onGround=true}
+  local step={item='diamond',mineOrigin=origin}
+  local dig={steps=1,destination=origin,opened={}}
+  local search={dig=dig,workHops=3}
+  local allowed,retained,reached=nativeBeginResourceAccessSurvey(search,step,origin)
+  assert(allowed and retained and reached and search.mineDomain==origin)
+  origin.onGround=false
+  allowed,retained,reached=nativeBeginResourceAccessSurvey(search,step,origin)
+  assert(allowed and retained and not reached and search.workHops==3)
+  step.item='cobblestone'
+  allowed,retained,reached=nativeBeginResourceAccessSurvey(search,step,origin)
+  assert(not allowed and not retained and not reached and search.dig==dig)
+  assert(nativeRetireUnissuedAccess(search)=='accessRefusalRetain' and dig.destination==origin)
+
+  dig.steps=0;dig.cells={{x=5,y=64,z=4}};dig.destination=nil
+  assert(nativeRetireUnissuedAccess(search)=='accessRefusalMissingDestination' and dig.cells[1].x==5)
+  dig.destination=origin
+  dig.opened[3]={x=5,y=64,z=4,block='stone'}
+  assert(nativeRetireUnissuedAccess(search)=='accessRefusalRetain' and dig.opened[3].block=='stone')
+  dig.opened[3]=nil
+  assert(nativeRetireUnissuedAccess(search)=='accessRefusalRelease' and dig.attempted['5,64,4'])
+  assert(not dig.cells and not dig.destination and search.workHops==3)
+end
+
+do
+  local origin={x=5.5,y=64,z=4.5,onGround=true}
   local here={x=32.54,y=60,z=4.5,onGround=true}
   local a={returnTo=origin,search={workHops=6,flatHops=4,visited={origin,here}},step={count=3,harvested=1}}
   assert(not nativeRetainResourceTrip(a,{x=32.54,y=60},'first',false) and not a.trip)
