@@ -5,7 +5,8 @@ import
   std/[json, math, options, strformat, strutils, tables],
   ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, mining, nav, smelting, types]
 
-export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming, startMiningResource
+export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
+  startMiningResource, startBuildNear, startDemolish
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -162,6 +163,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
         task.buildPhase = bsCheckChests
     else:
       handleBuildReply(task, view, kind, reply)
+  of tkDemolish:
+    handleDemolishReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -306,6 +309,9 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     else:
       stepBuild(task, view, input, outQuery, itemIds)
 
+  of tkDemolish:
+    stepDemolish(task, view, input, outQuery)
+
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
   try:
@@ -351,6 +357,16 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let anchor = doc{"anchor_player"}.getStr(doc{"player"}.getStr())
       startBuilding(task, view, kind, ox, oy, oz, recipient, anchorPlayer = anchor)
       return (true, &"Starting a {task.buildingKind}.")
+    of "build_near":
+      let kind = doc{"building"}.getStr(doc{"kind"}.getStr("house"))
+      startBuildNear(task, view, kind, doc{"x"}.getInt(floor(view.x).int),
+        doc{"y"}.getInt(floor(view.y).int), doc{"z"}.getInt(floor(view.z).int), recipient)
+      return (true, &"Heading to build {task.buildingKind}.")
+    of "demolish":
+      let lo: BlockPos = (doc{"x1"}.getInt(), doc{"y1"}.getInt(), doc{"z1"}.getInt())
+      let hi: BlockPos = (doc{"x2"}.getInt(), doc{"y2"}.getInt(), doc{"z2"}.getInt())
+      startDemolish(task, view, lo, hi, recipient)
+      return (true, task.status)
     of "craft", "craft_item":
       let item = doc{"item"}.getStr()
       let count = doc{"count"}.getInt(1)
@@ -408,9 +424,13 @@ proc serializeTask*(task: BotTask): JsonNode =
     %*{"kind": "harvest_trees", "count": remaining, "species": task.species,
        "chestHint": task.chestHint, "recipient": task.replyRecipient}
   of tkBuild:
-    %*{"kind": "build", "building": task.buildingKind,
-       "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
-       "recipient": task.replyRecipient}
+    if task.buildPhase in [bsApproachAnchor, bsPickSite] and not task.buildHasExplicitOrigin:
+      %*{"kind": "build", "building": task.buildingKind,
+         "anchorPlayer": task.buildAnchorPlayer, "recipient": task.replyRecipient}
+    else:
+      %*{"kind": "build", "building": task.buildingKind,
+         "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
+         "facing": task.buildFacing, "recipient": task.replyRecipient}
   of tkCraft:
     %*{"kind": "craft", "item": task.targetItem, "count": task.targetCount,
        "deliverPlayer": task.deliverPlayer, "recipient": task.replyRecipient}
@@ -449,7 +469,12 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
     let ox = if saved.hasKey("originX"): some(saved["originX"].getInt()) else: none(int)
     let oy = if saved.hasKey("originY"): some(saved["originY"].getInt()) else: none(int)
     let oz = if saved.hasKey("originZ"): some(saved["originZ"].getInt()) else: none(int)
-    startBuilding(task, view, saved{"building"}.getStr("house"), ox, oy, oz, recip)
+    let anchor = saved{"anchorPlayer"}.getStr()
+    startBuilding(task, view, saved{"building"}.getStr("house"), ox, oy, oz, recip, none(Blueprint), anchor)
+    let f = saved{"facing"}.getInt(0)
+    if f != 0 and ox.isSome:
+      task.buildFacing = f
+      task.blueprint = rotateBlueprint(task.blueprint, f)
     true
   of "craft":
     let item = saved{"item"}.getStr()

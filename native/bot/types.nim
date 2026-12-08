@@ -79,7 +79,7 @@ type
 
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkSmelt, tkCollectFurnace,
-    tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild
+    tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish
 
   EnchantPhase* = enum
     enCheckSurvival, enCheckChests, enFindTable, enFindCraftTable,
@@ -91,8 +91,9 @@ type
     fsScan, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
 
   BuildPhase* = enum
-    bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood, bsWalkChest, bsWithdraw, bsCraftMissing,
-    bsClearWalk, bsClearMine, bsPlaceWalk, bsPlaceBlock
+    bsApproachAnchor, bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood,
+    bsWalkChest, bsWithdraw, bsCraftMissing, bsClearWalk, bsClearMine,
+    bsPlaceWalk, bsPlaceBlock, bsExitBuilding
 
   CraftPhase* = enum
     cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfWalkPlayer, cfDrop
@@ -182,6 +183,11 @@ type
     buildPhase*: BuildPhase
     buildHasExplicitOrigin*: bool
     buildAnchorPlayer*: string
+    buildAnchorPos*: Option[BlockPos]
+    buildFacing*: int
+    siteTileIdx*: int
+    siteBlocks*: Table[BlockPos, string]
+    roadConnector*: seq[BlockPos]
     buildingKind*: string
     blueprint*: Blueprint
     origin*: BlockPos

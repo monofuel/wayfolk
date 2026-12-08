@@ -83,6 +83,26 @@ proc luaBotBuild(L: PState): cint {.cdecl.} =
   L.pushbool(false)
   1
 
+proc luaBotBuildNear(L: PState): cint {.cdecl.} =
+  ## bot.build_near(kind, x, y, z) -> walk near (x,y,z), pick a clean tree-free/road-facing site, and build.
+  let kind = L.toString(1)
+  let ax = L.toInt(2).int
+  let ay = L.toInt(3).int
+  let az = L.toInt(4).int
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startBuildNear(cur.task, cur.lastView, kind, ax, ay, az, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotDemolish(L: PState): cint {.cdecl.} =
+  ## bot.demolish(x1, y1, z1, x2, y2, z2) -> dismantle placed building blocks inside a box (never trees).
+  let lo: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let hi: BlockPos = (L.toInt(4).int, L.toInt(5).int, L.toInt(6).int)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startDemolish(cur.task, cur.lastView, lo, hi, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotCraft(L: PState): cint {.cdecl.} =
   ## bot.craft(item, [count], [deliver_to]) -> craft an item (pulling from ordinary chests as needed).
   let item = L.toString(1)
@@ -264,6 +284,8 @@ proc registerBotApi*(L: PState) =
   L.setFn("follow", luaBotFollow)
   L.setFn("harvest_trees", luaBotHarvestTrees)
   L.setFn("build", luaBotBuild)
+  L.setFn("build_near", luaBotBuildNear)
+  L.setFn("demolish", luaBotDemolish)
   L.setFn("craft", luaBotCraft)
   L.setFn("smelt", luaBotSmelt)
   L.setFn("mine_resource", luaBotMineResource)

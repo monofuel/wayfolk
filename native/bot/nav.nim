@@ -50,13 +50,23 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     return true
 
   # Request vanilla pathfinder periodically when farther than 2.5 blocks or blocked.
-  if not nav.waitingPath and dHoriz > 2.5 and dHoriz <= 46.0 and
+  # Queries.walkingPath is bounded to +-48 horizontally and +-12 vertically, so for long
+  # hikes we request a path to an intermediate point 40 blocks along the direction vector.
+  if not nav.waitingPath and dHoriz > 2.5 and
       (nav.waypoints.len == 0 or view.tick >= nav.repathAt or nav.stuckTicks >= 15):
     nav.waitingPath = true
+    var reqX = nav.targetX
+    var reqZ = nav.targetZ
+    var reqY = clamp(nav.targetY, view.y - 10.0, view.y + 10.0)
+    if dHoriz > 44.0:
+      let scale = 40.0 / dHoriz
+      reqX = view.x + (nav.targetX - view.x) * scale
+      reqZ = view.z + (nav.targetZ - view.z) * scale
+      reqY = view.y
     let req = %*{
-      "x": nav.targetX,
-      "z": nav.targetZ,
-      "targetY": nav.targetY,
+      "x": reqX,
+      "z": reqZ,
+      "targetY": reqY,
       "radius": clamp(nav.radius, 0.5, 4.0)
     }
     outQuery = some(BotQueryReq(kind: "path", payload: $req, radius: 0))

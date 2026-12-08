@@ -35,8 +35,8 @@ local function speakTaskUpdate(message)
   if lastSpeaker and lastSpeaker.name and lastSpeaker.name ~= "" then
     local name = me.displayName or me.name
     local hint = string.format(
-      "You are %s chatting casually with %s in Minecraft. Rephrase the task update below as one short, natural, friendly sentence from a teammate (no raw item underscores or coordinates unless helpful).",
-      name, lastSpeaker.name
+      "You are %s chatting casually with %s in Minecraft. Rephrase the task update below as one short, natural, friendly sentence from a teammate (no raw item underscores; if the update mentions block coordinates or a facing direction for a building, include the coordinates and do not say 'right here' unless you are standing right next to %s).",
+      name, lastSpeaker.name, lastSpeaker.name
     )
     reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false)
   else
@@ -146,7 +146,17 @@ function on_agent_action(turnKey, choice, args)
       end
       actionInFlight = true
       deferredDone = nil
-      say("Starting on the " .. label .. " now.")
+      local sp = findPlayer(speakerName)
+      if sp and not (args.x and args.y and args.z) then
+        local dx, dz = sp.x - me.x, sp.z - me.z
+        if dx * dx + dz * dz > 100 then
+          say("Heading over to your spot to build the " .. label .. ".")
+        else
+          say("Starting on the " .. label .. " near you now.")
+        end
+      else
+        say("Starting on the " .. label .. " now.")
+      end
     end
   elseif choice == "craft_item" then
     local entry = args.items and args.items[1]

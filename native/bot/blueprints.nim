@@ -119,6 +119,65 @@ proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
   else:
     houseBlueprint(wood)
 
+proc entranceDir*(facing: int): tuple[dx, dz: int] =
+  ## Unit outward direction of the building entrance for facing 0=N(-Z), 1=E(+X), 2=S(+Z), 3=W(-X).
+  case facing mod 4
+  of 1: (1, 0)
+  of 2: (0, 1)
+  of 3: (-1, 0)
+  else: (0, -1)
+
+proc rotateBlueprint*(bp: Blueprint, facing: int): Blueprint =
+  ## Rotate a north-facing (dz=0) blueprint to face 0=N(-Z), 1=E(+X), 2=S(+Z), or 3=W(-X).
+  let f = ((facing mod 4) + 4) mod 4
+  if f == 0:
+    return bp
+  let swapDims = (f == 1 or f == 3)
+  result = Blueprint(
+    name: bp.name,
+    width: (if swapDims: bp.depth else: bp.width),
+    height: bp.height,
+    depth: (if swapDims: bp.width else: bp.depth)
+  )
+  for cell in bp.cells:
+    var nx, nz: int
+    case f
+    of 1:
+      # North (-Z) becomes East (+X)
+      nx = bp.depth - 1 - cell.dz
+      nz = cell.dx
+    of 2:
+      # North (-Z) becomes South (+Z)
+      nx = bp.width - 1 - cell.dx
+      nz = bp.depth - 1 - cell.dz
+    of 3:
+      # North (-Z) becomes West (-X)
+      nx = cell.dz
+      nz = bp.width - 1 - cell.dx
+    else:
+      nx = cell.dx
+      nz = cell.dz
+    result.addCell(nx, cell.dy, nz, cell.item)
+  result.sortBlueprint()
+
+proc entranceCenter*(bp: Blueprint, facing: int): tuple[dx, dz: int] =
+  ## Local (dx, dz) of the entrance doorway center on the rotated footprint edge.
+  case ((facing mod 4) + 4) mod 4
+  of 1: (bp.width - 1, bp.depth div 2)
+  of 2: (bp.width div 2, bp.depth - 1)
+  of 3: (0, bp.depth div 2)
+  else: (bp.width div 2, 0)
+
+proc entranceApron*(bp: Blueprint, facing: int): seq[tuple[dx, dz: int]] =
+  ## Local (dx, dz) coordinates covering a 3-wide, 2-deep clear apron directly outside the entrance.
+  let c = entranceCenter(bp, facing)
+  let d = entranceDir(facing)
+  let perpX = -d.dz
+  let perpZ = d.dx
+  for step in 1 .. 2:
+    for side in -1 .. 1:
+      result.add (c.dx + d.dx * step + perpX * side, c.dz + d.dz * step + perpZ * side)
+
 proc materialCounts*(bp: Blueprint): OrderedTable[string, int] =
   ## Count total blocks required per item ID for a blueprint.
   for cell in bp.cells:
