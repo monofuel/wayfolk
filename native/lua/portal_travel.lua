@@ -116,19 +116,6 @@ end
 function goalSkills.portalTripPending()
   return nativePortalTripPending(memory.get('requests') or {})
 end
-local function savePhase(r,transition)
-  local trip=r.trip
-  for _,field in ipairs({'stage','entered','returned','remaining'}) do
-    if transition[field]~=nil then trip[field]=transition[field] end
-  end
-  portal.save(r)
-end
-local function advanceTrip(r,dim)
-  local next=nativePortalTripAdvance(r.trip.stage,dim,r.trip.remaining)
-  if next.issue~='' then return false,next.issue end
-  savePhase(r,next)
-  return true
-end
 local function findTripEntry(r)
   local t=r.trip
   if t.entry then return r end
@@ -162,6 +149,7 @@ local function findTripEntry(r)
     registry.buildings[r.buildingId].state='complete'
     memory.set('settlement',registry)
   end
+  portal.save(r)
   return r
 end
 
@@ -179,7 +167,15 @@ function goalSkills.visitPortal(r)
     local ok;ok,why,dim=tripCross(frame,from,to)
     return ok,why
   end
-  local function advance() return advanceTrip(r,dim) end
+  local function updateTrip(apply,...)
+    local latest=nativeReadAcceptedRequest(memory.get('requests') or {},r.id)
+    local ok,issue=apply(r,latest,...)
+    if not ok then return false,issue end
+    portal.save(latest)
+    r,t=latest,latest.trip
+    return true
+  end
+  local function advance() return updateTrip(nativeAdvanceSavedPortalTrip,dim) end
   local actions={
     prepareFrame=function()
       local next,issue,notice=findTripEntry(r)
@@ -198,14 +194,17 @@ function goalSkills.visitPortal(r)
     exitArrival=function() return portalStanding(t.arrival) end,
     beginOutsideWait=advance,
     waitOutside=function()
-      -- Count only confirmed time spent outside the frame in the correct dimension.
-      while t.remaining~=0 do
-        jobs.checkpoint({phase='outside the portal before the requested return',remaining=t.remaining})
+      local checkpoint=nativeSavedPortalCooldownCheckpoint(t)
+      while checkpoint do
+        jobs.checkpoint(checkpoint)
         dim,why=tripDimension()
-        local slice=nativePortalOutsideWait(dim,blocks.name(0,0,0)~='nether_portal',t.remaining)
+        local slice=nativePlanPortalCooldown(t,dim,blocks.name(0,0,0),me.onGround,tick)
         if slice.issue~='' then return false,why or slice.issue end
         waitTicks(slice.ticks)
-        t.remaining=slice.remaining;portal.save(r)
+        dim,why=tripDimension()
+        local ok,issue=updateTrip(nativeSettlePortalCooldown,slice,dim,blocks.name(0,0,0),me.onGround,tick)
+        if not ok then return false,why or issue end
+        checkpoint=nativeSavedPortalCooldownCheckpoint(t)
       end
       return true
     end,

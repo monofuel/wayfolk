@@ -2,6 +2,7 @@
 
 import
   std/options,
+  ../observations/settlement_requests,
   ./portals
 
 const
@@ -19,6 +20,25 @@ type
 
   PortalWait* = object
     ticks*, remaining*: int
+    issue*: string
+
+  PortalTripOwner* = object
+    id*: int
+    actor*, recipient*, sender*: Option[string]
+    status*: string
+    home*: PortalPose
+
+  PortalTripSnapshot* = object
+    owner*: PortalTripOwner
+    trip*: PortalTrip
+
+  PortalCooldownCheckpoint* = object
+    phase*: string
+    remaining*: Option[int]
+
+  PortalCooldownSlice* = object
+    before*, ticks*: int
+    readyAt*: float64
     issue*: string
 
   PortalTripAction* = enum
@@ -178,6 +198,36 @@ proc portalOutsideWait*(dimension: string, outside: bool, remaining: int): Porta
   else:
     result.ticks = min(remaining, 5)
     result.remaining = remaining - result.ticks
+
+proc samePortalTrip*(prior, current: PortalTripSnapshot): bool =
+  ## Confirm the request, departure and exact progress before writing into a fresh row.
+  prior.owner == current.owner and prior.trip.stage == current.trip.stage and
+    prior.trip.entered == current.trip.entered and prior.trip.returned == current.trip.returned and
+    prior.trip.remaining == current.trip.remaining
+
+proc portalCooldownCheckpoint*(trip: PortalTrip): Option[PortalCooldownCheckpoint] =
+  ## Expose the remaining saved work at the original between-slice checkpoint.
+  if trip.remaining != some(0):
+    result = some(PortalCooldownCheckpoint(phase: "outside the portal before the requested return",
+      remaining: trip.remaining))
+
+proc planPortalCooldown*(trip: PortalTrip; dimension, feet: string; grounded: bool;
+    tick: float64): PortalCooldownSlice =
+  ## Authorize only a full slice at an observed grounded position outside the portal.
+  if trip.stage != "cooldown": return PortalCooldownSlice(issue: "the saved visit is not waiting outside the portal")
+  let before = trip.remaining.get(-1)
+  let wait = portalOutsideWait(dimension, grounded and portalReturnStep(feet) == continueHome, before)
+  PortalCooldownSlice(before: before, ticks: wait.ticks, readyAt: tick + wait.ticks.float64, issue: wait.issue)
+
+proc settlePortalCooldown*(trip: PortalTrip; slice: PortalCooldownSlice; dimension, feet: string;
+    grounded: bool; tick: float64): PortalTransition =
+  ## Credit one finished slice against the exact retained count and current world observation.
+  let current = planPortalCooldown(trip, dimension, feet, grounded, tick)
+  if current.issue.len > 0: return PortalTransition(issue: current.issue)
+  if slice.issue.len > 0 or slice.before != current.before or slice.ticks != current.ticks or current.ticks <= 0:
+    return PortalTransition(issue: "the retained portal cooldown changed before the wait was confirmed")
+  if tick < slice.readyAt: return PortalTransition(issue: "the portal cooldown wait has not finished")
+  PortalTransition(remaining: some(current.before - current.ticks))
 
 proc portalReached*(position, expected: PortalPose, grounded: bool,
     horizontal, vertical: float64): bool =

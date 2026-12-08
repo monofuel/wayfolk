@@ -47,12 +47,12 @@ type
     x, y, z: int
     axis: string
 
-  PortalTrip = object
-    stage: string
+  PortalTrip* = object
+    stage*: string
     home: ReachedPoint
     entry, arrival, returnArrival: Option[PortalFrame]
-    entered, returned: Option[bool]
-    remaining: Option[int]
+    entered*, returned*: Option[bool]
+    remaining*: Option[int]
 
   FieldRequest* = object of SavedWorkRequest
     buildingId, locationSource: Option[string]

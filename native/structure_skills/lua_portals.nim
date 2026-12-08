@@ -4,7 +4,7 @@ import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
-  ./[lua_portal_frame, lua_portal_supplies, portal_contact, portal_ignition, portal_trip, portals]
+  ./[lua_portal_frame, lua_portal_supplies, lua_portal_trip, portal_contact, portal_ignition, portal_trip, portals]
 
 proc readFrame(L: PState, index: cint): PortalFrame =
   ## Read the verified aperture position and its horizontal axis.
@@ -478,6 +478,7 @@ proc luaPortalMotionSupported(L: PState): cint {.cdecl.} =
 proc registerPortals*(L: PState) =
   L.registerPortalFrame()
   L.registerPortalSupplies()
+  L.registerSavedPortalTrip()
   L.register("nativeValidPortalContact", luaValidPortalContact)
   L.register("nativePortalContactShifted", luaPortalContactShifted)
   L.register("nativeObservedPortalContact", luaObservedPortalContact)

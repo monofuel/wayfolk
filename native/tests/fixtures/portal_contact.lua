@@ -119,3 +119,61 @@ do
   assert(nativeNextPortalExit(exits,first,700).reason=='the supported portal exit time expired')
   assert(nativeNextPortalExit(exits,second,700).reason=='no observed supported exit from the portal was actually reached')
 end
+
+do
+  local over,nether='minecraft:overworld','minecraft:the_nether'
+  local function retained(stage,remaining)
+    return {kind='portal',id=44,status='working',actor='owner',recipient='owner',
+      target={x=4,y=64,z=5},materials={obsidian={used=14}},trip={stage=stage,remaining=remaining,
+        entered=true,home={x=4.5,y=64,z=5.25},entry={x=10,y=64,z=11,axis='x'}}}
+  end
+  local old,current=retained('arrival'),retained('arrival')
+  current.notice='keep'
+  assert(not nativeAdvanceSavedPortalTrip(old,current,over))
+  assert(current.trip.stage=='arrival' and not current.trip.remaining)
+  assert(nativeAdvanceSavedPortalTrip(old,current,nether))
+  assert(current.trip.stage=='cooldown' and current.trip.remaining==320)
+  assert(current.trip.entered and current.trip.returned==nil and current.trip.entry.x==10)
+  assert(current.notice=='keep' and current.target.x==4 and current.materials.obsidian.used==14)
+  assert(old.trip.stage=='arrival' and old.trip.remaining==nil)
+
+  old=retained('cooldown',320)
+  assert(nativeSavedPortalCooldownCheckpoint(old.trip).remaining==320)
+  assert(nativePlanPortalCooldown(old.trip,over,'air',true,100).issue~='')
+  assert(nativePlanPortalCooldown(old.trip,nether,nil,true,100).issue~='')
+  assert(nativePlanPortalCooldown(old.trip,nether,'nether_portal',true,100).issue~='')
+  assert(nativePlanPortalCooldown(old.trip,nether,'air',false,100).issue~='')
+  assert(nativePlanPortalCooldown(retained('cooldown').trip,nether,'air',true,100).issue~='')
+  local slice=nativePlanPortalCooldown(old.trip,nether,'air',true,100)
+  assert(slice.before==320 and slice.ticks==5 and slice.readyAt==105 and slice.issue=='')
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'air',true,104))
+  assert(not nativeSettlePortalCooldown(old,current,slice,over,'air',true,105))
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'',true,105))
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'nether_portal',true,105))
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'air',false,105))
+  current.actor='other'
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'air',true,105))
+  current.actor='owner'
+  current.trip.home.x=9
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'air',true,105))
+  current.trip.home.x=4.5
+  current.status='cancelled'
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'air',true,105))
+  current.status='working'
+  assert(current.trip.remaining==320)
+  assert(nativeSettlePortalCooldown(old,current,slice,nether,'air',true,105))
+  assert(current.trip.remaining==315 and current.trip.stage=='cooldown' and current.trip.entry.z==11)
+  assert(not nativeSettlePortalCooldown(old,current,slice,nether,'air',true,106))
+  assert(not nativeSettlePortalCooldown(current,current,slice,nether,'air',true,106))
+  assert(current.trip.remaining==315 and current.materials.obsidian.used==14 and current.notice=='keep')
+
+  old,current=retained('cooldown',2),retained('cooldown',2)
+  slice=nativePlanPortalCooldown(old.trip,nether,'air',true,200)
+  assert(slice.ticks==2 and slice.readyAt==202)
+  assert(nativeSettlePortalCooldown(old,current,slice,nether,'air',true,202))
+  assert(current.trip.remaining==0 and not nativeSavedPortalCooldownCheckpoint(current.trip))
+  assert(nativeAdvanceSavedPortalTrip(current,current,nether) and current.trip.stage=='return')
+  assert(nativeAdvanceSavedPortalTrip(current,current,over) and current.trip.stage=='home')
+  assert(nativeAdvanceSavedPortalTrip(current,current,over) and current.trip.stage=='complete' and current.trip.returned)
+  assert(current.trip.remaining==0 and current.trip.home.z==5.25)
+end
