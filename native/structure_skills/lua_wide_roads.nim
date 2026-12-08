@@ -329,6 +329,36 @@ proc luaWideningObservations(L: PState): cint {.cdecl.} =
   L.pushRecord(wideningObservations(lanes, L.toString(4), posts, raised, blockAt))
   1
 
+proc luaRoadSoilColumn(L: PState): cint {.cdecl.} =
+  ## Count a column of the caller's completed physical road survey.
+  proc blockAt(cell: RouteCell): string =
+    ## Keep sparse observations in the same surveyed coordinates.
+    L.textField(1, cell.surveyCellKey().cstring)
+  let count = roadSoilColumn((L.toInt(2).int, L.toInt(3).int), L.toInt(4).int, L.toInt(5).int, blockAt)
+  L.pushinteger(count)
+  1
+
+proc luaProjectRoadTerrainColumn(L: PState): cint {.cdecl.} =
+  ## Apply a hypothetical route column to the planner's copy, preserving its source observations.
+  let
+    x = L.toInt(4).int
+    z = L.toInt(5).int
+    source = L.roadPointField(6, "source").get()
+    target = L.roadPointField(6, "target").get()
+    endpoint = (x, z) in [(source.x, source.z), (target.x, target.z)]
+    band = RoadTerrainBand(low: L.intField(6, "low").get(), high: L.intField(6, "high").get(),
+      material: L.textField(6, "material"), boardwalk: L.boolField(6, "boardwalk"))
+  proc blockAt(cell: RouteCell): string =
+    ## Read the same surveyed column independently of the planner copy.
+    L.textField(1, cell.surveyCellKey().cstring)
+  proc existingAt(cell: RouteCell): string =
+    ## Preserve the remembered lane only when it matched the current observation.
+    L.textField(3, cell.surveyCellKey().cstring)
+  for edit in roadTerrainColumn((x, z), band, L.toBool(7), endpoint, blockAt, existingAt):
+    L.pushstring(edit.material)
+    L.setfield(2, surveyCellKey((x, edit.y, z)).cstring)
+  0
+
 proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
   ## Read only this column and its nearby footing from the actor's sparse survey.
   let source = L.roadPointField(5, "source")
@@ -644,6 +674,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)
   L.register("nativeWideRoadSurface", luaWideRoadSurface)
   L.register("nativeWideningObservations", luaWideningObservations)
+  L.register("nativeRoadSoilColumn", luaRoadSoilColumn)
+  L.register("nativeProjectRoadTerrainColumn", luaProjectRoadTerrainColumn)
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativeConsiderWideRoad", luaConsiderWideRoad)

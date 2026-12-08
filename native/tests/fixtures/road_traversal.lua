@@ -149,6 +149,28 @@ do
 end
 
 do
+  local cells={['3,62,2']='stone',['3,63,2']='dirt'}
+  local band={low=62,high=67,material='oak_slab',boardwalk=true,
+    source={x=0,y=64,z=2},target={x=7,y=64,z=2}}
+  assert(nativeRoadSoilColumn(cells,3,2,62,67)==1)
+  local preview={}
+  nativeProjectRoadTerrainColumn(cells,preview,{},3,2,band,false)
+  assert(preview['3,63,2']=='oak_slab' and preview['3,64,2']==nil and cells['3,63,2']=='dirt')
+  cells['4,63,2']='water'
+  preview={}
+  nativeProjectRoadTerrainColumn(cells,preview,{},3,2,band,false)
+  assert(preview['3,63,2']==nil and preview['3,64,2']=='bedrock' and preview['3,67,2']=='bedrock')
+  preview={}
+  nativeProjectRoadTerrainColumn(cells,preview,{['3,63,2']='birch_slab'},3,2,band,false)
+  assert(next(preview)==nil)
+  band.target={x=3,y=64,z=2}
+  nativeProjectRoadTerrainColumn(cells,preview,{},3,2,band,false)
+  assert(next(preview)==nil)
+  nativeProjectRoadTerrainColumn(cells,preview,{},3,2,band,true)
+  assert(preview['3,62,2']=='bedrock' and preview['3,67,2']=='bedrock')
+end
+
+do
   local cell={x=7,y=64,z=2,block='dirt_path'}
   local observed={['7,63,2']='stone',['7,64,2']='podzol'}
   assert(nativeRoadTileWork(cell,observed).action=='flattenRoadPath')

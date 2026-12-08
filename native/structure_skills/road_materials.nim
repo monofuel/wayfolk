@@ -49,6 +49,11 @@ type
   RoadStock* = object
     carried*, stored*, reserved*: int
 
+  RoadTerrainBand* = object
+    low*, high*: int
+    material*: string
+    boardwalk*: bool
+
   RoadRecession* = object
     finished*, blocked*: bool
     raisedMaterial*, tool*: string
@@ -175,6 +180,40 @@ proc roadRecessibleGround*(cell: TerrainCell; blockAt: proc(cell: TerrainCell): 
       if blockAt((cell.x + dx, cell.y + height, cell.z + dz)) in ["water", "lava"]:
         return false
   true
+
+proc roadSoilColumn*(column: RoadColumn; low, high: int;
+    blockAt: proc(cell: TerrainCell): string): int =
+  ## Count observed path soil with actual room to walk above it.
+  let (x, z) = column
+  for y in low + 1..high - 2:
+    if blockAt((x, y - 1, z)).pathSoil and blockAt((x, y, z)).replaceableSite and
+        blockAt((x, y + 1, z)).replaceableSite:
+      inc result
+
+proc roadTerrainColumn*(column: RoadColumn; band: RoadTerrainBand; protected, endpoint: bool;
+    blockAt, existingAt: proc(cell: TerrainCell): string): seq[tuple[y: int, material: string]] =
+  ## Project impediments and possible slab floors for the routing survey, leaving real blocks untouched.
+  let (x, z) = column
+  if protected:
+    for y in band.low..band.high: result.add (y, "bedrock")
+    return
+  if endpoint: return
+  for y in band.low + 1..band.high - 2:
+    let
+      floor: TerrainCell = (x, y - 1, z)
+      support = blockAt(floor)
+      body = blockAt((x, y, z))
+      head = blockAt((x, y + 1, z))
+    if support == "" or support.passableBody or support in ["water", "lava"]: continue
+    if (body != "" and not body.passableBody) or (head != "" and not head.passableBody): continue
+    if existingAt(floor) != "": continue
+    if not (support.naturalFloor and body.roadClearance and head.roadClearance and
+        blockAt((x, y + 2, z)).roadClearance):
+      for height in y..band.high: result.add (height, "bedrock")
+    elif band.boardwalk:
+      if roadRecessibleGround(floor, blockAt): result.add (y - 1, band.material)
+      else:
+        for height in y..band.high: result.add (height, "bedrock")
 
 proc roadGroundTool*(blockName: string): string =
   ## Match the tool used for the observed road floor during preparation and digging.

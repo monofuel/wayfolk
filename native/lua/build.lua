@@ -2156,10 +2156,6 @@ function settlement.needsRecessing()
   return false
 end
 
-local pathSoil=nativeRoadSoil
-
-local roadClearance=nativeRoadClearance
-
 local function recessibleGround(site,x,y,z)
   return nativeRoadRecessibleGround(site.cells,x,y,z)
 end
@@ -2508,12 +2504,7 @@ function settlement.planRoad(destination, repair)
   for x = x0, x1 do
     for z = z0, z1 do
       if not roadProtected(x, z, protection) then
-        for y = y0 + 1, y1 - 2 do
-          local support = site:get(x, y - 1, z)
-          if pathSoil(support) and replaceableSite(site:get(x, y, z)) and replaceableSite(site:get(x, y + 1, z)) then
-            soil = soil + 1
-          end
-        end
+        soil=soil+nativeRoadSoilColumn(site.cells,x,z,y0,y1)
       end
     end
     coroutine.yield()
@@ -2522,28 +2513,10 @@ function settlement.planRoad(destination, repair)
   local surface = chooseRoadSurface(source,target,wood,soil,repair and repair.surface)
   local slab = repair and repair.block and repair.block:match("_slab$") and repair.block or wood .. "_slab"
   local block = surface == "boardwalk" and slab or "dirt_path"
+  local projection={low=y0,high=y1,material=block,boardwalk=surface=="boardwalk",source=source,target=target}
   for x = x0, x1 do
     for z = z0, z1 do
-      if roadProtected(x, z, protection) then
-        for y = y0, y1 do terrainCells[x .. "," .. y .. "," .. z] = "bedrock" end
-      elseif (x ~= source.x or z ~= source.z) and (x ~= target.x or z ~= target.z) then
-        for y = y0 + 1, y1 - 2 do
-        local support = site:get(x, y - 1, z)
-        local body, head = site:get(x, y, z) or "air", site:get(x, y + 1, z) or "air"
-        if support and not passableName(support) and support ~= "water" and support ~= "lava" and passableName(body) and passableName(head) then
-          local known = existing[x .. "," .. (y - 1) .. "," .. z]
-          if not known then
-            if not naturalFloor(support) or not roadClearance(body) or not roadClearance(head) or
-                not roadClearance(site:get(x, y + 2, z)) then
-              for by = y, y1 do terrainCells[x .. "," .. by .. "," .. z] = "bedrock" end
-            elseif surface == "boardwalk" then
-              if recessibleGround(site,x,y-1,z) then terrainCells[x..","..(y-1)..","..z]=block
-              else for by=y,y1 do terrainCells[x..","..by..","..z]="bedrock" end end
-            end
-          end
-        end
-        end
-      end
+      nativeProjectRoadTerrainColumn(site.cells,terrainCells,existing,x,z,projection,roadProtected(x,z,protection))
     end
     coroutine.yield()
   end
