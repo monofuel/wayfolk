@@ -7,8 +7,8 @@ local function portalOrder(id)
 end
 local portalCover=nativePortalCover
 function portal.plan(r)
-  if r.portal then return true end
-  local selection=nativePortalSiteSelection(r.target,r.exact)
+  local selection=nativeBeginPortalSite(r)
+  if not selection then return true end
   local ground=selection.ground
   local sites=selection.search and
     settlement.levelSites(ground.x,ground.z,ground.y,'portal',8,selection.search) or {ground}
@@ -16,13 +16,11 @@ function portal.plan(r)
     local area=nativePortalFootprint(s)
     if not settlement.protected(area) then
       local map=Site.new()
-      local p=map:scan(area.x0,area.y0,area.z0,area.x1,area.y1,area.z1) and nativePortalPlan(s,map.cells)
-      if p then
-        r.portal=p;r.materials={};r.buildingId='portal_'..r.id
+      if map:scan(area.x0,area.y0,area.z0,area.x1,area.y1,area.z1) then
         local registry=settlement.get()
-        registry.buildings[r.buildingId]={id=r.buildingId,purpose='shared Nether portal',state='planned',
-          footprint=area,entrance={x=p.x+1,y=p.y,z=p.z-2},portalRequest=r.id}
-        memory.set('settlement',registry);portal.save(r);return true
+        if nativeReservePortalSite(r,registry.buildings,s,map.cells) then
+          memory.set('settlement',registry);portal.save(r);return true
+        end
       end
     end
     coroutine.yield()

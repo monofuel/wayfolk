@@ -54,6 +54,16 @@ type
     ground*: PortalPoint
     search*: Option[PortalSiteSearch]
 
+  PortalSettlementEntry* = object
+    id*, purpose*, state*: string
+    footprint*: PortalFootprint
+    entrance*: PortalPoint
+    portalRequest*: int
+
+  PortalSiteReservation* = object
+    plan*: PortalPlan
+    entry*: PortalSettlementEntry
+
   PortalPlacementReceipt* = object
     settled*: bool
     used*: Option[int]
@@ -213,6 +223,19 @@ proc portalPlan*(site: TerrainCell, observed: Table[TerrainCell, string]): Optio
   for point in portalConstruction((plan.x, plan.y, plan.z)).frame:
     plan.cells.add BlueprintCell(x: point.x, y: point.y, z: point.z, item: "obsidian")
   some(plan)
+
+proc portalSiteReservation*(id: int; target: PortalPose; exact: bool; site: TerrainCell;
+    observed: Table[TerrainCell, string]): Option[PortalSiteReservation] =
+  ## Bind the observed frame and its settlement entry to the same accepted request.
+  if exact:
+    let ground = portalSiteSelection(target, true).ground
+    if site != (ground.x, ground.y, ground.z): return
+  let plan = portalPlan(site, observed)
+  if plan.isNone: return
+  let frame = plan.get()
+  some(PortalSiteReservation(plan: frame, entry: PortalSettlementEntry(id: "portal_" & $id,
+    purpose: "shared Nether portal", state: "planned", footprint: frame.footprint,
+    entrance: PortalPoint(x: frame.x + 1, y: frame.y, z: frame.z - 2), portalRequest: id)))
 
 proc portalPlacementReceipt*(placed: bool, used: Option[int], observed: string,
     before, carried: int): PortalPlacementReceipt =

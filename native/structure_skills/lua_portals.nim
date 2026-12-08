@@ -96,6 +96,74 @@ proc luaPortalPlan(L: PState): cint {.cdecl.} =
   L.pushRecord(portalPlan(L.portalCell(1), L.readSparseCells(2)))
   1
 
+proc retainedPortal(L: PState): bool =
+  discard L.getfield(1, "portal")
+  result = L.toBool(-1)
+  L.pop()
+
+proc requestedPortalSite(L: PState): tuple[target: PortalPose, exact: bool] =
+  discard L.getfield(1, "target")
+  result.target = L.portalPose(-1)
+  L.pop()
+  discard L.getfield(1, "exact")
+  result.exact = L.toBool(-1)
+  L.pop()
+
+proc luaBeginPortalSite(L: PState): cint {.cdecl.} =
+  ## Continue the same saved frame before proposing any fresh terrain survey.
+  if L.retainedPortal():
+    L.pushnil()
+  else:
+    let (target, exact) = L.requestedPortalSite()
+    L.pushRecord(portalSiteSelection(target, exact))
+  1
+
+proc samePortalSite(L: PState, index: cint, entry: PortalSettlementEntry): bool =
+  ## Preserve a matching settlement row's other fields across repeated reservation.
+  if L.intField(index, "portalRequest") != some(entry.portalRequest): return false
+  if L.getfield(index, "footprint") == TTABLE:
+    let area = entry.footprint
+    result = L.intField(-1, "x0") == some(area.x0) and L.intField(-1, "x1") == some(area.x1) and
+      L.intField(-1, "y0") == some(area.y0) and L.intField(-1, "y1") == some(area.y1) and
+      L.intField(-1, "z0") == some(area.z0) and L.intField(-1, "z1") == some(area.z1)
+  L.pop()
+
+proc luaReservePortalSite(L: PState): cint {.cdecl.} =
+  ## Update the original request and settlement tables only from a confirmed site survey.
+  if L.retainedPortal():
+    L.pushbool(true)
+    return 1
+  if L.kind(4) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let (target, exact) = L.requestedPortalSite()
+  let proposed = portalSiteReservation(L.intField(1, "id").get(), target, exact, L.portalCell(3), L.readSparseCells(4))
+  if proposed.isNone:
+    L.pushbool(false)
+    return 1
+  let reservation = proposed.get()
+  let key = reservation.entry.id.cstring
+  let existing = L.getfield(2, key)
+  let compatible = existing == TNIL or (existing == TTABLE and L.samePortalSite(-1, reservation.entry))
+  L.pop()
+  if not compatible:
+    L.pushbool(false)
+    return 1
+  if existing == TNIL:
+    L.pushRecord(reservation.entry)
+    L.setfield(2, key)
+  L.pushRecord(reservation.plan)
+  L.setfield(1, "portal")
+  L.pushstring(reservation.entry.id)
+  L.setfield(1, "buildingId")
+  let materials = L.getfield(1, "materials")
+  L.pop()
+  if materials == TNIL:
+    L.createtable(0, 0)
+    L.setfield(1, "materials")
+  L.pushbool(true)
+  1
+
 proc luaPortalConstruction(L: PState): cint {.cdecl.} =
   ## Describe the exact construction survey and ignition approach.
   L.pushRecord(portalConstruction(L.portalCell(1)))
@@ -358,6 +426,8 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalFootprint", luaPortalFootprint)
   L.register("nativePortalSiteSelection", luaPortalSiteSelection)
   L.register("nativePortalPlan", luaPortalPlan)
+  L.register("nativeBeginPortalSite", luaBeginPortalSite)
+  L.register("nativeReservePortalSite", luaReservePortalSite)
   L.register("nativePortalConstruction", luaPortalConstruction)
   L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)
   L.register("nativePortalFrameCellIssue", luaPortalFrameCellIssue)
