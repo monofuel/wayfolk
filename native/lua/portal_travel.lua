@@ -116,17 +116,24 @@ end
 function goalSkills.portalTripPending()
   return nativePortalTripPending(memory.get('requests') or {})
 end
+local function saveTripUpdate(r,apply,...)
+  local latest=nativeReadAcceptedRequest(memory.get('requests') or {},r.id)
+  local ok,issue=apply(r,latest,...)
+  if not ok then return nil,issue end
+  portal.save(latest)
+  return latest
+end
+local function saveTripFrame(r,slot,frame,at)
+  local dimension,why=tripDimension()
+  if not dimension then return nil,why or 'the current dimension is unknown' end
+  return saveTripUpdate(r,nativeRecordPortalTripFrame,slot,dimension,frame,at)
+end
 local function findTripEntry(r)
-  local t=r.trip
-  if t.entry then return r end
+  if r.trip.entry then return r end
   if r.exact and r.target then
     local opening,why=observedPortal(r.target)
     if why then return nil,why end
-    if opening then
-      t.entry=opening
-      portal.save(r)
-      return r
-    end
+    if opening then return saveTripFrame(r,'entry',opening) end
   end
   -- Reuse a completed portal from this bot's actual records without
   -- taking its material receipt or editing its frame.
@@ -135,22 +142,19 @@ local function findTripEntry(r)
       local work=nativePortalConstruction(old.portal)
       local at=work.approach
       if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then
-        t.entry=work.opening
-        break
+        return saveTripFrame(r,'entry',work.opening)
       end
     end
   end
-  if not t.entry then
-    local ok,why,notice=portal.run(r)
-    if not ok then return nil,why,notice end
-    r=nativeReadAcceptedRequest(memory.get('requests') or {},r.id) or r
-    r.trip.entry=nativePortalConstruction(r.portal).opening
-    local registry=settlement.get()
-    registry.buildings[r.buildingId].state='complete'
-    memory.set('settlement',registry)
-  end
-  portal.save(r)
-  return r
+  local ok,why,notice=portal.run(r)
+  if not ok then return nil,why,notice end
+  r=nativeReadAcceptedRequest(memory.get('requests') or {},r.id) or r
+  local recorded,issue=saveTripFrame(r,'entry',nativePortalConstruction(r.portal).opening)
+  if not recorded then return nil,issue end
+  local registry=settlement.get()
+  registry.buildings[recorded.buildingId].state='complete'
+  memory.set('settlement',registry)
+  return recorded
 end
 
 function goalSkills.visitPortal(r)
@@ -168,10 +172,8 @@ function goalSkills.visitPortal(r)
     return ok,why
   end
   local function updateTrip(apply,...)
-    local latest=nativeReadAcceptedRequest(memory.get('requests') or {},r.id)
-    local ok,issue=apply(r,latest,...)
-    if not ok then return false,issue end
-    portal.save(latest)
+    local latest,issue=saveTripUpdate(r,apply,...)
+    if not latest then return false,issue end
     r,t=latest,latest.trip
     return true
   end
@@ -186,9 +188,11 @@ function goalSkills.visitPortal(r)
     approachEntry=function() return portalStanding(t.entry) end,
     crossOutbound=function() return cross(t.entry,'minecraft:overworld','minecraft:the_nether') end,
     observeArrival=function()
-      t.arrival,why=tripFrame()
-      if not t.arrival then return false,why end
-      portal.save(r)
+      local opening,issue=tripFrame()
+      if not opening then return false,issue end
+      local latest,problem=saveTripFrame(r,'arrival',opening)
+      if not latest then return false,problem end
+      r,t=latest,latest.trip
       return true
     end,
     exitArrival=function() return portalStanding(t.arrival) end,
@@ -213,11 +217,13 @@ function goalSkills.visitPortal(r)
       local step=nativePortalReturnStep(blocks.name(0,0,0))
       if step=='continueHome' then return true end
       if step=='returnPositionUnknown' then return false,'the Overworld return position is not observable yet' end
-      local actual,issue=observedPortal({x=me.x,y=me.y,z=me.z})
+      local at={x=me.x,y=me.y,z=me.z}
+      local actual,issue=observedPortal(at)
       if not actual then return false,issue or 'I could not see a complete frame at the portal I returned through' end
-      t.returnArrival=actual
-      portal.save(r)
-      return portalStanding(actual)
+      local latest,problem=saveTripFrame(r,'returnArrival',actual,at)
+      if not latest then return false,problem end
+      r,t=latest,latest.trip
+      return portalStanding(t.returnArrival)
     end,
     reachDeparture=function()
       return goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) and nativePortalReached(me,t.home,.35,.3),

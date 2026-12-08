@@ -15,6 +15,26 @@ proc portalCell*(L: PState, index: cint): TerrainCell =
   ## Decode the three exact block coordinates.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
 
+proc readFrame*(L: PState, index: cint): PortalFrame =
+  ## Read the verified aperture position and its horizontal axis.
+  let (x, y, z) = L.portalCell(index)
+  PortalFrame(x: x, y: y, z: z, axis: L.textField(index, "axis"))
+
+proc observedFrame*(L: PState, index: cint): Option[PortalFrame] =
+  ## Reject unusable observations without raising out of the actor's task.
+  if L.kind(index) != TTABLE: return
+  let table = L.absIndex(index)
+  let top = L.gettop()
+  defer: L.settop(top)
+  for field in ["x".cstring, "y".cstring, "z".cstring]:
+    discard L.getfield(table, field)
+    if L.luaIsInteger(-1) == 0: return
+    L.pop()
+  try:
+    result = some(L.readFrame(table))
+  except LuaError:
+    discard
+
 proc frameCell(L: PState, index: int): cint =
   ## Leave the accepted portal and its indexed cell on the stack.
   if index <= 0 or L.getfield(1, "portal") != TTABLE: return 0

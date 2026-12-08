@@ -177,3 +177,47 @@ do
   assert(nativeAdvanceSavedPortalTrip(current,current,over) and current.trip.stage=='complete' and current.trip.returned)
   assert(current.trip.remaining==0 and current.trip.home.z==5.25)
 end
+
+do
+  local over,nether='minecraft:overworld','minecraft:the_nether'
+  local entry={x=11,y=65,z=4,axis='x'}
+  local arrival={x=3,y=70,z=-4,axis='z'}
+  local exit={x=5,y=65,z=9,axis='z'}
+  local function visit(stage,exact)
+    return {kind='portal',id=44,status='working',actor='owner',recipient='owner',exact=exact,
+      target={x=10.25,y=64,z=4},materials={obsidian={used=14}},trip={stage=stage,
+        home={x=4.5,y=64,z=5.25}}}
+  end
+  local prior,current=visit('prepare',true),visit('prepare',true)
+  assert(not nativeRecordPortalTripFrame(prior,current,'entry',nether,entry))
+  assert(not nativeRecordPortalTripFrame(prior,current,'entry',over,exit))
+  assert(not nativeRecordPortalTripFrame(prior,current,'entry',over,nil))
+  current.recipient='other'
+  assert(not nativeRecordPortalTripFrame(prior,current,'entry',over,entry))
+  current.recipient='owner'
+  current.target.x=10.5
+  assert(not nativeRecordPortalTripFrame(prior,current,'entry',over,entry))
+  current.target.x=10.25
+  assert(nativeRecordPortalTripFrame(prior,current,'entry',over,entry))
+  assert(current.trip.entry.x==11 and current.trip.entry.axis=='x' and not prior.trip.entry)
+  assert(current.materials.obsidian.used==14 and current.trip.home.z==5.25 and not current.portal)
+  assert(not nativeRecordPortalTripFrame(prior,current,'entry',over,entry))
+
+  prior,current=visit('prepare',false),visit('prepare',false)
+  assert(nativeRecordPortalTripFrame(prior,current,'entry',over,exit))
+  assert(current.trip.entry.axis=='z' and current.target.x==10.25)
+  prior,current=visit('cooldown',true),visit('cooldown',true)
+  prior.trip.entry,current.trip.entry=entry,entry
+  assert(not nativeRecordPortalTripFrame(prior,current,'arrival',over,arrival))
+  assert(nativeRecordPortalTripFrame(prior,current,'arrival',nether,arrival))
+  assert(current.trip.entry.x==11 and current.trip.arrival.z==-4 and not current.trip.returnArrival)
+
+  prior,current=visit('home',true),visit('home',true)
+  prior.trip.entry,current.trip.entry=entry,entry
+  prior.trip.arrival,current.trip.arrival=arrival,arrival
+  assert(not nativeRecordPortalTripFrame(prior,current,'returnArrival',nether,exit,{x=5.5,y=65,z=9.5}))
+  assert(not nativeRecordPortalTripFrame(prior,current,'returnArrival',over,exit,{x=5.5,y=65,z=8.5}))
+  assert(nativeRecordPortalTripFrame(prior,current,'returnArrival',over,exit,{x=5.5,y=65,z=10.5}))
+  assert(current.trip.returnArrival.z==9 and current.trip.returnArrival.axis=='z')
+  assert(current.trip.entry.x==11 and current.trip.arrival.x==3 and current.trip.home.z==5.25)
+end

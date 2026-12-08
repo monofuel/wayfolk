@@ -27,10 +27,17 @@ type
     actor*, recipient*, sender*: Option[string]
     status*: string
     home*: PortalPose
+    exact*: bool
+    target*: Option[PortalPose]
 
   PortalTripSnapshot* = object
     owner*: PortalTripOwner
     trip*: PortalTrip
+
+  PortalTripFrameSlot* = enum
+    ptEntryFrame = "entry"
+    ptArrivalFrame = "arrival"
+    ptReturnFrame = "returnArrival"
 
   PortalCooldownCheckpoint* = object
     phase*: string
@@ -203,7 +210,33 @@ proc samePortalTrip*(prior, current: PortalTripSnapshot): bool =
   ## Confirm the request, departure and exact progress before writing into a fresh row.
   prior.owner == current.owner and prior.trip.stage == current.trip.stage and
     prior.trip.entered == current.trip.entered and prior.trip.returned == current.trip.returned and
-    prior.trip.remaining == current.trip.remaining
+    prior.trip.remaining == current.trip.remaining and prior.trip.entry == current.trip.entry and
+    prior.trip.arrival == current.trip.arrival and prior.trip.returnArrival == current.trip.returnArrival
+
+proc portalTripFrameIssue*(visit: PortalTripSnapshot; slot: PortalTripFrameSlot; dimension: string;
+    frame: PortalFrame; at: Option[PortalPose]): string =
+  ## Admit only a frame for the exact route phase and dimension that actually observed it.
+  if frame.axis notin ["x", "z"]: return "the portal aperture is unavailable"
+  let trip = visit.trip
+  case slot
+  of ptEntryFrame:
+    if dimension != Overworld or trip.stage != "prepare":
+      return "the portal entry is not in the observed preparation dimension"
+    if visit.owner.exact and (visit.owner.target.isNone or
+        not frame.portalTargetMatches(visit.owner.target.get().portalTargetCell)):
+      return "the observed portal does not match the accepted location"
+    if trip.entry.isSome and trip.entry.get() != frame:
+      return "the retained portal entry changed"
+  of ptArrivalFrame:
+    if dimension != Nether or trip.stage notin ["arrival", "cooldown"]:
+      return "the observed Nether arrival dimension changed"
+    if trip.arrival.isSome and trip.arrival.get() != frame:
+      return "the retained Nether arrival frame changed"
+  of ptReturnFrame:
+    if dimension != Overworld or trip.stage != "home":
+      return "the return dimension is not the Overworld"
+    if at.isNone or not frame.insidePortal(at.get().portalTargetCell):
+      return "the observed Overworld exit is outside the return aperture"
 
 proc portalCooldownCheckpoint*(trip: PortalTrip): Option[PortalCooldownCheckpoint] =
   ## Expose the remaining saved work at the original between-slice checkpoint.

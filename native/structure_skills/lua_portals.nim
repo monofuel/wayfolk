@@ -6,29 +6,9 @@ import
   ../terrain_skills/lua_box,
   ./[lua_portal_frame, lua_portal_supplies, lua_portal_trip, portal_contact, portal_ignition, portal_trip, portals]
 
-proc readFrame(L: PState, index: cint): PortalFrame =
-  ## Read the verified aperture position and its horizontal axis.
-  let (x, y, z) = L.portalCell(index)
-  PortalFrame(x: x, y: y, z: z, axis: L.textField(index, "axis"))
-
 proc portalPose(L: PState, index: cint): PortalPose =
   ## Read an actor pose or a previously recorded departure coordinate.
   PortalPose(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
-
-proc observedFrame(L: PState, index: cint): Option[PortalFrame] =
-  ## Reject unusable observations without raising out of the actor's task.
-  if L.kind(index) != TTABLE: return
-  let table = L.absIndex(index)
-  let top = L.gettop()
-  defer: L.settop(top)
-  for field in ["x".cstring, "y".cstring, "z".cstring]:
-    discard L.getfield(table, field)
-    if L.luaIsInteger(-1) == 0: return
-    L.pop()
-  try:
-    result = some(L.readFrame(table))
-  except LuaError:
-    discard
 
 proc luaValidPortalContact(L: PState): cint {.cdecl.} =
   let deadline = if L.kind(3) == TNUMBER: some(L.toNumber(3)) else: none(float64)

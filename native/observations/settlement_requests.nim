@@ -3,6 +3,7 @@
 import
   std/[options, tables],
   ../[wire_fields, work_requests],
+  ../structure_skills/portals,
   ./[construction_requests, craft_requests, resource_progress]
 
 type
@@ -43,14 +44,10 @@ type
     cells: SavedSequence[FieldCell]
     framed, lit: Option[bool]
 
-  PortalFrame = object
-    x, y, z: int
-    axis: string
-
   PortalTrip* = object
     stage*: string
     home: ReachedPoint
-    entry, arrival, returnArrival: Option[PortalFrame]
+    entry*, arrival*, returnArrival*: Option[PortalFrame]
     entered*, returned*: Option[bool]
     remaining*: Option[int]
 
