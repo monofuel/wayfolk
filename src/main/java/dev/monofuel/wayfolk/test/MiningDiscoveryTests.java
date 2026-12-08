@@ -78,6 +78,7 @@ public class MiningDiscoveryTests {
                 ReloadCoordinator.request("lua");toolReload[0]=true;
             }
             if(!walkReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r and r.discovery;return a and a.search.backtrack~=nil or false"))) {
+                WayfolkTests.lua(name,"local a=memory.get('requests')[2].discovery;memory.set('fixture_backtrack_index',a.search.backtrack.index)");
                 ReloadCoordinator.request("lua");walkReload[0]=true;
             }
             if((walkReload[0]||craftTool&&toolReload[0])&&!pickupReload[0]&&ReloadCoordinator.status().get("phase").getAsString().equals("committed")&&
@@ -88,6 +89,13 @@ public class MiningDiscoveryTests {
         h.succeedWhen(()->{
             h.assertTrue("done".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'")),"diamond goal unfinished");
             h.assertTrue((craftTool?toolReload[0]:walkReload[0])&&pickupReload[0]&&WayfolkTests.reloaded(h,folk,generation[0]),"tool-or-branch/pickup reloads not committed");
+            if(!craftTool) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"""
+                    local search=memory.get('requests')[2].discovery.search
+                    local index=memory.get('fixture_backtrack_index')
+                    return index and search.visited[index] and search.backtracked[tostring(index)]==true and search.backtrack==nil
+                    """)), "the original saved backtrack row was not settled after reload");
+            }
             h.assertTrue(chest.countItem(Items.DIAMOND)==1&&chest.countItem(Items.OAK_PLANKS)==8,"fresh diamond storage or other reserve changed");
             h.assertTrue(WayfolkTests.count(name,Items.DIAMOND)==4,"starting diamonds moved or duplicated");
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,personal)).mapToInt(ItemStack::getCount).sum()==2,"personal diamonds changed");

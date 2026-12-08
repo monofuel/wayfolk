@@ -2301,8 +2301,10 @@ function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
     local pending=search.backtrack
     local p=pending.point
     local ok,why=move(p.x,p.z,.3,900,nil,p.y)
-    if not ok then return false,why or 'the known search return leg is blocked','blocked' end
-    search.backtracked[tostring(pending.index)]=true;search.backtrack=nil;persist(request)
+    if not nativeCommitResourceBacktrack(search,pending,me,ok) then
+      return false,why or 'the known search return leg was not reached','blocked'
+    end
+    persist(request)
     return true
   end
   if search.backtrack then return resumeBacktrack() end
@@ -2326,22 +2328,15 @@ function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
   end
   for _,p in ipairs(legs.points) do
     local ok=move(p.x+.5,p.z+.5,.25,240,nil,p.y)
-    local arrival=nativeResourceArrival(search,p,center,me,ok)
-    if arrival then
-      search.visited[#search.visited+1]=arrival.point
-      search.flatHops,search.workHops=arrival.flatHops,arrival.workHops
-      persist(request)
-      return true
-    end
-    if #search.blocked<mining.explore.memory then search.blocked[#search.blocked+1]=p;persist(request) end
+    local arrived,changed=nativeRecordResourceLeg(search,p,center,me,ok,mining.explore.memory)
+    if changed then persist(request) end
+    if arrived then return true end
   end
   -- A reached branch end is not the whole search. Return only along
   -- their recorded walking graph back to earlier survey centers, once each;
   -- coverage history alone never establishes a shortcut through the world.
   if search.followLevel and allowBacktrack~=false then
-    search.backtracked=search.backtracked or {}
-    search.backtrack=nativeResourceBacktrack(search.visited,search.backtracked)
-    if search.backtrack then
+    if nativePlanResourceBacktrack(search) then
       persist(request)
       return resumeBacktrack()
     end

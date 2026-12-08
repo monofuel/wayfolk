@@ -33,13 +33,40 @@ public class ResourceWorkSegmentTests {
         var ore=new BlockPos(68,1,4);h.setBlock(ore,Blocks.DIAMOND_ORE);
         var woodPos=new BlockPos(3,1,2);var metalsPos=new BlockPos(7,1,2);var buildingPos=new BlockPos(9,1,2);var tablePos=new BlockPos(5,1,6);
         h.setBlock(woodPos,Blocks.CHEST);h.setBlock(metalsPos,Blocks.CHEST);h.setBlock(buildingPos,Blocks.CHEST);h.setBlock(tablePos,Blocks.CRAFTING_TABLE);
+        NewOwnerWoodTests.label(h,metalsPos,"Ores & Metals");
+        NewOwnerWoodTests.label(h,buildingPos,"Stone & Building");
         var wood=(Container)h.getBlockEntity(woodPos);var metals=(Container)h.getBlockEntity(metalsPos);
         var building=(Container)h.getBlockEntity(buildingPos);
         wood.setItem(0,new ItemStack(Items.OAK_PLANKS,16));
         var owner=NewOwnerWoodTests.player(h,"Rs"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,3));
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;wallClock=function() return 1796000000+math.floor(tick/20) end;"+
-            "decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then local chest=false;for _,c in ipairs(memory.get('pending_chats') or {}) do if c.key==key then chest=c.text:find('chest',1,true)~=nil end end;"+
-            "if chest then on_decision(key,'craft_items',{items={{item='chest',count=1}}}) else on_decision(key,'mine_ore',{items={{item='diamond',count=1}}}) end end return true end\n";
+        String policy=WayfolkTests.normalPolicy("wait")+"\n"+"""
+            survival.poll=function() end
+            wallClock=function() return 1796000000+math.floor(tick/20) end
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,chatKey,_,actions)
+              for _,chat in ipairs(memory.get('pending_chats') or {}) do
+                if chat.key==chatKey then
+                  local craft=chat.text=='Make one chest and put it in shared storage'
+                  assert(craft or chat.text=='Mine one diamond')
+                  local action=craft and 'craft_items' or 'mine_ore'
+                  assert(actions[action])
+                  pending={key=key,action=action,item=craft and 'chest' or 'diamond'}
+                  return true
+                end
+              end
+              error('fixture conversation is missing')
+            end
+            function update()
+              if pending then
+                local turn=pending
+                pending=nil
+                on_agent_action(turn.key,turn.action,{items={{item=turn.item,count=1}}})
+                on_agent_reply(turn.key,{text=''})
+              end
+              return normalUpdate()
+            end
+            """;
         if(refuseUncutAccess) policy+="local observedBlock=inspectBlock;inspectBlock=function(x,y,z) local v,why=observedBlock(x,y,z);"+
             "if v and v.block=='stone' and y=="+h.absolutePos(new BlockPos(0,0,0)).getY()+" then v.visible=false;memory.set('fixture_refused_access',(memory.get('fixture_refused_access') or 0)+1) end;return v,why end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
@@ -51,9 +78,9 @@ public class ResourceWorkSegmentTests {
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
-            var w=h.absolutePos(woodPos);var m=h.absolutePos(metalsPos);var b=h.absolutePos(buildingPos);var t=h.absolutePos(tablePos);
-            WayfolkTests.lua(name,StorageMemoryFixture.hint("wood", w) + StorageMemoryFixture.hint("metals", m) + "memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});"+
-                StorageMemoryFixture.hint("stone", b) + "memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
+            var t=h.absolutePos(tablePos);
+            WayfolkTests.lua(name,"memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});"+
+                "memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Mine one diamond",actor);sent[0]=true;
         });
         h.onEachTick(()->{
@@ -82,6 +109,8 @@ public class ResourceWorkSegmentTests {
             // The ordinary recipe fetch retains the other request's eight
             // planks in carried custody; it need not return them to this chest.
             h.assertTrue(wood.countItem(Items.OAK_PLANKS)+WayfolkTests.count(name,Items.OAK_PLANKS)==8&&building.countItem(Items.CHEST)==1,"independent actual base craft or other material reserve changed: wood="+wood.countItem(Items.OAK_PLANKS)+", chest="+building.countItem(Items.CHEST)+", carriedPlanks="+WayfolkTests.count(name,Items.OAK_PLANKS));
+            h.assertTrue(wood.countItem(Items.CHEST)==0&&wood.countItem(Items.DIAMOND)==0&&
+                metals.countItem(Items.CHEST)==0&&building.countItem(Items.DIAMOND)==0,"a delivery went into a second destination");
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedDiamond)).mapToInt(ItemStack::getCount).sum()==2&&folk.getInventory().items.stream().anyMatch(s->ItemStack.matches(s,namedTool)),"custom stock changed");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==1)&&WayfolkTests.count(name,Items.TORCH)==4,"actual tool/unrelated supply conservation failed");
             if(refuseUncutAccess) {

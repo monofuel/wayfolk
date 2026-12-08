@@ -12,7 +12,7 @@ proc coordinate(L: PState, index: cint, key: cstring): Option[float64] =
     if value.classify notin {fcNan, fcInf, fcNegInf}: result = some(value)
   L.pop()
 
-proc point(L: PState, index: cint): Option[RoutePoint] =
+proc observedRoutePoint*(L: PState, index: cint): Option[RoutePoint] =
   ## Read a reached point without rounding away its exact position.
   if L.kind(index) != TTABLE: return
   let
@@ -30,7 +30,7 @@ proc route(L: PState, index: cint): WalkedRoute =
     L.pushnil()
     while L.next(nodes) != 0:
       if L.kind(-2) == TSTRING:
-        let at = L.point(-1)
+        let at = L.observedRoutePoint(-1)
         if at.isSome: result.nodes[L.toString(-2)] = at.get()
       L.pop()
   L.pop()
@@ -51,25 +51,25 @@ proc route(L: PState, index: cint): WalkedRoute =
 
 proc luaLocalRouteLeg(L: PState): cint {.cdecl.} =
   ## Apply the same observation window to every candidate and executed leg.
-  let (feet, target) = (L.point(1), L.point(2))
+  let (feet, target) = (L.observedRoutePoint(1), L.observedRoutePoint(2))
   L.pushbool(feet.isSome and target.isSome and localRouteLeg(feet.get(), target.get(), L.toNumber(3)))
   1
 
 proc luaRouteKey(L: PState): cint {.cdecl.} =
-  let observed = L.point(1)
+  let observed = L.observedRoutePoint(1)
   if observed.isSome: L.pushstring(observed.get().routeKey)
   else: L.pushnil()
   1
 
 proc luaReachedRouteEndpoint(L: PState): cint {.cdecl.} =
-  let (feet, target) = (L.point(1), L.point(2))
+  let (feet, target) = (L.observedRoutePoint(1), L.observedRoutePoint(2))
   L.pushbool(feet.isSome and target.isSome and reachedRouteEndpoint(feet.get(), target.get(),
     L.toNumber(3, 1), L.boolField(1, "grounded"), L.toBool(4)))
   1
 
 proc rememberWalkedLeg(L: PState): bool =
   ## Update the original durable graph only after a grounded leg; preserve its exact wire shape.
-  let (before, after) = (L.point(2), L.point(3))
+  let (before, after) = (L.observedRoutePoint(2), L.observedRoutePoint(3))
   if L.kind(1) != TTABLE or before.isNone or after.isNone or
       L.provenFalse(2, "grounded") or not L.boolField(3, "grounded"): return false
   if L.getfield(1, "nodes") != TTABLE or L.getfield(1, "edges") != TTABLE: return false
@@ -101,7 +101,7 @@ proc luaRememberWalkedLeg(L: PState): cint {.cdecl.} =
 
 proc luaLastLocalWaypoint(L: PState): cint {.cdecl.} =
   let start = L.toInt(3).int
-  let feet = L.point(4)
+  let feet = L.observedRoutePoint(4)
   var last = start
   if feet.isSome and L.kind(1) == TTABLE and L.kind(2) == TTABLE:
     if L.getfield(1, "nodes") == TTABLE:
@@ -109,7 +109,7 @@ proc luaLastLocalWaypoint(L: PState): cint {.cdecl.} =
       last = lastLocalWaypoint(feet.get(), start, L.rawLen(2).int, proc(index: int): Option[RoutePoint] =
         if L.geti(2, index) == TSTRING:
           discard L.getfield(nodes, L.toString(-1).cstring)
-          result = L.point(-1)
+          result = L.observedRoutePoint(-1)
           L.pop()
         L.pop())
     L.pop()
@@ -118,7 +118,7 @@ proc luaLastLocalWaypoint(L: PState): cint {.cdecl.} =
 
 proc luaRecordedReturn(L: PState): cint {.cdecl.} =
   ## Return the exact waypoint keys; movement still rechecks its real endpoint.
-  let (feet, target) = (L.point(2), L.point(3))
+  let (feet, target) = (L.observedRoutePoint(2), L.observedRoutePoint(3))
   let path = if feet.isSome and target.isSome: returnWaypoints(L.route(1), feet.get(), target.get()) else: @[]
   if path.len == 0:
     L.pushnil()
@@ -141,14 +141,14 @@ proc routeSupport*(L: PState, request: cint, x, y, z: int): bool =
     if found: return true
   L.pop()
   discard L.getfield(request, "returnTo")
-  let retained = L.point(L.absIndex(-1))
+  let retained = L.observedRoutePoint(L.absIndex(-1))
   L.pop()
   if retained.isSome and retained.get().supportsRoutePoint(x, y, z): return true
   if L.getfield(request, "travel") == TTABLE and L.getfield(L.absIndex(-1), "nodes") == TTABLE:
     let nodes = L.absIndex(-1)
     L.pushnil()
     while L.next(nodes) != 0:
-      let candidate = L.point(L.absIndex(-1))
+      let candidate = L.observedRoutePoint(L.absIndex(-1))
       if candidate.isSome and candidate.get().supportsRoutePoint(x, y, z): return true
       L.pop()
   false

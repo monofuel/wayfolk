@@ -7,7 +7,7 @@ import
   ../policy/query_payloads,
   ../structure_skills/building,
   ../terrain_skills/lua_box,
-  ./[mine_return, passage_search, resource_search]
+  ./[mine_return, passage_search, recorded_route_lua, recorded_routes, resource_search]
 
 proc numberAt(L: PState, index: cint, key: cstring): float64 =
   ## Read the position or count provided by the observed Lua snapshot.
@@ -181,10 +181,44 @@ proc luaResourceLegs(L: PState): cint {.cdecl.} =
   L.pushRecord(resourceLegs(L.pointList(1), search))
   1
 
-proc luaResourceArrival(L: PState): cint {.cdecl.} =
-  L.pushRecord(resourceArrival(L.feetAt(2), L.feetAt(3), L.feetAt(4), L.boolField(4, "onGround"), L.toBool(5),
-    L.intField(1, "flatHops").get(0), L.intField(1, "workHops").get(0)))
-  1
+proc luaRecordResourceLeg(L: PState): cint {.cdecl.} =
+  ## Append one grounded arrival with its counters, or retain the bounded failed leg.
+  let actual = L.observedRoutePoint(4)
+  let arrival = if actual.isSome:
+      resourceArrival(L.feetAt(2), L.feetAt(3), L.feetAt(4), L.boolField(4, "onGround"), L.toBool(5),
+        L.intField(1, "flatHops").get(0), L.intField(1, "workHops").get(0))
+    else: none(ResourceArrival)
+  var changed = false
+  if arrival.isSome:
+    if L.getfield(1, "visited") != TTABLE:
+      raise newException(LuaError, "invalid saved resource visits")
+    let
+      history = L.gettop()
+      size = L.rawLen(history).int
+      reached = arrival.get()
+    let last = if size > 0:
+        discard L.geti(history, size)
+        L.observedRoutePoint(-1)
+      else: none(RoutePoint)
+    if last != actual:
+      L.pushRecord(reached.point)
+      L.seti(history, size + 1)
+      L.pushinteger(reached.flatHops)
+      L.setfield(1, "flatHops")
+      L.pushinteger(reached.workHops)
+      L.setfield(1, "workHops")
+      changed = true
+  else:
+    if L.getfield(1, "blocked") != TTABLE:
+      raise newException(LuaError, "invalid saved resource failures")
+    let size = L.rawLen(-1).int
+    if size < L.toInt(6).int:
+      L.pushvalue(2)
+      L.seti(-2, size + 1)
+      changed = true
+  L.pushbool(arrival.isSome)
+  L.pushbool(changed)
+  2
 
 proc luaGroundedResourcePoint(L: PState): cint {.cdecl.} =
   let heightTolerance = if L.kind(4) == TNUMBER: L.toNumber(4) else: 0.2
@@ -279,19 +313,56 @@ proc luaMineReturnBaseFloor(L: PState): cint {.cdecl.} =
     L.pushnil()
   1
 
-proc luaResourceBacktrack(L: PState): cint {.cdecl.} =
-  let visited = L.pointList(1)
+proc luaPlanResourceBacktrack(L: PState): cint {.cdecl.} =
+  ## Save the most recent eligible prior reached point before resuming movement.
+  if L.getfield(1, "backtrack") == TTABLE: return 1
+  if L.getfield(1, "visited") != TTABLE:
+    raise newException(LuaError, "invalid saved resource visits")
+  let history = L.gettop()
+  let visited = L.pointList(history)
+  if L.getfield(1, "backtracked") != TTABLE:
+    L.pop()
+    L.createtable(0, 0)
+    L.pushvalue(-1)
+    L.setfield(1, "backtracked")
+  let backtracked = L.gettop()
   var returned: HashSet[int]
   for index in 1..<visited.len:
-    if L.boolField(2, ($index).cstring): returned.incl index
+    if L.boolField(backtracked, ($index).cstring): returned.incl index
   let target = resourceBacktrack(visited, returned)
   if target == 0:
     L.pushnil()
   else:
     L.createtable(0, 2)
     L.keyNumber("index", target)
-    discard L.geti(1, target)
+    discard L.geti(history, target)
     L.setfield(-2, "point")
+    L.pushvalue(-1)
+    L.setfield(1, "backtrack")
+  1
+
+proc commitResourceBacktrack(L: PState): bool =
+  ## Mark the original row only when the same pending leg reaches its saved stance.
+  if not L.toBool(4) or L.kind(2) != TTABLE or
+      L.getfield(1, "backtrack") != TTABLE or L.rawEqual(-1, 2) == 0: return false
+  let index = L.intField(2, "index").get(0)
+  discard L.getfield(2, "point")
+  let target = L.observedRoutePoint(-1)
+  let actual = L.observedRoutePoint(3)
+  if target.isNone or actual.isNone or not reachedRouteEndpoint(
+      actual.get(), target.get(), 0.3, L.boolField(3, "onGround"), true): return false
+  if L.getfield(1, "visited") != TTABLE or index < 1 or index >= L.rawLen(-1).int: return false
+  discard L.geti(-1, index)
+  if L.observedRoutePoint(-1) != target or L.getfield(1, "backtracked") != TTABLE: return false
+  L.pushbool(true)
+  L.setfield(-2, ($index).cstring)
+  L.pushnil()
+  L.setfield(1, "backtrack")
+  true
+
+proc luaCommitResourceBacktrack(L: PState): cint {.cdecl.} =
+  ## Return whether an actual walk settled the saved backtrack.
+  L.pushbool(L.commitResourceBacktrack())
   1
 
 proc registerPassages*(L: PState) =
@@ -303,9 +374,10 @@ proc registerPassages*(L: PState) =
   L.register("nativeResourceInside", luaResourceInside)
   L.register("nativePassageDomain", luaPassageDomain)
   L.register("nativeResourceLegs", luaResourceLegs)
-  L.register("nativeResourceArrival", luaResourceArrival)
+  L.register("nativeRecordResourceLeg", luaRecordResourceLeg)
   L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
   L.register("nativeAscendingMineReturn", luaAscendingMineReturn)
   L.register("nativeMineSurveyRoute", luaMineSurveyRoute)
   L.register("nativeMineReturnBaseFloor", luaMineReturnBaseFloor)
-  L.register("nativeResourceBacktrack", luaResourceBacktrack)
+  L.register("nativePlanResourceBacktrack", luaPlanResourceBacktrack)
+  L.register("nativeCommitResourceBacktrack", luaCommitResourceBacktrack)
