@@ -5,6 +5,7 @@ import
   ../crafting_skills,
   ../furnace_skills/[batch, workshop],
   ../mining_skills/ore_kinds,
+  ../storage_skills/supply,
   ./[chain_planner, request_plan]
 
 type
@@ -42,6 +43,22 @@ type
     outputCount*: int
     future*: Table[string, int]
 
+  PlankRecipeRequest* = object
+    item*, ingredient*: string
+    count*: int
+
+  PlankContinuation* = object
+    recipe*: Option[PlankRecipeRequest]
+    problem*: Option[string]
+
+  PlankInputNeed* = object
+    units*: Option[int]
+    problem*: Option[string]
+
+  PlankHandoff* = object
+    craft*: bool
+    problem*: Option[string]
+
 proc materialRecipeUnits(observed: RecipeObservation; output, ingredient: string; needed: int;
     registered: bool): MaterialRecipeUnits =
   ## Count a physical recipe's whole batches without crediting other stock or ingredients.
@@ -78,6 +95,56 @@ proc materialStockReceipt*(item: string; remaining: Option[int]; reason: Option[
   if count <= 0: return MaterialStockReceipt(state: materialStockReady)
   let shortage = "need " & $count & " more ordinary " & item.itemLabel()
   MaterialStockReceipt(state: materialStockShort, remaining: count, problem: some(reason.get(shortage)))
+
+proc plankContinuation*(planks, logs: string; supply: Option[MaterialSupply];
+    remaining: Option[int]; failure: Option[string]): PlankContinuation =
+  ## Prefer the retained ordinary planks and quote a recipe only for the measured shortfall.
+  if supply.isNone or supply.get().item != planks:
+    return PlankContinuation(problem: some("the retained plank supply changed"))
+  let stock = materialStockReceipt(planks, remaining, failure)
+  case stock.state
+  of materialStockReady: discard
+  of materialStockUnavailable:
+    result.problem = some(stock.problem.get("cannot confirm the ordinary plank supply"))
+  of materialStockShort:
+    result.recipe = some(PlankRecipeRequest(item: planks, ingredient: logs, count: stock.remaining))
+
+proc plankInputNeed*(request: PlankRecipeRequest; recipe: Option[MaterialRecipeWork];
+    failure: Option[string]): PlankInputNeed =
+  ## Use the exact ingredient count from the observed recipe for these planks.
+  if recipe.isNone:
+    return PlankInputNeed(problem: some(failure.get("cannot inspect the plank recipe")))
+  let work = recipe.get()
+  if work.item != request.item or work.ingredient != request.ingredient or work.count != request.count or
+      work.units <= 0:
+    return PlankInputNeed(problem: some("the observed recipe no longer matches the plank supply"))
+  PlankInputNeed(units: some(work.units))
+
+proc plankInputProblem*(ingredient: string; supply: Option[MaterialSupply]; remaining: Option[int];
+    failure: Option[string]): Option[string] =
+  ## Authorize conversion only after the matching ordinary timber withdrawal settles in full.
+  if supply.isNone or supply.get().item != ingredient: return some("the retained timber supply changed")
+  let stock = materialStockReceipt(ingredient, remaining, failure)
+  if stock.state != materialStockReady:
+    result = some(stock.problem.get("cannot confirm the ordinary timber supply"))
+
+proc plankHandoff*(supply: Option[MaterialSupply]; wanted: int; carried, reserved, quoted: Option[int]):
+    PlankHandoff =
+  ## Recheck the actual plank balance before spending logs or handing stock back to the caller.
+  if supply.isNone: return PlankHandoff(problem: some("the retained plank supply changed"))
+  let held = supply.get()
+  if reserved.isNone or not materialReservationCurrent(some(held.reserved), reserved.get()):
+    return PlankHandoff(problem: some("the plank reserve changed"))
+  let remaining = if carried.isSome: materialShortfall(wanted, carried.get(), held.held) else: none(int)
+  let stock = materialStockReceipt(held.item, remaining, none(string))
+  case stock.state
+  of materialStockReady: PlankHandoff()
+  of materialStockUnavailable: PlankHandoff(problem: some("cannot confirm the ordinary plank supply"))
+  of materialStockShort:
+    if quoted.isNone: return PlankHandoff(problem: stock.problem)
+    if quoted.get() != stock.remaining:
+      return PlankHandoff(problem: some("the ordinary plank shortfall changed before crafting"))
+    PlankHandoff(craft: true)
 
 proc ordinaryMaterialTarget*(needed: int; observed: Option[int]): Option[MaterialCraftTarget] =
   ## Count new ordinary output from the actual observed starting amount.

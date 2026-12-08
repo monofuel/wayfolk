@@ -4,7 +4,7 @@ import
   std/[options, sets, tables],
   craft_outcomes, crafting_skills, furnace_skills, lua_fields, lua53, lua_values, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, work_requests,
-  crafting_skills/[chain_planner, lua_request_plan, lua_stations, lua_torch, lua_wire, lua_workshop_wood],
+  crafting_skills/[chain_planner, lua_materials, lua_request_plan, lua_stations, lua_torch, lua_wire, lua_workshop_wood],
   farm_skills/[lua_cane, lua_wheat],
   food_storage/[lua_controls, lua_guards],
   furnace_skills/[lua_batch, lua_wood_fuel],
@@ -849,6 +849,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeBuildingMaterialRecipe", luaBuildingMaterialRecipe)
   L.register("nativeBuildingMaterialStock", luaBuildingMaterialStock)
   L.register("nativeBuildingMaterialTarget", luaBuildingMaterialTarget)
+  L.registerPlankPreparation()
   L.register("nativeShellCraftSteps", luaShellCraftSteps)
   L.register("nativeShellCraftTarget", luaShellCraftTarget)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)

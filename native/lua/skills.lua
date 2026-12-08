@@ -2730,12 +2730,12 @@ function storage.rememberMaterials(entry,field,item,saveBuilding,spendWorking)
 end
 
 -- Only an actual inventory receipt can reduce the outstanding material count.
-function storage.acquireMaterials(supply,wanted)
+function storage.acquireMaterials(supply,wanted,expected)
   local settled,why=jobs.resolveTransfer()
   if not settled then return nil,why end
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local item=supply.item
-  local work=nativeMaterialWithdrawal(supply,wanted,crafting.plainCount(item))
+  local work=nativeMaterialWithdrawal(supply,wanted,crafting.plainCount(item),expected)
   if not work then return nil,'the retained building supplies changed' end
   if work.remaining==0 then return 0 end
   local function reservationStillHolds()
@@ -2771,17 +2771,30 @@ function crafting.preparePlanks(entry,plan,wanted,save,current)
   local source,why=current,nil
   if not source then source,why=storage.rememberMaterials(entry,plan.field,plan.planks,save) end
   if not source then return nil,why end
-  local stock=nativeBuildingMaterialStock(source.item,storage.acquireMaterials(source,wanted))
-  if stock.state=='materialStockUnavailable' then return nil,stock.problem end
-  if stock.state=='materialStockReady' then return source end
-  local recipe,why=crafting.materialRecipe(plan.planks,plan.ingredient,stock.remaining)
-  if not recipe then return nil,why end
-  local input;input,why=storage.rememberMaterials(entry,plan.logField,plan.ingredient,save)
-  if not input then return nil,why end
-  local logs=nativeBuildingMaterialStock(input.item,storage.acquireMaterials(input,recipe.units))
-  if logs.state~='materialStockReady' then return nil,logs.problem end
-  local made;made,why=crafting.makeMaterials(recipe,input,0)
-  if not made then return nil,why end
+  local work=nativePlankContinuation(plan,source,storage.acquireMaterials(source,wanted,plan.planks))
+  if work.problem then return nil,work.problem end
+  local function handoff(quoted)
+    local carried=tools.observe() and crafting.plainCount(source.item)
+    return nativePlankHandoff(source,wanted,carried,
+      storage.materialReserve(source.item,source.spendWorking),quoted)
+  end
+  local request=work.recipe
+  if request then
+    local recipe,why=crafting.materialRecipe(request.item,request.ingredient,request.count)
+    local need=nativePlankInputNeed(request,recipe,why)
+    if need.problem then return nil,need.problem end
+    local input;input,why=storage.rememberMaterials(entry,plan.logField,request.ingredient,save)
+    if not input then return nil,why end
+    local problem=nativePlankInputProblem(request.ingredient,input,storage.acquireMaterials(input,need.units,request.ingredient))
+    if problem then return nil,problem end
+    local check=handoff(request.count)
+    if check.problem then return nil,check.problem end
+    if not check.craft then return source end
+    local made;made,why=crafting.makeMaterials(recipe,input,0)
+    if not made then return nil,why end
+  end
+  local check=handoff()
+  if check.problem then return nil,check.problem end
   return source
 end
 

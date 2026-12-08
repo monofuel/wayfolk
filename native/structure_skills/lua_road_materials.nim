@@ -143,22 +143,10 @@ proc readSlabRoad(L: PState; index: cint; planned = false): RoadSlabIdentity =
   if L.getfield(row, "target") == TTABLE: result.target = L.observedPosition(-1)
   L.pop()
 
-proc readSlabSupply(L: PState; index: cint): Option[MaterialSupply] =
-  if L.kind(index) != TTABLE: return
-  let
-    item = L.textField(index, "item")
-    held = L.intField(index, "held")
-    reserved = L.intField(index, "reserved")
-  if item.len == 0 or held.isNone or reserved.isNone: return
-  var spendWorking: Option[bool]
-  if L.getfield(index, "spendWorking") == TBOOLEAN: spendWorking = some(L.toBool(-1))
-  L.pop()
-  some(MaterialSupply(item: item, held: held.get(), reserved: reserved.get(), spendWorking: spendWorking))
-
 proc luaPrepareRoadSlabSupply(L: PState): cint {.cdecl.} =
   ## Decode the saved road and the actual ordinary withdrawal result.
   let failure = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
-  L.pushRecord(prepareRoadSlabSupply(L.readSlabRoad(1), L.readSlabSupply(2),
+  L.pushRecord(prepareRoadSlabSupply(L.readSlabRoad(1), L.retainedMaterialSupply(2),
     L.toInt(3).int, L.materialCount(4), failure))
   1
 
@@ -181,13 +169,13 @@ proc luaRoadSlabHandoff(L: PState): cint {.cdecl.} =
   let road = L.readSlabRoad(-1, planned = true)
   L.pop()
   discard L.getfield(1, "supply")
-  let supply = L.readSlabSupply(-1)
+  let supply = L.retainedMaterialSupply(-1)
   L.pop()
   let current = L.readSlabRoad(2)
   var actual: Option[MaterialSupply]
   if L.kind(2) == TTABLE:
     discard L.getfield(2, "slabSupply")
-    actual = L.readSlabSupply(-1)
+    actual = L.retainedMaterialSupply(-1)
     L.pop()
   if supply.isNone:
     L.pushRecord(RoadSlabHandoff(problem: some("the retained road slab supply changed")))

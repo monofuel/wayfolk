@@ -11,6 +11,19 @@ proc materialCount*(L: PState, index: cint): Option[int] =
   ## Read a confirmed ordinary count without counting an unavailable observation as empty.
   if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
 
+proc retainedMaterialSupply*(L: PState, index: cint): Option[MaterialSupply] =
+  ## Read the saved item and exact carried and stored reserve without inventing missing counts.
+  if L.kind(index) != TTABLE: return
+  let
+    item = L.textField(index, "item")
+    held = L.intField(index, "held")
+    reserved = L.intField(index, "reserved")
+  if item.len == 0 or held.isNone or reserved.isNone: return
+  var spendWorking: Option[bool]
+  if L.getfield(index, "spendWorking") == TBOOLEAN: spendWorking = some(L.toBool(-1))
+  L.pop()
+  some(MaterialSupply(item: item, held: held.get(), reserved: reserved.get(), spendWorking: spendWorking))
+
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   ## Retain an existing material reservation and its working-stock policy.
   let carried = L.materialCount(2)
@@ -27,6 +40,9 @@ proc luaMaterialSupply(L: PState): cint {.cdecl.} =
 
 proc luaMaterialWithdrawal(L: PState): cint {.cdecl.} =
   ## Prepare the missing quantity and the unchanged reserve floor for the loaded source scan.
+  if L.kind(4) == TSTRING and L.textField(1, "item") != L.toString(4):
+    L.pushnil()
+    return 1
   L.pushRecord(materialWithdrawal(L.toInt(2).int, L.materialCount(3),
     L.intField(1, "held"), L.intField(1, "reserved")))
   1
