@@ -3,7 +3,8 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, storage_skills],
-  ../observations/queries
+  ../observations/queries,
+  ./capacity_network
 
 proc observedPosition*(L: PState, index: cint): Option[BlockPosition] =
   ## Return an exact reported block cell, or an unavailable observation.
@@ -79,7 +80,7 @@ proc readChestRoom*(L: PState, index: cint): Option[ChestRoomRead] =
     if L.getfield(row, "custom") == TBOOLEAN: custom = some(L.toBool(-1))
     L.pop()
     known.stacks.add ChestStackRoom(item: L.textField(row, "item"), count: L.intField(row, "count").get(0),
-      maximum: L.intField(row, "maxCount"), custom: custom)
+      maximum: L.intField(row, "maxCount"), slot: L.intField(row, "slot"), custom: custom)
     L.pop()
     inc i
   L.pop(2)
@@ -89,6 +90,23 @@ proc luaOrdinaryChestRoom(L: PState): cint {.cdecl.} =
   let known = L.readChestRoom(1)
   if known.isNone: L.pushnil()
   else: L.pushRecord(ordinaryChestRoom(known.get().slots, known.get().stacks, L.toString(2)))
+  1
+
+proc luaStorageCapacityFull(L: PState): cint {.cdecl.} =
+  let chest = L.readChestRoom(2)
+  var item: Option[string]
+  if L.kind(3) == TSTRING: item = some(L.toString(3))
+  let observed = if chest.isSome: storageCapacity(chest.get(), L.toString(1), item) else: CapacityRead()
+  L.pushRecord(observed.full)
+  L.pushbool(observed.sortable)
+  2
+
+proc luaSameStorageCapacitySource(L: PState): cint {.cdecl.} =
+  let first = L.observedPosition(1)
+  if first.isSome:
+    L.pushbool(first == L.observedPosition(2) and L.optionalTextField(1, "item") == L.optionalTextField(2, "item"))
+  else:
+    L.pushbool(L.kind(1) == TNIL and L.kind(2) == TNIL)
   1
 
 proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
@@ -235,6 +253,8 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeFirstStockRead", luaFirstStockRead)
   L.register("nativeJoinedChests", luaJoinedChests)
   L.register("nativeOrdinaryChestRoom", luaOrdinaryChestRoom)
+  L.register("nativeStorageCapacityFull", luaStorageCapacityFull)
+  L.register("nativeSameStorageCapacitySource", luaSameStorageCapacitySource)
   L.register("nativeSelectOrdinaryInventory", luaSelectOrdinaryInventory)
   L.register("nativeConfirmedWithdrawalSlot", luaConfirmedWithdrawalSlot)
   L.register("nativeAvailableStock", luaAvailableStock)

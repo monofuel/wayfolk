@@ -691,8 +691,8 @@ proc luaStockCategory(L: PState): cint {.cdecl.} =
 
 proc luaDropOffCategory(L: PState): cint {.cdecl.} =
   ## Offer an item for automatic sorting only when the observed stack is ordinary.
-  let category = if L.kind(1) == TTABLE and L.provenFalse(1, "custom") and L.intField(1, "slot").isSome:
-      stockCategory(L.textField(1, "item"))
+  let category = if L.kind(1) == TTABLE:
+      ordinaryDropOffCategory(L.textField(1, "item"), L.provenFalse(1, "custom"), L.intField(1, "slot").isSome)
     else: ""
   L.pushCategory(category)
 

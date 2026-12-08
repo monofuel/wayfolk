@@ -99,6 +99,12 @@ proc luaStorageCapacityObservation(L: PState): cint {.cdecl.} =
   L.pushstring($capacityObservation(full, L.kind(2) == TTABLE, L.toBool(3)))
   1
 
+proc luaReachedStorageCapacity(L: PState): cint {.cdecl.} =
+  var full: Option[bool]
+  if L.kind(2) == TBOOLEAN: full = some(L.toBool(2))
+  L.pushRecord(reachedCapacity(L.toBool(1), full, L.toBool(3)))
+  1
+
 proc registerStorageNetwork*(L: PState) =
   L.register("nativeStorageWorksite", luaStorageWorksite)
   L.register("nativeStorageDepositPreference", luaStorageDepositPreference)
@@ -108,3 +114,4 @@ proc registerStorageNetwork*(L: PState) =
   L.register("nativeLinkStorageOverflow", luaLinkStorageOverflow)
   L.register("nativeStorageExpansionOrder", luaStorageExpansionOrder)
   L.register("nativeStorageCapacityObservation", luaStorageCapacityObservation)
+  L.register("nativeReachedStorageCapacity", luaReachedStorageCapacity)

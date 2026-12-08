@@ -852,6 +852,23 @@ do
 end
 assert(nativeDropOffCategory({item='bread',slot=9,custom=false}) == 'food')
 do
+  local chest={block='chest',containerSlots=1,items={{item='raw_iron',slot=0,count=12,maxCount=64,custom=false}}}
+  assert(nativeStorageCapacityFull('metals',chest,'raw_iron')==false)
+  assert(nativeStorageCapacityFull('metals',chest,'raw_gold')==true)
+  local full,sortable=nativeStorageCapacityFull('inbox',chest)
+  assert(full==false and sortable and nativeReachedStorageCapacity(true,full,sortable).sortable)
+  chest.items[1].custom=true
+  assert(nativeStorageCapacityFull('inbox',chest)==true)
+  assert(nativeStorageCapacityFull('metals',chest,'raw_iron')==true)
+  chest.items[1].custom=nil
+  assert(nativeStorageCapacityFull('metals',chest,'raw_iron')==nil)
+  assert(not nativeReachedStorageCapacity(true,nil,false).available)
+  assert(not nativeReachedStorageCapacity(false,false,false).available)
+  assert(nativeSameStorageCapacitySource(nil,nil))
+  assert(nativeSameStorageCapacitySource({x=2,y=65,z=4,item='raw_iron'},{x=2,y=65,z=4,item='raw_iron'}))
+  assert(not nativeSameStorageCapacitySource({x=2,y=65,z=4,item='raw_iron'},{x=2,y=65,z=4,item='raw_gold'}))
+end
+do
   local source={x=4,y=64,z=-1}
   local wallet={acquired=1,paid={emerald=2},funds={emerald=3},
     fundSlots={emerald={['2']=2,['3']=1}},fundOrigins={{target=source,count=3}}}

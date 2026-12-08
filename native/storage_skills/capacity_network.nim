@@ -2,7 +2,9 @@
 
 import
   std/[algorithm, options, sets, tables],
-  ../structure_skills/building
+  ../storage_skills,
+  ../structure_skills/building,
+  ./drop_off
 
 type
   StorageWorksite* = object
@@ -21,6 +23,14 @@ type
 
   CapacityObservation* = enum
     capacityKeep, capacityRecord, capacityClear
+
+  CapacityRead* = object
+    full*: Option[bool]
+    sortable*: bool
+
+  ReachedCapacity* = object
+    available*, sortable*: bool
+    reason*: string
 
   RankedWorksite = tuple[id: string, priority: int, distance: int64]
 
@@ -71,6 +81,23 @@ proc capacityObservation*(full: Option[bool], pending, samePool: bool): Capacity
     if full.get() and not pending: return capacityRecord
     if not full.get() and pending and samePool: return capacityClear
   capacityKeep
+
+proc storageCapacity*(chest: ChestRoomRead, category: string, item: Option[string]): CapacityRead =
+  ## Read room for the intended item without treating missing inventory as full.
+  if chest.slots <= 0 or chest.stacks.len > chest.slots: return
+  if category == "inbox":
+    for stack in chest.stacks:
+      if ordinaryDropOffCategory(stack.item, stack.custom == some(false), stack.slot.isSome) != "":
+        return CapacityRead(full: some(false), sortable: true)
+  if item.isNone: return CapacityRead(full: some(chest.stacks.len == chest.slots))
+  let room = ordinaryChestRoom(chest.slots, chest.stacks, item.get())
+  if room.isSome: result.full = some(not room.get())
+
+proc reachedCapacity*(reached: bool, full: Option[bool], sortable: bool): ReachedCapacity =
+  ## An unapproached or unread chest cannot clear an earlier capacity report.
+  if not reached: return ReachedCapacity(reason: "cannot inspect storage capacity safely")
+  if full.isNone: return ReachedCapacity(reason: "storage capacity observation is incomplete")
+  if not full.get(): return ReachedCapacity(available: true, sortable: sortable)
 
 proc expansionOrder*(network: StorageNetwork, source: Option[tuple[x, z: int]],
     nearX, nearZ: int): StorageExpansionOrder =

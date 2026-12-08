@@ -24,6 +24,11 @@ type
   DropOffContents* = object
     known*, unknown*: int
 
+proc ordinaryDropOffCategory*(item: string, ordinary, slotObserved: bool): string =
+  ## Only a recognized ordinary stack in an observed slot is sortable.
+  if ordinary and slotObserved: stockCategory(item)
+  else: ""
+
 proc dropOffChests*(chests: openArray[ObservedChest]; x, y, z: float64): seq[BlockPosition] =
   ## Labels describe the purpose of the source, without a registration requirement.
   var identified: seq[ObservedChest]

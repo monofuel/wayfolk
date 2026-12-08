@@ -1001,20 +1001,7 @@ local function planStorageSite(category,chests)
   return nil,"no safe storage space inside managed buildings"
 end
 
-function storage.capacityFull(category, view, item)
-  if not view or (view.block~="chest" and view.block~="trapped_chest") or not view.items or not view.containerSlots then return nil end
-  if category == "inbox" then
-    for _, stack in ipairs(view.items) do
-      if storage.dropOffCategory(stack) then return false, true end
-    end
-  end
-  if item then
-    local room=nativeOrdinaryChestRoom(view,item)
-    if room==nil then return nil end
-    return not room,false
-  end
-  return #view.items >= view.containerSlots, false
-end
+storage.capacityFull=nativeStorageCapacityFull
 
 -- Add capacity to full managed storage, retaining placement/label custody.
 -- Release obsolete plans and replan an obstructed site at most once.
@@ -1054,19 +1041,22 @@ function storage.expand(category,replanned)
     local item=source and source.item
     local unavailable
     for _,chest in ipairs(chests) do
-      if not group or group==storage.capacityPool(category,chest) then
-        if storage.capacityFull(category,inspectBlock(chest.x,chest.y,chest.z),item)~=true then
-          if approachContainer(chest.x,chest.y,chest.z) then
-            local full,sortable=storage.capacityFull(category,inspectBlock(chest.x,chest.y,chest.z),item)
-            if full==false then
-              storage.clearCapacity(category)
-              if sortable then return false,"sort recognized Drop Off loot before adding capacity" end
-              return true
-            elseif full==nil then unavailable="storage capacity observation is incomplete" end
-          else
-            unavailable="cannot inspect storage capacity safely"
+      if (not group or group==storage.capacityPool(category,chest)) and
+          storage.capacityFull(category,inspectBlock(chest.x,chest.y,chest.z),item)~=true then
+        local reached=approachContainer(chest.x,chest.y,chest.z)
+        local full,sortable
+        if reached then full,sortable=storage.capacityFull(category,inspectBlock(chest.x,chest.y,chest.z),item) end
+        local probe=nativeReachedStorageCapacity(reached,full,sortable)
+        if probe.available then
+          local current=(memory.get("storage_capacity_sources") or {})[category]
+          if not nativeSameStorageCapacitySource(source,current) or (group and group~=storage.capacityPool(category,chest)) then
+            return false,"the storage capacity source changed"
           end
+          storage.clearCapacity(category)
+          if probe.sortable then return false,"sort recognized Drop Off loot before adding capacity" end
+          return true
         end
+        if probe.reason~="" then unavailable=probe.reason end
       end
     end
     if unavailable then return false,unavailable end

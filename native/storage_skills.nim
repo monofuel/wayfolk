@@ -53,7 +53,7 @@ type
   ChestStackRoom* = object
     item*: string
     count*: int
-    maximum*: Option[int]
+    maximum*, slot*: Option[int]
     custom*: Option[bool]
 
   ChestRoomRead* = object
