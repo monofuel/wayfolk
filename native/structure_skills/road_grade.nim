@@ -14,10 +14,15 @@ type
     x*, y*, z*: int
     done*: bool
 
-  RoadRestoreStep* = enum restoreUnreadable, restorePreserve, restoreCut, restoreComplete
+  RoadRestoreStep* = enum
+    restoreUnreadable, restorePreserve, restoreCut, restoreComplete, restoreProtected, restoreSkip
 
   RoadRestorationProgress* = object
     phase*, road*: string
+
+  RoadRestorationMaterials* = object
+    item*: string
+    count*: int
 
 const
   CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
@@ -125,3 +130,21 @@ proc roadRestoreStep*(material, actual: string; spur: bool): RoadRestoreStep =
   if actual == material: return restoreCut
   if spur or actual == "air" or actual.naturalFloor: return restoreComplete
   restorePreserve
+
+proc surveyRoadRestoration*(material, actual: string; spur, protected: bool): RoadRestoreStep =
+  ## Leave a protected obsolete spur alone and stop a grade that intersects protected ground.
+  if protected:
+    return if spur: restoreSkip else: restoreProtected
+  roadRestoreStep(material, actual, spur)
+
+proc roadRestorationProblem*(step: RoadRestoreStep): Option[string] =
+  ## Report the observed blocker before withdrawing dirt or editing a cell.
+  case step
+  of restoreProtected: some("the lower road cell now intersects a building or farm")
+  of restorePreserve, restoreUnreadable: some("the lower road cell changed; preserving it")
+  else: none(string)
+
+proc roadRestorationMaterials*(cuts: int): Option[RoadRestorationMaterials] =
+  ## Each queued physical cut needs exactly one dirt refill.
+  if cuts > 0: some(RoadRestorationMaterials(item: "dirt", count: cuts))
+  else: none(RoadRestorationMaterials)

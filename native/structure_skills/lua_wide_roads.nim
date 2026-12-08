@@ -898,6 +898,22 @@ proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
   L.pushRecord(roadRestoreStep(L.toString(1), L.toString(2), L.toBool(3)))
   1
 
+proc luaSurveyRoadRestoration(L: PState): cint {.cdecl.} =
+  ## Add only an observed cut to the same ordered survey and report completion or a blocker.
+  let actual = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
+  let step = surveyRoadRestoration(L.textField(2, "block"), actual, L.toBool(4), L.toBool(5))
+  if step == restoreCut:
+    L.pushvalue(2)
+    L.seti(1, L.rawLen(1).int + 1)
+  L.pushbool(step == restoreComplete)
+  L.pushRecord(roadRestorationProblem(step))
+  2
+
+proc luaRoadRestorationMaterials(L: PState): cint {.cdecl.} =
+  ## Quote the exact ordinary material needed by the observed cut list.
+  L.pushRecord(roadRestorationMaterials(L.rawLen(1).int))
+  1
+
 proc registerWideRoads*(L: PState) =
   L.register("nativePendingRoadDestination", luaPendingRoadDestination)
   L.registerRoadEndpoints()
@@ -913,6 +929,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeReconcileRoadFloorConflict", luaReconcileRoadFloorConflict)
   L.register("nativeResolveRoadHalfStep", luaResolveRoadHalfStep)
   L.register("nativeRoadRestoreStep", luaRoadRestoreStep)
+  L.register("nativeSurveyRoadRestoration", luaSurveyRoadRestoration)
+  L.register("nativeRoadRestorationMaterials", luaRoadRestorationMaterials)
   L.register("nativeRoadEncoding", luaRoadEncoding)
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)

@@ -2685,20 +2685,22 @@ local function restoreRoadCells(road,spur)
     jobs.checkpoint(progress)
   end
   for _,cell in ipairs(nativeRoadRestorations(road,settlement.get().roads,spur)) do
-    if not roadProtected(cell.x,cell.z) then
-      local seen,why=inspectBlock(cell.x,cell.y,cell.z)
+    local protected=roadProtected(cell.x,cell.z)
+    local seen,why
+    if not protected then
+      seen,why=inspectBlock(cell.x,cell.y,cell.z)
       if not seen then return false,why end
-      local step=nativeRoadRestoreStep(cell.block,seen.block,spur)
-      if step=="restoreComplete" then finish(cell)
-      elseif step=="restoreCut" then cuts[#cuts+1]=cell
-      else return false,"the lower road cell changed; preserving it" end
-    elseif not spur then return false,"the lower road cell now intersects a building or farm" end
+    end
+    local complete,reason=nativeSurveyRoadRestoration(cuts,cell,seen,spur,protected)
+    if reason then return false,reason end
+    if complete then finish(cell) end
   end
-  if #cuts>0 then
-    local supply,why=storage.rememberMaterials(road,"restorationSupply","dirt",saveRoad,true)
+  local materials=nativeRoadRestorationMaterials(cuts)
+  if materials then
+    local supply,why=storage.rememberMaterials(road,"restorationSupply",materials.item,saveRoad,true)
     if not supply then return false,why end
     local missing
-    missing,why=storage.acquireMaterials(supply,#cuts)
+    missing,why=storage.acquireMaterials(supply,materials.count)
     if missing~=0 then return false,why or "need ordinary dirt to restore the lower road floor" end
     for _,cell in ipairs(cuts) do
       local ok
