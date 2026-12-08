@@ -3084,37 +3084,28 @@ function settlement.buildRoad(destination,repairNetwork)
     road.stepsPlanned=true
     saveRoad(road)
   end
-  local nodes = roadNodes(road)
-  local protectedSteps=nativeProtectedRoadSteps(road.id,settlement.get().roads)
-  local distantStep=false
-  for _,node in ipairs(nodes) do if node.double and distanceTo(node.x,node.z)>20 then distantStep=true; break end end
-  if distantStep then
-    local route=decodeRoadNodes(road.route,road.block)
-    local middle=route[math.ceil(#route/2)]
+  local nodes=nativeRoadMaterialTiles(roadNodes(road),nativeProtectedRoadSteps(road.id,settlement.get().roads))
+  local approach=nativeRoadMaterialApproach(nodes,road,me)
+  if approach.needed then
+    local middle=approach.middle
     if not middle or not goTo(middle.x+0.5,middle.z+0.5,1,1200) then return false,"cannot approach the road step survey" end
   end
   local demand = {}
   for _, node in ipairs(nodes) do
-    local observed=regionBlocks(node.x,node.y,node.z,node.x,node.y,node.z)
-    if not observed then return false,"road terrain is unavailable" end
-    local shared=protectedSteps[node.x..","..node.y..","..node.z]==true
-    demand=nativeRoadMaterialSurvey(demand,node,observed[1] and observed[1].block or "air",road.block,shared)
+    demand=nativeRoadMaterialSurvey(demand,node,regionBlocks(node.x,node.y,node.z,node.x,node.y,node.z),road.block)
     if demand.inspect then
-      local seen
-      seen,reason=inspectBlock(node.x,node.y,node.z)
+      local seen,reason=inspectBlock(node.x,node.y,node.z)
       if not seen then return false,reason end
-      demand=nativeRoadMaterialSurvey(demand,node,seen,road.block,shared)
+      demand=nativeRoadMaterialSurvey(demand,node,seen,road.block,true)
     end
     if demand.reason~="" then return false,demand.reason end
   end
   if demand.shovel then
-    local ok
-    ok, reason = ensureTool("shovel")
+    local ok,reason=ensureTool("shovel")
     if not ok then return false, reason end
   end
   if (demand.slabs or 0)>0 then
-    local ok
-    ok,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
+    local ok,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
     if not ok then return false,reason end
   end
   road.state = "building"
@@ -3122,38 +3113,43 @@ function settlement.buildRoad(destination,repairNetwork)
   jobs.plan({road = road.id})
   for i, node in ipairs(nodes) do
     if roadProtected(node.x, node.z) then return false, "road now intersects a protected building or farm" end
-    local site = Site.new()
-    if not site:scan(node.x - 2, node.y - 3, node.z - 2, node.x + 2, node.y + 3, node.z + 2) then return false, "road site is unavailable" end
-    local seen = site:get(node.x, node.y, node.z)
-    if node.block:match("_slab$") then
-      local ok
-      ok,reason=recessRoadTile(site,node,road)
-      if not ok then return false,reason end
-      if node.double and not protectedSteps[node.x..","..node.y..","..node.z] then
-        ok,reason=completeRoadStep(node,road.slabSupply)
+    if node.sharedStep then
+      local seen,why=inspectBlock(node.x,node.y,node.z)
+      if not seen then return false,why end
+      local shared=nativeRoadMaterialSurvey(nil,node,seen,road.block,true)
+      if shared.reason~="" then return false,shared.reason end
+    else
+      local site = Site.new()
+      if not site:scan(node.x - 2, node.y - 3, node.z - 2, node.x + 2, node.y + 3, node.z + 2) then return false, "road site is unavailable" end
+      local seen = site:get(node.x, node.y, node.z)
+      if node.block:match("_slab$") then
+        local ok,reason=recessRoadTile(site,node,road)
         if not ok then return false,reason end
+        if node.double then
+          ok,reason=completeRoadStep(node,road.slabSupply)
+          if not ok then return false,reason end
+        end
+      elseif seen ~= node.block then
+        if node.block == "dirt_path" then
+          if not pathSoil(seen) or not replaceableSite(site:get(node.x, node.y + 1, node.z)) or
+              not replaceableSite(site:get(node.x, node.y + 2, node.z)) then return false, "path soil or headroom has changed" end
+          local ok,reason=ensureTool("shovel")
+          if not ok then return false, reason end
+          status("making the dirt path to " .. (road.label or destination))
+          ok,reason=flattenRoadTile(site,node,road)
+          if not ok then return false,reason or "cannot flatten a road tile" end
+        elseif node.block:match("_planks$") then
+          if not replaceableSite(seen) or not naturalFloor(site:get(node.x, node.y - 1, node.z)) or
+              not replaceableSite(site:get(node.x, node.y + 1, node.z)) or not replaceableSite(site:get(node.x, node.y + 2, node.z)) then
+            return false, "road ground or headroom has changed"
+          end
+          status("building the path to " .. (road.label or destination))
+          local protection = {buildings = settlement.get().buildings, farm = memory.get("farm")}
+          local allowed = function(x, z) return not roadProtected(x, z, protection) end
+          if not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y, allowed) and
+              not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y + 1, allowed) then return false, "cannot place a road tile" end
+        else return false, "road support has changed" end
       end
-    elseif seen ~= node.block then
-      if node.block == "dirt_path" then
-        if not pathSoil(seen) or not replaceableSite(site:get(node.x, node.y + 1, node.z)) or
-            not replaceableSite(site:get(node.x, node.y + 2, node.z)) then return false, "path soil or headroom has changed" end
-        local ok
-        ok, reason = ensureTool("shovel")
-        if not ok then return false, reason end
-        status("making the dirt path to " .. (road.label or destination))
-        ok,reason=flattenRoadTile(site,node,road)
-        if not ok then return false,reason or "cannot flatten a road tile" end
-      elseif node.block:match("_planks$") then
-      if not replaceableSite(seen) or not naturalFloor(site:get(node.x, node.y - 1, node.z)) or
-          not replaceableSite(site:get(node.x, node.y + 1, node.z)) or not replaceableSite(site:get(node.x, node.y + 2, node.z)) then
-        return false, "road ground or headroom has changed"
-      end
-      status("building the path to " .. (road.label or destination))
-      local protection = {buildings = settlement.get().buildings, farm = memory.get("farm")}
-      local allowed = function(x, z) return not roadProtected(x, z, protection) end
-      if not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y, allowed) and
-          not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y + 1, allowed) then return false, "cannot place a road tile" end
-      else return false, "road support has changed" end
     end
     road.progress = i
     saveRoad(road)

@@ -20,6 +20,15 @@ type
     shovel*, inspect*: bool
     reason*: string
 
+  RoadMaterialTile* = object
+    x*, y*, z*: int
+    `block`*: string
+    double*, sharedStep*: bool
+
+  RoadMaterialApproach* = object
+    needed*: bool
+    middle*: Option[SavedRoadTile]
+
   RoadTimber* = object
     planks*, ingredient*, field*, logField*: string
 
@@ -169,11 +178,13 @@ proc roadRestorationReceipt*(original, shape, actual, actualShape: string; wet: 
 
 proc roadNeed*(planned: RoadSurface, material: string): RoadNeed =
   ## Keep actual placed slabs and report conflicts before digging any terrain.
+  if planned.sharedStep:
+    if roadHalfStepState(planned.material, planned.actual, planned.slabType,
+        planned.waterlogged) == halfStepDouble: return
+    return RoadNeed(reason: "a shared road step changed; preserving its surface")
   if planned.actual == planned.material:
     if not planned.double: return
     if planned.slabType == "bottom":
-      if planned.sharedStep:
-        return RoadNeed(reason: "a shared road step changed; preserving its surface")
       if not planned.waterlogged: return RoadNeed(slabs: 1)
     elif planned.slabType == "double" and not planned.waterlogged:
       return
@@ -193,13 +204,26 @@ proc roadMaterialSurvey*(previous: RoadMaterialSurvey, surface: RoadSurface,
   result = previous
   result.inspect = false
   if previous.reason != "": return
-  if surface.double and surface.actual == surface.material and not detailed:
+  if (surface.double or surface.sharedStep) and surface.actual == surface.material and not detailed:
     result.inspect = true
     return
   let demand = roadNeed(surface, material)
   result.reason = demand.reason
   result.slabs += demand.slabs
   result.shovel = result.shovel or demand.shovel
+
+proc roadMaterialApproach*(tiles: openArray[RoadMaterialTile]; route: openArray[SavedRoadTile];
+    actor: Feet): RoadMaterialApproach =
+  ## Survey distant steps from the middle of the same recorded lane.
+  const StepObservationRange = 20.0
+  for tile in tiles:
+    if not tile.double and not tile.sharedStep: continue
+    let dx = tile.x.float - actor.x
+    let dz = tile.z.float - actor.z
+    if dx * dx + dz * dz > StepObservationRange * StepObservationRange:
+      result.needed = true
+      if route.len > 0: result.middle = some(route[(route.len - 1) div 2])
+      return
 
 proc roadTimber*(slab: string): RoadTimber =
   ## Retain the input receipts for the same chosen road material.
