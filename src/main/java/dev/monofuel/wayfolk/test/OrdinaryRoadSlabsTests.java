@@ -24,7 +24,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class OrdinaryRoadSlabsTests {
     private enum InterruptedEdit {
-        NONE(""), HALF_STEP("complete road half-step"), FLOOR_OPENING("replace road ground"),
+        NONE(""), HALF_STEP("complete road half-step"), HALF_STEP_REPLACED("complete road half-step"), FLOOR_OPENING("replace road ground"),
         FLOOR_REPLACED("replace road ground"), REFILL("restore excavated surface"),
         PATH_SOIL("flattening road soil"), PATH_REPLACED("flattening road soil"),
         RAISED_REMOVAL("remove raised road"), RAISED_REPLACED("remove raised road");
@@ -51,6 +51,12 @@ public final class OrdinaryRoadSlabsTests {
         batch = "road_interrupted_half_step")
     public static void resumesAfterTheLastHalfStepAlreadyChangedInTheWorld(GameTestHelper h) {
         verifyRoad(h, false, false, true, InterruptedEdit.HALF_STEP);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_half_step", template = "empty64x16", timeoutTicks = 6000,
+        batch = "road_replaced_half_step")
+    public static void retainsTheUncertainHalfStepWhenAnotherBlockTakesItsPlace(GameTestHelper h) {
+        verifyRoad(h, false, false, true, InterruptedEdit.HALF_STEP_REPLACED);
     }
 
     @GameTest(templateNamespace = "wayfolk_road_floor_recovery", template = "empty64x16", timeoutTicks = 6000,
@@ -114,6 +120,7 @@ public final class OrdinaryRoadSlabsTests {
 
     private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep,
                                    InterruptedEdit interruptedEdit, boolean changedSurvey) {
+        boolean interruptedHalfStep = interruptedEdit == InterruptedEdit.HALF_STEP || interruptedEdit == InterruptedEdit.HALF_STEP_REPLACED;
         boolean dirtPath = interruptedEdit == InterruptedEdit.PATH_SOIL || interruptedEdit == InterruptedEdit.PATH_REPLACED;
         boolean raised = interruptedEdit == InterruptedEdit.RAISED_REMOVAL || interruptedEdit == InterruptedEdit.RAISED_REPLACED;
         String material = dirtPath ? "dirt_path" : "oak_slab";
@@ -235,7 +242,7 @@ public final class OrdinaryRoadSlabsTests {
               return actualUpdate()
             end
             """;
-        if (interruptedEdit == InterruptedEdit.HALF_STEP || interruptedEdit == InterruptedEdit.REFILL) policy += """
+        if (interruptedHalfStep || interruptedEdit == InterruptedEdit.REFILL) policy += """
             local actual=interactBlock
             interactBlock=function(action,x,y,z,details)
               local result,why=actual(action,x,y,z,details)
@@ -350,6 +357,9 @@ public final class OrdinaryRoadSlabsTests {
                         local j=memory.get('__job')
                         return j and j.id==memory.get('fixture_lost_road_edit') and j.pending.kind=='%s'
                         """.formatted(interruptedEdit.pendingKind))), "the actual pending road edit did not survive native reload");
+                    if (interruptedEdit == InterruptedEdit.HALF_STEP_REPLACED) {
+                        h.setBlock(7, 0, 6, Blocks.POLISHED_ANDESITE);
+                    }
                     if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED) {
                         h.setBlock(3, 0, 6, Blocks.POLISHED_ANDESITE);
                     }
@@ -362,7 +372,7 @@ public final class OrdinaryRoadSlabsTests {
                     WayfolkTests.lua(name, "memory.set('fixture_resume_road_edit',true)");
                     released[0]=true;
                 } else if (!reloaded[0] && "true".equals(WayfolkTests.lua(name,"memory.get('fixture_lost_road_edit')~=nil"))) {
-                    if (interruptedEdit == InterruptedEdit.HALF_STEP) {
+                    if (interruptedHalfStep) {
                         var actual = h.getBlockState(new BlockPos(7, 0, 6));
                         h.assertTrue(actual.is(Blocks.OAK_SLAB) && actual.getValue(SlabBlock.TYPE) == SlabType.DOUBLE,
                             "the original half-step was not applied before the interrupted reply");
@@ -409,6 +419,28 @@ public final class OrdinaryRoadSlabsTests {
         });
         h.succeedWhen(() -> {
             String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
+            if (interruptedEdit == InterruptedEdit.HALF_STEP_REPLACED) {
+                h.assertTrue(released[0] && state.equals("blocked"), "the original road did not report the changed step");
+                h.assertBlockPresent(Blocks.POLISHED_ANDESITE, new BlockPos(7, 0, 6));
+                h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 12
+                    && ItemStack.matches(supplied.getItem(0), namedSource)
+                    && swappedSlot[0] >= 0
+                    && ItemStack.matches(folk.getInventory().getItem(swappedSlot[0]), namedCarried),
+                    "the changed half-step used another slab or changed the named stock");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local r=memory.get('requests')
+                    local job=memory.get('__job')
+                    local pending=job and job.pending
+                    return #r==2 and r[1].outputs[1].count==6 and r[1].outputs[1].delivered==0
+                      and r[2].actor=='%s' and r[2].recipient=='%s' and r[2].destination=='workshop'
+                      and r[2].error=='the work stopped unexpectedly'
+                      and pending and pending.kind=='complete road half-step' and pending.material=='oak_slab'
+                      and job.id==memory.get('fixture_lost_road_edit')
+                    """.formatted(owner.getUUID(), owner.getUUID()))), "the original request, reserve or uncertain pending edit changed");
+                server.getPlayerList().remove(owner);
+                WayfolkTests.despawn(h, name);
+                return;
+            }
             if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED || interruptedEdit == InterruptedEdit.PATH_REPLACED
                 || interruptedEdit == InterruptedEdit.RAISED_REPLACED) {
                 h.assertTrue(released[0] && state.equals("blocked"), "the original road did not report the changed floor");

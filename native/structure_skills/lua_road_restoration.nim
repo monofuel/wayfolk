@@ -203,15 +203,16 @@ proc luaResolveRoadHalfStep(L: PState): cint {.cdecl.} =
     (x, y, z) = (L.intField(2, "x"), L.intField(2, "y"), L.intField(2, "z"))
     material = L.textField(1, "block")
     saved = L.optionalTextField(2, "material")
-  if x.isNone or y.isNone or z.isNone or material == "" or saved.get(material) != material:
+  if x.isNone or y.isNone or z.isNone:
     L.pushbool(false)
     return 1
   let key = SavedRoadTile(x: x.get(), y: y.get(), z: z.get()).positionKey()
-  let matches = L.getfield(1, "steps") == TTABLE and L.boolField(-1, key.cstring)
-  if matches and saved.isNone:
-    L.pushstring(material)
+  let recordedStep = L.getfield(1, "steps") == TTABLE and L.boolField(-1, key.cstring)
+  let recovery = roadHalfStepRecovery(material, saved, recordedStep)
+  if recovery.isSome and saved.isNone:
+    L.pushstring(recovery.get())
     L.setfield(2, "material")
-  L.pushbool(matches)
+  L.pushbool(recovery.isSome)
   1
 
 proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =

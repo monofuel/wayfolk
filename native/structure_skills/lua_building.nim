@@ -663,16 +663,31 @@ proc luaRoadHalfStepApproach(L: PState): cint {.cdecl.} =
   L.pushRecord(roadHalfStepApproach(L.roadMaterialTile(1), actor))
   1
 
-proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
+proc readRoadHalfStepReceipt(L: PState): RoadHalfStepReceipt =
   ## Only an omitted legacy baseline can settle without a matching inventory debit.
   let baseline = L.getfield(1, "before")
   L.pop()
-  if baseline notin [TNIL, TNUMBER]:
-    L.pushRecord(roadSlabUncertain)
-    return 1
+  if baseline notin [TNIL, TNUMBER]: return roadSlabUncertain
   let before = L.intField(1, "before")
   let carried = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
-  L.pushRecord(roadHalfStepReceipt(L.halfStepState(L.textField(1, "material")), before, carried))
+  roadHalfStepReceipt(L.halfStepState(L.textField(1, "material")), before, carried)
+
+proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
+  ## Report the raw observed step receipt for existing callers.
+  L.pushRecord(L.readRoadHalfStepReceipt())
+  1
+
+proc luaSettleRoadHalfStep(L: PState): cint {.cdecl.} =
+  ## Return a receipt only when the current saved action can retire.
+  L.pushRecord(settleRoadHalfStep(L.readRoadHalfStepReceipt()))
+  1
+
+proc luaCompleteRoadHalfStep(L: PState): cint {.cdecl.} =
+  ## Surface the observation or action issue before a generic placement failure.
+  let receipt = if L.toString(1) == "roadSlabApplied": roadSlabApplied else: roadSlabUncertain
+  let observation = if L.kind(2) == TSTRING: some(L.toString(2)) else: none(string)
+  let action = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  L.pushRecord(completeRoadHalfStep(receipt, observation, action))
   1
 
 proc luaRoadFloorReceipt(L: PState): cint {.cdecl.} =
@@ -954,6 +969,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadHalfStepEdit", luaRoadHalfStepEdit)
   L.register("nativeRoadHalfStepApproach", luaRoadHalfStepApproach)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
+  L.register("nativeSettleRoadHalfStep", luaSettleRoadHalfStep)
+  L.register("nativeCompleteRoadHalfStep", luaCompleteRoadHalfStep)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
   L.register("nativeRoadFloorDecision", luaRoadFloorDecision)
   L.register("nativeLowerRoadCut", luaLowerRoadCut)

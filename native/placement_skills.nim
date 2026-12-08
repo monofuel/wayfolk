@@ -102,11 +102,15 @@ proc topUseHit*(target, seen: TerrainCell; face: int; actual: string; original: 
   ## Require the exact block and its top, including the old material for a retained edit.
   seen == target and face == 1 and (original.isNone or actual == original.get())
 
+proc ordinaryPlacementNeedsSlotRefresh*(applied: bool, reason: string): bool =
+  ## Refresh a selected slot only when the game refused the ordinary stack before use.
+  not applied and reason == "the ordinary block supply changed"
+
 proc ordinaryTopUseOutcome*(reported: Option[string]; expected, reason: string): OrdinaryTopUseOutcome =
   ## Confirm the game result or permit a fresh slot only for a supply change.
   if reported.isSome:
     return if reported.get() == expected: topUseApplied else: topUseFailed
-  if reason == "the ordinary block supply changed": topUseRetry else: topUseFailed
+  if ordinaryPlacementNeedsSlotRefresh(false, reason): topUseRetry else: topUseFailed
 
 proc placementReadOffset*(feet: PlacementPoint; target: TerrainCell): TerrainCell =
   ## Read the same world cell from the current actor-relative block snapshot.

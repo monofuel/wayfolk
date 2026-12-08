@@ -83,6 +83,11 @@ proc luaOrdinaryTopUseOutcome(L: PState): cint {.cdecl.} =
   L.pushRecord(ordinaryTopUseOutcome(reported, L.toString(2), L.toString(3)))
   1
 
+proc luaOrdinaryPlacementNeedsSlotRefresh(L: PState): cint {.cdecl.} =
+  ## Retry only a reported ordinary-stack refusal.
+  L.pushbool(ordinaryPlacementNeedsSlotRefresh(L.toBool(1), L.toString(2)))
+  1
+
 proc luaPlacementReadOffset(L: PState): cint {.cdecl.} =
   ## Use the current feet for offsets after the actor has yielded.
   let offset = placementReadOffset(L.point(1), L.position(4))
@@ -122,6 +127,7 @@ proc registerPlacement*(L: PState) =
   L.register("nativeTopUseAim", luaTopUseAim)
   L.register("nativeTopUseHit", luaTopUseHit)
   L.register("nativeOrdinaryTopUseOutcome", luaOrdinaryTopUseOutcome)
+  L.register("nativeOrdinaryPlacementNeedsSlotRefresh", luaOrdinaryPlacementNeedsSlotRefresh)
   L.register("nativePlacementReadOffset", luaPlacementReadOffset)
   L.register("nativeSnowPlacementProbe", luaSnowPlacementProbe)
   L.register("nativeSnowRayContinues", luaSnowRayContinues)

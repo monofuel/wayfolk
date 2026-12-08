@@ -2,7 +2,7 @@
 
 import
   std/[options, sets, tables],
-  ../[crafting_skills, terrain_skills],
+  ../[crafting_skills, placement_skills, terrain_skills],
   ./[building, road_materials, road_records, survey]
 
 type
@@ -71,7 +71,6 @@ const
   LightStride = 6
   TorchLight = 14
   PostRecoveryTicks = 6000
-  OrdinaryBlockSupplyChanged = "the ordinary block supply changed"
   # A freed torch can be pushed sideways by the fence collision box.
   OldPostDropRadius = 6
 
@@ -116,7 +115,7 @@ proc roadPostAttempt*(applied: bool; failure, observationIssue: Option[string];
     receipt: Option[WorkstationPlacement]): RoadPostAttempt =
   ## Read the world after a potential debit and keep an unconfirmed intent pending.
   if receipt.isNone:
-    if not applied and failure == some(OrdinaryBlockSupplyChanged):
+    if ordinaryPlacementNeedsSlotRefresh(applied, failure.get("")):
       return RoadPostAttempt(clearIntent: true, reason: failure)
     return RoadPostAttempt(inspect: true)
   if receipt.get() == wpUnknown:

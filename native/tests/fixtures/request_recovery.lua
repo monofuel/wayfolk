@@ -602,6 +602,16 @@ do
   assert(nativeRoadHalfStepReceipt(step,filled,6)=='roadSlabApplied')
   assert(nativeRoadHalfStepReceipt(step,filled,7)=='roadSlabUncertain')
   assert(nativeRoadHalfStepReceipt(step,bottom,6)=='roadSlabUncertain')
+  assert(nativeSettleRoadHalfStep(step,bottom,7).receipt=='roadSlabUnchanged')
+  assert(nativeSettleRoadHalfStep(step,filled,6).receipt=='roadSlabApplied')
+  local uncertain=nativeSettleRoadHalfStep(step,{block='polished_andesite',waterlogged=false},6)
+  assert(not uncertain.receipt and uncertain.reason=='the road half-step or its slab debit could not be confirmed')
+  assert(not nativeCompleteRoadHalfStep('roadSlabApplied',nil,'timed out'))
+  assert(nativeCompleteRoadHalfStep(nil,uncertain.reason,'timed out')==uncertain.reason)
+  assert(nativeCompleteRoadHalfStep('roadSlabUnchanged',nil,'timed out')=='timed out')
+  assert(nativeOrdinaryPlacementNeedsSlotRefresh(nil,'the ordinary block supply changed'))
+  assert(not nativeOrdinaryPlacementNeedsSlotRefresh(true,'the ordinary block supply changed'))
+  assert(not nativeOrdinaryPlacementNeedsSlotRefresh(nil,'timed out'))
   local older={x=1,y=64,z=2}
   local road={block='oak_slab',steps={['1,64,2']=true}}
   assert(nativeResolveRoadHalfStep(road,older) and older.material=='oak_slab')

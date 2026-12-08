@@ -173,7 +173,7 @@ end
 
 function placeAt(site,x,y,z,pattern,options)
   local ok,why=placeOnce(site,x,y,z,pattern,options)
-  if not ok and why=="the ordinary block supply changed" and options and options.refreshSlot then
+  if nativeOrdinaryPlacementNeedsSlotRefresh(ok,why) and options and options.refreshSlot then
     local slot=options.refreshSlot()
     if slot then
       options.slot=slot
@@ -2670,10 +2670,9 @@ local function observeHalfStepReceipt(pending)
     if not tools.observe() then return nil,"cannot inspect the carried road slabs" end
     carried=crafting.plainCount(pending.material)
   end
-  local receipt=nativeRoadHalfStepReceipt(pending,seen,carried)
-  if receipt=="roadSlabUncertain" then return nil,"the road half-step or its slab debit could not be confirmed" end
-  jobs.intent(nil)
-  return receipt
+  local outcome=nativeSettleRoadHalfStep(pending,seen,carried)
+  if outcome.receipt then jobs.intent(nil) end
+  return outcome.receipt,outcome.reason
 end
 
 function settlement.recoverHalfStep(record)
@@ -2729,7 +2728,7 @@ local function completeRoadStep(node,supply)
     return options.perform(slot,pending.material,pending.x,pending.y,pending.z)
   end
   local used,failure=placeSlab()
-  if not used and failure=="the ordinary block supply changed" then
+  if nativeOrdinaryPlacementNeedsSlotRefresh(used,failure) then
     jobs.intent(nil)
     pending=nil
     slot=options.refreshSlot()
@@ -2739,9 +2738,8 @@ local function completeRoadStep(node,supply)
   sneak(false)
   local receipt
   if pending then receipt,reason=observeHalfStepReceipt(pending) end
-  if receipt~="roadSlabApplied" then
-    return false,reason or failure or "the road half-step was not confirmed"
-  end
+  local problem=nativeCompleteRoadHalfStep(receipt,reason,failure)
+  if problem then return false,problem end
   jobs.checkpoint({phase="finishing road half-steps"})
   return true
 end

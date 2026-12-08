@@ -101,6 +101,10 @@ type
 
   RoadHalfStepReceipt* = enum roadSlabUncertain, roadSlabUnchanged, roadSlabApplied
 
+  RoadHalfStepSettlement* = object
+    receipt*: Option[RoadHalfStepReceipt]
+    reason*: Option[string]
+
   RoadHalfStepEdit* = object
     kind*, material*: string
     x*, y*, z*, before*: int
@@ -218,6 +222,22 @@ proc roadHalfStepReceipt*(state: RoadHalfStepState; before, carried: Option[int]
       return roadSlabApplied
   else: discard
   roadSlabUncertain
+
+proc settleRoadHalfStep*(receipt: RoadHalfStepReceipt): RoadHalfStepSettlement =
+  ## Retire a receipt only after an unchanged step or an exact material debit.
+  if receipt == roadSlabUncertain:
+    return RoadHalfStepSettlement(reason: some("the road half-step or its slab debit could not be confirmed"))
+  RoadHalfStepSettlement(receipt: some(receipt))
+
+proc completeRoadHalfStep*(receipt: RoadHalfStepReceipt; observationIssue, actionIssue: Option[string]): Option[string] =
+  ## A completed placement requires an applied receipt, even when the action returned success.
+  if receipt != roadSlabApplied:
+    return some(observationIssue.get(actionIssue.get("the road half-step was not confirmed")))
+
+proc roadHalfStepRecovery*(material: string, savedMaterial: Option[string], recordedStep: bool): Option[string] =
+  ## Bind the recovery to the agreed half-step and fill only the omitted legacy material.
+  if recordedStep and material != "" and savedMaterial.get(material) == material:
+    return some(material)
 
 proc roadHalfStepEdit*(tile: RoadMaterialTile; before: int): RoadHalfStepEdit =
   ## Keep the exact slab, cell and baseline together for the interrupted placement.
