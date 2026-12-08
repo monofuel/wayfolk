@@ -143,6 +143,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   # usable world read, cannot be replaced by general knowledge.
   var answered,worldAttempted,worldAnswered=false
   var gameActionSubmitted=false
+  var gameActionsCount=0
   var gameReply=""
   var emptyRetried=false
   var toolFormatRetries=0
@@ -303,17 +304,20 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         elif not tools.anyIt(it.name == call.name):
           observation = failedRead("this tool was not offered", none(bool))
         elif call.name=="game_action" and agentActions.len > 0:
-          if gameActionSubmitted or toolCalls.len!=1:
-            observation = failedRead("one game action per turn; send it on its own", none(bool))
+          if gameActionsCount >= 4:
+            observation = failedRead("too many game actions in one turn (max 4)", none(bool))
           else:
-            gameActionSubmitted=true
+            inc gameActionsCount
+            gameActionSubmitted = true
             let action=validateAction(call.arguments, agentActions, job.actionSlots)
             if job.captureAction:
               selectedAction = some(action)
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
               return
             let receipt = chattools.perform(job.folk, action, job.generation, job.recipient, job.storageKey)
-            gameReply = cleanReply(receipt.policy_reply.get(""))
+            let rep = cleanReply(receipt.policy_reply.get(""))
+            if rep != "":
+              gameReply = if gameReply == "": rep else: gameReply & " " & rep
             actionReply = some(receipt)
         elif job.memoryOnly and call.name notin ["recall_memory","remember_fact","forget_fact"]:
           observation = failedRead("world tools are unavailable here; only memory tools exist", none(bool))

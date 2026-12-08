@@ -7,7 +7,7 @@ local ACTIONS = {
   build_building = "Construct a survival building on a flat open spot avoiding existing buildings and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, or storage_building. Optional x, y, z.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
-  mine_resource = "Safely mine nearby exposed natural stone, cobblestone, coal, iron, copper, gold, diamond, lapis, obsidian, sand, or dirt (avoiding lava, water, and player buildings). Set items to [{item, count}] or name + count.",
+  mine_resource = "Safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (digging a safe lit staircase and branch mine down to ore depth if none is exposed on the surface, avoiding lava, water, and player buildings). Set items to [{item, count}, ...] or name + count.",
   tend_crops = "Harvest nearby mature wheat, carrots, potatoes, or beetroots, replant immediately, store extras in an ordinary chest, and keep checking the farm periodically.",
   enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
   follow = "Follow the requesting player continuously until asked to stop.",
@@ -99,9 +99,10 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   end
   local hint = string.format(
     "You are %s talking to player %s. Your position is (%.1f, %.1f, %.1f). Current task: %s (%s).%s " ..
-    "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished.",
+    "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
+    "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, me.x or 0, me.y or 0, me.z or 0,
-    task.kind or "none", task.status or "idle", jobSummary, sender
+    task.kind or "none", task.status or "idle", jobSummary, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
@@ -187,17 +188,28 @@ function on_agent_action(turnKey, choice, args)
       say("On it, heading over to smelt " .. tostring(count) .. " " .. item:gsub("_", " ") .. ".")
     end
   elseif choice == "mine_resource" then
-    local entry = args.items and args.items[1]
-    local item = (entry and entry.item) or args.name or "cobblestone"
-    local count = (entry and entry.count) or args.count or 16
-    if busy then
-      bot.queue({ action = "mine_resource", item = item, count = count }, "mine " .. tostring(count) .. " " .. item:gsub("_", " "))
-      say("Queued up mining " .. tostring(count) .. " " .. item:gsub("_", " ") .. " next.")
-    else
-      bot.mine_resource(item, count)
-      actionInFlight = true
-      deferredDone = nil
-      say("Heading out to mine " .. tostring(count) .. " " .. item:gsub("_", " ") .. ".")
+    local list = (args.items and #args.items > 0) and args.items or { { item = args.name or "cobblestone", count = args.count or 12 } }
+    local started, queuedNames = nil, {}
+    for idx, entry in ipairs(list) do
+      local item = entry.item or "cobblestone"
+      local defCount = (item:find("diamond") and 4) or (item:find("iron") and 8) or 16
+      local count = entry.count or args.count or defCount
+      if busy or started ~= nil then
+        bot.queue({ action = "mine_resource", item = item, count = count }, "mine " .. tostring(count) .. " " .. item:gsub("_", " "))
+        queuedNames[#queuedNames + 1] = tostring(count) .. " " .. item:gsub("_", " ")
+      else
+        bot.mine_resource(item, count)
+        actionInFlight = true
+        deferredDone = nil
+        started = tostring(count) .. " " .. item:gsub("_", " ")
+      end
+    end
+    if started and #queuedNames > 0 then
+      say("Heading out to mine " .. started .. ", and I've queued " .. table.concat(queuedNames, ", ") .. " right after.")
+    elseif started then
+      say("Heading out to mine " .. started .. ".")
+    elseif #queuedNames > 0 then
+      say("Queued up mining " .. table.concat(queuedNames, ", ") .. " next.")
     end
   elseif choice == "tend_crops" then
     if busy then

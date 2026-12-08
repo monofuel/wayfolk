@@ -104,7 +104,10 @@ type
     smWalkFurnace, smLoadInput, smLoadFuel, smCollect, smFindChestOut, smWalkChestOut, smDepositOut
 
   MinePhase* = enum
-    mnCheckChests, mnWalkChest, mnWithdraw, mnScan, mnInspect, mnWalk, mnMine, mnPickup,
+    mnCheckChests, mnWalkChest, mnWithdraw, mnCraftPick,
+    mnScan, mnInspect, mnWalk, mnMine, mnPickup,
+    mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
+    mnShaftStep, mnShaftTorch, mnBranchScan, mnReturnSurface,
     mnFindChestOut, mnWalkChestOut, mnDepositOut
 
   FarmPhase* = enum
@@ -153,6 +156,15 @@ type
     mineGained*: int
     mineStartCount*: int
     mineScanIdx*: int
+    mineMinTier*: int
+    mineTargetY*: int
+    mineUnderground*: bool
+    mineDirX*, mineDirZ*: int
+    mineSteps*: int
+    mineTurns*: int
+    mineNextPos*: BlockPos
+    mineBridgePos*: Option[BlockPos]
+    mineWaypoints*: seq[BlockPos]
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string
@@ -237,12 +249,31 @@ proc findBestAxe*(view: ActorView): int =
     if slot >= 0: return slot
   -1
 
+proc pickaxeTier*(item: string): int =
+  ## Vanilla harvest tier for pickaxes (-1=not a pickaxe, 0=wood/gold, 1=stone, 2=iron, 3=diamond, 4=netherite).
+  case item
+  of "netherite_pickaxe": 4
+  of "diamond_pickaxe": 3
+  of "iron_pickaxe": 2
+  of "stone_pickaxe": 1
+  of "wooden_pickaxe", "golden_pickaxe": 0
+  else: -1
+
 proc findBestPickaxe*(view: ActorView): int =
   ## Return the best carried pickaxe slot, or -1 if none is carried.
   const picks = ["netherite_pickaxe", "diamond_pickaxe", "iron_pickaxe", "stone_pickaxe", "golden_pickaxe", "wooden_pickaxe"]
   for pick in picks:
     let slot = view.findSlot(pick)
     if slot >= 0: return slot
+  -1
+
+proc findPickaxeOfTier*(view: ActorView, minTier: int): int =
+  ## Return the highest-tier carried pickaxe slot meeting minTier (0=wood, 1=stone, 2=iron, 3=diamond), or -1.
+  const picks = ["netherite_pickaxe", "diamond_pickaxe", "iron_pickaxe", "stone_pickaxe", "wooden_pickaxe", "golden_pickaxe"]
+  for pick in picks:
+    if pickaxeTier(pick) >= minTier:
+      let slot = view.findSlot(pick)
+      if slot >= 0: return slot
   -1
 
 proc findAnySapling*(view: ActorView): string =

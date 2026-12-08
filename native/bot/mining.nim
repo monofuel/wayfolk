@@ -1,69 +1,135 @@
-## Survival surface & ore mining skill in Nim.
-## Automatically fetches a pickaxe from ordinary chests if needed, avoids lava/water
-## and player buildings (isBuildingBlock), mines safely, picks up drops, and stores
-## gathered stone/ore in an ordinary nearby chest.
+## Survival surface, staircase-shaft, and branch-mining skill in Nim.
+## Checks/fetches/crafts a pickaxe of the required vanilla harvest tier + torches from ordinary chests,
+## mines exposed ore if visible, otherwise digs a safe lit 1x3 staircase to target ore depth
+## (Y=16 for iron, Y=-54 for diamond), branch-mines veins while avoiding lava/water/void/buildings,
+## climbs back up to the surface, and deposits gathered ore into an ordinary nearby chest.
 
 import
   std/[json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
-proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string, needsPick: bool] =
-  ## Map a requested resource name to target block IDs, expected drop item, and tool class.
+proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string,
+    needsPick: bool, minTier: int, targetY: int, underground: bool] =
+  ## Map a requested resource name to target block IDs, drop item, harvest tier, and ideal Y depth.
   var clean = raw.strip().toLowerAscii().replace(' ', '_')
   clean.removePrefix("minecraft:")
   case clean
   of "", "stone", "cobble", "cobblestone":
-    (@["stone", "deepslate"], "cobblestone", true)
+    (@["stone", "deepslate"], "cobblestone", true, 0, 64, false)
   of "coal", "coal_ore":
-    (@["coal_ore", "deepslate_coal_ore"], "coal", true)
+    (@["coal_ore", "deepslate_coal_ore"], "coal", true, 0, 48, true)
   of "iron", "iron_ore", "raw_iron":
-    (@["iron_ore", "deepslate_iron_ore"], "raw_iron", true)
+    (@["iron_ore", "deepslate_iron_ore"], "raw_iron", true, 1, 16, true)
   of "copper", "copper_ore", "raw_copper":
-    (@["copper_ore", "deepslate_copper_ore"], "raw_copper", true)
+    (@["copper_ore", "deepslate_copper_ore"], "raw_copper", true, 1, 48, true)
   of "gold", "gold_ore", "raw_gold":
-    (@["gold_ore", "deepslate_gold_ore"], "raw_gold", true)
+    (@["gold_ore", "deepslate_gold_ore"], "raw_gold", true, 2, -16, true)
   of "diamond", "diamond_ore", "diamonds":
-    (@["diamond_ore", "deepslate_diamond_ore"], "diamond", true)
+    (@["diamond_ore", "deepslate_diamond_ore"], "diamond", true, 2, -54, true)
   of "lapis", "lapis_lazuli", "lapis_ore":
-    (@["lapis_ore", "deepslate_lapis_ore"], "lapis_lazuli", true)
+    (@["lapis_ore", "deepslate_lapis_ore"], "lapis_lazuli", true, 1, 0, true)
   of "redstone", "redstone_ore":
-    (@["redstone_ore", "deepslate_redstone_ore"], "redstone", true)
+    (@["redstone_ore", "deepslate_redstone_ore"], "redstone", true, 2, -54, true)
   of "obsidian":
-    (@["obsidian"], "obsidian", true)
+    (@["obsidian"], "obsidian", true, 3, -54, false)
   of "sand":
-    (@["sand", "red_sand"], "sand", false)
+    (@["sand", "red_sand"], "sand", false, 0, 64, false)
   of "dirt":
-    (@["dirt", "grass_block"], "dirt", false)
+    (@["dirt", "grass_block"], "dirt", false, 0, 64, false)
   of "gravel":
-    (@["gravel"], "gravel", false)
+    (@["gravel"], "gravel", false, 0, 64, false)
   of "clay":
-    (@["clay"], "clay_ball", false)
+    (@["clay"], "clay_ball", false, 0, 64, false)
   else:
-    (@[clean], clean, true)
+    (@[clean], clean, true, 0, 64, false)
 
 proc isUnsafeFluid(name: string): bool =
-  ## Fluids that must never be exposed by mining.
+  ## Fluids that must never be exposed or stepped into while mining.
   name in ["lava", "flowing_lava", "water", "flowing_water"]
+
+proc isSoftDigBlock(name: string): bool =
+  ## Blocks dug faster with a shovel than a pickaxe.
+  name in ["dirt", "grass_block", "coarse_dirt", "podzol", "rooted_dirt", "sand",
+    "red_sand", "gravel", "clay", "snow_block", "snow", "soul_sand", "soul_soil"]
+
+proc isAirLike(name: string): bool =
+  ## Blocks that need no mining to walk through.
+  name in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern",
+    "large_fern", "torch", "wall_torch", "glow_lichen", "rail", "cobweb"]
+
+proc isShaftBuildingHazard(name: string): bool =
+  ## Player building blocks that a mine shaft must avoid, excluding our own torches and cobble bridges.
+  isBuildingBlock(name) and name notin ["torch", "wall_torch", "cobblestone", "cobbled_deepslate"]
+
+proc parseRegionMap(reply: string): Table[BlockPos, string] =
+  ## Parse a "x,y,z,block;..." region query reply into a coordinate table.
+  if reply.startsWith("error:") or reply.len == 0: return
+  for entry in reply.split(';'):
+    let parts = entry.split(',')
+    if parts.len == 4:
+      try:
+        result[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+      except ValueError:
+        discard
+
+proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var ActorInput) =
+  ## Select the best shovel for soft blocks or best valid pickaxe for stone/ores.
+  let slot = if isSoftDigBlock(blockName):
+    let sh = view.findBestShovel()
+    if sh >= 0: sh else: view.findBestPickaxe()
+  else:
+    let pk = view.findPickaxeOfTier(minTier)
+    if pk >= 0: pk else: view.findBestPickaxe()
+  if slot >= 0 and slot < 9 and view.selectedSlot != slot:
+    input.selectSlot = slot.int8
+  elif slot >= 9:
+    input.swapFrom = slot.int8
+    input.swapTo = 0
+
+proc pickBridgeItem(view: ActorView): string =
+  ## Pick a solid carried filler block to bridge across 1-block cave drops in a mine shaft.
+  for item in ["cobblestone", "cobbled_deepslate", "dirt", "andesite", "diorite", "granite", "tuff"]:
+    if view.countCarried(item) > 0: return item
+  ""
 
 proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
     count = 16, recipient = "") =
-  ## Start a safe survival resource-mining job.
+  ## Start a safe survival surface or underground staircase/branch-mining job.
   let spec = resolveMineTarget(resource)
-  let needsPick = spec.needsPick and view.findBestPickaxe() < 0
+  let hasGoodPick = (not spec.needsPick) or (view.findPickaxeOfTier(spec.minTier) >= 0)
+  let wantGearCheck = (not hasGoodPick) or spec.underground
+  let budget: int64 = if spec.underground: 24000 else: 3600
   task = BotTask(
     kind: tkMineResource,
-    status: (if needsPick: "looking for a pickaxe in chests" else: &"looking for {spec.dropItem}"),
+    status: (if not hasGoodPick: &"checking chests for a pickaxe to mine {spec.dropItem}"
+      else: &"preparing to mine {spec.dropItem}"),
     startedTick: view.tick,
-    deadlineTick: view.tick + 3000,
+    deadlineTick: view.tick + budget,
     targetItem: spec.dropItem,
     targetCount: clamp(count, 1, 64),
-    minePhase: (if needsPick: mnCheckChests else: mnScan),
+    minePhase: (if wantGearCheck: mnCheckChests else: mnScan),
     mineBlocks: spec.blocks,
     mineDropItem: spec.dropItem,
     mineStartCount: view.countCarried(spec.dropItem),
     mineScanIdx: 0,
+    mineMinTier: spec.minTier,
+    mineTargetY: spec.targetY,
+    mineUnderground: spec.underground,
+    mineDirX: 1,
+    mineDirZ: 0,
     replyRecipient: recipient
   )
+
+proc transitionToSurfaceReturn(task: var BotTask, view: ActorView, reason = "") =
+  ## Climb back up saved shaft waypoints to the surface entrance, then deposit in a chest.
+  if task.mineWaypoints.len > 0:
+    let wp = task.mineWaypoints[^1]
+    task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
+    task.minePhase = mnReturnSurface
+    task.status = if reason != "": reason else: &"climbing back up with {task.mineGained} {task.mineDropItem}"
+  else:
+    task.minePhase = mnFindChestOut
+    task.status = &"depositing {task.mineGained} {task.mineDropItem}"
 
 proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active mining job.
@@ -73,41 +139,169 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
   case task.minePhase
   of mnCheckChests:
-    var bestPos: Option[BlockPos]
-    var bestPick = ""
-    var bestDist = 1e18
-    const pickTiers = ["diamond_pickaxe", "iron_pickaxe", "stone_pickaxe", "golden_pickaxe", "wooden_pickaxe"]
+    task.withdrawQueue.setLen(0)
+    task.craftQueue.setLen(0)
+    var chests: seq[ChestInfo]
     try:
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-        for tier in pickTiers:
-          if bestPick != "": break
-          for c in doc["chests"]:
-            if c{"items"} != nil and c["items"].kind == JObject:
-              if c["items"].getOrDefault(tier).getInt(0) > 0:
-                let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-                let d = dist3(view.x, view.y, view.z, p.x.float64, p.y.float64, p.z.float64)
-                if d < bestDist:
-                  bestDist = d
-                  bestPos = some(p)
-                  bestPick = tier
+        for c in doc["chests"]:
+          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if dist3(view.x, view.y, view.z, p.x.float64, p.y.float64, p.z.float64) > 48.0:
+            continue
+          var info = ChestInfo(pos: p)
+          if c{"items"} != nil and c["items"].kind == JObject:
+            for k, v in c["items"].pairs:
+              info.items[k] = v.getInt()
+          chests.add info
     except CatchableError:
       discard
-    if bestPos.isSome:
-      let cp = bestPos.get()
-      task.withdrawQueue = @[(cp, bestPick, 1)]
-      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
-      task.minePhase = mnWalkChest
-      task.status = &"grabbing a {bestPick} from chest"
-    else:
+
+    # 1. Ensure we carry enough pickaxes meeting mineMinTier (3 stone or 2 iron for deep runs).
+    let wantedPicks = if task.mineUnderground: (if task.mineMinTier >= 2: 2 else: 3) else: 1
+    var pickCount = 0
+    for e in view.inventory:
+      if pickaxeTier(e.item) >= task.mineMinTier: inc pickCount
+    if pickCount < wantedPicks:
+      const pickTiers = ["netherite_pickaxe", "diamond_pickaxe", "iron_pickaxe", "stone_pickaxe", "wooden_pickaxe"]
+      for tier in pickTiers:
+        if pickaxeTier(tier) < task.mineMinTier or pickCount >= wantedPicks: continue
+        for c in chests:
+          if pickCount >= wantedPicks: break
+          let avail = c.items.getOrDefault(tier)
+          if avail > 0:
+            let take = min(wantedPicks - pickCount, avail)
+            task.withdrawQueue.add (c.pos, tier, take)
+            pickCount += take
+
+    # Craft missing pickaxes (1..wantedPicks) from carried/chest cobblestone or iron_ingot + logs/planks/sticks.
+    if pickCount < wantedPicks and task.mineMinTier in [0, 1, 2]:
+      let craftTier = if task.mineMinTier == 2: 2 else: 1
+      let mat = if craftTier == 2: "iron_ingot" else: "cobblestone"
+      let pickName = if craftTier == 2: "iron_pickaxe" else: "stone_pickaxe"
+      let needCraft = wantedPicks - pickCount
+      var matHave = view.countCarried(mat)
+      var matPull: seq[tuple[pos: BlockPos, item: string, count: int]]
+      for c in chests:
+        if matHave >= needCraft * 3: break
+        let avail = c.items.getOrDefault(mat)
+        if avail > 0:
+          let take = min(needCraft * 3 - matHave, avail)
+          matPull.add (c.pos, mat, take)
+          matHave += take
+      let craftableByMat = min(needCraft, matHave div 3)
+      if craftableByMat > 0:
+        let sticksNeeded = craftableByMat * 2 + (if task.mineUnderground: 4 else: 0)
+        var sticksHave = view.countCarried("stick")
+        var woodPull: seq[tuple[pos: BlockPos, item: string, count: int]]
+        for c in chests:
+          if sticksHave >= sticksNeeded: break
+          let avail = c.items.getOrDefault("stick")
+          if avail > 0:
+            let take = min(sticksNeeded - sticksHave, avail)
+            woodPull.add (c.pos, "stick", take)
+            sticksHave += take
+        var plankItem = ""
+        var logItem = ""
+        var planksHave = 0
+        for e in view.inventory:
+          if e.item.endsWith("_planks"):
+            plankItem = e.item
+            planksHave += e.count
+        var logsHave = 0
+        for e in view.inventory:
+          if e.item.endsWith("_log"):
+            logItem = e.item
+            logsHave += e.count
+        let stickDeficit = max(0, sticksNeeded - sticksHave)
+        let stickBatches = (stickDeficit + 3) div 4
+        let planksNeeded = stickBatches * 2
+        if planksHave < planksNeeded:
+          for c in chests:
+            if planksHave >= planksNeeded: break
+            for k, v in c.items:
+              if k.endsWith("_planks") and v > 0:
+                let take = min(planksNeeded - planksHave, v)
+                woodPull.add (c.pos, k, take)
+                plankItem = k
+                planksHave += take
+                if planksHave >= planksNeeded: break
+        let logBatches = if planksHave < planksNeeded: (planksNeeded - planksHave + 3) div 4 else: 0
+        if logBatches > 0 and logsHave < logBatches:
+          for c in chests:
+            if logsHave >= logBatches: break
+            for k, v in c.items:
+              if k.endsWith("_log") and v > 0:
+                let take = min(logBatches - logsHave, v)
+                woodPull.add (c.pos, k, take)
+                logItem = k
+                logsHave += take
+                if logsHave >= logBatches: break
+        if sticksHave >= craftableByMat * 2 or planksHave >= planksNeeded or logsHave >= logBatches:
+          for w in matPull: task.withdrawQueue.add w
+          for w in woodPull: task.withdrawQueue.add w
+          if logBatches > 0 and logItem != "":
+            let targetPlank = logItem[0 ..< logItem.len - "_log".len] & "_planks"
+            task.craftQueue.add (targetPlank, logBatches)
+          if stickBatches > 0:
+            task.craftQueue.add ("stick", stickBatches)
+          task.craftQueue.add (pickName, craftableByMat)
+          pickCount += craftableByMat
+
+    if pickCount <= 0:
+      let needName = case task.mineMinTier
+        of 3: "a diamond pickaxe"
+        of 2: "an iron or diamond pickaxe (or 3 iron ingots to craft one)"
+        of 1: "a stone or better pickaxe"
+        else: "a pickaxe"
       task.finished = true
       task.ok = false
-      task.message = &"I need a pickaxe to mine {task.mineDropItem}, and I didn't see one in the chests."
+      task.message = &"I need {needName} to mine {task.mineDropItem}, and I didn't find one in the nearby chests."
+      return
+
+    # 2. Grab or craft torches for deep underground runs so staircases stay well lit.
+    if task.mineUnderground:
+      var torchHave = view.countCarried("torch")
+      if torchHave < 12:
+        for c in chests:
+          if torchHave >= 16: break
+          let avail = c.items.getOrDefault("torch")
+          if avail > 0:
+            let take = min(16 - torchHave, avail)
+            task.withdrawQueue.add (c.pos, "torch", take)
+            torchHave += take
+      if torchHave < 8:
+        let coalAvail = view.countCarried("charcoal") + view.countCarried("coal")
+        let sticksAvail = view.countCarried("stick") + (if task.craftQueue.len > 0: 4 else: 0)
+        let batches = min(4, min(coalAvail, sticksAvail))
+        if batches > 0:
+          task.craftQueue.add ("torch", batches)
+
+    if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+      task.minePhase = mnWalkChest
+      task.status = &"grabbing {w.item} from chest"
+    elif task.craftQueue.len > 0:
+      task.minePhase = mnCraftPick
+      task.status = &"crafting {task.craftQueue[^1].item}"
+    else:
+      task.minePhase = mnScan
+      task.status = &"scanning for {task.mineDropItem}"
 
   of mnWithdraw:
-    task.withdrawQueue.setLen(0)
-    task.minePhase = mnScan
-    task.status = &"scanning for {task.mineDropItem}"
+    if task.withdrawQueue.len > 0:
+      task.withdrawQueue.delete(0)
+    if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+      task.minePhase = mnWalkChest
+    elif task.craftQueue.len > 0:
+      task.minePhase = mnCraftPick
+      task.status = &"crafting {task.craftQueue[^1].item}"
+    else:
+      task.minePhase = mnScan
+      task.status = &"scanning for {task.mineDropItem}"
 
   of mnScan:
     task.candidates.setLen(0)
@@ -127,7 +321,11 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       if gained > 0:
-        task.minePhase = mnFindChestOut
+        transitionToSurfaceReturn(task, view)
+      elif task.mineUnderground and floor(view.y).int > task.mineTargetY + 4:
+        # No exposed surface ore — dig a safe lit 1x3 staircase down to target ore depth!
+        task.minePhase = mnPickShaft
+        task.status = &"picking a safe mine entrance to dig down to Y={task.mineTargetY} for {task.mineDropItem}"
       else:
         task.finished = true
         task.ok = false
@@ -140,15 +338,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.minePhase = mnScan
       return
     let target = task.candidates[task.candidateIdx]
-    var blocks: Table[BlockPos, string]
-    if not reply.startsWith("error:") and reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len == 4:
-          try:
-            blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
+    let blocks = parseRegionMap(reply)
     var safe = true
     var exposed = false
     for dx in -1..1:
@@ -158,9 +348,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           let b = blocks.getOrDefault(p)
           if isUnsafeFluid(b) or isBuildingBlock(b):
             safe = false
-          if abs(dx) + abs(dy) + abs(dz) == 1 and b in ["", "air", "cave_air", "snow", "grass"]:
+          if abs(dx) + abs(dy) + abs(dz) == 1 and isAirLike(b):
             exposed = true
-    # Never mine straight under our own feet or inside a player build.
     let underFeet = target.x == floor(view.x).int and target.z == floor(view.z).int and target.y == floor(view.y).int - 1
     if not safe or not exposed or underFeet:
       task.skippedTrees.add target
@@ -173,6 +362,203 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.status = &"mining {task.mineDropItem}"
       task.minePhase = mnWalk
 
+  of mnPickShaft:
+    let blocks = parseRegionMap(reply)
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    var bestPos: BlockPos = (bx, by, bz)
+    var bestDir = (1, 0)
+    var bestScore = 1e18
+    var found = false
+    const dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    for ox in (bx - 6) .. (bx + 6):
+      for oz in (bz - 6) .. (bz + 6):
+        # Find solid ground at (ox, oz).
+        var gy = by - 1
+        var hasSolid = false
+        for y in countdown(by + 2, by - 3):
+          let b = blocks.getOrDefault((ox, y, oz))
+          if not isAirLike(b):
+            gy = y
+            hasSolid = true
+            break
+        if not hasSolid: continue
+        let surf = blocks.getOrDefault((ox, gy, oz))
+        if isUnsafeFluid(surf) or isBuildingBlock(surf) or
+           surf in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "ice", "bedrock"]:
+          continue
+        # Require 2-block clearance from player buildings and water/lava.
+        var bad = false
+        for dx in -2..2:
+          if bad: break
+          for dz in -2..2:
+            for dy in -1..3:
+              let b = blocks.getOrDefault((ox + dx, gy + dy, oz + dz))
+              if isBuildingBlock(b) or isUnsafeFluid(b) or b in ["farmland", "wheat", "carrots", "potatoes", "beetroots"]:
+                bad = true
+                break
+        if bad: continue
+        let d = dist2(view.x, view.z, ox.float64 + 0.5, oz.float64 + 0.5)
+        for (ddx, ddz) in dirs:
+          # Make sure the first 2 steps in (ddx, ddz) are free of buildings/water.
+          var dirBad = false
+          for s in 1..2:
+            for dy in -2..2:
+              let b = blocks.getOrDefault((ox + ddx * s, gy + dy, oz + ddz * s))
+              if isBuildingBlock(b) or isUnsafeFluid(b):
+                dirBad = true
+                break
+            if dirBad: break
+          if dirBad: continue
+          let score = abs(d - 4.0) + abs(gy - (by - 1)).float64 * 2.0
+          if score < bestScore:
+            bestScore = score
+            bestPos = (ox, gy + 1, oz)
+            bestDir = (ddx, ddz)
+            found = true
+    if not found:
+      task.finished = true
+      task.ok = false
+      task.message = &"Couldn't find a safe open spot away from buildings and water to start a mine shaft for {task.mineDropItem}."
+      return
+    task.targetPos = bestPos
+    task.mineDirX = bestDir[0]
+    task.mineDirZ = bestDir[1]
+    task.mineSteps = 0
+    task.mineTurns = 0
+    task.mineWaypoints = @[bestPos]
+    task.nav = initNav(bestPos.x.float64 + 0.5, bestPos.y.float64, bestPos.z.float64 + 0.5, 1.0)
+    task.minePhase = mnWalkShaft
+    task.status = &"walking to mine entrance at {bestPos.x}, {bestPos.y}, {bestPos.z}"
+
+  of mnShaftCheck:
+    let blocks = parseRegionMap(reply)
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    let descending = by > task.mineTargetY
+    let nx = bx + task.mineDirX
+    let ny = if descending: by - 1 else: by
+    let nz = bz + task.mineDirZ
+
+    # Safety check: abort direction on lava, water, bedrock, or player buildings in the 3x5x3 shell
+    # (ignoring our own placed torches/cobble bridges and the cell we already stand on).
+    var hazard = false
+    for dx in -1..1:
+      if hazard: break
+      for dz in -1..1:
+        for dy in -1..3:
+          let p: BlockPos = (nx + dx, ny + dy, nz + dz)
+          let b = blocks.getOrDefault(p)
+          if isUnsafeFluid(b) or (dx == 0 and dz == 0 and dy in 0..2 and b == "bedrock"):
+            hazard = true
+            break
+          if p != (bx, by, bz) and isShaftBuildingHazard(b):
+            hazard = true
+            break
+    if hazard:
+      let oldX = task.mineDirX
+      task.mineDirX = -task.mineDirZ
+      task.mineDirZ = oldX
+      inc task.mineTurns
+      if task.mineTurns >= 4:
+        transitionToSurfaceReturn(task, view, &"hit fluids/hazards underground — climbing back up")
+      return
+
+    # Check if the floor we would step onto is air/void (cave drop-off).
+    let floorPos: BlockPos = (nx, ny - 1, nz)
+    let floorBlock = blocks.getOrDefault(floorPos)
+    if isAirLike(floorBlock):
+      if pickBridgeItem(view) != "":
+        task.mineBridgePos = some(floorPos)
+        task.minePhase = mnShaftBridge
+        return
+      else:
+        let oldX = task.mineDirX
+        task.mineDirX = -task.mineDirZ
+        task.mineDirZ = oldX
+        inc task.mineTurns
+        if task.mineTurns >= 4:
+          transitionToSurfaceReturn(task, view, "hit a cave drop with no bridge blocks — climbing back up")
+        return
+
+    # Collect blocks to clear: open the 1x3 staircase/tunnel cells FIRST so wall ores are exposed cleanly.
+    task.clearCells.setLen(0)
+    task.clearIdx = 0
+    for y in countdown(by + 1, ny):
+      let p: BlockPos = (nx, y, nz)
+      let b = blocks.getOrDefault(p)
+      if not isAirLike(b) and p notin task.clearCells:
+        task.clearCells.add p
+    for dx in -1..1:
+      for dz in -1..1:
+        for dy in 0..2:
+          let p: BlockPos = (nx + dx, ny + dy, nz + dz)
+          let b = blocks.getOrDefault(p)
+          if b in task.mineBlocks and p notin task.clearCells:
+            var oreSafe = true
+            for ox in -1..1:
+              for oy in -1..1:
+                for oz in -1..1:
+                  if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
+                    oreSafe = false
+            if oreSafe:
+              task.clearCells.add p
+
+    task.mineNextPos = (nx, ny, nz)
+    if task.clearCells.len > 0:
+      task.chopTicks = 0
+      task.minePhase = mnShaftDig
+      task.status = if descending: &"digging staircase down to Y={task.mineTargetY} (at Y={by}) for {task.mineDropItem}"
+        else: &"branch-mining at Y={by} for {task.mineDropItem} ({task.mineGained}/{task.targetCount})"
+    else:
+      task.nav = initNav(nx.float64 + 0.5, ny.float64, nz.float64 + 0.5, 0.35)
+      task.minePhase = mnShaftStep
+
+  of mnShaftBridge:
+    task.mineBridgePos = none(BlockPos)
+    task.minePhase = mnShaftCheck
+
+  of mnShaftTorch:
+    task.minePhase = mnShaftCheck
+
+  of mnBranchScan:
+    var bestOre: Option[BlockPos]
+    var bestDist = 1e18
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for row in doc["rows"]:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          if p in task.skippedTrees or abs(p.y - by) > 3: continue
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+          if d < bestDist:
+            bestDist = d
+            bestOre = some(p)
+    except CatchableError:
+      discard
+    if bestOre.isSome:
+      let ore = bestOre.get()
+      let dx = ore.x - bx
+      let dz = ore.z - bz
+      if abs(dx) >= abs(dz) and dx != 0:
+        task.mineDirX = (if dx > 0: 1 else: -1)
+        task.mineDirZ = 0
+      elif dz != 0:
+        task.mineDirX = 0
+        task.mineDirZ = (if dz > 0: 1 else: -1)
+      task.status = &"tunneling toward {task.mineDropItem} vein at {ore.x}, {ore.y}, {ore.z}"
+    else:
+      inc task.mineScanIdx
+      if task.mineScanIdx < task.mineBlocks.len:
+        return
+      task.mineScanIdx = 0
+    task.minePhase = mnShaftCheck
+
   of mnFindChestOut:
     var best: Option[BlockPos]
     var bestDist = 1e18
@@ -182,7 +568,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for c in doc["chests"]:
           let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
-          if d <= 40.0 and d < bestDist:
+          if d <= 48.0 and d < bestDist:
             bestDist = d
             best = some(p)
     except CatchableError:
@@ -196,31 +582,37 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       task.finished = true
       task.ok = gained > 0
-      task.message = &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
+      task.message = if gained > 0: &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
+        else: &"Didn't find any {task.mineDropItem} in that shaft."
 
   of mnDepositOut:
     let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
     task.finished = true
-    task.ok = true
-    task.message = &"Mined {gained} {task.mineDropItem} and put it in the chest!"
+    task.ok = gained > 0
+    task.message = if gained > 0: &"Mined {gained} {task.mineDropItem} and put it in the chest!"
+      else: &"Finished checking underground—didn't hit a {task.mineDropItem} vein yet."
 
   else:
     discard
 
 proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInput,
-    outQuery: var Option[BotQueryReq]) =
-  ## Advance resource mining by one game tick.
+    outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
+  ## Advance resource and underground staircase/branch mining by one game tick.
   let carriedNow = view.countCarried(task.mineDropItem)
   if carriedNow > task.mineStartCount:
     task.mineGained = max(task.mineGained, carriedNow - task.mineStartCount)
 
   if view.tick >= task.deadlineTick:
+    if task.minePhase in [mnShaftCheck, mnShaftDig, mnShaftStep, mnBranchScan] and task.mineWaypoints.len > 0:
+      task.deadlineTick = view.tick + 2400
+      transitionToSurfaceReturn(task, view, &"heading back up with {task.mineGained} {task.mineDropItem}")
+      return
     task.finished = true
     task.ok = task.mineGained > 0
     task.message = if task.mineGained > 0:
       &"Mined {task.mineGained} {task.mineDropItem} before stopping."
     else:
-      &"Couldn't reach any {task.mineDropItem} in time."
+      &"Couldn't find enough {task.mineDropItem} before stopping."
     return
   if task.waitingQueryId != 0: return
 
@@ -230,7 +622,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnWalkChest:
     if task.withdrawQueue.len == 0:
-      task.minePhase = mnScan
+      task.minePhase = if task.craftQueue.len > 0: mnCraftPick else: mnScan
       return
     let w = task.withdrawQueue[0]
     let d = dist3(view.x, view.y + EyeHeight, view.z,
@@ -238,9 +630,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.minePhase = mnWithdraw
     elif task.nav.failed:
-      task.finished = true
-      task.ok = false
-      task.message = "Couldn't reach the chest with the pickaxe."
+      task.withdrawQueue.delete(0)
+      if task.withdrawQueue.len > 0:
+        let nw = task.withdrawQueue[0]
+        task.nav = initNav(nw.pos.x.float64 + 0.5, nw.pos.y.float64, nw.pos.z.float64 + 0.5, 3.0)
+      else:
+        task.minePhase = if task.craftQueue.len > 0: mnCraftPick else: mnScan
 
   of mnWithdraw:
     let w = task.withdrawQueue[0]
@@ -248,13 +643,44 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let req = %*{
       "action": "transfer", "direction": "withdraw",
       "x": w.pos.x, "y": w.pos.y, "z": w.pos.z,
-      "item": "minecraft:" & w.item, "count": 1
+      "item": "minecraft:" & w.item, "count": w.count
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
+  of mnCraftPick:
+    if task.craftQueue.len == 0:
+      if view.findPickaxeOfTier(task.mineMinTier) < 0:
+        task.finished = true
+        task.ok = false
+        task.message = &"Couldn't craft a strong enough pickaxe to mine {task.mineDropItem}."
+      else:
+        task.minePhase = if task.mineSteps > 0: mnShaftCheck else: mnScan
+        task.status = &"mining {task.mineDropItem}"
+      return
+    let step = task.craftQueue[0]
+    if step.item.endsWith("_pickaxe") and task.tablePos.isNone:
+      if view.countCarried("crafting_table") <= 0:
+        let id = itemIds.getOrDefault("crafting_table", 0)
+        if id > 0:
+          input.craft = true
+          input.craftItem = id
+          return
+      let tp: BlockPos = (floor(view.x).int + 1, floor(view.y).int, floor(view.z).int)
+      task.tablePos = some(tp)
+      let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
+      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+      return
+    let id = itemIds.getOrDefault(step.item, 0)
+    if id > 0:
+      input.craft = true
+      input.craftItem = id
+    dec task.craftQueue[0].count
+    if task.craftQueue[0].count <= 0:
+      task.craftQueue.delete(0)
+
   of mnScan:
     if task.mineGained >= task.targetCount:
-      task.minePhase = mnFindChestOut
+      transitionToSurfaceReturn(task, view)
       return
     let blockId = task.mineBlocks[min(task.mineScanIdx, task.mineBlocks.len - 1)]
     outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: 32))
@@ -280,26 +706,16 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
 
   of mnMine:
-    # Equip best pickaxe (or shovel for soft blocks).
-    let toolSlot = if task.mineDropItem in ["dirt", "sand", "gravel", "clay_ball"]:
-      view.findBestShovel()
-    else:
-      view.findBestPickaxe()
-    if toolSlot >= 0 and toolSlot < 9 and view.selectedSlot != toolSlot:
-      input.selectSlot = toolSlot.int8
-    elif toolSlot >= 9:
-      input.swapFrom = toolSlot.int8
-      input.swapTo = 0
-
+    equipDigTool(view, task.mineDropItem, task.mineMinTier, input)
     let p = task.targetPos
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     inc task.chopTicks
-    if view.hasLook and view.look == p and view.lookBlock != "air":
+    if view.hasLook and view.look == p and not isAirLike(view.lookBlock):
       input.mine = true
     elif task.chopTicks > 6:
       task.pickupTicks = 0
       task.minePhase = mnPickup
-    if task.chopTicks > 120:
+    if task.chopTicks > 140:
       task.skippedTrees.add p
       inc task.candidateIdx
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
@@ -320,18 +736,157 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       discard stepNav(view, task.nav, input, outQuery)
       return
     if task.mineGained >= task.targetCount:
-      task.minePhase = mnFindChestOut
+      transitionToSurfaceReturn(task, view)
     else:
       inc task.candidateIdx
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
+
+  of mnPickShaft:
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    # 15x9x15 box (span <= 14 < MAX_REGION_SIDE = 16).
+    let box = &"{bx - 7},{by - 3},{bz - 7},{bx + 7},{by + 4},{bz + 7}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of mnWalkShaft:
+    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      task.minePhase = mnShaftCheck
+
+  of mnShaftCheck:
+    if view.findPickaxeOfTier(task.mineMinTier) < 0:
+      # Craft a fresh replacement pickaxe on the spot if we carry materials + crafting table!
+      if task.mineMinTier <= 1 and view.countCarried("cobblestone") >= 3 and
+          view.countCarried("stick") >= 2 and view.countCarried("crafting_table") >= 1:
+        task.craftQueue = @[("stone_pickaxe", 1)]
+        task.tablePos = none(BlockPos)
+        task.minePhase = mnCraftPick
+        task.status = "crafting a fresh stone pickaxe underground"
+        return
+      elif task.mineMinTier == 2 and view.countCarried("iron_ingot") >= 3 and
+          view.countCarried("stick") >= 2 and view.countCarried("crafting_table") >= 1:
+        task.craftQueue = @[("iron_pickaxe", 1)]
+        task.tablePos = none(BlockPos)
+        task.minePhase = mnCraftPick
+        task.status = "crafting a fresh iron pickaxe underground"
+        return
+      transitionToSurfaceReturn(task, view, "pickaxe wore out — climbing back up to surface")
+      return
+    if task.mineGained >= task.targetCount or task.mineSteps >= 400:
+      transitionToSurfaceReturn(task, view)
+      return
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    let descending = by > task.mineTargetY
+    let nx = bx + task.mineDirX
+    let ny = if descending: by - 1 else: by
+    let nz = bz + task.mineDirZ
+    let box = &"{nx - 1},{ny - 1},{nz - 1},{nx + 1},{ny + 3},{nz + 1}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of mnShaftBridge:
+    if task.mineBridgePos.isNone:
+      task.minePhase = mnShaftCheck
+      return
+    let bp = task.mineBridgePos.get()
+    let item = pickBridgeItem(view)
+    if item == "":
+      task.mineBridgePos = none(BlockPos)
+      task.minePhase = mnShaftCheck
+      return
+    aimAt(view, bp.x.float64 + 0.5, bp.y.float64 + 0.5, bp.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": bp.x, "y": bp.y, "z": bp.z, "item": item}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of mnShaftDig:
+    if task.clearIdx >= task.clearCells.len:
+      let np = task.mineNextPos
+      task.nav = initNav(np.x.float64 + 0.5, np.y.float64, np.z.float64 + 0.5, 0.35)
+      task.minePhase = mnShaftStep
+      return
+    let c = task.clearCells[task.clearIdx]
+    aimAt(view, c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5, input)
+    let lookName = if view.hasLook: view.lookBlock else: ""
+    equipDigTool(view, lookName, task.mineMinTier, input)
+    inc task.chopTicks
+    let hitTarget = view.hasLook and (view.look == c or view.look in task.clearCells) and not isAirLike(view.lookBlock)
+    if hitTarget:
+      input.mine = true
+      if task.chopTicks > 150:
+        inc task.clearIdx
+        task.chopTicks = 0
+    elif task.chopTicks > 5:
+      inc task.clearIdx
+      task.chopTicks = 0
+
+  of mnShaftStep:
+    # Scoop any ore drops right next to us while stepping forward.
+    for d in view.drops:
+      if d.item == task.mineDropItem and dist3(view.x, view.y, view.z, d.x, d.y, d.z) <= 3.5:
+        aimAt(view, d.x, d.y, d.z, input)
+    if stepNav(view, task.nav, input, outQuery):
+      inc task.mineSteps
+      task.mineTurns = 0
+      let curPos: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
+      if task.mineSteps mod 6 == 0:
+        task.mineWaypoints.add curPos
+      if task.mineGained >= task.targetCount or task.mineSteps >= 400:
+        transitionToSurfaceReturn(task, view)
+      elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
+        task.minePhase = mnShaftTorch
+      elif curPos.y <= task.mineTargetY + 6 and task.mineSteps mod 4 == 0:
+        task.mineScanIdx = 0
+        task.minePhase = mnBranchScan
+      else:
+        task.minePhase = mnShaftCheck
+    elif task.nav.failed:
+      # Rotate direction if we couldn't step forward cleanly.
+      let oldX = task.mineDirX
+      task.mineDirX = -task.mineDirZ
+      task.mineDirZ = oldX
+      inc task.mineTurns
+      if task.mineTurns >= 4:
+        transitionToSurfaceReturn(task, view, "tunnel blocked — climbing back up")
+      else:
+        task.minePhase = mnShaftCheck
+
+  of mnShaftTorch:
+    let tx = floor(view.x).int
+    let ty = floor(view.y).int
+    let tz = floor(view.z).int
+    if view.countCarried("torch") <= 0:
+      task.minePhase = mnShaftCheck
+      return
+    aimAt(view, tx.float64 + 0.5, ty.float64 + 0.1, tz.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": "torch"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of mnBranchScan:
+    let blockId = task.mineBlocks[min(task.mineScanIdx, task.mineBlocks.len - 1)]
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: 12))
+
+  of mnReturnSurface:
+    if task.mineWaypoints.len == 0:
+      task.minePhase = mnFindChestOut
+      return
+    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      discard task.mineWaypoints.pop()
+      if task.mineWaypoints.len > 0:
+        let wp = task.mineWaypoints[^1]
+        task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
+      else:
+        task.minePhase = mnFindChestOut
 
   of mnFindChestOut:
     outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
 
   of mnWalkChestOut:
     if task.targetChest.isNone:
+      let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       task.finished = true
-      task.ok = true
+      task.ok = gained > 0
+      task.message = &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
       return
     let cp = task.targetChest.get()
     let d = dist3(view.x, view.y + EyeHeight, view.z,
@@ -339,9 +894,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.minePhase = mnDepositOut
     elif task.nav.failed:
+      let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       task.finished = true
-      task.ok = true
-      task.message = &"Mined {task.mineGained} {task.mineDropItem}—I'm holding it for you."
+      task.ok = gained > 0
+      task.message = &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
 
   of mnDepositOut:
     let cp = task.targetChest.get()
@@ -349,7 +905,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let count = clamp(view.countCarried(task.mineDropItem), 1, 64)
     if count <= 0:
       task.finished = true
-      task.ok = true
+      task.ok = task.mineGained > 0
       task.message = &"Finished mining {task.mineDropItem}."
       return
     let req = %*{

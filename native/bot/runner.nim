@@ -267,7 +267,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepSmelting(task, view, input, outQuery)
 
   of tkMineResource:
-    stepMiningResource(task, view, input, outQuery)
+    stepMiningResource(task, view, input, outQuery, itemIds)
 
   of tkTendCrops:
     stepFarming(task, view, input, outQuery)
