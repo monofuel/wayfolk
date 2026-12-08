@@ -3,7 +3,7 @@
 import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
-  ../navigation/[passage_search, recorded_route_lua, resource_search],
+  ../navigation/[passage_search, recorded_route_lua, recorded_routes, resource_search],
   ../terrain_skills/lua_box,
   ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds]
 
@@ -266,6 +266,34 @@ proc luaRecordAccessCandidate(L: PState): cint {.cdecl.} =
     L.setfield(-2, L.textField(2, "key").cstring)
   0
 
+proc luaAccessAction(L: PState): cint {.cdecl.} =
+  ## Apply the observed open or exposed-ore outcome to the saved stair.
+  let action = L.readBreakObservation(2).accessAction(L.boolField(2, "ore"), L.boolField(2, "visible"))
+  case action
+  of advanceOpenFace:
+    L.pushinteger(L.intField(1, "index").get() + 1)
+    L.setfield(1, "index")
+  of handOffOre:
+    discard L.getfield(1, "destination")
+    let feet = L.feetAt(L.gettop())
+    let key = routeKey((feet.x, feet.y, feet.z))
+    if L.getfield(1, "attempted") != TTABLE:
+      raise newException(LuaError, "invalid saved access attempts")
+    L.pushbool(true)
+    L.setfield(-2, key.cstring)
+    L.pushnil()
+    L.setfield(1, "cells")
+  else: discard
+  L.pushRecord(action)
+  1
+
+proc luaPreparedAccessFace(L: PState): cint {.cdecl.} =
+  ## Reclassify the cut after tool preparation. The physical swing rechecks aim.
+  let action = L.readBreakObservation(1).accessAction(L.boolField(1, "ore"), true)
+  if action in {cutAccessStone, cutAccessSoil}: L.pushRecord(action)
+  else: L.pushnil()
+  1
+
 proc luaReachedAccessStep(L: PState): cint {.cdecl.} =
   ## Recognize a physically reached, settled step before choosing another cut.
   let reached = L.kind(1) == TTABLE and L.intField(1, "steps").get(0) > 0
@@ -363,6 +391,8 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeAccessSupport", luaAccessSupport)
   L.register("nativeAccessClearance", luaAccessClearance)
   L.register("nativeRecordAccessCandidate", luaRecordAccessCandidate)
+  L.register("nativeAccessAction", luaAccessAction)
+  L.register("nativePreparedAccessFace", luaPreparedAccessFace)
   L.register("nativeReachedAccessStep", luaReachedAccessStep)
   L.register("nativeArchiveAccess", luaArchiveAccess)
   L.register("nativeFinishAccessStep", luaFinishAccessStep)

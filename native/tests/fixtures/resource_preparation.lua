@@ -573,6 +573,18 @@ do
   assert(dig.cells==south.cells and dig.stand==stand and dig.destination==south.destination
     and dig.index==1 and dig.heading[2]==1 and dig.steps==1 and dig.opened[1].block=='dirt'
     and dig.attempted[east.key] and not dig.attempted[south.key])
+
+  local ore={block='iron_ore',ore=true,visible=false}
+  assert(nativeAccessAction(dig,ore)=='refuseHiddenFace' and dig.cells==south.cells and dig.index==1)
+  assert(nativeAccessAction(dig,dryAir)=='advanceOpenFace' and dig.index==2)
+  ore.visible=true
+  assert(nativeAccessAction(dig,ore)=='handOffOre' and dig.cells==nil and dig.index==2
+    and dig.attempted[south.key] and dig.opened[1].block=='dirt' and dig.steps==1)
+  assert(not nativePreparedAccessFace(ore) and not nativePreparedAccessFace(dryStone))
+  dryStone.fluidAdjacent=false
+  assert(nativePreparedAccessFace(dryStone)=='cutAccessStone')
+  dryStone.block='dirt'
+  assert(nativePreparedAccessFace(dryStone)=='cutAccessSoil')
 end
 
 do

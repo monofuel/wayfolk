@@ -2355,10 +2355,6 @@ function goalSkills.searchFromAccess(request,search,persist,move)
   return advanced,why,state
 end
 
-local function accessBlock(seen)
-  local kind=nativeAccessFaceKind(seen)
-  return kind=='stoneAccess' or kind=='soilAccess' or kind=='oreAccess'
-end
 local function airBlock(seen) return nativeAccessFaceKind(seen)=='openAccess' end
 
 local function recordMiningUse(receipt,slot,save)
@@ -2454,15 +2450,11 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
     if dig.pending and nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
       return goalSkills.resolveAccess(request,search,persist,seen)
     end
-    if not airBlock(seen) then
-      if seen.visible~=true then return false,'the next access face is not actually visible from the reached standing cell' end
-      if seen.ore==true then
-        -- After a preceding cut exposes ore, let the normal visible-resource
-        -- path inspect it. Never clear valuable ore merely to continue digging.
-        dig.attempted[pointKey(dig.destination)]=true;dig.cells=nil;persist(request)
-        return true
-      end
-      if not accessBlock(seen) or mining.hazard(seen) then return false,'the next natural access face is no longer safe' end
+    local action=nativeAccessAction(dig,seen)
+    if action=='refuseHiddenFace' then return false,'the next access face is not actually visible from the reached standing cell' end
+    if action=='refuseUnsafeFace' then return false,'the next natural access face is no longer safe' end
+    if action=='handOffOre' then persist(request);return true end
+    if action~='advanceOpenFace' then
       local ok,why=prepare(seen.requiresTool and seen.harvestTools or mining.prospectTools)
       if not ok then return false,why end
       if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'cannot return to the prepared access face' end
@@ -2471,7 +2463,8 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       if dig.pending and nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
         return goalSkills.resolveAccess(request,search,persist,seen)
       end
-      if not accessBlock(seen) or seen.ore or mining.hazard(seen) then return false,'the access face changed during preparation' end
+      local prepared=nativePreparedAccessFace(seen)
+      if not prepared then return false,'the access face changed during preparation' end
       local tool=mining.carriedTool(seen.requiresTool and seen.harvestTools or mining.prospectTools)
       if not tool then return false,'the ordinary access tool cannot be confirmed' end
       local held,selected=mining.hold(tool)
@@ -2482,7 +2475,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       dig.pending=cut;persist(request)
       local function bindTool(slot) return recordMiningUse(cut,slot,function() persist(request) end) end
       local _,blocked
-      if nativeAccessFaceKind(seen)=='soilAccess' then
+      if prepared=='cutAccessSoil' then
         local aim={x=p.x+.5,y=p.y+.5,z=p.z+.5}
         _,blocked=mineAt(p.x,p.y,p.z,300,seen.block,nil,aim,function()
           if me.slot~=selected then return false,'the ordinary access tool is no longer held' end
@@ -2493,7 +2486,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       if not airBlock(view) then return false,blocked or 'the natural access face did not open' end
       return goalSkills.resolveAccess(request,search,persist,view)
     end
-    dig.index=dig.index+1;persist(request)
+    persist(request)
   end
   local target=dig.destination
   local site=Site.new()

@@ -18,6 +18,9 @@ type
   AccessClearance* = enum
     accessObstructed, accessAir, accessNaturalBlock
 
+  AccessAction* = enum
+    advanceOpenFace, refuseHiddenFace, handOffOre, refuseUnsafeFace, cutAccessStone, cutAccessSoil
+
   AccessPosition* = object
     x*, y*, z*: int
 
@@ -62,6 +65,18 @@ proc accessClearance*(view: BreakObservation, ore: bool): AccessClearance =
   # The actor still handles ore as a discovery, never as an access cut.
   of stoneAccess, soilAccess, oreAccess: accessNaturalBlock
   else: accessObstructed
+
+proc accessAction*(view: BreakObservation, ore, visible: bool): AccessAction =
+  ## Separate walking through an open cell, exposing ore and cutting ordinary access.
+  let kind = accessFaceKind(view.blockName, ore)
+  if kind == openAccess: return advanceOpenFace
+  if not visible: return refuseHiddenFace
+  if kind == oreAccess: return handOffOre
+  if view.breakHazard() != "": return refuseUnsafeFace
+  case kind
+  of stoneAccess: cutAccessStone
+  of soilAccess: cutAccessSoil
+  else: refuseUnsafeFace
 
 proc accessCutState*(original, observed: string): AccessCutState =
   ## Distinguish a successfully opened access face from a missing read or a changed solid block.

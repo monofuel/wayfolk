@@ -17,7 +17,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_access_wear")
 @PrefixGameTestTemplate(false)
 public final class AccessWearTests {
-    private enum Scenario { EXTERNAL_EDIT, CONFIRMED, CHANGED_FACE, TWO_CELLS, ALTERNATE, PARTLY_OPEN, FLUID }
+    private enum Scenario { EXTERNAL_EDIT, CONFIRMED, CHANGED_FACE, TWO_CELLS, ORE_NEXT, ALTERNATE, PARTLY_OPEN, FLUID }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_unrelated_tool")
     public static void anotherWornPickDoesNotConfirmAnEditedAccessBlock(GameTestHelper h) throws Exception {
@@ -39,6 +39,11 @@ public final class AccessWearTests {
         exercise(h, Scenario.TWO_CELLS);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_ore_next")
+    public static void newlyExposedOreRemainsForTheMiningRequestAfterReload(GameTestHelper h) throws Exception {
+        exercise(h, Scenario.ORE_NEXT);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_alternate_heading")
     public static void retainedFailedHeadingIsNotSurveyedAgain(GameTestHelper h) throws Exception {
         exercise(h, Scenario.ALTERNATE);
@@ -58,7 +63,8 @@ public final class AccessWearTests {
         boolean removedByEdit = scenario == Scenario.EXTERNAL_EDIT;
         boolean changedFace = scenario == Scenario.CHANGED_FACE;
         boolean edited = removedByEdit || changedFace;
-        boolean twoCells = scenario == Scenario.TWO_CELLS;
+        boolean oreNext = scenario == Scenario.ORE_NEXT;
+        boolean twoCells = scenario == Scenario.TWO_CELLS || oreNext;
         boolean partlyOpen = scenario == Scenario.PARTLY_OPEN || scenario == Scenario.FLUID;
         boolean alternateHeading = scenario == Scenario.ALTERNATE || partlyOpen;
         boolean fluid = scenario == Scenario.FLUID;
@@ -73,7 +79,7 @@ public final class AccessWearTests {
         if (fluid) h.setBlock(water, Blocks.WATER);
         h.setBlock(face, Blocks.STONE);
         var secondFace = face.below();
-        if (twoCells) h.setBlock(secondFace, Blocks.STONE);
+        if (twoCells) h.setBlock(secondFace, oreNext ? Blocks.IRON_ORE : Blocks.STONE);
         var p = h.absolutePos(face);
         var second = h.absolutePos(secondFace);
         var stand = h.absolutePos(before);
@@ -161,7 +167,7 @@ public final class AccessWearTests {
             if (edited || resumed[0]) return;
             if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name, "return memory.get('waiting_for_access_reload')"))) {
                 h.assertBlockPresent(Blocks.AIR, face);
-                if (twoCells) h.assertBlockPresent(Blocks.STONE, secondFace);
+                if (twoCells) h.assertBlockPresent(oreNext ? Blocks.IRON_ORE : Blocks.STONE, secondFace);
                 h.assertTrue(pack.getItem(0).getDamageValue()==1 && ItemStack.matches(pack.getItem(1),worn),
                     "the selected ordinary tool must have taken exactly one use");
                 generation[0] = ReloadCoordinator.generation();
@@ -205,7 +211,7 @@ public final class AccessWearTests {
                     "an unproved cut was accepted or produced credited stock");
             } else {
                 h.assertTrue(resumed[0] && result.equals("confirmed"), "actual access cut did not resume: " + result);
-                int cuts = twoCells ? 2 : 1;
+                int cuts = twoCells && !oreNext ? 2 : 1;
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                   local dig=memory.get('access_search').dig
                   local first=dig.opened[1]
@@ -213,7 +219,16 @@ public final class AccessWearTests {
                   """.formatted(cuts,p.getX(),p.getY(),p.getZ())))
                     && pack.getItem(0).getDamageValue()==cuts && WayfolkTests.count(name,Items.COBBLESTONE)==cuts,
                     "the real cut, pickup or tool wear was lost or counted twice");
-                if (twoCells) {
+                if (oreNext) {
+                    h.assertBlockPresent(Blocks.IRON_ORE, secondFace);
+                    h.assertTrue(WayfolkTests.count(name,Items.RAW_IRON)==0 && folk.onGround()
+                        && folk.blockPosition().equals(stand), "access must leave ore untouched and keep the original stance");
+                    h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                        local dig=memory.get('access_search').dig
+                        return dig.steps==0 and not dig.cells and dig.index==2 and dig.attempted['%d,%d,%d']==true
+                        """.formatted(second.getX(),second.getY(),second.getZ()))),
+                        "the opened face was lost or the ore was treated as a completed staircase");
+                } else if (twoCells) {
                     h.assertBlockPresent(Blocks.AIR, secondFace);
                     h.assertTrue("true".equals(WayfolkTests.lua(name, """
                         local dig=memory.get('access_search').dig
