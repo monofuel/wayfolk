@@ -10,12 +10,17 @@ if jni or name == "remote_controller" or name.startsWith("test_"):
   switch("hints", "off")
   # Worker-owned buffers can be released after their thread exits.
   switch("define", "useMalloc")
-  # The JVM cannot resolve a bare dlopen("libcurl.so") on NixOS.
+  # The JVM cannot resolve bare dlopen("libcurl.so"/"libsqlite3.so") on NixOS.
   let curlLib = getEnv("WAYFOLK_CURL_LIB")
   if curlLib == "":
     quit "Build Wayfolk inside nix develop so libcurl is available."
   switch("dynlibOverride", "libcurl")
   switch("passL", "-L" & curlLib & " -lcurl -Wl,-rpath," & curlLib)
+  let sqliteLib = getEnv("WAYFOLK_SQLITE_LIB")
+  if sqliteLib == "":
+    quit "Build Wayfolk inside nix develop so libsqlite3 is available."
+  switch("dynlibOverride", "libsqlite3")
+  switch("passL", "-L" & sqliteLib & " -lsqlite3 -Wl,-rpath," & sqliteLib)
 
 if jni:
   let

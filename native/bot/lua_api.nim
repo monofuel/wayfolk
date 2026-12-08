@@ -153,6 +153,31 @@ proc luaBotTask(L: PState): cint {.cdecl.} =
   L.setfield(-2, "message")
   1
 
+proc luaBotJobs(L: PState): cint {.cdecl.} =
+  ## bot.jobs() -> array of active background async jobs (e.g. burning furnaces) from SQLite.
+  let rows = listActiveAsyncJobs(cur.name)
+  L.createtable(rows.len.cint, 0)
+  for i, job in rows:
+    L.createtable(0, 8)
+    L.pushinteger(job.id)
+    L.setfield(-2, "id")
+    L.pushstring(job.kind)
+    L.setfield(-2, "kind")
+    L.pushstring(job.outputItem)
+    L.setfield(-2, "output")
+    L.pushinteger(job.loadedCount)
+    L.setfield(-2, "loaded")
+    L.pushinteger(job.collectedCount)
+    L.setfield(-2, "collected")
+    L.pushinteger(job.x)
+    L.setfield(-2, "x")
+    L.pushinteger(job.y)
+    L.setfield(-2, "y")
+    L.pushinteger(job.z)
+    L.setfield(-2, "z")
+    L.seti(-2, i + 1)
+  1
+
 proc luaBotCount(L: PState): cint {.cdecl.} =
   ## bot.count(itemOrPattern) -> count matching items in carried inventory.
   L.pushinteger(cur.lastView.countCarried(L.toString(1)))
@@ -172,7 +197,7 @@ proc luaBotRunAction(L: PState): cint {.cdecl.} =
 
 proc registerBotApi*(L: PState) =
   ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
-  L.createtable(0, 15)
+  L.createtable(0, 16)
   L.setFn("stop", luaBotStop)
   L.setFn("goto_pos", luaBotGoto)
   L.setFn("follow", luaBotFollow)
@@ -185,6 +210,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)
   L.setFn("task", luaBotTask)
+  L.setFn("jobs", luaBotJobs)
   L.setFn("count", luaBotCount)
   L.setFn("run_action", luaBotRunAction)
   L.setglobal("bot")

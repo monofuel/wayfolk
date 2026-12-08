@@ -3,9 +3,9 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, forestry, nav, smelting, types]
+  ./[blueprints, builder, crafting, forestry, job_store, nav, smelting, types]
 
-export types, blueprints
+export types, blueprints, job_store, startCollectFurnace
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -142,6 +142,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
         task.smeltPhase = smCheckChests
     else:
       handleSmeltReply(task, view, kind, reply)
+  of tkCollectFurnace:
+    handleSmeltReply(task, view, kind, reply)
   of tkHarvestTrees:
     handleForestryReply(task, view, kind, reply)
   of tkBuild:
@@ -251,6 +253,9 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
           task.smeltPhase = smCheckChests
     else:
       stepSmelting(task, view, input, outQuery)
+
+  of tkCollectFurnace:
+    stepSmelting(task, view, input, outQuery)
 
   of tkChestTransfer:
     if task.waitingQueryId != 0: return

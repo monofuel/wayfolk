@@ -78,7 +78,8 @@ type
     items*: Table[string, int]
 
   TaskKind* = enum
-    tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkSmelt, tkChestTransfer, tkHarvestTrees, tkBuild
+    tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkSmelt, tkCollectFurnace,
+    tkChestTransfer, tkHarvestTrees, tkBuild
 
   ForestryPhase* = enum
     fsScan, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
@@ -92,7 +93,7 @@ type
 
   SmeltPhase* = enum
     smCheckChests, smFindFurnace, smGatherWood, smWalkChest, smWithdraw,
-    smWalkFurnace, smLoadInput, smLoadFuel, smWait, smCollect
+    smWalkFurnace, smLoadInput, smLoadFuel, smCollect, smFindChestOut, smWalkChestOut, smDepositOut
 
   BotQueryReq* = object
     kind*, payload*: string
@@ -127,8 +128,8 @@ type
     smeltFuelCount*: int
     smeltLoaded*: int
     smeltCollected*: int
-    smeltWaitUntil*: int64
-    smeltEndWait*: int64
+    smeltJobDone*: bool
+    asyncJobId*: int
     furnacePos*: Option[BlockPos]
     # Forestry
     forestPhase*: ForestryPhase

@@ -4,8 +4,8 @@
 ## (slot 0) and fuel (slot 1), and collects finished output (slot 2).
 
 import
-  std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, types]
+  std/[algorithm, json, math, options, strformat, strutils, tables, times],
+  ./[job_store, nav, types]
 
 proc normalizeSmeltTarget(raw: string): string =
   ## Normalize a requested smelt output name.
@@ -230,8 +230,29 @@ proc planSmelt(task: var BotTask, view: ActorView) =
     task.smeltPhase = smWalkFurnace
     task.status = &"walking to furnace to smelt {task.targetItem}"
 
+proc startCollectFurnace*(task: var BotTask, view: ActorView, job: AsyncJobRow) =
+  ## Start a brief background check-in to collect finished items from a tracked furnace.
+  let fp: BlockPos = (job.x, job.y, job.z)
+  task = BotTask(
+    kind: tkCollectFurnace,
+    status: &"checking furnace for {job.outputItem}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 800,
+    targetItem: job.outputItem,
+    targetCount: job.loadedCount,
+    smeltPhase: smWalkFurnace,
+    smeltInput: job.inputItem,
+    smeltFuel: job.fuelItem,
+    smeltLoaded: job.loadedCount,
+    smeltCollected: job.collectedCount,
+    asyncJobId: job.id,
+    furnacePos: some(fp),
+    nav: initNav(fp.x.float64 + 0.5, fp.y.float64, fp.z.float64 + 0.5, 3.0),
+    replyRecipient: job.recipient
+  )
+
 proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) =
-  ## Process one async query reply for the active smelting job.
+  ## Process one async query reply for loading or collecting from a furnace.
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
@@ -297,13 +318,13 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       fuelMoved = parseJson(reply){"moved"}.getInt(0)
     except CatchableError:
       discard
-    task.smeltFuelCount = fuelMoved
-    # Wait up to 60s for small batches to complete, or verify smelting started for large stacks.
-    let waitTicks = min(task.smeltLoaded.int64 * 220 + 120, 1200'i64)
-    task.smeltWaitUntil = view.tick + 210
-    task.smeltEndWait = view.tick + waitTicks
-    task.smeltPhase = smWait
-    task.status = &"smelting {task.smeltLoaded} {task.targetItem}"
+    let fp = task.furnacePos.get()
+    let firstCheck = getTime().toUnix() + (if task.smeltLoaded <= 2: 22 else: 30)
+    discard upsertFurnaceJob(view.name, fp.x, fp.y, fp.z, task.smeltInput, task.targetItem,
+      task.smeltFuel, task.smeltLoaded, task.smeltLoaded, firstCheck, task.replyRecipient)
+    task.finished = true
+    task.ok = true
+    task.message = &"Loaded {task.smeltLoaded} {task.smeltInput} + {fuelMoved} {task.smeltFuel} into the furnace at {fp.x}, {fp.y}, {fp.z} — smelting {task.targetItem} in the background. I'll swing by to collect it as it finishes!"
 
   of smCollect:
     var moved = 0
@@ -311,33 +332,91 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       moved = parseJson(reply){"moved"}.getInt(0)
     except CatchableError:
       discard
-    task.smeltCollected += moved
-    let fp = task.furnacePos.get()
-    if task.smeltCollected >= task.smeltLoaded:
-      task.finished = true
-      task.ok = true
-      task.message = &"Smelted {task.smeltCollected} {task.targetItem}!"
-    elif view.tick >= task.smeltEndWait:
-      task.finished = true
-      task.ok = true
-      task.message = &"Loaded {task.smeltLoaded} {task.smeltInput} into the furnace at {fp.x}, {fp.y}, {fp.z} ({task.smeltCollected} {task.targetItem} collected so far; the rest is smelting)."
+    let jobOpt = getAsyncJob(task.asyncJobId)
+    if jobOpt.isSome:
+      let job = jobOpt.get()
+      job.collectedCount += moved
+      if moved > 0:
+        job.emptyChecks = 0
+      else:
+        inc job.emptyChecks
+      task.smeltCollected = job.collectedCount
+      let done = job.collectedCount >= job.loadedCount or job.emptyChecks >= 3
+      task.smeltJobDone = done
+      if done:
+        finishAsyncJob(job.id, "done", job.collectedCount)
+      else:
+        job.nextCheckAt = getTime().toUnix() + 35
+        updateAsyncJob(job)
     else:
-      task.smeltWaitUntil = view.tick + 120
-      task.smeltPhase = smWait
+      task.smeltCollected += moved
+      task.smeltJobDone = true
+
+    let carriedOut = view.countCarried(task.targetItem) + moved
+    if carriedOut > 0 and (task.smeltJobDone or carriedOut >= 16):
+      task.smeltPhase = smFindChestOut
+      task.status = &"storing {task.targetItem} in chest"
+    else:
+      task.finished = true
+      task.ok = true
+      task.message = if task.smeltJobDone and task.smeltCollected > 0:
+        &"Finished smelting {task.smeltCollected} {task.targetItem}!"
+      else:
+        ""
+
+  of smFindChestOut:
+    var best: Option[BlockPos]
+    var bestDist = 1e18
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
+        for c in doc["chests"]:
+          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
+          if d <= 40.0 and d < bestDist:
+            bestDist = d
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isSome:
+      let cp = best.get()
+      task.targetChest = best
+      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+      task.smeltPhase = smWalkChestOut
+    else:
+      task.finished = true
+      task.ok = true
+      task.message = if task.smeltJobDone:
+        &"Finished smelting {task.smeltCollected} {task.targetItem}—I'm holding it for you."
+      else:
+        ""
+
+  of smDepositOut:
+    task.finished = true
+    task.ok = true
+    task.message = if task.smeltJobDone:
+      let cp = task.targetChest.get()
+      &"Finished smelting {task.smeltCollected} {task.targetItem} and stored it in the chest at {cp.x}, {cp.y}, {cp.z}!"
+    else:
+      ""
 
   else:
     discard
 
 proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
-  ## Advance furnace smelting by one game tick.
+  ## Advance furnace loading or background output collection by one game tick.
   if view.tick >= task.deadlineTick:
+    if task.kind == tkCollectFurnace and task.asyncJobId > 0:
+      let jobOpt = getAsyncJob(task.asyncJobId)
+      if jobOpt.isSome:
+        let job = jobOpt.get()
+        job.nextCheckAt = getTime().toUnix() + 45
+        updateAsyncJob(job)
     task.finished = true
     task.ok = task.smeltLoaded > 0
-    task.message = if task.smeltLoaded > 0:
-      &"Loaded {task.smeltLoaded} {task.smeltInput} into the furnace ({task.smeltCollected} {task.targetItem} collected so far)."
-    else:
-      &"Timed out trying to smelt {task.targetItem}."
+    task.message = if task.kind == tkCollectFurnace: ""
+      else: &"Timed out trying to smelt {task.targetItem}."
     return
   if task.waitingQueryId != 0: return
 
@@ -383,17 +462,24 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.furnacePos.isNone:
       task.finished = true
       task.ok = false
-      task.message = "Lost track of the furnace."
+      task.message = if task.kind == tkCollectFurnace: "" else: "Lost track of the furnace."
       return
     let fp = task.furnacePos.get()
     let d = dist3(view.x, view.y + EyeHeight, view.z,
       fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5)
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
-      task.smeltPhase = smLoadInput
+      task.smeltPhase = if task.kind == tkCollectFurnace: smCollect else: smLoadInput
     elif task.nav.failed:
+      if task.kind == tkCollectFurnace and task.asyncJobId > 0:
+        let jobOpt = getAsyncJob(task.asyncJobId)
+        if jobOpt.isSome:
+          let job = jobOpt.get()
+          job.nextCheckAt = getTime().toUnix() + 60
+          updateAsyncJob(job)
       task.finished = true
       task.ok = false
-      task.message = &"Couldn't reach the furnace at {fp.x}, {fp.y}, {fp.z}."
+      task.message = if task.kind == tkCollectFurnace: ""
+        else: &"Couldn't reach the furnace at {fp.x}, {fp.y}, {fp.z}."
 
   of smLoadInput:
     let fp = task.furnacePos.get()
@@ -418,10 +504,12 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     let haveFuel = view.countCarried(task.smeltFuel)
     let toLoad = min(max(1, task.smeltFuelCount), haveFuel)
     if toLoad <= 0:
-      # Furnace might already have fuel inside; wait and check output.
-      task.smeltWaitUntil = view.tick + 210
-      task.smeltEndWait = view.tick + 600
-      task.smeltPhase = smWait
+      let firstCheck = getTime().toUnix() + 30
+      discard upsertFurnaceJob(view.name, fp.x, fp.y, fp.z, task.smeltInput, task.targetItem,
+        task.smeltFuel, task.smeltLoaded, task.smeltLoaded, firstCheck, task.replyRecipient)
+      task.finished = true
+      task.ok = true
+      task.message = &"Loaded {task.smeltLoaded} {task.smeltInput} into the furnace at {fp.x}, {fp.y}, {fp.z} — I'll check on {task.targetItem} in the background."
       return
     let req = %*{
       "action": "transfer", "direction": "deposit",
@@ -430,13 +518,6 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
-  of smWait:
-    if task.furnacePos.isSome:
-      let fp = task.furnacePos.get()
-      aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
-    if view.tick >= task.smeltWaitUntil:
-      task.smeltPhase = smCollect
-
   of smCollect:
     let fp = task.furnacePos.get()
     aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
@@ -444,5 +525,36 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
       "action": "transfer", "direction": "withdraw",
       "x": fp.x, "y": fp.y, "z": fp.z, "slot": 2,
       "item": "minecraft:" & task.targetItem, "count": 64
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of smFindChestOut:
+    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+
+  of smWalkChestOut:
+    if task.targetChest.isNone:
+      task.finished = true
+      task.ok = true
+      return
+    let cp = task.targetChest.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z,
+      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.smeltPhase = smDepositOut
+    elif task.nav.failed:
+      task.finished = true
+      task.ok = true
+      task.message = if task.smeltJobDone:
+        &"Finished smelting {task.smeltCollected} {task.targetItem}—I'm holding it for you."
+      else: ""
+
+  of smDepositOut:
+    let cp = task.targetChest.get()
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+    let count = clamp(view.countCarried(task.targetItem), 1, 64)
+    let req = %*{
+      "action": "transfer", "direction": "deposit",
+      "x": cp.x, "y": cp.y, "z": cp.z,
+      "item": "minecraft:" & task.targetItem, "count": count
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

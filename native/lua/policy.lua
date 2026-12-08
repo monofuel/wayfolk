@@ -57,11 +57,21 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   savePending()
 
   local task = bot.task()
+  local jobs = bot.jobs() or {}
+  local jobSummary = ""
+  if #jobs > 0 then
+    local parts = {}
+    for _, j in ipairs(jobs) do
+      parts[#parts + 1] = string.format("%s (%d/%d collected at %d,%d,%d)",
+        j.output or j.kind, j.collected or 0, j.loaded or 0, j.x or 0, j.y or 0, j.z or 0)
+    end
+    jobSummary = " Active background jobs: " .. table.concat(parts, "; ") .. "."
+  end
   local hint = string.format(
-    "You are %s talking to player %s. Your position is (%.1f, %.1f, %.1f). Current task: %s (%s). " ..
+    "You are %s talking to player %s. Your position is (%.1f, %.1f, %.1f). Current task: %s (%s).%s " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished.",
     me.displayName or me.name, sender, me.x or 0, me.y or 0, me.z or 0,
-    task.kind or "none", task.status or "idle", sender
+    task.kind or "none", task.status or "idle", jobSummary, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)

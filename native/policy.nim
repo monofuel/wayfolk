@@ -65,21 +65,18 @@ proc saveMemory(folk: Folk) =
   folk.memoryDirty = false
 
 proc syncTaskMemory(folk: Folk) =
-  ## Persist or clear the actor's active Nim task in JSON memory so jobs survive restarts.
-  if folk.memory == nil or folk.memory.kind != JObject: return
+  ## Persist or clear the actor's active Nim task in SQLite (via Debby) so jobs survive restarts.
   let saved = serializeTask(folk.task)
   let sig = if saved == nil: "" else: $saved
   if sig == folk.lastSavedTask: return
   folk.lastSavedTask = sig
   if saved == nil:
-    if folk.memory.hasKey("active_task"):
+    clearActiveTask(folk.name)
+    if folk.memory != nil and folk.memory.kind == JObject and folk.memory.hasKey("active_task"):
       folk.memory.delete("active_task")
       folk.memoryDirty = true
-      folk.saveMemory()
   else:
-    folk.memory["active_task"] = saved
-    folk.memoryDirty = true
-    folk.saveMemory()
+    saveActiveTask(folk.name, $folk.task.kind, sig)
 
 proc pendingWrites*(): int =
   ## Count queued host writes waiting to be sent.
@@ -255,7 +252,9 @@ proc start*(dir: string) =
   ## Materialize the default policy.lua into dir without overwriting user edits.
   luaDir = dir
   openLogs()
-  ownership.load(if dir == "": "" else: dir.parentDir)
+  let baseDir = if dir == "": "" else: dir.parentDir
+  ownership.load(baseDir)
+  openJobStore(baseDir)
   if luaDir == "": return
   createDir(luaDir)
   let recordPath = luaDir / ".defaults"
@@ -305,6 +304,7 @@ proc shutdown*() =
   restoredWorld = @[]
   luaDir = ""
   ownership.reset()
+  closeJobStore()
   closeLogs()
 
 proc addFolk*(name: string, entityId: int32, displayName = "") =
@@ -314,7 +314,11 @@ proc addFolk*(name: string, entityId: int32, displayName = "") =
   if displayName != "":
     folk.memory["display_name"] = %displayName
     folk.memoryDirty = true
-  if folk.memory != nil and folk.memory.kind == JObject and
+  let savedSql = loadActiveTask(folk.name)
+  if savedSql != "":
+    folk.pendingResume = true
+    folk.lastSavedTask = savedSql
+  elif folk.memory != nil and folk.memory.kind == JObject and
       folk.memory.hasKey("active_task") and folk.memory["active_task"].kind == JObject:
     folk.pendingResume = true
     folk.lastSavedTask = $folk.memory["active_task"]
@@ -466,6 +470,7 @@ proc restore*(snapshot: PolicySnapshot) =
     if ownership.validUuid(actor): publicRecipients[actor] = names
   if snapshot.ownership.isSome: ownership.importState(snapshot.ownership.get)
   else: ownership.load(if luaDir == "": "" else: luaDir.parentDir)
+  openJobStore(if luaDir == "": "" else: luaDir.parentDir)
   importQueue = snapshot.folks
   if snapshot.world != "":
     let decoded = decode(snapshot.world)
@@ -486,7 +491,10 @@ proc restoreStep*(): bool =
       pending: value.pending.filterIt(it.startsWith("agent:")),
       events: value.events.filterIt(it.kind != ekAgentReply or it.key.startsWith("agent:")),
       remoteLease: value.remoteLease)
-    if folk.memory.hasKey("active_task") and folk.memory["active_task"].kind == JObject:
+    if loadActiveTask(folk.name) != "":
+      folk.pendingResume = true
+      folk.lastSavedTask = loadActiveTask(folk.name)
+    elif folk.memory.hasKey("active_task") and folk.memory["active_task"].kind == JObject:
       folk.pendingResume = true
       folk.lastSavedTask = $folk.memory["active_task"]
     for key, event in value.agentChats:
@@ -579,14 +587,29 @@ proc runFolk(folk: Folk, playerCount: int) =
     folk.entityId, blockNames, itemNames, playerNames)
   if folk.pendingResume:
     folk.pendingResume = false
-    if folk.task.kind == tkNone and folk.memory != nil and folk.memory.kind == JObject and
-        folk.memory.hasKey("active_task"):
-      if resumeTask(folk.task, folk.lastView, folk.memory["active_task"]):
+    if folk.task.kind == tkNone:
+      var savedNode: JsonNode = nil
+      let rawSql = loadActiveTask(folk.name)
+      if rawSql != "":
+        try: savedNode = parseJson(rawSql)
+        except CatchableError: discard
+      elif folk.memory != nil and folk.memory.kind == JObject and folk.memory.hasKey("active_task"):
+        savedNode = folk.memory["active_task"]
+      if savedNode != nil and resumeTask(folk.task, folk.lastView, savedNode):
         log(folk.name & ": resumed task " & $folk.task.kind & " (" & folk.task.status & ") after restart")
       else:
-        folk.memory.delete("active_task")
+        clearActiveTask(folk.name)
+        if folk.memory != nil and folk.memory.kind == JObject and folk.memory.hasKey("active_task"):
+          folk.memory.delete("active_task")
+          folk.memoryDirty = true
         folk.lastSavedTask = ""
-        folk.memoryDirty = true
+  # Poll due background async jobs (e.g. burning furnaces) when the actor is idle.
+  if folk.task.kind == tkNone and tickNow mod 20 == 0 and not folk.memory{"__remote"}.getBool():
+    let dueOpt = dueAsyncJob(folk.name, getTime().toUnix())
+    if dueOpt.isSome:
+      let job = dueOpt.get()
+      if job.kind == "furnace_smelt":
+        startCollectFurnace(folk.task, folk.lastView, job)
   folk.action = Action(
     yaw: folk.lastView.yaw,
     pitch: folk.lastView.pitch,
