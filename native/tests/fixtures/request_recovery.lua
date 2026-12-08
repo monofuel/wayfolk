@@ -225,6 +225,19 @@ end
 
 do
   local site={x=64.5,y=70,z=82.5}
+  local spec=nativeRequestedBuildingSpec({text='Build the house out of Stone Bricks here.'},
+    {items={{item='minecraft:stone_bricks',count=1}}})
+  assert(spec.material=='stone_bricks' and spec.strict)
+  local suggested=nativeRequestedBuildingSpec({text='Build a house somewhere.',target=site},
+    {items={{item='minecraft:dark_oak_planks'}}})
+  assert(suggested.material=='dark_oak_planks' and suggested.strict)
+  local nonStrict=nativeRequestedBuildingSpec({text='Build a house nowhere near the farm.'})
+  assert(not nonStrict.strict and not nonStrict.material)
+  local rejected,why=nativeRequestedBuildingSpec({text='Build a house out of wool.'})
+  assert(not rejected and why:find('instead of substituting wood',1,true))
+  rejected,why=nativeRequestedBuildingSpec({text='Build a house out of stone.'},
+    {items={{item='minecraft:oak_planks'}}})
+  assert(not rejected and why:find('disagrees',1,true))
   local r={kind='storage_building',id=19,actor='owner',recipient='owner',
     target=site,material='cobblestone',status='working',retryClock=1700000030}
   local work=nativeRequestedBuildingWork(r)

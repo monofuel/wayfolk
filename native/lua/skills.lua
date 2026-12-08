@@ -2883,34 +2883,7 @@ end
 
 -- Recover explicit material/location constraints from retained accepted orders too.
 -- The normal action's existing item arguments carry material IDs, not a new stage.
-function settlement.buildSpec(chat,details)
-  local text=(chat.text or ''):lower()
-  local strict=chat.target~=nil or text:match('%f[%a]here%f[%A]')~=nil
-  local supported={cobblestone=true,stone=true,stone_bricks=true,bricks=true,cobbled_deepslate=true,deepslate=true,deepslate_bricks=true}
-  for _,wood in ipairs({'oak','spruce','birch','jungle','acacia','dark_oak','mangrove','cherry','bamboo','crimson','warped'}) do supported[wood..'_planks']=true end
-  local material
-  local requested=text:match('made of%s+([%a_ ]+)')
-  for _,part in ipairs({'house','home','building','shed','warehouse','storeroom','walls','roof','shell'}) do
-    requested=requested or text:match('%f[%a]'..part..'%s+out of%s+([%a_ ]+)')
-  end
-  if requested then
-    local best
-    for id in pairs(supported) do
-      local name=id:gsub('_',' ')
-      if requested:sub(1,#name)==name and not requested:sub(#name+1,#name+1):match('[%a_]') and (not best or #name>#best) then best=name; material=id end
-    end
-    if not material then return nil,'I cannot build with that structural material yet; I have kept your requested material instead of substituting wood.' end
-  end
-  local items=type(details)=='table' and details.items or {}
-  for _,entry in ipairs(items) do
-    local id=type(entry)=='table' and type(entry.item)=='string' and shortId(entry.item)
-    if id and supported[id] then
-      if material and material~=id then return nil,'The interpreted building material disagrees with your request; no blocks were placed.' end
-      material=id
-    end
-  end
-  return {material=material,strict=strict}
-end
+settlement.buildSpec=nativeRequestedBuildingSpec
 
 -- Survival uses observed equipment and ordinary held-item/player interactions.
 -- It runs at the same safe checkpoints as crafting and construction.

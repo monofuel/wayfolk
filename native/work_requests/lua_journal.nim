@@ -3,7 +3,7 @@
 import
   std/[math, options],
   ../[lua53, lua_fields, lua_values, request_schedule, work_requests],
-  ./[execution, journal]
+  ./[building_spec, execution, journal]
 
 proc numberAt(L: PState, index: cint): Option[float64] =
   if L.kind(index) == TNUMBER: some(L.toNumber(index)) else: none(float64)
@@ -260,6 +260,25 @@ proc luaRequestedBuildingWork(L: PState): cint {.cdecl.} =
   ## Project the existing accepted request without changing its saved fields.
   L.pushRecord(L.readRequestedBuilding())
   1
+
+proc luaRequestedBuildingSpec(L: PState): cint {.cdecl.} =
+  ## Resolve the original chat and tool item rows through the same building spec skill.
+  let explicitSite = L.getfield(1, "target") != TNIL
+  L.pop()
+  var items: seq[string]
+  if L.kind(2) == TTABLE and L.getfield(2, "items") == TTABLE:
+    let rows = L.gettop()
+    var row = 1
+    while L.geti(rows, row) != TNIL:
+      if L.kind(-1) == TTABLE:
+        items.add L.textField(-1, "item")
+      L.pop()
+      inc row
+    L.pop()
+  let outcome = resolveBuildingSpec(L.textField(1, "text"), explicitSite, items)
+  L.pushRecord(outcome.spec)
+  L.pushRecord(outcome.reason)
+  2
 
 proc luaBeginRequestedBuilding(L: PState): cint {.cdecl.} =
   ## Attach the generated building identity exactly once while retaining an older saved identity.
@@ -524,6 +543,7 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeMiningAttemptStart", luaMiningAttemptStart)
   L.register("nativeFinishMiningWork", luaFinishMiningWork)
   L.register("nativeRequestedBuildingWork", luaRequestedBuildingWork)
+  L.register("nativeRequestedBuildingSpec", luaRequestedBuildingSpec)
   L.register("nativeBeginRequestedBuilding", luaBeginRequestedBuilding)
   L.register("nativeSetRequestedBuildingSpec", luaSetRequestedBuildingSpec)
   L.register("nativeStageRequestedBuildingRoad", luaStageRequestedBuildingRoad)
