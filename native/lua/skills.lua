@@ -2435,7 +2435,8 @@ function storage.materialPlacement(supply)
   if not slot then return false end
   local function verify(selected)
     local fresh=inspectInventory()
-    if not fresh or not fresh.items or storage.materialReserve(supply.item,supply.spendWorking)>supply.reserved then return false end
+    if not fresh or not fresh.items
+        or not nativeMaterialReservationCurrent(supply,storage.materialReserve(supply.item,supply.spendWorking)) then return false end
     return nativeMaterialSlotReady(fresh.items,supply,selected)
   end
   return ordinaryPlacementOptions(supply.item,supply.held,{slot=slot,verify=verify,refreshSlot=chooseSlot})
@@ -2719,8 +2720,8 @@ end
 function storage.rememberMaterials(entry,field,item,saveBuilding,spendWorking)
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local carried=crafting.plainCount(item)
-  if carried==nil then return nil,'ordinary building inventory is unavailable' end
-  local supply=nativeMaterialSupply(item,carried,storage.materialReserve(item,spendWorking),entry[field],spendWorking)
+  local supply,why=nativeMaterialSupply(item,carried,storage.materialReserve(item,spendWorking),entry[field],spendWorking)
+  if not supply then return nil,why end
   entry[field]=supply
   if saveBuilding then saveBuilding(entry) end
   return supply
@@ -2732,21 +2733,19 @@ function storage.acquireMaterials(supply,wanted)
   if not settled then return nil,why end
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local item=supply.item
-  local missing=nativeMaterialShortfall(supply,wanted,crafting.plainCount(item))
-  if missing==nil then return nil,'the retained building supplies changed' end
-  if missing==0 then return 0 end
+  local work=nativeMaterialWithdrawal(supply,wanted,crafting.plainCount(item))
+  if not work then return nil,'the retained building supplies changed' end
+  if work.remaining==0 then return 0 end
   local function reservationStillHolds()
-    return storage.materialReserve(item,supply.spendWorking)<=supply.reserved
+    return nativeMaterialReservationCurrent(supply,storage.materialReserve(item,supply.spendWorking))
   end
   local function move(source,take,verify)
-    local _,error=jobs.transfer("ordinary_supply",source,item,'withdraw',take.count,take.slot,nil,nil,true,verify)
+    local moved,error=jobs.transfer("ordinary_supply",source,item,'withdraw',take.count,take.slot,nil,nil,true,verify)
     if error then return nil,error end
     if not tools.observe() then return nil,'cannot confirm the withdrawn building materials' end
-    local remaining=nativeMaterialShortfall(supply,wanted,crafting.plainCount(item))
-    if remaining==nil then return nil,'the retained building supplies changed' end
-    return remaining
+    return nativeConfirmMaterialWithdrawal(supply,wanted,take.count,moved,crafting.plainCount(item))
   end
-  return storage.withdrawLoadedOrdinary(item,missing,supply.reserved-supply.held,reservationStillHolds,move)
+  return storage.withdrawLoadedOrdinary(item,work.remaining,work.keepStored,reservationStillHolds,move)
 end
 
 function crafting.materialRecipe(output,ingredient,count)

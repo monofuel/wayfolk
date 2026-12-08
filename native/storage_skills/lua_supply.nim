@@ -7,13 +7,43 @@ import
   ./[bulk_transfer, drop_off, lua_recipe_budget, lua_request_reserves, lua_worksite_timber, physical_chests,
     supply, transfer_recovery]
 
+proc materialCount(L: PState, index: cint): Option[int] =
+  ## Read a confirmed ordinary count without counting an unavailable observation as empty.
+  if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
+
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   ## Retain an existing material reservation and its working-stock policy.
+  let carried = L.materialCount(2)
+  if carried.isNone:
+    L.pushnil()
+    L.pushstring("ordinary building inventory is unavailable")
+    return 2
   var previous: MaterialSupply
   if L.kind(4) == TTABLE:
     previous = MaterialSupply(item: L.textField(4, "item"),
       reserved: L.intField(4, "reserved").get(0), held: L.intField(4, "held").get(0))
-  L.pushRecord(materialSupply(L.toString(1), L.toInt(2).int, L.toInt(3).int, previous, L.toBool(5)))
+  L.pushRecord(materialSupply(L.toString(1), carried.get(), L.toInt(3).int, previous, L.toBool(5)))
+  1
+
+proc luaMaterialWithdrawal(L: PState): cint {.cdecl.} =
+  ## Prepare the missing quantity and the unchanged reserve floor for the loaded source scan.
+  L.pushRecord(materialWithdrawal(L.toInt(2).int, L.materialCount(3),
+    L.intField(1, "held"), L.intField(1, "reserved")))
+  1
+
+proc luaMaterialReservationCurrent(L: PState): cint {.cdecl.} =
+  ## Check the current reservation against the original admission before spending.
+  L.pushbool(materialReservationCurrent(L.intField(1, "reserved"), L.toInt(2).int))
+  1
+
+proc luaConfirmMaterialWithdrawal(L: PState): cint {.cdecl.} =
+  ## Compare the physical withdrawal result and the following ordinary inventory snapshot.
+  let receipt = confirmMaterialWithdrawal(L.toInt(2).int, L.toInt(3).int,
+    L.materialCount(4), L.materialCount(5), L.intField(1, "held"))
+  L.pushRecord(receipt.remaining)
+  if receipt.remaining.isNone:
+    L.pushstring(receipt.problem)
+    return 2
   1
 
 proc readMaterialStacks(L: PState): seq[MaterialStack] =
@@ -232,6 +262,9 @@ proc registerSupply*(L: PState) =
   L.registerRecipeBudget()
   L.registerWorksiteTimber()
   L.register("nativeMaterialSupply", luaMaterialSupply)
+  L.register("nativeMaterialWithdrawal", luaMaterialWithdrawal)
+  L.register("nativeMaterialReservationCurrent", luaMaterialReservationCurrent)
+  L.register("nativeConfirmMaterialWithdrawal", luaConfirmMaterialWithdrawal)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
   L.register("nativeMaterialSlotCount", luaMaterialSlotCount)
   L.register("nativeMaterialShortfall", luaMaterialShortfall)

@@ -137,3 +137,32 @@ do
   scan=nativeStartRecipeSource(4,0,0)
   assert(#nativePlanOrdinarySource(scan,refreshed,empty,'oak_planks',nil,material)==0 and not scan.replan)
 end
+
+do
+  local saved={item='oak_slab',held=3,reserved=6}
+  local supply=nativeMaterialSupply('oak_slab',4,6,saved,true)
+  assert(supply.item=='oak_slab' and supply.held==3 and supply.reserved==6 and supply.spendWorking)
+  local legacy=nativeMaterialSupply('oak_slab',4,1,{item='oak_slab',held=1})
+  assert(legacy.held==1 and legacy.reserved==1 and legacy.spendWorking==nil)
+  local unknown,why=nativeMaterialSupply('oak_slab',nil,6,saved)
+  assert(unknown==nil and why=='ordinary building inventory is unavailable')
+
+  local work=nativeMaterialWithdrawal(supply,9,4)
+  assert(work.remaining==8 and work.keepStored==3)
+  assert(nativeMaterialWithdrawal(supply,9,12).remaining==0)
+  assert(nativeMaterialWithdrawal({held=3},9,12).remaining==0)
+  assert(not nativeMaterialWithdrawal({held=3},9,4))
+  assert(not nativeMaterialWithdrawal(supply,9,2) and not nativeMaterialWithdrawal(supply,9,nil))
+  assert(nativeMaterialReservationCurrent(supply,6) and nativeMaterialReservationCurrent(supply,5))
+  assert(nativeMaterialReservationCurrent({reserved=6},6))
+  assert(not nativeMaterialReservationCurrent(supply,7) and not nativeMaterialReservationCurrent({},0))
+
+  assert(nativeConfirmMaterialWithdrawal(supply,9,4,2,6)==6)
+  assert(nativeConfirmMaterialWithdrawal(supply,9,4,2,6)==6)
+  assert(nativeConfirmMaterialWithdrawal(supply,9,4,0,6)==6)
+  local missing,reason=nativeConfirmMaterialWithdrawal(supply,9,4,2,nil)
+  assert(missing==nil and reason=='the retained building supplies changed')
+  missing,reason=nativeConfirmMaterialWithdrawal(supply,9,4,5,12)
+  assert(missing==nil and reason=='the ordinary withdrawal could not be confirmed')
+  assert(supply.held==3 and supply.reserved==6)
+end

@@ -1,13 +1,21 @@
 ## Account for carried and stored portions of an existing material reservation.
 
 import
-  std/[options, strutils, tables]
+  std/[options, strutils, tables],
+  ./transfer_recovery
 
 type
   MaterialSupply* = object
     item*: string
     reserved*, held*: int
     spendWorking*: Option[bool]
+
+  MaterialWithdrawal* = object
+    remaining*, keepStored*: int
+
+  MaterialWithdrawalReceipt* = object
+    remaining*: Option[int]
+    problem*: string
 
   MaterialStack* = object
     item*: string
@@ -58,6 +66,26 @@ proc materialShortfall*(wanted, carried, held: int): Option[int] =
   ## A new pickup cannot cover construction until the retained stock is observed.
   if held < 0 or carried < held: return none(int)
   some(max(0, wanted - (carried - held)))
+
+proc materialWithdrawal*(wanted: int; carried, held, reserved: Option[int]): Option[MaterialWithdrawal] =
+  ## Derive the actual ordinary deficit and the portion of the reserve still in storage.
+  if carried.isNone or held.isNone: return
+  let remaining = materialShortfall(wanted, carried.get(), held.get())
+  if remaining == some(0): return some(MaterialWithdrawal())
+  if remaining.isSome and reserved.isSome:
+    result = some(MaterialWithdrawal(remaining: remaining.get(), keepStored: reserved.get() - held.get()))
+
+proc materialReservationCurrent*(admitted: Option[int]; reserved: int): bool =
+  ## Keep the admitted reserve floor, and stop before spending against a newly larger hold.
+  admitted.isSome and reserved <= admitted.get()
+
+proc confirmMaterialWithdrawal*(wanted, requested: int; moved, carried, held: Option[int]): MaterialWithdrawalReceipt =
+  ## Require the actual transfer result and recalculate from freshly observed ordinary inventory.
+  if moved.isNone or not validTransferConfirmation(moved.get(), requested):
+    return MaterialWithdrawalReceipt(problem: "the ordinary withdrawal could not be confirmed")
+  if held.isSome and carried.isSome:
+    result.remaining = materialShortfall(wanted, carried.get(), held.get())
+  if result.remaining.isNone: result.problem = "the retained building supplies changed"
 
 proc materialCraftFloor*(supply: MaterialSupply; reserved, otherUse: int): int =
   ## Leave the retained carried stock and any newly reserved quantity untouched.
