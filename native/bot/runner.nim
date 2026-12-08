@@ -1,0 +1,378 @@
+## Unified per-tick task runner and action dispatcher.
+## Invoked identically by Server Companions, Remote Bots, Autopilot, and Lua bot.* calls.
+
+import
+  std/[json, math, options, strformat, strutils, tables],
+  ./[blueprints, builder, forestry, nav, types]
+
+export types, blueprints
+
+proc clearTask*(task: var BotTask) =
+  ## Reset the actor's active task to idle.
+  task = BotTask(kind: tkNone, status: "idle")
+
+proc startGoto*(task: var BotTask, view: ActorView, x, y, z: float64, radius = 1.5, recipient = "") =
+  ## Walk to a world coordinate within radius.
+  task = BotTask(
+    kind: tkGoto,
+    status: &"walking to {x.int}, {y.int}, {z.int}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 1200,
+    nav: initNav(x, y, z, radius),
+    goalX: x, goalY: y, goalZ: z, goalRadius: radius,
+    replyRecipient: recipient
+  )
+
+proc startFollow*(task: var BotTask, view: ActorView, playerName: string, recipient = "") =
+  ## Continuously follow the named player until stopped.
+  task = BotTask(
+    kind: tkFollow,
+    status: &"following {playerName}",
+    startedTick: view.tick,
+    deadlineTick: int64.high,
+    targetPlayer: playerName,
+    replyRecipient: recipient
+  )
+
+proc startMineBlock*(task: var BotTask, view: ActorView, pos: BlockPos, recipient = "") =
+  ## Walk to and break a specific block.
+  task = BotTask(
+    kind: tkMine,
+    status: &"mining block at {pos.x}, {pos.y}, {pos.z}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 600,
+    targetPos: pos,
+    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.2),
+    replyRecipient: recipient
+  )
+
+proc startPlaceBlock*(task: var BotTask, view: ActorView, pos: BlockPos, item: string, recipient = "") =
+  ## Walk near and place a carried block at pos.
+  task = BotTask(
+    kind: tkPlace,
+    status: &"placing {item} at {pos.x}, {pos.y}, {pos.z}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 400,
+    targetPos: pos,
+    targetItem: item,
+    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.2),
+    replyRecipient: recipient
+  )
+
+proc startCraft*(task: var BotTask, view: ActorView, item: string, count = 1, recipient = "") =
+  ## Craft an item (walking to a nearby crafting table if needed).
+  var clean = item.strip().toLowerAscii()
+  clean.removePrefix("minecraft:")
+  task = BotTask(
+    kind: tkCraft,
+    status: &"crafting {count} {clean}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 600,
+    targetItem: clean,
+    targetCount: clamp(count, 1, 64),
+    replyRecipient: recipient
+  )
+
+proc startChestTransfer*(task: var BotTask, view: ActorView, pos: BlockPos,
+    item: string, count: int, deposit: bool, recipient = "") =
+  ## Walk to an ordinary chest and deposit or withdraw items.
+  var clean = item.strip().toLowerAscii()
+  clean.removePrefix("minecraft:")
+  let verb = if deposit: "depositing" else: "withdrawing"
+  task = BotTask(
+    kind: tkChestTransfer,
+    status: &"{verb} {count} {clean}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 600,
+    targetPos: pos,
+    targetItem: clean,
+    targetCount: clamp(count, 1, 64),
+    transferDeposit: deposit,
+    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.0),
+    replyRecipient: recipient
+  )
+
+proc startHarvest*(task: var BotTask, view: ActorView, count = 8, species = "", chestHint = "", recipient = "") =
+  ## Start the survival tree-harvesting skill.
+  startForestry(task, view, count, species, chestHint, recipient)
+
+proc startBuilding*(task: var BotTask, view: ActorView, kind: string,
+    x = none(int), y = none(int), z = none(int), recipient = "",
+    custom = none(Blueprint)) =
+  ## Start the survival blueprint builder skill.
+  startBuild(task, view, kind, x, y, z, recipient, custom)
+
+proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: string) =
+  ## Deliver a host query answer to the active Nim task.
+  if task.waitingQueryId != queryId: return
+  let kind = task.waitingQueryKind
+  task.waitingQueryId = 0
+  task.waitingQueryKind = ""
+
+  case task.kind
+  of tkNone: discard
+  of tkGoto, tkFollow, tkMine:
+    if kind == "path": applyPathReply(task.nav, reply, view.tick)
+  of tkPlace:
+    if kind == "path":
+      applyPathReply(task.nav, reply, view.tick)
+    elif kind == "interact":
+      let ok = (try: parseJson(reply){"ok"}.getBool() except CatchableError: false)
+      task.finished = true
+      task.ok = ok
+      task.message = if ok: &"Placed {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
+        else: &"Could not place {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
+  of tkChestTransfer:
+    if kind == "path":
+      applyPathReply(task.nav, reply, view.tick)
+    elif kind == "interact":
+      let doc = (try: parseJson(reply) except CatchableError: newJObject())
+      let moved = doc{"moved"}.getInt(0)
+      task.finished = true
+      task.ok = doc{"ok"}.getBool() and moved > 0
+      let pastVerb = if task.transferDeposit: "Deposited" else: "Withdrew"
+      task.message = if task.ok:
+        &"{pastVerb} {moved} {task.targetItem}."
+      else:
+        doc{"error"}.getStr("could not transfer items")
+  of tkCraft:
+    if kind == "path":
+      applyPathReply(task.nav, reply, view.tick)
+    elif kind == "findBlocks":
+      try:
+        let doc = parseJson(reply)
+        if doc{"rows"} != nil and doc["rows"].kind == JArray and doc["rows"].len > 0:
+          let row = doc["rows"][0]
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          task.tablePos = some(p)
+          task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
+      except CatchableError:
+        discard
+  of tkHarvestTrees:
+    handleForestryReply(task, view, kind, reply)
+  of tkBuild:
+    if task.subHarvest:
+      handleForestryReply(task, view, kind, reply)
+      if task.finished:
+        # Sub-harvest completed or found no trees; resume build supply check.
+        task.finished = false
+        task.subHarvest = false
+        task.buildPhase = bsCheckChests
+    else:
+      handleBuildReply(task, view, kind, reply)
+
+proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
+  ## Step the active Nim task by one game tick.
+  if task.kind == tkNone or task.finished: return
+
+  case task.kind
+  of tkNone: discard
+
+  of tkGoto:
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = false
+      task.message = "Timed out trying to reach the destination."
+      return
+    if stepNav(view, task.nav, input, outQuery):
+      task.finished = true
+      task.ok = true
+      task.message = "I'm here."
+    elif task.nav.failed:
+      task.finished = true
+      task.ok = false
+      task.message = task.nav.failReason
+
+  of tkFollow:
+    var target: Option[PlayerInfo]
+    for p in view.players:
+      if p.name.cmpIgnoreCase(task.targetPlayer) == 0:
+        target = some(p)
+        break
+    if target.isNone:
+      task.status = &"waiting for {task.targetPlayer}"
+      return
+    let p = target.get()
+    if dist2(view.x, view.z, p.x, p.z) > 2.8:
+      task.nav.targetX = p.x
+      task.nav.targetY = p.y
+      task.nav.targetZ = p.z
+      task.nav.radius = 2.4
+      discard stepNav(view, task.nav, input, outQuery)
+    else:
+      aimAt(view, p.x, p.y + EyeHeight, p.z, input)
+
+  of tkMine:
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = false
+      task.message = "Timed out mining block."
+      return
+    let p = task.targetPos
+    let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d > 4.2:
+      if stepNav(view, task.nav, input, outQuery): discard
+      elif task.nav.failed:
+        task.finished = true
+        task.ok = false
+        task.message = "Could not reach that block."
+      return
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    inc task.chopTicks
+    if view.hasLook and view.look == p and view.lookBlock != "air":
+      input.mine = true
+    elif task.chopTicks > 5:
+      task.finished = true
+      task.ok = true
+      task.message = &"Mined block at {p.x}, {p.y}, {p.z}."
+
+  of tkPlace:
+    if task.waitingQueryId != 0: return
+    let p = task.targetPos
+    let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d > 4.3:
+      discard stepNav(view, task.nav, input, outQuery)
+      return
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": task.targetItem}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of tkCraft:
+    if task.waitingQueryId != 0: return
+    let id = itemIds.getOrDefault(task.targetItem, 0)
+    if id <= 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Unknown craft item: {task.targetItem}"
+      return
+    # Walk to crafting table if we located one.
+    if task.tablePos.isSome:
+      let tp = task.tablePos.get()
+      if dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5) > 4.2:
+        discard stepNav(view, task.nav, input, outQuery)
+        return
+    let before = view.countCarried(task.targetItem)
+    if before >= task.targetCount and task.craftBatchesDone > 0:
+      task.finished = true
+      task.ok = true
+      task.message = &"Crafted {task.targetItem} (now carrying {before})."
+      return
+    input.craft = true
+    input.craftItem = id
+    inc task.craftBatchesDone
+    if task.craftBatchesDone >= 3 and before == 0 and task.tablePos.isNone:
+      # Maybe a 3x3 recipe needs a crafting table nearby; search once.
+      task.craftNeedsTable = true
+      outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 24))
+    elif task.craftBatchesDone > task.targetCount + 4:
+      task.finished = true
+      task.ok = before > 0
+      task.message = if before > 0: &"Crafted {before} {task.targetItem}."
+        else: &"Couldn't craft {task.targetItem} (missing ingredients or crafting table)."
+
+  of tkChestTransfer:
+    if task.waitingQueryId != 0: return
+    let p = task.targetPos
+    let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d > 4.2:
+      if stepNav(view, task.nav, input, outQuery): discard
+      elif task.nav.failed:
+        task.finished = true
+        task.ok = false
+        task.message = "Couldn't reach the chest."
+      return
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{
+      "action": "transfer",
+      "direction": if task.transferDeposit: "deposit" else: "withdraw",
+      "x": p.x, "y": p.y, "z": p.z,
+      "item": "minecraft:" & task.targetItem,
+      "count": task.targetCount
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of tkHarvestTrees:
+    stepForestry(task, view, input, outQuery)
+
+  of tkBuild:
+    if task.subHarvest:
+      stepForestry(task, view, input, outQuery)
+      if task.finished:
+        task.finished = false
+        task.subHarvest = false
+        task.buildPhase = bsCheckChests
+    else:
+      stepBuild(task, view, input, outQuery, itemIds)
+
+proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
+  ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
+  try:
+    let doc = parseJson(rawJson)
+    let action = doc{"action"}.getStr().strip().toLowerAscii()
+    case action
+    of "stop", "stay", "cancel":
+      clearTask(task)
+      return (true, "Stopped.")
+    of "goto", "walk":
+      let x = doc{"x"}.getFloat(view.x)
+      let y = doc{"y"}.getFloat(view.y)
+      let z = doc{"z"}.getFloat(view.z)
+      let r = doc{"radius"}.getFloat(1.5)
+      startGoto(task, view, x, y, z, r, recipient)
+      return (true, task.status)
+    of "come":
+      let who = doc{"player"}.getStr(doc{"name"}.getStr())
+      for p in view.players:
+        if who == "" or p.name.cmpIgnoreCase(who) == 0:
+          startGoto(task, view, p.x, p.y, p.z, 2.0, recipient)
+          return (true, &"Heading over to {p.name}.")
+      return (false, "I can't see you nearby.")
+    of "follow":
+      let who = doc{"player"}.getStr(doc{"name"}.getStr())
+      if who == "": return (false, "Specify which player to follow.")
+      startFollow(task, view, who, recipient)
+      return (true, &"Following {who}.")
+    of "harvest_trees", "gather_wood", "chop_trees":
+      let count = doc{"count"}.getInt(8)
+      let species = doc{"species"}.getStr()
+      let chest = doc{"chest"}.getStr(doc{"destination"}.getStr())
+      startHarvest(task, view, count, species, chest, recipient)
+      return (true, &"On it — harvesting {task.logsWanted} logs.")
+    of "build", "build_building", "build_house", "build_crafting", "build_storage":
+      var kind = doc{"building"}.getStr(doc{"kind"}.getStr(action))
+      if action == "build_house": kind = "house"
+      elif action == "build_crafting": kind = "crafting_building"
+      elif action == "build_storage": kind = "storage_building"
+      let ox = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)
+      let oy = if doc.hasKey("y"): some(doc["y"].getInt()) else: none(int)
+      let oz = if doc.hasKey("z"): some(doc["z"].getInt()) else: none(int)
+      startBuilding(task, view, kind, ox, oy, oz, recipient)
+      return (true, &"Starting a {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z}.")
+    of "craft", "craft_item":
+      let item = doc{"item"}.getStr()
+      let count = doc{"count"}.getInt(1)
+      if item == "": return (false, "Specify an item to craft.")
+      startCraft(task, view, item, count, recipient)
+      return (true, &"Crafting {count} {item}.")
+    of "mine":
+      let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
+      startMineBlock(task, view, pos, recipient)
+      return (true, task.status)
+    of "place":
+      let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
+      let item = doc{"item"}.getStr()
+      startPlaceBlock(task, view, pos, item, recipient)
+      return (true, task.status)
+    of "chest_put", "deposit":
+      let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
+      startChestTransfer(task, view, pos, doc{"item"}.getStr(), doc{"count"}.getInt(64), true, recipient)
+      return (true, task.status)
+    of "chest_take", "withdraw":
+      let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
+      startChestTransfer(task, view, pos, doc{"item"}.getStr(), doc{"count"}.getInt(64), false, recipient)
+      return (true, task.status)
+    else:
+      return (false, "unknown action: " & action)
+  except CatchableError as e:
+    return (false, e.msg)

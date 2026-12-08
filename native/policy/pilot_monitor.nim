@@ -1,10 +1,10 @@
-## Project the controller's saved task into the fields its client monitor displays.
+## Project saved Autopilot task state into the fields displayed by the client monitor UI.
 
 import
   std/[json, options],
   jsony,
-  ../[structure_skills, wire_fields],
-  ../observations/[construction_requests, lua_lists]
+  ../[game_actions, wire_fields],
+  ../observations/lua_lists
 
 type
   MonitorStep = object
@@ -12,13 +12,22 @@ type
     count: int
     confirmed: Option[int]
 
+  MonitorCell = object
+    x, y, z: int
+    placed: Option[bool]
+
+  MonitorStructurePlan = object
+    placed: Option[int]
+    bounds: Option[seq[int]]
+    cells: Option[seq[MonitorCell]]
+
   MonitorTask = object
     id: int
     goal, phase, detail: string
     plan: Option[seq[MonitorStep]]
     structure: Option[StructureSpec]
     material: Option[string]
-    structurePlan: Option[StructurePlan]
+    structurePlan: Option[MonitorStructurePlan]
 
   PilotMonitor* = object
     task: Option[MonitorTask]
@@ -29,19 +38,27 @@ type
     x, y, z: int
 
 proc dumpHook(wire: var string, step: MonitorStep) =
-  ## An unconfirmed step omits the ordinary inventory receipt.
+  ## Omit unconfirmed step receipts.
   wire.dumpPresent(step)
 
+proc dumpHook(wire: var string, cell: MonitorCell) =
+  ## Omit unplaced markers.
+  wire.dumpPresent(cell)
+
+proc dumpHook(wire: var string, plan: MonitorStructurePlan) =
+  ## Emit structure progress cleanly.
+  wire.dumpPresent(plan)
+
 proc dumpHook(wire: var string, task: MonitorTask) =
-  ## Use the existing Task, Activity and structure monitor keys.
+  ## Emit active monitor task fields.
   wire.dumpPresent(task)
 
 proc dumpHook*(wire: var string, monitor: PilotMonitor) =
-  ## No active goal is explicitly null; no notes is an empty display list.
+  ## Always emit task (null when idle) and memories list.
   wire.dumpPresent(monitor, ["task"])
 
 proc pilotMonitor*(memory: JsonNode): PilotMonitor =
-  ## Read only the fixed display fields from the open Lua memory document.
+  ## Read display fields from the Autopilot actor's Lua memory document.
   let task = memory{"autopilot"}
   if task != nil and task.kind == JObject:
     result.task = some(fromJson($task, MonitorTask))

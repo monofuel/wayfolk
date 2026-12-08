@@ -1,38 +1,65 @@
 package dev.monofuel.wayfolk.test;
 
+import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.FolkPlayer;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
+/**
+ * Lean, real-world Forge GameTests covering the actual Wayfolk demo behaviors:
+ *  1. Fake player spawns and walks via Nim/Lua bridge.
+ *  2. Bare-hand tree harvesting (NO axe!) + deposit into an ordinary UNLABELED chest (zero permissions).
+ *  3. Survival building of house, crafting_building, and storage_building via the unified Nim builder.
+ */
 @GameTestHolder(Wayfolk.MODID)
+@PrefixGameTestTemplate(false)
 public final class WayfolkDemoTests {
     private WayfolkDemoTests() {}
+
+    private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
+        var server = helper.getLevel().getServer();
+        Folks.despawn(server, name);
+        if (!Folks.spawn(server, name)) {
+            helper.fail("failed to spawn test folk " + name);
+            return null;
+        }
+        FolkPlayer folk = Folks.get(name);
+        if (folk == null) {
+            helper.fail("spawned folk missing: " + name);
+            return null;
+        }
+        folk.getInventory().clearContent();
+        folk.teleportTo(helper.getLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
+        return folk;
+    }
+
+    private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
+        for (int dx = -2; dx < width + 2; dx++) {
+            for (int dz = -2; dz < depth + 2; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                for (int dy = 0; dy < 7; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+    }
 
     @GameTest(template = "empty16", timeoutTicks = 120)
     public static void folkSpawnsAndWalks(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
-        for (int dx = 0; dx < 12; dx++) {
-            for (int dz = 0; dz < 6; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
-            }
-        }
+        flatFloor(helper, origin, 10, 4);
         String name = "SmokeFolk";
-        Folks.despawn(helper.getLevel().getServer(), name);
-        if (!Folks.spawn(helper.getLevel().getServer(), name)) {
-            helper.fail("failed to spawn test folk");
-            return;
-        }
-        FolkPlayer folk = Folks.get(name);
-        if (folk == null) {
-            helper.fail("spawned folk missing");
-            return;
-        }
-        folk.teleportTo(helper.getLevel(), origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5, 0f, 0f);
+        FolkPlayer folk = spawnAt(helper, name, origin);
+        if (folk == null) return;
         String err = dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name,
             "function update() look(-90, 0); move(1, 0) end");
         if (!err.isEmpty()) {
@@ -45,6 +72,193 @@ public final class WayfolkDemoTests {
             Folks.despawn(helper.getLevel().getServer(), name);
             if (moved < 2.0) {
                 helper.fail("folk did not walk forward: dx=" + moved);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600)
+    public static void bareHandTreeHarvestIntoUnlabeledChest(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        // Place a real natural oak tree (dirt below, 4 oak logs, leaves crown).
+        BlockPos treeBase = origin.offset(4, 0, 4);
+        helper.getLevel().setBlock(treeBase.below(), Blocks.DIRT.defaultBlockState(), 3);
+        for (int dy = 0; dy < 4; dy++) {
+            helper.getLevel().setBlock(treeBase.above(dy), Blocks.OAK_LOG.defaultBlockState(), 3);
+        }
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                helper.getLevel().setBlock(treeBase.offset(dx, 4, dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+            }
+        }
+        // Place an ordinary UNLABELED chest nearby (zero registration, zero sign, zero permissions).
+        BlockPos chestPos = origin.offset(1, 0, 2);
+        helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+
+        String name = "LumberFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 4));
+        if (folk == null) return;
+        // Inventory is completely empty — NO AXE! Must punch the tree by hand!
+        helper.runAfterDelay(5, () -> {
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.harvest_trees(3)");
+            if (!res.equals("true")) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.harvest_trees failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(520, () -> {
+            int logsInChest = 0;
+            if (helper.getLevel().getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
+                for (int i = 0; i < chest.getContainerSize(); i++) {
+                    ItemStack s = chest.getItem(i);
+                    if (s.is(Items.OAK_LOG)) logsInChest += s.getCount();
+                }
+            }
+            int logsCarried = 0;
+            for (ItemStack s : folk.getInventory().items) {
+                if (s.is(Items.OAK_LOG)) logsCarried += s.getCount();
+            }
+            int remainingStanding = 0;
+            for (int dy = 0; dy < 4; dy++) {
+                if (helper.getLevel().getBlockState(treeBase.above(dy)).is(Blocks.OAK_LOG)) remainingStanding++;
+            }
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (remainingStanding >= 4) {
+                helper.fail("bot with no axe failed to chop any trunk logs by hand");
+                return;
+            }
+            if (logsInChest <= 0) {
+                helper.fail("expected logs deposited into ordinary unlabeled chest, got chest=" + logsInChest + " carried=" + logsCarried);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 400)
+    public static void buildStorageBuildingInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        BlockPos site = origin.offset(3, 0, 3);
+        String name = "BuilderFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 1));
+        if (folk == null) return;
+        // Give real oak logs only — builder must craft planks, crafting table, and 4 chests itself!
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 32));
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build('storage_building', %d, %d, %d)",
+                site.getX(), site.getY(), site.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!res.equals("true")) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.build failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(360, () -> {
+            int planksPlaced = 0;
+            int chestsPlaced = 0;
+            for (int dx = 0; dx < 5; dx++) {
+                for (int dy = 0; dy < 4; dy++) {
+                    for (int dz = 0; dz < 5; dz++) {
+                        var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
+                        if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;
+                        if (state.is(Blocks.CHEST)) chestsPlaced++;
+                    }
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (planksPlaced < 30 || chestsPlaced < 3) {
+                helper.fail("storage_building incomplete: planks=" + planksPlaced + " chests=" + chestsPlaced);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 400)
+    public static void buildHouseInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        BlockPos site = origin.offset(3, 0, 3);
+        String name = "HouseFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 1));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 32));
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build('house', %d, %d, %d)",
+                site.getX(), site.getY(), site.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!res.equals("true")) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.build house failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(360, () -> {
+            int planksPlaced = 0;
+            int doorsPlaced = 0;
+            for (int dx = 0; dx < 5; dx++) {
+                for (int dy = 0; dy < 4; dy++) {
+                    for (int dz = 0; dz < 5; dz++) {
+                        var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
+                        if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;
+                        if (state.is(Blocks.OAK_DOOR)) doorsPlaced++;
+                    }
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (planksPlaced < 35 || doorsPlaced < 1) {
+                helper.fail("house incomplete: planks=" + planksPlaced + " doors=" + doorsPlaced);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 400)
+    public static void buildCraftingBuildingInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        BlockPos site = origin.offset(3, 0, 3);
+        String name = "CraftFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 1));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 32));
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build('crafting_building', %d, %d, %d)",
+                site.getX(), site.getY(), site.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!res.equals("true")) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.build crafting_building failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(360, () -> {
+            int planksPlaced = 0;
+            int tablesPlaced = 0;
+            int furnacesPlaced = 0;
+            int chestsPlaced = 0;
+            for (int dx = 0; dx < 5; dx++) {
+                for (int dy = 0; dy < 4; dy++) {
+                    for (int dz = 0; dz < 5; dz++) {
+                        var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
+                        if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;
+                        if (state.is(Blocks.CRAFTING_TABLE)) tablesPlaced++;
+                        if (state.is(Blocks.FURNACE)) furnacesPlaced++;
+                        if (state.is(Blocks.CHEST)) chestsPlaced++;
+                    }
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (planksPlaced < 30 || tablesPlaced < 1 || furnacesPlaced < 1 || chestsPlaced < 1) {
+                helper.fail("crafting_building incomplete: planks=" + planksPlaced
+                    + " tables=" + tablesPlaced + " furnaces=" + furnacesPlaced + " chests=" + chestsPlaced);
                 return;
             }
             helper.succeed();

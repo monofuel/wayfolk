@@ -1,11 +1,10 @@
-## Known host observations carried to the Lua action adapter.
+## Decoded host observations returned to Lua policies.
 
 import
   std/[options, strutils, tables],
   jsony,
   ../wire_fields,
-  ../observations/[entities, recipes, villagers, wheat_read],
-  ../terrain_skills/pickup,
+  ../observations/[entities, recipes],
   ./[block_answers, spatial_wire]
 
 export spatial_wire
@@ -13,8 +12,7 @@ export spatial_wire
 type
   WorldReplyKind* = enum
     wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe,
-    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName, wrBlockScan, wrWheatPlot,
-    wrPickupDrops
+    wrSurvival, wrLivestock, wrHeldUse, wrAttack, wrName, wrBlockScan
 
   PathNode = object
     x, y, z: Option[float64]
@@ -61,33 +59,23 @@ type
     of wrRecipe: recipe*: RecipeRead
     of wrSurvival: survival*: SurvivalRead
     of wrLivestock: livestock*: LivestockRead
-    of wrVillagers: villagers*: VillagerRead
-    of wrOffers: offers*: MerchantOffers
-    of wrTrade: trade*: TradeReceipt
     of wrHeldUse: heldUse*: HeldUse
     of wrAttack: attack*: AttackRead
     of wrName: name*: NameRead
     of wrBlockScan: scan*: BlockScan
-    of wrWheatPlot: wheat*: WheatPlotRead
-    of wrPickupDrops: pickup*: PickupAnswer
 
 proc answerKind*(query: string): WorldReplyKind =
-  ## Identify observations with fixed server and client reply fields.
+  ## Map host query kind names to typed world reply variants.
   case query
   of "path": wrPath
   of "inventory": wrInventory
-  of "pickupDrops": wrPickupDrops
   of "craftIngredients": wrIngredients
   of "chestDestinations": wrDestinations
-  of "wheatPlot": wrWheatPlot
   of "inspect", "interact": wrBlock
   of "craft": wrCraft
   of "recipe": wrRecipe
   of "survival": wrSurvival
   of "livestock": wrLivestock
-  of "villagers": wrVillagers
-  of "villagerOffers": wrOffers
-  of "villagerTrade", "villagerTradeResolve": wrTrade
   of "useHeld": wrHeldUse
   of "attackEntity": wrAttack
   of "chooseName": wrName
@@ -95,7 +83,7 @@ proc answerKind*(query: string): WorldReplyKind =
   else: wrLegacy
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
-  ## Decode an observed reply by its original query, preserving legacy sentinels.
+  ## Decode a host reply according to its originating query kind.
   if expected == wrBlockScan:
     return WorldReply(kind: wrBlockScan, scan: readBlockScan(encoded))
   if not encoded.startsWith("{"): return WorldReply(kind: wrLegacy, legacy: encoded)
@@ -104,68 +92,58 @@ proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   of wrBlockScan: raiseAssert "block scans are decoded above"
   of wrPath: WorldReply(kind: wrPath, path: fromJson(encoded, PathAnswer))
   of wrInventory: WorldReply(kind: wrInventory, inventory: fromJson(encoded, InventoryAnswer))
-  of wrPickupDrops: WorldReply(kind: wrPickupDrops, pickup: fromJson(encoded, PickupAnswer))
   of wrIngredients: WorldReply(kind: wrIngredients, ingredients: fromJson(encoded, IngredientAnswer))
   of wrDestinations: WorldReply(kind: wrDestinations, destinations: fromJson(encoded, DestinationAnswer))
-  of wrWheatPlot: WorldReply(kind: wrWheatPlot, wheat: fromJson(encoded, WheatPlotRead))
   of wrBlock: WorldReply(kind: wrBlock, blockAnswer: fromJson(encoded, BlockAnswer))
   of wrCraft: WorldReply(kind: wrCraft, craft: fromJson(encoded, CraftAnswer))
   of wrRecipe: WorldReply(kind: wrRecipe, recipe: decodeRecipeRead(encoded))
   of wrSurvival: WorldReply(kind: wrSurvival, survival: fromJson(encoded, SurvivalRead))
   of wrLivestock: WorldReply(kind: wrLivestock, livestock: fromJson(encoded, LivestockRead))
-  of wrVillagers: WorldReply(kind: wrVillagers, villagers: fromJson(encoded, VillagerRead))
-  of wrOffers: WorldReply(kind: wrOffers, offers: fromJson(encoded, MerchantOffers))
-  of wrTrade: WorldReply(kind: wrTrade, trade: fromJson(encoded, TradeReceipt))
   of wrHeldUse: WorldReply(kind: wrHeldUse, heldUse: fromJson(encoded, HeldUse))
   of wrAttack: WorldReply(kind: wrAttack, attack: fromJson(encoded, AttackRead))
   of wrName: WorldReply(kind: wrName, name: fromJson(encoded, NameRead))
 
 proc dumpHook(wire: var string, node: PathNode) =
-  ## Only include support and surface metadata when the host observed it.
+  ## Omit absent path node metadata.
   wire.dumpPresent(node)
 
 proc dumpHook(wire: var string, answer: PathAnswer) =
-  ## Preserve failed and partial routes with their actual nodes and explanation.
+  ## Emit path answer fields cleanly.
   wire.dumpPresent(answer)
 
 proc dumpHook(wire: var string, answer: InventoryAnswer) =
-  ## Preserve the typed slot list or unavailable inventory outcome.
+  ## Emit inventory query fields cleanly.
   wire.dumpPresent(answer)
 
 proc dumpHook(wire: var string, chest: IngredientInventory) =
-  ## Persist a loaded ingredient observation at its real cell.
+  ## Emit chest ingredient snapshot.
   wire.dumpPresent(chest)
 
 proc dumpHook(wire: var string, answer: IngredientAnswer) =
-  ## Preserve the chest census or its specific failure.
+  ## Emit chest ingredient list.
   wire.dumpPresent(answer)
 
 proc dumpHook(wire: var string, chest: ChestDestination) =
-  ## Chest titles describe the actual adjacent signs.
+  ## Emit chest destination entry.
   wire.dumpPresent(chest)
 
 proc dumpHook(wire: var string, answer: DestinationAnswer) =
-  ## Preserve the observed destinations and their original field omissions.
+  ## Emit chest destination list.
   wire.dumpPresent(answer)
 
 proc worldReplyWire*(reply: WorldReply): string =
-  ## Keep older checkpoint readers compatible with the established results field.
+  ## Re-serialize a world reply for checkpoint persistence.
   case reply.kind
   of wrLegacy: reply.legacy
   of wrPath: toJson(reply.path)
   of wrInventory: toJson(reply.inventory)
-  of wrPickupDrops: toJson(reply.pickup)
   of wrIngredients: toJson(reply.ingredients)
   of wrDestinations: toJson(reply.destinations)
-  of wrWheatPlot: toJson(reply.wheat)
   of wrBlock: toJson(reply.blockAnswer)
   of wrCraft: toJson(reply.craft)
   of wrRecipe: toJson(reply.recipe)
   of wrSurvival: toJson(reply.survival)
   of wrLivestock: toJson(reply.livestock)
-  of wrVillagers: villagerQueryWire(reply.villagers)
-  of wrOffers: toJson(reply.offers)
-  of wrTrade: toJson(reply.trade)
   of wrHeldUse: toJson(reply.heldUse)
   of wrAttack: toJson(reply.attack)
   of wrName: toJson(reply.name)

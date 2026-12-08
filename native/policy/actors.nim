@@ -1,9 +1,9 @@
-## Actor state shared by the engine tick and its Lua action callbacks.
+## Actor state shared by the engine tick, Nim bot tasks, and Lua policy callbacks.
 
 import
   std/[hashes, json, tables],
   ../[bridge, chattools, lua53, modelwire, policy_state],
-  exact_transfer_reply
+  ../bot/types
 
 type
   Action* = object
@@ -36,9 +36,9 @@ type
     remoteLease*: string
     invHash*, dropsHash*, playersHash*: Hash
     snapshotAt*: uint64
-    exactQuery*: int
-    exactAnsweredAt*: uint64
-    exactReply*: ExactTransferReply
+    task*: BotTask
+    lastView*: ActorView
+    lastHealth*: float32
 
 var
   cur*: Folk

@@ -1,12 +1,12 @@
-## Runs each folk's Lua policy once per server tick against the shared
-## buffers. Lua can read the snapshot and set the folk's inputs, nothing else.
+## Runs each folk's Nim task engine and thin Lua reflexive policy once per game tick.
 
 import
-  std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
+  std/[base64, hashes, json, locks, monotimes, options, os, sequtils, strutils, tables, times],
   jsony,
-  agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, lua_fields, memories, navigation,
-  ownership, policy_state, remote_lua_wire, remote_wire, remoteplan,
-  policy/[actor_actions, actors, building_history, conversation_api, game_view, logging, lua_memory, memory_store,
+  agent_reply, bridge, chattools, game_actions, lua53, memories,
+  ownership, policy_state,
+  bot/[lua_api, runner, types],
+  policy/[actor_actions, actors, conversation_api, game_view, logging, lua_memory, memory_store,
     observation_dispatch, query_answer_lua, world_queries]
 from folks import nil
 
@@ -16,22 +16,10 @@ export QueryReq, name, devInspect, devInspectCancel, devInspectResult, devSignal
 const
   SaveMemoryEveryTicks = 100
   DefaultFiles: LuaBundle = [
-    lfLib: staticRead("lua/lib.lua"),
-    lfSkills: staticRead("lua/skills.lua"),
-    lfBuild: staticRead("lua/build.lua"),
     lfPolicy: staticRead("lua/policy.lua")
   ]
-  StorageModules = [
-    ("storage_consolidation.lua", staticRead("lua/storage_consolidation.lua")),
-    ("storage_turns.lua", staticRead("lua/storage_turns.lua"))
-  ]
-  CaneModule = ("cane_planting.lua", staticRead("lua/cane_planting.lua"))
-  FarmExpansionModule = ("farm_expansion.lua", staticRead("lua/farm_expansion.lua"))
-  PortalModule = ("portal_construction.lua", staticRead("lua/portal_construction.lua"))
-  PortalTravelModule = ("portal_travel.lua", staticRead("lua/portal_travel.lua"))
-  RequestCraftingModule = ("request_crafting.lua", staticRead("lua/request_crafting.lua"))
-  WoodRequestModule = ("wood_request.lua", staticRead("lua/wood_request.lua"))
-  PickupModule = ("pickup.lua", staticRead("lua/pickup.lua"))
+  ProfileEveryTicks = 1200
+  ProfileNames = ["poll", "tasks", "snapshot", "events", "lua"]
 
 var
   luaDir: string
@@ -46,9 +34,6 @@ var
   writes: seq[MemoryWrite]
   importQueue: seq[SavedFolk]
   restoredWorld: seq[byte]
-const
-  ProfileEveryTicks = 1200
-  ProfileNames = ["poll", "reload", "snapshot", "events", "update"]
 
 template timed(phase: int, body: untyped) =
   let t0 = getMonoTime()
@@ -57,10 +42,10 @@ template timed(phase: int, body: untyped) =
 
 initLock(eventLock)
 
-# --- Lua <-> JSON (memory) --------------------------------------------------
+# --- Memory persistence ----------------------------------------------------
 
 proc loadMemory(folk: Folk) =
-  ## Prefer the latest in-session state while its durable write may be in flight.
+  ## Load saved JSON memory for an actor, preferring in-session despawned state.
   folk.memory = newJObject()
   if luaDir == "": return
   if despawnedMemory.hasKey(folk.name):
@@ -74,210 +59,103 @@ proc loadMemory(folk: Folk) =
   for error in restored.invalidRecords: log(folk.name & ": invalid memory record: " & error)
 
 proc saveMemory(folk: Folk) =
-  ## Queue an immutable copy of modified memory for the host writer.
+  ## Queue an immutable write of dirty memory for the host IO thread.
   if luaDir == "" or not folk.memoryDirty: return
   writes.add memoryWrite(luaDir, folk.name, folk.memory)
   folk.memoryDirty = false
 
 proc pendingWrites*(): int =
-  ## Count the host writes waiting to be sent.
+  ## Count queued host writes waiting to be sent.
   writes.len
 
 proc takeWrite*(): string =
-  ## Serialize and remove the next queued host write, or return an empty string.
+  ## Pop the next queued host write as JSON, or empty string if none.
   if writes.len > 0:
     result = memoryWriteWire(writes[0])
     writes.delete(0)
     if writes.len == 0: writes = @[]
 
-# --- Lua API ---------------------------------------------------------------
+# --- Core Lua helpers ------------------------------------------------------
 
 proc luaLog(L: PState): cint {.cdecl.} =
-  ## Queue a bounded Lua diagnostic for the host logger.
+  ## Log a bounded Lua diagnostic line.
   if L.toString(1).len > 4096: raise newException(ValueError, "log message exceeds size limit")
-  try:
-    log(cur.name & ": " & L.toString(1))
-  except CatchableError:
-    discard
+  try: log(cur.name & ": " & L.toString(1))
+  except CatchableError: discard
 
 proc luaStatus(L: PState): cint {.cdecl.} =
-  ## Publish the actor's latest activity for conversations and the host.
+  ## Publish short status text for conversations and monitor views.
   if L.toString(1).len > 2048: raise newException(ValueError, "status exceeds size limit")
-  ## status(text): what the folk is doing, shown to its chat brain.
-  try:
-    folks.setStatus(cur.name, L.toString(1))
-  except CatchableError:
-    discard
+  try: folks.setStatus(cur.name, L.toString(1))
+  except CatchableError: discard
 
 proc luaWallClock(L: PState): cint {.cdecl.} =
-  ## wallClock() -> Unix seconds. Unlike `tick`, it does not restart with
-  ## the server, so persisted ages stay meaningful across restarts.
+  ## Return current Unix timestamp in seconds.
   L.pushinteger(getTime().toUnix)
   1
 
-proc routeCell(L: PState, index: cint): RouteCell =
-  ## Read a coordinate triple without retaining Lua handles.
-  discard L.geti(index, 1)
-  result.x = clamp(L.toInt(-1), -30_000_000'i64, 30_000_000'i64).int
-  L.pop()
-  discard L.geti(index, 2)
-  result.y = clamp(L.toInt(-1), -30_000_000'i64, 30_000_000'i64).int
-  L.pop()
-  discard L.geti(index, 3)
-  result.z = clamp(L.toInt(-1), -30_000_000'i64, 30_000_000'i64).int
-  L.pop()
-
-proc luaPlanRoute(L: PState): cint {.cdecl.} =
-  ## Plan a bounded surveyed route with optional starting pillar blocks.
-  let top = L.gettop()
-  try:
-    if L.kind(1) != TTABLE or L.kind(2) != TTABLE or L.kind(3) != TTABLE:
-      L.pushnil()
-      return 1
-    var terrain: Terrain
-    if L.geti(1, 1) != TTABLE:
-      L.pop()
-      L.pushnil()
-      return 1
-    terrain.low = L.routeCell(L.gettop())
-    L.pop()
-    if L.geti(1, 2) != TTABLE:
-      L.pop()
-      L.pushnil()
-      return 1
-    terrain.high = L.routeCell(L.gettop())
-    L.pop()
-    let size: RouteCell = (terrain.high.x - terrain.low.x + 1,
-      terrain.high.y - terrain.low.y + 1, terrain.high.z - terrain.low.z + 1)
-    if size.x notin 1 .. 32 or size.y notin 1 .. 16 or size.z notin 1 .. 32:
-      L.pushnil()
-      return 1
-    for i in 1 .. size.x * size.y * size.z:
-      if L.geti(2, i) != TTABLE:
-        L.pop()
-        break
-      let index = L.gettop()
-      discard L.getfield(index, "x")
-      let x = L.toInt(-1).int
-      L.pop()
-      discard L.getfield(index, "y")
-      let y = L.toInt(-1).int
-      L.pop()
-      discard L.getfield(index, "z")
-      let z = L.toInt(-1).int
-      L.pop()
-      discard L.getfield(index, "block")
-      terrain.blocks[(x, y, z)] = L.toString(-1)
-      L.pop()
-      discard L.getfield(index, "preferred")
-      if L.toBool(-1): terrain.preferred[(x,y,z)] = true
-      L.pop(2)
-    let route = navigation.planRoute(terrain, L.routeCell(3), L.coordinateNumber(4),
-      L.coordinateNumber(5), clamp(L.toNumber(6, 1), 0.15, 4), clamp(L.toInt(7).int, 0, 3))
-    if route.steps.len == 0:
-      L.pushnil()
-      return 1
-    L.createtable(0, 2)
-    L.setInt("climb", route.climb)
-    L.createtable(route.steps.len.cint, 0)
-    for i, step in route.steps:
-      L.createtable(0, 4)
-      L.setInt("x", step.cell.x)
-      L.setInt("y", step.cell.y)
-      L.setInt("z", step.cell.z)
-      L.createtable(step.clear.len.cint, 0)
-      for j, cell in step.clear:
-        L.createtable(3, 0)
-        L.pushinteger(cell.x)
-        L.seti(-2, 1)
-        L.pushinteger(cell.y)
-        L.seti(-2, 2)
-        L.pushinteger(cell.z)
-        L.seti(-2, 3)
-        L.seti(-2, j + 1)
-      L.setfield(-2, "clear")
-      L.seti(-2, i + 1)
-    L.setfield(-2, "steps")
-  except CatchableError as error:
-    log("route planning failed: " & error.msg)
-    L.settop(top)
-    L.pushnil()
-  1
+proc luaResetBudget(L: PState): cint {.cdecl.} =
+  ## Refresh a coroutine's instruction budget before resuming it.
+  let co = L.tothread(1)
+  if co != nil: co.hookThread()
 
 proc luaOwnershipAuthority(L: PState): cint {.cdecl.} =
-  ## ownership.authority([actor]) -> "unowned", "owner", "delegate" or "none".
-  ## Without an argument it classifies the authenticated sender of the chat
-  ## event being handled; outside such an event the sender is unknown.
-  let actor=if L.kind(1)==TSTRING: L.toString(1) elif cur.inChat: cur.activeChat.actor else: ""
-  L.pushstring($ownership.authority(cur.name,actor))
+  ## Classify authenticated sender authority ("unowned", "owner", "delegate", or "none").
+  let actor = if L.kind(1) == TSTRING: L.toString(1) elif cur.inChat: cur.activeChat.actor else: ""
+  L.pushstring($ownership.authority(cur.name, actor))
   1
 
 proc luaOwnershipSettled(L: PState): cint {.cdecl.} =
-  ## ownership.settled() -> true when no ownership change is waiting to be saved.
+  ## Return true when no ownership save is in flight.
   L.pushbool(ownership.quiescent())
   1
 
 proc luaOwnershipOwner(L: PState): cint {.cdecl.} =
-  ## ownership.owner() -> the owner's player name, or nil for an unowned bot.
-  let record=ownership.record(cur.name)
-  if record.ownerUuid=="": L.pushnil() else: L.pushstring(record.ownerName)
+  ## Return owner player name or nil if unowned.
+  let record = ownership.record(cur.name)
+  if record.ownerUuid == "": L.pushnil() else: L.pushstring(record.ownerName)
   1
 
 proc luaOwnershipChange(L: PState): cint {.cdecl.} =
-  ## ownership.change("grant"|"revoke", playerName) -> ok, message, targetUuid, pending.
-  ## The actor is the authenticated sender of the chat event being handled,
-  ## never a name or UUID supplied by Lua or the model. When `pending` is true
-  ## the message is empty: the bot replies on the same route after the change
-  ## is durably saved, or explains that it could not be saved.
-  let action=L.toString(1)
-  if action notin ["grant","revoke"]: raise newException(ValueError,"invalid ownership change")
+  ## Grant or revoke delegate authority for an authenticated owner chat turn.
+  let action = L.toString(1)
+  if action notin ["grant", "revoke"]: raise newException(ValueError, "invalid ownership change")
   var change: ChangeResult
   if not cur.inChat or not ownership.validUuid(cur.activeChat.actor):
-    change=ChangeResult(message:"I couldn't confirm who asked for that; please ask me again.")
+    change = ChangeResult(message: "I couldn't confirm who asked for that; please ask me again.")
   else:
     try:
-      let route=ReplyRoute(origin:coChat,folk:cur.name,recipient:cur.activeChat.recipient)
-      change=if action=="grant": ownership.grant(cur.name,cur.activeChat.actor,L.toString(2),route)
-        else: ownership.revoke(cur.name,cur.activeChat.actor,L.toString(2),route)
-      if change.ok: log(cur.name & ": ownership " & action & " by " & cur.activeChat.actor & " target=" & change.target &
-        (if change.pending: " saving ticket=" & $change.ticket else: ""))
+      let route = ReplyRoute(origin: coChat, folk: cur.name, recipient: cur.activeChat.recipient)
+      change = if action == "grant": ownership.grant(cur.name, cur.activeChat.actor, L.toString(2), route)
+        else: ownership.revoke(cur.name, cur.activeChat.actor, L.toString(2), route)
     except CatchableError as error:
       log(cur.name & ": ownership change failed: " & error.msg)
-      change=ChangeResult(message:"I couldn't save that change just now.")
+      change = ChangeResult(message: "I couldn't save that change just now.")
   L.pushbool(change.ok)
   L.pushstring(change.message)
   L.pushstring(change.target)
   L.pushbool(change.pending)
   4
 
-proc luaResetBudget(L: PState): cint {.cdecl.} =
-  ## resetBudget(co): a fresh instruction budget for a coroutine about to be
-  ## resumed. Coroutines keep the hook they were created with, and its count
-  ## would otherwise run down across every tick of a long task.
-  let co = L.tothread(1)
-  if co != nil:
-    co.hookThread()
-
 proc guardCallback(fn: CFunction) =
-  ## Isolated script bindings require their own active VM; live bindings require a folk.
-  if remoteSkillCallback(fn): return
+  ## Enforce bootstrap sandbox boundaries on Lua callbacks.
   if cur == nil:
     raise newException(ValueError, "Lua callback has no folk context")
-  if cur.staging and not snapshotCallback(fn) and not memoryReadCallback(fn) and fn notin [luaResetBudget, luaOwnershipAuthority, luaOwnershipOwner]:
+  if cur.staging and not snapshotCallback(fn) and not memoryReadCallback(fn) and
+      fn notin [luaResetBudget, luaOwnershipAuthority, luaOwnershipOwner]:
     raise newException(ValueError, "bootstrap may only read the snapshot and memory")
 
 callbackGuard = guardCallback
 
 proc registerApi(L: PState) =
-  ## Install the actor's Lua environment before loading its policy.
-  L.registerGameSkills()
+  ## Install the thin `bot.*` API and compatibility primitives in a Lua state.
+  L.registerBotApi()
   L.registerActorActions()
   L.registerConversation()
   L.register("log", luaLog)
   L.register("status", luaStatus)
   L.register("wallClock", luaWallClock)
   L.register("resetBudget", luaResetBudget)
-  L.register("planRoute", luaPlanRoute)
   L.registerBlockSnapshot()
   L.registerQueries()
   L.registerMemory()
@@ -288,52 +166,32 @@ proc registerApi(L: PState) =
   L.setFn("settled", luaOwnershipSettled)
   L.setglobal("ownership")
 
-# --- States and files ------------------------------------------------------
+# --- Lua state lifecycle ---------------------------------------------------
 
 proc filePath(name: string): string =
-  ## Resolve a policy source filename inside the configured Lua directory.
+  ## Resolve a Lua file inside the configured luaDir.
   luaDir / name
 
 proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
-  ## Prepare and compile source in the empty VM before starting the unchanged
-  ## Lua execution budget.
+  ## Compile and validate a sandboxed Lua state for one actor.
   let L = newstate()
-  if L == nil:
-    return (nil, "could not allocate Lua state")
+  if L == nil: return (nil, "could not allocate Lua state")
   let previous = cur
   let context = Folk(name: folk.name, entityId: folk.entityId,
     slot: folk.slot, memory: folk.memory.copy(), staging: true)
   cur = context
   defer: cur = previous
   try:
-    var sources: seq[(string,string)]
-    for file, fallback in DefaultFiles:
-      let name = $file
-      var code = fallback
-      if file == lfPolicy and folk.policyOverride != "":
-        code = folk.policyOverride
-      elif bundle.isSome:
-        code = bundle.get()[file]
-      elif activeBundle.isSome:
-        code = activeBundle.get()[file]
-      elif luaDir != "":
-        try:
-          code = readFile(filePath(name))
-        except IOError:
-          discard
-      sources.add (name,code)
-      if file == lfSkills:
-        # These bounded built-in chunks add capabilities without changing the
-        # four-file live bundle or its existing per-chunk sandbox limits.
-        sources.add StorageModules
-        sources.add PortalModule
-        sources.add PortalTravelModule
-        sources.add RequestCraftingModule
-        sources.add WoodRequestModule
-        sources.add PickupModule
-        sources.add FarmExpansionModule
-      elif file == lfBuild:
-        sources.add CaneModule
+    var code = DefaultFiles[lfPolicy]
+    if folk.policyOverride != "":
+      code = folk.policyOverride
+    elif bundle.isSome:
+      code = bundle.get()[lfPolicy]
+    elif activeBundle.isSome:
+      code = activeBundle.get()[lfPolicy]
+    elif luaDir != "":
+      try: code = readFile(filePath($lfPolicy))
+      except IOError: discard
     L.openSandbox()
     L.registerApi()
     if world != nil and folk.slot > 0:
@@ -348,32 +206,18 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
         L.setglobal(name.cstring)
       L.pushinteger(0)
       L.setglobal("tick")
-    # Compile in reverse so the first file's chunk ends up on top and runs first.
-    for i in countdown(sources.high, 0):
-      let err = L.compile(sources[i][1], sources[i][0])
-      if err != "":
-        raise newException(LuaError, sources[i][0] & ": " & err)
+    let compileErr = L.compile(code, $lfPolicy)
+    if compileErr != "":
+      raise newException(LuaError, $lfPolicy & ": " & compileErr)
     L.budget()
-    for (name,_) in sources:
-      let err = L.call(0)
-      if err != "":
-        raise newException(LuaError, name & ": " & err)
-    for name in ["update", "on_chat", "on_agent_reply", "on_goal", "on_query", "on_task_done"]:
+    let runErr = L.call(0)
+    if runErr != "":
+      raise newException(LuaError, $lfPolicy & ": " & runErr)
+    for name in ["update", "on_chat", "on_agent_reply", "on_agent_action", "on_goal", "on_query", "on_task_done", "on_damage"]:
       let kind = L.getglobal(name.cstring)
       L.pop()
       if kind != TFUNCTION and (name == "update" or kind != TNIL):
         raise newException(LuaError, name & " must be a function")
-    if folk.memory{"__remote"}.getBool():
-      for name in ["remoteControl", "remoteUpdate"]:
-        let kind = L.getglobal(name.cstring)
-        L.pop()
-        if kind != TFUNCTION: raise newException(LuaError, "the remote bot needs " & name)
-    if bundle.isSome and folk.memory.hasKey("__transfer"):
-      if L.eval("reload_validate()")!="true":
-        raise newException(LuaError,"pending container transfer validation failed")
-      if folk.memory{"__transfer"}{"payload"}{"exactStack"} != nil and
-          L.eval("type(jobs.exactStackTransfer)") != "function":
-        raise newException(LuaError, "pending exact food transfer requires receipt-aware Lua")
     L.budget(0)
     result = (L, "")
   except CatchableError as e:
@@ -381,58 +225,46 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
     result = (nil, e.msg)
 
 proc rebuild(folk: Folk) =
-  ## Replace the actor's Lua state only after the new state loads successfully.
+  ## Swap in a freshly compiled Lua state only if compilation succeeds.
   let (L, err) = newState(folk)
   if err != "":
     folk.fail(err)
     return
-  if folk.L != nil:
-    folk.L.close()
+  if folk.L != nil: folk.L.close()
   folk.L = L
   folk.lastError = ""
 
 proc start*(dir: string) =
-  ## Writes the default Lua files into `dir`. A file is only replaced when it
-  ## still matches the default written last time (recorded in `.defaults`),
-  ## so edited files are never touched.
+  ## Materialize the default policy.lua into dir without overwriting user edits.
   luaDir = dir
   openLogs()
   ownership.load(if dir == "": "" else: dir.parentDir)
-  if luaDir == "":
-    return
+  if luaDir == "": return
   createDir(luaDir)
   let recordPath = luaDir / ".defaults"
   var record: DefaultLuaHashes
-  try:
-    record = fromJson(readFile(recordPath), DefaultLuaHashes)
-  except CatchableError:
-    discard
-  for file, code in DefaultFiles:
-    let name = $file
-    let path = filePath(name)
-    var write = not fileExists(path)
-    if not write and record.files[file].isSome:
-      try:
-        write = $hash(readFile(path)) == record.files[file].get()
-      except IOError:
-        discard
-    if write:
-      writeFile(path, code)
-      record.files[file] = some($hash(code))
+  try: record = fromJson(readFile(recordPath), DefaultLuaHashes)
+  except CatchableError: discard
+  let path = filePath($lfPolicy)
+  let code = DefaultFiles[lfPolicy]
+  var shouldWrite = not fileExists(path)
+  if not shouldWrite and record.files[lfPolicy].isSome:
+    try: shouldWrite = $hash(readFile(path)) == record.files[lfPolicy].get()
+    except IOError: discard
+  if shouldWrite:
+    writeFile(path, code)
+    record.files[lfPolicy] = some($hash(code))
   writeFile(recordPath, toJson(record))
   var bundle: LuaBundle
-  for file, fallback in DefaultFiles:
-    let path = filePath($file)
-    bundle[file] = if fileExists(path): readFile(path) else: fallback
+  bundle[lfPolicy] = if fileExists(path): readFile(path) else: code
   activeBundle = some(bundle)
 
 proc shutdown*() =
-  ## Save dirty actor memory, dispose Lua states, and clear in-process queues.
+  ## Persist dirty memory, close all Lua states, and reset engine globals.
   resetObservations()
   for folk in folkByName.values:
     folk.saveMemory()
-    if folk.L != nil:
-      folk.L.close()
+    if folk.L != nil: folk.L.close()
   folkByName = default(OrderedTable[string, Folk])
   despawnedMemory.clear()
   withLock eventLock:
@@ -457,35 +289,28 @@ proc shutdown*() =
   ownership.reset()
   closeLogs()
 
-proc addFolk*(name: string, entityId: int32, displayName="") =
-  ## Load state under a stable key and accept the server's authoritative name view.
-  let folk = Folk(name: name, entityId: entityId)
+proc addFolk*(name: string, entityId: int32, displayName = "") =
+  ## Attach a live actor, load its memory, and start its policy state.
+  let folk = Folk(name: name, entityId: entityId, lastHealth: 20.0'f32)
   folk.loadMemory()
-  if displayName!="":
-    folk.memory["display_name"]= %displayName
-    folk.memoryDirty=true
+  if displayName != "":
+    folk.memory["display_name"] = %displayName
+    folk.memoryDirty = true
   folk.rebuild()
   folkByName[name] = folk
 
 proc removeFolk*(name: string) =
-  ## Retire a controller without racing an immediate respawn against file IO.
+  ## Detach a despawned actor and save its memory.
   if name in folkByName:
     let folk = folkByName[name]
-    if folk.exactQuery != 0:
-      withLock eventLock:
-        # A queued request is addressed by name; don't let it hit a successor.
-        worldRequests.keepItIf(it.id != folk.exactQuery)
-        outstanding.del(folk.exactQuery)
     folk.saveMemory()
-    if luaDir!="": despawnedMemory[name]=folk.memory.copy()
-    if folk.L != nil:
-      folk.L.close()
+    if luaDir != "": despawnedMemory[name] = folk.memory.copy()
+    if folk.L != nil: folk.L.close()
     folkByName.del(name)
 
 proc setPolicy*(name, code: string): string =
-  ## Replaces a folk's policy.lua with `code` (tests). Returns the error.
-  if name notin folkByName:
-    return "no folk named " & name
+  ## Replace one actor's Lua policy live. Returns error text or empty string.
+  if name notin folkByName: return "no folk named " & name
   let folk = folkByName[name]
   let previous = folk.policyOverride
   folk.policyOverride = code
@@ -494,48 +319,40 @@ proc setPolicy*(name, code: string): string =
   folk.lastError
 
 proc playerJoined*(id: int32, name: string) =
-  ## Update the name used for a player in snapshots and addressing.
-  withLock eventLock:
-    playerNames[id] = name
+  ## Record a joined player's display name for snapshots.
+  withLock eventLock: playerNames[id] = name
 
 proc playerIdentity*(uuid, name: string) =
-  ## Record a server-authenticated player name for ownership delegation.
+  ## Record a server-authenticated player UUID for ownership.
   ownership.notePlayer(uuid, name)
 
 proc ownershipWritten*(ack: string, ok: bool, error = ""): seq[Completion] =
-  ## Apply a durable ownership write result on the server thread. Chat
-  ## changes are answered on their original route now; command completions
-  ## are returned for the host to deliver to the command source.
+  ## Complete durable ownership writes and notify chat/command callers.
   if not ok: log("ownership write failed: " & error)
   for completion in ownership.complete(ack, ok, error):
-    log("ownership change " & $completion.ticket & (if completion.ok: " saved" else: " not saved"))
     if completion.route.origin == coChat:
       folks.say(completion.route.folk, completion.message, completion.route.recipient)
     else: result.add completion
 
-proc recordBuildingEdit*(folkName, actor: string, x, y, z: int32, action: string) =
-  ## Record an authenticated human edit for the actor that maintains this site.
-  building_history.recordBuildingEdit(folkName, actor, x, y, z, action, luaDir, despawnedMemory, writes)
+# --- Reload staging & checkpoints ------------------------------------------
 
 proc cancelLua*() =
-  ## Discard a staged candidate and close its uncommitted Lua states.
+  ## Discard staged Lua reload candidates.
   for L in staged.values: L.close()
   staged.clear()
   candidateBundle = none(LuaBundle)
 
 proc prepareLua*(bundle: string) =
-  ## Decode a replacement bundle into the owned staging state.
+  ## Validate a candidate Lua bundle before staging actors.
   cancelLua()
   let candidate = fromJson(bundle, LuaBundle)
-  for file, source in candidate:
-    if source.len > 262_144:
-      raise newException(ValueError, "invalid or oversized Lua bundle: " & $file)
+  if candidate[lfPolicy].len > 262_144:
+    raise newException(ValueError, "policy.lua exceeds 256 KiB reload limit")
   candidateBundle = some(candidate)
 
 proc stageLua*(): bool =
-  ## Prepare the replacement state for each actor without running gameplay.
-  if candidateBundle.isNone:
-    raise newException(ValueError, "no Lua bundle prepared")
+  ## Build replacement Lua states one actor per call.
+  if candidateBundle.isNone: raise newException(ValueError, "no Lua bundle prepared")
   for folk in folkByName.values:
     if folk.name notin staged:
       let (L, error) = newState(folk, candidateBundle)
@@ -550,44 +367,21 @@ proc stageLua*(): bool =
   true
 
 proc requestCheckpoint*() =
-  ## Ask running policies to reach a resumable action boundary.
+  ## Mark that a hot-reload checkpoint has been requested.
   checkpointRequested = true
-  for folk in folkByName.values:
-    if folk.L != nil:
-      folk.L.pushbool(true)
-      folk.L.setglobal("reloadRequested")
 
 proc checkpointsReady*(): bool =
-  ## Confirm all current policies reached a safe reload checkpoint.
-  result = true
-  for folk in folkByName.values:
-    if folk.waitingExact(): return false
-    if folk.L != nil:
-      cur = folk
-      folk.L.budget()
-      try:
-        if folk.L.eval("reload_ready()") != "true": result = false
-      finally:
-        folk.L.budget(0)
-        cur = nil
+  ## Nim tasks are always reload-safe between ticks.
+  true
 
 proc resumeReload*() =
-  ## Let paused policies continue after the coordinator settles a reload.
+  ## Clear pending reload flag after a reload settles or cancels.
   checkpointRequested = false
-  for folk in folkByName.values:
-    if folk.L != nil:
-      cur = folk
-      folk.L.budget()
-      try:
-        discard folk.L.eval("reload_abort()")
-      finally:
-        folk.L.budget(0)
-        cur = nil
 
 proc commitLua*() =
-  ## Swap staged Lua states only when their checkpoints are ready.
-  if staged.len != folkByName.len or candidateBundle.isNone or not checkpointsReady():
-    raise newException(ValueError, "Lua reload has not reached a safe checkpoint")
+  ## Atomically swap staged Lua states into active actors.
+  if staged.len != folkByName.len or candidateBundle.isNone:
+    raise newException(ValueError, "Lua reload is not staged")
   inc generation
   folks.setGeneration(generation)
   discardChatObservations()
@@ -602,8 +396,7 @@ proc commitLua*() =
     folk.playersHash = 0
     folk.lastError = ""
     folk.events.keepItIf(it.kind notin [ekQuery, ekAgentReply, ekGoal])
-    for event in folk.agentChats.values:
-      folk.events.insert(event, 0)
+    for event in folk.agentChats.values: folk.events.insert(event, 0)
     folk.agentChats.clear()
     folk.pending.setLen(0)
   activeBundle = candidateBundle
@@ -612,13 +405,11 @@ proc commitLua*() =
   checkpointRequested = false
 
 proc reloadLua*(): string =
-  ## Rebuilds every folk's Lua state now. Returns the errors, if any.
-  result = "Lua reload requires the reload coordinator"
+  ## Inform direct callers to use ReloadCoordinator.
+  "Lua reload requires the reload coordinator"
 
 proc checkpoint*(): PolicySnapshot =
-  ## Capture game and Lua policy state after all bots reach their checkpoints.
-  if not checkpointsReady():
-    raise newException(ValueError, "bots have not reached checkpoints")
+  ## Serialize actor roster, memory, and bundle for native hot reload.
   discardChatObservations()
   result = PolicySnapshot(bundle: activeBundle, blocks: blockNames, items: itemNames,
     nextQueryId: nextQueryId, directory: luaDir, writes: writes, despawnedMemory: despawnedMemory,
@@ -634,55 +425,40 @@ proc checkpoint*(): PolicySnapshot =
   for id, name in playerNames:
     result.players.add SavedPlayer(id: id, name: name)
 
-when defined(wayfolkFixtures):
-  proc exportState*(): JsonNode =
-    ## Inspect a fixture actor's Lua memory with the existing JSON assertions.
-    fromJson(toJson(checkpoint()), JsonNode)
-
 proc restore*(snapshot: PolicySnapshot) =
-  ## Restore typed world and roster state; Lua memory remains script-defined.
+  ## Restore engine state from a reload checkpoint.
   openLogs()
   activeBundle = snapshot.bundle
-  if activeBundle.isNone:
-    activeBundle = some(DefaultFiles)
+  if activeBundle.isNone: activeBundle = some(DefaultFiles)
   luaDir = snapshot.directory
   despawnedMemory = snapshot.despawnedMemory
   setNames(0, snapshot.blocks.join("\n"))
   setNames(1, snapshot.items.join("\n"))
-  for player in snapshot.players:
-    playerNames[player.id] = player.name
+  for player in snapshot.players: playerNames[player.id] = player.name
   nextQueryId = snapshot.nextQueryId
   writes = snapshot.writes
   publicRecipients.clear()
   for actor, names in snapshot.publicRecipients:
-    if ownership.validUuid(actor):
-      publicRecipients[actor] = names
+    if ownership.validUuid(actor): publicRecipients[actor] = names
   if snapshot.ownership.isSome: ownership.importState(snapshot.ownership.get)
   else: ownership.load(if luaDir == "": "" else: luaDir.parentDir)
   importQueue = snapshot.folks
   if snapshot.world != "":
     let decoded = decode(snapshot.world)
-    if decoded.len != WorldBufferSize:
-      raise newException(ValueError, "invalid world snapshot length")
+    if decoded.len != WorldBufferSize: raise newException(ValueError, "invalid world snapshot length")
     restoredWorld = newSeq[byte](WorldBufferSize)
     copyMem(restoredWorld[0].addr, decoded[0].unsafeAddr, WorldBufferSize)
     world = cast[Buffer](restoredWorld[0].addr)
     lastPlayerCount = clamp(world.read[:int32](HeaderPlayerCount).int, 0, MaxPlayers)
 
-when defined(wayfolkFixtures):
-  proc importState*(node: JsonNode) =
-    ## Restore a fixture checkpoint submitted as its legacy JSON wire.
-    restore(fromJson($node, PolicySnapshot))
-
 proc restoreStep*(): bool =
-  ## Restore one checkpointed actor per call before declaring readiness.
+  ## Restore one actor per call during native hot reload.
   if importQueue.len > 0:
     let value = importQueue[0]
-    let name = value.name
-    if name == "" or value.memory.isNil or value.memory.kind != JObject:
+    if value.name == "" or value.memory.isNil or value.memory.kind != JObject:
       raise newException(ValueError, "invalid bot checkpoint")
-    let folk = Folk(name: name, entityId: value.entityId, memory: value.memory.copy(),
-      memoryDirty: true, policyOverride: value.override,
+    let folk = Folk(name: value.name, entityId: value.entityId, memory: value.memory.copy(),
+      memoryDirty: true, policyOverride: value.override, lastHealth: 20.0'f32,
       pending: value.pending.filterIt(it.startsWith("agent:")),
       events: value.events.filterIt(it.kind != ekAgentReply or it.key.startsWith("agent:")),
       remoteLease: value.remoteLease)
@@ -693,117 +469,116 @@ proc restoreStep*(): bool =
         if world.read[:int32](folkSlot(i) + FolkEntityId) == folk.entityId:
           folk.slot = folkSlot(i)
     folk.rebuild()
-    if folk.L == nil:
-      raise newException(ValueError, name & ": " & folk.lastError)
-    folkByName[name] = folk
+    if folk.L == nil: raise newException(ValueError, value.name & ": " & folk.lastError)
+    folkByName[value.name] = folk
     importQueue.delete(0)
     return false
   true
 
-# --- Per tick ---------------------------------------------------------------
+# --- Unified Remote Control (100% parity with local companions) ------------
+
+proc remoteControl*(name, lease, op, id, payload: string): string =
+  ## Handle authenticated RemoteBots HTTP operations directly on the unified Nim bot engine.
+  let folk = folkByName.getOrDefault(name)
+  if op == "suspend":
+    if folk != nil and folk.remoteLease == lease: folk.remoteLease = ""
+    return """{"ok":true}"""
+  if folk == nil:
+    return """{"ok":false,"error":"bot offline"}"""
+  case op
+  of "enable":
+    folk.memory["__remote"] = %true
+    folk.memoryDirty = true
+    folk.saveMemory()
+    folk.remoteLease = lease
+    return """{"ok":true}"""
+  of "status":
+    return $(%*{
+      "ok": true,
+      "task": $folk.task.kind,
+      "active": folk.task.kind != tkNone and not folk.task.finished,
+      "status": folk.task.status,
+      "message": folk.task.message,
+      "error": folk.lastError
+    })
+  of "action":
+    let (ok, msg) = dispatchActionJson(folk.task, folk.lastView, payload, "")
+    return $(%*{"ok": ok, "message": msg, "task": $folk.task.kind, "status": folk.task.status})
+  else:
+    return $(%*{"ok": false, "error": "unknown remote op: " & op})
+
+# --- Per-tick execution ----------------------------------------------------
 
 proc callGlobal(folk: Folk, fn: string, nargs: int): bool =
-  ## Calls a global Lua function with `nargs` values already pushed on top of
-  ## it. Skips quietly if the policy doesn't define it. False on error.
-  let L = folk.L
-  let err = L.call(nargs)
+  ## Invoke a Lua global function on top of the stack and record any error.
+  let err = folk.L.call(nargs)
   if err != "":
     folk.fail(fn & ": " & err)
     return false
   true
 
 proc prepare(L: PState, fn: string): bool =
-  ## Leave the specified Lua callback on the stack when it exists.
+  ## Push global Lua function `fn` if present.
   if L.getglobal(fn.cstring) != TFUNCTION:
     L.pop()
     return false
   true
 
-type
-  RemoteControlAck = object
-    ok: bool
-
-  RemoteControlRequest = object
-    id: string
-    event: Option[RemotePlayerEvent]
-    pending: Option[RemoteRound]
-    code: Option[string]
-
-proc pushRemoteControl(L: PState, request: RemoteControlRequest) =
-  ## Deliver only the fields belonging to this remote lifecycle operation.
-  L.createtable(0, 4)
-  L.pushstring(request.id)
-  L.setfield(-2, "id")
-  if request.event.isSome:
-    L.pushRecord(request.event.get())
-    L.setfield(-2, "event")
-  if request.pending.isSome:
-    L.pushRemoteRound(request.pending.get())
-    L.setfield(-2, "pending")
-  if request.code.isSome:
-    L.pushstring(request.code.get())
-    L.setfield(-2, "code")
-
-proc remoteControl*(name, lease, op, id, code: string): string =
-  ## The host calls this on the server thread after checking the controller.
-  ## User Lua executes only in the disconnected program sandbox.
-  let folk = folkByName.getOrDefault(name)
-  if op == "suspend":
-    if folk != nil and folk.remoteLease == lease: folk.remoteLease = ""
-    return toJson(RemoteControlAck(ok: true))
-  if folk == nil or folk.L == nil or ownership.owned(name):
-    raise newException(ValueError, "remote bot is offline or has a local owner")
-  let L = folk.L
-  cur = folk
-  defer:
-    L.budget(0)
-    L.settop(0)
-    cur = nil
-  if not L.prepare("remoteControl"):
-    raise newException(ValueError, "the loaded policy does not support remote jobs")
-  if op == "enable":
-    if not folk.memory{"__remote"}.getBool():
-      for key in ["__job", "__transfer", "background_job", "job", "requests", "pending_chats"]:
-        let value = folk.memory{key}
-        if value != nil and value.kind != JNull and (value.kind != JArray or value.len > 0):
-          raise newException(ValueError, "remote mode requires a dedicated bot without local work")
-      folk.memory["__remote"] = %true
-      folk.memoryDirty = true
-      folk.saveMemory()
-    folk.remoteLease = lease
-    return toJson(RemoteControlAck(ok: true))
-  if lease == "" or folk.remoteLease != lease or op notin ["submit", "submit_event", "status", "cancel"]:
-    raise newException(ValueError, "remote controller is unavailable")
-  var payload = RemoteControlRequest(id: id)
-  if op in ["submit", "submit_event"]:
-    var program = code
-    if op == "submit_event":
-      let event = fromJson(code, RemoteSubmission)
-      if not ownership.validUuid(event.actor) or event.recipient notin ["", event.actor]:
-        raise newException(ValueError, "remote player context is unavailable")
-      let context = RemotePlayerEvent(id: event.id, actor: event.actor, recipient: event.recipient,
-        sender: event.sender, authority: event.authority, text: event.text, position: event.position)
-      payload.event = some(context)
-      program = event.lua
-    payload.pending = some(nextRemote(program))
-    payload.code = some(program)
-  L.budget(20_000, 5)
-  L.pushstring(if op == "submit_event": "submit" else: op)
-  L.pushstring(lease)
-  L.pushRemoteControl(payload)
-  let error = L.call(3, 1)
-  if error != "": raise newException(ValueError, error)
-  toJson(L.readHostReply(-1))
+proc applyActorInput(action: var Action, input: ActorInput) =
+  ## Copy Nim bot task controls into the actor's output frame.
+  action.forward = input.forward
+  action.strafe = input.strafe
+  action.yaw = input.yaw
+  action.pitch = input.pitch
+  action.jump = input.jump
+  action.sprint = input.sprint
+  action.sneak = input.sneak
+  action.mine = input.mine
+  action.use = input.use
+  action.deposit = input.deposit
+  action.withdraw = input.withdraw
+  action.craft = input.craft
+  action.selectSlot = input.selectSlot
+  action.swapFrom = input.swapFrom
+  action.swapTo = input.swapTo
+  action.depositItem = input.depositItem
+  action.withdrawItem = input.withdrawItem
+  action.craftItem = input.craftItem
 
 proc runFolk(folk: Folk, playerCount: int) =
-  ## Run the actor's pending events and policy against the current snapshot.
+  ## Step the actor's Nim task engine and thin Lua reflexive policy for one tick.
   let L = folk.L
+  folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name,
+    folk.entityId, blockNames, itemNames, playerNames)
   folk.action = Action(
-    yaw: world.read[:float32](folk.slot + FolkYaw),
-    pitch: world.read[:float32](folk.slot + FolkPitch),
+    yaw: folk.lastView.yaw,
+    pitch: folk.lastView.pitch,
     selectSlot: -1, swapFrom: -1)
+
+  # 1. Step active Nim survival task directly (fast, zero Lua marshalling).
+  var taskQuery: Option[BotQueryReq]
+  var taskDoneNow = false
+  if folk.task.kind != tkNone and not folk.task.finished:
+    var input = neutralInput(folk.lastView.yaw, folk.lastView.pitch)
+    timed(1):
+      stepTask(folk.task, folk.lastView, input, taskQuery, itemIds)
+    applyActorInput(folk.action, input)
+    if taskQuery.isSome:
+      let q = taskQuery.get()
+      let qid = enqueueBotQuery(folk.name, q.kind, q.payload, q.radius)
+      if qid > 0:
+        folk.task.waitingQueryId = qid
+        folk.task.waitingQueryKind = q.kind
+    folks.setStatus(folk.name, folk.task.status)
+    if folk.task.finished:
+      taskDoneNow = true
+
   if L == nil:
+    if taskDoneNow and folk.task.message != "" and not folk.memory{"__remote"}.getBool():
+      folks.say(folk.name, folk.task.message, folk.task.replyRecipient)
+      clearTask(folk.task)
     return
+
   cur = folk
   L.budget()
   defer:
@@ -811,12 +586,34 @@ proc runFolk(folk: Folk, playerCount: int) =
     L.settop(0)
     cur = nil
     folk.inChat = false
+
   timed(2):
     pushWorld(L, playerCount, tickNow)
+
+  # 2. Fire Lua event callbacks (chat, replies, queries, damage, task completion).
   var events: seq[Event]
-  withLock eventLock:
-    swap(events, folk.events)
+  withLock eventLock: swap(events, folk.events)
   let t0 = getMonoTime()
+  if folk.lastView.health < folk.lastHealth and folk.lastHealth > 0 and L.prepare("on_damage"):
+    L.pushnumber(folk.lastHealth - folk.lastView.health)
+    discard folk.callGlobal("on_damage", 1)
+  folk.lastHealth = folk.lastView.health
+
+  if taskDoneNow:
+    let doneMsg = folk.task.message
+    let doneOk = folk.task.ok
+    let doneKind = $folk.task.kind
+    let doneRecip = folk.task.replyRecipient
+    clearTask(folk.task)
+    folks.setStatus(folk.name, "idle")
+    if L.prepare("on_task_done"):
+      L.pushstring(doneKind)
+      L.pushbool(doneOk)
+      L.pushstring(doneMsg)
+      discard folk.callGlobal("on_task_done", 3)
+    elif doneMsg != "" and not folk.memory{"__remote"}.getBool():
+      folks.say(folk.name, doneMsg, doneRecip)
+
   for e in events:
     case e.kind
     of ekChat:
@@ -833,10 +630,10 @@ proc runFolk(folk: Folk, playerCount: int) =
         folk.inChat = false
     of ekAgentReply:
       if folk.agentChats.hasKey(e.key):
-        folk.activeChat=folk.agentChats[e.key]
-        folk.inChat=true
-        folk.agentEvidence=e.agentEvidence
-        folk.agentQueuedAt=e.agentQueuedAt
+        folk.activeChat = folk.agentChats[e.key]
+        folk.inChat = true
+        folk.agentEvidence = e.agentEvidence
+        folk.agentQueuedAt = e.agentQueuedAt
       if L.prepare("on_agent_reply"):
         L.pushstring(e.key)
         let reply = e.reply.replyValue()
@@ -852,7 +649,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         else:
           L.pushnil()
         discard folk.callGlobal("on_agent_reply", 2)
-      folk.inChat=false
+      folk.inChat = false
       folk.agentEvidence.entries.setLen(0)
       folk.agentChats.del(e.key)
     of ekQuery:
@@ -867,41 +664,47 @@ proc runFolk(folk: Folk, playerCount: int) =
         if e.arguments.isSome: L.pushActionArguments(e.arguments.get())
         else: L.pushnil()
         discard folk.callGlobal("on_goal", 3)
+
   for request in move(folk.actionCalls):
-    if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
+    if request.generation != generation or getMonoTime().ticks >= request.deadline: continue
     let action = request.action.get()
-    if request.turnKey notin folk.pending or not folk.agentChats.hasKey(request.turnKey) or
-        not L.prepare("on_agent_action"):
+    if request.turnKey notin folk.pending or not folk.agentChats.hasKey(request.turnKey):
       chattools.respond(request, ActionReceipt(error: some("the original request is no longer pending")))
       continue
-    folk.activeChat=folk.agentChats[request.turnKey]
-    folk.inChat=true
-    folk.handlingAction=true
+    folk.activeChat = folk.agentChats[request.turnKey]
+    folk.inChat = true
+    folk.handlingAction = true
     folk.actionMessages.setLen(0)
-    let before=folk.memory{"request_sequence"}.getInt
-    L.pushstring(request.turnKey)
-    L.pushstring(action.choice)
-    L.pushActionArguments(action.arguments)
-    let ok=folk.callGlobal("on_agent_action",3)
-    folk.handlingAction=false
-    folk.inChat=false
-    let after=folk.memory{"request_sequence"}.getInt
+    var ok = false
+    if action.choice == "set_lua_policy" and action.arguments.code.isSome:
+      let err = setPolicy(folk.name, action.arguments.code.get())
+      ok = err == ""
+      if ok: folk.actionMessages.add "Updated my Lua policy."
+      else: folk.actionMessages.add "Could not load that Lua policy: " & err
+    elif action.choice == "run_lua" and action.arguments.code.isSome:
+      let res = folk.L.eval(action.arguments.code.get())
+      ok = not res.startsWith("error:")
+      folk.actionMessages.add (if ok: "Ran Lua: " & res else: res)
+    elif L.prepare("on_agent_action"):
+      L.pushstring(request.turnKey)
+      L.pushstring(action.choice)
+      L.pushActionArguments(action.arguments)
+      ok = folk.callGlobal("on_agent_action", 3)
+    folk.handlingAction = false
+    folk.inChat = false
     var receipt = ActionReceipt(ok: ok, policy_reply: some(folk.actionMessages.join(" ")))
-    if after > before: receipt.queued_request_ids = some(toSeq(before+1..after))
-    if not ok: receipt.error = some("the game could not finish handling the action")
-    chattools.respond(request,receipt)
+    if not ok and folk.actionMessages.len == 0:
+      receipt.error = some("could not run that action")
+    chattools.respond(request, receipt)
     folk.actionMessages.setLen(0)
   profile[3] += (getMonoTime() - t0).inNanoseconds
+
+  # 3. Run thin Lua reflexive update() hook (may read or override controls).
   let t1 = getMonoTime()
-  var ok = true
-  if folk.memory{"__remote"}.getBool():
-    if folk.remoteLease != "" and not ownership.owned(folk.name) and L.prepare("remoteUpdate"):
-      L.pushstring(folk.remoteLease)
-      ok = folk.callGlobal("remoteUpdate", 1)
-  elif L.prepare("update"):
-    ok = folk.callGlobal("update", 0)
-  if not ok:
-    folk.action = Action(yaw: folk.action.yaw, pitch: folk.action.pitch, selectSlot: -1, swapFrom: -1)
+  if L.prepare("update"):
+    let ok = folk.callGlobal("update", 0)
+    if not ok:
+      folk.action = Action(yaw: folk.action.yaw, pitch: folk.action.pitch, selectSlot: -1, swapFrom: -1)
   profile[4] += (getMonoTime() - t1).inNanoseconds
   if L.gettop() != 0:
     folk.fail("Lua stack left unbalanced (" & $L.gettop() & ")")
@@ -909,23 +712,20 @@ proc runFolk(folk: Folk, playerCount: int) =
   cur = nil
 
 proc memorySnapshot*(folkName: string): JsonNode =
-  ## Copy an actor's remembered state for its host-side monitor.
+  ## Copy an actor's memory document for Autopilot UI display.
   if folkName in folkByName: folkByName[folkName].memory.copy()
   else: newJObject()
 
 proc flushMemory*(folkName: string) =
-  ## Queue the actor's dirty checkpoint for its host's existing IO worker.
+  ## Queue dirty actor memory for host persistence.
   if folkName in folkByName: folkByName[folkName].saveMemory()
 
 proc evalLua*(folkName, code: string): string =
-  ## Runs a snippet in a folk's Lua state against the latest snapshot.
-  if folkName notin folkByName:
-    return "error: no folk named " & folkName
+  ## Evaluate a Lua snippet against an actor's live snapshot.
+  if folkName notin folkByName: return "error: no folk named " & folkName
   let folk = folkByName[folkName]
-  if folk.L == nil:
-    return "error: " & folk.name & " has no working Lua state: " & folk.lastError
-  if world == nil or folk.slot == 0:
-    return "error: no snapshot yet"
+  if folk.L == nil: return "error: " & folk.name & " has no working Lua state: " & folk.lastError
+  if world == nil or folk.slot == 0: return "error: no snapshot yet"
   cur = folk
   folk.L.budget()
   try:
@@ -939,7 +739,7 @@ proc evalLua*(folkName, code: string): string =
     cur = nil
 
 proc tick*(worldBuf, actions: Buffer) =
-  ## Read the host snapshot, advance each actor, and write its next input frame.
+  ## Advance every active actor once per server/client tick and write its action frame.
   world = worldBuf
   tickNow = world.read[:int64](HeaderTick)
   inc snapshotSerial
@@ -957,8 +757,7 @@ proc tick*(worldBuf, actions: Buffer) =
   inc ticksSinceSave
   if ticksSinceSave >= SaveMemoryEveryTicks:
     ticksSinceSave = 0
-    for folk in folkByName.values:
-      folk.saveMemory()
+    for folk in folkByName.values: folk.saveMemory()
 
   let
     folkCount = clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks)

@@ -1,3 +1,5 @@
+## Read-only world tools and worker-to-game tool mailbox for LLM conversations.
+
 import
   std/[monotimes, options, os],
   jsony,
@@ -15,6 +17,7 @@ type
     recipient*: string
     turnKey*: string
     action*: Option[GameAction]
+
   ToolResult = object
     id, generation: int
     observation: Option[ReadOutcome]
@@ -31,40 +34,29 @@ var
   sequence: int
 
 proc referenceDefinition*(): FunctionTool =
-  ## Describe the bundled reference without exposing any game-thread reads.
+  ## Expose bundled Minecraft 1.20.1 reference lookup.
   lookupTool()
 
 proc definitions*(): seq[FunctionTool] =
-  ## Describe the tools available to server companions.
+  ## Describe the clean read-only tools available to companions.
   @[
     functionTool(ChestReadTool,
-      "Answer a question about how much is stored or what types are available. Count the requested item directly in every loaded chest inventory. Report the observed counts, including the breakdown for pickaxes or seeds. If naming the source, say the chests. Shared, private, registered and tracked are not categories of this count. Use a fresh result for stock follow-ups.",
-      [("item", stringArgument("The requested Minecraft item ID or the group pickaxes or seeds."))],
+      "Count an item across all ordinary loaded Minecraft chests (no registration or permissions needed). Pass empty string for all items, or an item ID like wheat, oak_log, cobblestone, pickaxes, or seeds.",
+      [("item", stringArgument("Minecraft item ID, pickaxes, seeds, or empty string for everything."))],
       ["item"]),
-    functionTool("inspect_farm",
-      "Observe planted wheat and mature crops, and sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",
-      [], []),
     functionTool("inspect_self",
-      "Read your current task, mode, position, carried inventory and queued player requests. Distinguish active work, paused work, requests in the queue, pending interpretations and completed work. Your position is the bot's position.",
+      "Read your current position, carried inventory, and active task or mode.",
       [], []),
-    functionTool("inspect_villagers",
-      "Look for visible villagers and wandering traders without starting a trade.",
-      [("scope", stringArgument("Use nearby for the immediate surroundings. Use visible (default) to look farther from your current position.")),
-       ("include_details", ArgumentSchema(`type`: "boolean", description: some(
-         "True when the player needs exact positions, distances or entity details. Omit for ordinary sightings.")))], []),
     functionTool("inspect_livestock",
-      "Look for visible cows, sheep and chickens from where you are.",
-      [("scope", stringArgument("Use nearby for the immediate surroundings. Use visible (default) to look farther from your current position.")),
+      "Look for visible cows, sheep, and chickens nearby.",
+      [("scope", stringArgument("nearby or visible (default).")),
        ("include_details", ArgumentSchema(`type`: "boolean", description: some(
-         "True when the player needs exact positions, distances or entity details. Omit for ordinary sightings.")))], []),
-    functionTool("inspect_settlement",
-      "Read known buildings and their materials, entrances, road progress, storage labels and player-requested buildings. Labels describe organization. Distinguish requested materials and unfinished work from actual buildings.",
-      [], []),
+         "True for exact coordinates and distances.")))], []),
     functionTool("lookup_recipe",
-      "Answer a question about how an item is crafted or what ingredients it needs. Use the active recipe manager's layout and report the observed shape. Ingredient and output counts refer to one craft. A requested crafting action handles its own recipe and materials.",
+      "Look up how an item is crafted in Minecraft 1.20.1 from the active recipe manager.",
       [("item", stringArgument("Exact Minecraft output item ID.")),
        ("include_layout", ArgumentSchema(`type`: "boolean", description: some(
-         "True for how to craft, including the arrangement and empty cells. False for ingredient or output counts alone.")))],
+         "True for crafting grid arrangement, false for ingredient counts only.")))],
       ["item", "include_layout"]),
     referenceDefinition()
   ]
@@ -74,54 +66,54 @@ proc start*() =
   if opened: return
   requests.open()
   results.open()
-  sequence=0
-  opened=true
+  sequence = 0
+  opened = true
 
 proc shutdown*() =
-  ## Dispose mailboxes only after the chat worker has stopped.
+  ## Dispose mailboxes after the chat worker has stopped.
   if not opened: return
   while requests.tryRecv().dataAvailable: discard
   while results.tryRecv().dataAvailable: discard
   requests.close()
   results.close()
-  requests=default(Channel[ToolRequest])
-  results=default(Channel[ToolResult])
-  opened=false
+  requests = default(Channel[ToolRequest])
+  results = default(Channel[ToolResult])
+  opened = false
 
 proc poll*(): seq[ToolRequest] =
-  ## Drain bounded requests on the game thread.
+  ## Drain bounded tool requests on the game thread.
   if not opened: return
-  for _ in 0..<4:
-    let item=requests.tryRecv()
+  for _ in 0 ..< 4:
+    let item = requests.tryRecv()
     if not item.dataAvailable: break
     result.add item.msg
 
 proc respond*(request: ToolRequest, observation: ReadOutcome) =
-  ## Deliver the game observation without serializing it through the worker mailbox.
+  ## Deliver a typed observation outcome back to the worker thread.
   if not opened: return
   results.send(ToolResult(id: request.id, generation: request.generation, observation: some(observation)))
 
 proc respond*(request: ToolRequest, action: ActionReceipt) =
-  ## Return an action receipt across the worker mailbox as a typed value.
+  ## Deliver an action receipt back to the worker thread.
   if not opened: return
   results.send(ToolResult(id: request.id, generation: request.generation, action: some(action)))
 
 proc waitForTool(request: sink ToolRequest, exchangeDeadline: int64): ToolResult =
-  ## Wait off the game thread for the original request within its fixed deadline.
+  ## Wait off the game thread for the matching response within its deadline.
   inc sequence
   request.id = sequence
-  let deadline=getMonoTime().ticks+MaxToolWaitMs.int64*1_000_000
-  request.deadline = if exchangeDeadline>0:min(deadline,exchangeDeadline) else:deadline
+  let deadline = getMonoTime().ticks + MaxToolWaitMs.int64 * 1_000_000
+  request.deadline = if exchangeDeadline > 0: min(deadline, exchangeDeadline) else: deadline
   requests.send(request)
-  while getMonoTime().ticks<request.deadline:
-    let item=results.tryRecv()
-    if item.dataAvailable and item.msg.id==request.id and item.msg.generation==request.generation:
+  while getMonoTime().ticks < request.deadline:
+    let item = results.tryRecv()
+    if item.dataAvailable and item.msg.id == request.id and item.msg.generation == request.generation:
       return item.msg
     sleep(2)
 
 proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
     recipient = ""): ReadOutcome =
-  ## Read the typed observation supplied by the original world tool.
+  ## Request a typed world read from the game thread.
   if arguments.len > 4096: return failedRead("tool arguments exceed size limit", none(bool))
   var read: ReadCall
   try: read = readCall(name, arguments)
@@ -131,7 +123,7 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
   receipt.observation.get(failedRead("the game did not return an observation in time"))
 
 proc observationWire*(observation: var ReadOutcome): string =
-  ## Serialize for the model and retain the established bound on the outgoing result.
+  ## Serialize an observation with its existing result size bound.
   result = toJson(observation)
   if result.len > MaxToolResultBytes:
     observation = failedRead("observation exceeds result size limit", none(bool))
@@ -139,13 +131,13 @@ proc observationWire*(observation: var ReadOutcome): string =
 
 proc perform*(folk: string, action: GameAction, generation: int,
     recipient, turnKey: string): ActionReceipt =
-  ## Run the already validated action for the original pending conversation.
+  ## Execute a validated game action on the game thread and return its receipt.
   if toJson(action).len > 4096:
     return ActionReceipt(error: some("tool arguments exceed size limit"))
   let receipt = waitForTool(ToolRequest(folk: folk, action: some(action),
     generation: generation, recipient: recipient, turnKey: turnKey), 0)
   if receipt.action.isNone:
-    return ActionReceipt(error: some("the game did not return an observation in time"), complete: some(false))
+    return ActionReceipt(error: some("the game did not respond in time"), complete: some(false))
   result = receipt.action.get()
   if toJson(result).len > MaxToolResultBytes:
-    result = ActionReceipt(error: some("observation exceeds result size limit"))
+    result = ActionReceipt(error: some("action result exceeds size limit"))

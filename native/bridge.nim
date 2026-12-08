@@ -69,9 +69,7 @@ const
   PlayerLookY* = 36
   PlayerLookZ* = 40
   PlayerLookBlock* = 44  ## int32 block registry id
-  PlayerLookStorageHi* = 48 ## uint64 of the looked-at chest UUID, zero pair = none
-  PlayerLookStorageLo* = 56 ## uint64
-  PlayerSlotSize* = 64
+  PlayerSlotSize* = 48
 
   FolksOffset* = HeaderSize
   PlayersOffset* = FolksOffset + MaxFolks * FolkSlotSize

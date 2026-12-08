@@ -424,26 +424,22 @@ public class FolkPlayer extends ServerPlayer {
             if (!kind.equals("inspect") && pos.distSqr(blockPosition()) > 24 * 24) {
                 throw new IllegalArgumentException("block is outside observation range");
             }
-            if (kind.equals("inspect") && request.has("storageId")) {
-                if (!level.dimension().equals(Level.OVERWORLD) || !isSharedChest(state)
-                    || state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
-                    || !(level.getBlockEntity(pos) instanceof ChestBlockEntity chest)
-                    || !matchesStorageId(chest, request.get("storageId"))) {
-                    throw new IllegalArgumentException("the registered food chest was replaced or joined to another chest");
-                }
-            }
             if (kind.equals("interact")) {
-                BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
                 String action = request.get("action").getAsString();
-                if (target == null || (!action.equals("placeOrdinaryBlock") && !target.getBlockPos().equals(pos)))
-                    throw new IllegalArgumentException("interaction target is not in sight and reach");
+                if (!inReach(pos)) {
+                    throw new IllegalArgumentException("interaction target is out of reach");
+                }
+                BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
                 switch (action) {
+                    case "placeBlock" -> placeSurvivalBlock(level, pos, request.get("item").getAsString());
                     case "openDoor" -> {
                         if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
                             throw new IllegalArgumentException("door is missing");
                         }
                         if (!state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
-                            gameMode.useItemOn(this, level, getMainHandItem(), InteractionHand.MAIN_HAND, target);
+                            BlockHitResult doorHit = target != null && target.getBlockPos().equals(pos)
+                                ? target : new BlockHitResult(pos.getCenter(), Direction.NORTH, pos, false);
+                            gameMode.useItemOn(this, level, getMainHandItem(), InteractionHand.MAIN_HAND, doorHit);
                             swing(InteractionHand.MAIN_HAND, true);
                         }
                     }
@@ -575,13 +571,6 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("storedFuelTicks",Math.max(0,net.minecraftforge.common.ForgeHooks.getBurnTime(fuel,net.minecraft.world.item.crafting.RecipeType.SMELTING))*fuel.getCount());
             }
             Container container = containerAt(level, pos);
-            if (kind.equals("inspect") && isSharedChest(state)) {
-                result.addProperty("exactStackTransfer", true);
-                result.addProperty("containerProtected", container == null);
-                if (container == null) return result.toString();
-                UUID id = pos.distSqr(blockPosition()) <= 24 * 24 ? observeStorageId(level, pos) : null;
-                if (id != null) result.addProperty("storageId", id.toString());
-            }
             if (container != null) {
                 result.addProperty("containerSlots", container.getContainerSize());
                 // Vanilla only returns a CompoundContainer for a connected pair.
@@ -645,33 +634,65 @@ public class FolkPlayer extends ServerPlayer {
         return data.contains(RandomizableContainerBlockEntity.LOOT_TABLE_TAG) || !data.getString(LockCode.TAG_LOCK).isEmpty();
     }
 
-    private static final String STORAGE_ID = "wayfolk_storage_id";
-
-    private static boolean isSharedChest(BlockState state) {
-        return state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST);
-    }
-
-    /** Identify a seen chest for a new registration, not a coordinate-only legacy entry. */
-    static UUID observeStorageId(ServerLevel level, BlockPos pos) {
-        if (!level.dimension().equals(Level.OVERWORLD)) return null;
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null || !isSharedChest(chunk.getBlockState(pos))
-            || !(chunk.getBlockEntity(pos) instanceof ChestBlockEntity chest) || chest.isRemoved()
-            || protectedStorage(chest)) return null;
-        var data = chest.getPersistentData();
-        if (!data.hasUUID(STORAGE_ID)) {
-            data.putUUID(STORAGE_ID, UUID.randomUUID());
-            // No comparator/neighbor update or virtual container opening for this marker.
-            chunk.setUnsaved(true);
+    /** Place a carried block item at pos using ordinary survival placement on a nearby support face. */
+    private void placeSurvivalBlock(ServerLevel level, BlockPos pos, String itemName) {
+        String keyName = itemName.contains(":") ? itemName : "minecraft:" + itemName;
+        ResourceLocation id = ResourceLocation.tryParse(keyName);
+        if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
+            throw new IllegalArgumentException("unknown block item: " + itemName);
         }
-        return data.getUUID(STORAGE_ID);
-    }
-
-    private static boolean matchesStorageId(ChestBlockEntity chest, com.google.gson.JsonElement expected) {
-        if (chest.isRemoved() || expected == null || !expected.isJsonPrimitive()
-            || !expected.getAsJsonPrimitive().isString()) return false;
-        var data = chest.getPersistentData();
-        return data.hasUUID(STORAGE_ID) && data.getUUID(STORAGE_ID).toString().equals(expected.getAsString());
+        Item wanted = BuiltInRegistries.ITEM.get(id);
+        if (!(wanted instanceof net.minecraft.world.item.BlockItem blockItem)) {
+            throw new IllegalArgumentException("not a placeable block item: " + itemName);
+        }
+        Inventory inv = getInventory();
+        int slot = -1;
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack s = inv.items.get(i);
+            if (!s.isEmpty() && s.is(wanted) && !Survival.custom(s)) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) throw new IllegalArgumentException("missing item in inventory: " + itemName);
+        if (slot >= Inventory.getSelectionSize()) {
+            ItemStack swap = inv.items.get(0);
+            inv.items.set(0, inv.items.get(slot));
+            inv.items.set(slot, swap);
+            slot = 0;
+        }
+        inv.selected = slot;
+        ItemStack stack = inv.getItem(slot);
+        BlockState existing = level.getBlockState(pos);
+        if (existing.is(blockItem.getBlock())) return;
+        // Find an adjacent solid support block face (preferring below, then horizontals, then above).
+        Direction[] order = {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP};
+        BlockHitResult hit = null;
+        for (Direction dir : order) {
+            BlockPos support = pos.relative(dir);
+            if (!level.getBlockState(support).isAir()) {
+                Direction face = dir.getOpposite();
+                net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
+                    .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+                BlockHitResult candidate = new BlockHitResult(hitPos, face, support, false);
+                var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, candidate);
+                if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) {
+                    hit = candidate;
+                    break;
+                }
+            }
+        }
+        if (hit == null) {
+            BlockHitResult fallback = new BlockHitResult(pos.getCenter(), Direction.UP, pos, false);
+            var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, fallback);
+            if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) hit = fallback;
+        }
+        if (hit == null) throw new IllegalArgumentException("no valid support face to place " + itemName + " at " + pos);
+        gameMode.useItemOn(this, level, stack, InteractionHand.MAIN_HAND, hit);
+        swing(InteractionHand.MAIN_HAND, true);
+        if (!level.getBlockState(pos).is(blockItem.getBlock())) {
+            throw new IllegalStateException("block was not placed at " + pos);
+        }
     }
 
     /** Vanilla digging tools, lowest tier first, checked against an observed block. */
@@ -734,7 +755,6 @@ public class FolkPlayer extends ServerPlayer {
     }
 
     private int transfer(BlockPos pos, JsonObject request) {
-        if (request.has("exactStack")) return transferExactFood(pos, request);
         Container container = containerAt(serverLevel(), pos);
         if (container == null) throw new IllegalArgumentException("target is not a container");
         ResourceLocation key = ResourceLocation.tryParse(request.get("item").getAsString());
@@ -802,70 +822,6 @@ public class FolkPlayer extends ServerPlayer {
             swing(InteractionHand.MAIN_HAND, true);
         }
         return moved;
-    }
-
-    /** Move one exact ordinary food stack, or leave both inventories unchanged. */
-    private int transferExactFood(BlockPos pos, JsonObject request) {
-        ServerLevel level = serverLevel();
-        BlockState state = level.getBlockState(pos);
-        JsonObject expected = request.getAsJsonObject("exactStack");
-        if (!level.dimension().equals(Level.OVERWORLD) || !(state.getBlock() instanceof ChestBlock chest)
-                || !BuiltInRegistries.BLOCK.getKey(chest).getPath().equals(expected.get("block").getAsString())
-                || state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
-                || !isSharedChest(state) || !(level.getBlockEntity(pos) instanceof ChestBlockEntity container)
-                || !matchesStorageId(container, expected.get("storageId")) || protectedStorage(container)
-                || ChestBlock.getContainer(chest, state, level, pos, false) != container) {
-            throw new IllegalArgumentException("the exact food chest changed or cannot be opened");
-        }
-        ResourceLocation id = ResourceLocation.tryParse(request.get("item").getAsString());
-        if (id == null || !id.getNamespace().equals("minecraft") || !BuiltInRegistries.ITEM.containsKey(id)
-                || !BuiltInRegistries.ITEM.get(id).isEdible()) {
-            throw new IllegalArgumentException("exact food transfer needs an ordinary vanilla food item");
-        }
-        Item item = BuiltInRegistries.ITEM.get(id);
-        int slot = requestInt(request, "slot"), count = requestInt(request, "count");
-        int before = requestInt(expected, "count"), max = requestInt(expected, "maxCount");
-        var restoreFlag = expected.get("restore");
-        if (restoreFlag == null || !restoreFlag.isJsonPrimitive() || !restoreFlag.getAsJsonPrimitive().isBoolean()
-                || slot < 0 || slot >= container.getContainerSize() || count < 1 || count > 64
-                || max != new ItemStack(item).getMaxStackSize() || before < 0 || before > max) {
-            throw new IllegalArgumentException("invalid exact food stack contract");
-        }
-        boolean restore = restoreFlag.getAsBoolean();
-        ItemStack inChest = container.getItem(slot);
-        if (before == 0 ? !inChest.isEmpty() : !inChest.is(item) || Survival.custom(inChest) || inChest.getCount() != before) {
-            throw new IllegalArgumentException("the exact food chest slot changed");
-        }
-        Inventory carried = getInventory();
-        switch (request.get("direction").getAsString()) {
-            case "withdraw" -> {
-                int empty = carried.getFreeSlot();
-                if (restore || before < count || request.has("fromSlot") || empty < 0
-                        || carried.items.stream().anyMatch(s -> s.is(item)) || getOffhandItem().is(item)) {
-                    throw new IllegalArgumentException("cannot take the exact stack into empty custody");
-                }
-                carried.setItem(empty, container.removeItem(slot, count));
-            }
-            case "deposit" -> {
-                int from = requestInt(request, "fromSlot");
-                if (from < 0 || from >= carried.items.size() || (!restore && before == 0)
-                        || before + count > Math.min(max, container.getMaxStackSize())) {
-                    throw new IllegalArgumentException("the exact food destination has no matching merge room");
-                }
-                ItemStack stack = carried.getItem(from);
-                if (!stack.is(item) || Survival.custom(stack) || stack.getCount() != count || !container.canPlaceItem(slot, stack)) {
-                    throw new IllegalArgumentException("the exact carried food stack changed");
-                }
-                if (inChest.isEmpty()) container.setItem(slot, stack.copy());
-                else inChest.grow(count);
-                carried.setItem(from, ItemStack.EMPTY);
-            }
-            default -> throw new IllegalArgumentException("invalid exact food transfer direction");
-        }
-        container.setChanged();
-        carried.setChanged();
-        swing(InteractionHand.MAIN_HAND, true);
-        return count;
     }
 
     /**

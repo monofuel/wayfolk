@@ -99,14 +99,6 @@ public final class Folks {
         KNOWN_IDENTITIES.put(player.getGameProfile().getName().toLowerCase(Locale.ROOT), player.identityName());
     }
 
-    /** Include administratively despawned bots when preserving human edits. */
-    static Set<String> buildingEditRecipients(net.minecraft.server.level.ServerLevel level) {
-        for (FolkPlayer folk : FOLKS.values()) rememberName(folk);
-        Set<String> result = new java.util.LinkedHashSet<>();
-        KNOWN_LEVELS.forEach((identity, knownLevel) -> { if (knownLevel == level) result.add(identity); });
-        return result;
-    }
-
     /** Returns false if the name is taken. */
     public static boolean spawn(MinecraftServer server, String name) {
         if (ReloadCoordinator.detached()) throw new IllegalStateException("Wayfolk reload in progress; spawn after it finishes");

@@ -309,11 +309,6 @@ proc onPublicChat(senderId: int32, sender, text, actor: string) {.raises: [Wayfo
     policy.heard(senderId,sender,text,actor)
     folks.onChat(sender,text)
 
-proc onBuildingEdit(folk, actor: string, x, y, z: int32, action: string) {.raises: [WayfolkError].} =
-  ## Forward one human block break or place (or "overflow" after lost events)
-  ## for a live bot whose level contains the edited cell.
-  guard policy.recordBuildingEdit(folk, actor, x, y, z, action)
-
 proc bindBuffers(world: pointer, worldLen: int, actions: pointer, actionsLen: int) {.raises: [WayfolkError].} =
   ## Bind Java's direct world and action buffers after validating the shared ABI sizes.
   guard brain.bindBuffers(world, worldLen, actions, actionsLen)
@@ -438,8 +433,6 @@ exportConsts:
   PlayerLookY
   PlayerLookZ
   PlayerLookBlock
-  PlayerLookStorageHi
-  PlayerLookStorageLo
   PlayerSlotSize
   FolksOffset
   PlayersOffset
@@ -542,7 +535,6 @@ exportProcs:
   cancelLua
   pendingWrites
   takeWrite
-  onBuildingEdit
 
 when defined(wayfolkAutopilot):
   import std/[math, options, tables], navigation, policy/pilot_monitor

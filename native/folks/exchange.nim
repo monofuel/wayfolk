@@ -71,16 +71,24 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): Func
     ("shape", ArgumentSchema(`type`: "string", `enum`: some(@["pyramid", "platform", "wall"]))),
     ("width", integerArgument(1, 9)), ("height", integerArgument(1, 5)),
     ("depth", integerArgument(1, 9))], ["shape", "width", "height", "depth"])
-  var properties = @[("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
+  var properties = @[
+    ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
     ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
-      description: some("Name explicitly supplied for the action, such as a named place."))),
+      description: some("Optional name, such as a player name, bot name, or chest label."))),
+    ("building", ArgumentSchema(`type`: "string", maxLength: some(64),
+      description: some("Building kind for build_building: house, crafting_building, or storage_building."))),
+    ("count", integerArgument(1, MaxRequestedCount)),
+    ("destination", ArgumentSchema(`type`: "string", maxLength: some(160),
+      description: some("Optional chest label for delivering items."))),
+    ("x", integerArgument(-30_000_000, 30_000_000)),
+    ("y", integerArgument(-64, 320)),
+    ("z", integerArgument(-30_000_000, 30_000_000)),
+    ("code", ArgumentSchema(`type`: "string", maxLength: some(16_384),
+      description: some("Lua code snippet or reflexive policy for run_lua or set_lua_policy."))),
     ("items", ArgumentSchema(`type`: "array", maxItems: some(itemSlots), items: output)),
     ("structure", structure)]
-  if "mine_ore" in actions:
-    properties.add ("destination", ArgumentSchema(`type`: "string", maxLength: some(160),
-      description: some("Exact chest label for delivering mined items, if requested. Name is the mining site.")))
   functionTool("game_action",
-    "Carry out the player's requested gameplay outcome, including work asked for politely as a question. For crafting, gathering, mining and building, submit the original output, quantity and any specified destination directly. The game looks up recipes and acquires needed materials during the work. Send one action on its own. The receipt reports acceptance, completion, a clarification or a game blocker. " & descriptions.join(". "),
+    "Carry out the player's requested gameplay action immediately. " & descriptions.join(". "),
     properties, ["action"])
 
 proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,

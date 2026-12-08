@@ -1,0 +1,276 @@
+## Core data types for the unified Nim bot engine (shared by companion, autopilot, and remote).
+
+import
+  std/[math, options, strutils, tables],
+  ../bridge
+
+type
+  BlockPos* = tuple[x, y, z: int]
+
+  InvItem* = object
+    slot*: int
+    item*: string
+    id*: int32
+    count*: int
+
+  DropInfo* = object
+    x*, y*, z*: float64
+    item*: string
+    count*: int
+
+  PlayerInfo* = object
+    id*: int32
+    name*: string
+    x*, y*, z*: float64
+    hasLook*: bool
+    look*: BlockPos
+    lookBlock*: string
+
+  ActorView* = object
+    tick*: int64
+    name*: string
+    entityId*: int32
+    x*, y*, z*: float64
+    vx*, vy*, vz*: float32
+    yaw*, pitch*, health*, mining*: float32
+    onGround*, blocked*: bool
+    selectedSlot*: int
+    hasLook*: bool
+    look*: BlockPos
+    lookFace*: uint8
+    lookBlock*: string
+    inventory*: seq[InvItem]
+    drops*: seq[DropInfo]
+    players*: seq[PlayerInfo]
+
+  ActorInput* = object
+    forward*, strafe*, yaw*, pitch*: float32
+    jump*, sprint*, sneak*, mine*, use*, deposit*, withdraw*, craft*: bool
+    selectSlot*, swapFrom*, swapTo*: int8
+    depositItem*, withdrawItem*, craftItem*: int32
+
+  PathPoint* = object
+    x*, y*, z*: float64
+
+  NavState* = object
+    targetX*, targetY*, targetZ*, radius*: float64
+    waypoints*: seq[PathPoint]
+    waypointIdx*: int
+    repathAt*: int64
+    stuckTicks*: int
+    lastX*, lastZ*: float64
+    waitingPath*: bool
+    failed*: bool
+    failReason*: string
+
+  BlueprintCell* = object
+    dx*, dy*, dz*: int
+    item*: string
+
+  Blueprint* = object
+    name*: string
+    width*, height*, depth*: int
+    cells*: seq[BlueprintCell]
+
+  ChestInfo* = object
+    pos*: BlockPos
+    labels*: seq[string]
+    items*: Table[string, int]
+
+  TaskKind* = enum
+    tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkChestTransfer, tkHarvestTrees, tkBuild
+
+  ForestryPhase* = enum
+    fsScan, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
+
+  BuildPhase* = enum
+    bsSurveySite, bsCheckChests, bsGatherWood, bsWalkChest, bsWithdraw, bsCraftMissing,
+    bsClearWalk, bsClearMine, bsPlaceWalk, bsPlaceBlock
+
+  BotQueryReq* = object
+    kind*, payload*: string
+    radius*: int
+
+  BotTask* = object
+    kind*: TaskKind
+    status*: string
+    startedTick*: int64
+    deadlineTick*: int64
+    waitingQueryId*: int
+    waitingQueryKind*: string
+    nav*: NavState
+    # Follow / Goto
+    targetPlayer*: string
+    goalX*, goalY*, goalZ*, goalRadius*: float64
+    # Mine / Place / Craft / Transfer
+    targetPos*: BlockPos
+    targetItem*: string
+    targetCount*: int
+    transferDeposit*: bool
+    craftBatchesDone*: int
+    craftNeedsTable*: bool
+    tablePos*: Option[BlockPos]
+    # Forestry
+    forestPhase*: ForestryPhase
+    species*: string
+    chestHint*: string
+    logsWanted*, logsGained*, startLogs*: int
+    trunkCells*: seq[BlockPos]
+    trunkIdx*: int
+    stumpPos*: Option[BlockPos]
+    candidates*: seq[BlockPos]
+    candidateIdx*: int
+    skippedTrees*: seq[BlockPos]
+    chopTicks*: int
+    pickupTicks*: int
+    targetChest*: Option[BlockPos]
+    # Builder
+    buildPhase*: BuildPhase
+    buildingKind*: string
+    blueprint*: Blueprint
+    origin*: BlockPos
+    woodPrefix*: string
+    chests*: seq[ChestInfo]
+    withdrawQueue*: seq[tuple[pos: BlockPos, item: string, count: int]]
+    craftQueue*: seq[tuple[item: string, count: int]]
+    clearCells*: seq[BlockPos]
+    clearIdx*: int
+    placeIdx*: int
+    placedCount*: int
+    placeRetries*: int
+    subHarvest*: bool
+    # Completion / announcement
+    finished*: bool
+    ok*: bool
+    message*: string
+    replyRecipient*: string
+
+proc neutralInput*(yaw, pitch: float32): ActorInput =
+  ## Construct a safe zero-motion input frame keeping current look angles.
+  ActorInput(yaw: yaw, pitch: pitch, selectSlot: -1, swapFrom: -1, swapTo: 0)
+
+proc countCarried*(view: ActorView, item: string): int =
+  ## Count carried items matching exact name or suffix wildcard like "*_log".
+  if item.startsWith("*"):
+    let suffix = item[1..^1]
+    for entry in view.inventory:
+      if entry.item.endsWith(suffix): result += entry.count
+  else:
+    for entry in view.inventory:
+      if entry.item == item: result += entry.count
+
+proc findSlot*(view: ActorView, item: string): int =
+  ## Return the first inventory slot holding the item, or -1 if absent.
+  for entry in view.inventory:
+    if entry.item == item and entry.count > 0: return entry.slot
+  -1
+
+proc findBestAxe*(view: ActorView): int =
+  ## Return the best carried axe slot, or -1 if no axe is carried.
+  const axes = ["netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "golden_axe", "wooden_axe"]
+  for axe in axes:
+    let slot = view.findSlot(axe)
+    if slot >= 0: return slot
+  -1
+
+proc findBestPickaxe*(view: ActorView): int =
+  ## Return the best carried pickaxe slot, or -1 if none is carried.
+  const picks = ["netherite_pickaxe", "diamond_pickaxe", "iron_pickaxe", "stone_pickaxe", "golden_pickaxe", "wooden_pickaxe"]
+  for pick in picks:
+    let slot = view.findSlot(pick)
+    if slot >= 0: return slot
+  -1
+
+proc findAnySapling*(view: ActorView): string =
+  ## Return the item name of any carried sapling, or empty if none.
+  for entry in view.inventory:
+    if entry.item.endsWith("_sapling") and entry.count > 0:
+      return entry.item
+  ""
+
+proc findAnyWoodPrefix*(view: ActorView): string =
+  ## Detect a wood species prefix (e.g. "spruce") from carried planks or logs, defaulting to "oak".
+  for entry in view.inventory:
+    if entry.item.endsWith("_planks"):
+      return entry.item[0 ..< entry.item.len - "_planks".len]
+  for entry in view.inventory:
+    if entry.item.endsWith("_log"):
+      return entry.item[0 ..< entry.item.len - "_log".len]
+  "oak"
+
+proc dist3*(ax, ay, az, bx, by, bz: float64): float64 =
+  ## Euclidean distance between two 3D world points.
+  sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by) + (az - bz) * (az - bz))
+
+proc dist2*(ax, az, bx, bz: float64): float64 =
+  ## Horizontal distance between two XZ world points.
+  hypot(ax - bx, az - bz)
+
+proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: string, entityId: int32,
+    blockNames, itemNames: seq[string], playerNames: Table[int32, string]): ActorView =
+  ## Decode one actor's tick snapshot from the shared direct buffer.
+  proc short(names: seq[string], id: int32): string =
+    if id >= 0 and id < names.len: names[id].replace("minecraft:", "") else: ""
+
+  result.tick = tick
+  result.name = name
+  result.entityId = entityId
+  result.x = world.read[:float64](slot + FolkPosX)
+  result.y = world.read[:float64](slot + FolkPosY)
+  result.z = world.read[:float64](slot + FolkPosZ)
+  result.vx = world.read[:float32](slot + FolkVelX)
+  result.vy = world.read[:float32](slot + FolkVelY)
+  result.vz = world.read[:float32](slot + FolkVelZ)
+  result.yaw = world.read[:float32](slot + FolkYaw)
+  result.pitch = world.read[:float32](slot + FolkPitch)
+  result.health = world.read[:float32](slot + FolkHealth)
+  result.mining = world.read[:float32](slot + FolkMining)
+  result.selectedSlot = world.read[:int32](slot + FolkSelectedSlot).int
+  result.onGround = world.read[:uint8](slot + FolkOnGround) != 0
+  result.blocked = world.read[:uint8](slot + FolkHorizontalCollision) != 0
+  result.hasLook = world.read[:uint8](slot + FolkLookHit) != 0
+  if result.hasLook:
+    result.look = (
+      world.read[:int32](slot + FolkLookX).int,
+      world.read[:int32](slot + FolkLookY).int,
+      world.read[:int32](slot + FolkLookZ).int
+    )
+    result.lookFace = world.read[:uint8](slot + FolkLookFace)
+    result.lookBlock = short(blockNames, world.read[:int32](slot + FolkLookBlock))
+
+  for i in 0 ..< InventorySize:
+    let itemId = world.read[:int32](slot + FolkInventory + i * 8)
+    let count = world.read[:int32](slot + FolkInventory + i * 8 + 4).int
+    if count > 0:
+      result.inventory.add InvItem(slot: i, item: short(itemNames, itemId), id: itemId, count: count)
+
+  let dropCount = clamp(world.read[:int32](slot + FolkDropCount).int, 0, MaxDrops)
+  for i in 0 ..< dropCount:
+    let d = slot + FolkDrops + i * DropSize
+    result.drops.add DropInfo(
+      x: world.read[:float64](d + DropPosX),
+      y: world.read[:float64](d + DropPosY),
+      z: world.read[:float64](d + DropPosZ),
+      item: short(itemNames, world.read[:int32](d + DropItem)),
+      count: world.read[:int32](d + DropCount).int
+    )
+
+  for i in 0 ..< clamp(playerCount, 0, MaxPlayers):
+    let p = playerSlot(i)
+    let pid = world.read[:int32](p + PlayerEntityId)
+    var info = PlayerInfo(
+      id: pid,
+      name: playerNames.getOrDefault(pid),
+      x: world.read[:float64](p + PlayerPosX),
+      y: world.read[:float64](p + PlayerPosY),
+      z: world.read[:float64](p + PlayerPosZ),
+      hasLook: world.read[:uint8](p + PlayerLookHit) != 0
+    )
+    if info.hasLook:
+      info.look = (
+        world.read[:int32](p + PlayerLookX).int,
+        world.read[:int32](p + PlayerLookY).int,
+        world.read[:int32](p + PlayerLookZ).int
+      )
+      info.lookBlock = short(blockNames, world.read[:int32](p + PlayerLookBlock))
+    result.players.add info

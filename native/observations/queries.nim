@@ -1,10 +1,7 @@
 ## Requests understood by the Minecraft observation adapter.
 
 import
-  jsony,
-  wheat_read
-
-export wheat_read
+  jsony
 
 const NearbyEntityRadius* = 24
 
@@ -16,23 +13,21 @@ type
     item*: string
 
   ObservationQueryKind* = enum
-    oqBlock, oqItem, oqVillagers, oqLivestock, oqWheatPlot
+    oqBlock, oqItem, oqLivestock
 
   ObservationQuery* = object
     case kind*: ObservationQueryKind
     of oqBlock: cell*: BlockPosition
     of oqItem: item*: InspectItem
-    of oqVillagers, oqLivestock: nearby*: bool
-    of oqWheatPlot: wheat*: WheatPlotReadRequest
+    of oqLivestock: nearby*: bool
 
 proc dumpHook*(text: var string, query: ObservationQuery) =
   ## Encode each Minecraft request with the fields its adapter expects.
   case query.kind
   of oqBlock: text.dumpHook(query.cell)
   of oqItem: text.dumpHook(query.item)
-  of oqVillagers, oqLivestock: text.add "{}"
-  of oqWheatPlot: text.dumpHook(query.wheat)
+  of oqLivestock: text.add "{}"
 
 proc radius*(query: ObservationQuery): int =
   ## Zero requests discovery through the current observation scope.
-  if query.kind in {oqVillagers, oqLivestock} and query.nearby: NearbyEntityRadius else: 0
+  if query.kind == oqLivestock and query.nearby: NearbyEntityRadius else: 0

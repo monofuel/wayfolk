@@ -1,15 +1,13 @@
-## Present decoded host observations to the Lua skill that requested them.
+## Present decoded host observations to Lua callbacks.
 
 import
   std/[json, options, strutils],
   jsony,
   ../[lua53, lua_fields],
-  ../farm_skills/wheat,
-  ../observations/recipe_lua,
   query_answers
 
 proc pushLegacy(L: PState, results: string) =
-  ## Keep open query payloads and older coordinate lists at their original boundary.
+  ## Push JSON or legacy block-scan strings onto the Lua stack.
   if results.startsWith("{"):
     L.pushJson(fromJson(results, JsonNode))
     return
@@ -18,23 +16,18 @@ proc pushLegacy(L: PState, results: string) =
   else: L.pushRecord(scan.rows)
 
 proc pushWorldReply*(L: PState, reply: WorldReply) =
-  ## Avoid serializing a known observation again before using its fields.
+  ## Push a typed host observation onto the Lua stack.
   case reply.kind
   of wrLegacy: L.pushLegacy(reply.legacy)
   of wrPath: L.pushRecord(reply.path)
   of wrInventory: L.pushRecord(reply.inventory)
-  of wrPickupDrops: L.pushRecord(reply.pickup)
   of wrIngredients: L.pushRecord(reply.ingredients)
   of wrDestinations: L.pushRecord(reply.destinations)
-  of wrWheatPlot: L.pushRecord(cropCounts(reply.wheat))
   of wrBlock: L.pushRecord(reply.blockAnswer)
   of wrCraft: L.pushRecord(reply.craft)
-  of wrRecipe: L.pushRecipeRead(reply.recipe)
+  of wrRecipe: L.pushJson(fromJson(toJson(reply.recipe), JsonNode))
   of wrSurvival: L.pushRecord(reply.survival)
   of wrLivestock: L.pushRecord(reply.livestock)
-  of wrVillagers: L.pushRecord(reply.villagers)
-  of wrOffers: L.pushRecord(reply.offers)
-  of wrTrade: L.pushRecord(reply.trade)
   of wrHeldUse: L.pushRecord(reply.heldUse)
   of wrAttack: L.pushRecord(reply.attack)
   of wrName: L.pushRecord(reply.name)

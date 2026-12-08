@@ -1,1082 +1,146 @@
--- The client supplies observations and ordinary player controls. Shared lib,
--- navigation, mining and recipe skills are loaded unchanged before this policy.
-local active=false
-local goalTurn=nil
-local executing,walkingTask
-local function current() return memory.get('autopilot') end
-local function save(r) memory.set('autopilot',r) end
-local sharedWalk=goTo
-function goTo(...)
-  local thread=coroutine.running()
-  if walkingTask==thread then return sharedWalk(...) end
-  local r=executing
-  if not active or not r then return false,'Autopilot has no active goal' end
-  walkingTask=thread
-  local ok,why=goalSkills.walk(r,save,sharedWalk,...)
-  walkingTask=nil
-  return ok,why
-end
-local sharedApproachTable=approachCraftingTable
-local function walkToObservedTable(x,z,radius,budget,groundY,y)
-  local deadline=tick+(budget or 600)
-  local ok,why=goTo(x,z,radius,deadline-tick,groundY,y)
-  if ok or tick>=deadline or nativeLocalRouteLeg({x=me.x,y=me.y,z=me.z},{x=x,y=y,z=z}) then return ok,why end
-  -- Only a current observed table may use new approach legs. Retained mining
-  -- returns and unknown workstation hints still follow the recorded route.
-  return sharedWalk(x,z,radius,deadline-tick,groundY,y)
-end
-function approachCraftingTable(preferred)
-  local station=executing and executing.stations and executing.stations.crafting_table
-  local recorded=station and station.position
-  return sharedApproachTable(preferred,function(t)
-    -- Give a return to this goal's recorded workstation the same finite
-    -- allowance as a retained resource trip. Other tables keep ordinary travel.
-    if recorded and t.x==recorded.x and t.y==recorded.y and t.z==recorded.z then return 1800 end
-  end,walkToObservedTable)
-end
-local function phase(r,state,detail)
-  r.phase,r.detail=state,detail
+-- Thin Client Autopilot policy (~110 lines) sharing the exact same Nim `bot.*` engine.
+-- Instant manual takeover (F8) pauses/stops the active Nim task immediately.
+
+local active = false
+local goalTurn = nil
+
+local function current() return memory.get("autopilot") end
+local function save(r) memory.set("autopilot", r) end
+
+local function phase(r, state, detail)
+  r.phase = state
+  r.detail = detail
   save(r)
 end
-local function block(r,why)
-  phase(r,'blocked',type(why)=='string' and why or 'The next action could not be confirmed. Your original goal and supplies are retained.')
-  return false
-end
+
+local PILOT_ACTIONS = {
+  harvest_trees = "Harvest natural trees nearby. Set count to log count (default 4) and optional name to log species.",
+  build_building = "Build a survival structure (house, crafting_building, or storage_building).",
+  craft_item = "Craft the requested item(s) listed in items.",
+  walk = "Walk to the pointed block."
+}
 
 local function submitGoal(r)
-  local context='Carried items: '
-  for _,s in ipairs(inventory) do context=context..s.count..' '..s.item..'; ' end
-  context=context..'\nPersonal notes: '..table.concat(memory.get('autopilot_notes') or {},'; ')
-  r.key='agent:pilot:'..r.id
-  phase(r,'planning','Waiting for the configured model to interpret your goal.')
-  if pilotGoal(r.key,r.goal,context,
-      {craft_items='List the requested crafted outputs. The executor finds missing materials, tools and stations.',
-        gather_wood='Harvest natural trees without human aiming. Use logs for unspecified species and an exact log item ID for a requested species. Default to 4 logs only when the count is unspecified.',
-        gather_and_craft='For an explicit request to harvest logs and craft outputs, list the requested logs before the crafted outputs.',
-        mine_resource='Gather natural terrain such as dirt, or mine the requested fresh drops. Use 8 only for an unspecified count. Preserve an ore block ID if specifically requested.',
-        build_structure='Use one structural material with count=1. Preserve explicit dimensions. Defaults: pyramid 5x3x5, platform 3x1x3, wall 5x3x1.',
-        walk='Walk near the pointed block with no output items.',
-        unsupported='The request needs an unavailable action. Leave items empty.'}) then goalTurn=r.key
-  else block(r,'The model queue could not accept this goal. Resume to try again.') end
-end
-
-function autopilotControl(command,payload)
-  if command=='remember' then
-    local notes=memory.get('autopilot_notes') or {}
-    if #payload==0 or #payload>300 or #notes>=20 then return 'Use up to 20 notes of 300 characters each.' end
-    notes[#notes+1]=payload; memory.set('autopilot_notes',notes)
-  elseif command=='forget' then
-    local notes=memory.get('autopilot_notes') or {}
-    local n=tonumber(payload)
-    if n and n>=1 and n<=#notes and n==math.floor(n) then table.remove(notes,n); memory.set('autopilot_notes',notes) end
-  elseif command=='edit' then
-    local index,text=payload:match('^(%d+)\n(.+)$')
-    local notes=memory.get('autopilot_notes') or {}
-    index=tonumber(index)
-    if not index or not notes[index] or #text>300 then return 'Select a note and enter up to 300 characters.' end
-    notes[index]=text;memory.set('autopilot_notes',notes)
+  local context = "Carried items: "
+  for _, s in ipairs(inventory or {}) do
+    context = context .. s.count .. " " .. s.item .. "; "
+  end
+  r.key = "agent:pilot:" .. r.id
+  phase(r, "planning", "Interpreting your goal...")
+  if type(decide) == "function" then
+    if decide(r.key) then goalTurn = r.key end
+  elseif pilotGoal(r.key, r.goal, context, PILOT_ACTIONS) then
+    goalTurn = r.key
   else
-    local r=current()
-    local decision=nativePilotControlDecision(command,payload,r,goalTurn)
-    if decision.error~='' then return decision.error end
-    if decision.active~=nil then active=decision.active end
-    if decision.clearActor then executing=nil end
-    if decision.clearInterpretation then goalTurn=nil end
-    if decision.cancelTask then tasks.cancel() end
-    if decision.newGoal then
-      local sequence=(memory.get('autopilot_sequence') or 0)+1
-      memory.set('autopilot_sequence',sequence)
-      r={id=sequence,goal=payload,index=1,started=wallClock(),origin={x=me.x,y=me.y,z=me.z},
-        travel=memory.get('autopilot_routes') or {nodes={},edges={}},
-        pointed=me.look and {x=me.look.x,y=me.look.y,z=me.look.z,block=me.look.block} or nil}
-    end
-    if decision.restartDiscovery then r.avoidedTrees={};r.treeTries=0;save(r) end
-    if decision.submit then submitGoal(r)
-    elseif decision.phase~='' then
-      if decision.previous~='' then r.previous=decision.previous end
-      phase(r,decision.phase,decision.detail)
-    end
-  end
-  return 'ok'
-end
-
-local extractionIssue=nativePilotExtractionIssue
-
-function on_goal(key,choice,details)
-  local r=current()
-  if not r or key~=r.key or key~=goalTurn or r.phase=='cancelled' then return end
-  goalTurn=nil
-  local plan=nativePilotGoalPlan(choice,details)
-  if plan.blocked~='' then block(r,plan.blocked);return end
-  if plan.structure then r.structure,r.material=plan.structure,plan.material end
-  r.plan,r.action,r.index=plan.steps,choice,1
-  if active then phase(r,'working','Plan ready. Checking prerequisites before acting.')
-  else phase(r,'paused','Plan ready. You have control; Resume to use it.') end
-end
-
-local function plainInventory()
-  local seen,why=inspectInventory()
-  if not seen then return nil,why end
-  return nativeOrdinaryInventory(seen.items or {})
-end
-
-local MAX_TREE_LIFT=treeHarvest.maxLift
-local safeHarvestSlot
-local function treeClimbRoom(tree,lift)
-  local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
-  if not me.onGround or math.abs(me.y-y)>.02 or treeHarvest.nearRoots(tree,x,z,0) then return false end
-  local soil=inspectBlock(x,y-1,z)
-  if not nativeScaffoldSupport(soil,true) then return false end
-  for dy=0,lift+2 do
-    local cell=inspectBlock(x,y+dy,z)
-    local foliage=cell and cell.block~='air' and treeHarvest.crownLeaf(tree,tree.block,{x=x,y=y+dy,z=z,block=cell.block})
-    if not nativeScaffoldShaftCell(cell,dy,foliage) then return false end
-  end
-  return true
-end
-
-local function approachTree(tree)
-  local x,z=tree.x+.5,tree.z+.5
-  if distanceTo(x,z)>1.3 or not me.onGround then
-    goTo(x,z,1.3,180)
-  end
-  local lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
-  if lift==0 and me.onGround then return 0 end
-  local deadline=tick+480
-  for _,spot in ipairs(treeHarvest.directStands(tree,{x=tree.x,y=tree.top,z=tree.z},true)) do
-    if tick>=deadline then break end
-    if goTo(spot.x,spot.z,.24,math.min(120,deadline-tick),nil,spot.y) and
-        me.onGround and treeHarvest.lift(tree,me,tree.top,0)==0 then return 0 end
-  end
-  lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
-  if lift and lift>0 and treeClimbRoom(tree,lift) then return lift end
-  return nil,'I could not find a safe position to reach the whole tree.'
-end
-
--- Pillar custody lives beside the task. Replacing or cancelling a goal must
--- not erase the placed blocks we owe the world. Cleanup only runs when the
--- user has handed back control, never during manual play or disconnect.
-local function savePillar(record)
-  memory.set('autopilot_pillar',record)
-end
-
-local function settlePillar(record)
-  local pending=record.pending
-  if not pending then return true end
-  local seen=inspectBlock(pending.x,pending.y,pending.z)
-  local stock=plainInventory()
-  if not seen or not stock then return false end
-  local receipt=nativeScaffoldReceipt('tree dirt placement',seen.block,pending.before,stock.dirt or 0,record,pending)
-  if receipt=='placed' then record.placed=true
-  elseif receipt~='unchanged' then return false end
-  record.pending=nil;savePillar(record)
-  return true
-end
-
-local function cleanPillar(r)
-  local record=memory.get('autopilot_pillar')
-  if not record then return true end
-  phase(r,'working','Removing the dirt pillar I placed.')
-  if not settlePillar(record) then return false,'I could not verify the last dirt placement. Its record is saved.' end
-  local owned=record.owned
-  for key,cell in pairs(owned) do
-    local seen=inspectBlock(cell.x,cell.y,cell.z)
-    if not seen then return false,'I could not see my dirt pillar to remove it.' end
-    if seen.block~=cell.block then owned[key]=nil;savePillar(record) end
-  end
-  if next(owned) then
-    local tool=safeHarvestSlot('shovel')
-    if not tool then return false,'There is no ordinary hotbar slot I can use to remove the dirt.' end
-    selectSlot(tool);waitTicks(1)
-  end
-  if not pillarDown(owned,function() savePillar(record) end) then return false,'I could not climb down my dirt pillar safely.' end
-  for _,key in ipairs(nativeScaffoldOrder(owned)) do
-    if not jobs.removeOwnedTemporary(owned[key],true) then return false,'I could not reach the remaining dirt I placed.' end
-    owned[key]=nil;savePillar(record)
-  end
-  if record.placed then collectDrops(4,100,{dirt=true},record.origin) end
-  savePillar(nil)
-  return true
-end
-
-local function climbTree(r, tree, lift)
-  if not treeClimbRoom(tree,lift) then return false,'There is no clear spot for a dirt pillar beside this tree.' end
-  local record=memory.get('autopilot_pillar') or {owned={},origin={x=me.x,y=me.y,z=me.z}}
-  if me.y-(record.origin.y or me.y)+lift>MAX_TREE_LIFT then return false,'The tree needs a taller pillar than I can safely use.' end
-  savePillar(record)
-  for _=1,lift do
-    local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
-    for dy=2,3 do
-      local cell=inspectBlock(x,y+dy,z)
-      if not cell then return false,'I could not see above the dirt pillar.' end
-      if cell.block~='air' then
-        local overhead={x=x,y=y+dy,z=z,block=cell.block}
-        local hit,aim=aimBlockFace(overhead,function(ray)
-          return ray.x==x and ray.y==overhead.y and ray.z==z and treeHarvest.crownLeaf(tree,tree.block,ray)
-        end)
-        if not hit or not mineAt(x,overhead.y,z,100,hit.block,nil,aim) then
-          return false,'I could not safely clear the leaves above the dirt pillar.'
-        end
-      end
-    end
-    local slot,why=goalSkills.plainSlot('dirt')
-    local stock=slot and plainInventory()
-    if not stock then return false,why or 'I could not verify my ordinary dirt.' end
-    phase(r,'working','Pillaring up with dirt to reach the top of this tree.')
-    local placed=pillarStep('^dirt$',slot,function(intent)
-      if not nativeScaffoldFooting(intent,me.look,x,y,z) then return false end
-      intent.before=stock.dirt or 0
-      record.pending=intent;savePillar(record)
-      return true
-    end)
-    if placed then waitTicks(3) end
-    if not settlePillar(record) then return false,'The server did not confirm my dirt placement.' end
-    if not placed or not record.owned[x..','..y..','..z] then return false,'I could not place a dirt block beneath my feet.' end
-  end
-  return true
-end
-
-local function inspectTreeColumns(x,y,z,item,origin)
-  local observed={}
-  local function read(cx,cy,cz)
-    local key=cx..','..cy..','..cz
-    if observed[key]==nil then observed[key]=inspectBlock(cx,cy,cz) or false end
-    return observed[key] or nil
-  end
-  local cells,why=treeHarvest.roots(x,y,z,item,function(cx,cy,cz)
-    local seen=read(cx,cy,cz)
-    return seen and seen.block
-  end)
-  if not cells then return nil,why end
-  local tree={x=x,y=y,z=z,block=item,cells=cells}
-  for _,root in ipairs(cells) do
-    if not goalSkills.searchInside(origin,root) then return nil,'Part of this tree is outside the current search area.' end
-  end
-  local site=Site.new()
-  if not site:scan(nativeTreeGroundBounds(tree)) then return nil,'I could not see the ground around the whole trunk.' end
-  local ground=nativeTreeGround(tree,site.bounds,site.cells)
-  if not ground.observed then return nil,'I could not see the ground around the whole trunk.' end
-  if not ground.rooted then return nil,'I could not confirm that every trunk column is rooted in soil.' end
-  if ground.foreignLogs then return nil,'This trunk joins other logs, so I left it alone.' end
-  local scan=nativeClientCrownRead(tree,observed)
-  while scan.next do
-    read(scan.next.x,scan.next.y,scan.next.z)
-    scan=nativeClientCrownRead(tree,observed)
-  end
-  if not scan.profile then return nil,scan.problem end
-  tree.cells,tree.top,tree.logs=scan.profile.cells,scan.profile.top,scan.profile.logCount
-  return tree
-end
-
-local function findTree(r,item,discover)
-  if r.workBlock and r.pointed and r.treeVerified and not r.tree then r.tree=r.pointed end
-  if r.tree and (item=='logs' or r.tree.block==item) then return r.tree end
-  phase(r,'working','Looking for a natural tree and a safe walking route.')
-  local checked,leaves={},{}
-  local rejection
-  local origin=r.origin or me
-  local logs=findBlocks(item=='logs' and '*_log' or item,12) or {}
-  local columns=nativeClientTreeColumns(logs,r.avoidedTrees or {},origin,goalSkills.searchRange,goalSkills.searchDepth)
-  for _,candidate in ipairs(columns) do
-    local p,column=candidate.cell,candidate.key
-    if not checked[column] then
-      checked[column]=true
-      local base,seen=p.y,inspectBlock(p.x,p.y,p.z)
-      local log=seen and seen.block
-      local species=log and nativeTreeSpecies(log)
-      if species and seen.axis=='y' then
-        for _=1,6 do
-          local below=inspectBlock(p.x,base-1,p.z)
-          if not below or below.block~=log or below.axis~='y' then break end
-          base=base-1
-        end
-        local soil=inspectBlock(p.x,base-1,p.z)
-        if soil and nativeTreeRootSoil(soil.block) then
-          if not leaves[species] then
-            leaves[species]={}
-            for _, foliage in ipairs(nativeTreeFoliage(log)) do
-              for _, leaf in ipairs(findBlocks(foliage,12) or {}) do table.insert(leaves[species],leaf) end
-            end
-          end
-          if nativeNearbyTreeFoliage({x=p.x,y=base,z=p.z},leaves[species]) then
-            local tree,why=inspectTreeColumns(p.x,base,p.z,log,origin)
-            if tree then
-              for _,root in ipairs(tree.cells) do checked[root.x..','..root.z]=true end
-              phase(r,'working','Walking to a natural '..species..' tree.')
-              local lift
-              lift,why=approachTree(tree)
-              if lift then tree.lift=lift;r.tree=tree;save(r);return tree end
-            end
-            rejection=why or rejection
-            r.avoidedTrees=r.avoidedTrees or {}
-            for _,root in ipairs(tree and tree.cells or {p}) do r.avoidedTrees[root.x..','..root.z]=true end
-            save(r)
-          end
-        end
-      end
-    end
-  end
-  if discover==false then return nil end
-  if rejection then return nil,rejection end
-  r.searches=r.searches or {}
-  local key='wood:'..item
-  r.searches[key]=r.searches[key] or {visited={},blocked={}}
-  save(r)
-  local advanced,why=goalSkills.searchHop(r,r.searches[key],'wood',save)
-  if advanced then return findTree(r,item,true) end
-  return nil,why
-end
-
-safeHarvestSlot=function(kind)
-  local view=inspectInventory()
-  if not view then return nil end
-  return nativeHarvestSlot(view.items,kind or 'axe')
-end
-
-local function collectTreeBatch(r,tree,item)
-  local ok,why=cleanPillar(r)
-  if not ok then return nil,why end
-  phase(r,'working','Collecting the logs from the finished trunk.')
-  waitTicks(12)
-  for _=1,8 do
-    local support=treeHarvest.canopySupport(tree,item)
-    if not support then break end
-    -- Stand directly below the drop. A diagonal ray through a thick crown
-    -- can keep clipping other leaf columns without ever opening this one.
-    if not goTo(support.x+.5,support.z+.5,.22,140) then break end
-    local fresh=treeHarvest.canopySupport(tree,item)
-    if not fresh then break end
-    if fresh.x~=support.x or fresh.y~=support.y or fresh.z~=support.z then goto nextDrop end
-    local lift=treeHarvest.lift(support,me,support.y,MAX_TREE_LIFT)
-    if not lift then break end
-    if lift>0 then
-      ok,why=climbTree(r,tree,lift)
-      if not ok then
-        local cleaned,cleanup=cleanPillar(r)
-        return nil,cleaned and why or cleanup
-      end
-    end
-    local slot=safeHarvestSlot()
-    if slot then selectSlot(slot);waitTicks(1) end
-    local cleared=slot and treeHarvest.clearDropSupport(tree,item,support)
-    ok,why=cleanPillar(r)
-    if not ok then return nil,why end
-    if not cleared then break end
-    waitTicks(10)
-    ::nextDrop::
-  end
-  collectDrops(6,140,{[item]=true},{x=tree.x+.5,z=tree.z+.5})
-  local received,err=plainInventory()
-  if not received then return nil,err end
-  if nativeTreePickupCount(tree.batch.before,received[item] or 0)<tree.batch.cuts then
-    return nil,'Some of this tree’s logs are still out of pickup reach. The harvest count is saved.'
-  end
-  tree.batch=nil;save(r)
-  return received
-end
-
-local gatherDirt
-local function collectPillarSupply(r,tree,chosen)
-  local supply=chosen.pillarSupply
-  local ok,why=gatherDirt(r,supply,tree)
-  if not ok then return false,why end
-  local stand=supply.stand
-  phase(r,'working','Returning to the same tree with dirt for its temporary pillar.')
-  if not goTo(stand.x,stand.z,.24,180,nil,stand.y) or not me.onGround then
-    return false,'I collected the dirt but could not return to the selected tree’s pillar site.'
-  end
-  local carried,why=plainInventory()
-  if not carried then return false,why end
-  if (carried.dirt or 0)<supply.lift then return false,'The ordinary dirt for the selected tree’s pillar is no longer in your inventory.' end
-  chosen.pillarSupply=nil;save(r)
-  return true
-end
-
-local function gather(r,step)
-  local target,why=findTree(r,step.item)
-  if not target then return false,why or 'I could not find a reachable natural tree in the bounded search. Wooden buildings were left untouched.' end
-  local columns=target.cells or {target}
-  for _=1,16*#columns do
-    local carried,why=plainInventory()
-    if not carried then return block(r,why) end
-    if (carried[step.item] or 0)>=step.target and not target.started and not r.workBlock then return true end
-    local chosen=r.workBlock
-    if chosen and chosen.item~=step.item then return block(r,'The unfinished tree receipt belongs to another item. Your inventory is retained.') end
-    if not chosen then
-      -- A visible-only discovery query can omit the last log behind leaves.
-      -- Recheck the received blocks of this already recorded natural column;
-      -- an empty visible list is not evidence that the trunk is gone.
-      local elevated=(target.lift or 0)>0
-      for _,cell in ipairs(nativeTrunkCells(target,elevated)) do
-        local seen=inspectBlock(cell.x,cell.y,cell.z)
-        if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
-        if seen.block==step.item and seen.axis=='y' then chosen=cell;break end
-      end
-      if chosen then
-        chosen={x=chosen.x,y=chosen.y,z=chosen.z,item=step.item,before=carried[step.item] or 0,stage='mining'}
-        r.workBlock=chosen;save(r)
-      end
-    end
-    if not chosen then
-      if target.batch then
-        carried,why=collectTreeBatch(r,target,step.item)
-        if not carried then return block(r,why) end
-      end
-      -- Finish this one selected trunk even when its last few logs exceed the
-      -- requested minimum. Never call a partial floating trunk a completed job.
-      if target.started and (carried[step.item] or 0)>=step.target then
-        target.finished=true;save(r);return true
-      end
-      r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[target.x..','..target.z]=true
-      r.tree=nil;r.treeTries=(r.treeTries or 0)+1;save(r)
-      if r.treeTries<4 then return gather(r,step) end
-      return block(r,'The nearby reachable trees did not supply the requested amount. Your goal and collected wood are retained.')
-    end
-    if chosen.stage~='pickup' then
-    if chosen.pillarSupply then
-      local ok,why=collectPillarSupply(r,target,chosen)
-      if not ok then return block(r,why) end
-    end
-    phase(r,'working','Approaching the selected tree; '..(carried[step.item] or 0)..' / '..step.target..' '..step.item..' carried.')
-    if (not me.onGround or distanceTo(chosen.x+.5,chosen.z+.5)>2) and not goTo(chosen.x+0.5,chosen.z+0.5,1.3,600) then
-      if not target.started and not chosen.attempted then
-        r.workBlock=nil;r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[target.x..','..target.z]=true
-        r.tree=nil;r.treeTries=(r.treeTries or 0)+1;save(r)
-        if r.treeTries<4 then return gather(r,step) end
-      end
-      return block(r,'I could not reach the remaining trunk safely. Your wood and unfinished tree are saved.')
-    end
-    if not target.started and not target.cells then
-      -- Old checkpoints may predate the full-column observation. Keep their
-      -- accepted goal, but verify the current upper trunk before another cut.
-      local top=target.top or chosen.y
-      for _,p in ipairs(findBlocks(step.item,12) or {}) do
-        if p.x==target.x and p.z==target.z and p.y>=target.y then top=math.max(top,p.y) end
-      end
-      target.top=top
-    end
-    local function readCut()
-      return nativeRetainedCutRead(step.item,inspectBlock(chosen.x,chosen.y,chosen.z),chosen.attempted==true)
-    end
-    local seen=readCut()
-    if seen=='cutUnknown' then return block(r,'I could not observe the saved cut. The tree and wood are saved.') end
-    if seen=='cutPickup' then
-      -- A server update can arrive during takeover. Settle the earlier
-      -- pickup before choosing a new log or changing its inventory baseline.
-      chosen.stage='pickup';save(r)
-    else
-      if seen~='cutPresent' then return block(r,'The saved trunk changed before I could finish cutting it.') end
-      local lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
-      if not lift and memory.get('autopilot_pillar') then
-        local cleaned,cleanup=cleanPillar(r)
-        if not cleaned then return block(r,cleanup) end
-        lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
-      end
-      if not lift then return block(r,'I could not reach this log from safe ground. The tree and wood are saved.') end
-      if lift>0 and not memory.get('autopilot_pillar') and treeClimbRoom(target,lift) then
-        local stock,why=plainInventory()
-        if not stock then return block(r,why) end
-        local missing=lift-(stock.dirt or 0)
-        if missing>0 then
-          chosen.pillarSupply={count=missing,lift=lift,
-            stand={x=math.floor(me.x)+.5,y=math.floor(me.y+.01),z=math.floor(me.z)+.5}}
-          save(r)
-          local ok,why=collectPillarSupply(r,target,chosen)
-          if not ok then return block(r,why) end
-          if readCut()~='cutPresent' then
-            return block(r,'The selected log changed while I gathered dirt. The tree and supplies are saved.')
-          end
-          lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
-          if not lift or lift>(stock.dirt or 0)+missing then
-            return block(r,'I could not reach this log from the saved pillar site. The tree and supplies are saved.')
-          end
-        end
-      end
-      if lift>0 then
-        local ok,why=climbTree(r,target,lift)
-        if not ok then
-          local cleaned,cleanup=cleanPillar(r)
-          return block(r,cleaned and why or cleanup)
-        end
-      end
-      local function stopCut(why)
-        local cleaned,cleanup=cleanPillar(r)
-        return block(r,cleaned and why or cleanup)
-      end
-      local slot=safeHarvestSlot()
-      if not slot then return stopCut('There is no ordinary hotbar slot I can use to cut the tree.') end
-      selectSlot(slot);waitTicks(1)
-      local hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen)
-      if not hit and lift==0 and me.look then
-        local deadline=tick+360
-        for _,spot in ipairs(treeHarvest.directStands(target,chosen,true)) do
-          if tick>=deadline then break end
-          if goTo(spot.x,spot.z,.24,math.min(120,deadline-tick),nil,spot.y) then
-            hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen)
-            if hit then break end
-          end
-        end
-      end
-      if not hit and reason then return stopCut(reason..' The tree and wood are saved.') end
-      if hit then
-        if not lookingAt(hit.x,hit.y,hit.z) then return stopCut('My view of the trunk changed. The tree and wood are saved.') end
-        chosen.x,chosen.y,chosen.z=hit.x,hit.y,hit.z
-      end
-      phase(r,'working','Cutting the selected tree.')
-      if (target.lift or 0)>0 or #columns>1 then
-        target.batch=target.batch or {before=carried[step.item] or 0,cuts=0}
-        chosen.batch=true
-      end
-      chosen.attempted=true;target.started=true;save(r)
-      -- Keep the exact successful ray, or let the ordinary ray confirmation
-      -- settle a new target while refusing to strike outside this tree.
-      aim=aim or {x=chosen.x+.5,y=chosen.y+.5,z=chosen.z+.5}
-      if not mineAt(chosen.x,chosen.y,chosen.z,240,step.item,nil,aim) then
-        return stopCut('I could not finish this cut from where I was standing. The tree and wood are saved.')
-      end
-      waitTicks(3)
-      local after=inspectBlock(chosen.x,chosen.y,chosen.z)
-      if not after or after.block==step.item then return stopCut('I could not confirm that the log broke. The cut is saved.') end
-      chosen.stage='pickup';save(r)
-    end
-    end
-    if chosen.batch and target.batch then
-      target.batch.cuts=target.batch.cuts+1
-      r.breaks=(r.breaks or 0)+1
-      r.workBlock=nil;save(r)
-      goto nextCut
-    end
-    local cleaned,cleanup=cleanPillar(r)
-    if not cleaned then return block(r,cleanup) end
-    phase(r,'working','Collecting the last trunk drop before breaking another block.')
-    collectDrops(4,100,{[step.item]=true},{x=chosen.x+0.5,z=chosen.z+0.5})
-    local received,why=plainInventory()
-    if not received then return block(r,why) end
-    if nativeTreePickupCount(chosen.before,received[step.item] or 0)==0 then
-      return block(r,'The last trunk drop has not reached your inventory. Resume retries that pickup, without cutting another block.')
-    end
-    r.breaks=(r.breaks or 0)+1;r.workBlock=nil;save(r)
-    ::nextCut::
-  end
-  return block(r,'The bounded tree attempt ended before the requested inventory amount was confirmed.')
-end
-
--- Soil uses the same observed poses, survival breaking and pickup as wood;
--- it does not need a recipe or a pickaxe/tool-wear receipt to yield dirt.
-local function protectedDirt(r,step,tree,x,y,z)
-  return goalSkills.routeSupport(r,x,y,z) or (tree and treeHarvest.nearRoots(tree,x,z,0)) or
-    nativeDirtReturnSupport(x,y,z,step.stand)
-end
-
-local function mayDigDirt(r,step,tree,cut)
-  return not protectedDirt(r,step,tree,cut.x,cut.y,cut.z) and
-    not settlement.protected({x0=cut.x,x1=cut.x,z0=cut.z,z1=cut.z}) and
-    not nativeDirtUnderfoot(cut,me)
-end
-
-local function dirtStance(r,step,tree,cut)
-  local recorded=cut.approach
-  if nativeDirtStanceReached(recorded,me) and mayDigDirt(r,step,tree,cut) then return recorded end
-  local site=Site.new()
-  if not site:scan(cut.x-4,cut.y-3,cut.z-4,cut.x+4,cut.y+4,cut.z+4) then return nil end
-  local spots=nativeNearestMiningStances(mining.spots(site,cut.x,cut.y,cut.z,settlement.get()),me)
-  for i,spot in ipairs(spots) do
-    if i>6 then break end
-    if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) and mayDigDirt(r,step,tree,cut) then return spot end
+    phase(r, "blocked", "Model queue could not accept this goal.")
   end
 end
 
-gatherDirt=function(r,step,tree)
-  step.harvested=step.harvested or 0
-  while step.harvested<step.count do
-    local cut=step.cut
-    if cut and cut.stage=='breaking' and not cut.attempted and
-        (protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or nativeDirtUnderfoot(cut,me)) then
-      step.cut=nil;cut=nil;save(r)
+function autopilotControl(command, payload)
+  if command == "remember" then
+    local notes = memory.get("autopilot_notes") or {}
+    if #payload == 0 or #payload > 300 or #notes >= 20 then
+      return "Use up to 20 notes of 300 characters each."
     end
-    if not cut then
-      local loose=pickup.dirtEvidence()
-      if loose=='loose' then return false,'Loose dirt is already nearby; I have not counted it as newly harvested.' end
-      if loose=='unknown' then return false,'Nearby loose-item observations are incomplete; no dirt was dug.' end
-      for _,pattern in ipairs({'dirt','grass_block'}) do
-        for _,p in ipairs(findBlocks(pattern,12) or {}) do
-          if goalSkills.searchInside(r.origin,p) and not protectedDirt(r,step,tree,p.x,p.y,p.z) then
-            local seen=inspectBlock(p.x,p.y,p.z)
-            if nativeOrdinarySoilCut(seen,pattern) then
-              local stand=dirtStance(r,step,tree,p)
-              if stand then cut={x=p.x,y=p.y,z=p.z,item='dirt',block=seen.block,approach=stand,stage='breaking'} end
-            end
-          end
-          if cut then break end
-        end
-        if cut then break end
-      end
-      if not cut then return false,'I could not reach a safe patch of exposed dirt or grass nearby; crops, paths and supporting ground were left alone.' end
-      step.cut=cut;save(r)
+    notes[#notes + 1] = payload
+    memory.set("autopilot_notes", notes)
+    return "ok"
+  elseif command == "forget" then
+    local notes = memory.get("autopilot_notes") or {}
+    local n = tonumber(payload)
+    if n and n >= 1 and n <= #notes and n == math.floor(n) then
+      table.remove(notes, n)
+      memory.set("autopilot_notes", notes)
     end
-    if cut.stage=='breaking' then
-      local state=nativeDirtCutRead(cut,inspectBlock(cut.x,cut.y,cut.z),protectedDirt(r,step,tree,cut.x,cut.y,cut.z))
-      if state=='dirtPickupPending' then cut.stage='pickup';save(r)
-      else
-        if state~='dirtReadyToBreak' then
-          return false,'The selected dirt is no longer safe to dig; your goal and supplies are retained.'
-        end
-        local stand=dirtStance(r,step,tree,cut)
-        if not stand then return false,'I could not walk back to a safe position at the selected dirt.' end
-        if not nativeOrdinarySoilCut(inspectBlock(cut.x,cut.y,cut.z),cut.block) or not mayDigDirt(r,step,tree,cut) then
-          return false,'The selected dirt changed before digging.'
-        end
-        local aim={x=cut.x+.5,y=stand.aimY,z=cut.z+.5}
-        local loose=pickup.dirtEvidence(aim)
-        if loose~='clear' then return false,'I could not distinguish a new dirt drop from other loose items at this cut.' end
-        local carried,why=plainInventory()
-        if not carried then return false,why end
-        local slot=safeHarvestSlot('shovel')
-        if not slot then return false,'There is no ordinary shovel or safe hotbar slot; custom equipment was left alone.' end
-        selectSlot(slot);waitTicks(1)
-        local purpose=tree and 'the selected tree’s temporary pillar' or 'your goal'
-        phase(r,'working','Digging dirt for '..purpose..': '..step.harvested..' / '..step.count..' collected.')
-        cut.approach,cut.aimY,cut.before,cut.attempted=stand,stand.aimY,carried.dirt or 0,true
-        save(r)
-        local broken=mineAt(cut.x,cut.y,cut.z,120,cut.block,cut.aimY,aim,function()
-          return mayDigDirt(r,step,tree,cut)
-        end)
-        local observed=inspectBlock(cut.x,cut.y,cut.z)
-        if not broken or not observed or observed.block~='air' then
-          return false,'I could not confirm that the selected dirt broke from the safe standing place.'
-        end
-        cut.stage='pickup';save(r)
-      end
+    return "ok"
+  elseif command == "edit" then
+    local index, text = payload:match("^(%d+)\n(.+)$")
+    local notes = memory.get("autopilot_notes") or {}
+    index = tonumber(index)
+    if not index or not notes[index] or #text > 300 then
+      return "Select a note and enter up to 300 characters."
     end
-    collectDrops(4,100,{dirt=true},{x=cut.x+.5,z=cut.z+.5})
-    local after,why=plainInventory()
-    if not after then return false,why end
-    if not nativeDirtPickupConfirmed(cut.before,after.dirt or 0) then
-      return false,'I could not confirm exactly one new dirt item in your inventory; the pickup is retained for Resume.'
+    notes[index] = text
+    memory.set("autopilot_notes", notes)
+    return "ok"
+  elseif command == "goal" then
+    bot.stop()
+    active = true
+    local seq = (memory.get("autopilot_sequence") or 0) + 1
+    memory.set("autopilot_sequence", seq)
+    local r = {
+      id = seq,
+      goal = payload,
+      phase = "planning",
+      detail = "Starting goal...",
+      pointed = me.look and { x = me.look.x, y = me.look.y, z = me.look.z, block = me.look.block } or nil
+    }
+    save(r)
+    submitGoal(r)
+    return "ok"
+  elseif command == "pause" then
+    active = false
+    bot.stop()
+    local r = current()
+    if r and r.phase ~= "cancelled" and r.phase ~= "done" then
+      phase(r, "paused", payload ~= "" and payload or "Paused.")
     end
-    step.harvested=step.harvested+1;step.cut=nil;save(r)
+    return "ok"
+  elseif command == "cancel" then
+    active = false
+    goalTurn = nil
+    bot.stop()
+    local r = current()
+    if r then phase(r, "cancelled", "Task cancelled.") end
+    return "ok"
+  elseif command == "resume" then
+    local r = current()
+    if not r or r.phase == "cancelled" or r.phase == "done" then
+      return "No paused task to resume."
+    end
+    active = true
+    submitGoal(r)
+    return "ok"
   end
-  return true
+  return "Unknown command: " .. tostring(command)
 end
 
-local obtain,station
-local function prepareCraft(r,step,available,depth)
-  if r.workBlock and step.preparation and r.workBlock.item==step.preparation.item then
-    if not gather(r,step.preparation) then return nil,current().detail end
-    local fresh,why=plainInventory()
-    if not fresh then return nil,why end
-    available=fresh
-  end
-  local needed=step.target-(available[step.item] or 0)
-  local chain,after,reason,permanent,plan=goalSkills.recipePlan(step.item,needed,available)
-  if chain then return chain end
-  if permanent then return nil,reason end
-  -- Plan against a nearby real tree before cutting anything. A failed iron
-  -- or other non-wood dependency must not trigger unrelated tree harvesting.
-  local tree=findTree(r,'logs',false)
-  if tree and ((tree.x-me.x)^2+(tree.z-me.z)^2>8^2 or math.abs(tree.y-me.y)>4) then
-    if not goTo(tree.x+.5,tree.z+.5,2.5,900,nil,tree.y) then return nil,'the retained natural tree has no supported return route for recipe supplies' end
-    available,reason=plainInventory()
-    if not available then return nil,reason end
-  end
-  local count=0
-  if tree then
-    local logs=treeHarvest.trunkLogs(tree,tree.block)
-    if not logs then return nil,'The selected trunk could not be observed for the recipe; your goal and supplies are retained.' end
-    count=#logs
-  end
-  if tree and count==0 and not r.workBlock then
-    r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[tree.x..','..tree.z]=true
-    r.tree=nil;save(r)
-    local nextTree,why=findTree(r,'logs',true)
-    if not nextTree then return nil,why end
-    return prepareCraft(r,step,available,depth)
-  end
-  local possible=tree and nativeRecipeTimberProjection(available,tree.block,count) or available
-  local missing
-  chain,after,missing,permanent,plan=goalSkills.recipePlan(step.item,needed,possible)
-  if not chain then
-    local prerequisite=nativeRecipePrerequisite(available,plan and plan.missing[1])
-    if not prerequisite then return nil,reason or missing end
-    local work=prerequisite.work
-    if not work then
-      if tree then return nil,'The observed '..prerequisite.label..' has no supported acquisition candidate; the original goal and supplies are retained.' end
-      local tree,why=findTree(r,'logs',true)
-      if not tree then return nil,why or 'the recipe has no observed usable '..prerequisite.label end
-      return prepareCraft(r,step,available,depth)
-    end
-    step.dependencies=step.dependencies or {}
-    local child=step.dependencies[work.item]
-    if not child then child=work;step.dependencies[work.item]=child;save(r) end
-    local ok,why=obtain(r,child,(depth or 0)+1)
-    if not ok then return nil,why end
-    local fresh,why=plainInventory()
-    if not fresh then return nil,why end
-    return prepareCraft(r,step,fresh,(depth or 0)+1)
-  end
-  if not tree then return chain end
-  local demand=nativeRecipeTimberNeed(available,possible,after,tree.block)
-  if demand.count==0 then return nil,reason end
-  step.preparation={item=tree.block,target=demand.target,count=demand.count};save(r)
-  if not gather(r,step.preparation) then return nil,current().detail end
-  local fresh,why=plainInventory()
-  if not fresh then return nil,why end
-  chain,after,reason=goalSkills.recipePlan(step.item,needed,fresh)
-  return chain,reason
-end
-
--- The shared recipe executor asks its host policy for a workstation. Obtain
--- and place an ordinary table through the same recipes/placement primitives;
--- this remains a substep of the accepted goal, never a replacement goal.
-station=function(r,item,depth)
-  r.stations=r.stations or {}
-  local work=r.stations[item] or {};r.stations[item]=work
-  if work.position then
-    local p=work.position
-    if not goTo(p.x+.5,p.z+.5,2,900,nil,p.y) then return nil,'the retained workstation has no currently supported return route' end
-    local seen=inspectBlock(work.position.x,work.position.y,work.position.z)
-    if nativeSettleStation(work,item,p,seen and seen.block)=="stationConfirmed" then return work.position end
-    return nil,'the retained '..crafting.label(item)..' is missing or unavailable'
-  end
-  local available,why=plainInventory()
-  if not available then return nil,why end
-  if (available[item] or 0)==0 and not work.pending then
-    work.acquire=work.acquire or {item=item,target=1,count=1};save(r)
-    local ok,why=obtain(r,work.acquire,(depth or 0)+1)
-    if not ok then return nil,why end
-  end
-  local pending=work.pending
-  if pending then
-    local view=inspectBlock(pending.x,pending.y,pending.z)
-    local carried=plainInventory()
-    local recovery=nativeSettleStation(work,item,pending,view and view.block,carried and (carried[item] or 0))
-    if recovery=="stationConfirmed" then
-      save(r)
-      if item=='crafting_table' then memory.set(item,work.position) end
-      return work.position
-    end
-    if recovery=="stationUnconfirmed" then return nil,'the workstation placement receipt changed' end
-  end
-  local site,cells=goalSkills.stationSites(me,pending)
-  if not site then return nil,'the nearby workstation site is unavailable' end
-  local selected,floor=goalSkills.observeStationSite(cells,false)
-  if not selected then return nil,'no empty supported nearby site fits the '..crafting.label(item) end
-  local slot,why=goalSkills.plainSlot(item)
-  if not slot then return nil,why end
-  local before,why=goalSkills.stationInventory(item,0,slot)
-  if not nativeStageStation(work,selected,before) then return nil,why or 'the ordinary workstation stack changed' end
-  save(r)
-  phase(r,'working','Setting up a '..crafting.label(item)..' for this goal.')
-  local function verify(chosen)
-    return nativeSameFieldStationFloor(floor,goalSkills.stationGround(selected,'air',false)) and
-      goalSkills.stationSupply(item,selected.before,0,chosen)
-  end
-  if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',
-      {slot=slot,belowOnly=true,verify=verify}) then return nil,'the workstation placement is not confirmed' end
-  local seen=inspectBlock(selected.x,selected.y,selected.z)
-  local carried=plainInventory()
-  if nativeSettleStation(work,item,selected,seen and seen.block,carried and (carried[item] or 0))~="stationConfirmed" then
-    return nil,'the workstation world/inventory receipt is not confirmed'
-  end
-  save(r)
-  if item=='crafting_table' then memory.set(item,work.position) end
-  sneak(false);waitTicks(2);return work.position
-end
-
-function crafting.ensureStation()
-  return station(executing or current(),'crafting_table',0)
-end
-
-local function furnaceView(p)
-  sneak(false);waitTicks(2)
-  if not goTo(p.x+.5,p.z+.5,2,180,nil,p.y) then return nil,'the owned furnace has no supported walking route' end
-  return interactBlock('inspect',p.x,p.y,p.z)
-end
-
-local function smelt(r,step,depth)
-  local batch=step.smelt
-  if not batch then
-    local available,why=plainInventory()
-    if not available then return false,why end
-    local rawItem=step.raw and step.raw.item
-    local fuelItem=step.fuel and step.fuel.item
-    local tree=not fuelItem and findTree(r,'logs',false)
-    local probes=nativePlayerFurnaceProbes(available,tree and tree.block,rawItem,fuelItem)
-    local observed,why=lookupRecipe(step.item,probes.recipeItems)
-    if not observed then return false,why end
-    local recipe,input=goalSkills.cooking(observed,available,rawItem)
-    if not recipe then return false,'no observed ordinary furnace recipe for '..crafting.label(step.item) end
-    local n=step.target-(available[step.item] or 0)
-    step.raw=step.raw or {item=input,target=n,count=math.max(0,n-(available[input] or 0))};save(r)
-    local ok,why=obtain(r,step.raw,depth+1)
-    if not ok then return false,why end
-    available,why=plainInventory()
-    if not available then return false,why end
-    local chosen=nativeChooseFurnaceFuel(probes.fuels,observed.fuels,available,n,recipe.cooking_ticks,fuelItem)
-    if not chosen then return false,'no observed usable furnace fuel for this batch' end
-    local fuel,fuelCount=chosen.item,chosen.count
-    step.fuel=step.fuel or {item=fuel,target=fuelCount,count=math.max(0,fuelCount-(available[fuel] or 0))};save(r)
-    ok,why=obtain(r,step.fuel,depth+1)
-    if not ok then return false,why end
-    local p,why=station(r,'furnace',depth+1)
-    if not p then return false,why end
-    local view,why=furnaceView(p)
-    if not view then return false,why end
-    if type(view.items)~='table' then return false,'the owned furnace inventory is unavailable' end
-    if #view.items>0 then return false,'the newly placed furnace already contains other supplies; they were left untouched' end
-    batch={position=p,input=input,fuel=fuel,amount=n,fuelCount=fuelCount,inputDeposited=0,fuelDeposited=0,collected=0,cookingTicks=recipe.cooking_ticks}
-    step.smelt=batch;save(r)
-  end
-  local p=batch.position
-  local function transfer(item,direction,n,fromSlot,toSlot,field)
-    local available,why=plainInventory()
-    if not available then return false,why end
-    batch.pending={item=item,direction=direction,amount=n,before=available[item] or 0,field=field};save(r)
-    local result,why=interactBlock('transfer',p.x,p.y,p.z,{item=item,direction=direction,count=n,fromSlot=fromSlot,toSlot=toSlot})
-    if not result or result.moved~=n then return false,why or 'the exact furnace batch was not confirmed' end
-    batch[field]=batch[field]+n;batch.pending=nil;save(r);return true
-  end
-  if batch.pending then
-    local available,why=plainInventory()
-    if not available then return false,why end
-    local pending=batch.pending
-    local recovered=nativeRecoverPlayerFurnace(pending,available[pending.item] or 0)
-    if recovered.failure~='' then return false,recovered.failure end
-    if recovered.inspectContainer then
-      local view,why=furnaceView(p)
-      if not view then return false,why end
-      local before=batch[pending.field]
-      batch[pending.field]=before+recovered.moved
-      local checked=nativePlayerFurnaceStep(batch,step.item,view,wallClock(),{},true)
-      if checked.problem~='' then
-        batch[pending.field]=before
-        return false,checked.problem
-      end
-    end
-    batch.pending=nil;save(r)
-  end
-  local slots={input={item=batch.input,field='inputDeposited',slot=0},fuel={item=batch.fuel,field='fuelDeposited',slot=1}}
-  local progress={}
-  while batch.collected<batch.amount do
-    if not batch.cookStarted and batch.inputDeposited==batch.amount and batch.fuelDeposited==batch.fuelCount then
-      batch.cookStarted=wallClock()
-      batch.untilAt=nativeFurnaceDeadline(batch.cookStarted,batch.amount,batch.cookingTicks)
-      save(r)
-    end
-    local view,why=furnaceView(p)
-    if not view then return false,why end
-    local next=nativePlayerFurnaceStep(batch,step.item,view,wallClock(),progress)
-    if next.problem~='' then return false,next.problem end
-    local input=slots[next.action]
-    if input then
-      local slot,why,available=goalSkills.plainSlot(input.item)
-      if not slot then return false,why end
-      local ok,why=transfer(input.item,'deposit',math.min(next.count,available),slot,input.slot,input.field)
-      if not ok then return false,why end
-    elseif next.action=='collect' then
-      local ok,why=transfer(step.item,'withdraw',next.count,2,nil,'collected')
-      if not ok then return false,why end
-    else
-      if next.recoveryDeadline then batch.recoveryUntilAt=next.recoveryDeadline;save(r) end
-      phase(r,'working','Smelting the supplies for your original goal: '..batch.collected..' / '..batch.amount..' confirmed.');waitTicks(20)
-    end
-    progress=next.observation
-  end
-  return true
-end
-
-obtain=function(r,step,depth)
-  depth=depth or 0
-  if depth>8 then return false,'the bounded prerequisite chain is too deep; the original goal and supplies are retained' end
-  local available,why=plainInventory()
-  if not available then return false,why end
-  local acquisition=nativePilotAcquisition(step,r,available[step.item] or 0)
-  if acquisition.progress.needsBaseline then step.target=acquisition.progress.target;save(r) end
-  local source=acquisition.source
-  if source=='carriedStock' then return true end
-  if source=='discoverTree' then
-    local tree,why=findTree(r,'logs')
-    if not tree then return false,why or 'no reachable natural tree found in the bounded search' end
-    step.item=tree.block;save(r)
-    return gather(r,step)
-  end
-  if source=='harvestLog' then return gather(r,step) end
-  if source=='digDirt' then return gatherDirt(r,step) end
-  if source=='extractMineral' then
-    step.count=step.count or acquisition.shortfall
-    step.patterns=goalSkills.resourcePatterns(step.item)
-    phase(r,'working','Finding a safely reachable source of '..crafting.label(step.item)..' for your goal.')
-    local function matches(seen)
-      return goalSkills.resourceMatches(step.item,seen)
-    end
-    local function prepare(harvest)
-      if mining.carriedTool(harvest) then return true end
-      local have=plainInventory()
-      if not have then return false,'tool inventory is unavailable' end
-      local plan=nativePilotMiningTool(harvest,have,step.tools,step.item)
-      local selected=plan.item
-      if selected=='' then return false,'no supported ordinary tool can harvest the observed resource' end
-      local pending=plan.retained and step.tools[selected] or nil
-      -- Keep an accepted replacement. For a new one, use the better admitted
-      -- basic tool when observed ordinary ingredients already cover its recipe.
-      local alternative=plan.preferredAlternative
-      if alternative~='' and goalSkills.recipePlan(alternative,1,have) then selected=alternative end
-      if not pending then
-        step.tools=step.tools or {}
-        pending={item=selected,target=(have[selected] or 0)+1,count=1}
-        step.tools[selected]=pending;save(r)
-      end
-      local ok,why=obtain(r,pending,depth+1)
-      if not ok then return false,why end
-      if mining.carriedTool(harvest) then return true end
-      return false,'the required healthy mining tool was not confirmed'
-    end
-    r.searches=r.searches or {}
-    r.searches[step.item]=r.searches[step.item] or {visited={},blocked={}}
-    local search=r.searches[step.item]
-    search.followLevel=true
-    while true do
-      local ok,why,kind=goalSkills.extract(r,step,save,matches,prepare)
-      if ok or kind~='source_missing' then return ok,why end
-      search.mineDomain=step.mineOrigin;save(r)
-      local advanced,reason,state
-      local dig=search.dig
-      if not dig then
-        advanced,reason,state=goalSkills.searchHop(r,search,'ore',save)
-      elseif nativeReachedAccessStep(dig,me) then
-        advanced,reason,state=goalSkills.searchFromAccess(r,search,save)
-      end
-      if not advanced then
-        if search.backtrack or state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
-        phase(r,'working','Opening a safe natural access step to look for '..crafting.label(step.item)..'.')
-        advanced,reason=goalSkills.prospectLeg(r,search,save,prepare)
-        if not advanced then return false,reason or why end
-      end
-    end
-  end
-  if source=='smeltMetal' then return smelt(r,step,depth) end
-  local _,_,_,_,plan=goalSkills.recipePlan(step.item,step.target-(available[step.item] or 0),available)
-  local tableWork=r.stations and r.stations.crafting_table
-  -- The new block can be visible before the retained placement is confirmed.
-  if (tableWork and tableWork.pending) or (plan and plan.table and not findCraftingTable()) then
-    local p,why=station(r,'crafting_table',depth+1)
-    if not p then return false,why end
-    available,why=plainInventory()
-    if not available then return false,why end
-  end
-  local chain,why=prepareCraft(r,step,available,depth)
-  if not chain then return false,why end
-  local function prepareLocalTable()
-    return station(r,'crafting_table',depth+1)
-  end
-  for _,part in ipairs(chain) do
-    if part.gather then return false,'the requested recipe needs an unavailable gathering adapter' end
-    phase(r,'working','Crafting '..crafting.label(part.item)..' for your original goal.')
-    local ok,why=crafting.make(part.item,countItem('^'..part.item..'$')+part.batches*part.output_count,part,
-      {},nil,nil,nil,nil,prepareLocalTable)
-    if not ok then return false,why end
-  end
-  local final,why=plainInventory()
-  return final and (final[step.item] or 0)>=step.target,why or 'the requested crafted output was not confirmed'
-end
-
-local function run()
-  local r=current()
-  executing=r
-  local cleaned,cleanup=cleanPillar(r)
-  if not cleaned then return block(r,cleanup) end
-  for _,search in pairs(r.searches or {}) do
-    if (search.workHops or 0)>=mining.explore.hops then search.workHops=0 end
-  end
-  save(r)
-  if r.action=='build_structure' then
-    local building='Building the requested '..r.structure.width..' × '..r.structure.depth..' × '..r.structure.height..' '..r.material..' '..r.structure.shape..'.'
-    phase(r,'working',building)
-    local ok,why=goalSkills.structure(r,save,function(item,n)
-      local have,why=plainInventory()
-      if not have then return false,why end
-      local supply=nativePilotSupplyWork(r.buildSupply,n,have[item] or 0)
-      if supply.acquire then
-        if supply.newBatch then r.buildSupply={item=item,count=supply.count} end
-        r.buildSupply.target=n;save(r)
-        local ok,why=obtain(r,r.buildSupply,0)
-        if not ok then return false,why end
-      end
-      return true
-    end,function()
-      local origin=r.origin
-      phase(r,'working','Returning to the original build site with the supplies.')
-      if not goTo(origin.x,origin.z,1,900,nil,origin.y) then
-        return false,'I collected the building supplies but could not walk back to the original site.'
-      end
-      phase(r,'working',building)
-      return true
-    end)
-    if not ok then if why=='segment' then return nil end;return block(r,why) end
-  elseif r.action=='walk' then
-    local p=r.pointed
-    if not p then return block(r,'Point at a nearby destination before handing over control.') end
-    phase(r,'working','Walking to the pointed destination.')
-    if not goTo(p.x+0.5,p.z+0.5,2,300,nil,p.y+1) then return block(r,'No supported nearby walking route to that destination.') end
+function on_goal(key, choice, args)
+  local r = current()
+  if not active or not r or r.phase == "paused" or r.phase == "cancelled" then return end
+  if goalTurn and key ~= goalTurn then return end
+  goalTurn = nil
+  args = args or {}
+  if choice == "harvest_trees" or choice == "gather_wood" then
+    bot.harvest_trees(args.count or 4, args.name or "", "")
+    phase(r, "running", "Harvesting trees...")
+  elseif choice == "build_building" or choice == "build_structure" then
+    bot.build(args.building or args.name or "house")
+    phase(r, "running", "Building...")
+  elseif choice == "craft_item" or choice == "craft_items" then
+    local item = (args.items and args.items[1] and args.items[1].item) or args.name or "crafting_table"
+    local count = (args.items and args.items[1] and args.items[1].count) or args.count or 1
+    bot.craft(item, count)
+    phase(r, "running", "Crafting " .. item .. "...")
+  elseif choice == "walk" and r.pointed then
+    bot.goto_pos(r.pointed.x + 0.5, r.pointed.y + 1, r.pointed.z + 0.5, 1.5)
+    phase(r, "running", "Walking...")
   else
-    while r.index<=#r.plan do
-      local step=r.plan[r.index]
-      if step.item~='logs' then
-        local canonical=crafting.canonical(step.item)
-        if not canonical then return block(r,'The retained output '..tostring(step.item)..' is not an unambiguous item in this world.') end
-        if canonical~=step.item then step.item=canonical;save(r) end
-      end
-      if r.action=='mine_resource' then
-        local issue=extractionIssue(step.item)
-        if issue then return block(r,issue) end
-      end
-      if step.item=='logs' then
-        local tree,why=findTree(r,'logs')
-        if not tree then if why=='segment' then return nil end;return block(r,why or 'No reachable natural tree found in the bounded search; wooden structures were left alone.') end
-        step.item=tree.block;save(r)
-      end
-      local available,why=plainInventory()
-      if not available then return block(r,why) end
-      local progress=nativePilotOutputProgress(step,r,available[step.item] or 0)
-      if progress.needsBaseline then step.target=progress.target;save(r) end
-      if progress.needsWork then
-        local ok,why=obtain(r,step,0)
-        if not ok then if why=='segment' then return nil end;return block(r,why or current().detail) end
-      end
-      local observed,why=plainInventory()
-      if not observed then return block(r,why) end
-      local issue=nativeSettlePilotOutput(step,r,observed)
-      if issue then return block(r,issue) end
-      save(r)
-    end
+    phase(r, "blocked", "Could not interpret that goal.")
   end
-  for _,search in pairs(r.searches or {}) do
-    local ok,why=goalSkills.resolveAccess(r,search,save)
-    if not ok then return block(r,why) end
-  end
-  phase(r,'done',r.action=='build_structure' and 'Finished the requested structure; every block and material receipt was checked. You have control.' or 'Finished. Confirmed results are in your inventory; you have control.')
-  active=false
-  return true
 end
 
-function on_task_done(_,ok,result)
-  local r=current()
-  if r and not ok and r.phase~='blocked' then block(r,'The action stopped before completion. Your goal and inventory are retained; Resume to recheck.') end
+on_decision = on_goal
+
+function on_task_done(kind, ok, message)
+  local r = current()
+  if not r or r.phase == "paused" or r.phase == "cancelled" then return end
+  active = false
+  phase(r, ok and "done" or "blocked", message or (ok and "Done." or "Blocked."))
 end
 
 function update()
-  local r=current()
-  if not active or not r then return end
-  local turn=nativePilotTurn(r.phase,r.phase=='planning' and goalTurn and agentPending(goalTurn),tasks.current())
-  if turn=='planUnavailable' then
-    goalTurn=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
+  if not active then
+    move(0, 0)
   end
-  if turn~='startTask' and turn~='stepTask' then return end
-  if walkingTask and executing and me.onGround then
-    local key=nativeRecordedWalkSupport(me)
-    executing.walkedSupports=executing.walkedSupports or {}
-    if not executing.walkedSupports[key] then executing.walkedSupports[key]=true;save(executing) end
-  end
-  if turn=='startTask' then task('autopilot',run) end
-  tasks.step()
 end

@@ -1,16 +1,18 @@
-## Typed arguments for the shared game action tool.
+## Typed arguments for direct LLM game actions (shared by companion, autopilot, and remote).
 
 import
   std/[options, strutils, tables],
   jsony,
-  structure_skills, wire_fields
-
-export StructureSpec
+  wire_fields
 
 type
   RequestedItem* = object
     item*: string
     count*: int
+
+  StructureSpec* = object
+    shape*: string
+    width*, height*, depth*: int
 
   ActionArguments* = object
     items*: seq[RequestedItem]
@@ -18,6 +20,10 @@ type
     name*: string
     destination*: Option[string]
     structure*: Option[StructureSpec]
+    code*: Option[string]
+    building*: Option[string]
+    count*: Option[int]
+    x*, y*, z*: Option[int]
 
   GameAction* = object
     choice*: string
@@ -35,55 +41,67 @@ type
     action: string
     name: OptionalName
     destination: OptionalName
+    building: OptionalName
+    code: OptionalName
+    count: Option[int]
+    x, y, z: Option[int]
     items: seq[RequestedItem]
     structure: Option[StructureSpec]
 
 const MaxRequestedCount* = 64
 
 proc dumpHook*(wire: var string, receipt: ActionReceipt) =
-  ## Omit fields the action did not report, including absent queued work.
+  ## Omit absent fields from action receipts.
   wire.dumpPresent(receipt)
 
 proc shortItemId*(item: string, maximum = 64): bool =
-  ## Validate the short form of a Minecraft item key before using the game registry.
+  ## Validate the short form of a Minecraft item identifier.
   item.len in 1..maximum and item.allCharsInSet({'a'..'z', '0'..'9', '_'})
 
 proc parseHook(input: string, offset: var int, name: var OptionalName) =
-  ## An explicitly supplied name must be a string; absence means no named destination.
+  ## Decode an optional string argument cleanly.
   eatSpace(input, offset)
   if offset >= input.len or input[offset] != '"':
-    raise newException(ValueError, "the optional action name must be a string")
+    raise newException(ValueError, "optional string argument must be a string")
   var text: string
   parseHook(input, offset, text)
   name = OptionalName(text)
 
 proc renameHook(value: var ActionInput, key: var string) =
-  ## Reject unknown arguments instead of silently ignoring part of the tool call.
-  if key notin ["action", "items", "name", "destination", "structure"]:
+  ## Reject unknown fields instead of silently dropping them.
+  if key notin ["action", "items", "name", "destination", "building", "code", "count", "x", "y", "z", "structure"]:
     raise newException(ValueError, "unknown action argument: " & key)
 
 proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int): GameAction =
-  ## Decode a tool call and validate its requested quantities and dimensions before any side effect.
+  ## Decode and validate a game action tool call before executing it.
   let input = fromJson(encoded, ActionInput)
   if input.action.len == 0 or input.action notin offered:
     raise newException(ValueError, "the selected game action was not offered")
   if string(input.name).len > 64:
-    raise newException(ValueError, "the optional action name exceeds 64 characters")
+    raise newException(ValueError, "name exceeds 64 characters")
   let destination = string(input.destination).strip()
-  if string(input.destination).len > 160 or string(input.destination).find({'\x00'..'\x1f', '\x7f'}) >= 0:
-    raise newException(ValueError, "the destination must be a valid chest label")
-  if destination != "" and input.action != "mine_ore":
-    raise newException(ValueError, "use the action's name field for its requested target")
+  if destination.len > 160:
+    raise newException(ValueError, "destination exceeds 160 characters")
+  let building = string(input.building).strip().toLowerAscii()
+  let code = string(input.code)
+  if code.len > 16_384:
+    raise newException(ValueError, "Lua code exceeds 16 KiB limit")
   if input.items.len > itemSlots:
     raise newException(ValueError, "too many requested items")
-  if input.structure.isSome:
-    let problem = structureProblem(input.structure.get())
-    if problem != "": raise newException(ValueError, problem)
-  result = GameAction(choice: input.action,
-    arguments: ActionArguments(name: string(input.name).strip(), structure: input.structure))
+  result = GameAction(
+    choice: input.action,
+    arguments: ActionArguments(
+      name: string(input.name).strip(),
+      structure: input.structure,
+      count: input.count,
+      x: input.x, y: input.y, z: input.z
+    )
+  )
   if destination != "": result.arguments.destination = some(destination)
+  if building != "": result.arguments.building = some(building)
+  if code != "": result.arguments.code = some(code)
   for entry in input.items:
-    var item = entry.item.strip()
+    var item = entry.item.strip().toLowerAscii()
     if item.startsWith("minecraft:"): item = item[10..^1]
     if not item.shortItemId or entry.count notin 1..MaxRequestedCount:
       raise newException(ValueError, "invalid item or quantity")

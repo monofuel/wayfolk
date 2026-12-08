@@ -38,7 +38,6 @@ public class Wayfolk {
         LOGGER.info(dev.monofuel.wayfolk.nim.Wayfolk.helloWorld());
         DevMcp.start();
         MinecraftForge.EVENT_BUS.register(this);
-        MinecraftForge.EVENT_BUS.register(BuildingEdits.class);
     }
 
     @SubscribeEvent

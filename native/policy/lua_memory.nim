@@ -4,7 +4,7 @@ import
   std/json,
   jsony,
   ../[lua53, lua_values],
-  ./[actors, memory_store, world_queries]
+  ./[actors, memory_store]
 
 proc luaMemoryGet(L: PState): cint {.cdecl.} =
   ## Return the current value of a policy-owned key, if present.
@@ -22,8 +22,6 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
   let key = L.toString(1)
   if key.len notin 1 .. 128:
     raise newException(ValueError, "memory keys must contain between 1 and 128 bytes")
-  if key == "__transfer" and cur.waitingExact():
-    raise newException(ValueError, "the exact food transfer still needs a server receipt and fresh snapshot")
   var candidate = cur.memory.copy()
   if L.kind(2) <= TNIL:
     if candidate.hasKey(key):
@@ -36,9 +34,6 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
       raise newException(ValueError, "memory exceeds 64 KiB limit")
     cur.memory = memoryDocument(encoded)
     cur.memoryDirty = true
-  if key == "__transfer" and not cur.memory.hasKey(key):
-    cur.exactQuery = 0
-    cur.exactReply = nil
 
 proc luaMemoryKeys(L: PState): cint {.cdecl.} =
   ## List the keys present in this actor's policy memory.

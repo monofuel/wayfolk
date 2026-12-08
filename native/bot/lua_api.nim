@@ -1,0 +1,179 @@
+## Flat, readable `bot.*` Lua API exposing Nim primitives and survival skills.
+
+import
+  std/[json, options, strutils],
+  ../[lua53, lua_fields, lua_values],
+  ../policy/actors,
+  ./[blueprints, runner, types]
+
+proc luaBotStop(L: PState): cint {.cdecl.} =
+  ## Stop any active Nim task immediately.
+  clearTask(cur.task)
+  L.pushbool(true)
+  1
+
+proc luaBotGoto(L: PState): cint {.cdecl.} =
+  ## bot.goto(x, y, z, [radius]) -> start walking to coordinates.
+  let x = L.coordinateNumber(1)
+  let y = L.coordinateNumber(2)
+  let z = L.coordinateNumber(3)
+  let r = if L.gettop() >= 4 and L.kind(4) == TNUMBER: L.toNumber(4) else: 1.5
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startGoto(cur.task, cur.lastView, x, y, z, r, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotFollow(L: PState): cint {.cdecl.} =
+  ## bot.follow(playerName) -> continuously follow the named player.
+  let name = L.toString(1).strip()
+  if name == "":
+    L.pushbool(false)
+    return 1
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startFollow(cur.task, cur.lastView, name, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotHarvestTrees(L: PState): cint {.cdecl.} =
+  ## bot.harvest_trees([count], [species], [chestHint]) -> chop natural trees and drop off logs.
+  let count = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 8
+  let species = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: ""
+  let chest = if L.gettop() >= 3 and L.kind(3) == TSTRING: L.toString(3) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startHarvest(cur.task, cur.lastView, count, species, chest, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotBuild(L: PState): cint {.cdecl.} =
+  ## bot.build(kindOrCells, [x], [y], [z]) -> build house, crafting_building, storage_building, or custom cell list.
+  let ox = if L.gettop() >= 2 and L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  let oy = if L.gettop() >= 3 and L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  let oz = if L.gettop() >= 4 and L.kind(4) == TNUMBER: some(L.toInt(4).int) else: none(int)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  if L.kind(1) == TSTRING:
+    startBuilding(cur.task, cur.lastView, L.toString(1), ox, oy, oz, recip)
+    L.pushbool(true)
+    return 1
+  elif L.kind(1) == TTABLE:
+    # Allow AI/Lua to pass a custom declarative blueprint: {{dx=0,dy=0,dz=0,item="oak_planks"}, ...}
+    var bp = Blueprint(name: "custom")
+    var idx = 1
+    while L.geti(1, idx) == TTABLE:
+      let row = L.gettop()
+      let dx = L.intField(row, "dx").get(0)
+      let dy = L.intField(row, "dy").get(0)
+      let dz = L.intField(row, "dz").get(0)
+      let item = L.textField(row, "item")
+      if item != "":
+        bp.cells.add BlueprintCell(dx: dx, dy: dy, dz: dz, item: item)
+        bp.width = max(bp.width, dx + 1)
+        bp.height = max(bp.height, dy + 1)
+        bp.depth = max(bp.depth, dz + 1)
+      L.pop()
+      inc idx
+    L.pop()
+    if bp.cells.len == 0:
+      L.pushbool(false)
+      return 1
+    bp.sortBlueprint()
+    startBuilding(cur.task, cur.lastView, "custom", ox, oy, oz, recip, some(bp))
+    L.pushbool(true)
+    return 1
+  L.pushbool(false)
+  1
+
+proc luaBotCraft(L: PState): cint {.cdecl.} =
+  ## bot.craft(item, [count]) -> craft an item using inventory (and nearby crafting table if needed).
+  let item = L.toString(1)
+  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 1
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startCraft(cur.task, cur.lastView, item, count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotMineBlock(L: PState): cint {.cdecl.} =
+  ## bot.mine_block(x, y, z) -> walk to and mine one block.
+  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startMineBlock(cur.task, cur.lastView, pos, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
+  ## bot.place_block(x, y, z, item) -> walk near and place a carried block.
+  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let item = L.toString(4)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startPlaceBlock(cur.task, cur.lastView, pos, item, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotChestPut(L: PState): cint {.cdecl.} =
+  ## bot.chest_put(x, y, z, item, [count]) -> deposit items into an ordinary chest.
+  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let item = L.toString(4)
+  let count = if L.gettop() >= 5 and L.kind(5) == TNUMBER: L.toInt(5).int else: 64
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startChestTransfer(cur.task, cur.lastView, pos, item, count, true, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotChestTake(L: PState): cint {.cdecl.} =
+  ## bot.chest_take(x, y, z, item, [count]) -> withdraw items from an ordinary chest.
+  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let item = L.toString(4)
+  let count = if L.gettop() >= 5 and L.kind(5) == TNUMBER: L.toInt(5).int else: 64
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startChestTransfer(cur.task, cur.lastView, pos, item, count, false, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotTask(L: PState): cint {.cdecl.} =
+  ## bot.task() -> {kind, status, active, ok, message} describing the current Nim task.
+  L.createtable(0, 5)
+  L.pushstring($cur.task.kind)
+  L.setfield(-2, "kind")
+  L.pushstring(cur.task.status)
+  L.setfield(-2, "status")
+  L.pushbool(cur.task.kind != tkNone and not cur.task.finished)
+  L.setfield(-2, "active")
+  L.pushbool(cur.task.ok)
+  L.setfield(-2, "ok")
+  L.pushstring(cur.task.message)
+  L.setfield(-2, "message")
+  1
+
+proc luaBotCount(L: PState): cint {.cdecl.} =
+  ## bot.count(itemOrPattern) -> count matching items in carried inventory.
+  L.pushinteger(cur.lastView.countCarried(L.toString(1)))
+  1
+
+proc luaBotRunAction(L: PState): cint {.cdecl.} =
+  ## bot.run_action(actionTable) -> dispatch the unified JSON action handler.
+  if L.kind(1) != TTABLE:
+    L.pushbool(false)
+    L.pushstring("action must be a table")
+    return 2
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  let (ok, msg) = dispatchActionJson(cur.task, cur.lastView, $L.toJson(1), recip)
+  L.pushbool(ok)
+  L.pushstring(msg)
+  2
+
+proc registerBotApi*(L: PState) =
+  ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
+  L.createtable(0, 14)
+  L.setFn("stop", luaBotStop)
+  L.setFn("goto_pos", luaBotGoto)
+  L.setFn("follow", luaBotFollow)
+  L.setFn("harvest_trees", luaBotHarvestTrees)
+  L.setFn("build", luaBotBuild)
+  L.setFn("craft", luaBotCraft)
+  L.setFn("mine_block", luaBotMineBlock)
+  L.setFn("place_block", luaBotPlaceBlock)
+  L.setFn("chest_put", luaBotChestPut)
+  L.setFn("chest_take", luaBotChestTake)
+  L.setFn("task", luaBotTask)
+  L.setFn("count", luaBotCount)
+  L.setFn("run_action", luaBotRunAction)
+  L.setglobal("bot")

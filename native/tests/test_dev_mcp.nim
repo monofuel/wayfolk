@@ -7,7 +7,7 @@ block typedReads:
   for (tool, args) in [
     ("inspect_chests", """{"item":"wheat"}"""),
     ("lookup_recipe", """{"item":"clock","include_layout":false}"""),
-    ("inspect_villagers", """{}"""),
+    ("inspect_livestock", """{}"""),
     ("lookup_minecraft_fact", """{"query":"clock"}""")]:
     let input = %*{"worldId":"fixture", "generation":7, "folk":"Wayfarer", "read_tool": tool,
       "read_arguments": parseJson(args)}
@@ -121,10 +121,10 @@ let inspection = acceptGameCall("inspect", %*{"worldId":"world-one","generation"
   "read_tool":"inspect_chests","read_arguments":{"item":"wheat"}}, %*{"ok":true,"counts":{"wheat":523}})
 doAssert inspection["structuredContent"]["counts"] == %*{"wheat":523}
 let deployment = %*{"worldId":"world-one","generation":1,"owner":"test",
-  "bundle":{"lib.lua":"-- lib\n","skills.lua":"-- skills\n","build.lua":"-- build\n","policy.lua":"-- policy\n"}}
+  "bundle":{"policy.lua":"-- policy\n"}}
 let accepted = acceptGameCall("deploy_lua", deployment, %*{"ok":true,"request":"reload-2"})
 doAssert accepted["structuredContent"]["request"].getStr == "reload-2"
-deployment["bundle"].delete("build.lua")
+deployment["bundle"].delete("policy.lua")
 doAssert call("deploy_lua", deployment)["error"].getStr == "request_failed"
 doAssert takeRequest() == "", "an incomplete typed bundle reached the game"
 discard acceptGameCall("request_reload", %*{"worldId":"world-one","generation":1,"owner":"test","kind":"native"},
@@ -152,16 +152,10 @@ let savedRequest = %*{"kind":"request_transition","data":{"folk":"Wayfarer","val
 let capability = %*{"kind":"capability_gap","data":{"folk":"RemoteWayfarer","value":[
   {"id":"intent:19","sender":"Alice","text":"Store the boards","status":"queued","tick":140,
    "requestId":15,"recipient":"alice","continues":{"text":"Which chest?","messageKeys":["18","19"]}}]}}
-let requestsInput = savedRequest.copy()
-requestsInput["data"]["signal"] = %"requests"
 let cleanup = %*{"kind":"significant_blocker","data":{"folk":"Wayfarer","value":true}}
 let chores = %*{"kind":"significant_blocker","data":{"folk":"Wayfarer","value":{
   "wood":{"reason":"the tree changed"},"farm":{},"storage":{"reason":nil}}}}
-let cleanupInput = cleanup.copy()
-cleanupInput["data"]["signal"] = %"cleanup_blocked"
-let choresInput = chores.copy()
-choresInput["data"]["signal"] = %"homestead_blocked"
-for event in [replyEvent, actorFailure, hostFailure, extension, requestsInput, capability, cleanupInput, choresInput,
+for event in [replyEvent, actorFailure, hostFailure, extension, savedRequest, capability, cleanup, chores,
     %*{"kind":"message_replayed","data":{"sourceEventId":1}}]:
   publishEvent($event)
 let journalDeadline = getMonoTime() + initDuration(seconds = 2)

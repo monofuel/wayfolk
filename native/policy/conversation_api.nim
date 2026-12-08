@@ -3,9 +3,8 @@
 import
   std/[json, locks, monotimes, options, strutils, tables],
   jsony,
-  ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state, remoteplan],
+  ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
   ../folks as conversation,
-  ../remote_runtime/lua_control,
   ./[actors, game_view, logging, world_queries]
 
 var publicRecipients*: Table[string, seq[string]]
@@ -66,17 +65,6 @@ proc luaRemoteSay(L: PState): cint {.cdecl.} =
   cur.memory["__remote_spoke"] = %tickNow
   cur.memoryDirty = true
   L.pushbool(true)
-  1
-
-proc luaRemoteNext(L: PState): cint {.cdecl.} =
-  ## Evaluate the next remote skill using the controller's existing lease.
-  if cur.remoteLease == "" or ownership.owned(cur.name):
-    raise newException(ValueError, "the remote controller no longer owns this job")
-  let code = L.toString(1)
-  let next =
-    try: nextRemote(code, L, 2)
-    except ValueError as e: finishedRemoteRound(e.msg)
-  L.pushRemoteRound(next)
   1
 
 proc luaNotifyRequester(L: PState): cint {.cdecl.} =
@@ -255,6 +243,24 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
   if arguments.destination.isSome:
     L.pushstring(arguments.destination.get())
     L.setfield(-2, "destination")
+  if arguments.building.isSome:
+    L.pushstring(arguments.building.get())
+    L.setfield(-2, "building")
+  if arguments.code.isSome:
+    L.pushstring(arguments.code.get())
+    L.setfield(-2, "code")
+  if arguments.count.isSome:
+    L.pushinteger(arguments.count.get())
+    L.setfield(-2, "count")
+  if arguments.x.isSome:
+    L.pushinteger(arguments.x.get())
+    L.setfield(-2, "x")
+  if arguments.y.isSome:
+    L.pushinteger(arguments.y.get())
+    L.setfield(-2, "y")
+  if arguments.z.isSome:
+    L.pushinteger(arguments.z.get())
+    L.setfield(-2, "z")
   if arguments.structure.isSome:
     let spec = arguments.structure.get()
     L.createtable(0, 4)
@@ -269,11 +275,9 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
     L.setfield(-2, "structure")
 
 proc registerConversation*(L: PState) =
-  ## Register the current companion, Autopilot and remote conversation callbacks.
+  ## Register companion and Autopilot conversation callbacks.
   L.register("say", luaSay)
   L.register("remoteSay", luaRemoteSay)
-  L.register("remoteNext", luaRemoteNext)
-  L.registerRemoteRuntime()
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("agentTurn", luaAgentTurn)

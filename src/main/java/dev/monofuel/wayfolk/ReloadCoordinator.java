@@ -20,7 +20,7 @@ import net.minecraft.server.MinecraftServer;
 
 public final class ReloadCoordinator {
     private record Candidate(String kind, String id, Path library, String bundle) {}
-    private static final String[] LUA_FILES = {"lib.lua", "skills.lua", "build.lua", "policy.lua"};
+    private static final String[] LUA_FILES = {"policy.lua"};
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "Wayfolk reload IO");
         thread.setDaemon(true);
@@ -118,7 +118,7 @@ public final class ReloadCoordinator {
     public static synchronized String deployLua(JsonObject bundle) {
         if (!watching) throw new IllegalStateException("no active world");
         if (busy()) throw new IllegalStateException("reload already in progress");
-        if (bundle.size() != LUA_FILES.length) throw new IllegalArgumentException("complete four-file Lua bundle required");
+        if (bundle.size() != LUA_FILES.length) throw new IllegalArgumentException("policy.lua bundle required");
         for (String name : LUA_FILES) {
             if (!bundle.has(name) || !bundle.get(name).isJsonPrimitive() || !bundle.get(name).getAsJsonPrimitive().isString() ||
                 bundle.get(name).getAsString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 262144)

@@ -1,0 +1,359 @@
+## Clean survival tree-harvesting skill in Nim.
+## Zero chest permissions or registration: uses ordinary nearby chests if present,
+## otherwise keeps harvested logs in inventory without blocking.
+
+import
+  std/[algorithm, json, math, options, strformat, strutils, tables],
+  ./[nav, types]
+
+proc isNaturalLog(name: string): bool =
+  ## Identify natural overworld/nether tree trunk blocks.
+  name.endsWith("_log") or name.endsWith("_stem")
+
+proc isLeaves(name: string): bool =
+  ## Identify natural tree foliage blocks.
+  name.endsWith("_leaves") or name.endsWith("_wart_block")
+
+proc isGround(name: string): bool =
+  ## Identify natural soil blocks under a tree stump.
+  name in ["dirt", "grass_block", "podzol", "coarse_dirt", "rooted_dirt", "moss_block", "mud", "mycelium"]
+
+proc parseBlockScan(rawJson: string): seq[BlockPos] =
+  ## Parse BlockDiscovery JSON rows into block positions.
+  try:
+    let doc = parseJson(rawJson)
+    if doc{"rows"} != nil and doc["rows"].kind == JArray:
+      for row in doc["rows"]:
+        result.add (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+  except CatchableError:
+    discard
+
+proc parseRegionBlocks(raw: string): Table[BlockPos, string] =
+  ## Parse Queries.region "x,y,z,name;..." string into a coordinate map.
+  if raw.startsWith("error:") or raw.len == 0: return
+  for entry in raw.split(';'):
+    let parts = entry.split(',')
+    if parts.len == 4:
+      try:
+        let pos: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
+        result[pos] = parts[3]
+      except ValueError:
+        discard
+
+proc parseChestList(rawJson: string): seq[tuple[pos: BlockPos, labels: seq[string]]] =
+  ## Parse LoadedChests.destinations JSON response.
+  try:
+    let doc = parseJson(rawJson)
+    if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
+      for c in doc["chests"]:
+        var labels: seq[string]
+        if c{"labels"} != nil and c["labels"].kind == JArray:
+          for l in c["labels"]: labels.add l.getStr()
+        result.add ((c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt()), labels)
+  except CatchableError:
+    discard
+
+proc startForestry*(task: var BotTask, view: ActorView, count: int, species, chestHint, recipient: string) =
+  ## Start a clean tree-harvesting job.
+  task = BotTask(
+    kind: tkHarvestTrees,
+    status: "looking for trees",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 2400,
+    forestPhase: fsScan,
+    species: species.strip().toLowerAscii(),
+    chestHint: chestHint.strip().toLowerAscii(),
+    logsWanted: clamp(if count <= 0: 8 else: count, 1, 64),
+    startLogs: view.countCarried(if species == "": "*_log" else: species),
+    replyRecipient: recipient
+  )
+
+proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Process one async Minecraft query reply for the active forestry job.
+  case kind
+  of "path":
+    applyPathReply(task.nav, reply, view.tick)
+  of "findBlocks":
+    let found = parseBlockScan(reply)
+    task.candidates.setLen(0)
+    task.candidateIdx = 0
+    for pos in found:
+      if pos notin task.skippedTrees:
+        task.candidates.add pos
+    if task.candidates.len == 0:
+      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
+      if gained > 0:
+        task.forestPhase = fsFindChest
+      else:
+        task.finished = true
+        task.ok = false
+        task.message = "I couldn't find any reachable natural trees nearby."
+    else:
+      task.forestPhase = fsInspectTrunk
+  of "region":
+    let blocks = parseRegionBlocks(reply)
+    let seed = task.candidates[task.candidateIdx]
+    # Find the lowest connected log in this column/cluster.
+    var base = seed
+    while base.y > seed.y - 6 and isNaturalLog(blocks.getOrDefault((base.x, base.y - 1, base.z))):
+      dec base.y
+    let below = blocks.getOrDefault((base.x, base.y - 1, base.z))
+    var trunk: seq[BlockPos]
+    var sawLeaves = false
+    for dy in 0..7:
+      for dx in -1..1:
+        for dz in -1..1:
+          let p: BlockPos = (base.x + dx, base.y + dy, base.z + dz)
+          let b = blocks.getOrDefault(p)
+          if isNaturalLog(b) and (task.species == "" or b == task.species):
+            if dx == 0 and dz == 0 or (abs(dx) + abs(dz) <= 1 and dy <= 4):
+              trunk.add p
+          elif isLeaves(b):
+            sawLeaves = true
+    # Protect player builds: require either natural soil below or leaves attached.
+    if trunk.len == 0 or (not isGround(below) and not sawLeaves):
+      task.skippedTrees.add seed
+      inc task.candidateIdx
+      if task.candidateIdx >= task.candidates.len:
+        task.forestPhase = fsScan
+    else:
+      trunk.sort(proc(a, b: BlockPos): int = cmp(a.y, b.y))
+      task.trunkCells = trunk
+      task.trunkIdx = 0
+      task.stumpPos = if isGround(below): some(base) else: none(BlockPos)
+      task.nav = initNav(base.x.float64 + 0.5, base.y.float64, base.z.float64 + 0.5, 2.6)
+      task.status = &"walking to tree at {base.x} {base.y} {base.z}"
+      task.forestPhase = fsWalk
+  of "chestDestinations":
+    let chests = parseChestList(reply)
+    var best: Option[BlockPos]
+    var bestScore = 1e18
+    for c in chests:
+      let d = dist3(view.x, view.y, view.z, c.pos.x.float64 + 0.5, c.pos.y.float64, c.pos.z.float64 + 0.5)
+      if d > 40.0: continue
+      var score = d
+      for lbl in c.labels:
+        let low = lbl.toLowerAscii()
+        if task.chestHint != "" and task.chestHint in low:
+          score -= 100.0
+        elif task.chestHint == "" and ("wood" in low or "log" in low or "drop" in low):
+          score -= 20.0
+      if score < bestScore:
+        bestScore = score
+        best = some(c.pos)
+    if best.isSome:
+      task.targetChest = best
+      let p = best.get()
+      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
+      task.status = &"depositing logs into chest at {p.x} {p.y} {p.z}"
+      task.forestPhase = fsWalkChest
+    else:
+      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
+      task.finished = true
+      task.ok = true
+      task.message = &"Harvested {gained} logs (keeping them in my inventory since there's no nearby chest)."
+  of "interact":
+    case task.forestPhase
+    of fsReplant:
+      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
+      if gained >= task.logsWanted:
+        task.forestPhase = fsFindChest
+      else:
+        task.forestPhase = fsScan
+    of fsDeposit:
+      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
+      # Deposit any remaining log species carried.
+      var moreLog = ""
+      for entry in view.inventory:
+        if isNaturalLog(entry.item) and (task.species == "" or entry.item == task.species):
+          moreLog = entry.item
+          break
+      if moreLog != "" and task.targetChest.isSome:
+        # Only try one deposit per species; avoid looping if chest is full.
+        let doc = (try: parseJson(reply) except CatchableError: newJObject())
+        if doc{"moved"}.getInt(0) > 0:
+          return
+      let p = task.targetChest.get()
+      task.finished = true
+      task.ok = true
+      task.message = &"Harvested {max(gained, task.logsGained)} logs and dropped them in the chest at {p.x}, {p.y}, {p.z}."
+    else:
+      discard
+  else:
+    discard
+
+proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Advance tree harvesting by one game tick.
+  if view.tick >= task.deadlineTick:
+    let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
+    task.finished = true
+    task.ok = gained > 0
+    task.message = if gained > 0: &"Harvested {gained} logs before reaching the time limit."
+      else: "Could not reach a tree to harvest in time."
+    return
+
+  if task.waitingQueryId != 0: return
+
+  let pattern = if task.species == "": "*_log" else: task.species
+  let carriedNow = view.countCarried(pattern)
+  if carriedNow > task.startLogs:
+    task.logsGained = max(task.logsGained, carriedNow - task.startLogs)
+
+  case task.forestPhase
+  of fsScan:
+    if task.logsGained >= task.logsWanted:
+      task.forestPhase = fsFindChest
+      return
+    task.status = "scanning for nearby trees"
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: pattern, radius: 32))
+
+  of fsInspectTrunk:
+    if task.candidateIdx >= task.candidates.len:
+      task.forestPhase = fsScan
+      return
+    let c = task.candidates[task.candidateIdx]
+    let box = &"{c.x - 2},{c.y - 3},{c.z - 2},{c.x + 2},{c.y + 7},{c.z + 2}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of fsWalk:
+    if stepNav(view, task.nav, input, outQuery):
+      task.chopTicks = 0
+      task.status = "chopping tree"
+      task.forestPhase = fsChop
+    elif task.nav.failed:
+      if task.candidateIdx < task.candidates.len:
+        task.skippedTrees.add task.candidates[task.candidateIdx]
+      inc task.candidateIdx
+      task.forestPhase = if task.candidateIdx < task.candidates.len: fsInspectTrunk else: fsScan
+
+  of fsChop:
+    # Equip best axe if available; otherwise punch by hand (preferring an empty/non-tool hotbar slot).
+    let axe = view.findBestAxe()
+    if axe >= 0 and axe < 9 and view.selectedSlot != axe:
+      input.selectSlot = axe.int8
+    elif axe >= 9:
+      input.swapFrom = axe.int8
+      input.swapTo = 0
+    elif axe < 0:
+      # Punch wood bare-handed instead of wasting sword/pickaxe durability.
+      var occupied: array[9, bool]
+      var heldIsTool = false
+      for entry in view.inventory:
+        if entry.slot in 0..8:
+          occupied[entry.slot] = true
+          if entry.slot == view.selectedSlot and
+              (entry.item.endsWith("_sword") or entry.item.endsWith("_pickaxe") or
+               entry.item.endsWith("_shovel") or entry.item.endsWith("_hoe")):
+            heldIsTool = true
+      if heldIsTool:
+        for s in 0..8:
+          if not occupied[s]:
+            input.selectSlot = s.int8
+            break
+
+    while task.trunkIdx < task.trunkCells.len:
+      let cell = task.trunkCells[task.trunkIdx]
+      let d = dist3(view.x, view.y + EyeHeight, view.z, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5)
+      if d > 4.6:
+        # Skip out-of-reach high canopy logs rather than hanging.
+        inc task.trunkIdx
+        task.chopTicks = 0
+        continue
+      aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
+      inc task.chopTicks
+      # Check if already broken or air.
+      if view.hasLook and view.look == cell and isNaturalLog(view.lookBlock):
+        input.mine = true
+      elif task.chopTicks > 6 and (not view.hasLook or view.look != cell or not isNaturalLog(view.lookBlock)):
+        # Either broken or occluded; advance if broken, otherwise mine blocking leaves.
+        if view.hasLook and isLeaves(view.lookBlock):
+          input.mine = true
+        else:
+          inc task.trunkIdx
+          task.chopTicks = 0
+      if task.chopTicks > 110:
+        inc task.trunkIdx
+        task.chopTicks = 0
+      return
+
+    # Finished trunk — sweep nearby drops.
+    task.pickupTicks = 0
+    task.status = "picking up logs and saplings"
+    task.forestPhase = fsPickup
+
+  of fsPickup:
+    inc task.pickupTicks
+    var bestDrop: Option[DropInfo]
+    var bestDist = 7.5
+    for d in view.drops:
+      if isNaturalLog(d.item) or d.item.endsWith("_sapling"):
+        let dist = dist2(view.x, view.z, d.x, d.z)
+        if dist < bestDist:
+          bestDist = dist
+          bestDrop = some(d)
+    if bestDrop.isSome and task.pickupTicks < 80:
+      let d = bestDrop.get()
+      let dx = d.x - view.x
+      let dz = d.z - view.z
+      input.yaw = radToDeg(arctan2(-dx, dz)).float32
+      input.pitch = 0.0'f32
+      input.forward = 1.0'f32
+      if view.blocked and view.onGround: input.jump = true
+      return
+    # Replant a sapling if we have one and know the stump.
+    let sapling = view.findAnySapling()
+    if sapling != "" and task.stumpPos.isSome:
+      let s = task.stumpPos.get()
+      if dist3(view.x, view.y + EyeHeight, view.z, s.x.float64 + 0.5, s.y.float64 + 0.5, s.z.float64 + 0.5) <= 4.5:
+        task.forestPhase = fsReplant
+        let req = %*{"action": "placeBlock", "x": s.x, "y": s.y, "z": s.z, "item": sapling}
+        outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+        return
+    if task.logsGained >= task.logsWanted:
+      task.forestPhase = fsFindChest
+    else:
+      task.forestPhase = fsScan
+
+  of fsReplant:
+    # Waiting for interact reply (handled above).
+    discard
+
+  of fsFindChest:
+    task.status = "checking nearby chests"
+    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+
+  of fsWalkChest:
+    if stepNav(view, task.nav, input, outQuery):
+      task.forestPhase = fsDeposit
+    elif task.nav.failed:
+      task.finished = true
+      task.ok = true
+      task.message = &"Harvested {task.logsGained} logs (couldn't reach the chest, so I'm carrying them)."
+
+  of fsDeposit:
+    if task.targetChest.isNone:
+      task.finished = true
+      task.ok = true
+      task.message = &"Harvested {task.logsGained} logs."
+      return
+    let p = task.targetChest.get()
+    var logItem = ""
+    var logCount = 0
+    for entry in view.inventory:
+      if isNaturalLog(entry.item) and (task.species == "" or entry.item == task.species):
+        logItem = entry.item
+        logCount = min(64, entry.count)
+        break
+    if logItem == "":
+      task.finished = true
+      task.ok = true
+      task.message = &"Harvested {task.logsGained} logs and put them in the chest at {p.x}, {p.y}, {p.z}."
+      return
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{
+      "action": "transfer", "direction": "deposit",
+      "x": p.x, "y": p.y, "z": p.z,
+      "item": "minecraft:" & logItem, "count": logCount
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
