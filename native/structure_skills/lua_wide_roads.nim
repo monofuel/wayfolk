@@ -5,7 +5,8 @@ import
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
   ../terrain_skills/[lua_box, survey_windows],
-  ./[building, lua_plan, lua_protection, lua_road_endpoints, road_grade, road_materials, road_records, road_traversal, wide_roads]
+  ./[building, lua_plan, lua_protection, lua_road_endpoints, lua_road_records, lua_road_restoration,
+    road_grade, road_materials, road_records, road_traversal, wide_roads]
 
 type
   RoadSourcePlan = object
@@ -39,11 +40,6 @@ proc luaPendingRoadDestination(L: PState): cint {.cdecl.} =
   L.pushRecord(pendingRoadDestination(homeKnown, destinations, roads))
   1
 
-proc readRoadSteps(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
-  if L.kind(index) != TTABLE: return
-  for tile in tiles.mitems:
-    if L.boolField(index, tile.positionKey().cstring): tile.double = some(true)
-
 proc luaRoadTiles(L: PState): cint {.cdecl.} =
   ## Expose saved positions and confirmed slab steps without changing the saved format.
   let fallback = if L.kind(1) == TSTRING: some(L.toString(1)) else: none(string)
@@ -56,10 +52,6 @@ proc luaRoadTiles(L: PState): cint {.cdecl.} =
     L.pushnil()
     L.pushstring(failure.msg)
     2
-
-proc roadPosition(L: PState, index: cint): RouteCell =
-  ## Decode the exact retained road or observed floor position.
-  (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
 
 proc luaRequestedRoadId(L: PState): cint {.cdecl.} =
   ## Return the same identity used to retain this requested connection.
@@ -142,17 +134,6 @@ proc luaRetainRoadSurfaces(L: PState): cint {.cdecl.} =
   L.pushstring(writeRoadTiles(retainRoadSurfaces(kept, L.observedRoadTiles(3), centre, observed)))
   1
 
-proc recordedRoad*(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
-  ## Decode the lanes and optional retained surfaces of a saved road.
-  let
-    index = L.absIndex(value)
-    material = L.optionalTextField(index, "block")
-  let retained = if includeRetained: L.textField(index, "retained") else: ""
-  result = readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"), retained], material)
-  discard L.getfield(index, "steps")
-  L.readRoadSteps(L.absIndex(-1), result)
-  L.pop()
-
 proc luaRoadSurfaceSurvey(L: PState): cint {.cdecl.} =
   ## Bind reached surfaces to the snapshot and queue detailed reads in its original order.
   try:
@@ -210,20 +191,6 @@ proc luaRefreshRoadSurface(L: PState): cint {.cdecl.} =
     L.setfield(-2, key.cstring)
   0
 
-proc roadFloorMatches(L: PState; road, edit: cint; kind: RoadFloorEditKind; material: string): bool =
-  ## Bind a floor edit or its raised plank to one recorded road tile.
-  let (x, y, z) = (L.intField(edit, "x"), L.intField(edit, "y"), L.intField(edit, "z"))
-  let removingRaised = kind == roadEditRaised
-  let height = if removingRaised: 1 else: 0
-  x.isSome and y.isSome and z.isSome and (not removingRaised or L.boolField(road, "raised")) and
-    roadFloorMatches(L.recordedRoad(road), (x.get(), y.get() - height, z.get()), material)
-
-proc luaRoadFloorMatches(L: PState): cint {.cdecl.} =
-  ## Match retained road coordinates and the intended surface.
-  let kind = roadFloorEditKind(L.textField(2, "kind")).get(roadEditGround)
-  L.pushbool(L.roadFloorMatches(1, 2, kind, L.textField(2, "material")))
-  1
-
 proc luaRecessRoads(L: PState): cint {.cdecl.} =
   ## Find or record legacy plank renovations without changing the world or other saved work.
   let apply = L.toBool(2)
@@ -253,13 +220,6 @@ proc luaRecessRoads(L: PState): cint {.cdecl.} =
     L.pop()
   L.pushbool(changed)
   1
-
-proc roadPointField(L: PState, index: cint, name: cstring): Option[RouteCell] =
-  ## Preserve an unavailable road link or source instead of guessing coordinates.
-  if L.getfield(index, name) == TTABLE:
-    let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
-    if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
-  L.pop()
 
 proc luaRoadSourcePlan(L: PState): cint {.cdecl.} =
   ## Decode the retained network and give the actor only the stances to check.
@@ -565,14 +525,6 @@ proc luaConsiderWideRoad(L: PState): cint {.cdecl.} =
     return 2
   1
 
-proc roadKeySet(L: PState, row: cint): HashSet[string] =
-  ## Keep exact cell keys from a retained working or shared road.
-  if L.kind(row) != TTABLE: return
-  L.pushnil()
-  while L.next(row) != 0:
-    if L.toBool(-1): result.incl L.toString(-2)
-    L.pop()
-
 proc roadTileField(L: PState, row: cint, name: cstring): seq[SavedRoadTile] =
   ## Read one selected lane without re-deciding its geometry.
   discard L.getfield(row, name)
@@ -700,237 +652,13 @@ proc luaLevelRoadTiles(L: PState): cint {.cdecl.} =
   L.pushRecord(levelRoadTiles(L.observedRoadTiles(1), L.roadKeySet(2), L.toInt(3).int))
   1
 
-proc roadRestorations(L: PState, road, allRoads: cint, spur: bool): seq[SavedRoadTile] =
-  ## Decode the current grade journal or the no-longer-used part of a prior route.
-  let material = L.textField(road, "block")
-  if spur:
-    if L.boolField(road, "spurRetired"): return
-    let previous = readRoadTiles([L.textField(road, "previousRoute"), L.textField(road, "previousShoulder"),
-      L.textField(road, "previousRetained")], some(material))
-    var kept: seq[SavedRoadTile]
-    if L.kind(allRoads) == TTABLE:
-      L.pushnil()
-      while L.next(allRoads) != 0:
-        kept.add L.recordedRoad(-1)
-        L.pop()
-    discard L.getfield(road, "retired")
-    let retired = L.roadKeySet(L.absIndex(-1))
-    L.pop()
-    return pendingRoadSpur(previous, kept, retired)
-  var cells: seq[RoadGradeCell]
-  if L.getfield(road, "grade") == TTABLE:
-    let grade = L.absIndex(-1)
-    L.pushnil()
-    while L.next(grade) != 0:
-      let (x, y, z) = L.roadPosition(-1)
-      cells.add RoadGradeCell(x: x, y: y, z: z, done: L.boolField(-1, "done"))
-      L.pop()
-  L.pop()
-  result = pendingRoadGrade(cells, material)
-
-proc luaRoadRestorations(L: PState): cint {.cdecl.} =
-  ## Present pending cells in the original grade or spur to the executor.
-  L.pushRecord(L.roadRestorations(1, 2, L.toBool(3)))
-  1
-
-proc luaRecordRestoredRoadCell(L: PState): cint {.cdecl.} =
-  ## Retain exact progress for one physically restored grade or retired spur.
-  let
-    (x, y, z) = L.roadPosition(2)
-    key = SavedRoadTile(x: x, y: y, z: z).positionKey()
-    spur = L.toBool(3)
-  if spur:
-    discard L.getfield(1, "retired")
-    L.pushbool(true)
-    L.setfield(-2, key.cstring)
-  else:
-    discard L.getfield(1, "grade")
-    discard L.getfield(-1, key.cstring)
-    L.pushbool(true)
-    L.setfield(-2, "done")
-  L.pushRecord(roadRestorationProgress(L.textField(1, "id"), spur))
-  1
-
-proc luaFinishRoadRestorations(L: PState): cint {.cdecl.} =
-  ## Commit route encodings together after the actual floor or spur work has finished.
-  if L.toBool(2):
-    L.pushbool(true)
-    L.setfield(1, "spurRetired")
-  else:
-    const segments = ["route".cstring, "shoulder", "retained"]
-    let
-      material = L.optionalTextField(1, "block")
-      kept = L.roadKeySet(3)
-      floor = L.toInt(4).int
-    var restored: array[segments.len, string]
-    try:
-      for i, segment in segments:
-        restored[i] = levelRoadSegment(L.textField(1, segment), material, kept, floor)
-    except ValueError as failure:
-      L.pushnil()
-      L.pushstring(failure.msg)
-      return 2
-    for i, segment in segments:
-      L.pushstring(restored[i])
-      L.setfield(1, segment)
-    L.pushbool(true)
-    L.setfield(1, "levelled")
-    L.pushinteger(0)
-    L.setfield(1, "progress")
-  L.pushbool(true)
-  1
-
-proc roadRestorationMatches(L: PState; road, roads, edit: cint): bool =
-  ## Match both the retained cell and the original slab, leaving shared roads alone.
-  let (x, y, z) = (L.intField(edit, "x"), L.intField(edit, "y"), L.intField(edit, "z"))
-  if x.isNone or y.isNone or z.isNone: return false
-  let
-    position = (x.get(), y.get(), z.get())
-    spur = L.boolField(edit, "spur")
-  var matches = roadTileMatches(
-    L.roadRestorations(road, roads, spur), position, L.textField(edit, "original"))
-  if matches and not spur and L.kind(roads) == TTABLE:
-    L.pushnil()
-    while L.next(roads) != 0:
-      if L.rawEqual(-1, road) == 0:
-        for tile in L.recordedRoad(-1):
-          if (tile.x, tile.y, tile.z) == position: matches = false
-      L.pop()
-  matches
-
-proc luaRoadRestorationMatches(L: PState): cint {.cdecl.} =
-  ## Validate the exact original lower slab on this grade or spur.
-  L.pushbool(L.roadRestorationMatches(1, 2, 3))
-  1
-
-proc resolveRoadFloorEdit(L: PState; road, roads, edit: cint): bool =
-  if L.kind(road) != TTABLE or L.kind(edit) != TTABLE: return false
-  let kind = roadFloorEditKind(L.textField(edit, "kind"))
-  if kind.isNone: return false
-  let material = roadFloorEditMaterial(kind.get(), L.optionalTextField(edit, "material"), L.textField(road, "block"))
-  let matches = if kind.get() == roadEditLower: L.roadRestorationMatches(road, roads, edit)
-    else: L.roadFloorMatches(road, edit, kind.get(), material)
-  if matches:
-    L.pushstring(material)
-    L.setfield(edit, "material")
-  matches
-
-proc luaResolveRoadFloorEdit(L: PState): cint {.cdecl.} =
-  ## Resolve legacy material fields only for the edit still attached to this recorded road.
-  L.pushbool(L.resolveRoadFloorEdit(1, 2, 3))
-  1
-
-proc currentRoadFloorEdit(L: PState; edit: cint): Option[RoadFloorEdit] =
-  if L.kind(edit) != TTABLE: return
-  let
-    kind = roadFloorEditKind(L.textField(edit, "kind"))
-    x = L.intField(edit, "x")
-    y = L.intField(edit, "y")
-    z = L.intField(edit, "z")
-  if kind.isNone or x.isNone or y.isNone or z.isNone: return
-  let spur = if L.getfield(edit, "spur") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
-  L.pop()
-  some(RoadFloorEdit(kind: kind.get(), x: x.get(), y: y.get(), z: z.get(),
-    material: L.textField(edit, "material"), original: L.textField(edit, "original"),
-    cover: L.optionalTextField(edit, "cover"), slabType: L.optionalTextField(edit, "slabType"), spur: spur))
-
-proc luaReconcileRoadFloorConflict(L: PState): cint {.cdecl.} =
-  ## Use the current saved road and exact observed edit before mutating its conflict.
-  let
-    id = L.textField(1, "id")
-    hasRoads = L.kind(2) == TTABLE
-    checking = L.toBool(5)
-    receipt = roadFloorReceipt(L.toString(4))
-  if id == "" or not hasRoads or L.getfield(2, id.cstring) != TTABLE:
-    L.pushRecord(floorConflictPending)
-    return 1
-  let road = L.gettop()
-  let conflictKind = L.getfield(road, "floorConflict")
-  let
-    conflict = L.currentRoadFloorEdit(L.gettop())
-    observed = L.currentRoadFloorEdit(3)
-    sameEdit = observed.isSome and (conflict == observed or
-      (not checking and conflictKind == TNIL and receipt == roadFloorChanged and
-        L.resolveRoadFloorEdit(road, 2, 3)))
-    outcome = roadFloorConflict(receipt, checking, sameEdit)
-  case outcome
-  of floorConflictPending: discard
-  of floorConflictRecorded:
-    L.pushvalue(3)
-    L.setfield(road, "floorConflict")
-    L.pushvalue(3)
-    L.setfield(1, "floorConflict")
-  of floorConflictCleared:
-    L.pushnil()
-    L.setfield(road, "floorConflict")
-    L.pushnil()
-    L.setfield(1, "floorConflict")
-  L.pushRecord(outcome)
-  1
-
-proc luaResolveRoadHalfStep(L: PState): cint {.cdecl.} =
-  ## Match this road's exact saved full-step cell before observing the outcome.
-  if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
-    L.pushbool(false)
-    return 1
-  let materialKind = L.getfield(2, "material")
-  L.pop()
-  if materialKind notin [TNIL, TSTRING]:
-    L.pushbool(false)
-    return 1
-  let
-    (x, y, z) = (L.intField(2, "x"), L.intField(2, "y"), L.intField(2, "z"))
-    material = L.textField(1, "block")
-    saved = L.optionalTextField(2, "material")
-  if x.isNone or y.isNone or z.isNone or material == "" or saved.get(material) != material:
-    L.pushbool(false)
-    return 1
-  let key = SavedRoadTile(x: x.get(), y: y.get(), z: z.get()).positionKey()
-  let matches = L.getfield(1, "steps") == TTABLE and L.boolField(-1, key.cstring)
-  if matches and saved.isNone:
-    L.pushstring(material)
-    L.setfield(2, "material")
-  L.pushbool(matches)
-  1
-
-proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
-  ## Classify current terrain before withdrawing or spending any dirt.
-  L.pushRecord(roadRestoreStep(L.toString(1), L.toString(2), L.toBool(3)))
-  1
-
-proc luaSurveyRoadRestoration(L: PState): cint {.cdecl.} =
-  ## Add only an observed cut to the same ordered survey and report completion or a blocker.
-  let actual = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
-  let step = surveyRoadRestoration(L.textField(2, "block"), actual, L.toBool(4), L.toBool(5))
-  if step == restoreCut:
-    L.pushvalue(2)
-    L.seti(1, L.rawLen(1).int + 1)
-  L.pushbool(step == restoreComplete)
-  L.pushRecord(roadRestorationProblem(step))
-  2
-
-proc luaRoadRestorationMaterials(L: PState): cint {.cdecl.} =
-  ## Quote the exact ordinary material needed by the observed cut list.
-  L.pushRecord(roadRestorationMaterials(L.rawLen(1).int))
-  1
-
 proc registerWideRoads*(L: PState) =
   L.register("nativePendingRoadDestination", luaPendingRoadDestination)
   L.registerRoadEndpoints()
+  L.registerRoadRestoration()
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
-  L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
   L.register("nativeRecessRoads", luaRecessRoads)
-  L.register("nativeRoadRestorations", luaRoadRestorations)
-  L.register("nativeRecordRestoredRoadCell", luaRecordRestoredRoadCell)
-  L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)
-  L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)
-  L.register("nativeResolveRoadFloorEdit", luaResolveRoadFloorEdit)
-  L.register("nativeReconcileRoadFloorConflict", luaReconcileRoadFloorConflict)
-  L.register("nativeResolveRoadHalfStep", luaResolveRoadHalfStep)
-  L.register("nativeRoadRestoreStep", luaRoadRestoreStep)
-  L.register("nativeSurveyRoadRestoration", luaSurveyRoadRestoration)
-  L.register("nativeRoadRestorationMaterials", luaRoadRestorationMaterials)
   L.register("nativeRoadEncoding", luaRoadEncoding)
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)

@@ -466,6 +466,22 @@ do
   road.previousRoute='1,2,3,oak_slab;1,2,5,oak_slab;1,2,5,oak_slab'
   local spur=nativeRoadRestorations(road,{road},true)
   assert(#spur==1 and spur[1].z==5)
+  local graded={block='oak_slab',source={x=1,y=4,z=1},target={x=4,y=4,z=1},
+    route='1,2,1,oak_slab;2,2,1,oak_slab;3,3,1,oak_slab'}
+  assert(nativeRoadGradeFloor(graded)==3 and not nativeStageRoadSpur(graded))
+  assert(nativeStageRoadGrade(graded,{['1,2,1']=true},3))
+  assert(not graded.grade['1,2,1'] and graded.grade['2,2,1'].done==false and not graded.grade['3,3,1'])
+  local savedGrade=graded.grade
+  savedGrade['2,2,1'].done=true
+  assert(not nativeStageRoadGrade(graded,{},3) and graded.grade==savedGrade and savedGrade['2,2,1'].done)
+  graded.target.y=5
+  assert(nativeRoadGradeFloor(graded)==nil)
+  assert(nativeStageRoadSpur(road) and type(road.retired)=='table')
+  road.retired['1,2,5']=true
+  local retirement=road.retired
+  assert(nativeStageRoadSpur(road) and road.retired==retirement and retirement['1,2,5'])
+  road.spurRetired=true
+  assert(not nativeStageRoadSpur(road) and road.retired==retirement)
   assert(nativeRoadRestoreStep('oak_slab','oak_slab',true)=='restoreCut')
   assert(nativeRoadRestoreStep('oak_slab','air',false)=='restoreComplete')
   assert(nativeRoadRestoreStep('oak_slab','polished_andesite',false)=='restorePreserve')

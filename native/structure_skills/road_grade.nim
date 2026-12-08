@@ -1,7 +1,7 @@
 ## Preserve existing physical road surfaces before levelling a recorded route.
 
 import
-  std/[algorithm, options, sets, tables],
+  std/[algorithm, options, sets, strutils, tables],
   ./[building, road_records]
 
 type
@@ -27,6 +27,13 @@ type
 const
   CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
   RoadGradeYieldTiles = 256
+
+proc roadGradeFloor*(material: string; source, target: Option[int]; levelled: bool): Option[int] =
+  ## Grade equal-height slab-road endpoints once at the floor immediately below them.
+  if not levelled and material.endsWith("_slab") and source.isSome and target == source:
+    some(source.get() - 1)
+  else:
+    none(int)
 
 proc roadGradeBatchSize*(examined: int): int =
   ## Keep the original cooperative yield after each group of indexed road cells.

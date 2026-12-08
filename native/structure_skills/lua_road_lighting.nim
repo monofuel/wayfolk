@@ -4,7 +4,7 @@ import
   std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values],
   ../terrain_skills/lua_box,
-  ./[lua_wide_roads, road_lighting, road_records]
+  ./[lua_road_records, road_lighting, road_records]
 
 proc observedPost(L: PState, index: cint): Option[RoadPost] =
   if L.kind(index) != TTABLE: return

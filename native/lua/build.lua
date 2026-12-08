@@ -2705,8 +2705,7 @@ local function restoreRoadCells(road,spur)
 end
 
 local function retireRoadSpur(road)
-  if not road.previousRoute or road.spurRetired then return true end
-  road.retired=road.retired or {}
+  if not nativeStageRoadSpur(road) then return true end
   local ok,why=restoreRoadCells(road,true)
   if not ok then return false,why end
   assert(nativeFinishRoadRestorations(road,true))
@@ -2715,14 +2714,11 @@ local function retireRoadSpur(road)
 end
 
 function settlement.levelRoad(road)
-  if road.levelled or road.source.y~=road.target.y or not road.block:match("_slab$") then return true end
-  local floor=road.source.y-1
+  local floor=nativeRoadGradeFloor(road)
+  if floor==nil then return true end
   local blocked,kept=settlement.gradeBlocker(road,floor)
   if blocked then return false,blocked end
-  if not road.grade then
-    road.grade=nativePlanRoadGrade(roadNodes(road),kept,floor)
-    saveRoad(road)
-  end
+  if nativeStageRoadGrade(road,kept,floor) then saveRoad(road) end
   local ok,why=restoreRoadCells(road,false)
   if not ok then return false,why end
   assert(nativeFinishRoadRestorations(road,false,kept,floor))

@@ -1,0 +1,42 @@
+## Decode the saved road positions and lanes shared by the Lua adapters.
+
+import
+  std/[options, sets],
+  ../[lua53, lua_fields, lua_values, navigation],
+  road_records
+
+proc readRoadSteps*(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
+  ## Attach the saved full-step markers to the exact lane cells.
+  if L.kind(index) != TTABLE: return
+  for tile in tiles.mitems:
+    if L.boolField(index, tile.positionKey().cstring): tile.double = some(true)
+
+proc roadPosition*(L: PState, index: cint): RouteCell =
+  ## Decode the exact retained road or observed floor position.
+  (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc recordedRoad*(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
+  ## Decode the lanes and optional retained surfaces of a saved road.
+  let
+    index = L.absIndex(value)
+    material = L.optionalTextField(index, "block")
+  let retained = if includeRetained: L.textField(index, "retained") else: ""
+  result = readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"), retained], material)
+  discard L.getfield(index, "steps")
+  L.readRoadSteps(L.absIndex(-1), result)
+  L.pop()
+
+proc roadPointField*(L: PState, index: cint, name: cstring): Option[RouteCell] =
+  ## Preserve an unavailable road link or source instead of guessing coordinates.
+  if L.getfield(index, name) == TTABLE:
+    let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
+    if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
+  L.pop()
+
+proc roadKeySet*(L: PState, row: cint): HashSet[string] =
+  ## Keep exact cell keys from a retained working or shared road.
+  if L.kind(row) != TTABLE: return
+  L.pushnil()
+  while L.next(row) != 0:
+    if L.toBool(-1): result.incl L.toString(-2)
+    L.pop()
