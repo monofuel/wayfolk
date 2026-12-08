@@ -2,7 +2,7 @@
 
 import
   std/[math, options, sets, tables],
-  ../[crafting_skills, terrain_skills],
+  ../[crafting_skills, placement_skills, terrain_skills],
   ./[building, survey]
 
 type
@@ -42,6 +42,19 @@ type
   PortalFrameStep* = object
     approaches*: seq[PortalPose]
     lift*: int
+
+  PortalFrameCheckpoint* = object
+    phase*: string
+    cell*: int
+
+  PortalFrameAdmission* = object
+    step*: Option[PortalFrameStep]
+    checkpoint*: PortalFrameCheckpoint
+
+  PortalFrameOutcome* = object
+    placed*: bool
+    retry*: Option[int]
+    problem*: Option[string]
 
   PortalSiteSearch* = object
     origin*: PortalPose
@@ -149,6 +162,24 @@ proc portalFrameStep*(bottom, cell: TerrainCell): PortalFrameStep =
     result.approaches.add PortalPose(x: cell.x.float64 + 0.5, y: bottom.y.float64,
       z: bottom.z.float64 + offset)
   result.lift = max(0, cell.y - bottom.y - 1)
+
+proc portalFrameAdmission*(bottom, cell: TerrainCell; index: int; placed: bool;
+    observed, failure: Option[string]): tuple[work: Option[PortalFrameAdmission], problem: string] =
+  ## Keep the exact recorded order while admitting only the observed, unaltered cell.
+  if observed.isNone: return (none(PortalFrameAdmission), failure.get("cannot inspect the portal frame cell"))
+  let issue = portalFrameCellIssue(placed, observed.get())
+  if issue != "": return (none(PortalFrameAdmission), issue)
+  let step = if placed: none(PortalFrameStep) else: some(portalFrameStep(bottom, cell))
+  (some(PortalFrameAdmission(step: step,
+    checkpoint: PortalFrameCheckpoint(phase: "building the requested portal frame", cell: index))), "")
+
+proc portalFrameOutcome*(placed: bool; attempt: int; reason: Option[string]): PortalFrameOutcome =
+  ## Only a settled no-op with the ordinary-stack refusal may use the second attempt.
+  if placed: return PortalFrameOutcome(placed: true)
+  if not ordinaryPlacementNeedsSlotRefresh(placed, reason.get("")):
+    return PortalFrameOutcome(problem: reason)
+  if attempt < 2: return PortalFrameOutcome(retry: some(attempt + 1))
+  PortalFrameOutcome(problem: some("the ordinary obsidian changed before placement"))
 
 proc portalGround*(name: string): bool =
   ## Recognize the supported, non-falling terrain of an ordinary new site.

@@ -34,7 +34,7 @@ function portal.resolvePlacement(pending)
   if c.placed then jobs.intent(nil);return true end
   local v,why=inspectBlock(c.x,c.y,c.z)
   local now=tools.observe() and crafting.plainCount('obsidian')
-  if not v or now==nil then return false,why or 'portal placement observation unavailable' end
+  if not v or type(now)~='number' then return false,why or 'portal placement observation unavailable' end
   local settled,changed=nativePortalPlacement(r.materials,c,v.block,pending.before,now)
   if settled then
     if changed then portal.save(r) end
@@ -65,24 +65,24 @@ function portal.verify(r)
 end
 
 local function placeFrameCell(r,index,map)
-  local c=r.portal.cells[index]
-  for _=1,2 do
+  local attempt=1
+  while true do
     local seen=inspectInventory()
     local slot=seen and tools.plainSlot(seen,'obsidian')
     local before=slot and tools.observe() and crafting.plainCount('obsidian')
-    local held=r.materials.obsidian.baseline
-    if not before or before<=held then return r,false,'need more ordinary unreserved obsidian' end
-    local pending={kind='portal placement',id=r.id,index=index,before=before}
-    jobs.intent(pending)
-    local _,reason=placeOrdinaryAt(map,c.x,c.y,c.z,'obsidian',slot,held,{crouch=false})
-    local ok,why=portal.resolvePlacement(pending)
+    local placement,why=nativeStagePortalFramePlacement(r,index,slot,before)
+    if not placement then return r,false,why end
+    local c=placement.cell
+    jobs.intent(placement.pending)
+    local _,reason=placeOrdinaryAt(map,c.x,c.y,c.z,'obsidian',placement.slot,placement.held,{crouch=false})
+    local ok,why=portal.resolvePlacement(placement.pending)
     sneak(false)
     if not ok then return r,false,why end
     r=portalOrder(r.id)
-    if r.portal.cells[index].placed then return r,true end
-    if reason~='the ordinary block supply changed' then return r,false,reason end
+    local outcome=nativePortalFrameOutcome(r,index,attempt,reason)
+    if not outcome.retry then return r,outcome.placed,outcome.problem end
+    attempt=outcome.retry
   end
-  return r,false,'the ordinary obsidian changed before placement'
 end
 
 function portal.build(r)
@@ -91,17 +91,20 @@ function portal.build(r)
   local function retainScaffoldDirt(item)
     return math.max(r.materials.dirt.baseline,storage.requestedOutstanding(item,true,r.id),storage.workshopReserved(item))
   end
-  for i,c in ipairs(p.cells) do
+  local previous=0
+  while true do
+    local i,c=nativeNextPortalFrameCell(r,previous)
+    if not i then break end
+    previous=i
     local v,why=inspectBlock(c.x,c.y,c.z)
-    if not v then return false,why or 'cannot inspect the portal frame cell' end
-    local issue=nativePortalFrameCellIssue(c.placed,v.block)
+    local work,issue=nativeAdmitPortalFrameCell(r,i,v,why)
     if issue then return false,issue end
-    if not c.placed then
-      local m=r.materials.obsidian
-      if not tools.observe() or (crafting.plainCount('obsidian') or 0)<m.baseline+1 then return false,'need more ordinary unreserved obsidian' end
+    if work.step then
+      local carried=tools.observe() and crafting.plainCount('obsidian')
+      if nativePortalFrameHeld(r,carried)==nil then return false,'need more ordinary unreserved obsidian' end
       local placed=false
       local problem
-      local step=nativePortalFrameStep(p,c)
+      local step=work.step
       for _,approach in ipairs(step.approaches) do
         if goTo(approach.x,approach.z,.15,600,nil,approach.y) then
           local pillar,can={},true
@@ -130,7 +133,7 @@ function portal.build(r)
       end
       if not placed then return false,'cannot reach a safe visible face for the portal frame' end
     end
-    jobs.checkpoint({phase='building the requested portal frame',cell=i})
+    jobs.checkpoint(work.checkpoint)
   end
   p.framed=true;portal.save(r);return true
 end

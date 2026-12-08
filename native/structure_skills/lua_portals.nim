@@ -4,11 +4,7 @@ import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
-  ./[lua_portal_supplies, portal_contact, portal_trip, portals]
-
-proc portalCell(L: PState, index: cint): TerrainCell =
-  ## Decode the three exact block coordinates.
-  (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+  ./[lua_portal_frame, lua_portal_supplies, portal_contact, portal_trip, portals]
 
 proc readFrame(L: PState, index: cint): PortalFrame =
   ## Read the verified aperture position and its horizontal axis.
@@ -335,6 +331,7 @@ proc luaPortalMotionSupported(L: PState): cint {.cdecl.} =
   1
 
 proc registerPortals*(L: PState) =
+  L.registerPortalFrame()
   L.registerPortalSupplies()
   L.register("nativeValidPortalContact", luaValidPortalContact)
   L.register("nativePortalContactShifted", luaPortalContactShifted)

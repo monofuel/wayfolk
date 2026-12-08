@@ -34,6 +34,10 @@ type
   PortalMiningToolBlocker* = object
     reason*, notice*: string
 
+  PortalPendingPlacement* = object
+    kind*: string
+    id*, index*, before*: int
+
 const PortalMaterialNeeds* = [
   PortalMaterialNeed(item: "obsidian", count: 14),
   PortalMaterialNeed(item: "dirt", count: 3),
@@ -74,6 +78,14 @@ proc portalSupplyBalance*(ledger: PortalMaterialLedger; carried, reserved: int):
   let target = portalMaterialTarget(ledger)
   PortalSupplyBalance(target: target, deficit: portalSupplyDeficit(target, carried),
     keepStored: workshopStockBalance(carried, reserved).keepStored)
+
+proc portalFrameHeld*(baseline, observed: Option[int]): Option[int] =
+  ## A portal spends one observed ordinary obsidian above its original carried reserve.
+  if baseline.isSome and observed.isSome and observed.get() > baseline.get(): result = baseline
+
+proc portalPendingPlacement*(id, index, before: int): PortalPendingPlacement =
+  ## Preserve the original interruption receipt for the exact request and frame index.
+  PortalPendingPlacement(kind: "portal placement", id: id, index: index, before: before)
 
 proc nextPortalObsidianPass*(recovery: PortalSupplyRecovery; target: int;
     carried: Option[int]; prior: Option[PortalObsidianPass]): PortalObsidianPass =
