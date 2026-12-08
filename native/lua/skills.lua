@@ -2064,12 +2064,19 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
 end
 
 function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor,unavailableSources)
-  if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id,walkFailed) then return true end
-  if request.kind~='craft' and not toolFloor then return false end
-  if walkFailed and output.fieldStation and output.fieldStation.position then
+  local action=nativePrepareRequestTable(request.kind,output.fieldStation,walkFailed,toolFloor)
+  if action=="tryObservedTable" then
+    local ready=crafting.ensureStation(supplies,plan,request.id,walkFailed)
+    action=nativePrepareRequestTable(request.kind,output.fieldStation,walkFailed,toolFloor,not not ready)
+  end
+  if action=="requestTableReady" then return true end
+  if action=="retainedTableUnreachable" then
     return false,'the retained field table has no supported walking route'
   end
-  return goalSkills.fieldStation(request,output,supplies,available,plan,persist,toolFloor,unavailableSources)
+  if action=="prepareFieldTable" then
+    return goalSkills.fieldStation(request,output,supplies,available,plan,persist,toolFloor,unavailableSources)
+  end
+  return false
 end
 
 function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor,toolFloor,unavailableSources)
@@ -2082,7 +2089,13 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
     -- observed alternatives. Keep this attempt within the same recipe and
     -- reservation instead of queuing or reinterpreting another request.
     local unavailableSources=unavailableSources or {}
-    for _=1,2 do
+    local completed=0
+    while true do
+      local step=nativeRequestTableRecoveryStep(output.fieldStation,completed)
+      if step=="approachPreparedTable" then
+        return approachCraftingTable(findCraftingTable()),'the prepared crafting table has no supported walking route'
+      end
+      if step=="fieldTableStillPending" then return false,'field table preparation is still pending' end
       local fresh,why=storage.loadedIngredients()
       if not fresh then return false,why end
       for _,source in pairs(unavailableSources) do nativeExcludeIngredientSource(fresh,source) end
@@ -2090,15 +2103,10 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
       if not available then return false,'carried ingredient metadata is unavailable' end
       local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true,toolFloor,unavailableSources)
       if not ok then return false,why end
-      if not output.fieldStation or output.fieldStation.position then
-        return approachCraftingTable(findCraftingTable()),'the prepared crafting table has no supported walking route'
-      end
-      -- Field timber can finish its own return before the station is placed.
-      -- A second pass resumes that same receipt using the refreshed supplies.
+      completed=completed+1
     end
-    return false,'field table preparation is still pending'
   end
-  if toolFloor and output.fieldStation and output.fieldStation.pending then
+  if nativeResumeRequestTable(output.fieldStation,toolFloor) then
     local ok,why=recoverStation()
     if not ok then return false,why end
   end

@@ -61,17 +61,8 @@ public class CraftReachableTableTests {
         }, new BlockPos(4, 1, 11));
         var actor = owner.getUUID().toString();
         String text = "Make one iron pickaxe and put it in shared storage.";
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
-            survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                assert(options.craft_items)
-                on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=1}}})
-              else return normalDecide(key,instructions,options) end
-              return true
-            end
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7),
+            OrdinaryCraftSupplyTests.requestPolicy("craft_items", "{items={{item='iron_pickaxe',count=1}}}") + """
             local act=craftRecipe
             craftRecipe=function(recipe,item,use)
               if item=='iron_pickaxe' then
@@ -107,7 +98,7 @@ public class CraftReachableTableTests {
         }
         h.runAfterDelay(3, () -> {
             var edge = h.absolutePos(new BlockPos(12, 8, 8));
-            String setup = WayfolkTests.legacyChestHint(h, "tools", delivery) + """
+            String setup = """
                 local t={x=%d,y=%d,z=%d,item='crafting_table'}
                 local s=settlement.get()
                 s.buildings.workshop={id='workshop',state='complete',observed=true,furniture={t},

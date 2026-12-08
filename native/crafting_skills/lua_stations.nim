@@ -39,6 +39,34 @@ proc luaAlternateTables(L: PState): cint {.cdecl.} =
   L.pushRecord(alternateTables(L.tableCell(1), L.tableCells(2)))
   1
 
+proc requestFieldTable(L: PState, index: cint): RequestFieldTable =
+  ## Project the request's retained table and receipt without changing their saved shape.
+  if L.kind(index) != TTABLE: return
+  result.retained = true
+  discard L.getfield(index, "position")
+  result.placed = L.toBool(-1)
+  L.pop()
+  discard L.getfield(index, "pending")
+  result.pending = L.toBool(-1)
+  L.pop()
+
+proc luaPrepareRequestTable(L: PState): cint {.cdecl.} =
+  ## Decide whether to try the observed station or keep this output's own field work.
+  let ready = if L.kind(5) == TBOOLEAN: some(L.toBool(5)) else: none(bool)
+  L.pushRecord(prepareRequestTable(L.toString(1), L.requestFieldTable(2),
+    L.toBool(3), L.toBool(4), ready))
+  1
+
+proc luaRequestTableRecoveryStep(L: PState): cint {.cdecl.} =
+  ## Choose the next step after the current physical preparation pass.
+  L.pushRecord(requestTableRecoveryStep(L.requestFieldTable(1), L.toInt(2).int))
+  1
+
+proc luaResumeRequestTable(L: PState): cint {.cdecl.} =
+  ## Check whether the tool chain owns a pending field table to resume.
+  L.pushbool(resumeRequestTable(L.requestFieldTable(1), L.toBool(2)))
+  1
+
 proc luaRecoverStation(L: PState): cint {.cdecl.} =
   let before = if L.kind(5) == TNUMBER: L.toInt(5) else: -1
   let carried = if L.kind(6) == TNUMBER: L.toInt(6) else: -1
@@ -115,6 +143,9 @@ proc registerCraftingStations*(L: PState) =
   L.register("nativeTableObservation", luaTableObservation)
   L.register("nativeChooseTable", luaChooseTable)
   L.register("nativeAlternateTables", luaAlternateTables)
+  L.register("nativePrepareRequestTable", luaPrepareRequestTable)
+  L.register("nativeRequestTableRecoveryStep", luaRequestTableRecoveryStep)
+  L.register("nativeResumeRequestTable", luaResumeRequestTable)
   L.register("nativeRecoverStation", luaRecoverStation)
   L.register("nativeSettleStation", luaSettleStation)
   L.register("nativeStationSurveyWindow", luaStationSurveyWindow)

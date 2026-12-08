@@ -13,6 +13,16 @@ type
   StationRecovery* = enum
     stationConfirmed, stationRetry, stationUnconfirmed
 
+  RequestFieldTable* = object
+    retained*, placed*, pending*: bool
+
+  RequestTablePreparation* = enum
+    tryObservedTable, requestTableReady, prepareFieldTable,
+    requestTableUnavailable, retainedTableUnreachable
+
+  RequestTableRecoveryStep* = enum
+    refreshTableSupplies, approachPreparedTable, fieldTableStillPending
+
   TableChoice* = object
     cell*: Option[BlockPosition]
     remember*: bool
@@ -20,7 +30,9 @@ type
   StationSurveyWindow* = object
     x0*, y0*, z0*, x1*, y1*, z1*: int
 
-const StationSurveyRadius = 3
+const
+  StationSurveyRadius = 3
+  RequestTablePreparationPasses = 2
 
 proc stationSurveyWindow*(x, y, z: float64): StationSurveyWindow =
   ## Use the actor's block column and the existing immediate placement survey.
@@ -52,6 +64,26 @@ proc alternateTables*(preferred: Option[BlockPosition], found: openArray[BlockPo
   for cell in found:
     if some(cell) != preferred and cell notin result:
       result.add cell
+
+proc prepareRequestTable*(kind: string; field: RequestFieldTable; walkFailed, tool: bool;
+    observedReady: Option[bool]): RequestTablePreparation =
+  ## Try the observed workshop path before admitting a request's own field table.
+  if not field.retained:
+    if observedReady.isNone: return tryObservedTable
+    if observedReady.get(): return requestTableReady
+  if kind != "craft" and not tool: return requestTableUnavailable
+  if walkFailed and field.placed: return retainedTableUnreachable
+  prepareFieldTable
+
+proc requestTableRecoveryStep*(field: RequestFieldTable, completedPasses: int): RequestTableRecoveryStep =
+  ## Refresh once before trying a different route, and revisit unfinished field work at most once.
+  if completedPasses > 0 and (not field.retained or field.placed): return approachPreparedTable
+  if completedPasses >= RequestTablePreparationPasses: return fieldTableStillPending
+  refreshTableSupplies
+
+proc resumeRequestTable*(field: RequestFieldTable, tool: bool): bool =
+  ## Resume an already-staged tool prerequisite before its recipe tries to approach a table.
+  tool and field.retained and field.pending
 
 proc recoverStation*(item, observed: string, settled, pending: bool,
                      before, carried: int64): StationRecovery =
