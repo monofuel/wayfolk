@@ -14,6 +14,9 @@ type
     ore*: bool
     families*, drops*: seq[string]
 
+  ExplicitMiningFaceState* = enum
+    mineFaceUnavailable, mineFaceDropsUnavailable, mineFaceRefused, mineFaceReady
+
 proc mineralResource*(seen: MineralObservation): bool =
   ## Use the host-reported ore tag or an actual obsidian block.
   seen.ore or seen.blockName == "obsidian"

@@ -54,18 +54,19 @@ proc luaPendingMiningDeliveries(L: PState): cint {.cdecl.} =
   L.pushRecord(issue)
   2
 
-proc observedDepositStock(L: PState, index: cint, item: string): seq[ObservedStockSlot] =
-  ## Read matching slots with contemporaneous metadata from the actor adapter.
+proc observedCarriedStock(L: PState, index: cint, item = ""): seq[ObservedStockSlot] =
+  ## Read current slots and their contemporaneous metadata from the actor adapter.
   for i in 1 .. L.rawLen(index).int:
     if L.geti(index, i) == TTABLE:
       let row = L.absIndex(-1)
-      if L.textField(row, "item") == item:
+      let name = L.textField(row, "item")
+      if item == "" or name == item:
         var custom: Option[bool]
         if L.getfield(row, "metadata") == TTABLE:
           if L.getfield(-1, "custom") == TBOOLEAN: custom = some(L.toBool(-1))
           L.pop()
         L.pop()
-        result.add ObservedStockSlot(item: item, slot: L.intField(row, "slot"), count: L.intField(row, "count"),
+        result.add ObservedStockSlot(item: name, slot: L.intField(row, "slot"), count: L.intField(row, "count"),
           custom: custom)
     L.pop()
 
@@ -78,7 +79,7 @@ proc luaPlanMiningDeposit(L: PState): cint {.cdecl.} =
     let
       item = L.toString(2)
       stock = L.miningStock(1)
-      budget = miningDeliveryBudget(stock, item, L.toInt(4).int, L.observedDepositStock(3, item))
+      budget = miningDeliveryBudget(stock, item, L.toInt(4).int, L.observedCarriedStock(3, item))
     issue = budget.issue
     if issue == "":
       plan = planMiningDeposit(stock, item, id.get(), budget)
@@ -103,7 +104,7 @@ proc luaCheckMiningDeposit(L: PState): cint {.cdecl.} =
           L.intField(payload, "stored") != some(stock.stored.getOrDefault(item)) or count <= 0:
         issue = "the mining delivery changed while I was walking"
       else:
-        let budget = miningDeliveryBudget(stock, item, L.toInt(4).int, L.observedDepositStock(3, item))
+        let budget = miningDeliveryBudget(stock, item, L.toInt(4).int, L.observedCarriedStock(3, item))
         issue = budget.issue
         if issue == "" and budget.count < count:
           issue = "the confirmed ordinary stock changed while I was walking"
@@ -115,15 +116,58 @@ proc luaCheckMiningDeposit(L: PState): cint {.cdecl.} =
   L.pushRecord(issue)
   2
 
-proc luaMiningStartingStock(L: PState): cint {.cdecl.} =
-  ## Record only the first physically observed baseline for each mined item.
-  L.pushRecord(accountStartingStock(L.miningStock(1), L.mineCounts(2)))
+proc explicitFaceItems(L: PState, face: cint): seq[string] =
+  ## Read the loot set obtained from the same observed face.
+  if L.getfield(face, "items") == TTABLE:
+    let items = L.gettop()
+    for row in 1 .. L.rawLen(items).int:
+      if L.geti(items, row) == TSTRING: result.add L.toString(-1)
+      L.pop()
+  L.pop()
+
+proc luaObserveExplicitMiningCarry(L: PState): cint {.cdecl.} =
+  ## Report ordinary and total matching stacks from a single actor observation.
+  let carry = if L.kind(1) == TTABLE and L.kind(2) == TTABLE:
+      observeExplicitMiningCarry(L.explicitFaceItems(1), L.observedCarriedStock(2))
+    else: none(ExplicitMiningCarry)
+  L.pushRecord(carry)
   1
 
-proc luaMiningIncidentalStock(L: PState): cint {.cdecl.} =
-  ## Retain ordinary pickups which took place before the ore swing.
-  L.pushRecord(accountIncidentalStock(L.miningStock(1), L.mineCounts(2)))
+proc luaRememberExplicitMiningStock(L: PState): cint {.cdecl.} =
+  ## Keep the first inventory baseline before any new pickup query can yield.
+  let issue = L.miningDepositIssue(1)
+  if issue == "" and L.kind(2) == TTABLE:
+    L.pushRecord(accountStartingStock(L.miningStock(1), L.countField(2, "ordinary")))
+    L.setfield(1, "original")
+    L.pushstring("")
+  else:
+    L.pushRecord(if issue != "": issue else: "carried mining metadata is unavailable")
   1
+
+proc luaStageExplicitMiningReceipt(L: PState): cint {.cdecl.} =
+  ## Persist one old-drop or swing receipt without replacing unresolved work.
+  var issue = L.miningDepositIssue(1)
+  var staged = false
+  if issue == "" and L.kind(2) == TTABLE and L.kind(3) == TTABLE:
+    let
+      cell = ExplicitMiningFace(x: L.intField(2, "x").get(), y: L.intField(2, "y").get(),
+        z: L.intField(2, "z").get(), `block`: L.textField(2, "block"), items: L.explicitFaceItems(2))
+      carry = ExplicitMiningCarry(ordinary: L.countField(3, "ordinary"), total: L.countField(3, "total"))
+      tool = if L.kind(6) == TSTRING: some(L.toString(6)) else: none(string)
+      plan = prepareExplicitMiningReceipt(L.miningStock(1), cell, carry, L.mineCounts(4), L.toBool(5), tool)
+    issue = plan.issue
+    if plan.active.isSome:
+      if plan.incidental.isSome:
+        L.pushRecord(plan.incidental.get())
+        L.setfield(1, "preexisting")
+      L.pushRecord(plan.active.get())
+      L.setfield(1, "active")
+      staged = true
+  elif issue == "":
+    issue = "the current mining observation is unavailable"
+  L.pushbool(staged)
+  L.pushRecord(issue)
+  2
 
 proc luaReconcileMiningCarry(L: PState): cint {.cdecl.} =
   ## Decide which untransferred mined stock the actor no longer carries.
@@ -450,8 +494,9 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativePendingMiningDeliveries", luaPendingMiningDeliveries)
   L.register("nativePlanMiningDeposit", luaPlanMiningDeposit)
   L.register("nativeCheckMiningDeposit", luaCheckMiningDeposit)
-  L.register("nativeMiningStartingStock", luaMiningStartingStock)
-  L.register("nativeMiningIncidentalStock", luaMiningIncidentalStock)
+  L.register("nativeObserveExplicitMiningCarry", luaObserveExplicitMiningCarry)
+  L.register("nativeRememberExplicitMiningStock", luaRememberExplicitMiningStock)
+  L.register("nativeStageExplicitMiningReceipt", luaStageExplicitMiningReceipt)
   L.register("nativeReconcileMiningCarry", luaReconcileMiningCarry)
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
   L.register("nativePickupGroundState", luaPickupGroundState)

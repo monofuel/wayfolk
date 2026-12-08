@@ -34,6 +34,24 @@ type
     preexisting*: bool
     baseline*, totalBaseline*, expected*: MineCounts
 
+  ExplicitMiningFace* = object of RootObj
+    x*, y*, z*: int
+    `block`*: string
+    items*: seq[string]
+
+  ExplicitMiningCarry* = object
+    ordinary*, total*: MineCounts
+
+  ExplicitMiningReceipt* = object of ExplicitMiningFace
+    baseline*: MineCounts
+    phase*, tool*: Option[string]
+    totalBaseline*, expected*: Option[MineCounts]
+
+  ExplicitMiningPreparation* = object
+    active*: Option[ExplicitMiningReceipt]
+    incidental*: Option[MineCounts]
+    issue*: string
+
   MiningPickupWork* = enum
     pickupUnknown, pickupUncut, pickupOld, pickupConfirmCut, pickupRecordedCut
 
@@ -115,6 +133,50 @@ proc accountIncidentalStock*(stock: MiningStock, ordinary: MineCounts): PickupDe
       result.reason = "the mining stock changed during the approach"
       return
     result.quantities[item] = stock.preexisting.getOrDefault(item) + count - accounted
+
+proc observeExplicitMiningCarry*(items: openArray[string],
+    stacks: openArray[ObservedStockSlot]): Option[ExplicitMiningCarry] =
+  ## Count ordinary and total matching stacks from the same carried observation.
+  var carry: ExplicitMiningCarry
+  for item in items:
+    carry.ordinary[item] = 0
+    carry.total[item] = 0
+  for stack in stacks:
+    if stack.item notin carry.total: continue
+    if stack.count.isNone or stack.custom.isNone: return
+    let count = stack.count.get()
+    carry.total[stack.item] += count
+    if not stack.custom.get(): carry.ordinary[stack.item] += count
+  some(carry)
+
+proc prepareExplicitMiningReceipt*(stock: MiningStock, face: ExplicitMiningFace, carry: ExplicitMiningCarry,
+    ground: MineCounts, complete: bool, tool: Option[string]): ExplicitMiningPreparation =
+  ## Stage old drops or a new swing, preserving the on-disk fields and their independent baselines.
+  if not complete:
+    result.issue = "the nearby dropped-item observation is incomplete"
+    return
+  for item in face.items:
+    if item notin carry.ordinary or item notin carry.total:
+      result.issue = "carried mining metadata is unavailable"
+      return
+  var receipt = ExplicitMiningReceipt(x: face.x, y: face.y, z: face.z, `block`: face.block, items: face.items,
+    baseline: carry.ordinary)
+  if tool.isNone:
+    if ground.len == 0: return
+    receipt.phase = some("preexisting")
+    receipt.totalBaseline = some(carry.total)
+    receipt.expected = some(ground)
+  else:
+    if ground.len > 0:
+      result.issue = "old matching ore is still on the ground before mining"
+      return
+    let incidental = accountIncidentalStock(stock, carry.ordinary)
+    if incidental.reason != "":
+      result.issue = incidental.reason
+      return
+    result.incidental = some(incidental.quantities)
+    receipt.tool = tool
+  result.active = some(receipt)
 
 proc reconcileMiningCarry*(stock: MiningStock, ordinary: MineCounts): CarryDecision =
   ## Undo only untransferred credit for observed missing mined items.

@@ -567,6 +567,44 @@ do
 end
 
 do
+  local request={id=18,item='raw_iron',family='iron',count=1,requestedDestination='Blue Crate',stored={raw_iron=0}}
+  local cell={x=3,y=64,z=5}
+  local stance={x=2,y=64,z=5}
+  local actor={x=2.5,y=64,z=5.5,onGround=true}
+  local ore={block='iron_ore',ore=true,oreDrops={'raw_iron'},oreItem='iron_ore',
+    fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+  local face,state,wanted=nativeExplicitMiningFace(request,cell,ore,stance,actor)
+  assert(state=='mineFaceReady' and face.x==3 and face.block=='iron_ore' and wanted.raw_iron and wanted.iron_ore)
+  local _,unavailable=nativeExplicitMiningFace(request,cell,nil,stance,actor)
+  assert(unavailable=='mineFaceUnavailable')
+  local _,support=nativeExplicitMiningFace(request,cell,ore,{x=3,y=65,z=5},{x=3.5,y=65,z=5.5,onGround=true})
+  assert(support=='mineFaceRefused')
+  local _,missing=nativeExplicitMiningFace(request,cell,{block='iron_ore',ore=true},stance,actor)
+  assert(missing=='mineFaceDropsUnavailable')
+  local stacks={{item='raw_iron',slot=0,count=2,metadata={custom=false}},
+    {item='raw_iron',slot=2,count=2,metadata={custom=true}},{item='stick',slot=4,count=5}}
+  local carry=nativeObserveExplicitMiningCarry(face,stacks)
+  assert(carry.ordinary.raw_iron==2 and carry.total.raw_iron==4 and carry.ordinary.iron_ore==0)
+  assert(nativeRememberExplicitMiningStock(request,carry)=='' and request.original.raw_iron==2)
+  local staged,why=nativeStageExplicitMiningReceipt(request,face,carry,{raw_iron=3},false)
+  assert(not staged and why~='' and request.active==nil)
+  assert(nativeStageExplicitMiningReceipt(request,face,carry,{raw_iron=3},true))
+  local old=request.active
+  assert(old.phase=='preexisting' and old.x==3 and old.expected.raw_iron==3 and old.baseline.raw_iron==2
+    and old.totalBaseline.raw_iron==4 and not old.tool)
+  assert(not nativeStageExplicitMiningReceipt(request,face,carry,{},true,'stone_pickaxe') and request.active==old)
+  assert(nativeApplyMiningPickup(request,old,{raw_iron=5,iron_ore=0},{raw_iron=7,iron_ore=0},{},true)=='')
+  assert(not request.active and request.preexisting.raw_iron==3 and not request.yield)
+  stacks[1].count=5
+  carry=nativeObserveExplicitMiningCarry(face,stacks)
+  assert(not nativeStageExplicitMiningReceipt(request,face,carry,{raw_iron=1},true,'stone_pickaxe'))
+  assert(nativeStageExplicitMiningReceipt(request,face,carry,{},true,'stone_pickaxe'))
+  assert(request.active.tool=='stone_pickaxe' and request.active.baseline.raw_iron==5 and not request.active.phase
+    and not request.active.totalBaseline and request.preexisting.raw_iron==3 and request.original.raw_iron==2
+    and request.requestedDestination=='Blue Crate' and request.stored.raw_iron==0)
+end
+
+do
   local cut={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},broken=true}
   local request={active=cut,minedBlocks=64,yield={raw_iron=64},cells={note='retained'},
     requestedDestination='Blue Crate',stored={raw_iron=60},other={name='retained'}}

@@ -1048,26 +1048,25 @@ local function mineCandidate(request,candidate,site)
     if not ownFloor then status("walking to exposed "..oreLabel(request)) end
     if not ownFloor and goTo(spot.x+0.5,spot.z+0.5,0.25,600,nil,spot.y) and nativePickupStanceReached(me,spot) then
       local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
-      if not seen then return false,nil,nil,nil,true end
-      if mining.resource(seen) and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
-      if not mining.matches(request,seen) or mining.hazard(seen) then return false end
-      if nativeOreBelowFeet(candidate.x,candidate.y,candidate.z,me) then return false end
+      local face,read,wanted=nativeExplicitMiningFace(request,candidate,seen,spot,me)
+      if read=="mineFaceUnavailable" then return false,nil,nil,nil,true end
+      if read=="mineFaceDropsUnavailable" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
+      if not face then return false end
       local tool=mining.carriedTool(seen.harvestTools)
       if not tool then return false,seen.harvestTools end
       if not mining.hold(tool) then return false,nil,nil,"cannot hold the mining tool" end
-      local items=nativeMiningLootItems(seen)
-      local baseline=miningOrdinaryStock(items)
-      if not baseline then return false,nil,nil,"carried mining metadata is unavailable" end
+      local carry=nativeObserveExplicitMiningCarry(face,tools.slotObservations())
       request=loadRequest(request.id)
-      request.original=nativeMiningStartingStock(request, baseline)
+      local issue=nativeRememberExplicitMiningStock(request,carry)
+      if issue~="" then return false,nil,nil,issue end
       saveRequest(request)
-      local wanted,totalBaseline={},{}
-      for _,item in ipairs(items) do wanted[item]=true; totalBaseline[item]=countItem("^"..item.."$") end
       local oldGround,complete=pickup.oreDrops(candidate,wanted)
-      if not complete then return false,nil,nil,"the nearby dropped-item observation is incomplete" end
-      if next(oldGround) then
-        request.active={phase="preexisting",x=candidate.x,y=candidate.y,z=candidate.z,block=seen.block,
-          items=items,baseline=baseline,totalBaseline=totalBaseline,expected=oldGround}
+      request=loadRequest(request.id)
+      face=nativeExplicitMiningFace(request,candidate,seen,spot,me)
+      if not face then return false end
+      local old,why=nativeStageExplicitMiningReceipt(request,face,carry,oldGround,complete)
+      if why~="" then return false,nil,nil,why end
+      if old then
         saveRequest(request)
         local settled,why
         request,settled,why=settleMinedBlock(request)
@@ -1075,26 +1074,21 @@ local function mineCandidate(request,candidate,site)
         if not goTo(spot.x+0.5,spot.z+0.5,0.25,600,nil,spot.y) then
           return false,nil,nil,"I couldn't return to the safe mining position after collecting old stock"
         end
+        if not me.onGround then waitUntil(function() return me.onGround end,20) end
         seen=inspectBlock(candidate.x,candidate.y,candidate.z)
-        if not seen then return false,nil,nil,nil,true end
-        if mining.resource(seen) and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
-        if not mining.matches(request,seen) or mining.hazard(seen) then return false end
-        if not tools.observe() then return false,nil,nil,"carried mining metadata is unavailable" end
+        face,read,wanted=nativeExplicitMiningFace(request,candidate,seen,spot,me)
+        if read=="mineFaceUnavailable" then return false,nil,nil,nil,true end
+        if read=="mineFaceDropsUnavailable" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
+        if not face then return false end
       end
-      request=loadRequest(request.id)
-      local refreshCarry=dropsComplete~=true
       local remaining,cleared=pickup.oreDrops(candidate,wanted)
-      if not cleared then return false,nil,nil,"the nearby dropped-item observation is incomplete" end
-      if next(remaining) then
-        return false,nil,nil,"old matching ore is still on the ground before mining"
-      end
-      if refreshCarry and not tools.observe() then return false,nil,nil,"carried mining metadata is unavailable" end
-      baseline=miningOrdinaryStock(items)
-      if not baseline then return false,nil,nil,"carried mining metadata is unavailable" end
-      local receipt=nativeMiningIncidentalStock(request,baseline)
-      if receipt.reason~="" then return false,nil,nil,receipt.reason end
-      request.preexisting=receipt.quantities
-      request.active={x=candidate.x,y=candidate.y,z=candidate.z,block=seen.block,items=items,baseline=baseline,tool=tool.item}
+      if not tools.observe() then return false,nil,nil,"carried mining metadata is unavailable" end
+      request=loadRequest(request.id)
+      face=nativeExplicitMiningFace(request,candidate,seen,spot,me)
+      if not face then return false end
+      carry=nativeObserveExplicitMiningCarry(face,tools.slotObservations())
+      local staged,reason=nativeStageExplicitMiningReceipt(request,face,carry,remaining,cleared,tool.item)
+      if not staged then return false,nil,nil,reason end
       saveRequest(request)
       status("mining "..crafting.label(seen.block))
       local function bindTool(slot)
