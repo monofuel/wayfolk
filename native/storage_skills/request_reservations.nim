@@ -29,10 +29,25 @@ type
   StockRecovery* = object
     baseline*, collected*, stored*: int
 
+  JobStockHold* = object
+    id*: string
+    ingredients*, tradeReserve*, tradeFunds*, tradeOutput*: int
+
   CarriedStockHolds* = object
     outstanding*, workshop*, meals*, lampMaterials*, carried*: int
     weapon*, bestTool*, stoneBatch*, pendingChest*, spendWorking*: bool
     cane*, shifting*: Option[StockRecovery]
+
+proc jobStockHeld*(active, parked: Option[JobStockHold], transient: int, exceptOwner: string): int =
+  ## Count a job once from its active receipt first, excluding only the specified owner's stock.
+  if exceptOwner != "task": result = transient
+  var previous = ""
+  for job in [active, parked]:
+    if job.isNone: continue
+    let hold = job.get()
+    if hold.id != "" and (hold.id == previous or exceptOwner == "job:" & hold.id): continue
+    result += hold.ingredients + max(hold.tradeReserve, hold.tradeFunds) + hold.tradeOutput
+    previous = hold.id
 
 proc carriedStockFloor*(item: string, holds: CarriedStockHolds): int =
   ## Protect actual material obligations. Only routine stock can be waived.

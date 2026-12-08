@@ -143,23 +143,8 @@ function jobs.toolPreparation(value,write)
 end
 
 function jobs.toolReserved(item,exceptOwner,observed)
-  local count,seen=0,{}
-  for _,key in ipairs({'__job','background_job'}) do
-    local record=goalSkills.reserveState(key,observed)
-    if record and record.kind~='request' and not seen[record.id] then
-      seen[record.id]=true
-      if exceptOwner~='job:'..record.id then
-        count=count+((((record.plan or {}).toolPreparation or {}).reserve or {})[item] or 0)
-        local trade=(record.plan or {}).trade
-        if trade then count=count+math.max((trade.reserve or {})[item] or 0,(trade.funds or {})[item] or 0)+
-          ((trade.holding and trade.holding.item==item) and trade.holding.count or 0) end
-      end
-    end
-  end
-  if current and not current.job and exceptOwner~='task' then
-    count=count+(((current.toolPreparation or {}).reserve or {})[item] or 0)
-  end
-  return count
+  return nativeJobStockHeld(item,exceptOwner,goalSkills.reserveState('__job',observed),
+    goalSkills.reserveState('background_job',observed),current and not current.job and current)
 end
 
 function jobs.checkpoint(progress)

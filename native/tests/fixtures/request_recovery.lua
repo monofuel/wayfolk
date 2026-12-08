@@ -119,6 +119,28 @@ do
 end
 
 do
+  local function receipt(id,ingredients,reserve,funds,hold)
+    return {id=id,kind='trade',plan={toolPreparation={reserve={emerald=ingredients}},
+      trade={reserve={emerald=reserve},funds={emerald=funds},holding={item='emerald',count=hold}}}}
+  end
+  local active=receipt('active',2,4,6,1)
+  local duplicate=receipt('active',20,40,60,10)
+  local parked=receipt('parked',1,3,2,2)
+  local transient={toolPreparation={reserve={emerald=7}}}
+  assert(nativeJobStockHeld('emerald',nil,active,duplicate,transient)==16)
+  assert(nativeJobStockHeld('emerald','job:active',active,duplicate,transient)==7)
+  assert(nativeJobStockHeld('emerald','task',active,parked,transient)==15)
+  assert(nativeJobStockHeld('emerald','job:parked',active,parked,transient)==16)
+  assert(nativeJobStockHeld('emerald','request:active',active,parked,transient)==22)
+  local request=receipt('active',80,80,80,80)
+  request.kind='request'
+  assert(nativeJobStockHeld('emerald',nil,request,active,nil)==9)
+  active.plan.trade.holding.item='iron_ingot'
+  assert(nativeJobStockHeld('emerald',nil,active,parked,nil)==14)
+  assert(nativeJobStockHeld('iron_ingot',nil,active,parked,nil)==1)
+end
+
+do
   local loan={status='parked',kind='consolidate_food',consolidation={batch={count=12}},retryAt=2402}
   assert(nativeBeginAcceptedWork(nil,false).entry=='noWork')
   assert(nativeBeginAcceptedWork(loan,false).entry=='noWork')

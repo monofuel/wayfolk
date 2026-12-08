@@ -17,6 +17,31 @@ proc ingredientReserve(L: PState; index: cint; key, item: cstring): int =
     result = L.stockInMap(L.absIndex(-1), map, item).get(0)
   L.pop()
 
+proc readJobStockHold(L: PState, index: cint, item: cstring): Option[JobStockHold] =
+  ## Read only the material held by one job. Accepted request ingredients are counted by their own rows.
+  if L.kind(index) != TTABLE or L.textField(index, "kind") == "request": return
+  let top = L.gettop()
+  defer: L.settop(top)
+  var hold = JobStockHold(id: L.textField(index, "id"))
+  if L.getfield(index, "plan") == TTABLE:
+    let plan = L.gettop()
+    hold.ingredients = L.ingredientReserve(plan, "toolPreparation", item)
+    if L.getfield(plan, "trade") == TTABLE:
+      let trade = L.gettop()
+      hold.tradeReserve = L.stockInMap(trade, "reserve", item).get(0)
+      hold.tradeFunds = L.stockInMap(trade, "funds", item).get(0)
+      if L.getfield(trade, "holding") == TTABLE and L.textField(-1, "item") == $item:
+        hold.tradeOutput = L.intField(-1, "count").get(0)
+  some(hold)
+
+proc luaJobStockHeld(L: PState): cint {.cdecl.} =
+  ## Project foreground, parked and transient stock into the shared custody calculation.
+  let item = L.toString(1)
+  let transient = if L.kind(5) == TTABLE: L.ingredientReserve(5, "toolPreparation", item.cstring) else: 0
+  L.pushinteger(jobStockHeld(L.readJobStockHold(3, item.cstring), L.readJobStockHold(4, item.cstring),
+    transient, L.toString(2)))
+  1
+
 proc readPlacement(L: PState; request: cint; item: cstring): Option[StockPlacement] =
   ## Read only this material's baseline and actual placement debits.
   if L.getfield(request, "materials") == TTABLE:
@@ -173,5 +198,6 @@ proc luaCarriedStockFloor(L: PState): cint {.cdecl.} =
 proc registerRequestReserves*(L: PState) =
   ## Supply the request-held quantity to every ordinary material caller.
   L.register("nativeRequestStockOutstanding", luaRequestStockOutstanding)
+  L.register("nativeJobStockHeld", luaJobStockHeld)
   L.register("nativeFoodLoanOutstanding", luaFoodLoanOutstanding)
   L.register("nativeCarriedStockFloor", luaCarriedStockFloor)
