@@ -83,6 +83,42 @@ do
 end
 
 do
+  local work={item='wooden_pickaxe',upgrade=true,target=1,plainTarget=1,reserve={oak_log=1,stick=2}}
+  local other={id=84,toolPreparation={reserve={stick=7}},retryClock=1700000998}
+  local request={id=85,actor='owner',recipient='owner',retryClock=1700000999,
+    outputs={{item='iron_pickaxe',count=1,delivered=0,destination={x=9,y=60,z=5}}}}
+  local rows={other,request}
+  local current={}
+  local remote={id='remote-job',kind='remote',plan={keep='untouched'}}
+  local companion={id='companion-job',kind='request',payload={id=request.id}}
+  local bound=nativeBoundJobRequestId(remote,{request=request.id})
+  assert(bound==request.id and nativeBoundJobRequestId(companion)==bound
+    and not nativeBoundJobRequestId(remote,{}) and not nativeBoundJobRequestId(nil,rows))
+
+  local owner,recipe,row=nativeOwnedToolPreparation(current,remote,bound,rows,work,true)
+  assert(owner=='request:85' and recipe==work and row==request and request.toolPreparation==work)
+  assert(remote.plan.keep=='untouched' and remote.plan.toolPreparation==nil and not current.toolPreparation)
+  assert(not nativeOwnedToolPreparation(current,companion,'85',rows,nil,true))
+  assert(not nativeOwnedToolPreparation(current,remote,123,rows,nil,true))
+  assert(not nativeOwnedToolPreparation(nil,remote,bound,rows,nil,true))
+  owner,recipe,row=nativeOwnedToolPreparation(current,companion,bound,rows,nil,false)
+  assert(owner=='request:85' and recipe==work and row==request and request.toolPreparation.reserve.stick==2)
+  owner,recipe,row=nativeOwnedToolPreparation(current,companion,bound,rows,nil,true)
+  assert(owner=='request:85' and not recipe and row==request and not request.toolPreparation)
+  assert(other.toolPreparation.reserve.stick==7 and other.retryClock==1700000998
+    and request.retryClock==1700000999 and request.actor==request.recipient
+    and request.outputs[1].destination.x==9 and request.outputs[1].delivered==0)
+
+  local job={id='homestead',kind='homestead'}
+  owner,recipe=nativeOwnedToolPreparation(current,job,nil,nil,work,true)
+  assert(owner=='job:homestead' and recipe==work and job.plan.toolPreparation==work)
+  owner,recipe=nativeOwnedToolPreparation(current,nil,nil,nil,work,true)
+  assert(owner=='task' and recipe==work and current.toolPreparation==work)
+  nativeOwnedToolPreparation(current,job,nil,nil,nil,true)
+  assert(not job.plan.toolPreparation and current.toolPreparation==work)
+end
+
+do
   local loan={status='parked',kind='consolidate_food',consolidation={batch={count=12}},retryAt=2402}
   assert(nativeBeginAcceptedWork(nil,false).entry=='noWork')
   assert(nativeBeginAcceptedWork(loan,false).entry=='noWork')

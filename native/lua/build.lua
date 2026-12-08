@@ -4534,12 +4534,7 @@ function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
 end
 
 function goalSkills.requestId(record)
-  if not record then return nil end
-  if record.kind=="request" then return record.payload and record.payload.id end
-  if record.kind=="remote" then
-    local batch=memory.get("__remote_batch")
-    return batch and batch.request
-  end
+  return nativeBoundJobRequestId(record,record and record.kind=="remote" and memory.get("__remote_batch"))
 end
 
 -- Reuse the ordinary mining job with the admitted site or bounded local discovery.

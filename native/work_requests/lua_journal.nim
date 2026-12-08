@@ -127,6 +127,51 @@ proc luaReadAcceptedRequest(L: PState): cint {.cdecl.} =
   if L.pushRequestRow(1, 2) == 0: return 0
   1
 
+proc luaBoundJobRequestId(L: PState): cint {.cdecl.} =
+  ## Read the accepted request from the existing companion job or its remote batch.
+  if L.kind(1) != TTABLE: return 0
+  case L.textField(1, "kind")
+  of "request":
+    if L.getfield(1, "payload") != TTABLE: return 0
+    discard L.getfield(-1, "id")
+  of "remote":
+    if L.kind(2) != TTABLE: return 0
+    discard L.getfield(2, "request")
+  else:
+    return 0
+  1
+
+proc pushOwnedToolPreparation(L: PState, owner: string, container: cint): cint =
+  ## Keep the full retained tool recipe on its original table, including on a clear.
+  if L.toBool(6):
+    L.pushvalue(5)
+    L.setfield(container, "toolPreparation")
+  L.pushstring(owner)
+  discard L.getfield(container, "toolPreparation")
+  2
+
+proc luaOwnedToolPreparation(L: PState): cint {.cdecl.} =
+  ## Use the exact request row, current autonomous job plan or transient task without crossing owners.
+  if L.kind(1) != TTABLE: return 0
+  if L.toBool(3):
+    if L.kind(4) != TTABLE or L.pushRequestRow(4, 3) == 0: return 0
+    let row = L.gettop()
+    discard L.pushOwnedToolPreparation("request:" & L.toString(3), row)
+    L.pushvalue(row)
+    return 3
+  if L.kind(2) == TTABLE:
+    discard L.getfield(2, "id")
+    if L.kind(-1) notin {TNUMBER, TSTRING}: return 0
+    let owner = "job:" & L.toString(-1)
+    if L.getfield(2, "plan") != TTABLE:
+      if L.toBool(-1): return 0
+      L.pop()
+      L.createtable(0, 0)
+      L.pushvalue(-1)
+      L.setfield(2, "plan")
+    return L.pushOwnedToolPreparation(owner, L.gettop())
+  L.pushOwnedToolPreparation("task", 1)
+
 proc resetWorkCounter(L: PState, field, counter: cstring) =
   ## Renew only a per-run counter in an existing mining checkpoint.
   if L.getfield(1, field) == TTABLE:
@@ -410,6 +455,8 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeAcceptedRequestQueue", luaAcceptedRequestQueue)
   L.register("nativeCanAcceptRequestCount", luaCanAcceptRequestCount)
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
+  L.register("nativeBoundJobRequestId", luaBoundJobRequestId)
+  L.register("nativeOwnedToolPreparation", luaOwnedToolPreparation)
   L.register("nativeBeginAcceptedWork", luaBeginAcceptedWork)
   L.register("nativeFinishAcceptedWork", luaFinishAcceptedWork)
   L.register("nativeMiningAttemptStart", luaMiningAttemptStart)

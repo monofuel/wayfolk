@@ -131,20 +131,15 @@ function jobs.toolPreparation(value,write)
   if not current then return nil end
   local record=current.job and jobRecord()
   local requestId=goalSkills.requestId(record)
-  if requestId then
-    local requests=memory.get('requests') or {}
-    local r=nativeReadAcceptedRequest(requests,requestId)
-    if not r then return nil end
-    if write then r.toolPreparation=value;memory.set('requests',requests) end
-    return 'request:'..r.id,r.toolPreparation,r
+  local requests=requestId and (memory.get('requests') or {})
+  local owner,work,request=nativeOwnedToolPreparation(current,record,requestId,requests,value,write)
+  if write and owner then
+    if request then memory.set('requests',requests)
+    elseif record then memory.set('__job',record) end
   end
-  if record then
-    record.plan=record.plan or {}
-    if write then record.plan.toolPreparation=value;memory.set('__job',record) end
-    return 'job:'..record.id,record.plan.toolPreparation
-  end
-  if write then current.toolPreparation=value end
-  return 'task',current.toolPreparation
+  if request then return owner,work,request end
+  if owner then return owner,work end
+  return nil
 end
 
 function jobs.toolReserved(item,exceptOwner,observed)
