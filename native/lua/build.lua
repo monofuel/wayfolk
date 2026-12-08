@@ -2138,17 +2138,19 @@ local function placeRoadPostItem(site,post,index,relocation,item,allowed,failure
     return before~=nil,why
   end
   options.perform=function(slot,replaces,x,y,z)
-    local pending={kind="road post placement",post=index,relocation=relocation,item=item,replaced=replaces,
-      before=before,x=x,y=y,z=z}
+    local pending=nativeRoadPostPlacementIntent(target,index,relocation,item,replaces,before,x,y,z)
+    if not pending then return false,"the retained roadside component or its material supply changed" end
     options.pending=true
     jobs.intent(pending)
     local result,failure=perform(slot,replaces,x,y,z)
-    local receipt,observed
-    if result or failure~="the ordinary block supply changed" then receipt,observed=observeRoadPost(pending) end
-    if receipt=="wpUnknown" then return nil,observed or failure or "the road post placement is unconfirmed" end
-    options.pending=false
-    jobs.intent(nil)
-    return receipt=="wpConfirmed",failure
+    local outcome=nativeRoadPostAttempt(result,failure)
+    if outcome.inspect then
+      local receipt,observed=observeRoadPost(pending)
+      outcome=nativeRoadPostAttempt(result,failure,receipt,observed)
+    end
+    options.pending=not outcome.clearIntent
+    if outcome.clearIntent then jobs.intent(nil) end
+    return outcome.confirmed,outcome.reason
   end
   local placed,failure=placeFurniture(site,target.x,target.y,target.z,"^"..item.."$",base.y,allowed,options)
   return placed,failure or why or failureMessage

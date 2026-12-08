@@ -21,6 +21,15 @@ type
   RoadPostRead* = object
     plannedFence*, fence*, lamp*: string
 
+  RoadPostPlacementIntent* = object
+    kind*, item*, replaced*: string
+    post*, x*, y*, z*, before*: int
+    relocation*: bool
+
+  RoadPostAttempt* = object
+    inspect*, clearIntent*, confirmed*: bool
+    reason*: Option[string]
+
   PostFenceNeed* = object
     item*: string
     count*: int
@@ -62,6 +71,7 @@ const
   LightStride = 6
   TorchLight = 14
   PostRecoveryTicks = 6000
+  OrdinaryBlockSupplyChanged = "the ordinary block supply changed"
   # A freed torch can be pushed sideways by the fence collision box.
   OldPostDropRadius = 6
 
@@ -93,6 +103,25 @@ proc roadPostReceipt*(item, replaced, observed: string; before, after: int): Wor
   let blockName = if observed == replaced: "air" else: observed
   if observed != replaced and observed != item: return wpUnknown
   workstationPlacement(item, blockName, before, after)
+
+proc roadPostPlacementIntent*(target, cell: RoadPost, post: int, relocation: bool;
+    item, replaced: string; before: int): Option[RoadPostPlacementIntent] =
+  ## Save the exact component cell and ordinary stock observed before the action.
+  if target != cell or post <= 0 or item == "" or replaced == "" or not replaced.replaceableSite or before <= 0:
+    return
+  some(RoadPostPlacementIntent(kind: "road post placement", item: item, replaced: replaced, post: post,
+    x: cell.x, y: cell.y, z: cell.z, before: before, relocation: relocation))
+
+proc roadPostAttempt*(applied: bool; failure, observationIssue: Option[string];
+    receipt: Option[WorkstationPlacement]): RoadPostAttempt =
+  ## Read the world after a potential debit and keep an unconfirmed intent pending.
+  if receipt.isNone:
+    if not applied and failure == some(OrdinaryBlockSupplyChanged):
+      return RoadPostAttempt(clearIntent: true, reason: failure)
+    return RoadPostAttempt(inspect: true)
+  if receipt.get() == wpUnknown:
+    return RoadPostAttempt(reason: some(observationIssue.get(failure.get("the road post placement is unconfirmed"))))
+  RoadPostAttempt(clearIntent: true, confirmed: receipt.get() == wpConfirmed, reason: failure)
 
 proc oldPostComponent*(original, observed: string): OldPostComponent =
   ## Distinguish an observed cut from an untouched component and an intervening edit.

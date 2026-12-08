@@ -2,7 +2,7 @@
 
 import
   std/[options, sets, tables],
-  ../[lua53, lua_fields, lua_values],
+  ../[crafting_skills, lua53, lua_fields, lua_values],
   ../terrain_skills/lua_box,
   ./[lua_road_records, road_lighting, road_records]
 
@@ -309,6 +309,28 @@ proc luaRoadPostReceipt(L: PState): cint {.cdecl.} =
     observed, L.intField(1, "before").get(-1), after))
   1
 
+proc luaRoadPostPlacementIntent(L: PState): cint {.cdecl.} =
+  ## Build the saved intent only for the retained roadside component.
+  let target = L.observedPost(1)
+  let cell = RoadPost(x: L.toInt(7).int, y: L.toInt(8).int, z: L.toInt(9).int)
+  if target.isSome:
+    L.pushRecord(roadPostPlacementIntent(target.get(), cell, L.toInt(2).int, L.toBool(3),
+      L.toString(4), L.toString(5), L.toInt(6).int))
+  else: L.pushnil()
+  1
+
+proc luaRoadPostAttempt(L: PState): cint {.cdecl.} =
+  ## Keep the staged intent until the ordinary world and inventory receipt settles.
+  let failure = if L.kind(2) == TSTRING: some(L.toString(2)) else: none(string)
+  let observed = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  let receipt = case L.toString(3)
+    of "wpConfirmed": some(wpConfirmed)
+    of "wpUnchanged": some(wpUnchanged)
+    of "wpUnknown": some(wpUnknown)
+    else: none(WorkstationPlacement)
+  L.pushRecord(roadPostAttempt(L.toBool(1), failure, observed, receipt))
+  1
+
 proc readRoadPostRecovery(L: PState, index: cint): RoadPostRecovery =
   ## Preserve persisted balances, unknowns and the original retry epoch.
   let index = L.absIndex(index)
@@ -431,6 +453,8 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeMarkReplacementFence", luaMarkReplacementFence)
   L.register("nativeMatchesRoadPostIntent", luaMatchesRoadPostIntent)
   L.register("nativeRoadPostReceipt", luaRoadPostReceipt)
+  L.register("nativeRoadPostPlacementIntent", luaRoadPostPlacementIntent)
+  L.register("nativeRoadPostAttempt", luaRoadPostAttempt)
   L.register("nativeOldPostComponent", luaOldPostComponent)
   L.register("nativeOldRoadPostWork", luaOldRoadPostWork)
   L.register("nativeOldRoadPostStances", luaOldRoadPostStances)
