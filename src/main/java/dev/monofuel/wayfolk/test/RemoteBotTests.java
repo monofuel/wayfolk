@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -375,6 +376,93 @@ public class RemoteBotTests {
             } finally {
                 RemoteBots.stop();
                 Folks.despawn(server, builder);
+            }
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2400, batch = "remote_field_station")
+    public static void remoteIronPickConfirmsItsOwnFieldTable(GameTestHelper helper) throws Exception {
+        var server = helper.getLevel().getServer();
+        if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
+        WayfolkTests.floor(helper);
+        var destination = new BlockPos(5, 1, 10);
+        helper.setBlock(destination, Blocks.CHEST);
+        NewOwnerWoodTests.label(helper, destination, "Tool Order");
+
+        String bot = "RemoteFieldSmith";
+        String token = UUID.randomUUID().toString();
+        int port;
+        try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = socket.getLocalPort();
+        }
+        var root = server.getWorldPath(LevelResource.ROOT);
+        Files.createDirectories(root);
+        var configuration = new JsonObject();
+        var bots = new JsonObject();
+        bots.addProperty(bot, token);
+        configuration.addProperty("port", port);
+        configuration.add("bots", bots);
+        Files.writeString(root.resolve("wayfolk-remote.json"), configuration.toString());
+        RemoteBots.start(server);
+        var folk = Folks.get(bot);
+        helper.assertTrue(folk != null, "remote field crafter did not spawn");
+        var origin = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(6, 1, 7)));
+        folk.teleportTo(helper.getLevel(), origin.x, origin.y, origin.z, 0, 0);
+        var inventory = folk.getInventory();
+        inventory.setItem(0, new ItemStack(Items.CRAFTING_TABLE));
+        inventory.setItem(1, new ItemStack(Items.IRON_INGOT, 3));
+        inventory.setItem(2, new ItemStack(Items.STICK, 2));
+        var named = new ItemStack(Items.CRAFTING_TABLE);
+        named.setHoverName(Component.literal("Keep this table"));
+        inventory.setItem(3, named.copy());
+        var endpoint = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port
+            + "/v1/bots/" + bot + "/jobs/00000000000000000000000000000019");
+        String program = "local result = craft('iron_pickaxe', 1, 'Tool Order'); return result.ok, result.reason";
+        var outcome = CompletableFuture.supplyAsync(() -> {
+            try {
+                var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+                var admitted = request(client, endpoint, "PUT", token, program);
+                require(admitted.statusCode() == 202, "remote field craft was not admitted: " + admitted.body());
+                var result = terminal(client, endpoint, token);
+                var retry = request(client, endpoint, "PUT", token, program);
+                require(retry.statusCode() == 200 && result.equals(JsonParser.parseString(retry.body())),
+                    "reconnect changed the confirmed field craft");
+                return result;
+            } catch (Exception error) {
+                throw new IllegalStateException(error);
+            }
+        });
+        helper.onEachTick(() -> {
+            if (!outcome.isDone()) {
+                try {
+                    Thread.sleep(12);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(error);
+                }
+                return;
+            }
+            try {
+                var result = outcome.join();
+                helper.assertTrue(result.get("state").getAsString().equals("done"), result.toString());
+                var craft = result.getAsJsonArray("results").get(0).getAsJsonObject();
+                helper.assertTrue(craft.get("ok").getAsBoolean() && craft.get("item").getAsString().equals("iron_pickaxe")
+                    && craft.get("count").getAsInt() == 1 && craft.get("destination").getAsString().equals("Tool Order"),
+                    "remote craft changed the accepted output or destination");
+                helper.assertTrue(WayfolkTests.stored(helper, destination, Items.IRON_PICKAXE) == 1
+                    && inventory.countItem(Items.IRON_PICKAXE) == 0 && inventory.countItem(Items.IRON_INGOT) == 0
+                    && inventory.countItem(Items.STICK) == 0 && inventory.countItem(Items.CRAFTING_TABLE) == 1
+                    && inventory.items.stream().anyMatch(item -> ItemStack.matches(item, named)),
+                    "the confirmed job did not conserve the recipe inputs and named table");
+                int tables = 0;
+                for (int x = 3; x <= 9; x++) for (int z = 4; z <= 10; z++) {
+                    if (helper.getBlockState(new BlockPos(x, 1, z)).is(Blocks.CRAFTING_TABLE)) tables++;
+                }
+                helper.assertTrue(tables == 1, "the remote craft did not place exactly one nearby table");
+                helper.succeed();
+            } finally {
+                RemoteBots.stop();
+                Folks.despawn(server, bot);
             }
         });
     }

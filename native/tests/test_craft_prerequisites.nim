@@ -38,6 +38,31 @@ assert(nativeRecoverStation("furnace","furnace",false,true,2,2)=="stationUnconfi
 assert(nativeRecoverStation("furnace","air",false,true,2,1)=="stationUnconfirmed")
 assert(nativeRecoverStation("furnace","air",false,true,2,false)=="stationUnconfirmed")
 
+do
+  local cell={x=3,y=64,z=2}
+  local elsewhere={x=4,y=64,z=2}
+  local pending={before=2}
+  local prior={stick=2}
+  local work={cell=cell,pending=pending,prior=prior}
+  assert(nativeSettleStation(work,'crafting_table',elsewhere,'crafting_table',1)=='stationUnconfirmed')
+  assert(nativeSettleStation(work,'crafting_table',cell,'crafting_table',2)=='stationUnconfirmed')
+  assert(nativeSettleStation(work,'crafting_table',cell,'air',2)=='stationRetry' and work.pending==pending)
+  assert(work.position==nil and work.prior==prior)
+  assert(nativeSettleStation(work,'crafting_table',cell,'crafting_table',1)=='stationConfirmed')
+  assert(work.position==cell and work.pending==nil and work.prior==prior)
+  assert(nativeSettleStation(work,'crafting_table',cell,'crafting_table')=='stationConfirmed')
+
+  local client={pending={x=3,y=64,z=2,before=1},acquire={target=1}}
+  assert(nativeSettleStation(client,'crafting_table',cell,'crafting_table',0)=='stationConfirmed')
+  assert(client.position.x==3 and client.position.before==nil and client.pending==nil and client.acquire.target==1)
+  local station={cell=cell,pending={before=1}}
+  local metal={station=station,prior=prior}
+  assert(nativeSettleStation(station,'furnace',cell,'furnace',0,{station={}})=='stationUnconfirmed')
+  assert(station.pending~=nil)
+  assert(nativeSettleStation(station,'furnace',cell,'furnace',0,metal)=='stationConfirmed')
+  assert(metal.furnace==cell and metal.prior==prior and station.position==nil and station.pending==nil)
+end
+
 local function ingredient(item,n)
   local result={}
   for _=1,n do result[#result+1]={constraint={item='minecraft:'..item},candidates={'minecraft:'..item},remainders={}} end

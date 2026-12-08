@@ -2857,7 +2857,7 @@ local function approachFieldStation(work,label)
   return false,'the retained field '..label..' approach is blocked'
 end
 
-local function placeFieldStation(work,item,label,retained,reserve,confirm)
+local function placeFieldStation(work,item,label,retained,reserve,confirm,metalWork)
   local c=work.cell
   local reached,why=approachFieldStation(work,label)
   if not reached then return false,why end
@@ -2885,7 +2885,9 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm)
   end
   local seen=inspectBlock(c.x,c.y,c.z)
   local count=tools.observe() and crafting.plainCount(item)
-  if placed and nativeWorkstationPlacement(item,seen and seen.block,have,count) then return confirm() end
+  if placed and nativeSettleStation(work,item,c,seen and seen.block,count,metalWork)=="stationConfirmed" then
+    return confirm()
+  end
   return false,failure or ('the field '..label..' placement is awaiting confirmation')
 end
 
@@ -2917,7 +2919,6 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
     output[holdKey]=held;persist(request)
   end
   local function confirm()
-    work.position=c;work.pending=nil
     memory.set('crafting_table',c)
     reserve()
     return true
@@ -2925,8 +2926,7 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
   if work.position or work.pending then
     local seen=inspectBlock(c.x,c.y,c.z)
     local have=tools.observe() and crafting.plainCount(item)
-    local recovery=nativeRecoverStation(item,seen and seen.block,not not work.position,not not work.pending,
-      work.pending and work.pending.before,have)
+    local recovery=nativeSettleStation(work,item,c,seen and seen.block,have)
     if recovery=="stationConfirmed" then return confirm() end
     if recovery=="stationUnconfirmed" then
       return false,'the retained field table cannot be confirmed'
@@ -3033,7 +3033,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
       output.ingredientReserve=held;save()
     end
     local function confirm()
-      work.furnace=station.cell;station.pending=nil;reserve()
+      reserve()
       return true
     end
     local function quarry(count)
@@ -3049,7 +3049,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
     if not work.furnace and station.pending then
       local seen=inspectBlock(c.x,c.y,c.z)
       local have=tools.observe() and crafting.plainCount('furnace')
-      local recovery=nativeRecoverStation('furnace',seen and seen.block,false,true,station.pending.before,have)
+      local recovery=nativeSettleStation(station,'furnace',c,seen and seen.block,have,work)
       if recovery=="stationConfirmed" then
         confirm()
       elseif recovery=="stationUnconfirmed" then
@@ -3094,7 +3094,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
         if not ok then return fail(why) end
       end
       local ok
-      ok,why=placeFieldStation(station,'furnace','furnace',retained,reserve,confirm)
+      ok,why=placeFieldStation(station,'furnace','furnace',retained,reserve,confirm,work)
       if not ok then return fail(why) end
     end
     local seen=inspectBlock(c.x,c.y,c.z)

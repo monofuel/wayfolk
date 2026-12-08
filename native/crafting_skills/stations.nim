@@ -49,3 +49,10 @@ proc recoverStation*(item, observed: string, settled, pending: bool,
   of wpConfirmed: stationConfirmed
   of wpUnchanged: stationRetry
   of wpUnknown: stationUnconfirmed
+
+proc settleStation*(item, observed: string; target, settled, pending: Option[BlockPosition];
+    before, carried: int64): StationRecovery =
+  ## Settle only the retained world cell and its own ordinary item receipt.
+  if target.isNone or (settled.isSome and settled != target) or (pending.isSome and pending != target):
+    return stationUnconfirmed
+  recoverStation(item, observed, settled.isSome, pending.isSome, before, carried)

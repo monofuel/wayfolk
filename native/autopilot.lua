@@ -735,7 +735,7 @@ station=function(r,item,depth)
     local p=work.position
     if not goTo(p.x+.5,p.z+.5,2,900,nil,p.y) then return nil,'the retained workstation has no currently supported return route' end
     local seen=inspectBlock(work.position.x,work.position.y,work.position.z)
-    if nativeRecoverStation(item,seen and seen.block,true,false)=="stationConfirmed" then return work.position end
+    if nativeSettleStation(work,item,p,seen and seen.block)=="stationConfirmed" then return work.position end
     return nil,'the retained '..crafting.label(item)..' is missing or unavailable'
   end
   local available,why=plainInventory()
@@ -749,9 +749,9 @@ station=function(r,item,depth)
   if pending then
     local view=inspectBlock(pending.x,pending.y,pending.z)
     local carried=plainInventory()
-    local recovery=nativeRecoverStation(item,view and view.block,false,true,pending.before,carried and (carried[item] or 0))
+    local recovery=nativeSettleStation(work,item,pending,view and view.block,carried and (carried[item] or 0))
     if recovery=="stationConfirmed" then
-      work.position={x=pending.x,y=pending.y,z=pending.z};work.pending=nil;save(r)
+      save(r)
       if item=='crafting_table' then memory.set(item,work.position) end
       return work.position
     end
@@ -780,10 +780,10 @@ station=function(r,item,depth)
       {slot=slot,belowOnly=true,verify=verify}) then return nil,'the workstation placement is not confirmed' end
   local seen=inspectBlock(selected.x,selected.y,selected.z)
   local carried=plainInventory()
-  if not nativeWorkstationPlacement(item,seen and seen.block,selected.before,carried and (carried[item] or 0)) then
+  if nativeSettleStation(work,item,selected,seen and seen.block,carried and (carried[item] or 0))~="stationConfirmed" then
     return nil,'the workstation world/inventory receipt is not confirmed'
   end
-  work.position={x=selected.x,y=selected.y,z=selected.z};work.pending=nil;save(r)
+  save(r)
   if item=='crafting_table' then memory.set(item,work.position) end
   sneak(false);waitTicks(2);return work.position
 end
