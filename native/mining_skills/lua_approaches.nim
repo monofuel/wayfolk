@@ -313,20 +313,89 @@ proc luaProspectCandidates(L: PState): cint {.cdecl.} =
   L.pushRecord(prospectCandidates(L.feetAt(1), preferred, attempted))
   1
 
+proc accessBesideStation(L: PState, stations: cint, support: AccessPosition): bool =
+  ## Compare the candidate support with the actual retained field stations.
+  if L.kind(stations) != TTABLE: return false
+  let top = L.gettop()
+  defer: L.settop(top)
+  L.pushnil()
+  while L.next(stations) != 0:
+    if L.getfield(-1, "position") == TTABLE:
+      let position = L.absIndex(-1)
+      if support.besideAccessSupport(L.numberField(position, "x"), L.numberField(position, "z")):
+        return true
+    L.pop(2)
+
 proc luaAccessBesideStation(L: PState): cint {.cdecl.} =
-  ## Read the actual retained field station locations for this request.
+  ## Read the exact support position from the candidate table.
   let (x, y, z) = L.cellAt(1)
-  let support = AccessPosition(x: x, y: y, z: z)
-  if L.kind(2) == TTABLE:
-    L.pushnil()
-    while L.next(2) != 0:
-      if L.getfield(-1, "position") == TTABLE:
-        let position = L.absIndex(-1)
-        if support.besideAccessSupport(L.numberField(position, "x"), L.numberField(position, "z")):
-          L.pushbool(true)
-          return 1
-      L.pop(2)
+  L.pushbool(L.accessBesideStation(2, AccessPosition(x: x, y: y, z: z)))
+  1
+
+proc luaProspectStair(L: PState): cint {.cdecl.} =
+  ## Resume the original stair or create one from actual grounded feet.
+  discard L.getfield(1, "dig")
+  if L.toBool(-1):
+    L.pushbool(false)
+    return 2
+  L.pop()
+  let point = L.observedRoutePoint(2)
+  if point.isSome:
+    let p = point.get()
+    if groundedForProspecting(Feet(x: p.x, y: p.y, z: p.z), L.boolField(2, "onGround")):
+      L.createtable(0, 3)
+      L.pushinteger(0)
+      L.setfield(-2, "steps")
+      for field in ["opened", "attempted"]:
+        L.createtable(0, 0)
+        L.setfield(-2, field.cstring)
+      L.pushvalue(-1)
+      L.setfield(1, "dig")
+      L.pushbool(true)
+      return 2
+  L.pushnil()
   L.pushbool(false)
+  2
+
+proc prospectSiteInDomain(L: PState, destination: Feet): bool =
+  ## Compare the proposed stair with the original resource and reached mine domains.
+  discard L.getfield(1, "origin")
+  let origin = L.observedRoutePoint(-1)
+  L.pop()
+  if origin.isNone: return false
+  let point = origin.get()
+  if not resourceInside(destination, Feet(x: point.x, y: point.y, z: point.z),
+      L.toNumber(4), L.toNumber(5)): return false
+  discard L.getfield(2, "mineDomain")
+  let retained = L.toBool(-1)
+  let mine = L.observedRoutePoint(-1)
+  L.pop()
+  if not retained: return true
+  if mine.isNone: return false
+  let m = mine.get()
+  let domain = PassageDomain(center: Feet(x: m.x, y: m.y, z: m.z),
+    radius: L.numberField(6, "range"), depth: L.numberField(6, "depth"))
+  domain.contains(destination)
+
+proc luaProspectSite(L: PState): cint {.cdecl.} =
+  ## Screen the existing candidate geometry before the actor inspects terrain.
+  L.pushbool(false)
+  discard L.getfield(3, "destination")
+  let point = L.observedRoutePoint(-1)
+  L.pop()
+  if point.isNone: return 1
+  let p = point.get()
+  if not L.prospectSiteInDomain(Feet(x: p.x, y: p.y, z: p.z)): return 1
+  if L.getfield(3, "support") != TTABLE:
+    L.pop()
+    return 1
+  let (x, y, z) = L.cellAt(L.gettop())
+  L.pop()
+  if L.queryProtectedColumn(7, 8, x, z): return 1
+  discard L.getfield(1, "stations")
+  let coupled = L.accessBesideStation(L.gettop(), AccessPosition(x: x, y: y, z: z))
+  L.pop()
+  L.pushbool(not coupled)
   1
 
 proc observedAccessClearance(L: PState, view: cint): AccessClearance =
@@ -553,6 +622,8 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeFinishProspectOpening", luaFinishProspectOpening)
   L.register("nativeProspectCandidates", luaProspectCandidates)
   L.register("nativeAccessBesideStation", luaAccessBesideStation)
+  L.register("nativeProspectStair", luaProspectStair)
+  L.register("nativeProspectSite", luaProspectSite)
   L.register("nativeAccessSupport", luaAccessSupport)
   L.register("nativeAccessClearance", luaAccessClearance)
   L.register("nativeRecordAccessCandidate", luaRecordAccessCandidate)

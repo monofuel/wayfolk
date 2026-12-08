@@ -156,18 +156,23 @@ proc luaProtectedBySurvey(L: PState): cint {.cdecl.} =
   L.pushRecord(L.protectionAt(1, L.horizontalBounds(2)))
   1
 
-proc protectedSurveyColumn*(L: PState, lookup, outsideLookup: cint, x, z: int): bool =
-  ## Use cached protection inside the scan and current recorded geometry outside it.
+proc queryProtectedColumn*(L: PState, lookup, observer: cint, x, z: int): bool =
+  ## Ask the current protection adapter about a single exact column.
   let plan = HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)
-  let known = L.protectionAt(lookup, plan)
-  if known.isSome: return known.get()
-  L.pushvalue(outsideLookup)
+  L.pushvalue(observer)
   L.pushvalue(lookup)
   L.pushRecord(plan)
   let issue = L.call(2, 1)
   if issue != "": raise newException(LuaError, issue)
   result = L.toBool(-1)
   L.pop()
+
+proc protectedSurveyColumn*(L: PState, lookup, outsideLookup: cint, x, z: int): bool =
+  ## Use cached protection inside the scan and current recorded geometry outside it.
+  let plan = HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)
+  let known = L.protectionAt(lookup, plan)
+  if known.isSome: known.get()
+  else: L.queryProtectedColumn(lookup, outsideLookup, x, z)
 
 proc luaUnprotectedSurveyColumns(L: PState): cint {.cdecl.} =
   ## Keep ranked excavation or pickup rows in order, retaining their original observations.

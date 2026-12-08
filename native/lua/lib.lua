@@ -2263,9 +2263,8 @@ function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
     return true
   end
   if search.backtrack then return resumeBacktrack() end
-  if (search.workHops or 0)>=mining.explore.hops then return false,'segment','segment' end
-  search.visited,search.blocked=search.visited or {},search.blocked or {}
-  if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget','exhausted' end
+  local issue,state=nativeResourceSearchBudget(search,mining.explore.hops,mining.explore.memory)
+  if issue then return false,issue,state end
   local center={x=math.floor(me.x),y=math.floor(me.y+.05),z=math.floor(me.z)}
   if #search.visited==0 then search.visited[1]=center;persist(request) end
   local site=Site.new()
@@ -2346,11 +2345,12 @@ end
 -- destination. Only natural adjacent cells with dry stable support qualify.
 function goalSkills.prospectLeg(request,search,persist,prepare,move)
   move=move or goTo
-  if (search.workHops or 0)>=mining.explore.hops then return false,'segment' end
-  search.visited,search.blocked=search.visited or {},search.blocked or {}
-  if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget' end
-  local dig=search.dig
-  if dig and dig.pending then
+  local issue=nativeResourceSearchBudget(search,mining.explore.hops,mining.explore.memory)
+  if issue then return false,issue end
+  local dig,created=nativeProspectStair(search,me)
+  if not dig then return false,'prospecting needs observed grounded footing' end
+  if created then persist(request) end
+  if dig.pending then
     local seen,why=inspectBlock(dig.pending.x,dig.pending.y,dig.pending.z)
     if not seen then return false,why or 'the retained access cut is unavailable' end
     if nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
@@ -2358,21 +2358,12 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
     end
     if not nativeAccessCutFitsPlan(dig) then return false,'the retained access cut no longer matches its planned cell' end
   end
-  if not dig then
-    if not me.onGround or math.abs(me.y-math.floor(me.y+.05))>.2 then return false,'prospecting needs observed grounded footing' end
-    dig={steps=0,opened={},attempted={}}
-    search.dig=dig;persist(request)
-  end
   if not dig.cells then
     local protection=settlement.protection(settlement.get())
     for _,candidate in ipairs(nativeProspectCandidates(me,dig.heading,dig.attempted)) do
-      local destination,foot=candidate.destination,candidate.support
-      local x,z=foot.x,foot.z
-      local safe=goalSkills.searchInside(request.origin,destination) and
-        (not search.mineDomain or mining.inDomain(search.mineDomain,destination.x,destination.y,destination.z)) and
-        not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) and
-        not nativeAccessBesideStation(foot,request.stations) and
-        nativeAccessSupport(inspectBlock(x,foot.y,z))
+      local foot=candidate.support
+      local safe=nativeProspectSite(request,search,candidate,goalSkills.searchRange,goalSkills.searchDepth,
+        mining.explore,protection,settlement.protectedBy) and nativeAccessSupport(inspectBlock(foot.x,foot.y,foot.z))
       if safe then
         for _,cell in ipairs(candidate.cells) do
           if not nativeAccessClearance(request,cell,inspectBlock(cell.x,cell.y,cell.z)) then

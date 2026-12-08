@@ -843,12 +843,48 @@ end
 
 do
   local stand={x=10.5,y=64,z=10.5,grounded=true}
+  local search={workHops=6,visited={{x=1},{x=2}}}
+  local issue,state=nativeResourceSearchBudget(search,6,2)
+  assert(issue=='segment' and state=='segment' and search.blocked==nil)
+  search.workHops=5
+  issue,state=nativeResourceSearchBudget(search,6,2)
+  assert(state=='exhausted' and #search.visited==2 and #search.blocked==0)
+  assert(not nativeResourceSearchBudget(search,6,3))
+  assert(not nativeProspectStair(search,{x=10.5,y=63.5,z=10.5,onGround=true}))
+  assert(not nativeProspectStair(search,{x=10.5,y=64,z=10.5,onGround=false}))
+  assert(not nativeProspectStair(search,{x=10.5,z=10.5,onGround=true}))
+  stand.onGround=true
+  local stair,created=nativeProspectStair(search,stand)
+  assert(created and stair==search.dig and stair.steps==0 and not next(stair.opened) and not next(stair.attempted))
+  stair.pending={x=11,y=64,z=10,block='stone'}
+  local restored,new=nativeProspectStair(search,{onGround=false})
+  assert(restored==stair and not new and restored.pending.block=='stone')
+
   local dig={attempted={},heading={1,0},steps=1,opened={{block='dirt'}}}
   local candidates=nativeProspectCandidates(stand,dig.heading,dig.attempted)
   local east,south=candidates[1],candidates[2]
   local station={position={x=12,y=62,z=10}}
   assert(nativeAccessBesideStation(east.support,{furnace=station}))
   assert(not nativeAccessBesideStation(south.support,{furnace=station}))
+  local acquisition={origin=stand,stations={furnace=station}}
+  local registry,protectionQueries={},0
+  local function protection(lookup,column)
+    protectionQueries=protectionQueries+1
+    assert(lookup==registry and column.x0==column.x1 and column.z0==column.z1)
+    return registry.protected
+  end
+  local function eligible(candidate)
+    return nativeProspectSite(acquisition,search,candidate,96,96,{range=40,depth=24},registry,protection)
+  end
+  assert(not eligible(east) and eligible(south) and protectionQueries==2)
+  registry.protected=true
+  assert(not eligible(south))
+  registry.protected=false
+  search.mineDomain={x=60.5,y=64,z=10.5}
+  assert(not eligible(south) and protectionQueries==3)
+  search.mineDomain=nil
+  acquisition.origin=nil
+  assert(not eligible(south) and protectionQueries==3)
   nativeRecordAccessCandidate(dig,east,nil)
   assert(dig.attempted[east.key] and dig.cells==nil and dig.heading[1]==1)
   assert(nativeProspectCandidates(stand,dig.heading,dig.attempted)[1].key==south.key)

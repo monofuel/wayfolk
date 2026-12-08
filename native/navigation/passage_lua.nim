@@ -165,6 +165,27 @@ proc luaResourceInside(L: PState): cint {.cdecl.} =
   L.pushbool(resourceInside(L.feetAt(2), L.feetAt(1), L.toNumber(3), L.toNumber(4)))
   1
 
+proc luaResourceSearchBudget(L: PState): cint {.cdecl.} =
+  ## Keep both exploration entry points on the same limits and saved visit arrays.
+  discard L.getfield(1, "visited")
+  let visits = L.rawLen(-1).int
+  L.pop()
+  let budget = resourceSearchBudget(L.intField(1, "workHops").get(0), visits, L.toInt(2).int, L.toInt(3).int)
+  if budget != searchSegment:
+    for field in ["visited", "blocked"]:
+      discard L.getfield(1, field.cstring)
+      let exists = L.toBool(-1)
+      L.pop()
+      if not exists:
+        L.createtable(0, 0)
+        L.setfield(1, field.cstring)
+  case budget
+  of searchReady: return 0
+  of searchSegment: L.pushstring("segment")
+  of searchExhausted: L.pushstring("the finite resource search has exhausted its reached-area budget")
+  L.pushRecord(budget)
+  2
+
 proc luaPassageDomain(L: PState): cint {.cdecl.} =
   let domain = PassageDomain(center: L.feetAt(1), radius: L.toNumber(5), depth: L.toNumber(6))
   L.pushbool(domain.contains(Feet(x: L.toNumber(2), y: L.toNumber(3), z: L.toNumber(4))))
@@ -871,6 +892,7 @@ proc registerPassages*(L: PState) =
   L.register("nativePassageWalkStep", luaPassageWalkStep)
   L.register("nativePassageFrontiers", luaPassageFrontiers)
   L.register("nativeResourceInside", luaResourceInside)
+  L.register("nativeResourceSearchBudget", luaResourceSearchBudget)
   L.register("nativePassageDomain", luaPassageDomain)
   L.register("nativeResourceLegs", luaResourceLegs)
   L.register("nativeRecordResourceLeg", luaRecordResourceLeg)

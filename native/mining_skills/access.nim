@@ -50,6 +50,16 @@ const
   CardinalHeadings = [[1, 0], [0, 1], [-1, 0], [0, -1]]
   AccessStone = ["stone", "deepslate", "granite", "diorite", "andesite", "tuff"]
   AccessSoil = ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium"]
+  AccessFloorBias = 0.05
+  AccessFloorTolerance = 0.2
+
+proc accessFloor(y: float): int =
+  ## Retain the vertical grid shared by prospecting candidates and refused destinations.
+  floor(y + AccessFloorBias).int
+
+proc groundedForProspecting*(feet: Feet, grounded: bool): bool =
+  ## Start excavation only at observed grounded feet on the existing stair grid.
+  grounded and abs(feet.y - accessFloor(feet.y).float) <= AccessFloorTolerance
 
 proc hasAccessWork*(progress: AccessPlanProgress): bool =
   ## Continue checking an already selected face, an issued cut or a reached step.
@@ -64,7 +74,7 @@ proc accessRefusal*(progress: AccessPlanProgress, destinationKnown: bool): Acces
 
 proc refusedAccessKey*(destination: Feet): string =
   ## Encode the exact plan destination using the existing prospecting column and height.
-  passageKey((floor(destination.x).int, floor(destination.y + 0.05).int, floor(destination.z).int))
+  passageKey((floor(destination.x).int, accessFloor(destination.y), floor(destination.z).int))
 
 proc accessFaceKind*(blockName: string, ore: bool): AccessFaceKind =
   ## Classify the accessed face from the actor's current block observation.
@@ -121,7 +131,7 @@ proc prospectCandidates*(actor: Feet, retained: Option[ProspectHeading],
   ## A retained failed face must not generate another world survey.
   let
     baseX = floor(actor.x).int
-    baseY = floor(actor.y + 0.05).int
+    baseY = accessFloor(actor.y)
     baseZ = floor(actor.z).int
     preferred = retained.get(default(ProspectHeading))
   var ordered: seq[ProspectHeading]

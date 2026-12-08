@@ -46,6 +46,7 @@ end
 goalSkills.searchHop=function(_,s,_,save,move)
  if #s.visited>=24 then return false,'the finite resource search has exhausted its reached-area budget','exhausted' end
  if s.workHops>=6 then return false,'segment','segment' end
+ if caseMode=='prospect' then return false,'no lower continuation is visible from this reached area','blocked' end
  assert(move(me.x+8,0,.25,240,nil,me.y));surveys=surveys+1;s.workHops=s.workHops+1;s.flatHops=s.flatHops+1;save();return true
 end
 goalSkills.prospectLeg=function(_,s,save,_,move)

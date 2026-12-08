@@ -21,6 +21,15 @@ type
     point*: Feet
     flatHops*, workHops*: int
 
+  ResourceSearchBudget* = enum
+    searchReady, searchSegment = "segment", searchExhausted = "exhausted"
+
+proc resourceSearchBudget*(work, visits, workLimit, historyLimit: int): ResourceSearchBudget =
+  ## Check the original work segment before the retained reached-area budget.
+  if work >= workLimit: return searchSegment
+  if visits >= historyLimit: return searchExhausted
+  searchReady
+
 proc horizontalDistanceSquared(point, origin: Feet): float =
   let
     dx = point.x - origin.x
