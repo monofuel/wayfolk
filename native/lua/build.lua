@@ -2781,6 +2781,32 @@ local function prepareRoad(road,destination,repairNetwork)
   return road
 end
 
+local roadTileActions={
+  keepRoadTile=function() return true end,
+  recessRoadSlab=recessRoadTile,
+  completeRoadFullStep=function(_,node,road)
+    return completeRoadStep(node,road.slabSupply)
+  end,
+  flattenRoadPath=function(site,node,road,_,destination)
+    local ok,reason=ensureTool("shovel")
+    if not ok then return false,reason end
+    status("making the dirt path to " .. (road.label or destination))
+    ok,reason=flattenRoadTile(site,node,road)
+    if not ok then return false,reason or "cannot flatten a road tile" end
+    return true
+  end,
+  layRoadPlanks=function(site,node,road,work,destination)
+    status("building the path to " .. (road.label or destination))
+    local protection = {buildings = settlement.get().buildings, farm = memory.get("farm")}
+    local allowed = function(x, z) return not roadProtected(x, z, protection) end
+    local pattern="^" .. node.block .. "$"
+    for _,floor in ipairs(work.placementFloors) do
+      if placeFurniture(site,node.x,node.y,node.z,pattern,floor,allowed) then return true end
+    end
+    return false,"cannot place a road tile"
+  end,
+}
+
 function settlement.buildRoad(destination,repairNetwork)
   if not destination then return true end
   local road,reason=settlement.planRoad(destination)
@@ -2818,37 +2844,26 @@ function settlement.buildRoad(destination,repairNetwork)
   saveRoad(road)
   jobs.plan({road = road.id})
   for i, node in ipairs(nodes) do
-    if roadProtected(node.x, node.z) then return false, "road now intersects a protected building or farm" end
+    local cane=memory.get("sugar_cane_patch")
+    local read=nativeRoadTileReadPlan(node,settlement.get().buildings,cane and cane.cells,
+      memory.get("farm_plots"),memory.get("farm"))
+    if read.reason then return false,read.reason end
     local reachedSurface,why
-    if node.sharedStep then
+    if read.shared then
       reachedSurface,why=inspectBlock(node.x,node.y,node.z)
       if not reachedSurface then return false,why end
       local shared=nativeRoadMaterialSurvey(nil,node,reachedSurface,road.block,true)
       if shared.reason~="" then return false,shared.reason end
     else
       local site = Site.new()
-      if not site:scan(node.x - 2, node.y - 3, node.z - 2, node.x + 2, node.y + 3, node.z + 2) then return false, "road site is unavailable" end
+      if not site:scan(table.unpack(read.bounds)) then return false,"road site is unavailable" end
       local work=nativeRoadTileWork(node,site.cells)
       if work.reason~="" then return false,work.reason end
-      if work.action=="recessRoadSlab" then
-        local ok,reason=recessRoadTile(site,node,road)
+      local ok,reason=roadTileActions[work.action](site,node,road,work,destination)
+      if not ok then return false,reason end
+      if work.followUp then
+        ok,reason=roadTileActions[work.followUp](site,node,road,work,destination)
         if not ok then return false,reason end
-        if node.double then
-          ok,reason=completeRoadStep(node,road.slabSupply)
-          if not ok then return false,reason end
-        end
-      elseif work.action=="flattenRoadPath" then
-        local ok,reason=ensureTool("shovel")
-        if not ok then return false,reason end
-        status("making the dirt path to " .. (road.label or destination))
-        ok,reason=flattenRoadTile(site,node,road)
-        if not ok then return false,reason or "cannot flatten a road tile" end
-      elseif work.action=="layRoadPlanks" then
-        status("building the path to " .. (road.label or destination))
-        local protection = {buildings = settlement.get().buildings, farm = memory.get("farm")}
-        local allowed = function(x, z) return not roadProtected(x, z, protection) end
-        if not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y, allowed) and
-            not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y + 1, allowed) then return false, "cannot place a road tile" end
       end
     end
     if not reachedSurface then

@@ -43,11 +43,19 @@ type
   RoadTileObservation* = object
     surface*, floor*, body*, head*: string
 
-  RoadTileAction* = enum keepRoadTile, recessRoadSlab, flattenRoadPath, layRoadPlanks, blockedRoadTile
+  RoadTileReadPlan* = object
+    shared*: bool
+    bounds*: seq[int]
+    reason*: Option[string]
+
+  RoadTileAction* = enum
+    keepRoadTile, recessRoadSlab, completeRoadFullStep, flattenRoadPath, layRoadPlanks, blockedRoadTile
 
   RoadTileWork* = object
     action*: RoadTileAction
     reason*: string
+    followUp*: Option[RoadTileAction]
+    placementFloors*: seq[int]
 
   RoadTimber* = object
     planks*, ingredient*, field*, logField*: string
@@ -620,9 +628,21 @@ proc roadMaterialApproach*(tiles: openArray[RoadMaterialTile]; route: openArray[
       if route.len > 0: result.middle = some(route[(route.len - 1) div 2])
       return
 
-proc roadTileWork*(material: string, observed: RoadTileObservation): RoadTileWork =
+proc roadTileReadPlan*(tile: RoadMaterialTile; protected: bool): RoadTileReadPlan =
+  ## Admit the original column before reading a shared tile or surveying an editable site.
+  if protected:
+    return RoadTileReadPlan(reason: some("road now intersects a protected building or farm"))
+  if tile.sharedStep: return RoadTileReadPlan(shared: true)
+  RoadTileReadPlan(bounds: @[tile.x - 2, tile.y - 3, tile.z - 2, tile.x + 2, tile.y + 3, tile.z + 2])
+
+proc roadTileWork*(tile: RoadMaterialTile, observed: RoadTileObservation): RoadTileWork =
   ## Choose the original surface action after a successful site scan.
-  if material.endsWith("_slab"): return RoadTileWork(action: recessRoadSlab)
+  if tile.sharedStep: return RoadTileWork(action: keepRoadTile)
+  let material = tile.`block`
+  if material.endsWith("_slab"):
+    result.action = recessRoadSlab
+    if tile.double: result.followUp = some(completeRoadFullStep)
+    return
   if material == observed.surface: return RoadTileWork(action: keepRoadTile)
   let headroom = observed.body.replaceableSite and observed.head.replaceableSite
   if material == "dirt_path":
@@ -630,7 +650,7 @@ proc roadTileWork*(material: string, observed: RoadTileObservation): RoadTileWor
     return RoadTileWork(action: blockedRoadTile, reason: "path soil or headroom has changed")
   if material.endsWith("_planks"):
     if observed.surface.replaceableSite and observed.floor.naturalFloor and headroom:
-      return RoadTileWork(action: layRoadPlanks)
+      return RoadTileWork(action: layRoadPlanks, placementFloors: @[tile.y, tile.y + 1])
     return RoadTileWork(action: blockedRoadTile, reason: "road ground or headroom has changed")
   RoadTileWork(action: blockedRoadTile, reason: "road support has changed")
 

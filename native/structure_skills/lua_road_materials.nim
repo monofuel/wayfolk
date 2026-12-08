@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, terrain_skills],
   ../observations/queries,
   ../storage_skills/physical_chests,
-  ./[road_materials, road_records]
+  ./[building, lua_protection, road_materials, road_records]
 
 proc roadMaterialTile*(L: PState, node: cint): RoadMaterialTile =
   ## Read a planned surface and its saved step flags.
@@ -127,6 +127,15 @@ proc luaRoadSlabWork(L: PState): cint {.cdecl.} =
   L.pushRecord(roadSlabWork(L.toString(1), L.toInt(2).int))
   1
 
+proc luaRoadTileReadPlan(L: PState): cint {.cdecl.} =
+  ## Use the current building and crop observations to select the next physical read.
+  let
+    tile = L.roadMaterialTile(1)
+    column = HorizontalBounds(x0: tile.x.float, x1: tile.x.float, z0: tile.z.float, z1: tile.z.float)
+    protected = L.roadWideningProtected(column, 2, 3, 4, 5)
+  L.pushRecord(roadTileReadPlan(tile, protected))
+  1
+
 proc luaRoadTileWork(L: PState): cint {.cdecl.} =
   ## Read the exact planned cell and its vertical neighbors from the successful site scan.
   let tile = L.roadMaterialTile(1)
@@ -136,7 +145,7 @@ proc luaRoadTileWork(L: PState): cint {.cdecl.} =
 
   let observed = RoadTileObservation(surface: blockAt(tile.y), floor: blockAt(tile.y - 1),
     body: blockAt(tile.y + 1), head: blockAt(tile.y + 2))
-  L.pushRecord(roadTileWork(tile.`block`, observed))
+  L.pushRecord(roadTileWork(tile, observed))
   1
 
 proc registerRoadMaterials*(L: PState) =
@@ -147,4 +156,5 @@ proc registerRoadMaterials*(L: PState) =
   L.register("nativeBeginRoadMaterialScan", luaBeginRoadMaterialScan)
   L.register("nativeAdvanceRoadMaterialScan", luaAdvanceRoadMaterialScan)
   L.register("nativeRoadSlabWork", luaRoadSlabWork)
+  L.register("nativeRoadTileReadPlan", luaRoadTileReadPlan)
   L.register("nativeRoadTileWork", luaRoadTileWork)

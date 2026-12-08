@@ -382,17 +382,35 @@ end
 do
   local cell={x=7,y=64,z=2,block='dirt_path'}
   local observed={['7,63,2']='stone',['7,64,2']='podzol'}
+  local allowed=nativeRoadTileReadPlan(cell,{})
+  assert(not allowed.shared and allowed.reason==nil and table.concat(allowed.bounds,',')=='5,61,0,9,67,4')
+  local footprint={x0=7,x1=7,z0=2,z1=2}
+  local protected=nativeRoadTileReadPlan(cell,{house={footprint=footprint}})
+  assert(protected.reason=='road now intersects a protected building or farm' and #protected.bounds==0)
+  assert(nativeRoadTileReadPlan(cell,{},{{x=7,z=2}}).reason==protected.reason)
+  assert(nativeRoadTileReadPlan(cell,{},nil,{footprint}).reason==protected.reason)
+  assert(nativeRoadTileReadPlan(cell,{},nil,nil,footprint).reason==protected.reason)
   assert(nativeRoadTileWork(cell,observed).action=='flattenRoadPath')
   observed['7,66,2']='bricks'
   assert(nativeRoadTileWork(cell,observed).reason=='path soil or headroom has changed')
   observed['7,64,2']='dirt_path'
   assert(nativeRoadTileWork(cell,observed).action=='keepRoadTile')
   cell.block='oak_slab'
-  assert(nativeRoadTileWork(cell,observed).action=='recessRoadSlab')
+  local recess=nativeRoadTileWork(cell,observed)
+  assert(recess.action=='recessRoadSlab' and recess.followUp==nil)
+  cell.double=true
+  assert(nativeRoadTileWork(cell,observed).followUp=='completeRoadFullStep')
+  cell.sharedStep=true
+  local shared=nativeRoadTileReadPlan(cell,{})
+  assert(shared.shared and shared.reason==nil and #shared.bounds==0)
+  assert(nativeRoadTileReadPlan(cell,{},{{x=7,z=2}}).reason==protected.reason)
+  assert(nativeRoadTileWork(cell,observed).action=='keepRoadTile' and nativeRoadTileWork(cell,observed).followUp==nil)
+  cell.sharedStep=nil
   cell.block='oak_planks'
   observed['7,64,2']=nil
   observed['7,66,2']=nil
-  assert(nativeRoadTileWork(cell,observed).action=='layRoadPlanks')
+  local place=nativeRoadTileWork(cell,observed)
+  assert(place.action=='layRoadPlanks' and table.concat(place.placementFloors,',')=='64,65')
   observed['7,63,2']=nil
   assert(nativeRoadTileWork(cell,observed).reason=='road ground or headroom has changed')
   local road={state='building',progress=12,destination='workshop',route='7,64,2',
