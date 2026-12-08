@@ -24,6 +24,12 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
     (@["gold_ore", "deepslate_gold_ore"], "raw_gold", true)
   of "diamond", "diamond_ore", "diamonds":
     (@["diamond_ore", "deepslate_diamond_ore"], "diamond", true)
+  of "lapis", "lapis_lazuli", "lapis_ore":
+    (@["lapis_ore", "deepslate_lapis_ore"], "lapis_lazuli", true)
+  of "redstone", "redstone_ore":
+    (@["redstone_ore", "deepslate_redstone_ore"], "redstone", true)
+  of "obsidian":
+    (@["obsidian"], "obsidian", true)
   of "sand":
     (@["sand", "red_sand"], "sand", false)
   of "dirt":

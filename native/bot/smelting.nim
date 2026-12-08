@@ -264,7 +264,10 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
-          var info = ChestInfo(pos: (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt()))
+          let pos: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64) > 48.0:
+            continue
+          var info = ChestInfo(pos: pos)
           if c{"items"} != nil and c["items"].kind == JObject:
             for k, v in c["items"].pairs:
               info.items[k] = v.getInt()

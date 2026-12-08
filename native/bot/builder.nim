@@ -72,8 +72,12 @@ proc planSupplies(task: var BotTask, view: ActorView) =
   let freshNeeded = materialCounts(task.blueprint)
   var virtualHave = have
 
-  # 1. Queue withdrawals from ordinary nearby chests for directly needed items.
+  # 1. Queue withdrawals from ordinary nearby chests for directly needed non-plank items
+  #    (planks are handled in step 3 so carried logs are used directly before hiking to chests).
+  let planks = task.woodPrefix & "_planks"
+  let logItem = task.woodPrefix & "_log"
   for item, req in freshNeeded:
+    if item == planks: continue
     var deficit = req - virtualHave.getOrDefault(item)
     if deficit <= 0: continue
     for c in task.chests:
@@ -86,8 +90,6 @@ proc planSupplies(task: var BotTask, view: ActorView) =
         deficit -= take
 
   # 2. Plan crafting for wood items (planks, crafting_table, chest, door) & furnace.
-  let planks = task.woodPrefix & "_planks"
-  let logItem = task.woodPrefix & "_log"
   var extraPlanksNeeded = 0
   for item, req in freshNeeded:
     let deficit = req - virtualHave.getOrDefault(item)
@@ -118,18 +120,22 @@ proc planSupplies(task: var BotTask, view: ActorView) =
         task.craftQueue.add ("furnace", deficit)
 
   # 3. Account for planks needed directly + for crafted wood items.
+  #    Prefer carried logs first before walking to distant chests for extra planks.
   let totalPlanksNeeded = freshNeeded.getOrDefault(planks) + extraPlanksNeeded
   var plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
-  if plankDeficit > 0:
-    # Pull extra planks from chests first.
+  let carriedLogs = virtualHave.getOrDefault(logItem)
+  if plankDeficit > 0 and carriedLogs * 4 < plankDeficit:
+    # Pull extra planks from chests only when carried planks + logs aren't enough.
+    var pullNeed = plankDeficit - carriedLogs * 4
     for c in task.chests:
-      if plankDeficit <= 0: break
+      if pullNeed <= 0: break
       let avail = c.items.getOrDefault(planks)
       if avail > 0:
-        let take = min(plankDeficit, avail)
+        let take = min(pullNeed, avail)
         task.withdrawQueue.add (c.pos, planks, take)
         virtualHave[planks] = virtualHave.getOrDefault(planks) + take
         plankDeficit -= take
+        pullNeed -= take
   if plankDeficit > 0:
     let logsForPlanks = (plankDeficit + 3) div 4
     var logDeficit = logsForPlanks - virtualHave.getOrDefault(logItem)
@@ -264,7 +270,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
-          var info = ChestInfo(pos: (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt()))
+          let pos: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64) > 48.0:
+            continue
+          var info = ChestInfo(pos: pos)
           if c{"items"} != nil and c["items"].kind == JObject:
             for k, v in c["items"].pairs:
               info.items[k] = v.getInt()

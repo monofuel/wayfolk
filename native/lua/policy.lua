@@ -7,8 +7,9 @@ local ACTIONS = {
   build_building = "Construct a survival building on a flat open spot avoiding existing buildings and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, or storage_building. Optional x, y, z.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
-  mine_resource = "Safely mine nearby exposed natural stone, cobblestone, coal, iron, copper, gold, diamond, sand, or dirt (avoiding lava, water, and player buildings). Set items to [{item, count}] or name + count.",
+  mine_resource = "Safely mine nearby exposed natural stone, cobblestone, coal, iron, copper, gold, diamond, lapis, obsidian, sand, or dirt (avoiding lava, water, and player buildings). Set items to [{item, count}] or name + count.",
   tend_crops = "Harvest nearby mature wheat, carrots, potatoes, or beetroots, replant immediately, store extras in an ordinary chest, and keep checking the farm periodically.",
+  enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -197,6 +198,22 @@ function on_agent_action(turnKey, choice, args)
       actionInFlight = true
       deferredDone = nil
       say("Heading over to check on the crops now.")
+    end
+  elseif choice == "enchant_gear" then
+    local entry = args.items and args.items[1]
+    local target = (entry and entry.item) or args.name or "gear"
+    local deliver = ""
+    if target ~= "gear" and target ~= "armor" and target ~= "tools" then
+      deliver = speakerName
+    end
+    if busy then
+      bot.queue({ action = "enchant_gear", item = target, deliver_to = deliver }, "enchant " .. target:gsub("_", " "))
+      say("Queued up enchanting " .. target:gsub("_", " ") .. " right after I finish this.")
+    else
+      bot.enchant_gear(target, deliver)
+      actionInFlight = true
+      deferredDone = nil
+      say("On it, getting the enchanting setup and " .. target:gsub("_", " ") .. " ready.")
     end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName

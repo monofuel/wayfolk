@@ -79,7 +79,13 @@ type
 
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkSmelt, tkCollectFurnace,
-    tkMineResource, tkTendCrops, tkChestTransfer, tkHarvestTrees, tkBuild
+    tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild
+
+  EnchantPhase* = enum
+    enCheckSurvival, enCheckChests, enFindTable, enFindCraftTable,
+    enWalkChest, enWithdraw, enWalkCraftTable, enCraft,
+    enPlaceTable, enPlaceBookshelves, enWalkEnchantTable, enEnchant,
+    enEquipArmor, enWalkPlayer, enDrop
 
   ForestryPhase* = enum
     fsScan, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
@@ -150,6 +156,14 @@ type
     farmSeedItem*: string
     farmHarvested*: int
     farmSilent*: bool
+    # Enchanting
+    enchantPhase*: EnchantPhase
+    enchantTargets*: seq[string]
+    enchantIdx*: int
+    enchantApplied*: seq[string]
+    enchantTablePos*: Option[BlockPos]
+    bookshelfIdx*: int
+    xpLevel*: int
     # Forestry
     forestPhase*: ForestryPhase
     species*: string

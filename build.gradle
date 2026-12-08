@@ -309,6 +309,7 @@ tasks.named('check') {
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     doFirst {
         def testDirectory = project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
+        delete fileTree(new File(testDirectory, 'wayfolk')) { include 'state.db*' }
         copy {
             from providers.gradleProperty('wayfolkLuaDir').getOrElse('native/lua')
             include '*.lua'

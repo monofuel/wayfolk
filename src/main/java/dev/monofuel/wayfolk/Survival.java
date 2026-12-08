@@ -29,6 +29,7 @@ final class Survival {
         result.addProperty("damage",item.getDamageValue());
         result.addProperty("maxDamage",item.getMaxDamage());
         result.addProperty("custom",custom(item));
+        result.addProperty("enchanted",item.isEnchanted());
         if(item.getItem() instanceof ArmorItem armor) {
             result.addProperty("slot",armor.getEquipmentSlot().getName());
             result.addProperty("defense",armor.getDefense());
@@ -70,6 +71,7 @@ final class Survival {
         result.addProperty("dimension",folk.serverLevel().dimension().location().toString());
         result.addProperty("x",folk.getX()); result.addProperty("y",folk.getY()); result.addProperty("z",folk.getZ());
         result.addProperty("experience",folk.totalExperience);
+        result.addProperty("experienceLevel",folk.experienceLevel);
         JsonObject equipment=new JsonObject();
         for(EquipmentSlot slot:EquipmentSlot.values()) equipment.add(slot.getName(),stack(folk.getItemBySlot(slot)));
         result.add("equipment",equipment);

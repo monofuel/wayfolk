@@ -118,6 +118,15 @@ proc luaBotTendCrops(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotEnchantGear(L: PState): cint {.cdecl.} =
+  ## bot.enchant_gear([target], [deliver_to]) -> build/use enchanting table, enchant gear, equip or deliver.
+  let target = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: "gear"
+  let deliver = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startEnchanting(cur.task, cur.lastView, target, deliver, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotQueue(L: PState): cint {.cdecl.} =
   ## bot.queue(actionTable, [summary]) -> push a task onto the persistent SQLite FIFO queue.
   if L.kind(1) != TTABLE:
@@ -249,7 +258,7 @@ proc luaBotRunAction(L: PState): cint {.cdecl.} =
 
 proc registerBotApi*(L: PState) =
   ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
-  L.createtable(0, 21)
+  L.createtable(0, 22)
   L.setFn("stop", luaBotStop)
   L.setFn("goto_pos", luaBotGoto)
   L.setFn("follow", luaBotFollow)
@@ -259,6 +268,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("smelt", luaBotSmelt)
   L.setFn("mine_resource", luaBotMineResource)
   L.setFn("tend_crops", luaBotTendCrops)
+  L.setFn("enchant_gear", luaBotEnchantGear)
   L.setFn("queue", luaBotQueue)
   L.setFn("queued", luaBotQueued)
   L.setFn("cancel_all", luaBotCancelAll)

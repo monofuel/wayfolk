@@ -3,9 +3,9 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, farming, forestry, job_store, mining, nav, smelting, types]
+  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, mining, nav, smelting, types]
 
-export types, blueprints, job_store, startCollectFurnace, startFarming, startMiningResource
+export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming, startMiningResource
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -148,6 +148,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleMineReply(task, view, kind, reply)
   of tkTendCrops:
     handleFarmReply(task, view, kind, reply)
+  of tkEnchantGear:
+    handleEnchantReply(task, view, kind, reply)
   of tkHarvestTrees:
     handleForestryReply(task, view, kind, reply)
   of tkBuild:
@@ -267,6 +269,9 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   of tkTendCrops:
     stepFarming(task, view, input, outQuery)
 
+  of tkEnchantGear:
+    stepEnchanting(task, view, input, outQuery, itemIds)
+
   of tkChestTransfer:
     if task.waitingQueryId != 0: return
     let p = task.targetPos
@@ -366,6 +371,11 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "tend_crops", "farm", "harvest_crops":
       startFarming(task, view, recipient)
       return (true, "Checking nearby crops.")
+    of "enchant_gear", "enchant":
+      let target = doc{"item"}.getStr(doc{"target"}.getStr("gear"))
+      let deliver = doc{"deliver_to"}.getStr(doc{"player"}.getStr())
+      startEnchanting(task, view, target, deliver, recipient)
+      return (true, &"Preparing enchanted {target}.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)
@@ -414,6 +424,9 @@ proc serializeTask*(task: BotTask): JsonNode =
        "recipient": task.replyRecipient}
   of tkTendCrops:
     %*{"kind": "tend_crops", "recipient": task.replyRecipient}
+  of tkEnchantGear:
+    %*{"kind": "enchant_gear", "item": task.targetItem, "deliverPlayer": task.deliverPlayer,
+       "recipient": task.replyRecipient}
   of tkFollow:
     %*{"kind": "follow", "player": task.targetPlayer, "recipient": task.replyRecipient}
   of tkGoto:
@@ -452,6 +465,9 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
     true
   of "tend_crops":
     startFarming(task, view, recip)
+    true
+  of "enchant_gear":
+    startEnchanting(task, view, saved{"item"}.getStr("gear"), saved{"deliverPlayer"}.getStr(), recip)
     true
   of "follow":
     let player = saved{"player"}.getStr()

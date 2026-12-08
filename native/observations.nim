@@ -51,6 +51,10 @@ proc storageItem(arguments: StorageReadArguments): string =
   of "iron_ingots": result = "iron_ingot"
   of "gold_ingots": result = "gold_ingot"
   of "diamonds": result = "diamond"
+  of "lapis": result = "lapis_lazuli"
+  of "books": result = "book"
+  of "bookshelves": result = "bookshelf"
+  of "sugar_canes": result = "sugar_cane"
   else: discard
   if result.len > 128 or (result.len > 0 and not result.allCharsInSet({'a'..'z', '0'..'9', '_'})):
     raise newException(ValueError, "item must be an exact Minecraft item identifier")

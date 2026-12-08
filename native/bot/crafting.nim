@@ -113,6 +113,30 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[("stick", 3), ("string", 3)], outputCount: 1, needsTable: true))
   of "fishing_rod":
     some(RecipeSpec(ingredients: @[("stick", 3), ("string", 2)], outputCount: 1, needsTable: true))
+  of "paper":
+    some(RecipeSpec(ingredients: @[("sugar_cane", 3)], outputCount: 3, needsTable: true))
+  of "book":
+    some(RecipeSpec(ingredients: @[("paper", 3), ("leather", 1)], outputCount: 1, needsTable: false))
+  of "bookshelf":
+    some(RecipeSpec(ingredients: @[(planks, 6), ("book", 3)], outputCount: 1, needsTable: true))
+  of "enchanting_table":
+    some(RecipeSpec(ingredients: @[("obsidian", 4), ("diamond", 2), ("book", 1)], outputCount: 1, needsTable: true))
+  of "iron_helmet":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 5)], outputCount: 1, needsTable: true))
+  of "iron_chestplate":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 8)], outputCount: 1, needsTable: true))
+  of "iron_leggings":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 7)], outputCount: 1, needsTable: true))
+  of "iron_boots":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 4)], outputCount: 1, needsTable: true))
+  of "diamond_helmet":
+    some(RecipeSpec(ingredients: @[("diamond", 5)], outputCount: 1, needsTable: true))
+  of "diamond_chestplate":
+    some(RecipeSpec(ingredients: @[("diamond", 8)], outputCount: 1, needsTable: true))
+  of "diamond_leggings":
+    some(RecipeSpec(ingredients: @[("diamond", 7)], outputCount: 1, needsTable: true))
+  of "diamond_boots":
+    some(RecipeSpec(ingredients: @[("diamond", 4)], outputCount: 1, needsTable: true))
   else:
     if item == log: none(RecipeSpec) else: none(RecipeSpec)
 
@@ -302,7 +326,10 @@ proc handleCraftReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
-          var info = ChestInfo(pos: (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt()))
+          let pos: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64) > 48.0:
+            continue
+          var info = ChestInfo(pos: pos)
           if c{"items"} != nil and c["items"].kind == JObject:
             for k, v in c["items"].pairs:
               info.items[k] = v.getInt()

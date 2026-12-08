@@ -278,4 +278,70 @@ public final class WayfolkDemoTests {
             helper.succeed();
         });
     }
+
+    @GameTest(template = "empty16", timeoutTicks = 450)
+    public static void enchantGearInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        BlockPos chestPos = origin.offset(2, 0, 2);
+        BlockPos tablePos = origin.offset(2, 0, 4);
+        helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        helper.getLevel().setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+        if (helper.getLevel().getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
+            chest.setItem(0, new ItemStack(Items.OBSIDIAN, 4));
+            chest.setItem(1, new ItemStack(Items.DIAMOND, 2));
+            chest.setItem(2, new ItemStack(Items.SUGAR_CANE, 3));
+            chest.setItem(3, new ItemStack(Items.LEATHER, 1));
+            chest.setItem(4, new ItemStack(Items.IRON_INGOT, 6));
+            chest.setItem(5, new ItemStack(Items.OAK_PLANKS, 4));
+            chest.setItem(6, new ItemStack(Items.LAPIS_LAZULI, 6));
+            chest.setChanged();
+        }
+        String name = "EnchantFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 3));
+        if (folk == null) return;
+        folk.experienceLevel = 0;
+        folk.totalExperience = 0;
+        folk.experienceProgress = 0;
+        folk.giveExperienceLevels(6);
+        helper.runAfterDelay(5, () -> {
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.enchant_gear('iron_pickaxe')");
+            if (!res.equals("true")) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.enchant_gear failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(380, () -> {
+            int tablesPlaced = 0;
+            for (int dx = 0; dx < 12; dx++) {
+                for (int dz = 0; dz < 12; dz++) {
+                    if (helper.getLevel().getBlockState(origin.offset(dx, 0, dz)).is(Blocks.ENCHANTING_TABLE)) {
+                        tablesPlaced++;
+                    }
+                }
+            }
+            boolean hasEnchantedPick = false;
+            int lapisRemaining = 0;
+            for (ItemStack s : folk.getInventory().items) {
+                if (s.is(Items.IRON_PICKAXE) && s.isEnchanted()) hasEnchantedPick = true;
+                if (s.is(Items.LAPIS_LAZULI)) lapisRemaining += s.getCount();
+            }
+            int xpAfter = folk.experienceLevel;
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (tablesPlaced < 1) {
+                helper.fail("expected EnchantFolk to craft and place an enchanting_table");
+                return;
+            }
+            if (!hasEnchantedPick) {
+                helper.fail("expected EnchantFolk to carry an enchanted iron_pickaxe (xp=" + xpAfter + " lapis=" + lapisRemaining + ")");
+                return;
+            }
+            if (xpAfter >= 6) {
+                helper.fail("expected vanilla enchanting to spend XP levels, still at " + xpAfter);
+                return;
+            }
+            helper.succeed();
+        });
+    }
 }
