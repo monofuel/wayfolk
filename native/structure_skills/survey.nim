@@ -3,7 +3,7 @@
 import
   std/[options, strutils, tables],
   ../terrain_skills,
-  building
+  ./[building, road_records]
 
 type
   SurveyState* = enum
@@ -19,11 +19,20 @@ type
     item*: string
     hasLabel*: bool
 
+  BuildingSlabRead* = object
+    material*, shape*: string
+    wet*: Option[bool]
+
+  BuildingFloorReceipt* = object
+    material*: string
+    slabSupport*: Option[bool]
+    problem*: string
+
 proc replaceableSite*(name: string): bool =
   ## Recognize the air and thin vegetation the placement adapter can clear.
   name in ["", "air", "snow", "grass", "tall_grass", "fern", "large_fern", "dead_bush"]
 
-proc expectedBuilding(plan: BuildingPlan, furniture: openArray[FurnishedCell],
+proc expectedBuilding*(plan: BuildingPlan, furniture: openArray[FurnishedCell],
     labels: openArray[TerrainCell]): Table[TerrainCell, string] =
   ## Resolve the exact existing building and the signs that belong to it.
   let material = plan.material.get(plan.planks)
@@ -36,12 +45,29 @@ proc expectedBuilding(plan: BuildingPlan, furniture: openArray[FurnishedCell],
     if cell.hasLabel: result[(cell.x, cell.y + 1, cell.z)] = "_sign"
   for cell in labels: result[cell] = "_wall_sign"
 
-proc surveyBuilding*(plan: BuildingPlan, observed, borderingRoads: Table[TerrainCell, string],
-    slabs: Table[TerrainCell, bool], furniture: openArray[FurnishedCell],
-    labels: openArray[TerrainCell], resume: bool): SiteSurvey =
+proc indexSurveyRoad*(border: var Table[TerrainCell, string]; plan: BuildingPlan;
+    tiles: openArray[SavedRoadTile]; progress: int) =
+  ## Use only reached cells in the survey volume, preserving the recorded lane and overlap order.
+  for index in 0 ..< min(progress, tiles.len):
+    let tile = tiles[index]
+    if tile.x in plan.x0 - 1 .. plan.x1 + 1 and tile.z in plan.z0 - 1 .. plan.z1 + 1 and
+        tile.y in plan.floorY .. plan.floorY + plan.height + 2:
+      border[(tile.x, tile.y, tile.z)] = tile.`block`
+
+proc buildingFloorReceipt*(read: Option[BuildingSlabRead]; failure: Option[string]): BuildingFloorReceipt =
+  ## Refresh the exact floor cell, then classify bottom-slab support from the physical read.
+  if read.isNone or read.get().material == "":
+    return BuildingFloorReceipt(problem: failure.get("cannot inspect the bordering slab"))
+  let actual = read.get()
+  result.material = actual.material
+  if actual.material.endsWith("_slab"):
+    if actual.shape == "" or actual.wet.isNone:
+      return BuildingFloorReceipt(problem: "cannot verify the bordering slab's shape and waterlogging")
+    result.slabSupport = some(actual.shape == "bottom" and not actual.wet.get())
+
+proc surveyBuilding*(plan: BuildingPlan, observed, borderingRoads, expected: Table[TerrainCell, string],
+    slabs: Table[TerrainCell, bool]): SiteSurvey =
   ## Report the first physical conflict or ask the adapter to inspect a border slab.
-  let expected = if resume: expectedBuilding(plan, furniture, labels)
-    else: default(Table[TerrainCell, string])
   for x in plan.x0 - 1..plan.x1 + 1:
     for z in plan.z0 - 1..plan.z1 + 1:
       let
@@ -50,7 +76,7 @@ proc surveyBuilding*(plan: BuildingPlan, observed, borderingRoads: Table[Terrain
         support = observed.getOrDefault(floor)
       var border = outside and (support == "dirt_path" or borderingRoads.getOrDefault(floor) == support)
       if outside and support.endsWith("_slab"):
-        if floor notin slabs: return SiteSurvey(state: needsSlabObservation, position: floor)
+        if floor notin slabs: return SiteSurvey(state: needsSlabObservation, position: floor, blockName: support)
         border = slabs[floor]
       if not support.naturalFloor and not border:
         return SiteSurvey(state: unsupportedFloor, position: floor, blockName: support)

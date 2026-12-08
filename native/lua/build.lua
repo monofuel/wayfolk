@@ -1482,25 +1482,16 @@ function settlement.survey(plan, entry)
   if settlement.protected(plan, entry and entry.id) then return nil, "building footprint overlaps a protected home or farm" end
   local site = Site.new()
   if not scanSite(site, plan) then return nil, "building site is unloaded or unavailable" end
-  local borderingRoads = {}
-  if entry then
-    for _, road in pairs(settlement.get().roads) do
-      for i, node in ipairs(roadNodes(road)) do
-        if i <= (road.progress or 0) then borderingRoads[node.x .. "," .. node.y .. "," .. node.z] = node.block end
-      end
-    end
-  end
-  local labels,slabs={},{}
-  for _,sign in pairs(memory.get("storage_signs") or {}) do
-    if sign.x and sign.y and sign.z then labels[#labels+1]=sign end
-  end
+  local survey=nativeBeginBuildingSurvey(plan,entry,entry and settlement.get().roads,memory.get("storage_signs"))
   while true do
-    local reason,x,y,z=nativeSurveyBuilding(plan,site.cells,borderingRoads,slabs,
-      entry and entry.furniture or {},labels,entry~=nil and entry.state~="planned")
-    if not reason then return site end
-    if not x then return nil,reason end
-    local seen=inspectBlock(x,y,z)
-    slabs[#slabs+1]={x=x,y=y,z=z,slabType=seen and seen.slabType,waterlogged=seen and seen.waterlogged}
+    local slab,reason=nativeNextBuildingSurvey(plan,site.cells,survey)
+    if not slab then
+      if reason then return nil,reason end
+      return site
+    end
+    local seen,why=inspectBlock(slab.x,slab.y,slab.z)
+    local problem=nativeRecordBuildingFloor(survey,site.cells,slab,seen,why)
+    if problem then return nil,problem end
   end
 end
 

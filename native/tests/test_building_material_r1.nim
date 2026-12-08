@@ -90,4 +90,40 @@ doAssert lua("""
   site['0,65,0']='gravel'
   return nativeSurveyBuilding(plan,site,{},seen,{},{},true):find('gravel',1,true) ~= nil
 """)=="true"
+doAssert lua("""
+  local plan=housePlan(0,0,4,4,64,'oak','west')
+  local site={}
+  for x=-1,5 do for z=-1,5 do site[x..',64,'..z]='dirt' end end
+  site['-1,64,0']='oak_slab'
+  site['-1,65,0']='oak_planks'
+  site['1,65,1']='spruce_wall_sign'
+  local entry={state='building',furniture={}}
+  local road={block='oak_planks',route='-1,65,0',shoulder='-1,65,1,birch_planks',
+    retained='-1,65,2,stone',progress=2}
+  local signs={kept={x=1,y=65,z=1},unknown={x=2,y=65}}
+  local context=nativeBeginBuildingSurvey(plan,entry,{road},signs)
+  assert(context.roads['-1,65,0']=='oak_planks' and context.roads['-1,65,1']=='birch_planks')
+  assert(not context.roads['-1,65,2'] and context.expected['1,65,1']=='_wall_sign')
+  local slab,why=nativeNextBuildingSurvey(plan,site,context)
+  assert(not why and slab.x==-1 and slab.y==64 and slab.z==0)
+  assert(nativeRecordBuildingFloor(context,site,slab,nil,'chunk was unloaded')=='chunk was unloaded')
+  assert(site['-1,64,0']=='oak_slab' and not next(context.slabs))
+  assert(nativeRecordBuildingFloor(context,site,slab,{block='oak_slab',slabType='bottom'}))
+  assert(not nativeRecordBuildingFloor(context,site,slab,
+    {block='birch_slab',slabType='bottom',waterlogged=false}))
+  slab,why=nativeNextBuildingSurvey(plan,site,context)
+  assert(not slab and not why and site['-1,64,0']=='birch_slab')
+  site['-1,65,2']='stone'
+  slab,why=nativeNextBuildingSurvey(plan,site,context)
+  assert(not slab and why:find('existing block'))
+  site['-1,65,2']=nil
+  local fresh=nativeBeginBuildingSurvey(plan,{state='planned'},{road},signs)
+  assert(not next(fresh.expected) and fresh.roads['-1,65,0']=='oak_planks')
+  local pending=nativeNextBuildingSurvey(plan,site,fresh)
+  assert(not nativeRecordBuildingFloor(fresh,site,pending,
+    {block='birch_slab',slabType='bottom',waterlogged=true}))
+  slab,why=nativeNextBuildingSurvey(plan,site,fresh)
+  assert(not slab and why=='building needs level, supported natural ground')
+  return true
+""")=="true"
 policy.shutdown()

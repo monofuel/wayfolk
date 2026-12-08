@@ -9,7 +9,7 @@ import
   ../storage_skills/physical_chests,
   ../tree_skills/ground,
   ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection,
-    lua_road_lighting, lua_road_materials, lua_road_records, lua_wide_roads, placement,
+    lua_road_lighting, lua_road_materials, lua_road_records, lua_survey, lua_wide_roads, placement,
     request_sites, road_materials, survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
@@ -402,48 +402,6 @@ proc luaFurnitureReceipt(L: PState): cint {.cdecl.} =
     discard L.getfield(3, "storageId")
     L.setfield(2, "storageId")
   L.pushRecord(receipt)
-  1
-
-proc luaSurveyBuilding(L: PState): cint {.cdecl.} =
-  ## Keep slab shape observations and world scanning in the host adapter.
-  var
-    furniture: seq[FurnishedCell]
-    labels: seq[TerrainCell]
-    slabs: Table[TerrainCell, bool]
-    row = 1
-  while L.geti(5, row) == TTABLE:
-    let (x,y,z) = L.surveyedCell(-1)
-    furniture.add FurnishedCell(x: x, y: y, z: z, item: L.textField(-1, "item"),
-      hasLabel: L.optionalTextField(-1, "category").isSome)
-    L.pop()
-    inc row
-  L.pop()
-  row = 1
-  while L.geti(6, row) == TTABLE:
-    labels.add L.surveyedCell(-1)
-    L.pop()
-    inc row
-  L.pop()
-  row = 1
-  while L.geti(4, row) == TTABLE:
-    slabs[L.surveyedCell(-1)] = L.textField(-1, "slabType") == "bottom" and L.provenFalse(-1, "waterlogged")
-    L.pop()
-    inc row
-  L.pop()
-  let found = surveyBuilding(L.plan(1), L.readSparseCells(2), L.readSparseCells(3),
-    slabs, furniture, labels, L.toBool(7))
-  let (x,y,z) = found.position
-  case found.state
-  of siteClear: L.pushnil()
-  of needsSlabObservation:
-    L.pushstring("inspect bordering slab")
-    L.pushinteger(x)
-    L.pushinteger(y)
-    L.pushinteger(z)
-    return 4
-  of unsupportedFloor: L.pushstring("building needs level, supported natural ground")
-  of occupiedSpace: L.pushstring("building site contains an existing block (" & found.blockName &
-    ") at " & $x & ", " & $y & ", " & $z)
   1
 
 proc cells(L: PState, index: cint): seq[TerrainCell] =
@@ -841,7 +799,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeNaturalBuildingFloor", luaNaturalFloor)
   L.register("nativeHouseComplete", luaShellComplete)
   L.register("nativeReplaceableBuildingSite", luaReplaceableSite)
-  L.register("nativeSurveyBuilding", luaSurveyBuilding)
+  L.registerBuildingSurvey()
   L.register("nativeRoadSoil", luaRoadSoil)
   L.register("nativeRoadSurface", luaRoadSurface)
   L.registerRoadMaterials()

@@ -27,16 +27,17 @@ proc observedRoadTiles*(L: PState, list: cint): seq[SavedRoadTile] =
     inc row
   L.pop()
 
-proc recordedRoad*(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
+proc recordedRoad*(L: PState, value: cint, includeRetained = true, includeSteps = true): seq[SavedRoadTile] =
   ## Decode the lanes and optional retained surfaces of a saved road.
   let
     index = L.absIndex(value)
     material = L.optionalTextField(index, "block")
   let retained = if includeRetained: L.textField(index, "retained") else: ""
   result = readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"), retained], material)
-  discard L.getfield(index, "steps")
-  L.readRoadSteps(L.absIndex(-1), result)
-  L.pop()
+  if includeSteps:
+    discard L.getfield(index, "steps")
+    L.readRoadSteps(L.absIndex(-1), result)
+    L.pop()
 
 proc roadPointField*(L: PState, index: cint, name: cstring): Option[RouteCell] =
   ## Preserve an unavailable road link or source instead of guessing coordinates.
