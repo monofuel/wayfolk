@@ -192,5 +192,13 @@ function portal.run(r)
   ok,why=portal.light(r);if not ok then return false,why end
   local approach=nativePortalConstruction(r.portal).approach
   if not goTo(approach.x,approach.z,.15,600,nil,approach.y) then return false,'the lit portal still needs a verified safe approach' end
-  return portal.verify(portalOrder(r.id))
+  local recorded=portalOrder(r.id)
+  if not recorded then return false,'the confirmed portal has no matching accepted request' end
+  ok,why=portal.verify(recorded)
+  if not ok then return false,why end
+  local registry=settlement.get()
+  ok,why=nativeCompletePortalSite(recorded,registry.buildings)
+  if not ok then return false,why end
+  memory.set('settlement',registry)
+  return true
 end

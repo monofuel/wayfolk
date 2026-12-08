@@ -281,3 +281,37 @@ do
   next=nativeNextPortalVisitStep(trip,over)
   assert(next.complete and not next.action and not next.readDimension)
 end
+
+do
+  local target={x=60.25,y=64,z=5.5}
+  local visit={kind='portal',id=6,exact=true,target=target,
+    trip={stage='prepare',home={x=0.5,y=64,z=5.5}}}
+  local plan=nativePlanPortalTripEntry(visit)
+  assert(not plan.retained and plan.target.x==60.25)
+  local frame={x=61,y=65,z=5,axis='x'}
+  visit.trip.entry=frame
+  plan=nativePlanPortalTripEntry(visit)
+  assert(plan.retained and not plan.target)
+  visit.trip.entry=nil
+
+  local function portal(id,x,status,lit)
+    return {kind='portal',id=id,status=status,portal={x=x,y=64,z=5,lit=lit},
+      materials={obsidian={used=14}}}
+  end
+  local rows={portal(6,60,'done',true),portal(1,60,'blocked',true),portal(2,15,'done',true),
+    portal(3,60,'done',true),portal(4,60,'done',false),portal(5,60,'done',true)}
+  local actor={x=0.5,y=64,z=5.5}
+  local first,old=nativeNextReusablePortal(rows,visit,actor)
+  assert(first.index==4 and old==rows[4] and first.opening.x==61 and first.approach.x==61.5)
+  local second
+  second,old=nativeNextReusablePortal(rows,visit,actor,first.index)
+  assert(second.index==6 and old==rows[6] and second.opening.z==5)
+  assert(not nativeNextReusablePortal(rows,visit,actor,second.index) and rows[4].materials.obsidian.used==14)
+  visit.exact=false
+  assert(not nativePlanPortalTripEntry(visit).target)
+  first,old=nativeNextReusablePortal(rows,visit,actor)
+  assert(first.index==3 and old==rows[3])
+  assert(not nativeNextReusablePortal(rows,visit,actor,first.index))
+  second,old=nativeNextReusablePortal(rows,visit,{x=16,y=64,z=5.5},first.index)
+  assert(second.index==4 and old==rows[4])
+end

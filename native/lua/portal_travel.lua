@@ -129,32 +129,27 @@ local function saveTripFrame(r,slot,frame,at)
   return saveTripUpdate(r,nativeRecordPortalTripFrame,slot,dimension,frame,at)
 end
 local function findTripEntry(r)
-  if r.trip.entry then return r end
-  if r.exact and r.target then
-    local opening,why=observedPortal(r.target)
+  local entry=nativePlanPortalTripEntry(r)
+  if not entry then return nil,'the saved Nether visit has no matching departure' end
+  if entry.retained then return r end
+  if entry.target then
+    local opening,why=observedPortal(entry.target)
     if why then return nil,why end
     if opening then return saveTripFrame(r,'entry',opening) end
   end
-  -- Reuse a completed portal from this bot's actual records without
-  -- taking its material receipt or editing its frame.
-  for _,old in ipairs(memory.get('requests') or {}) do
-    if old.id~=r.id and nativeReusablePortalEntry(old,me,r) then
-      local work=nativePortalConstruction(old.portal)
-      local at=work.approach
-      if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then
-        return saveTripFrame(r,'entry',work.opening)
-      end
+  local rows=memory.get('requests') or {}
+  local work,old=nativeNextReusablePortal(rows,r,me)
+  while work do
+    local at=work.approach
+    if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then
+      return saveTripFrame(r,'entry',work.opening)
     end
+    work,old=nativeNextReusablePortal(rows,r,me,work.index)
   end
   local ok,why,notice=portal.run(r)
   if not ok then return nil,why,notice end
   r=nativeReadAcceptedRequest(memory.get('requests') or {},r.id) or r
-  local recorded,issue=saveTripFrame(r,'entry',nativePortalConstruction(r.portal).opening)
-  if not recorded then return nil,issue end
-  local registry=settlement.get()
-  registry.buildings[recorded.buildingId].state='complete'
-  memory.set('settlement',registry)
-  return recorded
+  return saveTripFrame(r,'entry',nativePortalConstruction(r.portal).opening)
 end
 
 function goalSkills.visitPortal(r)

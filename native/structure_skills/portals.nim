@@ -243,6 +243,12 @@ proc portalPlan*(site: TerrainCell, observed: Table[TerrainCell, string]): Optio
     plan.cells.add BlueprintCell(x: point.x, y: point.y, z: point.z, item: "obsidian")
   some(plan)
 
+proc portalSettlementEntry*(id: int, bottom: TerrainCell): PortalSettlementEntry =
+  ## Recover the original owned reservation from the accepted frame origin.
+  PortalSettlementEntry(id: "portal_" & $id, purpose: "shared Nether portal", state: "planned",
+    footprint: portalFootprint((bottom.x, bottom.y - 1, bottom.z)),
+    entrance: PortalPoint(x: bottom.x + 1, y: bottom.y, z: bottom.z - 2), portalRequest: id)
+
 proc portalSiteReservation*(id: int; target: PortalPose; exact: bool; site: TerrainCell;
     observed: Table[TerrainCell, string]): Option[PortalSiteReservation] =
   ## Bind the observed frame and its settlement entry to the same accepted request.
@@ -252,9 +258,7 @@ proc portalSiteReservation*(id: int; target: PortalPose; exact: bool; site: Terr
   let plan = portalPlan(site, observed)
   if plan.isNone: return
   let frame = plan.get()
-  some(PortalSiteReservation(plan: frame, entry: PortalSettlementEntry(id: "portal_" & $id,
-    purpose: "shared Nether portal", state: "planned", footprint: frame.footprint,
-    entrance: PortalPoint(x: frame.x + 1, y: frame.y, z: frame.z - 2), portalRequest: id)))
+  some(PortalSiteReservation(plan: frame, entry: portalSettlementEntry(id, (frame.x, frame.y, frame.z))))
 
 proc portalPlacementReceipt*(placed: bool, used: Option[int], observed: string,
     before, carried: int): PortalPlacementReceipt =

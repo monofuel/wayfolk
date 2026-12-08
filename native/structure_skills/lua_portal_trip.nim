@@ -64,6 +64,56 @@ proc tripSnapshot(L: PState, request: cint): Option[PortalTripSnapshot] =
   owner.home = home.get()
   result = some(PortalTripSnapshot(owner: owner, trip: trip))
 
+proc readReusablePortal(L: PState, row: cint; actor: PortalPose; exact: bool;
+    target: Option[PortalPose]; index: int): Option[ReusablePortalStep] =
+  ## Bind one completed row to the shared eligibility and approach geometry.
+  let completed = L.textField(row, "kind") == "portal" and L.textField(row, "status") == "done"
+  if L.getfield(row, "portal") == TTABLE:
+    let frame = L.observedFrame(-1)
+    if frame.isSome:
+      result = reusablePortalStep(frame.get(), actor, completed, L.boolField(-1, "lit"), exact, target, index)
+  L.pop()
+
+proc luaReusablePortalEntry(L: PState): cint {.cdecl.} =
+  ## Check one recorded candidate through the same selection used by the visit.
+  let actor = L.observedPose(2)
+  let exact = L.kind(3) == TTABLE and L.boolField(3, "exact")
+  var target: Option[PortalPose]
+  if exact:
+    discard L.getfield(3, "target")
+    target = L.observedPose(-1)
+    L.pop()
+  L.pushbool(actor.isSome and L.readReusablePortal(1, actor.get(), exact, target, 1).isSome)
+  1
+
+proc luaPlanPortalTripEntry(L: PState): cint {.cdecl.} =
+  ## Use the retained entry or the originally accepted discovery target.
+  let visit = L.tripSnapshot(1)
+  if visit.isNone: return 0
+  L.pushRecord(portalTripEntryPlan(visit.get()))
+  1
+
+proc luaNextReusablePortal(L: PState): cint {.cdecl.} =
+  ## Read the next eligible original row in journal order from the actor's current location.
+  let
+    owner = L.requestTripOwner(2)
+    actor = L.observedPose(3)
+  if owner.isNone or actor.isNone: return 0
+  let visit = owner.get()
+  var index = L.toInt(4, 0).int + 1
+  while L.geti(1, index) == TTABLE:
+    let row = L.absIndex(-1)
+    if L.intField(row, "id") != some(visit.id):
+      let step = L.readReusablePortal(row, actor.get(), visit.exact, visit.target, index)
+      if step.isSome:
+        L.pushRecord(step.get())
+        L.pushvalue(row)
+        return 2
+    L.pop()
+    inc index
+  L.pop()
+  0
+
 proc matchingTrip(L: PState): Option[PortalTripSnapshot] =
   ## Require the same saved visit before settling a possibly yielding operation.
   let
@@ -200,6 +250,9 @@ proc luaRecordPortalTripFrame(L: PState): cint {.cdecl.} =
 proc registerSavedPortalTrip*(L: PState) =
   ## Expose retained trip edits while leaving observation and persistence to the actor.
   L.register("nativeAdvanceSavedPortalTrip", luaAdvanceSavedPortalTrip)
+  L.register("nativeReusablePortalEntry", luaReusablePortalEntry)
+  L.register("nativePlanPortalTripEntry", luaPlanPortalTripEntry)
+  L.register("nativeNextReusablePortal", luaNextReusablePortal)
   L.register("nativeRetainPortalDeparture", luaRetainPortalDeparture)
   L.register("nativeNextPortalVisitStep", luaNextPortalVisitStep)
   L.register("nativePortalDepartureWalk", luaPortalDepartureWalk)

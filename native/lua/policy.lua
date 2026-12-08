@@ -1853,9 +1853,6 @@ local function requestJob(payload)
     local notice=ok and (request.tripRequested and 'I entered the Nether and returned through the observed portal to my departure.' or ('The Nether portal is built and lit at '..p.x..', '..p.y..', '..p.z..', with its approach checked.')) or
       blockerNotice or ((request.tripRequested and 'The Nether visit and return is unfinished: ' or 'The portal is unfinished: ')..tostring(reason)..'.')
     if request.notice~=notice then request.notice=notice;say(request.sender..', '..notice) end
-    if ok and not request.tripRequested then
-      local registry=settlement.get();registry.buildings[request.buildingId].state='complete';memory.set('settlement',registry)
-    end
     saveRequest(request);return true
   end
   if request.kind=="pasture" then

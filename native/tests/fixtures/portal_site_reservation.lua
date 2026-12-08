@@ -30,4 +30,16 @@ local interrupted={id=81,target=target,exact=false}
 entry.savedExtension='keep this row'
 assert(nativeReservePortalSite(interrupted,buildings,p,area) and interrupted.buildingId=='portal_81'
   and buildings.portal_81==entry and entry.savedExtension=='keep this row')
+request.kind='portal'
+assert(not nativeCompletePortalSite(request,buildings) and entry.state=='planned')
+frame.framed,frame.lit=true,true
+entry.portalRequest=80
+assert(not nativeCompletePortalSite(request,buildings) and entry.state=='planned')
+entry.portalRequest=81
+entry.footprint.z1=entry.footprint.z1+1
+assert(not nativeCompletePortalSite(request,buildings) and entry.state=='planned')
+entry.footprint.z1=entry.footprint.z1-1
+assert(nativeCompletePortalSite(request,buildings) and entry.state=='complete')
+assert(nativeCompletePortalSite(request,buildings) and buildings.portal_81==entry
+  and entry.savedExtension=='keep this row' and request.materials==receipt)
 return 'passed'

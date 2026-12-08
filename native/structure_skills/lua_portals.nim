@@ -40,25 +40,6 @@ proc luaObservePortalCrossing(L: PState): cint {.cdecl.} =
   L.pushRecord(observePortalCrossing(L.toInt(1).int, L.toString(2), L.toString(3), L.toString(4), failure))
   1
 
-proc luaReusablePortalEntry(L: PState): cint {.cdecl.} =
-  let completed = L.textField(1, "kind") == "portal" and L.textField(1, "status") == "done"
-  var requested: Option[PortalPose]
-  if L.kind(3) == TTABLE and L.boolField(3, "exact"):
-    let kind = L.getfield(3, "target")
-    if kind == TTABLE: requested = some(L.portalPose(-1))
-    L.pop()
-    if requested.isNone:
-      L.pushbool(false)
-      return 1
-  var usable = false
-  if L.getfield(1, "portal") == TTABLE:
-    let frame = L.observedFrame(-1)
-    if frame.isSome:
-      usable = reusablePortalEntry(frame.get(), L.portalPose(2), completed, L.boolField(-1, "lit"), requested)
-  L.pop()
-  L.pushbool(usable)
-  1
-
 proc luaPortalCover(L: PState): cint {.cdecl.} =
   ## Check whether observed cover can be cleared for a new frame.
   L.pushbool(portalCover(L.toString(1)))
@@ -151,6 +132,29 @@ proc luaReservePortalSite(L: PState): cint {.cdecl.} =
     L.setfield(1, "materials")
   L.pushbool(true)
   1
+
+proc completePortalSite(L: PState): bool =
+  ## Mark only the site reservation that belongs to this confirmed built frame.
+  if L.kind(1) != TTABLE or L.kind(2) != TTABLE or L.textField(1, "kind") != "portal": return false
+  let id = L.intField(1, "id")
+  if id.isNone or L.getfield(1, "portal") != TTABLE: return false
+  let portal = L.absIndex(-1)
+  if not L.boolField(portal, "framed") or not L.boolField(portal, "lit"): return false
+  let entry = portalSettlementEntry(id.get(), L.portalCell(portal))
+  if L.textField(1, "buildingId") != entry.id or L.getfield(2, entry.id.cstring) != TTABLE: return false
+  let existing = L.absIndex(-1)
+  if L.textField(existing, "purpose") != entry.purpose or not L.samePortalSite(existing, entry): return false
+  L.pushstring("complete")
+  L.setfield(existing, "state")
+  true
+
+proc luaCompletePortalSite(L: PState): cint {.cdecl.} =
+  ## Retain the registered site geometry and update its construction state only.
+  let complete = L.completePortalSite()
+  L.pushbool(complete)
+  if complete: return 1
+  L.pushstring("the confirmed portal no longer matches its settlement reservation")
+  2
 
 proc luaPortalConstruction(L: PState): cint {.cdecl.} =
   ## Describe the exact construction survey and ignition approach.
@@ -465,7 +469,6 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalDimensionRead", luaPortalDimensionRead)
   L.register("nativeBeginPortalCrossing", luaBeginPortalCrossing)
   L.register("nativeObservePortalCrossing", luaObservePortalCrossing)
-  L.register("nativeReusablePortalEntry", luaReusablePortalEntry)
   ## Expose portal decisions without performing movement or world mutations.
   L.register("nativePortalCover", luaPortalCover)
   L.register("nativePortalGround", luaPortalGround)
@@ -474,6 +477,7 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalPlan", luaPortalPlan)
   L.register("nativeBeginPortalSite", luaBeginPortalSite)
   L.register("nativeReservePortalSite", luaReservePortalSite)
+  L.register("nativeCompletePortalSite", luaCompletePortalSite)
   L.register("nativePortalConstruction", luaPortalConstruction)
   L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)
   L.register("nativePortalIgnitionWindow", luaPortalIgnitionWindow)

@@ -42,6 +42,15 @@ type
     ptArrivalFrame = "arrival"
     ptReturnFrame = "returnArrival"
 
+  PortalTripEntryPlan* = object
+    retained*: bool
+    target*: Option[PortalPose]
+
+  ReusablePortalStep* = object
+    index*: int
+    approach*: PortalPose
+    opening*: PortalFrame
+
   PortalTripStart* = object
     stage*, issue*: string
     home*: PortalPose
@@ -159,6 +168,20 @@ proc reusablePortalEntry*(frame: PortalFrame, actor: PortalPose, completed, lit:
   let dx = frame.x.float64 - actor.x
   let dz = frame.z.float64 - actor.z
   dx * dx + dz * dz <= 48.0 * 48.0 and abs(frame.y.float64 - actor.y) <= 12.0
+
+proc portalTripEntryPlan*(visit: PortalTripSnapshot): PortalTripEntryPlan =
+  ## Keep a retained entry, otherwise survey an explicitly accepted target first.
+  result.retained = visit.trip.entry.isSome
+  if not result.retained and visit.owner.exact: result.target = visit.owner.target
+
+proc reusablePortalStep*(frame: PortalFrame, actor: PortalPose; completed, lit, exact: bool;
+    target: Option[PortalPose]; index: int): Option[ReusablePortalStep] =
+  ## Reuse the existing eligibility and exact vanilla approach for the selected row.
+  if exact and target.isNone: return
+  let requested = if exact: target else: none(PortalPose)
+  if not reusablePortalEntry(frame, actor, completed, lit, requested): return
+  let work = portalConstruction((frame.x, frame.y, frame.z))
+  some(ReusablePortalStep(index: index, approach: work.approach, opening: work.opening))
 
 proc portalTripWork*(stage, dimension: string, hasArrival: bool): PortalTripWork =
   ## Issue only the effects for the retained journey phase. Transitions are
