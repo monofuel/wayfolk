@@ -128,6 +128,26 @@ do
 end
 
 do
+  local window=nativeRoadSurveyWindow({x=-8,y=64,z=0},{x=16,y=72,z=1})
+  assert(window.x0==-11 and window.x1==19 and window.y0==61 and window.y1==76)
+  assert(nativeRoadSurveyWindow({x=-8,y=64,z=0},{x=17,y=72,z=1})==nil)
+  local cells={['1,63,1']='oak_slab',['2,63,1']='oak_slab',['3,63,1']='oak_slab',['4,63,1']='dirt_path'}
+  local repair={id='mill',block='oak_slab',route='1,63,1;2,63,1',progress=1}
+  local other={id='branch',block='oak_slab',route='1,63,1;3,63,1',progress=1}
+  local ledger,reads=nativeRoadSurfaceSurvey(cells,{repair,other},repair,'mill')
+  assert(#reads==4 and ledger.existing['1,63,1']=='oak_slab' and not ledger.own['1,63,1'])
+  assert(ledger.own['2,63,1'] and ledger.existing['2,63,1']==nil and ledger.existing['3,63,1']==nil)
+  nativeRefreshRoadSurface(cells,ledger,{x=1,y=63,z=1},{block='birch_slab',slabType='bottom',waterlogged=false})
+  assert(ledger.own['1,63,1'] and ledger.existing['1,63,1']=='birch_slab' and cells['1,63,1']=='birch_slab')
+  nativeRefreshRoadSurface(cells,ledger,{x=2,y=63,z=1},{block='air'})
+  assert(cells['2,63,1']==nil and ledger.existing['2,63,1']==nil)
+  nativeRefreshRoadSurface(cells,ledger,{x=3,y=63,z=1},{block='oak_slab',slabType='bottom'})
+  assert(ledger.existing['3,63,1']==nil)
+  nativeRefreshRoadSurface(cells,ledger,{x=4,y=63,z=1},{block='bricks'})
+  assert(cells['4,63,1']=='bricks' and ledger.existing['4,63,1']==nil)
+end
+
+do
   local source,target={x=-2,y=64,z=3},{x=1,y=64,z=3}
   local steps={source,{x=-1,y=64,z=3},{x=0,y=64,z=3},target}
   local prior={route='-2,63,3,oak_slab',shoulder='-2,63,4',retained='-2,63,2,birch_slab'}

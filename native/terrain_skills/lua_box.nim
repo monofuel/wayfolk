@@ -15,7 +15,7 @@ proc readBounds*(L: PState, bounds: cint): ObservedBox =
   result.low = (corners[0], corners[1], corners[2])
   result.high = (corners[3], corners[4], corners[5])
 
-proc readCellKey(key: string): TerrainCell =
+proc readCellKey*(key: string): TerrainCell =
   ## Read the existing coordinate key without allocating a substring for each axis.
   var cursor = parseutils.parseInt(key, result.x)
   if cursor == 0 or cursor >= key.len or key[cursor] != ',':

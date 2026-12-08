@@ -103,6 +103,15 @@ public final class OrdinaryRoadSlabsTests {
 
     private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep,
                                    InterruptedEdit interruptedEdit) {
+        verifyRoad(h, craft, fresh, halfStep, interruptedEdit, false);
+    }
+
+    static void verifyChangedSurveyRoad(GameTestHelper h) {
+        verifyRoad(h, false, true, false, InterruptedEdit.NONE, true);
+    }
+
+    private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep,
+                                   InterruptedEdit interruptedEdit, boolean changedSurvey) {
         boolean dirtPath = interruptedEdit == InterruptedEdit.PATH_SOIL || interruptedEdit == InterruptedEdit.PATH_REPLACED;
         boolean raised = interruptedEdit == InterruptedEdit.RAISED_REMOVAL || interruptedEdit == InterruptedEdit.RAISED_REPLACED;
         String material = dirtPath ? "dirt_path" : "oak_slab";
@@ -119,6 +128,8 @@ public final class OrdinaryRoadSlabsTests {
         if (!fresh && !dirtPath) h.setBlock(7, 0, 6, Blocks.OAK_SLAB.defaultBlockState()
             .setValue(SlabBlock.TYPE, halfStep ? SlabType.BOTTOM : SlabType.DOUBLE));
         if (raised) h.setBlock(3, 1, 6, Blocks.OAK_PLANKS);
+        var loose = new BlockPos(3, 0, 9);
+        if (changedSurvey) h.setBlock(loose, Blocks.OAK_SLAB);
         var source = new BlockPos(32, 1, 6);
         h.setBlock(source, Blocks.CHEST);
         var supplied = (Container) h.getBlockEntity(source);
@@ -155,6 +166,25 @@ public final class OrdinaryRoadSlabsTests {
               return normalUpdate()
             end
             """;
+        if (changedSurvey) {
+            var cell = h.absolutePos(loose);
+            policy += """
+                local inspect=inspectBlock
+                inspectBlock=function(x,y,z,...)
+                  if x==%d and y==%d and z==%d and not memory.get('fixture_survey_changed') then
+                    memory.set('fixture_survey_read',true)
+                    while not memory.get('fixture_survey_changed') do coroutine.yield() end
+                  end
+                  return inspect(x,y,z,...)
+                end
+                local savePlan=nativeSavedRoadPlan
+                nativeSavedRoadPlan=function(route,source,target,request,existing,observed,...)
+                  local key='%d,%d,%d'
+                  memory.set('fixture_survey_result',tostring(existing[key])..'|'..tostring(observed[key]))
+                  return savePlan(route,source,target,request,existing,observed,...)
+                end
+                """.formatted(cell.getX(), cell.getY(), cell.getZ(), cell.getX(), cell.getY(), cell.getZ());
+        }
         boolean losesWithdrawalReply = !craft && !fresh && !halfStep
             && "1".equals(System.getenv("WAYFOLK_TEST_ROAD_LOST_WITHDRAWAL"));
         if (losesWithdrawalReply) policy += """
@@ -303,6 +333,14 @@ public final class OrdinaryRoadSlabsTests {
         boolean[] reloaded = {false};
         boolean[] released = {false};
         h.onEachTick(() -> {
+            if (changedSurvey && !released[0]) {
+                if (!"true".equals(WayfolkTests.lua(name, "memory.get('fixture_survey_read')==true"))) return;
+                h.assertBlockPresent(Blocks.OAK_SLAB, loose);
+                h.setBlock(loose, Blocks.BIRCH_SLAB);
+                WayfolkTests.lua(name, "memory.set('fixture_survey_changed',true)");
+                released[0] = true;
+                return;
+            }
             if (interruptedEdit != InterruptedEdit.NONE) {
                 if (reloaded[0] && !released[0]) {
                     if (!WayfolkTests.reloaded(h, folk, previous)) return;
@@ -425,6 +463,11 @@ public final class OrdinaryRoadSlabsTests {
                     && ItemStack.matches(folk.getInventory().getItem(0), namedCarried),
                     "the dirt path used unrelated ordinary or named slabs");
             } else if (fresh) {
+                if (changedSurvey) {
+                    h.assertBlockPresent(Blocks.BIRCH_SLAB, loose);
+                    String seen = WayfolkTests.lua(name, "return memory.get('fixture_survey_result')");
+                    h.assertTrue(seen.equals("birch_slab|birch_slab"), "road used a stale surveyed material: " + seen);
+                }
                 h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(7, 0, 6));
                 int blocks = freshSlabs(h);
                 int remaining = supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB);

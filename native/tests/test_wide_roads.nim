@@ -66,10 +66,10 @@ Site.scan=function(self,x0,y0,z0,x1,y1,z1)
   end
   return true
 end
-local original=nativeWideRoadChoice
-nativeWideRoadChoice=function(bounds,surfaces,source,target,centers,dx,dz,reroute)
-  local plan,blocked=original(bounds,surfaces,source,target,centers,dx,dz,reroute)
-  if reroute then
+local original=nativeConsiderWideRoad
+nativeConsiderWideRoad=function(bounds,surfaces,source,attempt,centers,best)
+  local plan,blocked=original(bounds,surfaces,source,attempt,centers,best)
+  if attempt.reroute then
     routes=(routes or 0)+1
     if plan then routesFound=(routesFound or 0)+1 end
   end

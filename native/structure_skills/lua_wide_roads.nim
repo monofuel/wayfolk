@@ -63,6 +63,11 @@ proc luaRequestedRoadId(L: PState): cint {.cdecl.} =
   L.pushstring(requestedRoadId(L.toString(1), L.roadPosition(2), L.roadPosition(3)))
   1
 
+proc luaRoadSurveyWindow(L: PState): cint {.cdecl.} =
+  ## Return the bounded geometry of one road survey, if the endpoints fit.
+  L.pushRecord(roadSurveyWindow(L.roadPosition(1), L.roadPosition(2)))
+  1
+
 proc roadPositions(L: PState, list: cint): seq[RouteCell] =
   var row = 1
   while L.geti(list, row) == TTABLE:
@@ -144,6 +149,63 @@ proc recordedRoad*(L: PState, value: cint, includeRetained = true): seq[SavedRoa
   discard L.getfield(index, "steps")
   L.readRoadSteps(L.absIndex(-1), result)
   L.pop()
+
+proc luaRoadSurfaceSurvey(L: PState): cint {.cdecl.} =
+  ## Bind reached surfaces to the snapshot and queue detailed reads in its original order.
+  try:
+    var lanes: seq[ReachedRoadLane]
+    L.pushnil()
+    while L.next(2) != 0:
+      if L.kind(-1) == TTABLE:
+        let index = L.gettop()
+        lanes.add ReachedRoadLane(id: L.textField(index, "id"), progress: L.intField(index, "progress").get(0),
+          tiles: L.recordedRoad(index))
+      L.pop()
+    let repair = if L.kind(3) == TTABLE: L.recordedRoad(3) else: @[]
+    proc blockAt(cell: RouteCell): string =
+      ## Match a recorded block against the actual survey entry.
+      L.textField(1, cell.surveyCellKey().cstring)
+    let ledger = roadSurfaceLedger(lanes, repair, L.toString(4), blockAt)
+    var candidates: seq[BlockPosition]
+    L.pushnil()
+    while L.next(1) != 0:
+      if roadSurfaceCandidate(L.toString(-1)):
+        let cell = readCellKey(L.toString(-2))
+        candidates.add BlockPosition(x: cell.x, y: cell.y, z: cell.z)
+      L.pop()
+    L.pushRecord(ledger)
+    L.pushRecord(candidates)
+  except ValueError as failure:
+    L.pushnil()
+    L.pushstring(failure.msg)
+  2
+
+proc luaRefreshRoadSurface(L: PState): cint {.cdecl.} =
+  ## Replace a stale snapshot entry only with a detailed observation of the queried cell.
+  if L.kind(4) != TTABLE: return 0
+  let fresh = L.textField(4, "block")
+  if fresh == "": return 0
+  let key = L.roadPosition(3).surveyCellKey()
+  let changed = L.textField(1, key.cstring) != fresh
+  if changed:
+    if fresh in ["air", "cave_air", "void_air"]: L.pushnil()
+    else: L.pushstring(fresh)
+    L.setfield(1, key.cstring)
+    discard L.getfield(2, "repair")
+    let repair = L.boolField(-1, key.cstring)
+    L.pop()
+    if repair:
+      discard L.getfield(2, "own")
+      L.pushbool(true)
+      L.setfield(-2, key.cstring)
+      L.pop()
+  let reusable = looseRoadSurface(fresh, L.textField(4, "slabType"), L.provenFalse(4, "waterlogged"))
+  if changed or reusable:
+    discard L.getfield(2, "existing")
+    if reusable: L.pushstring(fresh)
+    else: L.pushnil()
+    L.setfield(-2, key.cstring)
+  0
 
 proc roadFloorMatches(L: PState; road, edit: cint; kind: RoadFloorEditKind; material: string): bool =
   ## Bind a floor edit or its raised plank to one recorded road tile.
@@ -682,6 +744,9 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeApplyWideRoad", luaApplyWideRoad)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)
   L.register("nativeRequestedRoadId", luaRequestedRoadId)
+  L.register("nativeRoadSurveyWindow", luaRoadSurveyWindow)
+  L.register("nativeRoadSurfaceSurvey", luaRoadSurfaceSurvey)
+  L.register("nativeRefreshRoadSurface", luaRefreshRoadSurface)
   L.register("nativeSavedRoadPlan", luaSavedRoadPlan)
   L.register("nativeCommitRoadEndpoint", luaCommitRoadEndpoint)
   L.register("nativeCommitRoadSteps", luaCommitRoadSteps)

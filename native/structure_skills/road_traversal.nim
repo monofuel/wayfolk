@@ -39,6 +39,18 @@ type
     id*: string
     tiles*: seq[SavedRoadTile]
 
+  RoadSurveyWindow* = object
+    x0*, y0*, z0*, x1*, y1*, z1*: int
+
+  ReachedRoadLane* = object
+    id*: string
+    progress*: int
+    tiles*: seq[SavedRoadTile]
+
+  RoadSurfaceLedger* = object
+    existing*: Table[string, string]
+    own*, repair*: Table[string, bool]
+
   RoadSourceCandidate* = object
     road*: string
     node*: SavedRoadTile
@@ -85,6 +97,43 @@ proc savedRoadPlan*(request: RoadRequestPlan; route: openArray[TerrainCell];
 proc requestedRoadRouteFits*(steps: int): bool =
   ## Keep the existing bounded route work for one connection.
   steps <= MaxRequestedRoadSteps
+
+proc roadSurveyWindow*(source, target: TerrainCell): Option[RoadSurveyWindow] =
+  ## Fit one connection in the existing geometry window after connected-source selection.
+  let
+    dx = abs(source.x - target.x)
+    dz = abs(source.z - target.z)
+  if dx > RoadSourceRange or dz > RoadSourceRange or abs(source.y - target.y) > RoadSourceRise: return
+  let
+    marginX = min(5, (31 - dx) div 2)
+    marginZ = min(5, (31 - dz) div 2)
+    y1 = max(source.y, target.y) + 4
+  some(RoadSurveyWindow(x0: min(source.x, target.x) - marginX, x1: max(source.x, target.x) + marginX,
+    z0: min(source.z, target.z) - marginZ, z1: max(source.z, target.z) + marginZ,
+    y0: max(min(source.y, target.y) - 4, y1 - 15), y1: y1))
+
+proc roadSurfaceLedger*(lanes: openArray[ReachedRoadLane]; repair: openArray[SavedRoadTile];
+    road: string; blockAt: proc(cell: TerrainCell): string): RoadSurfaceLedger =
+  ## Reuse only reached matching tiles, leaving original repair cells unpreferred unless another road reached them.
+  for tile in repair:
+    let key = tile.positionKey()
+    result.repair[key] = true
+    result.own[key] = true
+  for lane in lanes:
+    for i in 0..<min(lane.progress, lane.tiles.len):
+      let tile = lane.tiles[i]
+      if blockAt((tile.x, tile.y, tile.z)) != tile.`block`: continue
+      let key = tile.positionKey()
+      result.existing[key] = tile.`block`
+      if lane.id != road: result.own.del(key)
+
+proc roadSurfaceCandidate*(blockName: string): bool =
+  ## Select surfaces whose reuse needs a detailed read at the same position.
+  blockName == "dirt_path" or blockName.endsWith("_slab")
+
+proc looseRoadSurface*(blockName, slabType: string; dry: bool): bool =
+  ## Reuse a fresh path or a proven dry bottom slab.
+  blockName == "dirt_path" or roadHalfStepState(blockName, blockName, slabType, not dry) == halfStepBottom
 
 proc connectedRoadSources*(links: Table[string, RoadSourceLink], home: TerrainCell): seq[string] =
   ## Only follow completed recorded links that eventually reach the home door.

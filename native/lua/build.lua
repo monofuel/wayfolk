@@ -2453,44 +2453,26 @@ function settlement.planRoad(destination, repair)
   if remembered and not repair then return remembered end
   local sourceRoad
   if repair then source,sourceRoad=repair.source or source,repair.sourceRoad
-  elseif math.abs(source.x-target.x)>24 or math.abs(source.z-target.z)>24 or math.abs(source.y-target.y)>8 then
+  elseif not nativeRoadSurveyWindow(source,target) then
     source,sourceRoad=settlement.connectedRoadSource(value,destination,source,target)
     if not source then return nil,sourceRoad end
   end
   local id = nativeRequestedRoadId(destination,source,target)
-  if math.abs(source.x - target.x) > 24 or math.abs(source.z - target.z) > 24 or math.abs(source.y - target.y) > 8 then
-    return nil, "road endpoints exceed the local survey range"
-  end
+  local window=nativeRoadSurveyWindow(source,target)
+  if not window then return nil,"road endpoints exceed the local survey range" end
   if not goTo(source.x + 0.5, source.z + 0.5, 0.2, 600) then return nil, "cannot reach the road starting point" end
-  local marginX = math.min(5, math.floor((31 - math.abs(source.x - target.x)) / 2))
-  local marginZ = math.min(5, math.floor((31 - math.abs(source.z - target.z)) / 2))
-  local x0, x1 = math.min(source.x, target.x) - marginX, math.max(source.x, target.x) + marginX
-  local z0, z1 = math.min(source.z, target.z) - marginZ, math.max(source.z, target.z) + marginZ
-  local y1=math.max(source.y,target.y)+4
-  local y0=math.max(math.min(source.y,target.y)-4,y1-15)
+  local x0,y0,z0,x1,y1,z1=window.x0,window.y0,window.z0,window.x1,window.y1,window.z1
   local site = Site.new()
   if not site:scan(x0, y0, z0, x1, y1, z1) then return nil, "road terrain is unavailable" end
-  local existing = {}
-  local own={}
-  if repair then for _,node in ipairs(roadNodes(repair)) do own[node.x..","..node.y..","..node.z]=true end end
-  for _, road in pairs(value.roads) do
-    for i, node in ipairs(roadNodes(road)) do
-      if i <= (road.progress or 0) and site:get(node.x, node.y, node.z) == node.block then
-        existing[node.x .. "," .. node.y .. "," .. node.z] = node.block
-        if road.id~=id then own[node.x..","..node.y..","..node.z]=nil end
-      end
+  local ledger,candidates=nativeRoadSurfaceSurvey(site.cells,value.roads,repair,id)
+  if not ledger then return nil,candidates end
+  for _,cell in ipairs(candidates) do
+    if not roadProtected(cell.x,cell.z) then
+      local seen=inspectBlock(cell.x,cell.y,cell.z)
+      nativeRefreshRoadSurface(site.cells,ledger,cell,seen)
     end
   end
-  for key,name in pairs(site.cells) do
-    if name:match("_slab$") or name=="dirt_path" then
-      local x,y,z=key:match("(-?%d+),(-?%d+),(-?%d+)")
-      x,y,z=tonumber(x),tonumber(y),tonumber(z)
-      if not roadProtected(x,z) then
-        local seen=inspectBlock(x,y,z)
-        if seen and (name=="dirt_path" or seen.slabType=="bottom" and seen.waterlogged==false) then existing[key]=name end
-      end
-    end
-  end
+  local existing,own=ledger.existing,ledger.own
   local terrainCells = {}
   local copied = 0
   for key, block in pairs(site.cells) do

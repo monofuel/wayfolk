@@ -12,4 +12,9 @@ public final class LoadedRoadPlanningTests {
     public static void plansAFullBoardwalkFromLoadedUnlabeledStock(GameTestHelper h) {
         OrdinaryRoadSlabsTests.verifyRoad(h, false, true);
     }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "road_surface_changed_during_read")
+    public static void replacesTheStaleSurveyMaterialBeforePlanning(GameTestHelper h) {
+        OrdinaryRoadSlabsTests.verifyChangedSurveyRoad(h);
+    }
 }
