@@ -2053,23 +2053,14 @@ end
 
 function crafting.requestBudget(request,output,supplies,toolFloor)
   if not tools.observe() then return nil end
-  local own=nativeCarriedStock(tools.slotObservations())
-  local names,stocks={},{}
-  for item in pairs(own.counts) do names[item]=true end
-  for item in pairs(supplies) do names[item]=true end
-  if output then names[output.item]=nil end
-  local mode=nativeRecipeReserveMode(request.kind,not not toolFloor)
-  for item in pairs(names) do
-    if own.unverified[item] then return nil end
-    local retained
-    if mode=="reserveTool" then retained=toolFloor(item)
-    elseif request.kind=="craft" then retained=storage.materialCommitments(item,request.id)
-    elseif mode=="reserveCombined" then
-      retained=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
-    else retained=storage.reserved(item) end
-    stocks[item]={carried=own.counts[item] or 0,stored=(supplies[item] or {}).count or 0,retained=retained}
-  end
-  return nativeRecipeStockBudget(stocks,mode),names
+  return nativeRequestRecipeBudget(tools.slotObservations(),supplies,output and output.item,request.kind,{
+    reserveCarried=storage.reserved,
+    reserveCombined=function(item)
+      return math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
+    end,
+    craft=function(item) return storage.materialCommitments(item,request.id) end,
+    reserveTool=toolFloor,
+  })
 end
 
 function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor,unavailableSources)

@@ -18,6 +18,10 @@ type
 
   RecipeReserveMode* = enum reserveCarried, reserveCombined, reserveTool
 
+  RequestRecipeBudget* = object
+    available*: Table[string, int]
+    names*: Table[string, bool]
+
   WorkshopStockBalance* = object
     available*, keepStored*: int
 
@@ -73,3 +77,20 @@ proc recipeStockBudget*(stocks: Table[string, RecipeStock]; mode: RecipeReserveM
     result[item] = case mode
       of reserveCarried: max(0, stock.carried - stock.retained) + stock.stored
       of reserveCombined, reserveTool: max(0, stock.carried + stock.stored - stock.retained)
+
+proc requestRecipeBudget*(carried: CarriedStock; loaded: Table[string, int]; output: string;
+    mode: RecipeReserveMode; retained: proc(item: string): int): Option[RequestRecipeBudget] =
+  ## Budget all observed ingredient names except this output, preserving unknown carried metadata.
+  var budget: RequestRecipeBudget
+  for item in carried.counts.keys:
+    budget.names[item] = true
+  for item in loaded.keys:
+    budget.names[item] = true
+  budget.names.del(output)
+  var stocks: Table[string, RecipeStock]
+  for item in budget.names.keys:
+    if carried.unverified.getOrDefault(item): return
+    stocks[item] = RecipeStock(carried: carried.counts.getOrDefault(item),
+      stored: loaded.getOrDefault(item), retained: retained(item))
+  budget.available = recipeStockBudget(stocks, mode)
+  some(budget)

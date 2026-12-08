@@ -56,6 +56,37 @@ proc recipeAmount(L: PState, observer: cint, item: string): Option[int] =
   if L.kind(-1) == TNUMBER: result = some(L.toInt(-1).int)
   L.pop()
 
+proc loadedRecipeCounts(L: PState, index: cint): Table[string, int] =
+  ## Take the observed census counts while retaining item names with zero available stock.
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+      result[L.toString(-2)] = L.intField(-1, "count").get(0)
+    L.pop()
+
+proc luaRequestRecipeBudget(L: PState): cint {.cdecl.} =
+  ## Use the request's existing commitment observer over this actual inventory and loaded census.
+  let
+    kind = L.toString(4)
+    hasToolFloor = L.getfield(5, "reserveTool") == TFUNCTION
+    mode = recipeReserveMode(kind, hasToolFloor)
+    source = if kind == "craft" and mode != reserveTool: "craft" else: $mode
+  L.pop()
+  discard L.getfield(5, source.cstring)
+  let observer = L.absIndex(-1)
+
+  proc retained(item: string): int =
+    ## Read the current caller-owned commitment without starting any game action.
+    L.recipeAmount(observer, item).get(0)
+
+  let budget = requestRecipeBudget(carriedStock(L.readCarriedStock(1)), L.loadedRecipeCounts(2),
+    L.toString(3), mode, retained)
+  if budget.isNone: return 0
+  let observed = budget.get()
+  L.pushRecord(observed.available)
+  L.pushRecord(observed.names)
+  2
+
 proc luaWorkshopStockBalance(L: PState): cint {.cdecl.} =
   ## Split known ordinary stock between usable carried items and holds still left in storage.
   L.pushRecord(workshopStockBalance(L.toWholeNumber(1).int, L.toWholeNumber(2).int))
@@ -116,6 +147,7 @@ proc registerRecipeBudget*(L: PState) =
   L.register("nativeRecipeReserveMode", luaRecipeReserveMode)
   L.register("nativeWorkingStockFloor", luaWorkingStockFloor)
   L.register("nativeRecipeStockBudget", luaRecipeStockBudget)
+  L.register("nativeRequestRecipeBudget", luaRequestRecipeBudget)
   L.register("nativeObservedRecipeBudget", luaObservedRecipeBudget)
   L.register("nativeWorkshopStockBalance", luaWorkshopStockBalance)
   L.register("nativeCharcoalCarriedLogs", luaCharcoalCarriedLogs)
