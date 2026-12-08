@@ -511,6 +511,17 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             bestDir = (ddx, ddz)
             found = true
     if not found:
+      if task.mineShaftRetries < 4:
+        # Probably standing inside a base building or next to a river — walk 14 blocks out
+        # into open terrain and scan again instead of giving up!
+        const offsets = [(-14, 0), (0, -14), (14, 0), (0, 14)]
+        let (ox, oz) = offsets[task.mineShaftRetries mod 4]
+        inc task.mineShaftRetries
+        task.mineWaypoints.setLen(0)
+        task.nav = initNav((bx + ox).float64 + 0.5, by.float64, (bz + oz).float64 + 0.5, 2.5)
+        task.minePhase = mnWalkShaft
+        task.status = &"walking out past buildings to find a dry mine spot ({task.mineShaftRetries}/4)"
+        return
       task.finished = true
       task.ok = false
       task.message = &"Couldn't find a safe dry spot away from buildings and water to start a mine shaft for {task.mineDropItem}."
