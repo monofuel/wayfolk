@@ -4,7 +4,7 @@ import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
-  ./[portal_contact, portal_trip, portals]
+  ./[lua_portal_supplies, portal_contact, portal_trip, portals]
 
 proc portalCell(L: PState, index: cint): TerrainCell =
   ## Decode the three exact block coordinates.
@@ -198,54 +198,6 @@ proc luaPortalFrameStep(L: PState): cint {.cdecl.} =
   L.pushRecord(portalFrameStep(L.portalCell(1), L.portalCell(2)))
   1
 
-proc portalFieldPresent(L: PState, index: cint, field: cstring): bool =
-  ## Read an outstanding action without inferring completion from an empty payload.
-  discard L.getfield(index, field)
-  result = L.toBool(-1)
-  L.pop()
-
-proc luaPortalSupplyRecovery(L: PState): cint {.cdecl.} =
-  ## Bind the saved mined-material trip and every unsettled action to preparation.
-  var state = PortalSupplyState(active: L.kind(1) == TTABLE, pendingTool: L.toBool(2),
-    pendingExit: L.toBool(3), pendingTransfer: L.toBool(4))
-  if state.active:
-    state.returned = L.boolField(1, "returned")
-    state.returning = L.boolField(1, "returning")
-    if L.getfield(1, "trip") == TTABLE:
-      state.exhaustedTrip = L.boolField(-1, "exhausted")
-      state.returnedTrip = L.boolField(-1, "returned")
-    L.pop()
-    if L.getfield(1, "step") == TTABLE:
-      let step = L.absIndex(-1)
-      state.item = L.textField(step, "item")
-      state.pendingCut = L.portalFieldPresent(step, "cut")
-      state.pendingApproach = L.portalFieldPresent(step, "sourceApproach")
-    L.pop()
-    if L.getfield(1, "search") == TTABLE:
-      if L.getfield(-1, "dig") == TTABLE:
-        state.pendingDig = L.portalFieldPresent(L.absIndex(-1), "pending")
-      L.pop()
-    L.pop()
-  L.pushRecord(portalSupplyRecovery(state))
-  1
-
-proc luaPortalMaterialNeeds(L: PState): cint {.cdecl.} =
-  ## Enumerate the exact frame, scaffold and ignition requirements in work order.
-  L.pushRecord(@PortalMaterialNeeds)
-  1
-
-proc luaPortalMaterialLedger(L: PState): cint {.cdecl.} =
-  ## Record the initial carried reserve without crediting new production.
-  L.pushRecord(portalMaterialLedger(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
-  1
-
-proc luaPortalMaterialTarget(L: PState): cint {.cdecl.} =
-  ## Read the saved target for ordinary usable carried stock.
-  let ledger = PortalMaterialLedger(baseline: L.intField(1, "baseline").get(),
-    needed: L.intField(1, "needed").get(), used: L.intField(1, "used").get())
-  L.pushinteger(portalMaterialTarget(ledger))
-  1
-
 proc luaPortalPlacement(L: PState): cint {.cdecl.} =
   ## Update only the accepted cell and its ordinary-material receipt.
   var used = none(int)
@@ -262,38 +214,6 @@ proc luaPortalPlacement(L: PState): cint {.cdecl.} =
   L.pushbool(receipt.settled)
   L.pushbool(receipt.used.isSome)
   2
-
-proc ignitionTool(L: PState, index: cint): Option[PortalIgnition] =
-  ## Bind an ordinary flint and steel to its actual current slot and wear.
-  let
-    damage = L.intField(index, "damage").get(-1)
-    maximum = L.intField(index, "maxDamage").get(0)
-    custom = if L.provenFalse(index, "custom"): some(false) else: none(bool)
-  if portalIgnitionTool(L.textField(index, "item"), custom, damage, maximum):
-    result = some(PortalIgnition(ignitionSlot: L.intField(index, "slot").get(-1),
-      toolDamage: damage, toolMaxDamage: maximum))
-
-proc luaPortalIgnitionTool(L: PState): cint {.cdecl.} =
-  ## Use identical eligibility for acquisition and the final ignition receipt.
-  L.pushbool(L.ignitionTool(1).isSome)
-  1
-
-proc luaPortalIgnitionSlot(L: PState): cint {.cdecl.} =
-  ## Confirm the requested hotbar slot after any equip action has reached the game.
-  let slot = L.toInt(2).int
-  var
-    index = 1
-    tool = none(PortalIgnition)
-  while L.geti(1, index) == TTABLE:
-    let entry = L.absIndex(-1)
-    let observed = L.intField(entry, "slot")
-    if slot in 0..8 and observed == some(slot):
-      tool = L.ignitionTool(entry)
-      break
-    L.pop()
-    inc index
-  L.pushRecord(tool)
-  1
 
 proc luaInsidePortal(L: PState): cint {.cdecl.} =
   ## Compare a known block coordinate with the current frame, including its axis.
@@ -415,6 +335,7 @@ proc luaPortalMotionSupported(L: PState): cint {.cdecl.} =
   1
 
 proc registerPortals*(L: PState) =
+  L.registerPortalSupplies()
   L.register("nativeValidPortalContact", luaValidPortalContact)
   L.register("nativePortalContactShifted", luaPortalContactShifted)
   L.register("nativeObservedPortalContact", luaObservedPortalContact)
@@ -432,13 +353,7 @@ proc registerPortals*(L: PState) =
   L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)
   L.register("nativePortalFrameCellIssue", luaPortalFrameCellIssue)
   L.register("nativePortalFrameStep", luaPortalFrameStep)
-  L.register("nativePortalSupplyRecovery", luaPortalSupplyRecovery)
-  L.register("nativePortalMaterialNeeds", luaPortalMaterialNeeds)
-  L.register("nativePortalMaterialLedger", luaPortalMaterialLedger)
-  L.register("nativePortalMaterialTarget", luaPortalMaterialTarget)
   L.register("nativePortalPlacement", luaPortalPlacement)
-  L.register("nativePortalIgnitionTool", luaPortalIgnitionTool)
-  L.register("nativePortalIgnitionSlot", luaPortalIgnitionSlot)
   L.register("nativeInsidePortal", luaInsidePortal)
   L.register("nativePortalFrameIssue", luaPortalFrameIssue)
   L.register("nativePortalDiscoveryBounds", luaPortalDiscoveryBounds)

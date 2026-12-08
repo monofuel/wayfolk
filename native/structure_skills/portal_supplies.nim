@@ -1,0 +1,88 @@
+## Plan ordinary supplies and confirm carried progress for the same portal frame.
+
+import
+  std/options,
+  ../storage_skills/recipe_budget
+
+type
+  PortalIgnition* = object
+    ignitionSlot*, toolDamage*, toolMaxDamage*: int
+
+  PortalSupplyState* = object
+    active*, returned*, returning*, exhaustedTrip*, returnedTrip*: bool
+    pendingCut*, pendingApproach*, pendingDig*, pendingTool*, pendingExit*, pendingTransfer*: bool
+    item*: string
+
+  PortalSupplyRecovery* = enum readSupplies, resumeObsidian, restockAfterReturn
+
+  PortalMaterialNeed* = object
+    item*: string
+    count*: int
+
+  PortalMaterialLedger* = object
+    needed*, used*, fetched*, baseline*: int
+
+  PortalSupplyBalance* = object
+    target*, deficit*, keepStored*: int
+
+  PortalObsidianPass* = object
+    quantity*: Option[int]
+    problem*: Option[string]
+    before*, attempts*: int
+    exhausted*: bool
+
+const PortalMaterialNeeds* = [
+  PortalMaterialNeed(item: "obsidian", count: 14),
+  PortalMaterialNeed(item: "dirt", count: 3),
+  PortalMaterialNeed(item: "flint_and_steel", count: 1)
+]
+
+proc portalSupplyRecovery*(state: PortalSupplyState): PortalSupplyRecovery =
+  ## Resume pending physical work before admitting stock after a completed finite return.
+  if not state.active or state.returned: return readSupplies
+  if state.exhaustedTrip and state.returnedTrip and not state.returning and state.item == "obsidian" and
+      not (state.pendingCut or state.pendingApproach or state.pendingDig or state.pendingTool or
+      state.pendingExit or state.pendingTransfer):
+    return restockAfterReturn
+  resumeObsidian
+
+proc portalMaterialLedger*(needed, carried, reserved: int): PortalMaterialLedger =
+  ## Hold original reserved inventory when recording a newly prepared material.
+  PortalMaterialLedger(needed: needed, baseline: min(carried, reserved))
+
+proc portalMaterialTarget*(ledger: PortalMaterialLedger): int =
+  ## Keep the reserved baseline and the exact remaining placement quantity together.
+  ledger.baseline + ledger.needed - ledger.used
+
+proc portalIgnitionTool*(item: string, custom: Option[bool], damage, maximum: int): bool =
+  ## Keep the ordinary observed working tool distinct from named or last-use copies.
+  item == "flint_and_steel" and custom == some(false) and damage >= 0 and maximum - damage >= 2
+
+proc portalSupplyReserve*(reserved, outstanding: int): int =
+  ## Apply the same strongest active hold during discovery and at the transfer guard.
+  max(reserved, outstanding)
+
+proc portalSupplyDeficit*(target, carried: int): int =
+  ## Allow an observed withdrawal to report that the carried count exceeds the target.
+  target - carried
+
+proc portalSupplyBalance*(ledger: PortalMaterialLedger; carried, reserved: int): PortalSupplyBalance =
+  ## Keep the original ledger target and leave any uncarried reserve in storage.
+  let target = portalMaterialTarget(ledger)
+  PortalSupplyBalance(target: target, deficit: portalSupplyDeficit(target, carried),
+    keepStored: workshopStockBalance(carried, reserved).keepStored)
+
+proc nextPortalObsidianPass*(recovery: PortalSupplyRecovery; target: int;
+    carried: Option[int]; prior: Option[PortalObsidianPass]): PortalObsidianPass =
+  ## Count only a positive observed gain and retain the two-pass acquisition bound.
+  if carried.isNone:
+    return PortalObsidianPass(problem: some("ordinary portal supply metadata is unavailable"))
+  let count = carried.get()
+  if count >= target: return
+  if recovery == restockAfterReturn: return PortalObsidianPass(exhausted: true)
+  let attempts = prior.get(PortalObsidianPass()).attempts
+  if prior.isSome and count <= prior.get().before:
+    return PortalObsidianPass(problem: some("the acquired obsidian is not confirmed in ordinary inventory"))
+  if attempts >= 2:
+    return PortalObsidianPass(problem: some("the bounded obsidian work has not supplied the full portal yet"))
+  PortalObsidianPass(quantity: some(portalSupplyDeficit(target, count)), before: count, attempts: attempts + 1)
