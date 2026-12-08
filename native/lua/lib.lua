@@ -4280,8 +4280,9 @@ end
 local function fillWorkshopStock(item,wanted,floor)
   local held=floor and function() return floor(item) end
   local have,why=storage.workshopAvailable(item,held)
-  if not have or have>=wanted then return have,why end
-  local _,moved,reason=fetchWorkshopSupply("^"..item.."$",wanted-have,floor)
+  local missing=nativeWorkshopShortfall(wanted,have)
+  if not missing or missing==0 then return have,why end
+  local _,moved,reason=fetchWorkshopSupply("^"..item.."$",missing,floor)
   if moved==nil then return nil,reason end
   if moved==0 then return have,reason end
   have,why=storage.workshopAvailable(item,held)
@@ -4305,34 +4306,35 @@ end
 
 local function craftWorkshopWood(item,wanted,supplies,input,inputCount)
   local have,why=storage.workshopAvailable(item)
-  if have==nil then return false,why end
-  if have>=wanted then return true end
-  local function floor(ingredient)
-    return storage.workshopReserve(ingredient)+(ingredient==input and inputCount or 0)
+  local needed=nativeWorkshopShortfall(wanted,have)
+  if needed==nil then return false,why end
+  if needed==0 then return true end
+  local function floor(ingredient,future)
+    return nativeWorkshopWoodFloor(ingredient,storage.workshopReserve(ingredient),input,inputCount,future)
   end
   local available=nativeObservedRecipeBudget(inventory,supplies,crafting.plainCount,floor,item)
   if not available then return false,"the ordinary wood ingredients are unverified" end
   local missing="need ordinary unreserved supplies for "..crafting.label(item)
-  local steps,_,reason=goalSkills.recipePlan(item,wanted-have,available)
+  local steps,_,reason=goalSkills.recipePlan(item,needed,available)
   if not steps then return false,reason or missing end
   for i,step in ipairs(steps) do
-    if step.gather then return false,missing end
-    local future=goalSkills.futureInputs(steps,i)
-    local target=countItem("^"..step.item.."$")+step.batches*step.output_count
-    local ok,why=crafting.make(step.item,target,step,supplies,nil,true,function(item)
-      return floor(item)+(future[item] or 0)
-    end,item~="stick") -- Road-post preparation uses an existing workstation.
+    local work=nativeWorkshopWoodStep(steps,i,item,countItem("^"..step.item.."$"))
+    if not work then return false,missing end
+    local ok,why=crafting.make(step.item,work.target,step,supplies,nil,true,function(ingredient)
+      return floor(ingredient,work.future)
+    end,work.existingOnly)
     if not ok then return false,why end
   end
   local finished,why=storage.workshopAvailable(item)
-  if not finished or finished<wanted then return false,why or missing end
+  if nativeWorkshopShortfall(wanted,finished)~=0 then return false,why or missing end
   return true
 end
 
 local function prepareWorkshopWood(item,wanted,input,inputCount)
   local have,why=fillWorkshopStock(item,wanted)
-  if have==nil then return false,why end
-  if have>=wanted then return true end
+  local needed=nativeWorkshopShortfall(wanted,have)
+  if needed==nil then return false,why end
+  if needed==0 then return true end
   local supplies,reason=storage.loadedIngredients()
   if not supplies then return false,reason end
   return craftWorkshopWood(item,wanted,supplies,input,inputCount)
@@ -4484,7 +4486,7 @@ function storage.prepareWorkshopSigns(item,wanted)
 end
 
 function storage.prepareRoadFences(item,wanted)
-  if type(item)~="string" or not item:match("^[a-z0-9_]+_fence$") then return false,"invalid recorded roadside fence" end
+  if not nativeWorkshopFenceItem(item) then return false,"invalid recorded roadside fence" end
   return prepareWorkshopWood(item,wanted)
 end
 

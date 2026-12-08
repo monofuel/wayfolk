@@ -95,6 +95,29 @@ proc itemCounts*(L: PState; index: cint): Table[string, int] =
       result[L.toString(-2)] = L.toInt(-1).int
     L.pop()
 
+proc readCraftStep*(L: PState; index: cint): CraftStep =
+  ## Read the fields needed by the executor's output and future ingredient budget.
+  let row = L.absIndex(index)
+  result.item = L.textField(row, "item")
+  let gather = L.intField(row, "gather")
+  if gather.isSome:
+    result.gather = gather.get()
+  else:
+    discard L.getfield(row, "use")
+    result.plan = some(CraftPlan(batches: L.intField(row, "batches").get(0),
+      output_count: L.intField(row, "output_count").get(0), use: L.itemCounts(L.absIndex(-1))))
+    L.pop()
+
+proc readCraftSteps*(L: PState; rows: cint; first: int): seq[CraftStep] =
+  ## Read the ordered suffix of a searched recipe plan without rewriting its source rows.
+  let list = L.absIndex(rows)
+  var index = first
+  while L.geti(list, index) == TTABLE:
+    result.add L.readCraftStep(-1)
+    L.pop()
+    inc index
+  L.pop()
+
 proc pushItemMap*[T: bool | int | string](L: PState, items: Table[string, T]) =
   ## Write observed item identities and their typed values directly.
   L.createtable(0, items.len.cint)

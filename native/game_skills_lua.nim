@@ -4,7 +4,8 @@ import
   std/[options, sets, tables],
   craft_outcomes, crafting_skills, furnace_skills, lua_fields, lua53, lua_values, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, work_requests,
-  crafting_skills/[chain_planner, lua_request_plan, lua_stations, lua_torch, lua_wire], farm_skills/[lua_cane, lua_wheat],
+  crafting_skills/[chain_planner, lua_request_plan, lua_stations, lua_torch, lua_wire, lua_workshop_wood],
+  farm_skills/[lua_cane, lua_wheat],
   food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_break, lua_receipts, lua_tools, tools],
   navigation/[lua_walking, passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
@@ -247,24 +248,7 @@ proc luaChooseSmelting(L: PState): cint {.cdecl.} =
 
 proc luaFutureInputs(L: PState): cint {.cdecl.} =
   ## Plan only the entries after the current yielding action.
-  var
-    steps: seq[CraftStep]
-    index = L.toInt(2).int + 1
-  while L.geti(1, index) == TTABLE:
-    let row = L.absIndex(-1)
-    var step = CraftStep(item: L.textField(row, "item"))
-    let gather = L.intField(row, "gather")
-    if gather.isSome:
-      step.gather = gather.get()
-    else:
-      discard L.getfield(row, "use")
-      step.plan = some(CraftPlan(batches: L.intField(row, "batches").get(0),
-        output_count: L.intField(row, "output_count").get(0), use: L.itemCounts(L.absIndex(-1))))
-      L.pop()
-    steps.add step
-    L.pop()
-    inc index
-  L.pop()
+  let steps = L.readCraftSteps(1, L.toInt(2).int + 1)
   L.pushItemMap(futureInputs(steps))
   1
 
@@ -851,6 +835,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
   L.registerTorchCrafting()
+  L.registerWorkshopWood()
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeTreeStands", luaTreeStands)
   L.register("nativeWholeTrunkReach", luaWholeTrunkReach)
