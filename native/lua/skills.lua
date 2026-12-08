@@ -394,18 +394,23 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
   return true
 end
 
+local function currentBreakCell(x,y,z)
+  return blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z))
+end
+
 -- Yielding: break the block at (x, y, z). Leaves in the line of sight are
 -- broken first. True once the block is gone; false if it can't be targeted
 -- (out of reach or hidden behind something else) or takes too long.
 function mineAt(x, y, z, timeout, block, aimY, ray, beforeSwing)
-  if aimY and (type(aimY)~='number' or aimY<=y or aimY>=y+1) then return false end
-  local t = tick + (timeout or 600)
+  if aimY and not nativeOreBreakAim(x,y,z,aimY) then return false end
+  local cadence=nativeStartBreakCadence(tick,timeout,false)
   local aimed, off = false, 0
-  local original = block or blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
-  while tick < t do
-    local present = blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
-    if present == "air" or (block and present and present ~= block) then return not ray or aimed end
-    if not original then original = present end
+  local original=block or currentBreakCell(x,y,z)
+  while nativeBreakTurn(cadence,tick)~="breakTimedOut" do
+    local present=currentBreakCell(x,y,z)
+    local result=nativeBreakCellOutcome(block,present,ray,aimed)
+    if result~="breakKeepAiming" then return result=="breakCellDone" end
+    original=original or present
     local aim=ray or nativeBreakAim(x,y,z,block or present,aimY)
     lookAt(aim.x,aim.y,aim.z)
     local action=nativeBreakAction(x,y,z,me.look,ray,aimed,off)
@@ -417,8 +422,7 @@ function mineAt(x, y, z, timeout, block, aimY, ray, beforeSwing)
       end
       mine()
     elseif action.kind=="inspect" then
-      local found=regionBlocks(x,y,z,x,y,z)
-      return found~=nil and (not found[1] or found[1].block~=original)
+      return nativeConfirmBreakInspection(regionBlocks(x,y,z,x,y,z),original)
     elseif action.kind=="missed" then
       log(string.format("mineAt %d %d %d: can't target it (looking at %s)",x,y,z,
         me.look and (me.look.block.." "..me.look.x.." "..me.look.y.." "..me.look.z) or "nothing"))
@@ -3586,18 +3590,19 @@ end
 function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,beforeSwing)
   local aim=nativeOreBreakAim(x,y,z,aimY or nil)
   if not aim then return false,"the ore aiming point is invalid" end
-  local deadline=tick+(timeout or 300)
+  local cadence=nativeStartBreakCadence(tick,timeout,true)
   local off=0
-  local nextCheck=tick
   local tool=mining.carriedTool(harvest)
   if not tool then return false,"the correct unreserved tool is no longer available" end
   local held,selected=mining.hold(tool)
   if not held then return false,"the mining tool is no longer on the hotbar" end
-  while tick<deadline do
-    if tick>=nextCheck then
+  while true do
+    local turn=nativeBreakTurn(cadence,tick)
+    if turn=="breakTimedOut" then return false,"the ore did not break in time" end
+    if turn=="breakCheckpoint" then
       jobs.checkpoint({phase=phase or "mining exposed ore",target={x=x,y=y,z=z}})
       if validate then local safe,why=validate(true);if not safe then return false,why end end
-      if eyeDistance(aim.x,aim.y,aim.z)>REACH then return false,"I moved out of mining reach" end
+      if not nativeOreAimInReach(aim,me,EYE_HEIGHT,REACH) then return false,"I moved out of mining reach" end
       -- Reuse the observed tool so a periodic re-selection does not cancel
       -- vanilla break progress. A changed stack still forces fresh inspection.
       if not observedMiningToolHeld(selected,harvest) then
@@ -3606,7 +3611,7 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,befor
         held,selected=mining.hold(tool)
         if not held then return false,"the mining tool is no longer on the hotbar" end
       end
-      nextCheck=tick+10
+      nativeBreakCheckpointDone(cadence,tick)
     end
     -- A checkpoint or the previous tick can move us onto this block. Retain
     -- the approach's floor refusal immediately before every resumed swing.
@@ -3615,8 +3620,7 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,befor
     end
     selectSlot(selected)
     if validate then local safe,why=validate(false);if not safe then return false,why end end
-    local present=blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z))
-    if present~=nil and present~=block then return true end
+    if nativeBreakCellOutcome(block,currentBreakCell(x,y,z),true,false,true)=="breakCellDone" then return true end
     lookAt(aim.x,aim.y,aim.z)
     local action=nativeBreakAction(x,y,z,me.look,true,false,off)
     off=action.state.misses
@@ -3628,7 +3632,6 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,befor
     end
     coroutine.yield()
   end
-  return false,"the ore did not break in time"
 end
 
 -- Count plain carried loot using inspected metadata. Unknown metadata remains

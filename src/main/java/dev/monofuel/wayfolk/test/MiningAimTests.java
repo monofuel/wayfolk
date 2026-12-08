@@ -4,9 +4,6 @@ import com.mojang.authlib.GameProfile;
 import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -52,12 +49,10 @@ public class MiningAimTests {
         carve(h,6,6,3,4,7,9);h.setBlock(6,3,11,ore);
         BlockPos metal=new BlockPos(1,1,0),tools=new BlockPos(3,1,0);
         h.setBlock(metal,Blocks.CHEST);h.setBlock(tools,Blocks.CHEST);
-        String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+
-            "\n-- Isolated controlled interpretation only; no live/model substitution.\n"+
-            "decide=function(key,instructions,options) "+
-            "if key:match('^chat_route:') then assert(options.task);on_decision(key,'task') "+
-            "elseif key:match('^intent:') then assert(options.mine_ore);on_decision(key,'mine_ore',{name='',items={{item='"+dropName+"',count=4}}}) "+
-            "elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end;return true end\n";
+        NewOwnerWoodTests.label(h,metal,"Foot Ore");
+        NewOwnerWoodTests.label(h,tools,"Tools");
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
+            "{name='',destination='Foot Ore',items={{item='"+dropName+"',count=4}}}");
         String name=WayfolkTests.spawn(h,new BlockPos(2,1,1),policy);
         var folk=Folks.get(name);
         folk.getInventory().setItem(0,new ItemStack(Items.STONE_PICKAXE));
@@ -82,9 +77,8 @@ public class MiningAimTests {
         player.teleportTo(h.getLevel(),entrance.x,entrance.y,entrance.z,0,0);
         boolean[] reloaded={false},finished={false},finalReload={false};int[] generation={0},finalGeneration={0};long start=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"tools",tools));
             player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+
-                " ["+(diamond?"Isolated diamond-mining rehearsal":"Isolated mining aiming rehearsal")+"] Mine four "+(diamond?"diamonds":"raw iron")+" here and put the collected ore in shared storage.");
+                " ["+(diamond?"Isolated diamond-mining rehearsal":"Isolated mining aiming rehearsal")+"] Mine four "+(diamond?"diamonds":"raw iron")+" here and put the collected ore in Foot Ore.");
         });
         h.onEachTick(()->{
             if(finished[0]) return;
