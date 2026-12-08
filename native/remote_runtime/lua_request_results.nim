@@ -13,26 +13,26 @@ proc storedItem(L: PState; row: cint; item: string): int =
     result = L.intField(-1, item.cstring).get(0)
   L.pop()
 
-proc requestProgress(L: PState; goal: RemoteRequestGoal): RemoteRequestProgress =
+proc requestProgress(L: PState; goal: RemoteRequestGoal; request: cint): RemoteRequestProgress =
   ## Read only the saved effects relevant to this kind of request.
-  if L.kind(2) != TTABLE: return
-  result.done = L.textField(2, "status") == "done"
-  result.error = L.optionalTextField(2, "error")
+  if L.kind(request) != TTABLE: return
+  result.done = L.textField(request, "status") == "done"
+  result.error = L.optionalTextField(request, "error")
   case goal.skill
   of rsWood:
-    if L.getfield(2, "wood") == TTABLE: result.count = L.storedItem(-1, goal.item)
+    if L.getfield(request, "wood") == TTABLE: result.count = L.storedItem(-1, goal.item)
     L.pop()
   of rsCraft:
-    if L.getfield(2, "outputs") == TTABLE:
+    if L.getfield(request, "outputs") == TTABLE:
       if L.geti(-1, 1) == TTABLE:
         result.count = L.intField(-1, "delivered").get(0)
         result.unsupported = L.optionalTextField(-1, "unsupported")
       L.pop()
     L.pop()
   of rsMine:
-    result.count = L.storedItem(2, goal.item)
+    result.count = L.storedItem(request, goal.item)
   of rsBuild:
-    if L.getfield(2, "structurePlan") == TTABLE:
+    if L.getfield(request, "structurePlan") == TTABLE:
       result.placed = L.intField(-1, "placed").get(0)
       if L.getfield(-1, "cells") == TTABLE:
         result.needed = some(L.rawLen(-1).int)
@@ -40,13 +40,16 @@ proc requestProgress(L: PState; goal: RemoteRequestGoal): RemoteRequestProgress 
     L.pop()
   of rsWalk, rsSay, rsObserve: discard
 
-proc luaRemoteRequestResult(L: PState): cint {.cdecl.} =
+proc projectRemoteRequest*(L: PState; step, request: cint; category: string; incomplete: bool): RemoteResult =
   ## Project the exact request and saved effects into the controller result.
-  let goal = RemoteRequestGoal(skill: parseEnum[RemoteSkill](L.textField(1, "skill")),
-    item: L.textField(1, "item"), count: L.intField(1, "count").get(0),
-    shape: L.textField(1, "shape"), material: L.textField(1, "material"),
-    destination: L.optionalTextField(1, "destination"), category: L.toString(3))
-  L.pushRecord(remoteRequestResult(goal, L.requestProgress(goal), L.toBool(4)))
+  let goal = RemoteRequestGoal(skill: parseEnum[RemoteSkill](L.textField(step, "skill")),
+    item: L.textField(step, "item"), count: L.intField(step, "count").get(0),
+    shape: L.textField(step, "shape"), material: L.textField(step, "material"),
+    destination: L.optionalTextField(step, "destination"), category: category)
+  remoteRequestResult(goal, L.requestProgress(goal, request), incomplete)
+
+proc luaRemoteRequestResult(L: PState): cint {.cdecl.} =
+  L.pushRecord(L.projectRemoteRequest(1, 2, L.toString(3), L.toBool(4)))
   1
 
 proc luaRemoteMiningRequest(L: PState): cint {.cdecl.} =

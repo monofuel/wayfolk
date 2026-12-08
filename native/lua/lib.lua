@@ -591,17 +591,10 @@ function remoteRuntime(runRequest, loadRequest)
   function remoteFinished(ok, result, payload)
     local batch = memory.get(key)
     if not batch or batch.id~=payload.id then return end
-    if batch.request then
-      local request=loadRequest(batch.request)
-      local step=batch.pending and batch.pending.step or batch.steps and batch.steps[batch.next]
-      if request and step and not batch.results[batch.next] then
-        batch.results[batch.next]=goalSkills.remotePartial(step,request)
-      end
+    local request=batch.request and loadRequest(batch.request)
+    if nativeFinishRemoteBatch(batch,request,ok,tostring(result),forestry.pendingCut(),jobRecord(),memory.get("__transfer")) then
+      memory.set("requests",nil)
     end
-    local completed=nativeRemoteCompletion(ok,batch.cancel,forestry.pendingCut(),tostring(result),batch.blocked)
-    batch.state,batch.blocked=completed.state,completed.blocked
-    if not batch.keepRequest and not jobRecord() and not memory.get("__transfer") then memory.set("requests",nil) end
-    batch.event=nil
     save(batch)
   end
 

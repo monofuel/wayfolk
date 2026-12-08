@@ -97,6 +97,37 @@ suite "Wayfolk remote Lua":
       """, "remote receipt checkpoint") == ""
     check lua.call(0, 0) == ""
 
+  test "remote completion preserves partial effects and retained request custody":
+    let lua = newstate()
+    require lua != nil
+    defer: lua.close()
+    lua.openlibs()
+    lua.registerRemoteRuntime()
+    require lua.compile("""
+      local step={skill='mine',item='raw_iron',count=3,destination='Workshop Chest'}
+      local batch={request=71,keepRequest=true,event={recipient='owner'},next=1,results={},
+        cancel=true,pending={step=step},steps={{skill='walk_to'}}}
+      local request={id=71,status='working',stored={raw_iron=2}}
+      assert(not nativeFinishRemoteBatch(batch,request,true,'nil',nil,nil,nil))
+      local partial=batch.results[1]
+      assert(batch.state=='cancelled' and batch.event==nil and batch.pending.step==step)
+      assert(not partial.ok and partial.count==2 and partial.destination=='Workshop Chest')
+      assert(batch.request==71 and batch.keepRequest and request.stored.raw_iron==2)
+      request.stored.raw_iron=3
+      assert(not nativeFinishRemoteBatch(batch,request,true,'nil',nil,nil,nil))
+      assert(batch.results[1]==partial and partial.count==2)
+
+      batch={request=71,event={},next=1,results={},steps={step}}
+      assert(not nativeFinishRemoteBatch(batch,{id=72},false,'operation failed',nil,{},nil))
+      assert(batch.results[1]==nil and batch.state=='blocked' and batch.blocked=='operation failed')
+      assert(not nativeFinishRemoteBatch(batch,request,true,'nil',nil,nil,{}))
+      assert(batch.results[1].count==3 and batch.blocked=='operation failed')
+      batch.blocked=nil
+      assert(nativeFinishRemoteBatch(batch,request,true,'nil',nil,nil,nil))
+      assert(batch.state=='done' and batch.blocked==nil)
+      """, "remote terminal request checkpoint") == ""
+    check lua.call(0, 0) == ""
+
   test "remote intake keeps the exact craft item, count, destination and structure":
     let registry = {"shears": 1'i32, "chest": 2, "cobblestone": 3}.toTable()
     let craft = remoteCraftRequest("shears", 2, some("Tool Order"), registry).get()

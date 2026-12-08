@@ -4308,7 +4308,3 @@ function goalSkills.remoteStructure(step,batch,runRequest,loadRequest,save)
   end
   return runRemoteRequest(step,batch,runRequest,loadRequest)
 end
-
-function goalSkills.remotePartial(step,request)
-  return nativeRemoteRequestResult(step,request,nil,true)
-end

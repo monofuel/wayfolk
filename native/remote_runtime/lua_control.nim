@@ -19,11 +19,6 @@ proc luaRemoteDecision(L: PState): cint {.cdecl.} =
   L.pushRecord(remoteDecision(current, work, L.toString(1), L.toString(2), L.toString(3)))
   1
 
-proc luaRemoteCompletion(L: PState): cint {.cdecl.} =
-  let blocked = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
-  L.pushRecord(remoteCompletion(L.toBool(1), L.toBool(2), L.toBool(3), L.toString(4), blocked))
-  1
-
 proc luaRemoteWalkResult(L: PState): cint {.cdecl.} =
   let failure = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
   L.pushRecord(remoteWalkResult(L.position(1), L.position(2), L.toBool(3), L.boolField(2, "onGround"), failure))
@@ -125,6 +120,48 @@ proc clearBatchField(L: PState, key: cstring) =
   L.pushnil()
   L.setfield(1, key)
 
+proc pendingRemoteStep(L: PState, index: int): bool =
+  ## Keep the adaptive pending call ahead of the legacy preparation list.
+  if L.getfield(1, "pending") == TTABLE:
+    if L.getfield(-1, "step") == TTABLE: return true
+    L.pop()
+  L.pop()
+  if L.getfield(1, "steps") == TTABLE:
+    return L.geti(-1, index) == TTABLE
+  false
+
+proc recordTerminalRequest(L: PState) =
+  ## Preserve any original receipt and project only the matching retained request.
+  if L.kind(2) != TTABLE: return
+  let request = L.intField(1, "request")
+  if request.isNone or request != L.intField(2, "id"): return
+  let top = L.gettop()
+  if L.getfield(1, "results") == TTABLE:
+    let
+      results = L.gettop()
+      index = L.intField(1, "next").get(1)
+    discard L.geti(results, index)
+    let occupied = L.toBool(-1)
+    L.pop()
+    if not occupied and L.pendingRemoteStep(index):
+      L.pushRecord(L.projectRemoteRequest(L.gettop(), 2, "", true))
+      L.seti(results, index)
+  L.settop(top)
+
+proc luaFinishRemoteBatch(L: PState): cint {.cdecl.} =
+  ## Settle the original terminal result and return whether the request journal can be cleared.
+  let
+    completed = remoteCompletion(L.toBool(3), L.boolField(1, "cancel"), L.toBool(5),
+      L.toString(4), L.optionalTextField(1, "blocked"))
+    release = not L.boolField(1, "keepRequest") and not L.toBool(6) and not L.toBool(7)
+  L.recordTerminalRequest()
+  L.pushstring(completed.state)
+  L.setfield(1, "state")
+  L.setNote(completed.blocked)
+  L.clearBatchField("event")
+  L.pushbool(release)
+  1
+
 proc appendAdaptiveReceipt(L: PState) =
   discard L.getfield(1, "history")
   let history = L.gettop()
@@ -176,7 +213,7 @@ proc luaRemoteTimeToClean(L: PState): cint {.cdecl.} =
 proc registerRemoteRuntime*(L: PState) =
   L.registerRemoteRequestResults()
   L.register("nativeRemoteDecision", luaRemoteDecision)
-  L.register("nativeRemoteCompletion", luaRemoteCompletion)
+  L.register("nativeFinishRemoteBatch", luaFinishRemoteBatch)
   L.register("nativeRemoteWalkResult", luaRemoteWalkResult)
   L.register("nativeRemoteObservation", luaRemoteObservation)
   L.register("nativeRemoteSpeechResult", luaRemoteSpeechResult)
