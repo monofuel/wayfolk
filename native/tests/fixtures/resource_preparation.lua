@@ -1,4 +1,37 @@
 do
+  local owner={id=37,materialOrigin={x=1.5,y=64,z=2.5,grounded=true}}
+  local output={station={cell={x=-1,y=65,z=4},stand={x=-.5,y=64.98,z=3.5}}}
+  local feet={x=-2.25,y=65,z=4.5,onGround=true}
+  local work,changed,issue=nativePrepareResourceWork(owner,output,'stationStone','cobblestone',50000000,feet)
+  assert(changed and issue=='' and work==output.stationStone and work.origin==owner.materialOrigin)
+  assert(work.returnTo.x==-2.25 and work.returnTo.grounded==nil and work.step.count==8)
+  assert(work.step.patterns[1]=='stone' and #work.search.visited==0 and work.search.followLevel)
+  local stand={x=7,y=65,z=3}
+  work.step.harvested,work.step.mineOrigin,work.search.workHops=5,stand,3
+  work.step.cut={block='stone',stage='breaking'}
+  work.step.patterns={'old-probe'}
+  local resumed,adjusted=nativePrepareResourceWork(owner,output,'stationStone',nil,nil,feet)
+  assert(adjusted and resumed==work and work.step.patterns[1]=='stone' and work.step.count==8)
+  assert(work.step.mineOrigin==stand and work.step.cut.stage=='breaking' and work.search.workHops==3)
+  local _,same=nativePrepareResourceWork(owner,output,'stationStone','cobblestone',19,feet)
+  assert(not same and work.step.harvested==5 and work.step.count==8)
+  work.step.cut,work.returned=nil,true
+  local rejected,wrote,why=nativePrepareResourceWork(owner,output,'stationStone','obsidian',4,feet)
+  assert(not rejected and not wrote and why~='' and work.returned and work.search.workHops==3)
+  local renewed,newBatch=nativePrepareResourceWork(owner,output,'stationStone','cobblestone',19,feet)
+  assert(newBatch and renewed==work and not work.returned and work.step.count==16)
+  assert(work.step.harvested==5 and work.step.mineOrigin==stand and work.search.workHops==0)
+  owner.structurePlan={cells={{x=0,y=64,z=0}}}
+  nativeReserveResourceWorkCells(work,owner,output,'stationStone')
+  assert(work.reservedBlocks['0,64,0'] and work.reservedBlocks['-1,64,4'] and work.reservedBlocks['-1,64,3'])
+  owner.portal={cells={}}
+  nativeReserveResourceWorkCells(work,owner,output,'recipeQuarry')
+  assert(next(work.reservedBlocks)==nil)
+  owner.portal.cells={{x=5,y=65,z=6}}
+  nativeReserveResourceWorkCells(work,owner,output,'recipeQuarry')
+  assert(work.reservedBlocks['5,65,6'] and not work.reservedBlocks['0,64,0'] and owner.id==37)
+end
+do
   local stock={counts={oak_log=3,spruce_log=2,stripped_oak_log=7},unverified={spruce_log=true,stripped_oak_log=true}}
   local oak=nativeObservedTimber(stock,'oak_log')
   assert(oak.oak_log==3 and oak.spruce_log==nil and oak.stripped_oak_log==nil)

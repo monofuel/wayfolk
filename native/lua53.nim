@@ -216,6 +216,13 @@ proc toInt*(L: PState, idx: cint, default = 0'i64): Integer =
   if ok == 0 or result notin -30_000_000'i64 .. 30_000_000'i64:
     raise newException(LuaError, "expected an integer within Minecraft coordinate bounds")
 
+proc toWholeNumber*(L: PState, idx: cint): Integer =
+  ## Read an exact required integer quantity without applying a world-coordinate range.
+  if L.kind(idx) != TNUMBER: raise newException(LuaError, "expected an integer quantity")
+  var ok: cint
+  result = L.tointegerx(idx, ok.addr)
+  if ok == 0: raise newException(LuaError, "expected an integer quantity")
+
 proc toBool*(L: PState, idx: cint): bool {.inline.} =
   ## Apply Lua truthiness to the value at the specified stack position.
   L.toboolean(idx) != 0

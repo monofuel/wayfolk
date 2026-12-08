@@ -1,9 +1,15 @@
 ## Retain a bounded material trip across interruption and recorded travel.
 
 import
-  ../terrain_skills
+  ../terrain_skills,
+  ./ore_kinds
 
 type
+  ResourceWorkStep* = object
+    item*: string
+    count*: int64
+    patterns*: seq[string]
+
   ResourceTripState* = object
     exists*, returned*, exhausted*, finishing*, sameJob*: bool
 
@@ -14,9 +20,14 @@ type
     parkTrip, resumeTrip, returnMaterials
 
 const
+  ResourceBatchSize = 8'i64
   ReturnHeightTolerance = 0.2
   SourceReentryDistanceSquared = 1.0
   CutStanceDistanceSquared = 0.01
+
+proc resourceWorkStep*(item: string, requested: int64, previous = 0'i64): ResourceWorkStep =
+  ## Extend the same material target by an ordinary bounded batch.
+  ResourceWorkStep(item: item, count: previous + min(ResourceBatchSize, requested), patterns: resourcePatterns(item))
 
 proc resourceTripAction*(state: ResourceTripState): ResourceTripAction =
   ## Resume only the action warranted by the previous return and active job.

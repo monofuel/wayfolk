@@ -1888,34 +1888,11 @@ local RESOURCE_SEARCH_EXHAUSTED='the finite resource search is exhausted; its re
 function goalSkills.acquireResource(request,output,raw,count,persist,key,declined)
   key=key or 'metalAcquisition'
   local structureStone=key=='structureAcquisition'
-  local a=output[key]
-  if not a then
-    request.materialOrigin=request.materialOrigin or {x=me.x,y=me.y,z=me.z}
-    a={origin=request.materialOrigin,search={visited={},blocked={},followLevel=true},returnTo={x=me.x,y=me.y,z=me.z},
-      step={item=raw,count=math.min(8,count),patterns=goalSkills.resourcePatterns(raw)}}
-    output[key]=a;persist(request)
-  elseif a.returned then
-    if a.step.item~=raw then return false,'the retained resource work belongs to another material' end
-    a.step.count=a.step.count+math.min(8,count)
-    a.returned=false;a.search.workHops=0;persist(request)
-  end
-  local patterns=goalSkills.resourcePatterns(a.step.item)
-  if table.concat(a.step.patterns or {},',')~=table.concat(patterns,',') then
-    a.step.patterns=patterns;persist(request)
-  end
+  local a,changed,issue=nativePrepareResourceWork(request,output,key,raw,count,me)
+  if not a then return false,issue end
+  if changed then persist(request) end
   local exposedStone=a.step.item=='cobblestone'
-  -- Preparing materials must not quarry the same accepted structure after
-  -- an interruption. These are its existing exact planned cells, not a new
-  -- exclusion radius or an invented claim about nearby land.
-  a.reservedBlocks={}
-  for _,cell in ipairs(request.portal and request.portal.cells or request.structurePlan and request.structurePlan.cells or {}) do
-    a.reservedBlocks[cell.x..','..cell.y..','..cell.z]=true
-  end
-  if key=='stationStone' then
-    for _,p in ipairs({output.station.cell,output.station.stand}) do
-      a.reservedBlocks[math.floor(p.x)..','..(math.floor(p.y+.05)-1)..','..math.floor(p.z)]=true
-    end
-  end
+  nativeReserveResourceWorkCells(a,request,output,key)
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
   local job=current and current.job and (jobRecord() or {}).id

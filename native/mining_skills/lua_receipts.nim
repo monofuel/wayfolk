@@ -1,10 +1,10 @@
 ## Carry confirmed inventory, pickup, and transfer observations into the ore ledger.
 
 import
-  std/[options, tables],
+  std/[math, options, tables],
   ../[lua53, lua_fields, lua_values, storage_skills, terrain_skills],
-  ../navigation/[recorded_route_lua, recorded_routes],
-  ./[access, lua_tools, receipts, resource_trip]
+  ../navigation/[passage_search, recorded_route_lua, recorded_routes],
+  ./[access, lua_tools, ore_kinds, receipts, resource_trip]
 
 proc mineCounts(L: PState, index: cint): MineCounts =
   ## An absent map in an older saved request means no recorded quantity.
@@ -504,6 +504,128 @@ proc luaResourceApproachReached(L: PState): cint {.cdecl.} =
     resourceApproachReached(L.resourceFeet(1), L.resourceFeet(2), L.toBool(3)))
   1
 
+proc rememberResourceWork(L: PState, key: string) =
+  ## Start one material subtask without changing a previously chosen request origin.
+  let step = resourceWorkStep(L.toString(4), L.toWholeNumber(5))
+  if step.item == "": raise newException(LuaError, "the requested material is unavailable")
+  let point = L.observedRoutePoint(6).get()
+  let feet = Feet(x: point.x, y: point.y, z: point.z)
+  L.createtable(0, 4)
+  let work = L.gettop()
+  discard L.getfield(1, "materialOrigin")
+  if not L.toBool(-1):
+    L.pop()
+    L.pushRecord(feet)
+    L.pushvalue(-1)
+    L.setfield(1, "materialOrigin")
+  L.setfield(work, "origin")
+  L.pushRecord(feet)
+  L.setfield(work, "returnTo")
+  L.createtable(0, 3)
+  for field in ["visited", "blocked"]:
+    L.createtable(0, 0)
+    L.setfield(-2, field.cstring)
+  L.pushbool(true)
+  L.setfield(-2, "followLevel")
+  L.setfield(work, "search")
+  L.pushRecord(step)
+  L.setfield(work, "step")
+  L.pushvalue(work)
+  L.setfield(2, key.cstring)
+
+proc matchingResourcePatterns(L: PState, step: cint, patterns: seq[string]): bool =
+  ## Compare the current ore-family probes in their original order.
+  let kind = L.getfield(step, "patterns")
+  defer: L.pop()
+  if kind != TTABLE or L.rawLen(-1).int != patterns.len: return false
+  let saved = L.absIndex(-1)
+  for i, pattern in patterns:
+    let name = L.geti(saved, i + 1)
+    let matches = name == TSTRING and L.toString(-1) == pattern
+    L.pop()
+    if not matches: return false
+  true
+
+proc luaPrepareResourceWork(L: PState): cint {.cdecl.} =
+  ## Retain in-flight work; renew the quantity only after it returned for the same material.
+  let key = L.toString(3)
+  discard L.getfield(2, key.cstring)
+  var changed = not L.toBool(-1)
+  if changed:
+    L.pop()
+    L.rememberResourceWork(key)
+  let work = L.gettop()
+  discard L.getfield(work, "step")
+  let step = L.gettop()
+  let item = L.textField(step, "item")
+  if L.boolField(work, "returned"):
+    if item != L.toString(4):
+      L.pushnil()
+      L.pushbool(false)
+      L.pushstring("the retained resource work belongs to another material")
+      return 3
+    discard L.getfield(step, "count")
+    let batch = resourceWorkStep(item, L.toWholeNumber(5), L.toWholeNumber(-1))
+    L.pop()
+    L.pushinteger(batch.count)
+    L.setfield(step, "count")
+    L.pushbool(false)
+    L.setfield(work, "returned")
+    discard L.getfield(work, "search")
+    L.pushinteger(0)
+    L.setfield(-2, "workHops")
+    L.pop()
+    changed = true
+  let patterns = resourcePatterns(item)
+  if not L.matchingResourcePatterns(step, patterns):
+    L.pushRecord(patterns)
+    L.setfield(step, "patterns")
+    changed = true
+  L.pushvalue(work)
+  L.pushbool(changed)
+  L.pushstring("")
+  3
+
+proc plannedResourceCells(L: PState, request: cint, field: cstring): Option[seq[TerrainCell]] =
+  ## Read the planned cells, retaining the distinction between absent and empty.
+  let top = L.gettop()
+  defer: L.settop(top)
+  if L.getfield(request, field) != TTABLE or L.getfield(-1, "cells") != TTABLE: return
+  let cells = L.absIndex(-1)
+  var planned: seq[TerrainCell]
+  for i in 1..L.rawLen(cells).int:
+    if L.geti(cells, i) == TTABLE:
+      let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
+      if x.isNone or y.isNone or z.isNone:
+        raise newException(LuaError, "a planned material exclusion has no exact position")
+      planned.add (x.get(), y.get(), z.get())
+    L.pop()
+  some(planned)
+
+proc luaReserveResourceWorkCells(L: PState): cint {.cdecl.} =
+  ## Exclude existing exact project cells and the two station supports from extraction.
+  let key = L.toString(4)
+  # An existing empty portal plan still takes precedence over the structure plan.
+  let portal = L.plannedResourceCells(2, "portal")
+  let cells = if portal.isSome: portal.get() else: L.plannedResourceCells(2, "structurePlan").get(@[])
+  var reserved: Table[string, bool]
+  for cell in cells: reserved[cell.passageKey()] = true
+  if key == "stationStone":
+    if L.getfield(3, "station") != TTABLE:
+      raise newException(LuaError, "the field station geometry is unavailable")
+    let station = L.absIndex(-1)
+    for role in ["cell", "stand"]:
+      discard L.getfield(station, role.cstring)
+      let point = L.observedRoutePoint(L.absIndex(-1))
+      L.pop()
+      if point.isNone: raise newException(LuaError, "the field station support position is unavailable")
+      let p = point.get()
+      reserved[(floor(p.x).int, floor(p.y + 0.05).int - 1, floor(p.z).int).passageKey()] = true
+    L.pop()
+  L.pushRecord(reserved)
+  L.setfield(1, "reservedBlocks")
+  0
+
 proc observedResourceCell(L: PState, position, observation: cint): MinedCell =
   ## Bind an actual cell to the block freshly observed at that position.
   MinedCell(x: L.intField(position, "x").get(), y: L.intField(position, "y").get(),
@@ -599,6 +721,8 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeResourceReturnReached", luaResourceReturnReached)
   L.register("nativeResourceSourceReentry", luaResourceSourceReentry)
   L.register("nativeResourceApproachReached", luaResourceApproachReached)
+  L.register("nativePrepareResourceWork", luaPrepareResourceWork)
+  L.register("nativeReserveResourceWorkCells", luaReserveResourceWorkCells)
   L.register("nativeRetainResourceApproach", luaRetainResourceApproach)
   L.register("nativeReleaseResourceApproach", luaReleaseResourceApproach)
   L.register("nativeSelectResourceCut", luaSelectResourceCut)
