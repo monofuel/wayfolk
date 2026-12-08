@@ -2,7 +2,7 @@
 
 import
   std/[options, sets],
-  ../[lua53, lua_fields],
+  ../[lua53, lua_fields, lua_values],
   ../terrain_skills/lua_box,
   ./[lua_wide_roads, road_lighting, road_records]
 
@@ -179,9 +179,12 @@ proc luaRoadPostReceipt(L: PState): cint {.cdecl.} =
 
 proc readRoadPostRecovery(L: PState, index: cint): RoadPostRecovery =
   ## Preserve persisted balances, unknowns and the original retry epoch.
+  let index = L.absIndex(index)
+  let failedAt = if L.getfield(index, "failedAt") == TNUMBER: some(L.toWholeNumber(-1).int) else: none(int)
+  L.pop()
   RoadPostRecovery(torch: L.intField(index, "torch").get(0), fence: L.intField(index, "fence").get(0),
     unknownTorch: L.intField(index, "unknownTorch").get(0), unknownFence: L.intField(index, "unknownFence").get(0),
-    failedAt: L.intField(index, "failedAt"), remainingTorch: L.intField(index, "remainingTorch"),
+    failedAt: failedAt, remainingTorch: L.intField(index, "remainingTorch"),
     remainingFence: L.intField(index, "remainingFence"), ordinary: L.boolField(index, "ordinary"))
 
 proc luaOldPostComponent(L: PState): cint {.cdecl.} =
@@ -201,6 +204,47 @@ proc luaRoadPostShortfall(L: PState): cint {.cdecl.} =
   L.pushRecord(roadPostShortfall(L.readRoadPostRecovery(1), L.toInt(2).int, L.toInt(3).int))
   1
 
+proc luaRetryRoadPostRecovery(L: PState): cint {.cdecl.} =
+  ## Retain the timed retry in the original recovery row for the next attempt.
+  let retry = retryRoadPostRecovery(L.readRoadPostRecovery(1), L.toInt(2).int, L.toInt(3).int, L.toWholeNumber(4).int)
+  if retry.isNone:
+    L.pushnil()
+    return 1
+  let next = retry.get()
+  L.pushRecord(next.failedAt)
+  L.setfield(1, "failedAt")
+  L.pushRecord(next.remainingTorch)
+  L.setfield(1, "remainingTorch")
+  L.pushRecord(next.remainingFence)
+  L.setfield(1, "remainingFence")
+  L.pushbool(next.inspectSource)
+  1
+
+proc luaFinishRoadPostRelocation(L: PState): cint {.cdecl.} =
+  ## Move the retained row and attach any observed shortfall in one update.
+  discard L.getfield(1, "relocation")
+  let destination = L.readPost(-1)
+  discard L.getfield(-1, "recovery")
+  let issue = roadPostRecoveryIssue(L.readRoadPostRecovery(-1), L.toInt(2).int, L.toInt(3).int, L.toWholeNumber(4).int)
+  L.pop(2)
+  if issue.isSome:
+    let missing = issue.get()
+    L.pushRecord(L.intField(1, "unconfirmedTorch").get(0) + missing.torchShortfall)
+    L.setfield(1, "unconfirmedTorch")
+    L.pushRecord(L.intField(1, "unconfirmedFence").get(0) + missing.fenceShortfall)
+    L.setfield(1, "unconfirmedFence")
+    L.pushRecord(missing)
+    L.setfield(1, "recoveryIssue")
+  for (field, coordinate) in [("x", destination.x), ("y", destination.y), ("z", destination.z)]:
+    L.pushRecord(coordinate)
+    L.setfield(1, field.cstring)
+  L.pushnil()
+  L.setfield(1, "relocation")
+  L.pushstring("complete")
+  L.setfield(1, "state")
+  L.pushRecord(issue)
+  1
+
 proc registerRoadLighting*(L: PState) =
   L.register("nativeRoadOccupied", luaRoadOccupied)
   L.register("nativePendingLighting", luaPendingLighting)
@@ -215,3 +259,5 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeOldPostComponent", luaOldPostComponent)
   L.register("nativePlanRoadPostRecovery", luaPlanRoadPostRecovery)
   L.register("nativeRoadPostShortfall", luaRoadPostShortfall)
+  L.register("nativeRetryRoadPostRecovery", luaRetryRoadPostRecovery)
+  L.register("nativeFinishRoadPostRelocation", luaFinishRoadPostRelocation)

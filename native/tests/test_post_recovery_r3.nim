@@ -1,6 +1,7 @@
 import
   std/[os, tempfiles],
-  bridge, policy
+  bridge, policy,
+  policy/logging
 
 # Synthetic receipt/interrupt states only. The separate unchanged GameTest
 # proves actual mined-item pickup, movement, axe use and seven-torch conservation.
@@ -33,6 +34,7 @@ discard lua("""
 update=function() end
 goTo=function() return true end
 collectDrops=function() return false end -- adversarial dependency outcome
+inspectInventory=function() return {items=inventory} end
 Site.scan=function(self)
   self:set(5,1,7,'oak_fence'); self:set(5,2,7,'torch'); return true
 end
@@ -46,11 +48,13 @@ settlement.planWideRoad=function() return true end
 settlement.levelRoad=function() return true end
 function receiptCase(held,recovery,visible)
   tasks.cancel(); memory.set('__job',nil); memory.set('done',nil); memory.set('failure',nil)
-  inventory={{slot=0,item='torch',count=held},{slot=1,item='oak_fence',count=1}}
+  inventory={{slot=0,item='torch',count=held,custom=false},{slot=1,item='oak_fence',count=1,custom=false}}
   drops=visible and {{item='torch',count=1,x=4.8,y=3,z=7.2}} or {}
+  -- The traversal adapter needs the saved lane direction even for this empty
+  -- synthetic route. Physical road walking is verified in Forge separately.
   memory.set('settlement',{schema=1,buildings={},roads={fixture={id='fixture',destination='fixture',
     source={x=0,y=1,z=0},target={x=2,y=1,z=0},route='',shoulder='',block='oak_slab',
-    width=2,state='complete',lit=true,endpointPaved=true}},streetlights={{x=5,y=1,z=6,
+    width=2,offset={x=0,z=1},state='complete',lit=true,endpointPaved=true}},streetlights={{x=5,y=1,z=6,
     fence='oak_fence',state='complete',relocation={x=5,y=1,z=7,fencePlaced=true,lit=true,recovery=recovery}}}})
   jobs.register('receipt_fixture',function()
     local ok,reason=settlement.buildRoad('fixture')
@@ -67,6 +71,7 @@ proc finish() =
     world.write(HeaderTick,ticks)
     policy.tick(world,actions)
     if lua("memory.get('done')")!="nil": return
+  while pendingLogs() > 0: echo takeLog()
   doAssert false,"receipt task failed to return control"
 
 discard lua("receiptCase(11,{torch=12,fence=1},false); assert(storage.reserved('torch')==12)")
@@ -111,6 +116,7 @@ doAssert lua("local p=settlement.get().streetlights[1]; return p.relocation~=nil
 discard lua("receiptCase(4,nil,false)")
 finish()
 doAssert lua("memory.get('done')")=="false","legacy uncertainty skipped the recovery grace period"
+doAssert lua("memory.get('failure')")=="old torch-post materials still need recovery"
 doAssert lua("local p=settlement.get().streetlights[1]; return p.relocation.recovery.failedAt~=nil and p.recoveryIssue==nil")=="true"
 discard lua("receiptCase(4,{torch=4,fence=1,unknownTorch=1,unknownFence=1,failedAt=tick-6001},true)")
 finish()

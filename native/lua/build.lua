@@ -2478,12 +2478,10 @@ local function relocateRoadLights(road)
       local recovery=next.recovery
       local torches,fences,why=observeRoadPostStock(p.fence,recovery)
       if torches==nil or fences==nil then return false,why or "cannot confirm recovered road-post materials" end
-      local balance=nativeRoadPostShortfall(recovery,torches,fences)
-      if balance.pending then
-        if not recovery.failedAt or recovery.failedAt>tick then recovery.failedAt=tick end
-        recovery.remainingTorch,recovery.remainingFence=balance.missingTorch,balance.missingFence
+      local inspectSource=nativeRetryRoadPostRecovery(recovery,torches,fences,tick)
+      if inspectSource~=nil then
         memory.set("settlement",value)
-        if tick-recovery.failedAt<6000 then return false,"old torch-post materials still need recovery" end
+        if not inspectSource then return false,"old torch-post materials still need recovery" end
         -- Revisit the source before treating absent observations as unavailable.
         -- Another player can pick up a drop, or it can despawn while interrupted.
         -- Return control with a retained issue instead of chasing an old carried
@@ -2500,18 +2498,12 @@ local function relocateRoadLights(road)
         if not base or not top or base.block~="air" or top.block~="air" then return false,"cannot confirm the old torch post is clear" end
         torches,fences,why=observeRoadPostStock(p.fence,recovery)
         if torches==nil or fences==nil then return false,why or "cannot confirm recovered road-post materials" end
-        balance=nativeRoadPostShortfall(recovery,torches,fences)
       end
-      if balance.pending then
-        local unconfirmedTorch,unconfirmedFence=balance.unconfirmedTorch,balance.unconfirmedFence
-        p.unconfirmedTorch=(p.unconfirmedTorch or 0)+unconfirmedTorch
-        p.unconfirmedFence=(p.unconfirmedFence or 0)+unconfirmedFence
-        p.recoveryIssue={at=tick,torchShortfall=unconfirmedTorch,fenceShortfall=unconfirmedFence,
-          reason="old post materials could not all be confirmed; missing drops were not replaced"}
-        log("road lighting: old post materials remain unconfirmed; torch shortfall="..unconfirmedTorch.." fence shortfall="..unconfirmedFence)
+      local issue=nativeFinishRoadPostRelocation(p,torches,fences,tick)
+      if issue then
+        log("road lighting: old post materials remain unconfirmed; torch shortfall="..issue.torchShortfall..
+          " fence shortfall="..issue.fenceShortfall)
       end
-      p.x,p.y,p.z=next.x,next.y,next.z
-      p.relocation,p.state=nil,"complete"
       memory.set("settlement",value)
       jobs.checkpoint({phase="relocated torch post",road=road.id,post=index})
     end

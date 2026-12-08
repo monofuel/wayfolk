@@ -39,11 +39,20 @@ type
     missingTorch*, missingFence*, unconfirmedTorch*, unconfirmedFence*: int
     pending*: bool
 
+  RoadPostRetry* = object
+    failedAt*, remainingTorch*, remainingFence*: int
+    inspectSource*: bool
+
+  RoadPostRecoveryIssue* = object
+    at*, torchShortfall*, fenceShortfall*: int
+    reason*: string
+
   OldPostComponent* = enum oldPostUnknown, oldPostCleared, oldPostPresent, oldPostChanged
 
 const
   LightStride = 6
   TorchLight = 14
+  PostRecoveryTicks = 6000
 
 proc roadPostTarget*(base: RoadPost; fence, item: string): Option[RoadPost] =
   ## Address the recorded fence cell or the standing torch immediately above it.
@@ -88,6 +97,22 @@ proc roadPostShortfall*(recovery: RoadPostRecovery; torches, fences: int): RoadP
   result.unconfirmedTorch = min(1, max(recovery.unknownTorch, result.missingTorch))
   result.unconfirmedFence = min(1, max(recovery.unknownFence, result.missingFence))
   result.pending = result.unconfirmedTorch > 0 or result.unconfirmedFence > 0
+
+proc retryRoadPostRecovery*(recovery: RoadPostRecovery; torches, fences, tick: int): Option[RoadPostRetry] =
+  ## Persist only unresolved material and keep the original observation window.
+  let balance = roadPostShortfall(recovery, torches, fences)
+  if not balance.pending: return
+  let start = min(tick, recovery.failedAt.get(tick))
+  some(RoadPostRetry(failedAt: start, remainingTorch: balance.missingTorch,
+    remainingFence: balance.missingFence, inspectSource: tick - start >= PostRecoveryTicks))
+
+proc roadPostRecoveryIssue*(recovery: RoadPostRecovery; torches, fences, tick: int): Option[RoadPostRecoveryIssue] =
+  ## Report unresolved materials from the final inventory without crediting them.
+  let balance = roadPostShortfall(recovery, torches, fences)
+  if balance.pending:
+    return some(RoadPostRecoveryIssue(at: tick, torchShortfall: balance.unconfirmedTorch,
+      fenceShortfall: balance.unconfirmedFence,
+      reason: "old post materials could not all be confirmed; missing drops were not replaced"))
 
 proc pendingLighting*(roads: openArray[LightingRoad]): Option[string] =
   ## A finished two-lane road can be lit while another road is under construction.

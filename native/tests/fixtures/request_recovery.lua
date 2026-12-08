@@ -289,6 +289,18 @@ do
   assert(rebased.failedAt==18 and rebased.torch==2 and rebased.fence==0 and rebased.remainingTorch==nil)
   local unknown=nativePlanRoadPostRecovery(nil,'oak_fence','oak_fence','air',2,0)
   assert(nativeRoadPostShortfall(unknown,3,1).unconfirmedTorch==1)
+  local start=31000000
+  unknown.failedAt=start+9
+  assert(nativeRetryRoadPostRecovery(unknown,3,1,start)==false)
+  assert(unknown.failedAt==start and unknown.remainingTorch==0 and unknown.remainingFence==0)
+  assert(nativeRetryRoadPostRecovery(unknown,3,1,start+5999)==false)
+  assert(nativeRetryRoadPostRecovery(unknown,3,1,start+6000)==true)
+  local post={x=1,y=64,z=2,fence='oak_fence',unconfirmedTorch=2,metadata='retained',
+    relocation={x=2,y=65,z=2,fencePlaced=true,lit=true,recovery=unknown}}
+  local issue=nativeFinishRoadPostRelocation(post,3,1,start+6000)
+  assert(post.x==2 and post.y==65 and post.z==2 and post.relocation==nil and post.state=='complete')
+  assert(post.fence=='oak_fence' and post.metadata=='retained' and post.unconfirmedTorch==3)
+  assert(issue.at==start+6000 and issue.torchShortfall==1 and issue.fenceShortfall==0)
 end
 
 do
