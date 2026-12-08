@@ -2448,10 +2448,14 @@ end
 
 -- Keep an intervening block on a planned floor out of both cleanup and the
 -- next construction attempt until the cell actually becomes usable again.
-local function rememberRoadFloorChange(road,pending)
-  road.floorConflict=pending
-  saveRoad(road)
+local function rememberRoadFloorChange(road,pending,receipt)
+  local value=settlement.get()
+  if nativeReconcileRoadFloorConflict(road,value.roads,pending,receipt)~="floorConflictRecorded" then
+    return false,"the opening no longer matches the recorded road floor"
+  end
+  memory.set("settlement",value)
   jobs.intent(nil)
+  return true,"the road floor changed; preserving the new block"
 end
 
 local function observeRoadFloor(edit)
@@ -2467,14 +2471,15 @@ local function observeRoadFloor(edit)
 end
 
 local function roadFloorAvailable(road)
-  if not road.floorConflict then return true end
-  local receipt,why=observeRoadFloor(road.floorConflict)
+  local conflict=road.floorConflict
+  if not conflict then return true end
+  local receipt,why=observeRoadFloor(conflict)
   if not receipt then return false,why end
-  if receipt=="roadFloorChanged" or receipt=="roadFloorUncertain" then
+  local value=settlement.get()
+  if nativeReconcileRoadFloorConflict(road,value.roads,conflict,receipt,true)~="floorConflictCleared" then
     return false,"the road floor changed; preserving the new block"
   end
-  road.floorConflict=nil
-  saveRoad(road)
+  memory.set("settlement",value)
   return true
 end
 
@@ -2489,7 +2494,7 @@ function settlement.recoverRoadFloor(record)
   local receipt,why=observeRoadFloor(pending)
   if not receipt then return false,why end
   if receipt=="roadFloorUnchanged" or receipt=="roadFloorComplete" then jobs.intent(nil);return true end
-  if receipt=="roadFloorChanged" then rememberRoadFloorChange(road,pending);return true end
+  if receipt=="roadFloorChanged" then return rememberRoadFloorChange(road,pending,receipt) end
   if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
   local site=Site.new()
   if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then return false,"cannot inspect the opened road floor and its support" end
@@ -2546,8 +2551,8 @@ local function recessRoadTile(site,node,road)
     local receipt,why=observeRoadFloor(pending)
     if not receipt or receipt=="roadFloorUncertain" then return false,why or "the raised road cut is unavailable" end
     if receipt=="roadFloorChanged" then
-      rememberRoadFloorChange(road,pending)
-      return false,"the raised road changed; preserving the new block"
+      local kept,reason=rememberRoadFloorChange(road,pending,receipt)
+      return false,kept and "the raised road changed; preserving the new block" or reason
     end
     jobs.intent(nil)
     if receipt~="roadFloorComplete" then return false,"cannot remove the recorded raised road tile" end
@@ -2586,8 +2591,8 @@ local function recessRoadTile(site,node,road)
       local receipt=nativeRoadFloorReceipt(pending.original,opened.block)
       if receipt=="roadFloorUnchanged" then jobs.intent(nil);return false,"cannot open the recorded road floor" end
       if receipt=="roadFloorChanged" then
-        rememberRoadFloorChange(road,pending)
-        return false,"the road floor changed; preserving the new block"
+        local _,reason=rememberRoadFloorChange(road,pending,receipt)
+        return false,reason
       end
       if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
     end
@@ -2615,8 +2620,8 @@ local function flattenRoadTile(site,node,road)
         local receipt,why=observeRoadFloor(pending)
         if not receipt or receipt=="roadFloorUncertain" then return false,why or "the shovel result is unavailable" end
         if receipt=="roadFloorChanged" then
-          rememberRoadFloorChange(road,pending)
-          return false,"the road floor changed; preserving the new block"
+          local _,reason=rememberRoadFloorChange(road,pending,receipt)
+          return false,reason
         end
         jobs.intent(nil)
         if receipt=="roadFloorComplete" then return true end
@@ -2658,8 +2663,8 @@ local function restoreRoadFloor(road,cell,spur)
   receipt,why=observeRoadFloor(pending)
   if not receipt or receipt=="roadFloorUncertain" then return false,why or "the lower road cut is unavailable" end
   if receipt=="roadFloorChanged" then
-    rememberRoadFloorChange(road,pending)
-    return false,"the road floor changed; preserving the new block"
+    local _,reason=rememberRoadFloorChange(road,pending,receipt)
+    return false,reason
   end
   if receipt~="roadFloorOpening" then
     jobs.intent(nil)

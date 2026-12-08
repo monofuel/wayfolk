@@ -107,6 +107,22 @@ type
   RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged,
     roadFloorComplete
 
+  RoadFloorConflict* = enum floorConflictPending, floorConflictRecorded, floorConflictCleared
+
+proc roadFloorReceipt*(name: string): RoadFloorReceipt =
+  ## Missing and unrecognized observations keep the pending road work.
+  for receipt in RoadFloorReceipt:
+    if $receipt == name: return receipt
+
+proc roadFloorConflict*(receipt: RoadFloorReceipt; checking, sameEdit: bool): RoadFloorConflict =
+  ## Replace or clear only this observation's conflict, keeping changes and unknowns intact.
+  if checking and sameEdit and receipt in {roadFloorUnchanged, roadFloorOpening, roadFloorComplete}:
+    floorConflictCleared
+  elif not checking and sameEdit and receipt == roadFloorChanged:
+    floorConflictRecorded
+  else:
+    floorConflictPending
+
 proc roadTileMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
   ## Match the position and exact recorded material of a road surface.
   if material == "": return false

@@ -401,6 +401,20 @@ do
   assert(nativeObserveRoadFloor(soil,{block='dirt'},{block='air'})=='roadFloorUnchanged')
   assert(nativeObserveRoadFloor(soil,{block='dirt'})=='roadFloorUncertain')
   assert(nativeObserveRoadFloor(soil,{block='podzol'},{block='air'})=='roadFloorChanged')
+  road.id='workshop'
+  local savedRoad={block='oak_slab',route=road.route,shoulder=road.shoulder,raised=true,progress=8}
+  local roads={workshop=savedRoad,other={progress=4}}
+  assert(nativeReconcileRoadFloorConflict(road,roads,soil,'roadFloorUncertain')=='floorConflictPending')
+  assert(not savedRoad.floorConflict and not road.floorConflict)
+  assert(nativeReconcileRoadFloorConflict(road,roads,soil,'roadFloorChanged')=='floorConflictRecorded')
+  assert(savedRoad.floorConflict==soil and road.floorConflict==soil)
+  assert(nativeReconcileRoadFloorConflict(road,roads,raised,'roadFloorChanged')=='floorConflictPending')
+  assert(nativeReconcileRoadFloorConflict(road,roads,raised,'roadFloorComplete',true)=='floorConflictPending')
+  assert(nativeReconcileRoadFloorConflict(road,roads,soil,'roadFloorUncertain',true)=='floorConflictPending')
+  assert(savedRoad.floorConflict==soil and road.floorConflict==soil)
+  local reloaded={kind=soil.kind,x=soil.x,y=soil.y,z=soil.z,original=soil.original,cover=soil.cover,material=soil.material}
+  assert(nativeReconcileRoadFloorConflict(road,roads,reloaded,'roadFloorUnchanged',true)=='floorConflictCleared')
+  assert(not savedRoad.floorConflict and not road.floorConflict and savedRoad.progress==8 and roads.other.progress==4)
   local lower={x=1,y=2,z=3,original='oak_slab',slabType='bottom'}
   road.grade={['1,2,3']={x=1,y=2,z=3}}
   assert(nativeRoadRestorationMatches(road,{road},lower))

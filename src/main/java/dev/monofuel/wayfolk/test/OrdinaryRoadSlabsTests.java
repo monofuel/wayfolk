@@ -53,7 +53,8 @@ public final class OrdinaryRoadSlabsTests {
         verifyRoad(h, false, false, true, InterruptedEdit.HALF_STEP);
     }
 
-    @GameTest(templateNamespace = "wayfolk_road_floor_recovery", template = "empty64x16", timeoutTicks = 6000)
+    @GameTest(templateNamespace = "wayfolk_road_floor_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "road_interrupted_floor")
     public static void fillsAnActualRoadOpeningAfterNativeReload(GameTestHelper h) {
         verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_OPENING);
     }
@@ -64,7 +65,8 @@ public final class OrdinaryRoadSlabsTests {
         verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_REPLACED);
     }
 
-    @GameTest(templateNamespace = "wayfolk_road_refill_recovery", template = "empty64x16", timeoutTicks = 6000)
+    @GameTest(templateNamespace = "wayfolk_road_refill_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "road_interrupted_refill")
     public static void resumesAfterAnOwnedRefillAlreadyUsedTheOrdinarySlab(GameTestHelper h) {
         verifyRoad(h, false, false, false, InterruptedEdit.REFILL);
     }

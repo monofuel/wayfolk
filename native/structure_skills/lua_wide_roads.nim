@@ -803,22 +803,69 @@ proc luaRoadRestorationMatches(L: PState): cint {.cdecl.} =
   L.pushbool(L.roadRestorationMatches(1, 2, 3))
   1
 
-proc luaResolveRoadFloorEdit(L: PState): cint {.cdecl.} =
-  ## Resolve legacy material fields only for the edit still attached to this recorded road.
-  if L.kind(1) != TTABLE or L.kind(3) != TTABLE:
-    L.pushbool(false)
-    return 1
-  let kind = roadFloorEditKind(L.textField(3, "kind"))
-  if kind.isNone:
-    L.pushbool(false)
-    return 1
-  let material = roadFloorEditMaterial(kind.get(), L.optionalTextField(3, "material"), L.textField(1, "block"))
-  let matches = if kind.get() == roadEditLower: L.roadRestorationMatches(1, 2, 3)
-    else: L.roadFloorMatches(1, 3, kind.get(), material)
+proc resolveRoadFloorEdit(L: PState; road, roads, edit: cint): bool =
+  if L.kind(road) != TTABLE or L.kind(edit) != TTABLE: return false
+  let kind = roadFloorEditKind(L.textField(edit, "kind"))
+  if kind.isNone: return false
+  let material = roadFloorEditMaterial(kind.get(), L.optionalTextField(edit, "material"), L.textField(road, "block"))
+  let matches = if kind.get() == roadEditLower: L.roadRestorationMatches(road, roads, edit)
+    else: L.roadFloorMatches(road, edit, kind.get(), material)
   if matches:
     L.pushstring(material)
-    L.setfield(3, "material")
-  L.pushbool(matches)
+    L.setfield(edit, "material")
+  matches
+
+proc luaResolveRoadFloorEdit(L: PState): cint {.cdecl.} =
+  ## Resolve legacy material fields only for the edit still attached to this recorded road.
+  L.pushbool(L.resolveRoadFloorEdit(1, 2, 3))
+  1
+
+proc currentRoadFloorEdit(L: PState; edit: cint): Option[RoadFloorEdit] =
+  if L.kind(edit) != TTABLE: return
+  let
+    kind = roadFloorEditKind(L.textField(edit, "kind"))
+    x = L.intField(edit, "x")
+    y = L.intField(edit, "y")
+    z = L.intField(edit, "z")
+  if kind.isNone or x.isNone or y.isNone or z.isNone: return
+  let spur = if L.getfield(edit, "spur") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
+  L.pop()
+  some(RoadFloorEdit(kind: kind.get(), x: x.get(), y: y.get(), z: z.get(),
+    material: L.textField(edit, "material"), original: L.textField(edit, "original"),
+    cover: L.optionalTextField(edit, "cover"), slabType: L.optionalTextField(edit, "slabType"), spur: spur))
+
+proc luaReconcileRoadFloorConflict(L: PState): cint {.cdecl.} =
+  ## Use the current saved road and exact observed edit before mutating its conflict.
+  let
+    id = L.textField(1, "id")
+    hasRoads = L.kind(2) == TTABLE
+    checking = L.toBool(5)
+    receipt = roadFloorReceipt(L.toString(4))
+  if id == "" or not hasRoads or L.getfield(2, id.cstring) != TTABLE:
+    L.pushRecord(floorConflictPending)
+    return 1
+  let road = L.gettop()
+  let conflictKind = L.getfield(road, "floorConflict")
+  let
+    conflict = L.currentRoadFloorEdit(L.gettop())
+    observed = L.currentRoadFloorEdit(3)
+    sameEdit = observed.isSome and (conflict == observed or
+      (not checking and conflictKind == TNIL and receipt == roadFloorChanged and
+        L.resolveRoadFloorEdit(road, 2, 3)))
+    outcome = roadFloorConflict(receipt, checking, sameEdit)
+  case outcome
+  of floorConflictPending: discard
+  of floorConflictRecorded:
+    L.pushvalue(3)
+    L.setfield(road, "floorConflict")
+    L.pushvalue(3)
+    L.setfield(1, "floorConflict")
+  of floorConflictCleared:
+    L.pushnil()
+    L.setfield(road, "floorConflict")
+    L.pushnil()
+    L.setfield(1, "floorConflict")
+  L.pushRecord(outcome)
   1
 
 proc luaResolveRoadHalfStep(L: PState): cint {.cdecl.} =
@@ -863,6 +910,7 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)
   L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)
   L.register("nativeResolveRoadFloorEdit", luaResolveRoadFloorEdit)
+  L.register("nativeReconcileRoadFloorConflict", luaReconcileRoadFloorConflict)
   L.register("nativeResolveRoadHalfStep", luaResolveRoadHalfStep)
   L.register("nativeRoadRestoreStep", luaRoadRestoreStep)
   L.register("nativeRoadEncoding", luaRoadEncoding)
