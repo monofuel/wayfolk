@@ -424,6 +424,34 @@ do
 end
 
 do
+  local survey={x0=1,x1=1,z0=2,z1=2,lowFloor=63,highFloor=64}
+  local road={source={x=1,y=65,z=2},block='oak_slab',surface='boardwalk'}
+  local cell={['1,63,2']='oak_slab',['1,62,2']='lava'}
+  local observed={existing={['1,63,2']='oak_slab'},sharedDouble={['1,63,2']=true},sharedBottom={},confirmedFull={}}
+  local reads=nativeWideRoadSlabReads(survey,cell,road,1,observed)
+  assert(#reads==1 and reads[1].sharedFull and reads[1].y==63)
+  local function choose()
+    local surfaces={}
+    nativeAppendWideRoadSurfaces(surfaces,survey,1,cell,road,observed,{},nil,nil,nil)
+    return surfaces[1]
+  end
+  assert(not choose())
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='bottom',waterlogged=false},road.block,observed)
+  assert(not choose())
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='double',waterlogged=true},road.block,observed)
+  assert(not choose())
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='birch_slab',slabType='double',waterlogged=false},road.block,observed)
+  assert(not choose())
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='double',waterlogged=false},road.block,observed)
+  assert(choose().preferred and choose().double and choose().y==63)
+  cell['2,63,2']='lava'
+  assert(not choose())
+  cell['2,63,2']=nil
+  cell['1,63,2']='dirt'
+  assert(not choose())
+end
+
+do
   local source={x=0,y=64,z=0}
   local target={x=2,y=64,z=0}
   local centre={x=0,y=63,z=0,block='oak_slab'}

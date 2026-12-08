@@ -418,6 +418,10 @@ public final class RoadNetworkTests {
         var visitor = visitor(h, "RoadLower");
         String lower = road(h, "mill", new int[]{-3, 9}, -3, 41, 9, -1);
         String lowerId = MILL + pos(h, -3, 0, 9) + ":" + pos(h, 42, 0, 9);
+        // Reproduce the retained corridor where vanilla full slabs separate the walk from lava.
+        var coveredLava = java.util.List.of(new BlockPos(32, -2, 9), new BlockPos(33, -2, 10),
+            new BlockPos(35, -2, 9));
+        for (BlockPos cell : coveredLava) h.setBlock(cell, Blocks.LAVA);
         String name = start(h, visitor, true, lower);
         int waterBefore = water(h), bricksBefore = bricks(h);
         var oldCells = roadCells(7, 26, 3);
@@ -479,6 +483,7 @@ public final class RoadNetworkTests {
             for (int i = 0; i < 4; i++) h.assertTrue(before[i].equals(now[i]), "road identity changed across reload: " + seen[1] + " -> " + done);
             h.assertTrue(now[4].equals("complete") && now[5].equals("2"), "connector is not a completed two-wide road: " + done);
             h.assertTrue(after.equals(seen[2]), "shared step profile changed across reload: " + seen[2] + " -> " + after);
+            for (BlockPos cell : coveredLava) h.assertBlockPresent(Blocks.LAVA, cell);
             h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests')[1]; local b=settlement.get().buildings[r.buildingId]; "
                 + "return r.error==nil and r.phase=='complete' and r.buildingId=='" + ID + "' and b.state=='complete' and b.plan.material=='cobblestone'")),
                 "request lost its building or phase");

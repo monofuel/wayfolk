@@ -18,7 +18,7 @@ type
 
   ObservedRoadSurface* = object
     existing*: string
-    double*, sharedBottom*: bool
+    double*, sharedBottom*, confirmedFull*: bool
 
   WideningRoadPost* = object
     cell*: TerrainCell
@@ -26,7 +26,7 @@ type
 
   WideningObservations* = object
     existing*: Table[string, string]
-    sharedBottom*, sharedDouble*: Table[string, bool]
+    sharedBottom*, sharedDouble*, confirmedFull*: Table[string, bool]
     clear*: seq[RoadSurveyPoint]
 
   WideRoadSurvey* = object
@@ -44,6 +44,10 @@ type
 
   RoadSurveyPoint* = object
     x*, y*, z*: int
+
+  WideRoadSlabRead* = object
+    x*, y*, z*: int
+    sharedFull*: bool
 
   WideRoadSurveyPlan* = object
     targets*: seq[RoadSurveyPoint]
@@ -146,9 +150,10 @@ proc wideRoadSurface*(column: RoadColumn; band: WideRoadSurfaceBand;
       preferred = known.existing != ""
     if band.raised and y > band.sourceFloor and not preferred: continue
     if not (ground.naturalFloor or ground == "dirt_path" or preferred): continue
-    if not (blockAt((x, y + 1, z)).roadClearance and blockAt((x, y + 2, z)).roadClearance and
-        roadRecessibleGround(cell, blockAt)):
-      continue
+    if not blockAt((x, y + 1, z)).roadClearance or not blockAt((x, y + 2, z)).roadClearance: continue
+    let keptFull = preferred and ground == known.existing and known.double and known.confirmedFull and
+      roadDrySides(cell, blockAt)
+    if not keptFull and not roadRecessibleGround(cell, blockAt): continue
     let material =
       if preferred: known.existing
       elif not band.dirtPath: band.material
@@ -159,12 +164,21 @@ proc wideRoadSurface*(column: RoadColumn; band: WideRoadSurfaceBand;
         preferred: preferred, sharedBottom: known.sharedBottom, double: known.double))
 
 proc wideRoadSlabReads*(x, floor, firstZ, lastZ: int; material: string;
-    blockAt: proc(cell: TerrainCell): string): seq[RoadSurveyPoint] =
+    blockAt: proc(cell: TerrainCell): string): seq[WideRoadSlabRead] =
   ## Keep detailed slab queries on the matching source-floor blocks in this surveyed row.
   if not material.endsWith("_slab"): return
   for z in firstZ..lastZ:
     let cell: TerrainCell = (x, floor, z)
-    if blockAt(cell) == material: result.add cell.surveyPoint()
+    if blockAt(cell) == material: result.add WideRoadSlabRead(x: x, y: floor, z: z)
+
+proc wideRoadFullStepReads*(x, low, high, firstZ, lastZ: int;
+    blockAt: proc(cell: TerrainCell): string; sharedAt: proc(cell: TerrainCell): bool): seq[WideRoadSlabRead] =
+  ## Recheck a retained lower full step when the surface must bear the walk itself.
+  for z in firstZ..lastZ:
+    for y in low..high:
+      let cell: TerrainCell = (x, y, z)
+      if sharedAt(cell) and not roadRecessibleGround(cell, blockAt) and roadDrySides(cell, blockAt):
+        result.add WideRoadSlabRead(x: x, y: y, z: z, sharedFull: true)
 
 proc observedWideRoadSlab*(material, actual, shape: string; dry: bool): Option[string] =
   ## Prefer only a freshly confirmed dry bottom slab of the intended original material.
@@ -172,6 +186,10 @@ proc observedWideRoadSlab*(material, actual, shape: string; dry: bool): Option[s
     some(material)
   else:
     none(string)
+
+proc observedWideRoadFullStep*(material, actual, shape: string; dry: bool): bool =
+  ## The existing full block must still be the same dry slab before reusing it.
+  dry and material.endsWith("_slab") and roadHalfStepState(material, actual, shape, false) == halfStepDouble
 
 proc retainRoadSurfaces*(retained, original: openArray[SavedRoadTile];
     centre, observed: HashSet[string]): seq[SavedRoadTile] =

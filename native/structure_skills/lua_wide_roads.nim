@@ -567,7 +567,7 @@ proc luaProjectRoadTerrainColumn(L: PState): cint {.cdecl.} =
     L.setfield(2, surveyCellKey((x, edit.y, z)).cstring)
   0
 
-proc wideRoadSurfaceRow(L: PState; survey, cells, road, existing, sharedBottom, sharedDouble: cint;
+proc wideRoadSurfaceRow(L: PState; survey, cells, road, existing, sharedBottom, sharedDouble, confirmedFull: cint;
     x, firstZ, lastZ: int; protection: Option[WideningLandUse]): seq[RoadTile] =
   ## Select actual supported surfaces without changing either the survey or the saved road.
   let source = L.roadPointField(road, "source")
@@ -575,6 +575,7 @@ proc wideRoadSurfaceRow(L: PState; survey, cells, road, existing, sharedBottom, 
   let band = WideRoadSurfaceBand(low: L.intField(survey, "lowFloor").get(), high: L.intField(survey, "highFloor").get(),
     sourceFloor: source.get().y - 1, material: L.textField(road, "block"), raised: L.boolField(road, "raised"),
     dirtPath: L.textField(road, "surface") == "dirt_path")
+  let hasConfirmed = L.kind(confirmedFull) == TTABLE
   let hasSteps = L.getfield(road, "steps") == TTABLE
   let steps = L.gettop()
   proc blockAt(cell: RouteCell): string =
@@ -584,7 +585,8 @@ proc wideRoadSurfaceRow(L: PState; survey, cells, road, existing, sharedBottom, 
     ## Reuse recorded material only where the observed surface matched it.
     let key = cell.surveyCellKey()
     ObservedRoadSurface(existing: L.textField(existing, key.cstring), sharedBottom: L.boolField(sharedBottom, key.cstring),
-      double: L.boolField(sharedDouble, key.cstring) or (hasSteps and L.boolField(steps, key.cstring)))
+      double: L.boolField(sharedDouble, key.cstring) or (hasSteps and L.boolField(steps, key.cstring)),
+      confirmedFull: hasConfirmed and L.boolField(confirmedFull, key.cstring))
   for z in firstZ..lastZ:
     if protection.isSome:
       let
@@ -598,7 +600,7 @@ proc wideRoadSurfaceRow(L: PState; survey, cells, road, existing, sharedBottom, 
 proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
   ## Project a single selected column for the previously mounted bundle.
   let z = L.toInt(3).int
-  let row = L.wideRoadSurfaceRow(1, 4, 5, 6, 7, 8, L.toInt(2).int, z, z, none(WideningLandUse))
+  let row = L.wideRoadSurfaceRow(1, 4, 5, 6, 7, 8, 9, L.toInt(2).int, z, z, none(WideningLandUse))
   if row.len == 0: L.pushnil()
   else: L.pushRecord(row[0])
   1
@@ -610,17 +612,37 @@ proc luaWideRoadSlabReads(L: PState): cint {.cdecl.} =
   proc blockAt(cell: RouteCell): string =
     ## Look up the selected row without inventing any unobserved cells.
     L.textField(2, cell.surveyCellKey().cstring)
-  L.pushRecord(wideRoadSlabReads(L.toInt(4).int, source.get().y - 1, L.intField(1, "z0").get(),
-    L.intField(1, "z1").get(), L.textField(3, "block"), blockAt))
+  let
+    x = L.toInt(4).int
+    floor = source.get().y - 1
+    firstZ = L.intField(1, "z0").get()
+    lastZ = L.intField(1, "z1").get()
+  var reads = wideRoadSlabReads(x, floor, firstZ, lastZ, L.textField(3, "block"), blockAt)
+  if L.kind(5) == TTABLE and L.getfield(5, "sharedDouble") == TTABLE:
+    let shared = L.gettop()
+    proc sharedAt(cell: RouteCell): bool =
+      ## Require a match from the same recorded road observation.
+      L.boolField(shared, cell.surveyCellKey().cstring)
+    reads.add wideRoadFullStepReads(x, L.intField(1, "lowFloor").get(), floor - 1,
+      firstZ, lastZ, blockAt, sharedAt)
+  L.pushRecord(reads)
   1
 
 proc luaRecordWideRoadSlab(L: PState): cint {.cdecl.} =
   ## Record only the exact detailed result for this physical inspection.
   let seen = L.kind(3) == TTABLE
+  let key = L.roadPosition(2).surveyCellKey()
+  if L.boolField(2, "sharedFull"):
+    if L.kind(5) != TTABLE or L.getfield(5, "confirmedFull") != TTABLE: return 0
+    let confirmed = seen and observedWideRoadFullStep(L.textField(1, key.cstring), L.textField(3, "block"),
+      L.textField(3, "slabType"), L.provenFalse(3, "waterlogged"))
+    L.pushbool(confirmed)
+    L.setfield(-2, key.cstring)
+    return 0
   let observed = if seen: observedWideRoadSlab(L.toString(4), L.textField(3, "block"),
     L.textField(3, "slabType"), L.provenFalse(3, "waterlogged")) else: none(string)
   L.pushRecord(observed)
-  L.setfield(1, L.roadPosition(2).surveyCellKey().cstring)
+  L.setfield(1, key.cstring)
   0
 
 proc luaAppendWideRoadSurfaces(L: PState): cint {.cdecl.} =
@@ -630,8 +652,9 @@ proc luaAppendWideRoadSurfaces(L: PState): cint {.cdecl.} =
   discard L.getfield(observed, "existing")
   discard L.getfield(observed, "sharedBottom")
   discard L.getfield(observed, "sharedDouble")
+  discard L.getfield(observed, "confirmedFull")
   let last = L.gettop()
-  let surfaces = L.wideRoadSurfaceRow(2, 4, 5, last - 2, last - 1, last, L.toInt(3).int,
+  let surfaces = L.wideRoadSurfaceRow(2, 4, 5, last - 3, last - 2, last - 1, last, L.toInt(3).int,
     L.intField(2, "z0").get(), L.intField(2, "z1").get(), some(protection))
   var index = L.rawLen(1).int
   for surface in surfaces:

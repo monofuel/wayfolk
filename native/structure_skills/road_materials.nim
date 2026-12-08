@@ -276,6 +276,14 @@ proc roadClearance*(blockName: string): bool =
   ## Keep the existing road markers and blocks that permit walking clearance.
   blockName.replaceableSite or blockName == "wall_torch" or blockName.endsWith("_wall_sign")
 
+proc roadDrySides*(cell: TerrainCell; blockAt: proc(cell: TerrainCell): string): bool =
+  ## Keep the road surface and its exposed sides clear of adjacent fluid.
+  for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+    for height in 0..1:
+      if blockAt((cell.x + dx, cell.y + height, cell.z + dz)) in ["water", "lava"]:
+        return false
+  true
+
 proc roadRecessibleGround*(cell: TerrainCell; blockAt: proc(cell: TerrainCell): string): bool =
   ## Require observed foundation under at most two falling blocks and dry sides.
   var supported = false
@@ -285,12 +293,7 @@ proc roadRecessibleGround*(cell: TerrainCell; blockAt: proc(cell: TerrainCell): 
     if below notin ["sand", "gravel"]:
       supported = true
       break
-  if not supported: return false
-  for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-    for height in 0..1:
-      if blockAt((cell.x + dx, cell.y + height, cell.z + dz)) in ["water", "lava"]:
-        return false
-  true
+  supported and roadDrySides(cell, blockAt)
 
 proc roadRefillAdmission*(cell: TerrainCell, protected, recovering: bool,
     blockAt: proc(cell: TerrainCell): string): RoadFloorDecision =

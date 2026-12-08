@@ -2051,9 +2051,9 @@ function settlement.planWideRoad(road)
   local existing=observed.existing
   for _,cell in ipairs(observed.clear) do site:set(cell.x,cell.y,cell.z,nil) end
   for x=x0,x1 do
-    for _,cell in ipairs(nativeWideRoadSlabReads(survey,site.cells,road,x)) do
+    for _,cell in ipairs(nativeWideRoadSlabReads(survey,site.cells,road,x,observed)) do
       if not roadProtected(cell.x,cell.z,protection) then
-        nativeRecordWideRoadSlab(existing,cell,inspectBlock(cell.x,cell.y,cell.z),road.block)
+        nativeRecordWideRoadSlab(existing,cell,inspectBlock(cell.x,cell.y,cell.z),road.block,observed)
       end
     end
     coroutine.yield()
