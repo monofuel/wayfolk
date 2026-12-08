@@ -41,7 +41,16 @@ type
 
   PortalFrameStep* = object
     approaches*: seq[PortalPose]
-    lift*: int
+    baseY*, lift*: int
+    bounds*: PortalFootprint
+
+  PortalScaffoldRead* = object
+    cell*: Option[PortalPoint]
+    clear*: bool
+
+  PortalScaffoldOutcome* = object
+    collect*, placed*: bool
+    problem*: Option[string]
 
   PortalFrameCheckpoint* = object
     phase*: string
@@ -162,6 +171,29 @@ proc portalFrameStep*(bottom, cell: TerrainCell): PortalFrameStep =
     result.approaches.add PortalPose(x: cell.x.float64 + 0.5, y: bottom.y.float64,
       z: bottom.z.float64 + offset)
   result.lift = max(0, cell.y - bottom.y - 1)
+  result.baseY = bottom.y
+  result.bounds = PortalFootprint(x0: cell.x - 2, y0: cell.y - 1, z0: cell.z - 2,
+    x1: cell.x + 2, y1: cell.y + 2, z1: cell.z + 2)
+
+proc nextPortalScaffoldRead*(baseY, lift: int; feet: PortalPose;
+    previous: Option[PortalPoint]; observed: Option[string]): PortalScaffoldRead =
+  ## Inspect the approached column bottom-up and stop on the first unknown or obstruction.
+  if lift == 0: return PortalScaffoldRead(clear: true)
+  var y = baseY
+  if previous.isSome:
+    if observed.isNone or not observed.get().portalCover: return
+    y = previous.get().y + 1
+  if y > baseY + lift + 2: return PortalScaffoldRead(clear: true)
+  let column = feet.portalTargetCell
+  result.cell = some(PortalPoint(x: column.x, y: y, z: column.z))
+
+proc portalScaffoldOutcome*(lift: int; recovered, placed: bool;
+    problem: Option[string]): PortalScaffoldOutcome =
+  ## Resolve scaffold custody before proceeding to the next side or frame cell.
+  if not recovered:
+    return PortalScaffoldOutcome(problem: some("the owned portal scaffold still needs recovery"))
+  PortalScaffoldOutcome(collect: lift > 0, placed: placed,
+    problem: if placed: none(string) else: problem)
 
 proc portalFrameAdmission*(bottom, cell: TerrainCell; index: int; placed: bool;
     observed, failure: Option[string]): tuple[work: Option[PortalFrameAdmission], problem: string] =

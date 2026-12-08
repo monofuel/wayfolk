@@ -3,6 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields, lua_values, terrain_skills],
+  ../terrain_skills/pillars,
   ./[portal_supplies, portals]
 
 type PortalFramePlacement = object
@@ -90,9 +91,48 @@ proc luaPortalFrameOutcome(L: PState): cint {.cdecl.} =
     L.pushRecord(portalFrameOutcome(L.boolField(-1, "placed"), attempt, reason))
   1
 
+proc luaNextPortalScaffoldRead(L: PState): cint {.cdecl.} =
+  let
+    feet = PortalPose(x: L.numberField(2, "x"), z: L.numberField(2, "z"))
+    previous = if L.kind(3) == TTABLE:
+      let (x, y, z) = L.portalCell(3)
+      some(PortalPoint(x: x, y: y, z: z))
+    else: none(PortalPoint)
+    observed = if L.kind(4) == TTABLE: L.optionalTextField(4, "block") else: none(string)
+    read = nextPortalScaffoldRead(L.intField(1, "baseY").get(), L.intField(1, "lift").get(),
+      feet, previous, observed)
+  L.pushRecord(read.cell)
+  L.pushbool(read.clear)
+  2
+
+proc luaPortalScaffoldDirtReserve(L: PState): cint {.cdecl.} =
+  let outstanding = portalSupplyReserve(L.toInt(2).int, L.toInt(3).int)
+  discard L.getfield(1, "materials")
+  discard L.getfield(-1, "dirt")
+  L.pushinteger(portalSupplyReserve(L.intField(-1, "baseline").get(), outstanding))
+  1
+
+proc luaRememberPortalScaffoldBlock(L: PState): cint {.cdecl.} =
+  ## Project the already confirmed temporary placement into the descent adapter's owned set.
+  let cell = pillarCell(L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)
+  L.createtable(0, 1)
+  L.pushvalue(5)
+  L.setfield(-2, "block")
+  L.setfield(1, cell.key.cstring)
+  0
+
+proc luaPortalScaffoldOutcome(L: PState): cint {.cdecl.} =
+  let problem = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  L.pushRecord(portalScaffoldOutcome(L.intField(1, "lift").get(), L.toBool(2), L.toBool(3), problem))
+  1
+
 proc registerPortalFrame*(L: PState) =
   L.register("nativeNextPortalFrameCell", luaNextPortalFrameCell)
   L.register("nativeAdmitPortalFrameCell", luaAdmitPortalFrameCell)
   L.register("nativePortalFrameHeld", luaPortalFrameHeld)
   L.register("nativeStagePortalFramePlacement", luaStagePortalFramePlacement)
   L.register("nativePortalFrameOutcome", luaPortalFrameOutcome)
+  L.register("nativeNextPortalScaffoldRead", luaNextPortalScaffoldRead)
+  L.register("nativePortalScaffoldDirtReserve", luaPortalScaffoldDirtReserve)
+  L.register("nativeRememberPortalScaffoldBlock", luaRememberPortalScaffoldBlock)
+  L.register("nativePortalScaffoldOutcome", luaPortalScaffoldOutcome)

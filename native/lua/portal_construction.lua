@@ -5,7 +5,6 @@ local function portalOrder(id)
   local r=nativeReadAcceptedRequest(memory.get('requests') or {},id)
   if r and r.kind=='portal' then return r end
 end
-local portalCover=nativePortalCover
 function portal.plan(r)
   local selection=nativeBeginPortalSite(r)
   if not selection then return true end
@@ -85,11 +84,27 @@ local function placeFrameCell(r,index,map)
   end
 end
 
+local function raisePortalScaffold(step,retainDirt)
+  local owned={}
+  local cell,clear=nativeNextPortalScaffoldRead(step,me)
+  while cell do
+    local seen=inspectBlock(cell.x,cell.y,cell.z)
+    cell,clear=nativeNextPortalScaffoldRead(step,me,cell,seen)
+  end
+  if not clear then return owned,false end
+  for _=1,step.lift do
+    local x,y,z,item=pillarStep('^dirt$',nil,nil,retainDirt)
+    if not x then return owned,false end
+    nativeRememberPortalScaffoldBlock(owned,x,y,z,item)
+  end
+  return owned,true
+end
+
 function portal.build(r)
   local p=r.portal
   if settlement.protected(p.footprint,r.buildingId) then return false,'the portal site now overlaps protected work' end
   local function retainScaffoldDirt(item)
-    return math.max(r.materials.dirt.baseline,storage.requestedOutstanding(item,true,r.id),storage.workshopReserved(item))
+    return nativePortalScaffoldDirtReserve(r,storage.requestedOutstanding(item,true,r.id),storage.workshopReserved(item))
   end
   local previous=0
   while true do
@@ -103,32 +118,20 @@ function portal.build(r)
       local carried=tools.observe() and crafting.plainCount('obsidian')
       if nativePortalFrameHeld(r,carried)==nil then return false,'need more ordinary unreserved obsidian' end
       local placed=false
-      local problem
       local step=work.step
       for _,approach in ipairs(step.approaches) do
         if goTo(approach.x,approach.z,.15,600,nil,approach.y) then
-          local pillar,can={},true
-          local height=step.lift
-          if height>0 then
-            for y=p.y,p.y+height+2 do
-              local v=inspectBlock(math.floor(me.x),y,math.floor(me.z))
-              if not v or type(v.block)~='string' or not portalCover(v.block) then can=false;break end
-            end
-          end
-          if can then for h=1,height do
-            local x,y,z=pillarStep('^dirt$',nil,nil,retainScaffoldDirt)
-            if not x then can=false;break end
-            pillar[x..','..y..','..z]=true
-          end end
-          local map=Site.new()
-          if can and map:scan(c.x-2,c.y-1,c.z-2,c.x+2,c.y+2,c.z+2) then
+          local pillar,raised=raisePortalScaffold(step,retainScaffoldDirt)
+          local b,map=step.bounds,Site.new()
+          local problem
+          if raised and map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) then
             r,placed,problem=placeFrameCell(r,i,map)
-            p,c=r.portal,r.portal.cells[i]
+            p=r.portal
           end
-          if not pillarDown(pillar) then return false,'the owned portal scaffold still needs recovery' end
-          if height>0 then collectDrops(3) end
-          if not placed and problem then return false,problem end
-          if placed then break end
+          local outcome=nativePortalScaffoldOutcome(step,pillarDown(pillar),placed,problem)
+          if outcome.collect then collectDrops(3) end
+          if outcome.problem then return false,outcome.problem end
+          if outcome.placed then break end
         end
       end
       if not placed then return false,'cannot reach a safe visible face for the portal frame' end
