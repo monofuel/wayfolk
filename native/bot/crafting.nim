@@ -36,7 +36,7 @@ proc normalizeCraftName(raw: string): string =
   of "crafting_tables", "workbench": result = "crafting_table"
   else: discard
 
-proc recipeFor(item, woodPrefix: string): Option[RecipeSpec] =
+proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec] =
   ## Return known survival crafting ingredients for common tools and blocks.
   let planks = woodPrefix & "_planks"
   let log = woodPrefix & "_log"
@@ -58,7 +58,7 @@ proc recipeFor(item, woodPrefix: string): Option[RecipeSpec] =
   of "furnace":
     some(RecipeSpec(ingredients: @[("cobblestone", 8)], outputCount: 1, needsTable: true))
   of "torch":
-    some(RecipeSpec(ingredients: @[("coal", 1), ("stick", 1)], outputCount: 4, needsTable: false))
+    some(RecipeSpec(ingredients: @[(torchFuel, 1), ("stick", 1)], outputCount: 4, needsTable: false))
   of "bucket":
     some(RecipeSpec(ingredients: @[("iron_ingot", 3)], outputCount: 1, needsTable: true))
   of "shears":
@@ -215,7 +215,11 @@ proc planCraft(task: var BotTask, view: ActorView) =
   let logItem = task.woodPrefix & "_log"
   var totalPlanksNeeded = 0
 
-  let specOpt = recipeFor(task.targetItem, task.woodPrefix)
+  let coalAvail = countAvailable(have, task.chests, "coal")
+  let charcoalAvail = countAvailable(have, task.chests, "charcoal")
+  let torchFuel = if charcoalAvail > coalAvail: "charcoal" else: "coal"
+
+  let specOpt = recipeFor(task.targetItem, task.woodPrefix, torchFuel)
   if specOpt.isSome:
     let spec = specOpt.get()
     task.craftNeedsTable = spec.needsTable
@@ -230,6 +234,14 @@ proc planCraft(task: var BotTask, view: ActorView) =
           totalPlanksNeeded += stickBatches * 2
       elif ing.item == planks:
         totalPlanksNeeded += needTotal
+      elif task.targetItem == "torch" and ing.item in ["coal", "charcoal"]:
+        let primary = ing.item
+        let secondary = if primary == "coal": "charcoal" else: "coal"
+        let short1 = pullFromChests(task, virtualHave, primary, needTotal)
+        if short1 > 0:
+          let short2 = pullFromChests(task, virtualHave, secondary, virtualHave.getOrDefault(secondary) + short1)
+          if short2 > 0:
+            missing.add &"{short2} coal or charcoal"
       else:
         let short = pullFromChests(task, virtualHave, ing.item, needTotal)
         if short > 0:

@@ -19,9 +19,25 @@ local ACTIONS = {
 local pending = memory.get("pending_chats") or {}
 local survivalTick = -999
 local lastSpeaker = nil
+local actionInFlight = false
+local deferredDone = nil
 
 local function savePending()
   memory.set("pending_chats", pending)
+end
+
+local function speakTaskUpdate(message)
+  if not message or message == "" then return end
+  if lastSpeaker and lastSpeaker.name and lastSpeaker.name ~= "" then
+    local name = me.displayName or me.name
+    local hint = string.format(
+      "You are %s chatting casually with %s in Minecraft. Rephrase the task update below as one short, natural, friendly sentence from a teammate (no raw item underscores or coordinates unless helpful).",
+      name, lastSpeaker.name
+    )
+    reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false)
+  else
+    say(message)
+  end
 end
 
 local function findPlayer(name)
@@ -89,7 +105,9 @@ function on_agent_action(turnKey, choice, args)
     end
     local chest = args.destination or ""
     bot.harvest_trees(count, species, chest)
-    say("Task started (in progress, not finished yet): heading out to harvest " .. tostring(count) .. " logs.")
+    actionInFlight = true
+    deferredDone = nil
+    say("Heading out now to chop about " .. tostring(count) .. " logs.")
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"
     if args.x and args.y and args.z then
@@ -97,23 +115,29 @@ function on_agent_action(turnKey, choice, args)
     else
       bot.build(kind)
     end
-    say("Task started (in progress, not finished yet): building a " .. kind:gsub("_", " ") .. ".")
+    actionInFlight = true
+    deferredDone = nil
+    say("Starting on the " .. kind:gsub("_", " ") .. " now.")
   elseif choice == "craft_item" then
     local entry = args.items and args.items[1]
     local item = (entry and entry.item) or args.name or ""
     local count = (entry and entry.count) or args.count or 1
     if item == "" then
-      say("Tell me which item you'd like me to craft.")
+      say("Which item do you want me to craft?")
     else
       bot.craft(item, count, speakerName)
-      say("Task started (in progress, not finished yet): going to gather ingredients, craft " .. tostring(count) .. " " .. item .. ", and bring it over to " .. speakerName .. ".")
+      actionInFlight = true
+      deferredDone = nil
+      say("On it, going to craft " .. tostring(count) .. " " .. item:gsub("_", " ") .. " and bring it over.")
     end
   elseif choice == "smelt_item" then
     local entry = args.items and args.items[1]
     local item = (entry and entry.item) or args.name or "charcoal"
     local count = (entry and entry.count) or args.count or 8
     bot.smelt(item, count)
-    say("Task started (in progress, not finished yet): going to smelt " .. tostring(count) .. " " .. item .. " in a nearby furnace.")
+    actionInFlight = true
+    deferredDone = nil
+    say("On it, heading over to smelt " .. tostring(count) .. " " .. item:gsub("_", " ") .. ".")
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then
@@ -153,14 +177,24 @@ function on_agent_reply(turnKey, replyObj)
     if pending[i].key == intentKey then table.remove(pending, i) end
   end
   savePending()
-  if replyObj and replyObj.text and replyObj.text ~= "" then
+  local earlyDone = deferredDone
+  actionInFlight = false
+  deferredDone = nil
+  if earlyDone and earlyDone ~= "" then
+    -- Task finished or hit a missing-material check before the start reply returned;
+    -- share the real result naturally instead of a stale "on it" message.
+    speakTaskUpdate(earlyDone)
+  elseif replyObj and replyObj.text and replyObj.text ~= "" then
     say(replyObj.text)
   end
 end
 
 function on_task_done(kind, ok, message)
-  if message and message ~= "" then
-    say(message)
+  if not message or message == "" then return end
+  if actionInFlight then
+    deferredDone = message
+  else
+    speakTaskUpdate(message)
   end
 end
 

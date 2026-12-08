@@ -113,9 +113,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation: 4 else: 2))),
     stream: some(true),
     temperature: some(0.35'f32),
-    tools: some(tools),
-    tool_choice: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
-      elif job.requireObservation: "required" else: "none")),
+    tools: (if tools.len > 0: some(tools) else: none(seq[FunctionTool])),
+    tool_choice: (if tools.len > 0: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
+      elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", ChatPrompt)]))
   body.input.get().add message("user",
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -151,7 +151,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var selfOutputIndex= -1
   for round in 0..<MaxToolRounds:
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
-      body.tool_choice = some(%"none")
+      body.tools = none(seq[FunctionTool])
+      body.tool_choice = none(JsonNode)
     let encoded = responseRequestBody(body)
     let before=transcript
     let exactRequest="\n\n## Exact request JSON\n\n```json\n" & parseJson(encoded).pretty & "\n```\n"
