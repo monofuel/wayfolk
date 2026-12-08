@@ -2,12 +2,12 @@
 
 import
   std/[options, strformat, strutils],
-  ../[placement_skills, terrain_skills],
+  ../[crafting_skills, placement_skills, terrain_skills],
   ../crafting_skills/materials,
   ../observations/queries,
   ../storage_skills/supply,
   ../terrain_skills/restoration,
-  ./[building, road_records, survey]
+  ./[building, placement, road_records, survey]
 
 type
   RoadSurface* = object
@@ -59,6 +59,19 @@ type
     followUp*: Option[RoadTileAction]
     placementFloors*: seq[int]
 
+  RoadPlankApproach* = object
+    floor*, side*: int
+    positions*: seq[BlockPosition]
+    position*: BlockPosition
+
+  RoadPlankEdit* = object
+    kind*, road*, destination*, material*, original*: string
+    x*, y*, z*, before*: int
+
+  RoadPlankSettlement* = object
+    placed*, retry*: bool
+    problem*: Option[string]
+
   RoadTimber* = object
     planks*, ingredient*, field*, logField*: string
 
@@ -67,12 +80,12 @@ type
     count*: int
     timber*: RoadTimber
 
-  RoadSlabIdentity* = object
+  RoadSiteIdentity* = object
     id*, destination*, material*, route*, shoulder*, retained*, layout*: string
     target*: Option[BlockPosition]
 
   RoadSlabPreparation* = object
-    road*: RoadSlabIdentity
+    road*: RoadSiteIdentity
     supply*: MaterialSupply
     wanted*: int
     work*: Option[RoadSlabWork]
@@ -657,6 +670,10 @@ proc roadTileReadPlan*(tile: RoadMaterialTile; protected: bool): RoadTileReadPla
   if tile.sharedStep: return RoadTileReadPlan(shared: true)
   RoadTileReadPlan(bounds: @[tile.x - 2, tile.y - 3, tile.z - 2, tile.x + 2, tile.y + 3, tile.z + 2])
 
+proc roadPlankFloors(tile: RoadMaterialTile): seq[int] =
+  ## Retain the original lower then higher supported placement stance.
+  @[tile.y, tile.y + 1]
+
 proc roadTileWork*(tile: RoadMaterialTile, observed: RoadTileObservation): RoadTileWork =
   ## Choose the original surface action after a successful site scan.
   if tile.sharedStep: return RoadTileWork(action: keepRoadTile)
@@ -672,9 +689,60 @@ proc roadTileWork*(tile: RoadMaterialTile, observed: RoadTileObservation): RoadT
     return RoadTileWork(action: blockedRoadTile, reason: "path soil or headroom has changed")
   if material.endsWith("_planks"):
     if observed.surface.replaceableSite and observed.floor.naturalFloor and headroom:
-      return RoadTileWork(action: layRoadPlanks, placementFloors: @[tile.y, tile.y + 1])
+      return RoadTileWork(action: layRoadPlanks, placementFloors: tile.roadPlankFloors())
     return RoadTileWork(action: blockedRoadTile, reason: "road ground or headroom has changed")
   RoadTileWork(action: blockedRoadTile, reason: "road support has changed")
+
+proc nextRoadPlankApproach*(tile: RoadMaterialTile; actor: Feet; prior: RoadPlankApproach;
+    observed: proc(cell: TerrainCell): string): Option[RoadPlankApproach] =
+  ## Keep the side order within each floor and rank the next floor from the actor's current position.
+  var cursor = prior
+  let floors = tile.roadPlankFloors()
+  if cursor.floor notin 0..floors.len or cursor.side notin 0..cursor.positions.len: return
+  while cursor.side >= cursor.positions.len:
+    if cursor.floor >= floors.len: return
+    let feetY = floors[cursor.floor]
+    inc cursor.floor
+    cursor.side = 0
+    cursor.positions.setLen(0)
+    for (x, y, z) in sideAccessStances((tile.x, feetY, tile.z), actor, furniture, observed):
+      cursor.positions.add BlockPosition(x: x, y: y, z: z)
+  cursor.position = cursor.positions[cursor.side]
+  inc cursor.side
+  some(cursor)
+
+proc matchesRoadPlank*(tile: RoadMaterialTile; cells: openArray[SavedRoadTile]): bool =
+  ## Match the exact original block, height and lane cell in the retained road.
+  if tile.sharedStep or not tile.`block`.endsWith("_planks"): return false
+  for cell in cells:
+    if (cell.x, cell.y, cell.z, cell.`block`) == (tile.x, tile.y, tile.z, tile.`block`) and
+        not cell.double.get(false): return true
+
+proc roadPlankAdmission*(tile: RoadMaterialTile; observed: RoadTileObservation;
+    matches, protected: bool): Option[string] =
+  ## Refuse a changed route, protected column or supporting terrain before issuing a placement.
+  if not matches: return some("the plank no longer matches the retained road tile")
+  if protected: return some("road now intersects a protected building or farm")
+  let work = roadTileWork(tile, observed)
+  if work.action != layRoadPlanks:
+    return some(if work.reason.len > 0: work.reason else: "the road tile changed before placement")
+
+proc roadPlankEdit*(tile: RoadMaterialTile; road, destination, original: string; before: int): RoadPlankEdit =
+  ## Retain the exact cell, ordinary count and replacement block before the vanilla use.
+  RoadPlankEdit(kind: "lay road plank", road: road, destination: destination, material: tile.`block`,
+    x: tile.x, y: tile.y, z: tile.z, original: original, before: before)
+
+proc settleRoadPlank*(edit: RoadPlankEdit; observed: string; carried: Option[int]): RoadPlankSettlement =
+  ## Require an observed placed plank and one ordinary debit, or allow retry after a settled no-op.
+  if carried.isSome:
+    const Air = ["air", "cave_air", "void_air"]
+    let unchanged = observed.len > 0 and (observed == edit.original or (observed in Air and edit.original in Air))
+    let actual = if unchanged: "air" elif observed == edit.material: observed else: ""
+    case workstationPlacement(edit.material, actual, edit.before, carried.get())
+    of wpConfirmed: return RoadPlankSettlement(placed: true)
+    of wpUnchanged: return RoadPlankSettlement(retry: true)
+    of wpUnknown: discard
+  RoadPlankSettlement(problem: some("the road plank placement or its ordinary debit could not be confirmed"))
 
 proc roadSlabWork*(material: string, shortfall: int): Option[RoadSlabWork] =
   ## Plan only the slabs left after ordinary withdrawal, using this road's retained timber receipts.
@@ -684,7 +752,7 @@ proc roadSlabWork*(material: string, shortfall: int): Option[RoadSlabWork] =
   let timber = RoadTimber(planks: planks, ingredient: log, field: "slabPlanks", logField: "slabLogs")
   some(RoadSlabWork(item: material, count: shortfall, timber: timber))
 
-proc prepareRoadSlabSupply*(road: RoadSlabIdentity; supply: Option[MaterialSupply]; wanted: int;
+proc prepareRoadSlabSupply*(road: RoadSiteIdentity; supply: Option[MaterialSupply]; wanted: int;
     missing: Option[int]; failure: Option[string]): RoadSlabPreparation =
   ## Admit timber work only for the settled shortfall in this road's original slab supply.
   if supply.isNone or supply.get().item != road.material:
@@ -709,7 +777,7 @@ proc roadSlabTimberStep*(work: RoadSlabWork; recipe: Option[MaterialRecipeWork];
     return RoadSlabTimberStep(problem: some("the observed recipe no longer matches the road slab supply"))
   RoadSlabTimberStep(units: chosen.units, timber: some(work.timber))
 
-proc roadSlabHandoff*(plan: RoadSlabPreparation; current: RoadSlabIdentity; supply: Option[MaterialSupply];
+proc roadSlabHandoff*(plan: RoadSlabPreparation; current: RoadSiteIdentity; supply: Option[MaterialSupply];
     carried, reserved: Option[int]; beforeCraft: bool): RoadSlabHandoff =
   ## Use fresh ordinary stock only for the same road, layout and retained supply.
   if current != plan.road or supply != some(plan.supply):

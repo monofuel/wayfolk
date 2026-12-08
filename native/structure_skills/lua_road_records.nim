@@ -56,9 +56,10 @@ proc roadKeySet*(L: PState, row: cint): HashSet[string] =
 
 proc roadWalkLayout*(L: PState; road: cint): string =
   ## Include the exact lane offset and full-step positions in the saved geometry.
-  discard L.getfield(road, "offset")
-  let x = L.intField(-1, "x").get(0)
-  let z = L.intField(-1, "z").get(0)
+  var x, z: int
+  if L.getfield(road, "offset") == TTABLE:
+    x = L.intField(-1, "x").get(0)
+    z = L.intField(-1, "z").get(0)
   L.pop()
   discard L.getfield(road, "steps")
   var steps: seq[string]

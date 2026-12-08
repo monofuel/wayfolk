@@ -2784,6 +2784,70 @@ local function prepareRoad(road,destination,repairNetwork)
   return road
 end
 
+local function observeRoadPlank(pending)
+  local seen,why=inspectBlock(pending.x,pending.y,pending.z)
+  local carried=seen and tools.observe() and crafting.plainCount(pending.material)
+  local receipt=nativeSettleRoadPlank(pending,seen,carried)
+  if receipt.placed or receipt.retry then jobs.intent(nil) end
+  return receipt,why
+end
+
+function settlement.recoverRoadPlank(record)
+  local pending=record.pending
+  local road=settlement.get().roads[(record.plan or {}).road]
+  if not nativeResolveRoadPlank(road,pending) then
+    return false,"the pending plank no longer matches the retained road tile"
+  end
+  local receipt,why=observeRoadPlank(pending)
+  return receipt.placed or receipt.retry,why or receipt.problem
+end
+
+local function placeRoadPlankFrom(site,node,road,stand)
+  local x,z=stand.x+0.5,stand.z+0.5
+  if roadProtected(stand.x,stand.z) or not goTo(x,z,0.2,400) or not goTo(x,z,0.2,100,stand.y) then
+    return false
+  end
+  if not site:scan(table.unpack(site.bounds)) then return false,"road site is unavailable" end
+  local function admission()
+    return nativeRoadPlankAdmission(road,settlement.get().roads,node,site.cells,
+      roadProtected(node.x,node.z) or roadProtected(stand.x,stand.z))
+  end
+  local problem=admission()
+  if problem then return false,problem end
+  local slot,why=goalSkills.plainSlot(node.block)
+  if not slot then return false,why or "need another ordinary plank for the road tile" end
+  local before,pending
+  local function held() return storage.materialReserve(node.block) end
+  local options=ordinaryPlacementOptions(node.block,held,{slot=slot,verify=function(selected)
+    before=goalSkills.stationInventory(node.block,held(),selected)
+    local issue=admission()
+    return before~=nil and not issue,issue or (before==nil and "need another ordinary plank for the road tile" or nil)
+  end})
+  local perform=options.perform
+  options.perform=function(selected,replaces,px,py,pz)
+    pending=nativeStageRoadPlank(road,node,replaces,before)
+    jobs.intent(pending)
+    return perform(selected,replaces,px,py,pz)
+  end
+  local _,reason=placeAt(site,node.x,node.y,node.z,"^"..node.block.."$",options)
+  if not pending then return false,reason end
+  local receipt,observationIssue=observeRoadPlank(pending)
+  if receipt.placed then return true end
+  if receipt.retry then return false end
+  return false,observationIssue or receipt.problem
+end
+
+local function layRoadPlanks(site,node,road,_,destination)
+  status("building the path to " .. (road.label or destination))
+  local attempt=nativeNextRoadPlankApproach(node,site.cells,me)
+  while attempt do
+    local placed,why=placeRoadPlankFrom(site,node,road,attempt.position)
+    if placed or why then return placed,why end
+    attempt=nativeNextRoadPlankApproach(node,site.cells,me,attempt)
+  end
+  return false,"cannot place a road tile"
+end
+
 local roadTileActions={
   keepRoadTile=function() return true end,
   recessRoadSlab=recessRoadTile,
@@ -2798,16 +2862,7 @@ local roadTileActions={
     if not ok then return false,reason or "cannot flatten a road tile" end
     return true
   end,
-  layRoadPlanks=function(site,node,road,work,destination)
-    status("building the path to " .. (road.label or destination))
-    local protection = {buildings = settlement.get().buildings, farm = memory.get("farm")}
-    local allowed = function(x, z) return not roadProtected(x, z, protection) end
-    local pattern="^" .. node.block .. "$"
-    for _,floor in ipairs(work.placementFloors) do
-      if placeFurniture(site,node.x,node.y,node.z,pattern,floor,allowed) then return true end
-    end
-    return false,"cannot place a road tile"
-  end,
+  layRoadPlanks=layRoadPlanks,
 }
 
 local function observeRoadFooting(target)

@@ -128,10 +128,10 @@ proc luaRoadSlabWork(L: PState): cint {.cdecl.} =
   L.pushRecord(roadSlabWork(L.toString(1), L.toInt(2).int))
   1
 
-proc readSlabRoad(L: PState; index: cint; planned = false): RoadSlabIdentity =
+proc roadSiteIdentity(L: PState; index: cint; planned = false): RoadSiteIdentity =
   if L.kind(index) != TTABLE: return
   let row = L.absIndex(index)
-  result = RoadSlabIdentity(id: L.textField(row, "id"), destination: L.textField(row, "destination"),
+  result = RoadSiteIdentity(id: L.textField(row, "id"), destination: L.textField(row, "destination"),
     route: L.textField(row, "route"), shoulder: L.textField(row, "shoulder"),
     retained: L.textField(row, "retained"))
   if planned:
@@ -146,7 +146,7 @@ proc readSlabRoad(L: PState; index: cint; planned = false): RoadSlabIdentity =
 proc luaPrepareRoadSlabSupply(L: PState): cint {.cdecl.} =
   ## Decode the saved road and the actual ordinary withdrawal result.
   let failure = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
-  L.pushRecord(prepareRoadSlabSupply(L.readSlabRoad(1), L.retainedMaterialSupply(2),
+  L.pushRecord(prepareRoadSlabSupply(L.roadSiteIdentity(1), L.retainedMaterialSupply(2),
     L.toInt(3).int, L.materialCount(4), failure))
   1
 
@@ -166,12 +166,12 @@ proc luaRoadSlabTimberStep(L: PState): cint {.cdecl.} =
 proc luaRoadSlabHandoff(L: PState): cint {.cdecl.} =
   ## Match the retained supply and road before using the latest observed ordinary count.
   discard L.getfield(1, "road")
-  let road = L.readSlabRoad(-1, planned = true)
+  let road = L.roadSiteIdentity(-1, planned = true)
   L.pop()
   discard L.getfield(1, "supply")
   let supply = L.retainedMaterialSupply(-1)
   L.pop()
-  let current = L.readSlabRoad(2)
+  let current = L.roadSiteIdentity(2)
   var actual: Option[MaterialSupply]
   if L.kind(2) == TTABLE:
     discard L.getfield(2, "slabSupply")
@@ -196,16 +196,95 @@ proc luaRoadTileReadPlan(L: PState): cint {.cdecl.} =
   L.pushRecord(roadTileReadPlan(tile, protected))
   1
 
-proc luaRoadTileWork(L: PState): cint {.cdecl.} =
-  ## Read the exact planned cell and its vertical neighbors from the successful site scan.
-  let tile = L.roadMaterialTile(1)
+proc roadTileObservation(L: PState; cells: cint; tile: RoadMaterialTile): RoadTileObservation =
+  ## Read the exact planned cell and vertical neighbors from an observed site.
   proc blockAt(y: int): string =
     let key = SavedRoadTile(x: tile.x, y: y, z: tile.z).positionKey()
-    L.textField(2, key.cstring)
-
-  let observed = RoadTileObservation(surface: blockAt(tile.y), floor: blockAt(tile.y - 1),
+    L.textField(cells, key.cstring)
+  RoadTileObservation(surface: blockAt(tile.y), floor: blockAt(tile.y - 1),
     body: blockAt(tile.y + 1), head: blockAt(tile.y + 2))
+
+proc luaRoadTileWork(L: PState): cint {.cdecl.} =
+  ## Keep the actual tile action bound to the observed site.
+  let tile = L.roadMaterialTile(1)
+  let observed = L.roadTileObservation(2, tile)
   L.pushRecord(roadTileWork(tile, observed))
+  1
+
+proc luaNextRoadPlankApproach(L: PState): cint {.cdecl.} =
+  ## Continue the retained sides before ranking candidates on the next supported floor.
+  var cursor: RoadPlankApproach
+  if L.kind(4) == TTABLE:
+    cursor.floor = L.intField(4, "floor").get()
+    cursor.side = L.intField(4, "side").get()
+    if L.getfield(4, "positions") == TTABLE:
+      let positions = L.gettop()
+      for index in 1..L.rawLen(positions).int:
+        discard L.geti(positions, index)
+        let point = L.observedPosition(-1)
+        if point.isSome: cursor.positions.add point.get()
+        L.pop()
+    L.pop()
+  let actor = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+  proc observed(cell: TerrainCell): string =
+    let key = SavedRoadTile(x: cell.x, y: cell.y, z: cell.z).positionKey()
+    L.textField(2, key.cstring)
+  L.pushRecord(nextRoadPlankApproach(L.roadMaterialTile(1), actor, cursor, observed))
+  1
+
+proc otherRoadAt(L: PState; roads: cint; ownId: string; tile: RoadMaterialTile): bool =
+  ## Preserve a cell shared with another completed lane even if it became empty after the survey.
+  L.pushnil()
+  while L.next(roads) != 0:
+    if L.kind(-1) == TTABLE and L.toString(-2) != ownId and L.textField(-1, "state") == "complete":
+      for cell in L.recordedRoad(-1, includeSteps = false):
+        if (cell.x, cell.y, cell.z) == (tile.x, tile.y, tile.z):
+          L.pop(2)
+          return true
+    L.pop()
+
+proc luaRoadPlankAdmission(L: PState): cint {.cdecl.} =
+  ## Check the current layout, shared lanes and fresh terrain before a road plank can be spent.
+  let
+    expected = L.roadSiteIdentity(1)
+    tile = L.roadMaterialTile(3)
+    observed = L.roadTileObservation(4, tile)
+    protected = L.toBool(5)
+  var matches = false
+  if L.getfield(2, expected.id.cstring) == TTABLE:
+    let row = L.gettop()
+    matches = expected == L.roadSiteIdentity(row) and matchesRoadPlank(tile, L.recordedRoad(row)) and
+      not L.otherRoadAt(2, expected.id, tile)
+  L.pushRecord(roadPlankAdmission(tile, observed, matches, protected))
+  1
+
+proc readRoadPlankEdit(L: PState; row: cint): RoadPlankEdit =
+  ## Decode the saved placement with its original observed material and ordinary count.
+  RoadPlankEdit(kind: L.textField(row, "kind"), road: L.textField(row, "road"),
+    destination: L.textField(row, "destination"),
+    material: L.textField(row, "material"), original: L.textField(row, "original"),
+    x: L.intField(row, "x").get(), y: L.intField(row, "y").get(), z: L.intField(row, "z").get(),
+    before: L.intField(row, "before").get(-1))
+
+proc luaStageRoadPlank(L: PState): cint {.cdecl.} =
+  ## Create an owned edit only immediately before real placement.
+  L.pushRecord(roadPlankEdit(L.roadMaterialTile(2), L.textField(1, "id"), L.textField(1, "destination"),
+    L.toString(3), L.toInt(4).int))
+  1
+
+proc luaSettleRoadPlank(L: PState): cint {.cdecl.} =
+  ## Reconcile the world block and ordinary debit without guessing a failed observation.
+  let observed = if L.kind(2) == TTABLE: L.textField(2, "block") else: ""
+  L.pushRecord(settleRoadPlank(L.readRoadPlankEdit(1), observed, L.materialCount(3)))
+  1
+
+proc luaResolveRoadPlank(L: PState): cint {.cdecl.} =
+  ## Use only a pending action that belongs to the job's exact retained road and material.
+  let edit = L.readRoadPlankEdit(2)
+  let tile = RoadMaterialTile(x: edit.x, y: edit.y, z: edit.z, `block`: edit.material)
+  L.pushbool(L.kind(1) == TTABLE and edit.kind == "lay road plank" and edit.before > 0 and
+    edit.road == L.textField(1, "id") and edit.destination == L.textField(1, "destination") and
+    matchesRoadPlank(tile, L.recordedRoad(1)))
   1
 
 proc registerRoadMaterials*(L: PState) =
@@ -221,3 +300,8 @@ proc registerRoadMaterials*(L: PState) =
   L.register("nativeRoadSlabHandoff", luaRoadSlabHandoff)
   L.register("nativeRoadTileReadPlan", luaRoadTileReadPlan)
   L.register("nativeRoadTileWork", luaRoadTileWork)
+  L.register("nativeNextRoadPlankApproach", luaNextRoadPlankApproach)
+  L.register("nativeRoadPlankAdmission", luaRoadPlankAdmission)
+  L.register("nativeStageRoadPlank", luaStageRoadPlank)
+  L.register("nativeSettleRoadPlank", luaSettleRoadPlank)
+  L.register("nativeResolveRoadPlank", luaResolveRoadPlank)

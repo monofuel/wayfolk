@@ -352,6 +352,7 @@ local recoveryActions={
   recoverExcavationRefill=function(record) return jobs.recoverExcavationRefill(record) end,
   recoverRoadPost=function(record) return settlement.recoverRoadPost(record) end,
   recoverOldRoadPost=function(record) return settlement.recoverOldRoadPost(record) end,
+  recoverRoadPlank=function(record) return settlement.recoverRoadPlank(record) end,
 }
 
 function jobs.reconcile(record, depth)
@@ -418,6 +419,10 @@ function reload_validate()
   end
   if pending and pending.kind=="complete road half-step" then
     assert(settlement and type(settlement.recoverHalfStep)=="function","the pending road half-step has no compatible handler")
+  end
+  if pending and pending.kind=="lay road plank" then
+    assert(settlement and type(settlement.recoverRoadPlank)=="function",
+      "the pending road plank has no compatible handler")
   end
   if pending and (pending.kind=="flattening road soil" or pending.kind=="remove raised road" or
       pending.kind=="restore lower road floor" or
