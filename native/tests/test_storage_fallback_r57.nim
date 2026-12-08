@@ -49,7 +49,7 @@ spare=function()
  local items=stored>0 and {{item='wheat',count=stored,slot=0,maxCount=64,custom=false}} or {}
  return {block='chest',containerSlots=27,items=items}
 end
-inspectBlock=function(x) inspections=inspections+1;if unavailable then return nil,'unobserved' end;return x==B.x and (capacityB>0 and spare() or full()) or full() end
+inspectBlock=function(x) inspections=inspections+1;inspectedX=x;if unavailable then return nil,'unobserved' end;return x==B.x and (capacityB>0 and spare() or full()) or full() end
 interactBlock=function(kind,x,y,z,args)
  assert(kind=='transfer' and args.direction=='deposit' and args.item=='wheat')
  local moved=x==B.x and math.min(args.count,carried,capacityB) or 0
@@ -77,7 +77,7 @@ if paramCount()>0 and paramStr(1)=="--unknown-only":
   policy.shutdown()
   quit(0)
 scenario("same-home fallback","","assert(storage.put('food','^wheat$',8))",
-  "assert(carried==0 and stored==8 and #visits==2 and visits[1]==1 and visits[2]==3);assert(not storage.pendingCategory(),'successful local fallback retained urgent capacity work')")
+  "assert(carried==0 and stored==8 and #visits==1 and visits[1]==3,'a known full chest delayed the spare');assert(not storage.pendingCategory(),'successful local fallback retained urgent capacity work')")
 scenario("owned-receipt fallback and unknown remote",
   "loaded={A,B,C};local read=inspectBlock;inspectBlock=function(x,...) if x==C.x then return nil,'unobserved' end;return read(x,...) end",
   "assert(jobs.transfer('capacity_fixture',A,'wheat','deposit',8)==0);assert(jobs.transfer('capacity_fixture',B,'wheat','deposit',8)==8)",
@@ -99,8 +99,8 @@ scenario("known-full other building remains pending",
   "loaded={A,B,C};storage.observeCapacity('food',C,full())",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food' and memory.get('storage_capacity_sources').food.x==41)")
-scenario("ordinary success needs no new capacity observation","loaded={B}",
+scenario("ordinary success only inspects the reached destination","loaded={B}",
   "assert(storage.put('food','^wheat$',8))",
-  "assert(carried==0 and stored==8 and inspections==0 and not storage.pendingCategory())")
+  "assert(carried==0 and stored==8 and inspections==1 and inspectedX==B.x and not storage.pendingCategory())")
 policy.shutdown()
 echo "All9 storage fallback/capacity/custody controls passed; no physical travel claim."

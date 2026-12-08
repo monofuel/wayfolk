@@ -4,7 +4,7 @@ import
   std/options,
   ../[crafting_skills, lua53, lua_fields, terrain_skills],
   ../terrain_skills/lua_box,
-  ./[chest_places, furnishing]
+  ./[chest_places, furnishing, lua_capacity_network]
 
 proc cells(L: PState, list: cint): seq[TerrainCell] =
   ## Read positions of the recorded road and door cells at this level.
@@ -159,6 +159,23 @@ proc luaSettleCapacityChest(L: PState): cint {.cdecl.} =
   L.pushbool(settled)
   1
 
+proc luaChangeCapacitySite(L: PState): cint {.cdecl.} =
+  ## Commit only the accepted retry or the pressure from releasing an unplaced site.
+  let current = L.capacityPlan(1)
+  let (change, attempts) = changeCapacitySite(current, L.capacityPlan(2), L.toBool(7))
+  case change
+  of capacitySiteUnchanged: discard
+  of capacitySiteRetry:
+    L.pushinteger(attempts)
+    L.setfield(1, "attempts")
+  of capacitySiteRelease, capacitySiteCooldown:
+    L.pushbool(true)
+    L.setfield(3, current.category.cstring)
+    if change == capacitySiteCooldown:
+      L.writeCapacitySurveyBlock(4, current.category, L.toInt(5), some(L.toString(6)))
+  L.pushstring($change)
+  1
+
 proc registerChestPlaces*(L: PState) =
   ## Share the same observed chest layout constraints across ordinary tasks.
   L.register("nativeChestSites", luaChestSites)
@@ -173,3 +190,4 @@ proc registerChestPlaces*(L: PState) =
   L.register("nativeStartCapacityChest", luaStartCapacityChest)
   L.register("nativeVerifyCapacityChest", luaVerifyCapacityChest)
   L.register("nativeSettleCapacityChest", luaSettleCapacityChest)
+  L.register("nativeChangeCapacitySite", luaChangeCapacitySite)

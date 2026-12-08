@@ -105,6 +105,65 @@ proc luaReachedStorageCapacity(L: PState): cint {.cdecl.} =
   L.pushRecord(reachedCapacity(L.toBool(1), full, L.toBool(3)))
   1
 
+proc capacityBlockedAt(L: PState, row: cint): Option[int64] =
+  ## Missing survey timestamps do not establish an active cooldown.
+  if L.kind(row) == TTABLE:
+    let tick = L.intField(row, "tick")
+    if tick.isSome: return some(tick.get().int64)
+
+proc readCapacityBlockedAt(L: PState, rows: cint, category: string): Option[int64] =
+  ## Read the category's original timestamp without deriving a new clock.
+  if L.kind(rows) == TTABLE:
+    discard L.getfield(rows, category.cstring)
+    result = L.capacityBlockedAt(-1)
+    L.pop()
+
+proc writeCapacitySurveyBlock*(L: PState, rows: cint, category: string, tick: int64, reason: Option[string]) =
+  ## Keep the existing category-to-survey-record shape.
+  if reason.isSome: L.pushRecord(CapacitySurveyBlock(tick: tick, reason: reason.get()))
+  else: L.pushnil()
+  L.setfield(rows, category.cstring)
+
+proc luaStorageSurveyCooling(L: PState): cint {.cdecl.} =
+  ## Check the saved block against the actor's current tick.
+  L.pushbool(capacitySurveyCooling(L.capacityBlockedAt(1), L.toInt(2)))
+  1
+
+proc luaSetStorageSurveyBlock(L: PState): cint {.cdecl.} =
+  ## Write or clear only the named category's survey block.
+  let reason = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  L.writeCapacitySurveyBlock(1, L.toString(2), L.toInt(3), reason)
+  0
+
+proc truthyCapacityEntry(L: PState, rows: cint, category: string): bool =
+  ## Read the existing boolean pressure or an unresolved receipt.
+  if L.kind(rows) != TTABLE: return false
+  discard L.getfield(rows, category.cstring)
+  result = L.toBool(-1)
+  L.pop()
+
+proc luaPendingStorageCategory(L: PState): cint {.cdecl.} =
+  ## Retain the configured category order and the current placement priority.
+  var active: CapacityCategory
+  var planned = false
+  if L.kind(2) == TTABLE:
+    active.name = L.textField(2, "category")
+    active.blockedAt = L.readCapacityBlockedAt(5, active.name)
+    planned = L.textField(2, "phase") == "planned"
+  var categories: seq[CapacityCategory]
+  var row = 1
+  while L.geti(1, row) == TSTRING:
+    let name = L.toString(-1)
+    categories.add CapacityCategory(name: name, needed: L.truthyCapacityEntry(3, name),
+      unresolved: L.truthyCapacityEntry(4, name), blockedAt: L.readCapacityBlockedAt(5, name))
+    L.pop()
+    inc row
+  L.pop()
+  let category = pendingCapacityCategory(active, planned, L.toBool(6), categories, L.toInt(7))
+  if category == "": L.pushnil()
+  else: L.pushstring(category)
+  1
+
 proc registerStorageNetwork*(L: PState) =
   L.register("nativeStorageWorksite", luaStorageWorksite)
   L.register("nativeStorageDepositPreference", luaStorageDepositPreference)
@@ -115,3 +174,6 @@ proc registerStorageNetwork*(L: PState) =
   L.register("nativeStorageExpansionOrder", luaStorageExpansionOrder)
   L.register("nativeStorageCapacityObservation", luaStorageCapacityObservation)
   L.register("nativeReachedStorageCapacity", luaReachedStorageCapacity)
+  L.register("nativeStorageSurveyCooling", luaStorageSurveyCooling)
+  L.register("nativeSetStorageSurveyBlock", luaSetStorageSurveyBlock)
+  L.register("nativePendingStorageCategory", luaPendingStorageCategory)

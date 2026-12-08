@@ -226,19 +226,28 @@ public class StorageOverflowTests {
 
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullHomeUsesExistingSharedStoreWithOwnedPlacementAndReload(GameTestHelper h) {
-        capacity(h, false, false);
+        capacity(h, ExpansionCase.ANNEX);
     }
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullFloorUsesUpperChestWithoutBlockingLowerStorage(GameTestHelper h) {
-        capacity(h, true, false);
+        capacity(h, ExpansionCase.UPPER);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 8000, batch = "storage_capacity_changed_slot")
     public static void expansionRechecksAnOrdinaryChestAfterAHotbarChange(GameTestHelper h) {
-        capacity(h, true, true);
+        capacity(h, ExpansionCase.CHANGED_SLOT);
     }
 
-    private static void capacity(GameTestHelper h, boolean stacked, boolean changeSlot) {
+    static void obstructedSiteRetainsPressureAndUsesAnotherCell(GameTestHelper h) {
+        capacity(h, ExpansionCase.OBSTRUCTED_SITE);
+    }
+
+    private enum ExpansionCase { ANNEX, UPPER, CHANGED_SLOT, OBSTRUCTED_SITE }
+
+    private static void capacity(GameTestHelper h, ExpansionCase scenario) {
+        boolean stacked = scenario == ExpansionCase.UPPER || scenario == ExpansionCase.CHANGED_SLOT;
+        boolean changeSlot = scenario == ExpansionCase.CHANGED_SLOT;
+        boolean obstructSite = scenario == ExpansionCase.OBSTRUCTED_SITE;
         WayfolkTests.floor(h);house(h,1,5);house(h,9,13);
         BlockPos food=new BlockPos(2,1,2);
         // The annex control has no usable upper tier either; keep the lower lid clear.
@@ -325,10 +334,36 @@ public class StorageOverflowTests {
               return originalPlace(site,x,y,z,pattern,options)
             end
             """;
+        if (obstructSite) policy += """
+            local prepare=storage.capacityFixtures
+            storage.capacityFixtures=function(p)
+              local wanted,why=prepare(p)
+              assert(wanted,why)
+              local source=%s
+              source.item='wheat'
+              assert(nativeSameStorageCapacitySource(source,memory.get('storage_capacity_sources').food))
+              assert(storage.pendingCategory()=='food')
+              if not memory.get('r80_obstructed') then
+                memory.set('r80_obstructed',p.x..','..p.y..','..p.z)
+                waitTicks(4)
+              end
+              return wanted,why
+            end
+            """.formatted(pos(a));
         String err=dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name,policy);h.assertTrue(err.isEmpty(),"policy: "+err);
         boolean[] reload={false},released={false};int before=ReloadCoordinator.generation();
         int[] changed={-1};
+        BlockPos[] obstruction = {null};
         h.onEachTick(() -> {
+            if (obstructSite && obstruction[0] == null) {
+                String cell = lua(name, "memory.get('r80_obstructed')");
+                if (cell.matches("-?\\d+,-?\\d+,-?\\d+")) {
+                    String[] xyz = cell.split(",");
+                    obstruction[0] = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
+                    h.assertTrue(h.getLevel().getBlockState(obstruction[0]).isAir(), "the selected site was already obstructed");
+                    h.getLevel().setBlockAndUpdate(obstruction[0], Blocks.COBBLESTONE.defaultBlockState());
+                }
+            }
             if (changeSlot && changed[0] < 0) {
                 String selected = lua(name, "memory.get('r80_changed_slot')");
                 if (selected.matches("[0-8]")) {
@@ -360,6 +395,12 @@ public class StorageOverflowTests {
                 String cell=lua(name,"for _,c in ipairs(settlement.get().buildings."+storeId+".furniture or {}) do "
                     +"if c.category=='food' then return c.x..','..c.y..','..c.z end end");
                 String[] xyz=cell.split(",");BlockPos added=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
+                if (obstructSite) {
+                    h.assertTrue(obstruction[0] != null && !added.equals(obstruction[0]),
+                        "capacity did not choose an alternate site");
+                    h.assertTrue(h.getLevel().getBlockState(obstruction[0]).is(Blocks.COBBLESTONE),
+                        "capacity overwrote the obstructing block");
+                }
                 if(stacked) {
                     h.assertTrue(added.equals(a.above()),"capacity did not use the lower chest's upper tier");
                     h.assertTrue(lua(name,"return #memory.get('shared_storage')==1").equals("true"),
@@ -376,7 +417,8 @@ public class StorageOverflowTests {
                 h.assertTrue(label,"new capacity lacks its actual food label");
                 String pool=stacked?"not ((memory.get('storage_overflow') or {}).food or {}).home":"memory.get('storage_overflow').food.home=='requested_store_5'";
                 h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and "+pool+" and not (memory.get('storage_capacity_needed') or {}).food and memory.get('__transfer')==nil and next(memory.get('storage') or {})==nil").equals("true"),"assignment/pressure/receipt custody did not survive");
-                System.out.println("PASS storage-overflow actual "+(stacked?"upper tier/both lids usable":"shared annex")+"/newChest1/labeled/deposited8/reload/old containers fullNBT/raw4+named2+namedChest1 preserved");
+                String site = stacked ? "upper tier/both lids usable" : obstructSite ? "alternate annex cell/obstruction preserved" : "shared annex";
+                System.out.println("PASS storage-overflow actual "+site+"/newChest1/labeled/deposited8/reload/old containers fullNBT/raw4+named2+namedChest1 preserved");
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }
         });

@@ -32,7 +32,18 @@ type
     available*, sortable*: bool
     reason*: string
 
+  CapacityCategory* = object
+    name*: string
+    needed*, unresolved*: bool
+    blockedAt*: Option[int64]
+
+  CapacitySurveyBlock* = object
+    tick*: int64
+    reason*: string
+
   RankedWorksite = tuple[id: string, priority: int, distance: int64]
+
+const StorageSurveyCooldownTicks = 6000'i64
 
 proc active(site: StorageWorksite): bool =
   site.planned and site.state in ["complete", "existing"]
@@ -98,6 +109,22 @@ proc reachedCapacity*(reached: bool, full: Option[bool], sortable: bool): Reache
   if not reached: return ReachedCapacity(reason: "cannot inspect storage capacity safely")
   if full.isNone: return ReachedCapacity(reason: "storage capacity observation is incomplete")
   if not full.get(): return ReachedCapacity(available: true, sortable: sortable)
+
+proc capacitySurveyCooling*(blockedAt: Option[int64], tick: int64): bool =
+  ## Retry once the elapsed time reaches the existing cooldown.
+  blockedAt.isSome and blockedAt.get() <= tick and tick - blockedAt.get() < StorageSurveyCooldownTicks
+
+proc pendingCapacityCategory*(active: CapacityCategory, planned, balancing: bool,
+    categories: openArray[CapacityCategory], tick: int64): string =
+  ## Resolve active placements first, otherwise pick the next eligible capacity category.
+  if balancing: return "stone"
+  if active.name != "" and (not planned or not capacitySurveyCooling(active.blockedAt, tick)):
+    return active.name
+  for category in categories:
+    if category.needed and not category.unresolved and category.name != active.name and
+        not capacitySurveyCooling(category.blockedAt, tick):
+      return category.name
+  active.name
 
 proc expansionOrder*(network: StorageNetwork, source: Option[tuple[x, z: int]],
     nearX, nearZ: int): StorageExpansionOrder =

@@ -1253,17 +1253,9 @@ end
 -- an unresolved placement.
 function storage.pendingCategory()
   local balance=memory.get("storage_balance")
-  if balance and not balance.purpose then return "stone" end
-  local function cooling(category) return storage.surveyCooling and storage.surveyCooling(category) end
-  local active=memory.get("storage_expansion")
-  if active and (active.phase~="planned" or not cooling(active.category)) then return active.category end
-  local pending=memory.get("storage_capacity_needed") or {}
-  local unresolved=memory.get("storage_expansion_unresolved") or {}
-  for _,category in ipairs(storage.categories) do
-    if pending[category] and not unresolved[category] and not cooling(category) and
-        not (active and active.category==category) then return category end
-  end
-  return active and active.category
+  return nativePendingStorageCategory(storage.categories,memory.get("storage_expansion"),
+    memory.get("storage_capacity_needed"),memory.get("storage_expansion_unresolved"),
+    memory.get("storage_expansion_blocked"),balance and not balance.purpose,tick)
 end
 
 function storage.workshopReserved(item,observed)

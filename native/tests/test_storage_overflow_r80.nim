@@ -8,7 +8,7 @@ if paramCount()==0:
       "pool-linked", "pool-unlinked", "pool-other-category", "pool-private", "pool-cycle", "pool-missing", "pool-cold",
       "chest-plain", "chest-reserved", "chest-custom-only", "chest-unknown", "chest-hotbar",
       "stacked", "stack-ceiling", "stack-unknown", "stack-changed",
-      "capacity-visible-full", "capacity-unobserved-full", "capacity-unreachable-spare"]:
+      "capacity-visible-full", "capacity-unobserved-full", "capacity-unreachable-spare", "retry-category"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -31,6 +31,42 @@ w.write(folkSlot(0)+FolkPosY,64.0)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
 let scenario=paramStr(1)
+if scenario=="retry-category":
+  discard lua("""
+  local plan={phase='planned',category='food',x=1,y=64,z=2}
+  local expected={phase='planned',category='food',x=1,y=64,z=2}
+  local needed,blocked={metals=true},{wood={tick=5,reason='wood blocked'}}
+  local function update(failed,p)
+    return nativeChangeCapacitySite(p or plan,expected,needed,blocked,20,'site blocked',failed)
+  end
+  assert(update(true,{phase='planned',category='food',x=3,y=64,z=2})=='capacitySiteUnchanged')
+  assert(update(true,{phase='placed',category='food',x=1,y=64,z=2})=='capacitySiteUnchanged')
+  assert(not needed.food and blocked.wood.reason=='wood blocked')
+  for attempts=1,2 do
+    assert(update(true)=='capacitySiteRetry' and plan.attempts==attempts)
+    assert(not needed.food and not blocked.food)
+    expected.attempts=attempts
+  end
+  assert(update(true)=='capacitySiteCooldown' and needed.food and needed.metals)
+  assert(blocked.food.tick==20 and blocked.food.reason=='site blocked' and blocked.wood.tick==5)
+  assert(not nativeStorageSurveyCooling(blocked.food,19))
+  assert(nativeStorageSurveyCooling(blocked.food,6019) and not nativeStorageSurveyCooling(blocked.food,6020))
+  assert(update(false)=='capacitySiteRelease' and blocked.food.tick==20)
+  local categories={'wood','stone','food','tools','metals','inbox'}
+  assert(nativePendingStorageCategory(categories,plan,needed,{},blocked,false,21)=='metals')
+  assert(nativePendingStorageCategory(categories,plan,needed,{},blocked,false,6020)=='food')
+  assert(nativePendingStorageCategory(categories,nil,needed,{food={phase='placing'}},blocked,false,6020)=='metals')
+  assert(nativePendingStorageCategory(categories,plan,needed,{metals={}},blocked,false,21)=='food')
+  plan.phase='placing'
+  assert(nativePendingStorageCategory(categories,plan,needed,{},blocked,false,21)=='food')
+  assert(nativePendingStorageCategory(categories,plan,needed,{},blocked,true,21)=='stone')
+  assert(not nativePendingStorageCategory(categories,nil,{},nil,nil,false,21))
+  nativeSetStorageSurveyBlock(blocked,'food',22,nil)
+  assert(not blocked.food and blocked.wood.reason=='wood blocked')
+  """)
+  policy.shutdown()
+  echo "PASS ",scenario
+  quit(0)
 discard lua("""
 tasks.cancel();scenario='SCENARIO';visits={}
 inv={{slot=0,item='raw_iron',count=4,custom=false,maxDamage=0},{slot=1,item='iron_pickaxe',count=1,custom=true,customName='kept'}}

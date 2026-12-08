@@ -41,7 +41,12 @@ type
     schema*, target*, beforeTotal*, beforeOrdinary*, attempts*: Option[int]
     stand*: CapacityChestStand
 
-const Directions = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+  CapacitySiteChange* = enum
+    capacitySiteUnchanged, capacitySiteRetry, capacitySiteRelease, capacitySiteCooldown
+
+const
+  Directions = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+  StorageSiteAttempts = 3
 
 proc requestedChestDeficit*(requested, placed, initial, carried: int): int =
   ## Acquire the remaining ordinary parts, leaving the actor's baseline intact.
@@ -99,6 +104,15 @@ proc capacityChestSettled*(plan: var CapacityChestPlan, outcome: WorkstationPlac
   plan.beforeTotal = none(int)
   plan.beforeOrdinary = none(int)
   true
+
+proc changeCapacitySite*(current, expected: CapacityChestPlan, failedAttempt: bool):
+    tuple[change: CapacitySiteChange, attempts: int] =
+  ## Release or retry only the same unplaced site, preserving completed or ambiguous placements.
+  if current.phase != "planned" or current != expected: return (capacitySiteUnchanged, 0)
+  if not failedAttempt: return (capacitySiteRelease, 0)
+  let attempts = current.attempts.get(0)
+  if attempts >= StorageSiteAttempts - 1: return (capacitySiteCooldown, StorageSiteAttempts)
+  (capacitySiteRetry, attempts + 1)
 
 proc capacityChestReceipt*(blockName: string, empty: bool, slots: int,
     beforeTotal, currentTotal: int64, beforeOrdinary: Option[int], currentOrdinary: int): WorkstationPlacement =

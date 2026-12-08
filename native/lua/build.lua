@@ -841,18 +841,13 @@ function labelStorage(house,only)
   return true
 end
 
-local STORAGE_SURVEY_COOLDOWN=6000
-local STORAGE_SITE_ATTEMPTS=3
-
--- True while a failed capacity survey for the category is cooling down.
 function storage.surveyCooling(category)
-  local blocked=(memory.get("storage_expansion_blocked") or {})[category]
-  return blocked~=nil and blocked.tick<=tick and tick-blocked.tick<STORAGE_SURVEY_COOLDOWN
+  return nativeStorageSurveyCooling((memory.get("storage_expansion_blocked") or {})[category],tick)
 end
 
 local function surveyBlocked(category,reason)
   local blocked=memory.get("storage_expansion_blocked") or {}
-  blocked[category]=reason and {tick=tick,reason=reason} or nil
+  nativeSetStorageSurveyBlock(blocked,category,tick,reason)
   memory.set("storage_expansion_blocked",blocked)
 end
 
@@ -874,22 +869,27 @@ local function storageReservedCells()
   return cells
 end
 
-local function releaseStorageSite(pending,reason)
+local function changeStorageSite(pending,reason,failedAttempt)
+  local current=memory.get("storage_expansion")
   local needed=memory.get("storage_capacity_needed") or {}
-  needed[pending.category]=true
+  local blocked=memory.get("storage_expansion_blocked") or {}
+  local change=nativeChangeCapacitySite(current,pending,needed,blocked,tick,reason,failedAttempt)
+  if change=="capacitySiteUnchanged" then return false,"the storage placement checkpoint changed" end
+  if change=="capacitySiteRetry" then
+    memory.set("storage_expansion",current)
+    return true
+  end
   memory.set("storage_capacity_needed",needed)
+  if change=="capacitySiteCooldown" then memory.set("storage_expansion_blocked",blocked) end
+  storage.finishCapacityFixture(current)
   memory.set("storage_expansion",nil)
   log("storage: released planned "..pending.category.." capacity at "..pending.x..","..pending.y..","..pending.z..": "..reason)
+  return true
 end
 
--- Release and cool down sites after bounded transient failures.
 local function storageSiteAttempt(pending,reason)
-  pending.attempts=(pending.attempts or 0)+1
-  if pending.attempts>=STORAGE_SITE_ATTEMPTS then
-    releaseStorageSite(pending,reason)
-    surveyBlocked(pending.category,reason)
-  else memory.set("storage_expansion",pending) end
-  return false,reason
+  local _,why=changeStorageSite(pending,reason,true)
+  return false,why or reason
 end
 
 local function holdUnresolvedStorage(pending,reason)
@@ -1022,7 +1022,8 @@ function storage.expand(category,replanned)
   local held=(memory.get("storage_expansion_unresolved") or {})[category]
   if held then return false,held.reason end
   if pending and pending.category~=category then
-    releaseStorageSite(pending,"another category needs capacity first")
+    local released,why=changeStorageSite(pending,"another category needs capacity first")
+    if not released then return false,why end
     pending=nil
   end
   local source=(memory.get("storage_capacity_sources") or {})[category]
@@ -1067,11 +1068,15 @@ function storage.expand(category,replanned)
       return false,reason
     end
   end
+  local function replan(reason,failed)
+    local released,why=changeStorageSite(pending,reason)
+    if not released then return false,why end
+    if replanned then return false,failed or reason end
+    return storage.expand(category,true)
+  end
   local entry=settlement.get().buildings[pending.building]
   if not entry or not entry.plan then
-    releaseStorageSite(pending,"its building is no longer managed")
-    if replanned then return false,"new storage site is no longer managed" end
-    return storage.expand(category,true)
+    return replan("its building is no longer managed","new storage site is no longer managed")
   end
   local plan=entry.plan
   local function recheck(prefer)
@@ -1090,11 +1095,7 @@ function storage.expand(category,replanned)
     return site,stand
   end
   local site,stand,obstructed=recheck(pending.stand)
-  if obstructed then
-    releaseStorageSite(pending,stand)
-    if replanned then return false,stand end
-    return storage.expand(category,true)
-  end
+  if obstructed then return replan(stand) end
   if not site then return false,stand end
   local wanted,materialError=storage.capacityFixtures(pending)
   if not wanted then return false,materialError end
@@ -1125,11 +1126,7 @@ function storage.expand(category,replanned)
   end
   local here
   site,here,obstructed=recheck(stand)
-  if obstructed then
-    releaseStorageSite(pending,here)
-    if replanned then return false,here end
-    return storage.expand(category,true)
-  end
+  if obstructed then return replan(here) end
   if not site then return false,here end
   if here.x~=stand.x or here.z~=stand.z then return storageSiteAttempt(pending,"storage standing space changed") end
   local allocation=memory.get("furnish_stock")
