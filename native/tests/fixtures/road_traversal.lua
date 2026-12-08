@@ -147,10 +147,25 @@ do
   cells['3,63,0']='water'
   cells['0,66,-2']='bricks'
   cells['0,64,2']='snow'
-  local posts={{x=0,y=64,z=0},{x=1,y=65,z=0,relocation={x=0,y=65,z=-1}}}
-  local sites=nativeRoadPostRelocationSites(bounds,cells,posts,1,columns)
-  assert(#sites==2 and sites[1].x==-2 and sites[1].y==64 and sites[1].z==0 and
-    sites[2].x==0 and sites[2].y==64 and sites[2].z==2)
+  local post={x=0,y=64,z=0,state='complete',fence='oak_fence'}
+  local other={x=1,y=65,z=0,relocation={x=0,y=65,z=-1}}
+  local posts={post,other}
+  local function clear() return false end
+  cells['0,64,0']='stone'
+  cells['0,65,0']='torch'
+  local ok,reason=nativePlanRoadPostRelocation(bounds,cells,posts,1,columns,clear)
+  assert(not ok and reason=='owned roadside post has changed' and post.relocation==nil)
+  cells['0,64,0']='oak_fence'
+  assert(nativePlanRoadPostRelocation(bounds,cells,posts,1,columns,clear))
+  local chosen=post.relocation
+  assert(chosen.x==-2 and chosen.y==64 and chosen.z==0)
+  chosen.fencePlaced=true
+  assert(nativePlanRoadPostRelocation(bounds,cells,posts,1,columns,function() return true end))
+  assert(post.relocation==chosen and chosen.fencePlaced and other.relocation.z==-1)
+  local fresh={x=0,y=64,z=0,state='complete',fence='oak_fence'}
+  posts[1]=fresh
+  assert(nativePlanRoadPostRelocation(bounds,cells,posts,1,columns,function(x,z) return x==-2 and z==0 end))
+  assert(fresh.relocation.x==0 and fresh.relocation.y==64 and fresh.relocation.z==2)
 end
 
 do

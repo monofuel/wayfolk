@@ -81,19 +81,22 @@ proc luaExistingLightPost(L: PState): cint {.cdecl.} =
   L.pushRecord(existingLightPost(L.readPost(1), posts))
   1
 
+proc protectedRoadColumn(L: PState, callback: cint, column: RoadColumn): bool =
+  ## Ask the current settlement protection about one surveyed column.
+  L.pushvalue(callback)
+  L.pushRecord(column.x)
+  L.pushRecord(column.z)
+  let issue = L.call(2, 1)
+  if issue != "": raise newException(LuaError, issue)
+  result = L.toBool(-1)
+  L.pop()
+
 proc luaSelectRoadLightSite(L: PState): cint {.cdecl.} =
   proc unavailable(column: RoadColumn): bool =
     discard L.getfield(4, column.columnKey().cstring)
     let occupied = L.toBool(-1)
     L.pop()
-    if occupied: return true
-    L.pushvalue(5)
-    L.pushRecord(column.x)
-    L.pushRecord(column.z)
-    let issue = L.call(2, 1)
-    if issue != "": raise newException(LuaError, issue)
-    result = L.toBool(-1)
-    L.pop()
+    occupied or L.protectedRoadColumn(5, column)
 
   try:
     L.pushRecord(selectRoadLightSite(L.readBox(1, 2), L.readPost(3), unavailable))
@@ -133,26 +136,52 @@ proc luaBindRoadLight(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
-proc luaRoadPostRelocationSites(L: PState): cint {.cdecl.} =
-  ## Read the observed ground and other posts without changing the retained ledger.
+proc planRoadPostRelocation(L: PState): string =
+  ## Stage the first safe replacement while preserving an existing relocation.
   proc occupied(column: RoadColumn): bool =
     discard L.getfield(5, column.columnKey().cstring)
     result = L.toBool(-1)
     L.pop()
 
-  try:
-    var posts: seq[RoadPostSites]
-    var row = 1
-    while L.geti(3, row) == TTABLE:
-      let current = L.readPost(-1)
-      let relocation = if L.getfield(-1, "relocation") == TTABLE: some(L.readPost(-1)) else: none(RoadPost)
-      L.pop(2)
-      posts.add RoadPostSites(current: current, relocation: relocation)
-      inc row
-    L.pop()
-    L.pushRecord(roadPostRelocationSites(L.readBox(1, 2), posts, L.toInt(4).int - 1, occupied))
-  except ValueError:
-    L.pushRecord(newSeq[RoadPost]())
+  let index = L.toInt(4).int
+  if index <= 0 or L.geti(3, index) != TTABLE or L.textField(-1, "state") != "complete":
+    return "cannot move an unconfirmed roadside post"
+  let post = L.absIndex(-1)
+  let pending = L.getfield(post, "relocation") == TTABLE
+  L.pop()
+  if pending: return ""
+  let base = L.readPost(post)
+  let fence = L.textField(post, "fence")
+  let site = L.readBox(1, 2)
+  if not roadPostLit(fence, site.blocks.getOrDefault((base.x, base.y, base.z)),
+      site.blocks.getOrDefault((base.x, base.y + 1, base.z))):
+    return "owned roadside post has changed"
+
+  var posts: seq[RoadPostSites]
+  var row = 1
+  while L.geti(3, row) == TTABLE:
+    let current = L.readPost(-1)
+    let relocation = if L.getfield(-1, "relocation") == TTABLE: some(L.readPost(-1)) else: none(RoadPost)
+    L.pop(2)
+    posts.add RoadPostSites(current: current, relocation: relocation)
+    inc row
+  L.pop()
+  for candidate in roadPostRelocationSites(site, posts, index - 1, occupied):
+    if not L.protectedRoadColumn(6, (candidate.x, candidate.z)):
+      L.pushRecord(candidate)
+      L.setfield(post, "relocation")
+      return ""
+  "no clear supported place beside the wider road for its torch post"
+
+proc luaPlanRoadPostRelocation(L: PState): cint {.cdecl.} =
+  ## Store the replacement only from the observed old and new sites.
+  let reason =
+    try: L.planRoadPostRelocation()
+    except ValueError, LuaError: getCurrentExceptionMsg()
+  L.pushbool(reason == "")
+  if reason != "":
+    L.pushstring(reason)
+    return 2
   1
 
 proc luaRoadLightNeeds(L: PState): cint {.cdecl.} =
@@ -393,7 +422,7 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeExistingLightPost", luaExistingLightPost)
   L.register("nativeSelectRoadLightSite", luaSelectRoadLightSite)
   L.register("nativeBindRoadLight", luaBindRoadLight)
-  L.register("nativeRoadPostRelocationSites", luaRoadPostRelocationSites)
+  L.register("nativePlanRoadPostRelocation", luaPlanRoadPostRelocation)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)
   L.register("nativeRoadLightComponent", luaRoadLightComponent)

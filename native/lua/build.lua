@@ -2386,18 +2386,10 @@ local function relocateRoadLights(road)
   for index,p in ipairs(value.streetlights or {}) do
     if occupied[p.x..","..p.z] or p.relocation then
       if not p.relocation then
-        if p.state~="complete" then return false,"cannot move an unconfirmed roadside post" end
-        local old=inspectBlock(p.x,p.y,p.z)
-        local torch=inspectBlock(p.x,p.y+1,p.z)
-        if not old or old.block~=p.fence or not torch or torch.block~="torch" then return false,"owned roadside post has changed" end
         local site=Site.new()
         if not site:scan(p.x-3,p.y-3,p.z-3,p.x+3,p.y+2,p.z+3) then return false,"cannot survey a replacement torch post" end
-        local chosen
-        for _,candidate in ipairs(nativeRoadPostRelocationSites(site.bounds,site.cells,value.streetlights,index,occupied)) do
-          if not roadProtected(candidate.x,candidate.z) then chosen=candidate; break end
-        end
-        if not chosen then return false,"no clear supported place beside the wider road for its torch post" end
-        p.relocation=chosen
+        local planned,reason=nativePlanRoadPostRelocation(site.bounds,site.cells,value.streetlights,index,occupied,roadProtected)
+        if not planned then return false,reason end
         memory.set("settlement",value)
         jobs.checkpoint({phase="planning torch post relocation",road=road.id,post=index})
       end

@@ -78,10 +78,14 @@ proc roadLightComponent*(item, observed: string): RoadLightComponent =
   if observed.replaceableSite: return lightReplaceable
   lightObstructed
 
+proc roadPostLit*(fence, observedFence, observedLamp: string): bool =
+  ## Confirm the intended fence and its standing torch.
+  fence != "" and observedFence == fence and observedLamp == "torch"
+
 proc roadPostLit*(post: RoadPost; fence: string; observed: Table[RoadPost, string]): bool =
   ## Confirm a standing torch directly on the intended fence in one observed column.
-  fence != "" and observed.getOrDefault(post) == fence and
-    observed.getOrDefault(RoadPost(x: post.x, y: post.y + 1, z: post.z)) == "torch"
+  let lamp = RoadPost(x: post.x, y: post.y + 1, z: post.z)
+  roadPostLit(fence, observed.getOrDefault(post), observed.getOrDefault(lamp))
 
 proc roadPostReceipt*(item, replaced, observed: string; before, after: int): WorkstationPlacement =
   ## Recognize the exact ordinary debit or the unchanged replaceable cell.
