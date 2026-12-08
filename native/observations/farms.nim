@@ -4,7 +4,7 @@ import
   std/[options, tables],
   jsony,
   ../wire_fields,
-  lua_lists, queries
+  ./[host_version, lua_lists, queries]
 
 type
   FarmPlot = object
@@ -126,7 +126,7 @@ proc farmAnswer*(read: FarmRead, tick: int64): FarmAnswer =
   if read.answers.len == 0:
     return FarmAnswer(usable: false,
       missing: MissingFarm(observed_at_tick: tick, error: "no farm or cane patch is remembered"))
-  var stock = FarmStock(ok: true, complete: true, observed_at_tick: tick, minecraft_version: "1.20.1",
+  var stock = FarmStock(ok: true, complete: true, observed_at_tick: tick, minecraft_version: minecraftVersion(),
     wheat_remembered: read.wheatPlots > 0, wheat_plots: read.wheatPlots,
     cane_remembered: read.wheatCells < read.answers.len, sugar_cane: read.readCane())
   for index in 0..<read.wheatCells:

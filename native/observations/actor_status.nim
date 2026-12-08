@@ -5,7 +5,7 @@ import
   jsony,
   ../[game_actions, wire_fields],
   ../crafting_skills/routines,
-  ./[lua_lists, request_wire]
+  ./[host_version, lua_lists, request_wire]
 
 type
   ActorPosition* = object
@@ -158,7 +158,7 @@ proc actorStatus*(memory: JsonNode, snapshot: ActorSnapshot, folk, recipient: st
   let job = memo.checkpoint.get(Job())
   let mode = memo.mode.get("")
   let movement = mode in ["stay", "come", "follow"]
-  result = ActorStatus(ok: true, observed_at_tick: tick, minecraft_version: "1.20.1",
+  result = ActorStatus(ok: true, observed_at_tick: tick, minecraft_version: minecraftVersion(),
     name: memo.display_name.get(folk), identity: folk, position: snapshot.position,
     inventory: snapshot.inventory, survival: memo.survival_state,
     survival_blocker: memo.survival_blocker, mode: memo.mode, job: (if job.kind.isSome: job.kind else: memo.job),

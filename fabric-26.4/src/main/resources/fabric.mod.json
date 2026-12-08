@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "wayfolk",
+  "version": "${version}",
+  "name": "Wayfolk",
+  "description": "Minecraft companions backed by Nim and Lua.",
+  "authors": ["monofuel"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.monofuel.wayfolk.Wayfolk"
+    ],
+    "client": [
+      "dev.monofuel.wayfolk.client.AutopilotEvents"
+    ]
+  },
+  "mixins": [
+    "wayfolk.mixins.json"
+  ],
+  "accessWidener": "wayfolk.accesswidener",
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

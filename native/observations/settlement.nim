@@ -4,7 +4,7 @@ import
   std/[json, options, tables],
   jsony,
   ../[wire_fields, work_requests],
-  ./[lua_lists, request_wire]
+  ./[host_version, lua_lists, request_wire]
 
 type
   ObservedPoint = object
@@ -114,7 +114,7 @@ proc settlementRead*(memory: JsonNode, recipient: string): SettlementRead =
   ## Decode fixed saved fields and keep unfinished requests separate from completed places.
   let memo = fromJson($memory, SettlementMemory)
   let settlement = memo.settlement.get(Settlement())
-  result = SettlementRead(ok: true, minecraft_version: "1.20.1", storage: memo.storage,
+  result = SettlementRead(ok: true, minecraft_version: minecraftVersion(), storage: memo.storage,
     shared_storage: memo.shared_storage, drop_off: memo.drop_off, farm: memo.farm)
   for id, saved in settlement.buildings:
     let plan = saved.plan.get(BuildingPlan())

@@ -1,0 +1,6 @@
+accessWidener v2 official
+accessible method net/minecraft/server/level/ChunkMap allChunksWithAtLeastStatus (Lnet/minecraft/world/level/chunk/status/ChunkStatus;)Ljava/util/stream/Stream;
+accessible method net/minecraft/world/level/block/entity/ChestBlockEntity getItems ()Lnet/minecraft/core/NonNullList;
+accessible field net/minecraft/server/network/ServerCommonPacketListenerImpl connection Lnet/minecraft/network/Connection;
+accessible method net/minecraft/server/level/ServerLevel getEntities ()Lnet/minecraft/world/level/entity/LevelEntityGetter;
+accessible field net/minecraft/client/player/ClientInput moveVector Lnet/minecraft/world/phys/Vec2;

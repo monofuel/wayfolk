@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "package": "dev.monofuel.wayfolk.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "BlockItemPlaceMixin"
+  ],
+  "client": [
+    "KeyboardInputMixin",
+    "KeyboardHandlerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
