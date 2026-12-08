@@ -44,6 +44,33 @@ local slots={{item='crafting_table',slot=3,count=2,custom=false},
   {item='crafting_table',slot=4,count=5,custom=true},{item='crafting_table',slot=5,count=7}}
 assert(nativeOrdinaryInventory(slots).crafting_table==2)
 do
+  local plan=nativeHousePlan(1,2,5,6,64,'oak','west')
+  plan.material='cobblestone'
+  local entry=nativeBuildingEntry('retained_shell','requested storage',plan,'planned')
+  local supply={item='cobblestone',held=9}
+  entry.shellSupply,entry.doorSupply,entry.logSupply=supply,{item='oak_door'},{item='oak_log'}
+  entry.joinerySupply,entry.joineryLogSupply={item='oak_planks'},{item='oak_log'}
+  assert(nativeBuildingShellMode(entry)=='shellBuild')
+  assert(nativeStageBuildingShell(entry).building=='retained_shell' and entry.state=='building')
+  assert(nativeShellDoorSupply(entry,'air') and not nativeShellDoorSupply(entry,'birch_door'))
+  local observed={}
+  for _,cell in ipairs(nativeHouseCells(plan)) do
+    observed[('%d,%d,%d'):format(cell.x,cell.y,cell.z)]=cell.floor and 'dirt' or 'cobblestone'
+  end
+  local lower=('%d,%d,%d'):format(plan.doorX,65,plan.doorZ)
+  local upper=('%d,%d,%d'):format(plan.doorX,66,plan.doorZ)
+  observed[lower]='oak_door'
+  assert(not nativeFinishBuildingShell(entry,observed) and entry.shellSupply==supply)
+  observed[upper]='birch_door'
+  assert(not nativeFinishBuildingShell(entry,observed) and entry.state=='building' and entry.doorSupply)
+  observed[upper]='oak_door'
+  local done=nativeFinishBuildingShell(entry,observed)
+  assert(done.phase=='building shell finished' and done.building=='retained_shell' and entry.state=='shell')
+  assert(entry.plan==plan and not entry.shellSupply and not entry.doorSupply and not entry.logSupply)
+  assert(not entry.joinerySupply and not entry.joineryLogSupply and nativeBuildingShellMode(entry)=='shellCheck')
+  assert(not nativeStageBuildingShell(entry) and not nativeFinishBuildingShell(entry,observed))
+end
+do
   local workshop={id='original_workshop'}
   local chest={x=8,y=65,z=9,item='chest',category='wood'}
   local station={x=6,y=65,z=9,item='crafting_table'}

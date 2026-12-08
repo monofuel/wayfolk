@@ -902,6 +902,7 @@ proc registerBuilding*(L: PState) =
   L.registerRoadLighting()
   L.registerProtection()
   L.registerPortals()
+  L.registerBuildingShell()
   L.register("nativeHousePlan", luaHousePlan)
   L.register("nativeHouseInside", luaInside)
   L.register("nativeHouseDoorInward", luaDoorInward)

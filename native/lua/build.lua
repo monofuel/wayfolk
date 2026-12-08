@@ -1586,11 +1586,6 @@ function settlement.findSite(id, purpose, anchor, material)
   return nil, "no clear, level building site found: "..tostring(lastReason or "the nearby survey found no candidate")
 end
 
-local function verifyBuilding(site, plan)
-  if not scanSite(site, plan) then return false end
-  return nativeHouseComplete(plan,site.cells)
-end
-
 local function enterBuilding(entry)
   local doorway=nativeEnterBuilding(entry,me)
   if not doorway then return false,"the retained building entrance is unavailable" end
@@ -1609,8 +1604,9 @@ end
 function settlement.buildShell(entry)
   local site, reason = settlement.survey(entry.plan, entry)
   if not site then return false, reason end
-  if entry.state == "shell" or entry.state == "complete" then
-    return verifyBuilding(site, entry.plan), "building shell has changed"
+  if nativeBuildingShellMode(entry)=="shellCheck" then
+    if not scanSite(site,entry.plan) then return false,"cannot inspect the building shell" end
+    return nativeHouseComplete(entry.plan,site.cells),"building shell has changed"
   end
   local ok
   ok, reason = settlement.buildingMaterials(site, entry, saveBuilding)
@@ -1619,29 +1615,26 @@ function settlement.buildShell(entry)
   if not site then return false, reason end
   ok, reason = enterBuilding(entry)
   if not ok then return false, reason end
-  entry.state = "building"
+  local job=nativeStageBuildingShell(entry)
+  if not job then return false,"cannot resume the retained building shell" end
   saveBuilding(entry)
-  jobs.plan({building = entry.id})
+  jobs.plan(job)
   status("building " .. entry.purpose)
   if not buildBlueprint(site, houseCells(entry.plan), houseSpots(site, entry.plan), entry.plan.floorY, entry.shellSupply) then
     return false, "building shell is unfinished"
   end
   local doorOptions
   local currentDoor=site:get(entry.plan.doorX,entry.plan.floorY+1,entry.plan.doorZ)
-  if entry.doorSupply and not (currentDoor and currentDoor:match('_door$')) then
+  if nativeShellDoorSupply(entry,currentDoor) then
     doorOptions=storage.materialPlacement(entry.doorSupply)
     if not doorOptions then return false,"no ordinary door is available to place" end
   end
   if not placeDoor(site, entry.plan, doorOptions) then return false, "building door is unfinished" end
-  if not verifyBuilding(site, entry.plan) then return false, "building shell could not be verified" end
-  entry.state = "shell"
-  entry.shellSupply=nil
-  entry.doorSupply=nil
-  entry.logSupply=nil
-  entry.joineryLogSupply=nil
-  entry.joinerySupply=nil
+  if not scanSite(site,entry.plan) then return false,"cannot inspect the building shell" end
+  local checkpoint=nativeFinishBuildingShell(entry,site.cells)
+  if not checkpoint then return false,"building shell could not be verified" end
   saveBuilding(entry)
-  jobs.checkpoint({phase = "building shell finished", building = entry.id})
+  jobs.checkpoint(checkpoint)
   return true
 end
 

@@ -1,8 +1,10 @@
-## Decode the existing building plan table for the construction adapters.
+## Decode and advance the retained building plan for construction adapters.
 
 import
   std/options,
   ../[lua53, lua_fields],
+  ../terrain_skills/lua_box,
+  ../terrain_skills,
   building
 
 proc footprint*(L: PState, index: cint): Footprint =
@@ -21,3 +23,47 @@ proc plan*(L: PState, index: cint): BuildingPlan =
   result.planks = L.textField(index, "planks")
   result.log = L.textField(index, "log")
   result.material = L.optionalTextField(index, "material")
+
+proc luaBuildingShellMode(L: PState): cint {.cdecl.} =
+  L.pushRecord(L.textField(1, "state").buildingShellMode)
+  1
+
+proc luaStageBuildingShell(L: PState): cint {.cdecl.} =
+  ## Keep the original stable building record through interruption.
+  let job = stageBuildingShell(L.textField(1, "id"), L.textField(1, "state"))
+  if job.isSome:
+    L.pushstring("building")
+    L.setfield(1, "state")
+  L.pushRecord(job)
+  1
+
+proc luaShellDoorSupply(L: PState): cint {.cdecl.} =
+  discard L.getfield(1, "doorSupply")
+  let supply = L.toBool(-1)
+  L.pop()
+  L.pushbool(buildingShellDoorSupply(L.toString(2), supply))
+  1
+
+proc luaFinishBuildingShell(L: PState): cint {.cdecl.} =
+  ## Write the retained shell outcome only with a genuine completed observation.
+  if L.kind(2) != TTABLE or L.getfield(1, "plan") != TTABLE:
+    L.pushnil()
+    return 1
+  let planned = L.plan(-1)
+  L.pop()
+  let checkpoint = finishBuildingShell(L.textField(1, "id"), L.textField(1, "state"), planned,
+    ObservedBox(blocks: L.readSparseCells(2)))
+  if checkpoint.isSome:
+    L.pushstring("shell")
+    L.setfield(1, "state")
+    for key in ["shellSupply", "doorSupply", "logSupply", "joineryLogSupply", "joinerySupply"]:
+      L.pushnil()
+      L.setfield(1, key.cstring)
+  L.pushRecord(checkpoint)
+  1
+
+proc registerBuildingShell*(L: PState) =
+  L.register("nativeBuildingShellMode", luaBuildingShellMode)
+  L.register("nativeStageBuildingShell", luaStageBuildingShell)
+  L.register("nativeShellDoorSupply", luaShellDoorSupply)
+  L.register("nativeFinishBuildingShell", luaFinishBuildingShell)

@@ -1,7 +1,7 @@
 ## Building geometry for the ordinary house and settlement shell skills.
 
 import
-  std/[math, options, tables],
+  std/[math, options, strutils, tables],
   ../[request_schedule, terrain_skills],
   ../observations/queries
 
@@ -55,6 +55,14 @@ type
   BuildingDoorway* = object
     approach*: Option[BlockPosition]
     inside*: BlockPosition
+
+  BuildingShellMode* = enum shellBuild, shellCheck
+
+  BuildingShellJob* = object
+    building*: string
+
+  BuildingShellCheckpoint* = object
+    phase*, building*: string
 
 proc buildingAnchor*(feet: Feet): TerrainCell =
   ## Use the same block column and floor for planning and repeat detection.
@@ -211,3 +219,22 @@ proc shellComplete*(survey: ObservedBox, plan: BuildingPlan): bool =
   for y in plan.floorY + 1..plan.floorY + 2:
     if survey.blocks.getOrDefault((plan.doorX, y, plan.doorZ)) != plan.door: return false
   true
+
+proc buildingShellMode*(state: string): BuildingShellMode =
+  ## A retained shell or complete building must be checked without rebuilding it.
+  if state in ["shell", "complete"]: shellCheck else: shellBuild
+
+proc stageBuildingShell*(id, state: string): Option[BuildingShellJob] =
+  ## Record work only after the actor reached the original reserved building.
+  if id != "" and state.buildingShellMode == shellBuild:
+    result = some(BuildingShellJob(building: id))
+
+proc buildingShellDoorSupply*(observed: string, hasSupply: bool): bool =
+  ## Keep the ordinary material receipt when the lower door half still needs placement.
+  hasSupply and not observed.endsWith("_door")
+
+proc finishBuildingShell*(id, state: string, plan: BuildingPlan,
+    observed: ObservedBox): Option[BuildingShellCheckpoint] =
+  ## Release material staging only after a fresh read of the exact shell and door.
+  if id != "" and state == "building" and observed.shellComplete(plan):
+    result = some(BuildingShellCheckpoint(phase: "building shell finished", building: id))
