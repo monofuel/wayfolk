@@ -2066,23 +2066,15 @@ function settlement.planWideRoad(road)
       protection.buildings,cane and cane.cells,memory.get("farm_plots"),protection.farm)
     coroutine.yield()
   end
-  local best
-  local originalBlockers={}
-  local function compare(attempt)
-    local preferred,blocked=nativeConsiderWideRoad(bounds,surfaces,road.source,attempt,original,best)
-    if preferred then best=preferred end
-    if blocked then originalBlockers[#originalBlockers+1]=blocked end
+  local search={}
+  while nativeStepWideRoadSearch(search,bounds,surfaces,road.source,road.target,survey.targets,original) do
     coroutine.yield()
   end
-  for _,attempt in ipairs(nativeWideRoadAttempts({road.target},false)) do compare(attempt) end
-  if not best then
-    for _,attempt in ipairs(nativeWideRoadAttempts(survey.targets,true)) do compare(attempt) end
-  end
-  if not best then
-    log("road widening blocked: "..road.id.."; "..table.concat(originalBlockers,"; "))
+  if not search.best then
+    log("road widening blocked: "..road.id.."; "..search.blocked)
     return false,"no supported two-wide corridor preserves buildings and farmland"
   end
-  local applied,why=nativeApplyWideRoad(road,best,original,existing)
+  local applied,why=nativeApplyWideRoad(road,search.best,original,existing)
   if not applied then return false,why end
   saveRoad(road)
   jobs.checkpoint({phase="planning wider road",road=road.id})

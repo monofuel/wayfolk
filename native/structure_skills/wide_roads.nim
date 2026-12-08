@@ -116,6 +116,20 @@ proc wideRoadAttempts*(targets: openArray[RouteCell], reroute: bool): seq[WideRo
     for (dx, dz) in RoadAlignments:
       result.add WideRoadAttempt(target: target.surveyPoint(), dx: dx, dz: dz, reroute: reroute)
 
+proc nextWideRoadAttempt*(completed: int; originalTarget: RouteCell;
+    fallbackTargets: openArray[RouteCell]; hasPlan: bool): Option[WideRoadAttempt] =
+  ## Try each original alignment first. If none fits, try each fallback in survey order.
+  if completed < 0: return
+  let
+    reroute = completed >= RoadAlignments.len
+    fallbackIndex = completed div RoadAlignments.len - 1
+  if reroute and (fallbackIndex >= fallbackTargets.len or (completed == RoadAlignments.len and hasPlan)):
+    return
+  let
+    target = if reroute: fallbackTargets[fallbackIndex] else: originalTarget
+    (dx, dz) = RoadAlignments[completed mod RoadAlignments.len]
+  some(WideRoadAttempt(target: target.surveyPoint(), dx: dx, dz: dz, reroute: reroute))
+
 proc wideningObservations*(lanes: openArray[RoadSourceLanes]; current: string;
     posts: openArray[WideningRoadPost]; raised: openArray[SavedRoadTile];
     blockAt: proc(cell: TerrainCell): string): WideningObservations =
@@ -207,6 +221,12 @@ proc selectedWideRoad*(choice: WideRoadChoice, attempt: WideRoadAttempt,
   if previousCost.isSome and candidate.cost >= previousCost.get(): return
   candidate.target = some(attempt.target)
   some(candidate)
+
+proc originalWideRoadBlocker*(choice: WideRoadChoice; attempt: WideRoadAttempt): string =
+  ## Describe an obstructed original alignment, retaining the exact observed column when known.
+  if choice.plan.isSome or attempt.reroute: return
+  let blocked = if choice.blocked == "": "nil" else: choice.blocked
+  $attempt.dx & "," & $attempt.dz & " at " & blocked
 
 proc wideRoadUpdate*(route, shoulder, retained, original: openArray[SavedRoadTile];
     observed: HashSet[string]; target: RoadSurveyPoint; dx, dz: int): WideRoadUpdate =

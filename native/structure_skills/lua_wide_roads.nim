@@ -662,12 +662,12 @@ proc luaAppendWideRoadSurfaces(L: PState): cint {.cdecl.} =
     L.pushRecord(surface)
     L.seti(1, index)
   0
-proc roadSurvey(L: PState): WideRoadSurvey =
+proc roadSurvey(L: PState, window, surfaces: cint): WideRoadSurvey =
   ## Decode the observed surface for each column of one widening survey.
-  let bounds = L.readBounds(1)
+  let bounds = L.readBounds(window)
   result = WideRoadSurvey(low: bounds.low, high: bounds.high)
   var row = 1
-  while L.geti(2, row) == TTABLE:
+  while L.geti(surfaces, row) == TTABLE:
     let
       index = L.absIndex(-1)
       (x, y, z) = L.roadPosition(index)
@@ -680,7 +680,7 @@ proc roadSurvey(L: PState): WideRoadSurvey =
 
 proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
   ## Compare one orientation without applying any geometry.
-  let choice = wideRoadChoice(L.roadSurvey(), L.roadPosition(3), L.roadPosition(4), L.roadPositions(5),
+  let choice = wideRoadChoice(L.roadSurvey(1, 2), L.roadPosition(3), L.roadPosition(4), L.roadPositions(5),
     L.toInt(6).int, L.toInt(7).int, L.toBool(8))
   L.pushRecord(choice.plan)
   L.pushstring(choice.blocked)
@@ -691,14 +691,44 @@ proc luaConsiderWideRoad(L: PState): cint {.cdecl.} =
   let target = L.roadPointField(4, "target").get()
   let attempt = WideRoadAttempt(target: RoadSurveyPoint(x: target.x, y: target.y, z: target.z),
     dx: L.intField(4, "dx").get(), dz: L.intField(4, "dz").get(), reroute: L.boolField(4, "reroute"))
-  let choice = wideRoadChoice(L.roadSurvey(), L.roadPosition(3), target, L.roadPositions(5),
+  let choice = wideRoadChoice(L.roadSurvey(1, 2), L.roadPosition(3), target, L.roadPositions(5),
     attempt.dx, attempt.dz, attempt.reroute)
   let previousCost = if L.kind(6) == TTABLE: L.intField(6, "cost") else: none(int)
   L.pushRecord(selectedWideRoad(choice, attempt, previousCost))
-  if choice.plan.isNone and not attempt.reroute:
-    let blocked = if choice.blocked == "": "nil" else: choice.blocked
-    L.pushstring($attempt.dx & "," & $attempt.dz & " at " & blocked)
+  let blocked = originalWideRoadBlocker(choice, attempt)
+  if blocked != "":
+    L.pushstring(blocked)
     return 2
+  1
+
+proc luaStepWideRoadSearch(L: PState): cint {.cdecl.} =
+  ## Perform one attempt, allowing the actor to yield before the next attempt or final commit.
+  let
+    completed = L.intField(1, "completed").get(0)
+    hasBest = L.getfield(1, "best") == TTABLE
+    bestCost = if hasBest: L.intField(-1, "cost") else: none(int)
+  L.pop()
+  let next = nextWideRoadAttempt(completed, L.roadPosition(5), L.roadPositions(6), hasBest)
+  if next.isNone:
+    L.pushbool(false)
+    return 1
+  let
+    attempt = next.get()
+    target = (attempt.target.x, attempt.target.y, attempt.target.z)
+    choice = wideRoadChoice(L.roadSurvey(2, 3), L.roadPosition(4), target, L.roadPositions(7),
+      attempt.dx, attempt.dz, attempt.reroute)
+    preferred = selectedWideRoad(choice, attempt, bestCost)
+    blocked = originalWideRoadBlocker(choice, attempt)
+  if preferred.isSome:
+    L.pushRecord(preferred.get())
+    L.setfield(1, "best")
+  if blocked != "":
+    let previous = L.textField(1, "blocked")
+    L.pushstring(if previous == "": blocked else: previous & "; " & blocked)
+    L.setfield(1, "blocked")
+  L.pushinteger(completed + 1)
+  L.setfield(1, "completed")
+  L.pushbool(true)
   1
 
 proc roadTileField(L: PState, row: cint, name: cstring): seq[SavedRoadTile] =
@@ -874,6 +904,7 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativeConsiderWideRoad", luaConsiderWideRoad)
+  L.register("nativeStepWideRoadSearch", luaStepWideRoadSearch)
   L.register("nativeApplyWideRoad", luaApplyWideRoad)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)
   L.register("nativeRequestedRoadId", luaRequestedRoadId)

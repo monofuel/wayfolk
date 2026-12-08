@@ -1,5 +1,22 @@
 import
-  bridge, policy
+  std/options,
+  bridge, policy,
+  structure_skills/wide_roads
+
+block:
+  let
+    target = (x: 4, y: 65, z: 5)
+    fallback = [target, (x: 5, y: 65, z: 6)]
+    alignments = [(-1, 1), (-1, -1), (1, 1), (1, -1)]
+  for ordinal in 0..<12:
+    let
+      attempt = nextWideRoadAttempt(ordinal, target, fallback, hasPlan = ordinal > 4).get()
+      expected = if ordinal < 8: target else: fallback[1]
+    doAssert attempt.reroute == (ordinal >= 4)
+    doAssert (attempt.target.x, attempt.target.y, attempt.target.z) == expected
+    doAssert (attempt.dx, attempt.dz) == alignments[ordinal mod 4]
+  doAssert nextWideRoadAttempt(4, target, fallback, hasPlan = true).isNone
+  doAssert nextWideRoadAttempt(12, target, fallback, hasPlan = true).isNone
 
 var
   worldBytes=newSeq[byte](WorldBufferSize)
@@ -66,14 +83,21 @@ Site.scan=function(self,x0,y0,z0,x1,y1,z1)
   end
   return true
 end
-local original=nativeConsiderWideRoad
-nativeConsiderWideRoad=function(bounds,surfaces,source,attempt,centers,best)
-  local plan,blocked=original(bounds,surfaces,source,attempt,centers,best)
-  if attempt.reroute then
-    routes=(routes or 0)+1
-    if plan then routesFound=(routesFound or 0)+1 end
+local step=nativeStepWideRoadSearch
+local previousTick
+nativeStepWideRoadSearch=function(search,...)
+  local attempted=step(search,...)
+  if attempted then
+    assert(not previousTick or tick>previousTick)
+    previousTick=tick
+    if search.completed>4 then
+      routes=(routes or 0)+1
+      if search.best then routesFound=(routesFound or 0)+1 end
+    end
+  else
+    assert(not previousTick or tick>previousTick)
   end
-  return plan,blocked
+  return attempted
 end
 jobs.register("wide_fixture",function()
   local ok,reason=settlement.planWideRoad(v.roads.farm)

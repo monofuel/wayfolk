@@ -502,6 +502,25 @@ do
   assert(nativeConsiderWideRoad(bounds,cells,source,attempt,original,best)==nil)
   local invalid,blocker=nativeConsiderWideRoad(bounds,cells,source,{target=target,dx=-1,dz=1},original)
   assert(invalid==nil and blocker:find('-1,1 at ',1,true))
+  local search={}
+  local alternates={target,{x=2,y=64,z=1}}
+  for completed=1,4 do
+    assert(nativeStepWideRoadSearch(search,bounds,cells,source,target,alternates,original))
+    assert(search.completed==completed)
+  end
+  assert(search.best.target.x==target.x and search.best.dx==1 and search.best.dz==1)
+  assert(not nativeStepWideRoadSearch(search,bounds,cells,source,target,alternates,original))
+  assert(search.blocked=='-1,1 at -1,0; -1,-1 at -1,0; 1,-1 at 0,-1')
+  local flat={}
+  for x=-1,1 do
+    for z=-1,1 do flat[#flat+1]={x=x,y=63,z=z,block='oak_slab',actual='oak_slab'} end
+  end
+  local tied={}
+  for completed=1,4 do
+    assert(nativeStepWideRoadSearch(tied,{-1,62,-1,1,66,1},flat,source,target,alternates,{centre}))
+    assert(tied.completed==completed and tied.best.dx==-1 and tied.best.dz==1)
+  end
+  assert(not nativeStepWideRoadSearch(tied,{-1,62,-1,1,66,1},flat,source,target,alternates,{centre}))
   local supply={item='oak_slab',reserved=2,held=2}
   local road={id='unchanged',destination='farm',block='oak_slab',progress=4,retained='0,63,2',slabSupply=supply}
   assert(nativeApplyWideRoad(road,best,original,{['0,63,0']='oak_slab',['3,63,0']='spruce_slab'}))
