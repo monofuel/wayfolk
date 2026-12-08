@@ -3,7 +3,9 @@
 import
   std/[options, strformat, strutils],
   ../[placement_skills, terrain_skills],
+  ../crafting_skills/materials,
   ../observations/queries,
+  ../storage_skills/supply,
   ../terrain_skills/restoration,
   ./[building, road_records, survey]
 
@@ -64,6 +66,26 @@ type
     item*: string
     count*: int
     timber*: RoadTimber
+
+  RoadSlabIdentity* = object
+    id*, destination*, material*, route*, shoulder*, retained*, layout*: string
+    target*: Option[BlockPosition]
+
+  RoadSlabPreparation* = object
+    road*: RoadSlabIdentity
+    supply*: MaterialSupply
+    wanted*: int
+    work*: Option[RoadSlabWork]
+    problem*: Option[string]
+
+  RoadSlabTimberStep* = object
+    units*: int
+    timber*: Option[RoadTimber]
+    problem*: Option[string]
+
+  RoadSlabHandoff* = object
+    craft*: bool
+    problem*: Option[string]
 
   RoadStock* = object
     carried*, stored*, reserved*: int
@@ -661,3 +683,47 @@ proc roadSlabWork*(material: string, shortfall: int): Option[RoadSlabWork] =
   let log = if planks.endsWith("_planks"): planks[0..^8] & "_log" else: planks
   let timber = RoadTimber(planks: planks, ingredient: log, field: "slabPlanks", logField: "slabLogs")
   some(RoadSlabWork(item: material, count: shortfall, timber: timber))
+
+proc prepareRoadSlabSupply*(road: RoadSlabIdentity; supply: Option[MaterialSupply]; wanted: int;
+    missing: Option[int]; failure: Option[string]): RoadSlabPreparation =
+  ## Admit timber work only for the settled shortfall in this road's original slab supply.
+  if supply.isNone or supply.get().item != road.material:
+    return RoadSlabPreparation(problem: some("the retained road slab supply changed"))
+  let stock = materialStockReceipt(road.material, missing, failure)
+  result = RoadSlabPreparation(road: road, supply: supply.get(), wanted: wanted)
+  case stock.state
+  of materialStockUnavailable:
+    result.problem = some(stock.problem.get("cannot confirm the ordinary road slab supply"))
+  of materialStockShort:
+    result.work = roadSlabWork(road.material, stock.remaining)
+  of materialStockReady: discard
+
+proc roadSlabTimberStep*(work: RoadSlabWork; recipe: Option[MaterialRecipeWork];
+    failure: Option[string]): RoadSlabTimberStep =
+  ## Pass the exact observed plank units to the original timber receipts.
+  if recipe.isNone:
+    return RoadSlabTimberStep(problem: some(failure.get("cannot inspect the road slab recipe")))
+  let chosen = recipe.get()
+  if chosen.item != work.item or chosen.ingredient != work.timber.planks or chosen.count != work.count or
+      chosen.units <= 0:
+    return RoadSlabTimberStep(problem: some("the observed recipe no longer matches the road slab supply"))
+  RoadSlabTimberStep(units: chosen.units, timber: some(work.timber))
+
+proc roadSlabHandoff*(plan: RoadSlabPreparation; current: RoadSlabIdentity; supply: Option[MaterialSupply];
+    carried, reserved: Option[int]; beforeCraft: bool): RoadSlabHandoff =
+  ## Use fresh ordinary stock only for the same road, layout and retained supply.
+  if current != plan.road or supply != some(plan.supply):
+    return RoadSlabHandoff(problem: some("the retained road slab supply changed"))
+  if reserved.isNone or not materialReservationCurrent(some(plan.supply.reserved), reserved.get()):
+    return RoadSlabHandoff(problem: some("the road slab reserve changed"))
+  let missing = if carried.isSome: materialShortfall(plan.wanted, carried.get(), plan.supply.held) else: none(int)
+  let stock = materialStockReceipt(plan.supply.item, missing, none(string))
+  case stock.state
+  of materialStockUnavailable:
+    RoadSlabHandoff(problem: some("cannot confirm the ordinary road slab supply"))
+  of materialStockReady: RoadSlabHandoff()
+  of materialStockShort:
+    if not beforeCraft: return RoadSlabHandoff(problem: stock.problem)
+    if plan.work.isNone or plan.work.get().count != stock.remaining:
+      return RoadSlabHandoff(problem: some("the ordinary road slab shortfall changed before crafting"))
+    RoadSlabHandoff(craft: true)

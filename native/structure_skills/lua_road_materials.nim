@@ -2,10 +2,11 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, terrain_skills],
+  ../[lua53, lua_fields, lua_values, terrain_skills],
+  ../crafting_skills/materials,
   ../observations/queries,
-  ../storage_skills/physical_chests,
-  ./[building, lua_protection, road_materials, road_records]
+  ../storage_skills/[lua_supply, physical_chests, supply],
+  ./[building, lua_protection, lua_road_records, road_materials, road_records]
 
 proc roadMaterialTile*(L: PState, node: cint): RoadMaterialTile =
   ## Read a planned surface and its saved step flags.
@@ -127,6 +128,77 @@ proc luaRoadSlabWork(L: PState): cint {.cdecl.} =
   L.pushRecord(roadSlabWork(L.toString(1), L.toInt(2).int))
   1
 
+proc readSlabRoad(L: PState; index: cint; planned = false): RoadSlabIdentity =
+  if L.kind(index) != TTABLE: return
+  let row = L.absIndex(index)
+  result = RoadSlabIdentity(id: L.textField(row, "id"), destination: L.textField(row, "destination"),
+    route: L.textField(row, "route"), shoulder: L.textField(row, "shoulder"),
+    retained: L.textField(row, "retained"))
+  if planned:
+    result.material = L.textField(row, "material")
+    result.layout = L.textField(row, "layout")
+  else:
+    result.material = L.textField(row, "block")
+    result.layout = L.roadWalkLayout(row)
+  if L.getfield(row, "target") == TTABLE: result.target = L.observedPosition(-1)
+  L.pop()
+
+proc readSlabSupply(L: PState; index: cint): Option[MaterialSupply] =
+  if L.kind(index) != TTABLE: return
+  let
+    item = L.textField(index, "item")
+    held = L.intField(index, "held")
+    reserved = L.intField(index, "reserved")
+  if item.len == 0 or held.isNone or reserved.isNone: return
+  var spendWorking: Option[bool]
+  if L.getfield(index, "spendWorking") == TBOOLEAN: spendWorking = some(L.toBool(-1))
+  L.pop()
+  some(MaterialSupply(item: item, held: held.get(), reserved: reserved.get(), spendWorking: spendWorking))
+
+proc luaPrepareRoadSlabSupply(L: PState): cint {.cdecl.} =
+  ## Decode the saved road and the actual ordinary withdrawal result.
+  let failure = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  L.pushRecord(prepareRoadSlabSupply(L.readSlabRoad(1), L.readSlabSupply(2),
+    L.toInt(3).int, L.materialCount(4), failure))
+  1
+
+proc luaRoadSlabTimberStep(L: PState): cint {.cdecl.} =
+  ## Read the matched quantities while the original recipe and its remainders stay in the adapter.
+  var recipe: Option[MaterialRecipeWork]
+  if L.kind(2) == TTABLE:
+    recipe = some(MaterialRecipeWork(item: L.textField(2, "item"), ingredient: L.textField(2, "ingredient"),
+      count: L.intField(2, "count").get(0), units: L.intField(2, "units").get(0)))
+  let
+    work = roadSlabWork(L.textField(1, "item"), L.intField(1, "count").get(0))
+    failure = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  if work.isSome: L.pushRecord(roadSlabTimberStep(work.get(), recipe, failure))
+  else: L.pushRecord(RoadSlabTimberStep(problem: some("the retained road slab work changed")))
+  1
+
+proc luaRoadSlabHandoff(L: PState): cint {.cdecl.} =
+  ## Match the retained supply and road before using the latest observed ordinary count.
+  discard L.getfield(1, "road")
+  let road = L.readSlabRoad(-1, planned = true)
+  L.pop()
+  discard L.getfield(1, "supply")
+  let supply = L.readSlabSupply(-1)
+  L.pop()
+  let current = L.readSlabRoad(2)
+  var actual: Option[MaterialSupply]
+  if L.kind(2) == TTABLE:
+    discard L.getfield(2, "slabSupply")
+    actual = L.readSlabSupply(-1)
+    L.pop()
+  if supply.isNone:
+    L.pushRecord(RoadSlabHandoff(problem: some("the retained road slab supply changed")))
+    return 1
+  var plan = RoadSlabPreparation(road: road, supply: supply.get(), wanted: L.intField(1, "wanted").get(0))
+  if L.getfield(1, "work") == TTABLE:
+    plan.work = roadSlabWork(L.textField(-1, "item"), L.intField(-1, "count").get(0))
+  L.pop()
+  L.pushRecord(roadSlabHandoff(plan, current, actual, L.materialCount(3), L.materialCount(4), L.toBool(5)))
+  1
+
 proc luaRoadTileReadPlan(L: PState): cint {.cdecl.} =
   ## Use the current building and crop observations to select the next physical read.
   let
@@ -156,5 +228,8 @@ proc registerRoadMaterials*(L: PState) =
   L.register("nativeBeginRoadMaterialScan", luaBeginRoadMaterialScan)
   L.register("nativeAdvanceRoadMaterialScan", luaAdvanceRoadMaterialScan)
   L.register("nativeRoadSlabWork", luaRoadSlabWork)
+  L.register("nativePrepareRoadSlabSupply", luaPrepareRoadSlabSupply)
+  L.register("nativeRoadSlabTimberStep", luaRoadSlabTimberStep)
+  L.register("nativeRoadSlabHandoff", luaRoadSlabHandoff)
   L.register("nativeRoadTileReadPlan", luaRoadTileReadPlan)
   L.register("nativeRoadTileWork", luaRoadTileWork)

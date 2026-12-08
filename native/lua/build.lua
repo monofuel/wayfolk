@@ -2712,19 +2712,37 @@ local function completeRoadStep(node,supply)
   return true
 end
 
+local function observeRoadSlabHandoff(road,plan,beforeCraft)
+  local supply=plan.supply
+  local carried=tools.observe() and crafting.plainCount(supply.item)
+  local current=settlement.get().roads[road.id]
+  return nativeRoadSlabHandoff(plan,current,carried,
+    storage.materialReserve(supply.item,supply.spendWorking),beforeCraft),current
+end
+
 local function prepareRoadSlabs(road,needed,save)
   local supply,why=storage.rememberMaterials(road,"slabSupply",road.block,save)
-  if not supply then return false,why end
-  local stock=nativeBuildingMaterialStock(supply.item,storage.acquireMaterials(supply,needed))
-  if stock.state=='materialStockUnavailable' then return false,stock.problem end
-  local work=nativeRoadSlabWork(supply.item,stock.remaining)
-  if not work then return true end
+  if not supply then return nil,why end
+  local plan=nativePrepareRoadSlabSupply(road,supply,needed,storage.acquireMaterials(supply,needed))
+  if plan.problem then return nil,plan.problem end
+  local handoff,current=observeRoadSlabHandoff(road,plan,true)
+  if handoff.problem then return nil,handoff.problem end
+  if not handoff.craft then return current end
+  local work=plan.work
   local recipe,why=crafting.materialRecipe(work.item,work.timber.planks,work.count)
-  if not recipe then return false,why end
+  local timber=nativeRoadSlabTimberStep(work,recipe,why)
+  if timber.problem then return nil,timber.problem end
   findCraftingTable()
-  local wood;wood,why=crafting.preparePlanks(road,work.timber,recipe.units,save)
-  if not wood then return false,why end
-  return crafting.makeMaterials(recipe,wood,0)
+  local wood;wood,why=crafting.preparePlanks(current,timber.timber,timber.units,save)
+  if not wood then return nil,why end
+  handoff,current=observeRoadSlabHandoff(road,plan,true)
+  if handoff.problem then return nil,handoff.problem end
+  if not handoff.craft then return current end
+  local made;made,why=crafting.makeMaterials(recipe,wood,0)
+  if not made then return nil,why end
+  handoff,current=observeRoadSlabHandoff(road,plan,false)
+  if handoff.problem then return nil,handoff.problem end
+  return current
 end
 
 local function prepareRoad(road,destination,repairNetwork)
@@ -2827,8 +2845,8 @@ function settlement.buildRoad(destination,repairNetwork)
     if not ok then return false, reason end
   end
   if demand.slabs>0 then
-    local ok,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
-    if not ok then return false,reason end
+    road,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
+    if not road then return false,reason end
   end
   nativeBeginRoadBuild(road)
   saveRoad(road)

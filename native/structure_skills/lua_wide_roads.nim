@@ -1,7 +1,7 @@
 ## Adapt the observed road survey to one two-wide route comparison.
 
 import
-  std/[algorithm, options, sets, strutils, tables],
+  std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
   ../terrain_skills,
@@ -363,19 +363,6 @@ proc luaRoadWalkCells(L: PState): cint {.cdecl.} =
   1
 
 const RoadWalkIdentity = ["id", "destination", "block", "route", "shoulder", "retained"]
-
-proc roadWalkLayout(L: PState; road: cint): string =
-  ## Include the exact lane offset and full-step positions in the verified geometry.
-  discard L.getfield(road, "offset")
-  let x = L.intField(-1, "x").get(0)
-  let z = L.intField(-1, "z").get(0)
-  L.pop()
-  discard L.getfield(road, "steps")
-  var steps: seq[string]
-  for key in L.roadKeySet(L.gettop()): steps.add key
-  L.pop()
-  steps.sort()
-  $x & "," & $z & ":" & steps.join(";")
 
 proc luaBeginRoadVerification(L: PState): cint {.cdecl.} =
   ## Retain one fresh physical verification, bound to the original road and destination.

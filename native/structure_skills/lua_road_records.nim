@@ -1,7 +1,7 @@
 ## Decode the saved road positions and lanes shared by the Lua adapters.
 
 import
-  std/[options, sets],
+  std/[algorithm, options, sets, strutils],
   ../[lua53, lua_fields, lua_values, navigation],
   road_records
 
@@ -53,6 +53,19 @@ proc roadKeySet*(L: PState, row: cint): HashSet[string] =
   while L.next(row) != 0:
     if L.toBool(-1): result.incl L.toString(-2)
     L.pop()
+
+proc roadWalkLayout*(L: PState; road: cint): string =
+  ## Include the exact lane offset and full-step positions in the saved geometry.
+  discard L.getfield(road, "offset")
+  let x = L.intField(-1, "x").get(0)
+  let z = L.intField(-1, "z").get(0)
+  L.pop()
+  discard L.getfield(road, "steps")
+  var steps: seq[string]
+  for key in L.roadKeySet(L.gettop()): steps.add key
+  L.pop()
+  steps.sort()
+  $x & "," & $z & ":" & steps.join(";")
 
 proc completeRoadBuild*(L: PState, road: cint) =
   ## Finish the road's durable row and release only its temporary build supply records.

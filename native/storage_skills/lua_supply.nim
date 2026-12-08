@@ -7,7 +7,7 @@ import
   ./[bulk_transfer, drop_off, lua_recipe_budget, lua_request_reserves, lua_worksite_timber, physical_chests,
     supply, transfer_recovery]
 
-proc materialCount(L: PState, index: cint): Option[int] =
+proc materialCount*(L: PState, index: cint): Option[int] =
   ## Read a confirmed ordinary count without counting an unavailable observation as empty.
   if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
 
