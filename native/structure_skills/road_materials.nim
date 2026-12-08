@@ -66,6 +66,10 @@ type
     cover*, slabType*: Option[string]
     spur*: Option[bool]
 
+  RoadFloorObservation* = object
+    `block`*, slabType*: string
+    waterlogged*: bool
+
   RoadRecessAction* = enum
     keepRoadBlock, clearRoadSnow, cutRoadBlock, refillRoadBlock, refuseRoadBlock
 
@@ -236,6 +240,36 @@ proc roadRestorationReceipt*(original, shape, actual, actualShape: string; wet: 
   if actual == "air": return roadFloorOpening
   if actual == original and (not slab or actualShape == shape and not wet): return roadFloorUnchanged
   roadFloorChanged
+
+proc roadFloorEditKind*(name: string): Option[RoadFloorEditKind] =
+  ## Interpret the existing journal names without treating an unknown edit as owned.
+  for kind in RoadFloorEditKind:
+    if $kind == name: return some(kind)
+
+proc roadFloorEditMaterial*(kind: RoadFloorEditKind; saved: Option[string]; road: string): string =
+  ## Older shovel and raised-road journals may omit the intended road material.
+  case kind
+  of roadEditSoil: "dirt_path"
+  of roadEditRaised: saved.get(road)
+  else: saved.get("")
+
+proc roadFloorNeedsCover*(kind: RoadFloorEditKind, material: string): bool =
+  ## Shovel recovery needs the current cover as well as the floor.
+  kind == roadEditSoil or (kind == roadEditGround and material == "dirt_path")
+
+proc observedRoadFloorReceipt*(edit: RoadFloorEdit; observed: RoadFloorObservation; cover: string): RoadFloorReceipt =
+  ## Classify the observation using the original edit and its own completion condition.
+  if observed.`block` == "": return roadFloorUncertain
+  case edit.kind
+  of roadEditLower:
+    roadRestorationReceipt(edit.original, edit.slabType.get(""), observed.`block`, observed.slabType, observed.waterlogged)
+  of roadEditRaised:
+    roadRaisedReceipt(edit.material, edit.original, observed.`block`)
+  of roadEditGround, roadEditSoil:
+    if edit.kind.roadFloorNeedsCover(edit.material):
+      roadSoilReceipt(edit.original, edit.cover.get(""), observed.`block`, cover)
+    elif observed.`block` == edit.material: roadFloorComplete
+    else: roadFloorReceipt(edit.original, observed.`block`)
 
 proc roadNeed*(planned: RoadSurface, material: string): RoadNeed =
   ## Keep actual placed slabs and report conflicts before digging any terrain.

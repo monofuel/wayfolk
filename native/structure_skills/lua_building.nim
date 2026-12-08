@@ -551,6 +551,49 @@ proc luaRoadRestorationReceipt(L: PState): cint {.cdecl.} =
     L.textField(2, "block"), L.textField(2, "slabType"), not L.provenFalse(2, "waterlogged")))
   1
 
+proc luaRoadFloorCoverCell(L: PState): cint {.cdecl.} =
+  ## Ask for a cover block only for an edit whose reconciliation depends on it.
+  let position = L.observedPosition(1)
+  let kind = roadFloorEditKind(L.textField(1, "kind"))
+  if position.isSome and kind.isSome and kind.get().roadFloorNeedsCover(L.textField(1, "material")):
+    let cell = position.get()
+    L.pushRecord(BlockPosition(x: cell.x, y: cell.y + 1, z: cell.z))
+  else:
+    L.pushnil()
+  1
+
+proc luaObserveRoadFloor(L: PState): cint {.cdecl.} =
+  ## Use the appropriate receipt for the same pending road edit.
+  let position = L.observedPosition(1)
+  let kind = roadFloorEditKind(L.textField(1, "kind"))
+  if position.isNone or kind.isNone or L.kind(2) != TTABLE:
+    L.pushRecord(roadFloorUncertain)
+    return 1
+  let cell = position.get()
+  let edit = RoadFloorEdit(kind: kind.get(), x: cell.x, y: cell.y, z: cell.z,
+    material: L.textField(1, "material"), original: L.textField(1, "original"),
+    cover: L.optionalTextField(1, "cover"), slabType: L.optionalTextField(1, "slabType"))
+  let observed = RoadFloorObservation(`block`: L.textField(2, "block"), slabType: L.textField(2, "slabType"),
+    waterlogged: not L.provenFalse(2, "waterlogged"))
+  let cover = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
+  L.pushRecord(observedRoadFloorReceipt(edit, observed, cover))
+  1
+
+proc luaRoadFloorRefillSupply(L: PState): cint {.cdecl.} =
+  ## Return the retained ordinary supply and original lower slab, when applicable.
+  let restoring = roadFloorEditKind(L.textField(2, "kind")) == some(roadEditLower)
+  let field = if restoring: "restorationSupply" else: "slabSupply"
+  discard L.getfield(1, field.cstring)
+  if restoring and not L.toBool(-1):
+    L.pop()
+    discard L.getfield(1, "slabSupply")
+  if L.kind(-1) != TTABLE or L.textField(-1, "item") != L.textField(2, "material"):
+    L.pushnil()
+    return 1
+  let reclaim = if restoring: L.optionalTextField(2, "original") else: none(string)
+  L.pushRecord(reclaim)
+  2
+
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
   ## Test clearance against a single received block name.
   L.pushbool(roadClearance(L.toString(1)))
@@ -738,6 +781,9 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadSoilReceipt", luaRoadSoilReceipt)
   L.register("nativeRoadRaisedReceipt", luaRoadRaisedReceipt)
   L.register("nativeRoadRestorationReceipt", luaRoadRestorationReceipt)
+  L.register("nativeRoadFloorCoverCell", luaRoadFloorCoverCell)
+  L.register("nativeObserveRoadFloor", luaObserveRoadFloor)
+  L.register("nativeRoadFloorRefillSupply", luaRoadFloorRefillSupply)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)

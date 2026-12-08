@@ -2643,18 +2643,15 @@ local function rememberRoadFloorChange(road,pending)
 end
 
 local function observeRoadFloor(edit)
-  local x,y,z=edit.x,edit.y,edit.z
-  local seen,why=inspectBlock(x,y,z)
+  local seen,why=inspectBlock(edit.x,edit.y,edit.z)
   if not seen then return nil,why end
-  if edit.kind=="restore lower road floor" then return nativeRoadRestorationReceipt(edit,seen) end
-  if edit.kind=="remove raised road" then return nativeRoadRaisedReceipt(edit.material,edit.original,seen.block) end
-  if edit.material=="dirt_path" then
-    local above
-    above,why=inspectBlock(x,y+1,z)
+  local cover=nativeRoadFloorCoverCell(edit)
+  local above
+  if cover then
+    above,why=inspectBlock(cover.x,cover.y,cover.z)
     if not above then return nil,why end
-    return nativeRoadSoilReceipt(edit.original,edit.cover,seen.block,above.block)
   end
-  return seen.block==edit.material and "roadFloorComplete" or nativeRoadFloorReceipt(edit.original,seen.block)
+  return nativeObserveRoadFloor(edit,seen,above)
 end
 
 local function roadFloorAvailable(road)
@@ -2673,12 +2670,7 @@ function settlement.recoverRoadFloor(record)
   local pending=record.pending
   local roads=settlement.get().roads
   local road=roads[(record.plan or {}).road]
-  if pending.kind=="flattening road soil" then pending.material="dirt_path"
-  elseif road and pending.kind=="remove raised road" and not pending.material then pending.material=road.block end
-  local restoring=pending.kind=="restore lower road floor"
-  local matches=road and (restoring and nativeRoadRestorationMatches(road,roads,pending)
-    or not restoring and nativeRoadFloorMatches(road,pending))
-  if not matches then
+  if not nativeResolveRoadFloorEdit(road,roads,pending) then
     return false,"the opening no longer matches the recorded road floor"
   end
   local x,y,z=pending.x,pending.y,pending.z
@@ -2690,11 +2682,11 @@ function settlement.recoverRoadFloor(record)
   local site=Site.new()
   if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then return false,"cannot inspect the opened road floor and its support" end
   if roadProtected(x,z) or not recessibleGround(site,x,y,z) then return false,"the road opening no longer has safe dry support" end
-  local supply=restoring and road.restorationSupply or road.slabSupply
-  if not supply or supply.item~=pending.material then
+  local supply,reclaim=nativeRoadFloorRefillSupply(road,pending)
+  if not supply then
     return false,"the recorded ordinary road refill supply is unavailable"
   end
-  jobs.confirmExcavation(x,y,z,pending.material,supply,restoring and pending.original or nil)
+  jobs.confirmExcavation(x,y,z,pending.material,supply,reclaim)
   return true
 end
 

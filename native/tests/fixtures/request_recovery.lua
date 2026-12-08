@@ -368,6 +368,20 @@ do
   assert(nativeRoadRaisedReceipt('oak_slab','oak_planks','spruce_planks')=='roadFloorChanged')
   assert(nativeRoadRaisedReceipt('oak_slab','spruce_planks','air')=='roadFloorUncertain')
   assert(nativeRoadRaisedReceipt('oak_slab',nil,'air')=='roadFloorComplete')
+  raised.material=nil
+  assert(not nativeResolveRoadFloorEdit(road,{road},raised) and raised.material==nil)
+  raised.y=3
+  assert(nativeResolveRoadFloorEdit(road,{road},raised) and raised.material=='oak_slab')
+  assert(nativeRoadFloorCoverCell(raised)==nil)
+  assert(nativeObserveRoadFloor(raised,{block='air'})=='roadFloorComplete')
+  assert(nativeObserveRoadFloor(raised,{block='spruce_planks'})=='roadFloorChanged')
+  local soil={kind='flattening road soil',x=1,y=2,z=4,original='dirt',cover='snow'}
+  assert(nativeResolveRoadFloorEdit(road,{road},soil) and soil.material=='dirt_path')
+  local cover=nativeRoadFloorCoverCell(soil)
+  assert(cover.x==1 and cover.y==3 and cover.z==4)
+  assert(nativeObserveRoadFloor(soil,{block='dirt'},{block='air'})=='roadFloorUnchanged')
+  assert(nativeObserveRoadFloor(soil,{block='dirt'})=='roadFloorUncertain')
+  assert(nativeObserveRoadFloor(soil,{block='podzol'},{block='air'})=='roadFloorChanged')
   local lower={x=1,y=2,z=3,original='oak_slab',slabType='bottom'}
   road.grade={['1,2,3']={x=1,y=2,z=3}}
   assert(nativeRoadRestorationMatches(road,{road},lower))
@@ -379,6 +393,18 @@ do
   assert(nativeRoadRestorationReceipt(lower,{block='oak_slab',slabType='bottom',waterlogged=true})=='roadFloorChanged')
   assert(nativeRoadRestorationReceipt(lower,{block='polished_andesite'})=='roadFloorChanged')
   assert(nativeRoadRestorationReceipt({original='oak_planks'},{block='oak_planks'})=='roadFloorUnchanged')
+  lower.kind,lower.material='restore lower road floor','dirt'
+  assert(nativeResolveRoadFloorEdit(road,{road},lower))
+  assert(nativeObserveRoadFloor(lower,{block='oak_slab',slabType='bottom'})=='roadFloorChanged')
+  assert(nativeObserveRoadFloor(lower,{block='oak_slab',slabType='bottom',waterlogged=false})=='roadFloorUnchanged')
+  assert(nativeObserveRoadFloor(lower,{block='air'})=='roadFloorOpening')
+  road.restorationSupply={item='dirt',held=2}
+  road.slabSupply={item='oak_slab',held=4}
+  local supply,reclaim=nativeRoadFloorRefillSupply(road,lower)
+  assert(supply==road.restorationSupply and reclaim=='oak_slab')
+  supply,reclaim=nativeRoadFloorRefillSupply(road,raised)
+  assert(supply==road.slabSupply and reclaim==nil)
+  assert(nativeRoadFloorRefillSupply(road,soil)==nil)
   road.grade['1,2,3'].done=true
   assert(not nativeRoadRestorationMatches(road,{road},lower))
   road.previousRoute='1,2,3,oak_slab;1,2,5,oak_slab;1,2,5,oak_slab'
