@@ -64,6 +64,15 @@ type
   BuildingShellCheckpoint* = object
     phase*, building*: string
 
+  ShellMaterialWork* = object
+    shell*, planks*: string
+    needed*: int
+    timber*, separatePlanks*, needsDoor*: bool
+
+  ShellJoineryWork* = object
+    needed*, keep*: int
+    useShellSupply*: bool
+
 proc buildingAnchor*(feet: Feet): TerrainCell =
   ## Use the same block column and floor for planning and repeat detection.
   (floor(feet.x).int, ceil(feet.y).int - 1, floor(feet.z).int)
@@ -238,3 +247,20 @@ proc finishBuildingShell*(id, state: string, plan: BuildingPlan,
   ## Release material staging only after a fresh read of the exact shell and door.
   if id != "" and state == "building" and observed.shellComplete(plan):
     result = some(BuildingShellCheckpoint(phase: "building shell finished", building: id))
+
+proc shellMaterialWork*(observed: ObservedBox, plan: BuildingPlan): ShellMaterialWork =
+  ## Retain the actual shell material and read the planned lower door cell.
+  let material = plan.material.get(plan.planks)
+  let timber = material.endsWith("_planks")
+  let door = observed.blocks.getOrDefault((plan.doorX, plan.floorY + 1, plan.doorZ))
+  ShellMaterialWork(shell: material, planks: plan.planks, needed: observed.missingShellBlocks(plan),
+    timber: timber, separatePlanks: timber and material != plan.planks,
+    needsDoor: buildingShellDoorSupply(door, true))
+
+proc shellJoineryWork*(shell: ShellMaterialWork; doorUnits, dirt: int): ShellJoineryWork =
+  ## Preserve ordinary planks needed for both the shell and its original scaffold.
+  result.useShellSupply = shell.shell == shell.planks
+  let retained = if result.useShellSupply: shell.needed else: 0
+  let scaffold = if dirt < 3: 3 else: 0
+  result.keep = retained + scaffold
+  result.needed = result.keep + doorUnits

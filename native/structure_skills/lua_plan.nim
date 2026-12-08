@@ -62,8 +62,20 @@ proc luaFinishBuildingShell(L: PState): cint {.cdecl.} =
   L.pushRecord(checkpoint)
   1
 
+proc luaShellMaterialWork(L: PState): cint {.cdecl.} =
+  L.pushRecord(shellMaterialWork(ObservedBox(blocks: L.readSparseCells(2)), L.plan(1)))
+  1
+
+proc luaShellJoineryWork(L: PState): cint {.cdecl.} =
+  let work = ShellMaterialWork(shell: L.textField(1, "shell"), planks: L.textField(1, "planks"),
+    needed: L.intField(1, "needed").get(0))
+  L.pushRecord(shellJoineryWork(work, L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc registerBuildingShell*(L: PState) =
   L.register("nativeBuildingShellMode", luaBuildingShellMode)
   L.register("nativeStageBuildingShell", luaStageBuildingShell)
   L.register("nativeShellDoorSupply", luaShellDoorSupply)
   L.register("nativeFinishBuildingShell", luaFinishBuildingShell)
+  L.register("nativeShellMaterialWork", luaShellMaterialWork)
+  L.register("nativeShellJoineryWork", luaShellJoineryWork)

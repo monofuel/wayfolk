@@ -3,6 +3,7 @@ package dev.monofuel.wayfolk.test;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
@@ -18,7 +19,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_shell_geometry")
 @PrefixGameTestTemplate(false)
 public final class BuildingShellTests {
-    enum Supply { CARRIED_STONE, LOADED_STONE, LOADED_TIMBER }
+    enum Supply { CARRIED_STONE, LOADED_STONE, LOADED_TIMBER, LOADED_CRIMSON }
 
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void buildsTheExactStoneShellAndDoor(GameTestHelper h) {
@@ -72,12 +73,21 @@ public final class BuildingShellTests {
 
     static void buildShell(GameTestHelper h, Supply supplies) {
         boolean fetch = supplies != Supply.CARRIED_STONE;
-        boolean timber = supplies == Supply.LOADED_TIMBER;
-        var shell = timber ? Blocks.OAK_PLANKS : Blocks.COBBLESTONE;
-        var material = timber ? Items.OAK_PLANKS : Items.COBBLESTONE;
-        var stock = timber ? Items.OAK_LOG : Items.COBBLESTONE;
+        boolean crimson = supplies == Supply.LOADED_CRIMSON;
+        boolean timber = supplies == Supply.LOADED_TIMBER || crimson;
+        var shell = switch (supplies) {
+            case LOADED_CRIMSON -> Blocks.CRIMSON_PLANKS;
+            case LOADED_TIMBER -> Blocks.OAK_PLANKS;
+            default -> Blocks.COBBLESTONE;
+        };
+        var material = shell.asItem();
+        var stock = switch (supplies) {
+            case LOADED_CRIMSON -> Items.CRIMSON_STEM;
+            case LOADED_TIMBER -> Items.OAK_LOG;
+            default -> Items.COBBLESTONE;
+        };
         int reservation = timber ? 4 : 9;
-        String materialId = timber ? "oak_planks" : "cobblestone";
+        String materialId = BuiltInRegistries.ITEM.getKey(material).getPath();
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated game server");
         WayfolkTests.floor(h);
@@ -129,7 +139,7 @@ public final class BuildingShellTests {
         } else {
             folk.getInventory().setItem(8, new ItemStack(material, 4));
         }
-        if (!timber) folk.getInventory().setItem(2, new ItemStack(Items.OAK_DOOR));
+        if (!timber || crimson) folk.getInventory().setItem(2, new ItemStack(Items.OAK_DOOR));
         folk.getInventory().setItem(3, new ItemStack(Items.DIRT, 8));
         var named = new ItemStack(material, 2);
         named.setHoverName(Component.literal("Retain this named material"));
@@ -166,13 +176,19 @@ public final class BuildingShellTests {
                 }
                 h.assertBlockPresent(shell, new BlockPos(x, 4, z));
             }
+            int carried = switch (supplies) {
+                case LOADED_CRIMSON -> 7;
+                case LOADED_TIMBER -> 9;
+                case LOADED_STONE -> 6;
+                case CARRIED_STONE -> 27;
+            };
             h.assertTrue(ItemStack.matches(folk.getInventory().getItem(9), named)
-                && WayfolkTests.count(name, material) == (timber ? 9 : fetch ? 6 : 27),
+                && WayfolkTests.count(name, material) == carried,
                 "the 71 placed blocks or named materials did not conserve the original inventory");
             if (fetch) {
                 var chest = (Container) h.getBlockEntity(source);
                 h.assertTrue(ItemStack.matches(chest.getItem(0), namedStock)
-                    && WayfolkTests.stored(h, source, stock) == (timber ? 7 : 16),
+                    && WayfolkTests.stored(h, source, stock) == (crimson ? 9 : timber ? 7 : 16),
                     "the unlabeled source did not conserve its named and surplus materials");
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                     local r=memory.get('requests')[1]
@@ -180,7 +196,7 @@ public final class BuildingShellTests {
                       and r.outputs[1].count==%d and r.outputs[1].delivered==0
                     """.formatted(reservation))), "shell work modified the other owner's retained order");
             }
-            if (timber) h.assertTrue(WayfolkTests.count(name, Items.OAK_DOOR) == 2,
+            if (timber && !crimson) h.assertTrue(WayfolkTests.count(name, Items.OAK_DOOR) == 2,
                 "the door recipe did not leave exactly two unused doors");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local b=settlement.get().buildings.shell_fixture

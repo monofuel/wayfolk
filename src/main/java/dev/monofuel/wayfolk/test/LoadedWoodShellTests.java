@@ -12,4 +12,9 @@ public final class LoadedWoodShellTests {
     public static void buildsWithLogsFromALoadedUnlabeledChest(GameTestHelper h) {
         BuildingShellTests.buildShell(h, BuildingShellTests.Supply.LOADED_TIMBER);
     }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "loaded_crimson_shell")
+    public static void buildsOriginalCrimsonShellWithOrdinaryStems(GameTestHelper h) {
+        BuildingShellTests.buildShell(h, BuildingShellTests.Supply.LOADED_CRIMSON);
+    }
 }

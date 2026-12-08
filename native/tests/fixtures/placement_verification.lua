@@ -47,6 +47,13 @@ do
   local plan=nativeHousePlan(1,2,5,6,64,'oak','west')
   plan.material='cobblestone'
   local entry=nativeBuildingEntry('retained_shell','requested storage',plan,'planned')
+  local crimson=nativeHousePlan(1,2,5,6,64,'oak','west')
+  crimson.material='crimson_planks'
+  local demand=nativeShellMaterialWork(crimson,{})
+  assert(demand.timber and demand.separatePlanks and demand.needsDoor and demand.planks=='oak_planks')
+  assert(demand.shell=='crimson_planks' and demand.needed>0)
+  local joinery=nativeShellJoineryWork(demand,6,1)
+  assert(joinery.needed==9 and joinery.keep==3 and not joinery.useShellSupply)
   local supply={item='cobblestone',held=9}
   entry.shellSupply,entry.doorSupply,entry.logSupply=supply,{item='oak_door'},{item='oak_log'}
   entry.joinerySupply,entry.joineryLogSupply={item='oak_planks'},{item='oak_log'}
