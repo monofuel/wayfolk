@@ -302,6 +302,33 @@ proc luaRoadWalkingHeight(L: PState): cint {.cdecl.} =
     L.boolField(2, "waterlogged")))
   1
 
+proc luaWideningObservations(L: PState): cint {.cdecl.} =
+  ## Project actual surveyed slabs and eligible owned obstructions without modifying live blocks.
+  var
+    lanes: seq[RoadSourceLanes]
+    posts: seq[WideningRoadPost]
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.kind(-1) == TTABLE:
+      let index = L.gettop()
+      lanes.add RoadSourceLanes(id: L.textField(index, "id"), tiles: L.recordedRoad(index))
+    L.pop()
+  if L.kind(3) == TTABLE:
+    var row = 1
+    while L.geti(3, row) == TTABLE:
+      let index = L.gettop()
+      if L.textField(index, "state") == "complete":
+        posts.add WideningRoadPost(cell: L.roadPosition(index), fence: L.textField(index, "fence"))
+      L.pop()
+      inc row
+    L.pop()
+  let raised = if L.kind(5) == TTABLE: L.observedRoadTiles(5) else: @[]
+  proc blockAt(cell: RouteCell): string =
+    ## Read a witnessed snapshot entry without treating missing data as material.
+    L.textField(1, cell.surveyCellKey().cstring)
+  L.pushRecord(wideningObservations(lanes, L.toString(4), posts, raised, blockAt))
+  1
+
 proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
   ## Read only this column and its nearby footing from the actor's sparse survey.
   let source = L.roadPointField(5, "source")
@@ -616,6 +643,7 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)
   L.register("nativeWideRoadSurface", luaWideRoadSurface)
+  L.register("nativeWideningObservations", luaWideningObservations)
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativeConsiderWideRoad", luaConsiderWideRoad)

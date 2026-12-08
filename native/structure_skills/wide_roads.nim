@@ -3,7 +3,7 @@
 import
   std/[math, options, sets, strutils, tables],
   ../[navigation, terrain_skills],
-  ./[building, road_materials, road_records]
+  ./[building, road_lighting, road_materials, road_records, road_traversal]
 
 type
   RoadTile* = object
@@ -19,6 +19,15 @@ type
   ObservedRoadSurface* = object
     existing*: string
     double*, sharedBottom*: bool
+
+  WideningRoadPost* = object
+    cell*: TerrainCell
+    fence*: string
+
+  WideningObservations* = object
+    existing*: Table[string, string]
+    sharedBottom*, sharedDouble*: Table[string, bool]
+    clear*: seq[RoadSurveyPoint]
 
   WideRoadSurvey* = object
     low*, high*: RouteCell
@@ -102,6 +111,27 @@ proc wideRoadAttempts*(targets: openArray[RouteCell], reroute: bool): seq[WideRo
   for target in targets:
     for (dx, dz) in RoadAlignments:
       result.add WideRoadAttempt(target: target.surveyPoint(), dx: dx, dz: dz, reroute: reroute)
+
+proc wideningObservations*(lanes: openArray[RoadSourceLanes]; current: string;
+    posts: openArray[WideningRoadPost]; raised: openArray[SavedRoadTile];
+    blockAt: proc(cell: TerrainCell): string): WideningObservations =
+  ## Record only matching stored surfaces and mask only observed, owned obstacles in the planning snapshot.
+  for lane in lanes:
+    for tile in lane.tiles:
+      if blockAt((tile.x, tile.y, tile.z)) != tile.`block`: continue
+      let key = tile.positionKey()
+      result.existing[key] = tile.`block`
+      if lane.id != current:
+        if tile.double.get(false): result.sharedDouble[key] = true
+        else: result.sharedBottom[key] = true
+  for post in posts:
+    let lamp: TerrainCell = (post.cell.x, post.cell.y + 1, post.cell.z)
+    if roadPostLit(post.fence, blockAt(post.cell), blockAt(lamp)):
+      result.clear.add [post.cell.surveyPoint(), lamp.surveyPoint()]
+  for tile in raised:
+    let above: TerrainCell = (tile.x, tile.y + 1, tile.z)
+    if tile.`block`.endsWith("_slab") and blockAt(above) == roadRaisedMaterial(tile.`block`):
+      result.clear.add above.surveyPoint()
 
 proc wideRoadSurface*(column: RoadColumn; band: WideRoadSurfaceBand;
     blockAt: proc(cell: TerrainCell): string;

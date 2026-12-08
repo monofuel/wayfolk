@@ -183,7 +183,7 @@ proc roadGroundTool*(blockName: string): string =
   else:
     "pickaxe"
 
-proc roadRaisedMaterial(surface: string): string =
+proc roadRaisedMaterial*(surface: string): string =
   ## Recover the original raised boardwalk material from the retained road surface.
   if surface.endsWith("_slab"): surface[0..^6] & "_planks" else: surface
 

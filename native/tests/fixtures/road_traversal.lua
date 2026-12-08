@@ -197,6 +197,23 @@ do
 end
 
 do
+  local cells={['1,63,1']='oak_slab',['2,63,1']='birch_slab',['3,63,1']='bricks',
+    ['0,64,0']='oak_fence',['0,65,0']='torch',['0,64,1']='birch_fence',['0,65,1']='torch',
+    ['4,64,1']='oak_planks',['5,64,1']='spruce_planks'}
+  local roads={home={id='home',block='oak_slab',route='1,63,1'},
+    mill={id='mill',block='birch_slab',route='2,63,1;3,63,1',steps={['2,63,1']=true}}}
+  local posts={{x=0,y=64,z=0,fence='oak_fence',state='complete'},
+    {x=0,y=64,z=1,fence='oak_fence',state='complete'}}
+  local raised={{x=4,y=63,z=1,block='oak_slab'},{x=5,y=63,z=1,block='oak_slab'}}
+  local survey=nativeWideningObservations(cells,roads,posts,'home',raised)
+  assert(survey.existing['1,63,1']=='oak_slab' and not survey.sharedBottom['1,63,1'])
+  assert(survey.existing['2,63,1']=='birch_slab' and survey.sharedDouble['2,63,1'])
+  assert(survey.existing['3,63,1']==nil and not survey.sharedBottom['3,63,1'])
+  assert(#survey.clear==3 and survey.clear[1].z==0 and survey.clear[2].y==65 and survey.clear[3].x==4)
+  assert(cells['0,65,0']=='torch' and cells['4,64,1']=='oak_planks')
+end
+
+do
   local source={x=0,y=64,z=0}
   local target={x=2,y=64,z=0}
   local centre={x=0,y=63,z=0,block='oak_slab'}

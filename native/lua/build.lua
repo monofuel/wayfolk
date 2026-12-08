@@ -2183,38 +2183,16 @@ function settlement.planWideRoad(road)
   end
   local value=settlement.get()
   local protection={buildings=value.buildings,farm=memory.get("farm")}
-  local existing,sharedBottom,sharedDouble={},{},{}
-  for _,r in pairs(value.roads) do
-    for _,n in ipairs(roadNodes(r)) do
-      if site:get(n.x,n.y,n.z)==n.block then
-        local key=n.x..","..n.y..","..n.z
-        existing[key]=n.block
-        if r.id~=road.id then
-          if n.double then sharedDouble[key]=true else sharedBottom[key]=true end
-        end
-      end
-    end
-  end
-  for _,p in ipairs(value.streetlights or {}) do
-    if p.state=="complete" and site:get(p.x,p.y,p.z)==p.fence and site:get(p.x,p.y+1,p.z)=="torch" then
-      site:set(p.x,p.y,p.z,nil)
-      site:set(p.x,p.y+1,p.z,nil)
-    end
-  end
-  if road.raised then
-    for _,n in ipairs(original) do
-      if n.block:match("_slab$") and site:get(n.x,n.y+1,n.z)==n.block:gsub("_slab$","_planks") then
-        site:set(n.x,n.y+1,n.z,nil)
-      end
-    end
-  end
+  local observed=nativeWideningObservations(site.cells,value.roads,value.streetlights,road.id,road.raised and original)
+  local existing=observed.existing
+  for _,cell in ipairs(observed.clear) do site:set(cell.x,cell.y,cell.z,nil) end
   for x=x0,x1 do
     for z=z0,z1 do
       local key=x..","..floor..","..z
       if site:get(x,floor,z)==road.block and road.block:match("_slab$") and
           not roadProtected(x,z,protection) then
         local seen=inspectBlock(x,floor,z)
-        if seen and seen.block==road.block and seen.slabType=="bottom" and seen.waterlogged==false then
+        if nativeRoadHalfStepState(road.block,seen)=="halfStepBottom" then
           existing[key]=road.block
         else
           existing[key]=nil
@@ -2228,7 +2206,7 @@ function settlement.planWideRoad(road)
   for x=x0,x1 do
     for z=z0,z1 do
       if not roadProtected(x,z,protection) then
-        local surface=nativeWideRoadSurface(survey,x,z,site.cells,road,existing,sharedBottom,sharedDouble)
+        local surface=nativeWideRoadSurface(survey,x,z,site.cells,road,existing,observed.sharedBottom,observed.sharedDouble)
         if surface then surfaces[#surfaces+1]=surface end
       end
     end
