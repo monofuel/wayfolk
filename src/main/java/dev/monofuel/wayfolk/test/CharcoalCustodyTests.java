@@ -25,6 +25,52 @@ public class CharcoalCustodyTests {
         return stack;
     }
 
+    @GameTest(template="empty16",timeoutTicks=2000,batch="wood_to_ordinary_torches")
+    public static void woodMakesSixteenTorchesInTheOriginalChest(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var wood = new BlockPos(4, 1, 5);
+        var destination = new BlockPos(10, 1, 5);
+        var furnace = new BlockPos(7, 1, 5);
+        h.setBlock(wood, Blocks.CHEST);
+        h.setBlock(destination, Blocks.CHEST);
+        h.setBlock(furnace, Blocks.FURNACE);
+        h.setBlock(7, 1, 7, Blocks.CRAFTING_TABLE);
+        var source = (Container) h.getBlockEntity(wood);
+        source.setItem(0, new ItemStack(Items.OAK_LOG, 16));
+        source.setItem(1, new ItemStack(Items.STICK, 20));
+
+        var oven = h.absolutePos(furnace);
+        var target = h.absolutePos(destination);
+        String name = WayfolkTests.spawn(h, new BlockPos(6, 1, 6), "");
+        h.runAfterDelay(2, () -> WayfolkTests.lua(name, """
+            memory.set('furnace',{x=%d,y=%d,z=%d})
+            memory.set('requests',{{id=7,kind='torches',status='queued',sender='monofuel',count=16,delivered=0,
+              destination={x=%d,y=%d,z=%d}}})
+            """.formatted(oven.getX(), oven.getY(), oven.getZ(), target.getX(), target.getY(), target.getZ())));
+        h.succeedWhen(() -> {
+            String status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
+            if ("blocked".equals(status)) h.fail(WayfolkTests.lua(name, "return memory.get('requests')[1].error"));
+            h.assertTrue("done".equals(status), "torch production unfinished");
+            h.assertTrue(WayfolkTests.stored(h, destination, Items.TORCH) == 16
+                && WayfolkTests.stored(h, wood, Items.TORCH) == 0, "the exact destination did not receive sixteen torches");
+            h.assertTrue(WayfolkTests.stored(h, wood, Items.OAK_LOG) == 11
+                && WayfolkTests.stored(h, wood, Items.STICK) == 5, "wrong number of logs or sticks consumed");
+            h.assertTrue(WayfolkTests.count(name, Items.TORCH) == 4 && WayfolkTests.count(name, Items.OAK_LOG) == 0
+                && WayfolkTests.count(name, Items.CHARCOAL) == 0, "torch working stock or furnace inputs changed");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[1]
+                return r.count==16 and r.delivered==16 and r.destination.x==%d and r.destination.y==%d and r.destination.z==%d
+                  and memory.get('__transfer')==nil and memory.get('charcoal_batch')==nil
+                """.formatted(target.getX(), target.getY(), target.getZ()))), "torch or charcoal receipt did not settle");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
+    @GameTest(template="empty16",timeoutTicks=5000,batch="loaded_charcoal_fuel")
+    public static void loadedFurnaceFuelMakesOrdinaryTorches(GameTestHelper h) {
+        WayfolkTests.charcoalReusesLoadedFuelWithoutSpendingWorkingSticks(h);
+    }
+
     @GameTest(template="empty16",timeoutTicks=9000,batch="charcoal_prepared_sticks")
     public static void safelyReusesOrdinarySharedSticks(GameTestHelper h) {
         UpkeepTests.fuelFloorSmeltsCharcoalWithoutTorchDemandAcrossReload(h);

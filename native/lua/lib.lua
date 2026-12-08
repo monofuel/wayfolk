@@ -4488,51 +4488,48 @@ function storage.prepareRoadFences(item,wanted)
   return prepareWorkshopWood(item,wanted)
 end
 
--- Coal and charcoal use separate recipes. Spend only confirmed surplus of
--- each, and retain the same finite number of crafting batches as before.
+-- Apply the selected fuel acquisitions and vanilla crafting recipes.
 function makeTorches(count)
   if not tools.observe() then return false,"cannot inspect carried torches" end
-  local plain=crafting.plainCount("torch")
-  if plain==nil then return false,"ordinary carried torches are unverified" end
-  local batches=nativeTorchBatches(count,plain)
-  if batches<=0 then return true end
-  if batches>32 then return false,"need a smaller torch batch" end
+  local admission=nativeTorchAdmission(count,crafting.plainCount("torch"))
+  if admission.reason or admission.batches==0 then return not admission.reason,admission.reason end
   local coal,why=storage.workshopAvailable("coal")
   if not coal then return false,why end
   local charcoal,reason=storage.workshopAvailable("charcoal")
   if not charcoal then return false,reason end
-  local plan=nativeTorchWork(batches,coal,charcoal,0)
-  while plan.action~="craft" do
+  local issues={coal=why,charcoal=reason}
+  local fuel=nativeBeginTorchFuel(admission.batches,coal,charcoal)
+  while fuel.work.action~="craft" do
+    local plan=fuel.work
     local have,issue
     if plan.action=="fetch" then
       have,issue=fillWorkshopStock(plan.item,plan.wanted)
     elseif plan.action=="charcoal" then
       local ok,blocker=makeCharcoal(plan.wanted,memory.get("house"))
-      if not ok then return false,blocker or reason or why end
+      if not ok then return false,blocker or issues.charcoal or issues.coal end
       have,issue=storage.workshopAvailable(plan.item)
     else return false,"need ordinary unreserved fuel for torches" end
-    if not have then return false,issue end
-    if plan.item=="coal" then coal,why=have,issue
-    else charcoal,reason=have,issue end
-    plan=nativeTorchWork(batches,coal,charcoal,plan.nextPass)
+    fuel=nativeTorchFuelReceipt(fuel,plan.item,have)
+    if not fuel then return false,issue end
+    issues[plan.item]=issue
   end
-  local ready,why=storage.prepareWorkshopSticks(batches)
+  local ready,why=storage.prepareWorkshopSticks(fuel.batches)
   if not ready then return false,why end
-  for _,batch in ipairs(plan.fuels) do
-    local fuel,use=batch.item,batch.batches
-    local observed,why=lookupRecipe("torch",{fuel,"stick"})
+  for _,batch in ipairs(fuel.work.fuels) do
+    local budget=nativeTorchRecipeBudget(batch)
+    local observed,why=lookupRecipe("torch",budget.ingredients)
     if not observed then return false,why end
-    local recipe,why=crafting.choose(observed,use*4,{[fuel]=use,stick=use},"torch",true)
-    if not recipe or recipe.incomplete or #recipe.missing>0 then return false,why or "need ordinary fuel and sticks for torches" end
+    local recipe,reason=crafting.choose(observed,budget.count,budget.available,"torch",true)
+    local gain,why=nativeTorchRecipeGain(recipe,reason)
+    if not gain then return false,why end
     if not tools.observe() then return false,"cannot inspect carried torches" end
-    local before=crafting.plainCount("torch")
-    if before==nil then return false,"ordinary carried torches are unverified" end
-    local target={ordinary=before+recipe.batches*recipe.output_count}
+    local target,why=nativeTorchCraftOutput(crafting.plainCount("torch"),gain)
+    if not target then return false,why end
     local ok,why=crafting.make("torch",target,recipe,{},nil,true,storage.workshopReserve)
     if not ok then return false,why end
   end
   if not tools.observe() then return false,"cannot confirm carried torches after crafting" end
-  if (crafting.plainCount("torch") or 0)<count then return false,"ordinary torch crafting stopped early" end
+  if nativeTorchRemaining(count,crafting.plainCount("torch"))~=0 then return false,"ordinary torch crafting stopped early" end
   return true
 end
 
@@ -4546,13 +4543,15 @@ function storage.prepareTorches(wanted,held)
   if wanted<=0 then return true end
   local function floor() return held and held() or storage.workshopReserve("torch") end
   local available,why=fillWorkshopStock("torch",wanted,floor)
-  if available==nil then return false,why end
-  if available>=wanted then return true end
+  local remaining=nativeTorchRemaining(wanted,available)
+  if remaining==nil then return false,why end
+  if remaining==0 then return true end
   local ok,reason=makeTorches(wanted+floor())
   if not ok then return false,reason end
   available,why=storage.workshopAvailable("torch",floor)
-  if available==nil then return false,why end
-  if available<wanted then return false,"the prepared torches are reserved" end
+  remaining=nativeTorchRemaining(wanted,available)
+  if remaining==nil then return false,why end
+  if remaining~=0 then return false,"the prepared torches are reserved" end
   return true
 end
 

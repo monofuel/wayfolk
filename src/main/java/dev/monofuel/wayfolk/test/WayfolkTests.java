@@ -939,27 +939,7 @@ public class WayfolkTests {
 
     @GameTest(template = "empty16", timeoutTicks = 2000)
     public static void makeTorchesFromCommunityWood(GameTestHelper h) {
-        floor(h);
-        h.setBlock(4,1,5, Blocks.CHEST);
-        h.setBlock(10,1,5, Blocks.CHEST);
-        h.setBlock(7,1,5, Blocks.FURNACE);
-        h.setBlock(7,1,7, Blocks.CRAFTING_TABLE);
-        Container wood = (Container) h.getBlockEntity(new BlockPos(4,1,5));
-        wood.setItem(0, new ItemStack(Items.OAK_LOG,16));
-        wood.setItem(1, new ItemStack(Items.STICK,20));
-        BlockPos furnace = h.absolutePos(new BlockPos(7,1,5));
-        String body = legacyChestHint(h,"wood",new BlockPos(4,1,5)) + legacyChestHint(h,"stone",new BlockPos(10,1,5))
-            + "memory.set('furnace',{x=" + furnace.getX() + ",y=" + furnace.getY() + ",z=" + furnace.getZ() + "})\n"
-            + "assert(makeTorches(16)); assert(storage.put('stone','^torch$',16))";
-        String name = spawn(h, new BlockPos(6,1,6), jobPolicy("torches",body));
-        h.succeedWhen(() -> {
-            h.assertTrue("true".equals(lua(name,"memory.get('done')")), "torch production unfinished");
-            h.assertTrue(stored(h,new BlockPos(10,1,5),Items.TORCH) == 16, "crafted torches did not reach shared storage");
-            h.assertTrue(stored(h,new BlockPos(4,1,5),Items.OAK_LOG) == 12, "too many logs taken");
-            h.assertTrue(stored(h,new BlockPos(4,1,5),Items.STICK) == 8, "too many sticks taken");
-            h.assertTrue(count(name,Items.OAK_LOG) == 0 && count(name,Items.CHARCOAL) == 0, "smelting ingredients were not consumed correctly");
-            despawn(h,name);
-        });
+        CharcoalCustodyTests.woodMakesSixteenTorchesInTheOriginalChest(h);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 1600)
