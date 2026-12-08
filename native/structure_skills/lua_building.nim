@@ -48,6 +48,46 @@ proc luaRepeatsBuilding(L: PState): cint {.cdecl.} =
   L.pushbool(repeatsBuilding(L.buildingRequest(1), L.buildingRequest(2)))
   1
 
+proc buildingApproach(L: PState, index: cint): Option[BuildingApproach] =
+  let point = L.observedRoutePoint(index)
+  if point.isSome:
+    result = some(BuildingApproach(x: point.get().x, z: point.get().z))
+
+proc luaPlanBuildingWork(L: PState): cint {.cdecl.} =
+  ## Pass the retained site or precise new approach to the movement adapter.
+  L.pushRecord(planBuildingWork(L.toString(1), L.toString(2), L.buildingApproach(3),
+    L.buildingApproach(4), L.toBool(5)))
+  1
+
+proc luaAdmitBuildingWork(L: PState): cint {.cdecl.} =
+  ## Update metadata only for the exact accepted entry when the material still matches.
+  let material = if L.kind(2) == TSTRING: some(L.toString(2)) else: none(string)
+  let kind = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  let plan = if L.getfield(1, "plan") == TTABLE:
+      BuildingPlan(material: L.optionalTextField(-1, "material"), planks: L.textField(-1, "planks"))
+    else: BuildingPlan()
+  L.pop()
+  let admission = admitBuildingWork(plan, material, kind, L.toBool(4))
+  if admission.requestedKind.isSome:
+    L.pushbool(true)
+    L.setfield(1, "requestedStorage")
+    L.pushRecord(admission.requestedKind)
+    L.setfield(1, "requestedKind")
+  L.pushRecord(admission)
+  1
+
+proc luaFinishBuildingWork(L: PState): cint {.cdecl.} =
+  ## Reflect observed shell and furniture completion on the original saved entry.
+  let problem = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  let outcome = finishBuildingWork(L.toString(2), L.textField(1, "state"), L.toBool(3), problem)
+  if outcome.state.isSome:
+    L.pushRecord(outcome.state)
+    L.setfield(1, "state")
+  L.pushRecord(outcome.blocker)
+  L.setfield(1, "blocker")
+  L.pushRecord(outcome)
+  1
+
 proc luaHousePlan(L: PState): cint {.cdecl.} =
   ## Create the same footprint and centered opening from actual block coordinates.
   let area = Footprint(x0: L.toInt(1).int, z0: L.toInt(2).int, x1: L.toInt(3).int, z1: L.toInt(4).int)
@@ -785,6 +825,9 @@ proc registerBuilding*(L: PState) =
   L.register("nativeLevelSiteRegions", luaLevelSiteRegions)
   L.register("nativeLevelSiteWindows", luaLevelSiteWindows)
   L.register("nativeRepeatsBuilding", luaRepeatsBuilding)
+  L.register("nativePlanBuildingWork", luaPlanBuildingWork)
+  L.register("nativeAdmitBuildingWork", luaAdmitBuildingWork)
+  L.register("nativeFinishBuildingWork", luaFinishBuildingWork)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)

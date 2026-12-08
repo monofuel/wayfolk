@@ -29,6 +29,20 @@ type
     strict*: bool
     anchor*: Option[TerrainCell]
 
+  BuildingApproach* = object
+    x*, z*: float64
+
+  BuildingWorkPlan* = object
+    purpose*: string
+    approach*: Option[BuildingApproach]
+
+  BuildingAdmission* = object
+    problem*, requestedKind*: Option[string]
+
+  BuildingWorkOutcome* = object
+    state*, blocker*: Option[string]
+    announce*, clearStoneSurvey*: bool
+
 proc buildingAnchor*(feet: Feet): TerrainCell =
   ## Use the same block column and floor for planning and repeat detection.
   (floor(feet.x).int, ceil(feet.y).int - 1, floor(feet.z).int)
@@ -38,6 +52,40 @@ proc repeatsBuilding*(retained, proposed: BuildingRequest): bool =
   retained.status.requestActive and retained.kind == proposed.kind and
     retained.material == proposed.material and retained.strict == proposed.strict and
     retained.anchor.isSome and retained.anchor == proposed.anchor
+
+proc planBuildingWork*(id, kind: string; anchor, actor: Option[BuildingApproach];
+    retained: bool): BuildingWorkPlan =
+  ## Preserve the retained building site. Only approach a fresh requested site.
+  result.purpose =
+    if kind == "house": "requested house"
+    elif id == "workshop": "communal workshop"
+    elif id == "bulk_store": "bulk building-material store"
+    else: "shared storage shed"
+  if retained or anchor.isNone: return
+  let target = anchor.get()
+  if actor.isNone:
+    result.approach = anchor
+    return
+  let position = actor.get()
+  let (dx, dz) = (target.x - position.x, target.z - position.z)
+  if dx * dx + dz * dz > 16: result.approach = anchor
+
+proc admitBuildingWork*(plan: BuildingPlan; material, kind: Option[string];
+    requested: bool): BuildingAdmission =
+  ## Never switch the retained plan's material after a request has selected it.
+  if material.isSome and plan.material.get(plan.planks) != material.get():
+    result.problem = some("the existing building plan uses a different material; its placed work was preserved")
+  elif requested:
+    result.requestedKind = some(kind.get("storage"))
+
+proc finishBuildingWork*(id, state: string; complete: bool; problem: Option[string]): BuildingWorkOutcome =
+  ## Save the actual shell and furniture result without advancing unfinished work.
+  if complete:
+    result.state = some("complete")
+    result.announce = state != "complete"
+    result.clearStoneSurvey = id == "bulk_store"
+  else:
+    result.blocker = problem
 
 proc housePlan*(area: Footprint, floorY: int, wood, entrance: string): BuildingPlan =
   ## Lay out the original floor, three wall layers and a centered door.

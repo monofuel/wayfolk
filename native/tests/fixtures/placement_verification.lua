@@ -43,6 +43,27 @@ assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false)==nil)
 local slots={{item='crafting_table',slot=3,count=2,custom=false},
   {item='crafting_table',slot=4,count=5,custom=true},{item='crafting_table',slot=5,count=7}}
 assert(nativeOrdinaryInventory(slots).crafting_table==2)
+do
+  local anchor={x=8.5,y=64.5,z=12.5}
+  local near={x=4.5,y=64,z=12.5}
+  local far={x=4.4,y=64,z=12.5}
+  local entry={id='original_house',state='shell',plan=nativeHousePlan(6,10,10,14,63,'oak','west')}
+  entry.plan.material='stone_bricks'
+  local work=nativePlanBuildingWork(entry.id,'house',anchor,far,false)
+  assert(work.purpose=='requested house' and work.approach.x==anchor.x and work.approach.z==anchor.z)
+  assert(not nativePlanBuildingWork(entry.id,'house',anchor,near,false).approach)
+  assert(not nativePlanBuildingWork(entry.id,'house',anchor,far,true).approach)
+  local refused=nativeAdmitBuildingWork(entry,'cobblestone','house',true)
+  assert(refused.problem and not entry.requestedKind and entry.plan.material=='stone_bricks')
+  assert(nativeAdmitBuildingWork(entry,'stone_bricks','house',true).requestedKind=='house' and entry.requestedStorage)
+  local failed=nativeFinishBuildingWork(entry,entry.id,false,'changed doorway')
+  assert(not failed.announce and entry.state=='shell' and entry.blocker=='changed doorway')
+  local done=nativeFinishBuildingWork(entry,entry.id,true)
+  assert(done.announce and not done.clearStoneSurvey and entry.state=='complete' and not entry.blocker)
+  assert(not nativeFinishBuildingWork(entry,entry.id,true).announce)
+  assert(nativeFinishBuildingWork({state='shell'},'bulk_store',true).clearStoneSurvey)
+  assert(entry.id=='original_house' and entry.plan.material=='stone_bricks' and entry.requestedKind=='house')
+end
 assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
 assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
 

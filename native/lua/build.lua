@@ -1808,25 +1808,24 @@ function settlement.furnish(entry)
 end
 
 function settlement.work(id, anchor, kind, material)
-  local purpose = kind=="house" and "requested house" or id == "workshop" and "communal workshop" or id=="bulk_store" and "bulk building-material store" or "shared storage shed"
-  if anchor and not settlement.get().buildings[id] and distanceTo(anchor.x,anchor.z)>4 then
-    status("walking to the requested storage site")
-    if not goTo(anchor.x,anchor.z,3,1200) then return false,"cannot reach the requested building area" end
+  local work=nativePlanBuildingWork(id,kind,anchor,me,settlement.get().buildings[id]~=nil)
+  if work.approach then
+    status("walking to the requested building site")
+    if not goTo(work.approach.x,work.approach.z,3,1200) then return false,"cannot reach the requested building area" end
   end
-  local entry, reason = settlement.findSite(id, purpose, anchor, material)
+  local entry, reason = settlement.findSite(id, work.purpose, anchor, material)
   if not entry then return false, reason end
-  if material and (entry.plan.material or entry.plan.planks)~=material then return false,"the existing building plan uses a different material; its placed work was preserved" end
-  if anchor then entry.requestedStorage=true; entry.requestedKind=kind or "storage"; saveBuilding(entry) end
+  local admission=nativeAdmitBuildingWork(entry,material,kind,anchor~=nil)
+  if admission.problem then return false,admission.problem end
+  if admission.requestedKind then saveBuilding(entry) end
   local reached,why=enterBuilding(entry)
   if not reached then return false,why end
   local ok
   ok, reason = settlement.buildShell(entry)
   if ok then ok, reason = settlement.furnish(entry) end
-  if ok then
-    if entry.state ~= "complete" then log("building complete: " .. entry.id) end
-    entry.state, entry.blocker = "complete", nil
-    if id=="bulk_store" then surveyBlocked("stone",nil) end
-  else entry.blocker = reason end
+  local outcome=nativeFinishBuildingWork(entry,id,ok,reason)
+  if outcome.announce then log("building complete: " .. entry.id) end
+  if outcome.clearStoneSurvey then surveyBlocked("stone",nil) end
   saveBuilding(entry)
   return ok, reason
 end
