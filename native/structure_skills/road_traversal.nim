@@ -54,6 +54,11 @@ type
   RoadSurveyWindow* = object
     x0*, y0*, z0*, x1*, y1*, z1*: int
 
+  RoadTerrainRow* = object
+    x*, y*, z*: int
+    `block`*: string
+    preferred*: bool
+
   ReachedRoadLane* = object
     id*: string
     progress*: int
@@ -128,6 +133,30 @@ proc roadSurveyWindow*(source, target: TerrainCell): Option[RoadSurveyWindow] =
   some(RoadSurveyWindow(x0: min(source.x, target.x) - marginX, x1: max(source.x, target.x) + marginX,
     z0: min(source.z, target.z) - marginZ, z1: max(source.z, target.z) + marginZ,
     y0: max(min(source.y, target.y) - 4, y1 - 15), y1: y1))
+
+proc roadSurveySoilRow*(window: RoadSurveyWindow; x: int; protectedAt: proc(x, z: int): bool;
+    blockAt: proc(cell: TerrainCell): string): int =
+  ## Count usable soil in one survey row, excluding current crop and building columns.
+  for z in window.z0..window.z1:
+    if not protectedAt(x, z):
+      result += roadSoilColumn((x, z), window.y0, window.y1, blockAt)
+
+proc roadSurveyTerrainRow*(window: RoadSurveyWindow; x: int; band: RoadTerrainBand;
+    source, target: TerrainCell; protectedAt: proc(x, z: int): bool;
+    blockAt, existingAt: proc(cell: TerrainCell): string; ownAt: proc(cell: TerrainCell): bool): seq[RoadTerrainRow] =
+  ## Emit one sparse route row in column and height order, leaving the observed site untouched.
+  for z in window.z0..window.z1:
+    let endpoint = (x, z) in [(source.x, source.z), (target.x, target.z)]
+    var projected: Table[int, string]
+    for edit in roadTerrainColumn((x, z), band, protectedAt(x, z), endpoint, blockAt, existingAt):
+      projected[edit.y] = edit.material
+    for y in window.y0..window.y1:
+      let
+        cell: TerrainCell = (x, y, z)
+        material = if y in projected: projected[y] else: blockAt(cell)
+      if material != "":
+        result.add RoadTerrainRow(x: x, y: y, z: z, `block`: material,
+          preferred: existingAt(cell) != "" and not ownAt(cell))
 
 proc roadSurfaceLedger*(lanes: openArray[ReachedRoadLane]; repair: openArray[SavedRoadTile];
     road: string; blockAt: proc(cell: TerrainCell): string): RoadSurfaceLedger =

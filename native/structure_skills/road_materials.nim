@@ -51,6 +51,10 @@ type
   RoadStock* = object
     carried*, stored*, reserved*: int
 
+  RoadSurveyMaterial* = object
+    surface*, material*: string
+    boardwalk*: bool
+
   RoadTerrainBand* = object
     low*, high*: int
     material*: string
@@ -267,6 +271,23 @@ proc roadSurface*(existing: string, soil: int, hasShovel: bool, fromX, fromZ, to
     plankCount = planks.available + 4 * logs.available
     slabCount = slabs.available + plankCount div 3 * 6
   if slabCount < estimatedCells: "dirt_path" else: "boardwalk"
+
+proc roadSurveyStockItems*(wood: string; previous: Option[string]; soil: int; hasShovel: bool): seq[string] =
+  ## Read ordinary supplies only for a new surface with observed soil and a usable shovel.
+  if previous.isNone and soil > 0 and hasShovel:
+    @[wood & "_slab", wood & "_planks", wood & "_log"]
+  else:
+    @[]
+
+proc roadSurveyMaterial*(wood, previous, priorBlock: string; soil: int; hasShovel: bool;
+    source, target: TerrainCell; slabs, planks, logs: RoadStock): RoadSurveyMaterial =
+  ## Preserve a repair's surface and slab species while choosing new surfaces from ordinary stock.
+  result.surface = roadSurface(previous, soil, hasShovel, source.x, source.z, target.x, target.z,
+    slabs, planks, logs)
+  result.boardwalk = result.surface == "boardwalk"
+  result.material = if not result.boardwalk: "dirt_path"
+    elif priorBlock.endsWith("_slab"): priorBlock
+    else: wood & "_slab"
 
 proc pathSoil*(blockName: string): bool =
   ## Match the soils an ordinary shovel can flatten along the existing plan.

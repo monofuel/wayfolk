@@ -7,7 +7,7 @@ import
   ../terrain_skills,
   ../terrain_skills/[lua_box, survey_windows],
   ./[building, lua_plan, lua_protection, lua_road_endpoints, lua_road_records, lua_road_restoration,
-    road_grade, road_materials, road_records, road_traversal, wide_roads]
+    lua_road_survey, road_grade, road_materials, road_records, road_traversal, wide_roads]
 
 type
   RoadSourcePlan = object
@@ -854,6 +854,7 @@ proc luaLevelRoadTiles(L: PState): cint {.cdecl.} =
   1
 
 proc registerWideRoads*(L: PState) =
+  L.registerRoadSurvey()
   L.register("nativePendingRoadDestination", luaPendingRoadDestination)
   L.registerRoadEndpoints()
   L.registerRoadRestoration()

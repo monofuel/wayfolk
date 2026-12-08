@@ -2291,19 +2291,6 @@ local function relocateRoadLights(road)
   return true
 end
 
-local function chooseRoadSurface(source, target, wood, soil, previous)
-  local inventoryKnown=tools.observe()
-  local shovel=bestTool("shovel")~=nil
-  if previous or soil==0 or not shovel then return nativeRoadSurface(previous or "",soil,shovel,source,target) end
-  local supplies=storage.loadedIngredients() or {}
-  local function stock(suffix)
-    local item=wood..suffix
-    return {carried=inventoryKnown and crafting.plainCount(item) or 0,stored=(supplies[item] or {}).count or 0,
-      reserved=storage.materialReserve(item)}
-  end
-  return nativeRoadSurface("",soil,shovel,source,target,stock("_slab"),stock("_planks"),stock("_log"))
-end
-
 function settlement.planRoad(destination, repair)
   local value = settlement.get()
   local endpoints = settlement.endpoints()
@@ -2332,47 +2319,37 @@ function settlement.planRoad(destination, repair)
       nativeRefreshRoadSurface(site.cells,ledger,cell,seen)
     end
   end
-  local existing,own=ledger.existing,ledger.own
-  local terrainCells = {}
-  local copied = 0
-  for key, block in pairs(site.cells) do
-    terrainCells[key] = block
-    copied = copied + 1
-    if copied % 128 == 0 then coroutine.yield() end
-  end
-  local protection = {buildings = value.buildings, farm = memory.get("farm")}
+  local farm = memory.get("farm")
   local label = value.buildings[destination] and value.buildings[destination].purpose or "the wheat farm"
   local soil = 0
   for x = x0, x1 do
-    for z = z0, z1 do
-      if not roadProtected(x, z, protection) then
-        soil=soil+nativeRoadSoilColumn(site.cells,x,z,y0,y1)
-      end
-    end
+    local cane = memory.get("sugar_cane_patch")
+    soil = soil + nativeRoadSurveySoilRow(site.cells,window,x,value.buildings,cane and cane.cells,memory.get("farm_plots"),farm)
     coroutine.yield()
   end
   local wood = (memory.get("house") or {}).wood or "oak"
-  local surface = chooseRoadSurface(source,target,wood,soil,repair and repair.surface)
-  local slab = repair and repair.block and repair.block:match("_slab$") and repair.block or wood .. "_slab"
-  local block = surface == "boardwalk" and slab or "dirt_path"
-  local projection={low=y0,high=y1,material=block,boardwalk=surface=="boardwalk",source=source,target=target}
+  local inventoryKnown = tools.observe()
+  local shovel = bestTool("shovel") ~= nil
+  local items = nativeRoadSurveyStockItems(wood,repair,soil,shovel)
+  local supplies, carried, reserves = nil, nil, {}
+  if #items > 0 then
+    supplies = storage.loadedIngredients()
+    carried = inventoryKnown and nativeCarriedStock(tools.slotObservations()) or nil
+    for _,item in ipairs(items) do reserves[item] = storage.materialReserve(item) end
+  end
+  local material = nativeRoadSurveyMaterial(wood,repair,soil,shovel,source,target,carried,supplies,reserves)
+  local terrain = {}
   for x = x0, x1 do
-    for z = z0, z1 do
-      nativeProjectRoadTerrainColumn(site.cells,terrainCells,existing,x,z,projection,roadProtected(x,z,protection))
-    end
+    local cane = memory.get("sugar_cane_patch")
+    nativeAppendRoadSurveyTerrainRow(terrain,site.cells,window,x,source,target,material,ledger,
+      value.buildings,cane and cane.cells,memory.get("farm_plots"),farm)
     coroutine.yield()
   end
-  local terrain = {}
-  for key, block in pairs(terrainCells) do
-    local x, y, z = key:match("(-?%d+),(-?%d+),(-?%d+)")
-    terrain[#terrain + 1] = {x = tonumber(x), y = tonumber(y), z = tonumber(z), block = block,preferred=existing[key]~=nil and not own[key]}
-    if #terrain % 128 == 0 then coroutine.yield() end
-  end
-  coroutine.yield()
   local route = planRoute({{x0,y0,z0},{x1,y1,z1}}, terrain,
     {source.x,source.y,source.z}, target.x + 0.5, target.z + 0.5, 0.2, 0)
   local road,blocked=nativeSavedRoadPlan(route and route.steps,source,target,
-    {destination=destination,label=label,surface=surface,block=block,sourceRoad=sourceRoad},existing,site.cells,repair)
+    {destination=destination,label=label,surface=material.surface,block=material.material,sourceRoad=sourceRoad},
+    ledger.existing,site.cells,repair)
   if not road then return nil,blocked end
   saveRoad(road)
   jobs.checkpoint({phase = "planning road", road = id})

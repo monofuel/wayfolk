@@ -306,6 +306,41 @@ do
 end
 
 do
+  local source,target={x=3,y=64,z=3},{x=10,y=64,z=3}
+  local items=nativeRoadSurveyStockItems('oak',nil,1,true)
+  assert(table.concat(items,',')=='oak_slab,oak_planks,oak_log')
+  assert(#nativeRoadSurveyStockItems('oak',{surface='boardwalk'},1,true)==0)
+  assert(#nativeRoadSurveyStockItems('oak',nil,0,true)==0)
+  local carried={counts={oak_slab=2},unverified={}}
+  local loaded={oak_slab={count=8},oak_log={count=1}}
+  local reserve={oak_slab=1}
+  local surface=nativeRoadSurveyMaterial('oak',nil,1,true,source,target,carried,loaded,reserve)
+  assert(surface.boardwalk and surface.material=='oak_slab')
+  carried.unverified.oak_slab=true
+  assert(nativeRoadSurveyMaterial('oak',nil,1,true,source,target,carried,loaded,reserve).surface=='dirt_path')
+  local repair={surface='boardwalk',block='birch_slab'}
+  assert(nativeRoadSurveyMaterial('oak',repair,1,true,source,target,nil,nil,{}).material=='birch_slab')
+
+  local window={x0=3,x1=10,y0=62,y1=67,z0=1,z1=5}
+  local cells={['3,62,1']='stone',['3,63,1']='dirt',['3,63,3']='oak_slab',['3,63,4']='dirt'}
+  local buildings={shed={footprint={x0=3,x1=3,z0=5,z1=5}}}
+  local cane,farms={{x=3,z=2}},{{x0=3,x1=3,z0=4,z1=4}}
+  assert(nativeRoadSurveySoilRow(cells,window,3,buildings,cane,farms,nil)==1)
+  local terrain,ledger={},{existing={['3,63,3']='oak_slab'},own={}}
+  nativeAppendRoadSurveyTerrainRow(terrain,cells,window,3,source,target,surface,ledger,buildings,cane,farms,nil)
+  assert(#terrain==21 and terrain[1].y==62 and terrain[1].z==1 and terrain[1].block=='stone')
+  assert(terrain[2].y==63 and terrain[2].z==1 and terrain[2].block=='oak_slab')
+  assert(terrain[3].y==62 and terrain[3].z==2 and terrain[3].block=='bedrock')
+  assert(terrain[9].y==63 and terrain[9].z==3 and terrain[9].block=='oak_slab' and terrain[9].preferred)
+  assert(terrain[10].y==62 and terrain[10].z==4 and terrain[10].block=='bedrock')
+  assert(terrain[21].y==67 and terrain[21].z==5 and terrain[21].block=='bedrock')
+  assert(cells['3,63,1']=='dirt' and cells['3,63,4']=='dirt' and cells['3,64,3']==nil)
+  ledger.own['3,63,3']=true
+  nativeAppendRoadSurveyTerrainRow(terrain,cells,window,3,source,target,surface,ledger,buildings,cane,farms,nil)
+  assert(#terrain==42 and not terrain[30].preferred)
+end
+
+do
   local cell={x=7,y=64,z=2,block='dirt_path'}
   local observed={['7,63,2']='stone',['7,64,2']='podzol'}
   assert(nativeRoadTileWork(cell,observed).action=='flattenRoadPath')
