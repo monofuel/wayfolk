@@ -905,6 +905,31 @@ do
     and dig.index==1 and dig.heading[2]==1 and dig.steps==1 and dig.opened[1].block=='dirt'
     and dig.attempted[east.key] and not dig.attempted[south.key])
 
+  local observed={block='stone',fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+  local target=dig.cells[1]
+  local stack={slot=2,item='stone_pickaxe',count=1,custom=true,damage=7,maxDamage=131}
+  local function carried(entry) return entry end
+  assert(not nativeStageProspectCut({},dig,target,observed,2,{stack},carried) and not dig.pending)
+  assert(not nativeStageProspectCut({dig=dig},dig,lower,observed,2,{stack},carried) and not dig.pending)
+  assert(not nativeStageProspectCut({dig=dig},dig,target,observed,2,{stack},carried) and not dig.pending)
+  stack.custom=false
+  local cut=nativeStageProspectCut({dig=dig},dig,target,observed,2,{stack},carried)
+  assert(cut==dig.pending and cut.x==target.x and cut.y==target.y and cut.z==target.z
+    and cut.block=='stone' and cut.toolSlot==2 and cut.damage==7 and #dig.opened==1 and dig.steps==1)
+  assert(nativeAccessCutFitsPlan(dig))
+  observed.block='granite'
+  assert(not nativeStageProspectCut({dig=dig},dig,target,observed,2,{stack},carried)
+    and dig.pending==cut and cut.block=='stone' and cut.damage==7)
+  local worn=false
+  local function current(entry)
+    if worn then return {slot=2,item=entry.item,count=1,custom=false,damage=8,maxDamage=131} end
+  end
+  assert(not nativeRecordSelectedMiningUse(cut,2,{stack},current))
+  worn=true
+  local recorded,refresh=nativeRecordSelectedMiningUse(cut,2,{stack},current)
+  assert(recorded and refresh and cut.damage==8 and dig.pending==cut)
+  dig.pending=nil
+
   local ore={block='iron_ore',ore=true,visible=false}
   assert(nativeAccessAction(dig,ore)=='refuseHiddenFace' and dig.cells==south.cells and dig.index==1)
   assert(nativeAccessAction(dig,dryAir)=='advanceOpenFace' and dig.index==2)

@@ -206,16 +206,19 @@ proc luaAccessCutIssue(L: PState): cint {.cdecl.} =
   L.pushstring(accessCutIssue(L.observedAccessCut(1, 2)))
   1
 
+proc plannedAccessCell(L: PState, dig: cint): Option[TerrainCell] =
+  ## Read the original current cell without advancing the retained staircase.
+  let top = L.gettop()
+  defer: L.settop(top)
+  let index = L.intField(dig, "index").get(0)
+  if index > 0 and L.getfield(dig, "cells") == TTABLE and L.geti(-1, index) == TTABLE:
+    return some(L.cellAt(L.gettop()))
+
 proc luaAccessCutFitsPlan(L: PState): cint {.cdecl.} =
   ## Only resume a solid pending cut at the staircase's original current cell.
   discard L.getfield(1, "pending")
   let pending = L.gettop()
-  let index = L.intField(1, "index").get(0)
-  var matches = false
-  if L.kind(pending) == TTABLE and index > 0 and L.getfield(1, "cells") == TTABLE:
-    if L.geti(-1, index) == TTABLE:
-      matches = L.cellAt(pending) == L.cellAt(-1)
-  L.pushbool(matches)
+  L.pushbool(L.kind(pending) == TTABLE and L.plannedAccessCell(1) == some(L.cellAt(pending)))
   1
 
 proc accessOpeningResult(L: PState, issue: string; applied = false): cint =
@@ -460,11 +463,48 @@ proc luaAccessAction(L: PState): cint {.cdecl.} =
   L.pushRecord(action)
   1
 
+proc preparedAccessFace(L: PState, seen: cint): AccessAction =
+  ## Classify the latest face after tool preparation, using the original hazard rules.
+  if L.kind(seen) != TTABLE: return refuseUnsafeFace
+  L.readBreakObservation(seen).accessAction(L.boolField(seen, "ore"), true)
+
 proc luaPreparedAccessFace(L: PState): cint {.cdecl.} =
   ## Reclassify the cut after tool preparation. The physical swing rechecks aim.
-  let action = L.readBreakObservation(1).accessAction(L.boolField(1, "ore"), true)
+  let action = L.preparedAccessFace(1)
   if action in {cutAccessStone, cutAccessSoil}: L.pushRecord(action)
   else: L.pushnil()
+  1
+
+proc accessStageIssue(L: PState, issue: string): cint =
+  ## Return an unsuccessful staging result with its concrete reason.
+  L.pushnil()
+  L.pushstring(issue)
+  2
+
+proc luaStageProspectCut(L: PState): cint {.cdecl.} =
+  ## Bind the exact retained access face and its selected ordinary tool before issuing input.
+  discard L.getfield(1, "dig")
+  if L.kind(-1) != TTABLE or L.rawEqual(-1, 2) == 0 or L.kind(3) != TTABLE or
+      L.plannedAccessCell(2) != some(L.cellAt(3)):
+    return L.accessStageIssue("the retained access cut no longer matches its planned cell")
+  L.pop()
+  if L.preparedAccessFace(4) notin {cutAccessStone, cutAccessSoil}:
+    return L.accessStageIssue("the access face changed during preparation")
+  discard L.getfield(2, "pending")
+  if L.toBool(-1):
+    if L.kind(-1) != TTABLE or L.cellAt(L.gettop()) != L.cellAt(3):
+      return L.accessStageIssue("the retained access cut no longer matches its planned cell")
+    if L.observedAccessCut(L.gettop(), 4) != accessCutIntact:
+      return L.accessStageIssue("the access face changed during preparation")
+  else:
+    L.pop()
+    let (x, y, z) = L.cellAt(3)
+    L.pushRecord(AccessOpening(x: x, y: y, z: z, `block`: L.textField(4, "block")))
+  let cut = L.gettop()
+  let bound = L.recordSelectedMiningUse(cut, 6, 7, L.toInt(5).int)
+  if not bound.ok: return L.accessStageIssue("the selected mining tool could not be confirmed")
+  L.pushvalue(cut)
+  L.setfield(2, "pending")
   1
 
 proc reachedAccessStep(L: PState, dig, actor: cint): bool =
@@ -629,6 +669,7 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeRecordAccessCandidate", luaRecordAccessCandidate)
   L.register("nativeAccessAction", luaAccessAction)
   L.register("nativePreparedAccessFace", luaPreparedAccessFace)
+  L.register("nativeStageProspectCut", luaStageProspectCut)
   L.register("nativeReachedAccessStep", luaReachedAccessStep)
   L.register("nativeBeginResourceAccessSurvey", luaBeginResourceAccessSurvey)
   L.register("nativeRetireUnissuedAccess", luaRetireUnissuedAccess)

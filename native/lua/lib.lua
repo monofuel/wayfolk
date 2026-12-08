@@ -2307,15 +2307,10 @@ end
 local function airBlock(seen) return nativeAccessFaceKind(seen)=='openAccess' end
 
 function goalSkills.recordMiningUse(receipt,slot,save)
-  for _,stack in ipairs(inventory) do
-    if stack.slot==slot then
-      local ok,changed=nativeBindMiningUse(receipt,slot,tools.carried(stack))
-      if ok then
-        if changed and save then save() end
-        return true
-      end
-      break
-    end
+  local ok,changed=nativeRecordSelectedMiningUse(receipt,slot,inventory,tools.carried)
+  if ok then
+    if changed and save then save() end
+    return true
   end
   return false,'the selected mining tool could not be confirmed'
 end
@@ -2410,10 +2405,9 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       if not tool then return false,'the ordinary access tool cannot be confirmed' end
       local held,selected=mining.hold(tool)
       if not held then return false,'the ordinary access tool is not held' end
-      local cut=dig.pending or {x=p.x,y=p.y,z=p.z,block=seen.block}
-      local bound,why=goalSkills.recordMiningUse(cut,selected)
-      if not bound then return false,why end
-      dig.pending=cut;persist(request)
+      local cut,why=nativeStageProspectCut(search,dig,p,seen,selected,inventory,tools.carried)
+      if not cut then return false,why end
+      persist(request)
       local function bindTool(slot) return goalSkills.recordMiningUse(cut,slot,function() persist(request) end) end
       local _,blocked
       if prepared=='cutAccessSoil' then

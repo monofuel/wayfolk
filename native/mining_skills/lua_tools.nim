@@ -80,20 +80,46 @@ proc retainedMiningUse*(L: PState, index: cint): Option[MiningToolUse] =
   miningToolUse(L.intField(index, "toolSlot").get(-1), L.textField(index, "tool"), 1, true,
     L.intField(index, "damage"), L.intField(index, "maxDamage"))
 
-proc luaBindMiningUse(L: PState): cint {.cdecl.} =
-  ## Record observed wear on the original pending cut immediately before input.
-  let current = L.observedMiningUse(3, L.toInt(2).int)
-  if current.isNone:
-    L.pushbool(false)
-    return 1
-  let changed = current != L.retainedMiningUse(1)
-  if changed:
+proc bindMiningUse(L: PState, cut: cint, current: Option[MiningToolUse]): tuple[ok, changed: bool] =
+  ## Record the ordinary observed stack while keeping the original cut identity.
+  if current.isNone: return
+  result = (true, current != L.retainedMiningUse(cut))
+  if result.changed:
     let use = current.get()
     for key, value in use.fieldPairs:
       L.pushRecord(value)
-      L.setfield(1, key.cstring)
-  L.pushbool(true)
-  L.pushbool(changed)
+      L.setfield(cut, key.cstring)
+
+proc luaBindMiningUse(L: PState): cint {.cdecl.} =
+  ## Read one already observed tool entry through the original receipt binding.
+  let bound = L.bindMiningUse(1, L.observedMiningUse(3, L.toInt(2).int))
+  L.pushbool(bound.ok)
+  if not bound.ok: return 1
+  L.pushbool(bound.changed)
+  2
+
+proc recordSelectedMiningUse*(L: PState, cut, inventory, carried: cint, slot: int): tuple[ok, changed: bool] =
+  ## Match the selected slot to the actor's current stack and matching metadata.
+  if L.kind(inventory) != TTABLE: return
+  let top = L.gettop()
+  defer: L.settop(top)
+  var row = 1
+  while L.geti(inventory, row) == TTABLE:
+    let stack = L.gettop()
+    if L.intField(stack, "slot") == some(slot):
+      L.pushvalue(carried)
+      L.pushvalue(stack)
+      let issue = L.call(1, 1)
+      if issue != "": raise newException(LuaError, issue)
+      return L.bindMiningUse(cut, L.observedMiningUse(-1, slot))
+    L.pop()
+    inc row
+
+proc luaRecordSelectedMiningUse(L: PState): cint {.cdecl.} =
+  ## Rebind the same pending receipt immediately before a mining input.
+  let bound = L.recordSelectedMiningUse(1, 3, 4, L.toInt(2).int)
+  L.pushbool(bound.ok)
+  L.pushbool(bound.changed)
   2
 
 proc confirmedMiningUse*(L: PState, cut, inventory: cint): bool =
@@ -122,4 +148,5 @@ proc registerMiningTools*(L: PState) =
   L.register("nativeMiningOptions", luaMiningOptions)
   L.register("nativePilotMiningTool", luaPilotMiningTool)
   L.register("nativeBindMiningUse", luaBindMiningUse)
+  L.register("nativeRecordSelectedMiningUse", luaRecordSelectedMiningUse)
   L.register("nativeConfirmMiningUse", luaConfirmMiningUse)
