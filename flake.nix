@@ -19,6 +19,11 @@
           JAVA_HOME = "${pkgs.temurin-bin-25}";
           WAYFOLK_CURL_LIB = "${pkgs.curl.out}/lib";
         };
+        paper21 = pkgs.mkShell {
+          packages = [ pkgs.temurin-bin-21 pkgs.curl ];
+          JAVA_HOME = "${pkgs.temurin-bin-21}";
+          WAYFOLK_CURL_LIB = "${pkgs.curl.out}/lib";
+        };
       };
     };
 }

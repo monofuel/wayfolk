@@ -1,0 +1,6 @@
+name: Wayfolk
+version: '${version}'
+main: dev.monofuel.wayfolk.Wayfolk
+api-version: '1.21.8'
+description: AI companions for Minecraft (Paper 1.21.8)
+authors: [monofuel]

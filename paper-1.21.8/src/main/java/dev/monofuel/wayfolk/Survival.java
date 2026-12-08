@@ -1,0 +1,167 @@
+package dev.monofuel.wayfolk;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.util.Comparator;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ShieldItem;
+
+/** Bounded observations and vanilla player interactions, without AI decisions. */
+final class Survival {
+    private Survival() {}
+
+    static boolean custom(ItemStack item) {
+        return Mc21.customStack(item);
+    }
+
+    private static JsonObject stack(ItemStack item) {
+        JsonObject result=new JsonObject();
+        result.addProperty("item",BuiltInRegistries.ITEM.getKey(item.getItem()).getPath());
+        result.addProperty("count",item.getCount());
+        result.addProperty("damage",item.getDamageValue());
+        result.addProperty("maxDamage",item.getMaxDamage());
+        result.addProperty("custom",custom(item));
+        if(Mc21.isArmor(item)) {
+            result.addProperty("slot",Mc21.armorSlot(item).getName());
+            result.addProperty("defense",Mc21.armorDefense(item));
+        }
+        if(Mc21.hasExtraComponents(item)) {
+            String tag=item.getComponentsPatch().toString();
+            result.addProperty("nbt",tag.length()<=4096?tag:tag.substring(0,4096));
+            result.addProperty("nbt_truncated",tag.length()>4096);
+        }
+        return result;
+    }
+
+    static String inspect(FolkPlayer folk) {
+        try { return inspectCurrent(folk); }
+        catch(RuntimeException error) {
+            JsonObject result=new JsonObject();
+            result.addProperty("ok",false);
+            result.addProperty("error",error.getMessage()==null?error.getClass().getSimpleName():error.getMessage());
+            return result.toString();
+        }
+    }
+
+    private static boolean attackable(FolkPlayer folk,LivingEntity target) {
+        if(!(target instanceof Enemy) || !target.isAlive() || target.hasCustomName()) return false;
+        boolean neutral=target instanceof net.minecraft.world.entity.NeutralMob
+            || target instanceof net.minecraft.world.entity.monster.piglin.Piglin;
+        return !neutral || (target instanceof Mob mob && mob.getTarget()==folk);
+    }
+
+    private static String inspectCurrent(FolkPlayer folk) {
+        JsonObject result=new JsonObject();
+        result.addProperty("ok",true);
+        result.addProperty("health",folk.getHealth());
+        result.addProperty("maxHealth",folk.getMaxHealth());
+        result.addProperty("food",folk.getFoodData().getFoodLevel());
+        result.addProperty("saturation",folk.getFoodData().getSaturationLevel());
+        result.addProperty("usingItem",folk.isUsingItem());
+        result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
+        result.addProperty("dimension",folk.level().dimension().location().toString());
+        result.addProperty("x",folk.getX()); result.addProperty("y",folk.getY()); result.addProperty("z",folk.getZ());
+        result.addProperty("experience",folk.totalExperience);
+        JsonObject equipment=new JsonObject();
+        for(EquipmentSlot slot:EquipmentSlot.values()) equipment.add(slot.getName(),stack(folk.getItemBySlot(slot)));
+        result.add("equipment",equipment);
+        JsonArray hostiles=new JsonArray();
+        var nearby=folk.level().getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(16),
+            entity->entity instanceof Enemy && entity.isAlive());
+        nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
+        for(int i=0;i<Math.min(16,nearby.size());i++) {
+            var entity=nearby.get(i);
+            JsonObject view=new JsonObject();
+            view.addProperty("id",entity.getId());
+            view.addProperty("uuid",entity.getUUID().toString());
+            view.addProperty("type",BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath());
+            view.addProperty("x",entity.getX()); view.addProperty("y",entity.getY()); view.addProperty("z",entity.getZ());
+            view.addProperty("health",entity.getHealth());
+            view.addProperty("visible",folk.hasLineOfSight(entity));
+            view.addProperty("attackable",attackable(folk,entity));
+            view.addProperty("neutral",entity instanceof net.minecraft.world.entity.NeutralMob || entity instanceof net.minecraft.world.entity.monster.piglin.Piglin);
+            view.addProperty("distance",folk.distanceTo(entity));
+            var target=entity instanceof Mob mob?mob.getTarget():null;
+            view.addProperty("target",target==null?0:target.getId());
+            hostiles.add(view);
+        }
+        result.add("hostiles",hostiles);
+        result.addProperty("hostiles_truncated",nearby.size()>16);
+        return result.toString();
+    }
+
+    static String useHeld(FolkPlayer folk,String payload) {
+        JsonObject result=new JsonObject();
+        result.addProperty("ok",false);
+        try {
+            JsonObject request=JsonParser.parseString(payload).getAsJsonObject();
+            if(request.has("release") && request.get("release").getAsBoolean()) {
+                folk.stopUsingItem();
+                result.addProperty("ok",true);
+                return result.toString();
+            }
+            double requestedSlot=request.get("slot").getAsDouble();
+            int slot=(int)requestedSlot;
+            if(!Double.isFinite(requestedSlot) || requestedSlot!=slot) throw new IllegalArgumentException("hotbar slot must be an integer");
+            if(slot<0 || slot>8) throw new IllegalArgumentException("item must be in the hotbar");
+            ItemStack item=folk.getInventory().getItem(slot);
+            if(item.isEmpty() || !BuiltInRegistries.ITEM.getKey(item.getItem()).getPath().equals(request.get("item").getAsString()))
+                throw new IllegalArgumentException("the selected item changed");
+            if(!Mc21.isArmor(item) && !Mc21.isEdible(item) && !(item.getItem() instanceof ShieldItem))
+                throw new IllegalArgumentException("that held item has no supported survival use");
+            if(folk.isUsingItem()) throw new IllegalArgumentException("an item is already being used");
+            folk.getInventory().setSelectedSlot(slot);
+            var used=folk.gameMode.useItem(folk,folk.level(),item,InteractionHand.MAIN_HAND);
+            result.addProperty("ok",true);
+            result.addProperty("result",used.toString());
+            result.addProperty("usingItem",folk.isUsingItem());
+            result.add("held",stack(folk.getMainHandItem()));
+        } catch(RuntimeException error) {
+            result.addProperty("ok",false);
+            result.addProperty("error",error.getMessage()==null?error.getClass().getSimpleName():error.getMessage());
+        }
+        return result.toString();
+    }
+
+    static String attack(FolkPlayer folk,String payload) {
+        JsonObject result=new JsonObject();
+        result.addProperty("ok",false);
+        try {
+            int id=JsonParser.parseString(payload).getAsJsonObject().get("id").getAsInt();
+            var entity=folk.level().getEntity(id);
+            if(!(entity instanceof LivingEntity target) || !(target instanceof Enemy) || !target.isAlive())
+                throw new IllegalArgumentException("the target is not a living hostile mob");
+            if(!attackable(folk,target)) throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");
+            if(folk.distanceToSqr(target)>9 || !folk.hasLineOfSight(target))
+                throw new IllegalArgumentException("the hostile mob is outside melee sight or reach");
+            var friendly=folk.level().getEntitiesOfClass(LivingEntity.class,
+                target.getBoundingBox().inflate(1,0.25,1),
+                other->other!=folk && !attackable(folk,other) && other.isAlive() && folk.distanceToSqr(other)<9);
+            if(!friendly.isEmpty()) throw new IllegalArgumentException("a friendly creature is too close for a safe melee swing");
+            result.addProperty("ok",true);
+            if(folk.isUsingItem() || folk.getAttackStrengthScale(0)<0.9F) {
+                result.addProperty("performed",false);
+                result.addProperty("reason",folk.isUsingItem()?"using an item":"weapon recharging");
+            } else {
+                float before=target.getHealth();
+                folk.attack(target);
+                Mc21.swingHand(folk,InteractionHand.MAIN_HAND);
+                result.addProperty("performed",true);
+                result.addProperty("healthBefore",before);
+                result.addProperty("healthAfter",target.getHealth());
+                result.addProperty("alive",target.isAlive());
+            }
+        } catch(RuntimeException error) {
+            result.addProperty("ok",false);
+            result.addProperty("error",error.getMessage()==null?error.getClass().getSimpleName():error.getMessage());
+        }
+        return result.toString();
+    }
+}
