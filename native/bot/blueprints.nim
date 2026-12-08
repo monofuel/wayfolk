@@ -5,22 +5,32 @@ import
   std/[algorithm, strutils, tables],
   ./types
 
-proc addCell(bp: var Blueprint, dx, dy, dz: int, item: string) =
+proc addCell(bp: var Blueprint, dx, dy, dz: int, item: string, facing = "") =
   ## Append one block placement cell to a blueprint.
-  bp.cells.add BlueprintCell(dx: dx, dy: dy, dz: dz, item: item)
+  bp.cells.add BlueprintCell(dx: dx, dy: dy, dz: dz, item: item, facing: facing)
 
 proc sortBlueprint*(bp: var Blueprint) =
-  ## Order cells bottom-to-top, outer-to-inner, with furniture/doors/torches last on their layer.
-  proc priority(item: string): int =
-    if item == "torch": 3
-    elif item.endsWith("_door"): 2
-    elif item in ["chest", "crafting_table", "furnace"]: 1
-    else: 0
+  ## Order cells bottom-to-top, roof outer-ring before interior, and doors last so the entrance stays open.
+  let w = bp.width
+  let h = bp.height
+  let d = bp.depth
+  proc layerRank(c: BlueprintCell): int =
+    if c.item.endsWith("_door"): 100
+    elif c.item == "torch": 99
+    else: c.dy
+
+  proc priority(c: BlueprintCell): int =
+    if c.item in ["chest", "crafting_table", "furnace"]: return 1
+    if c.dy == h - 1:
+      # Roof: place outer ring first so interior roof cells always have an adjacent support block.
+      let onEdge = c.dx == 0 or c.dx == w - 1 or c.dz == 0 or c.dz == d - 1
+      return (if onEdge: 0 else: 2)
+    0
 
   bp.cells.sort(proc(a, b: BlueprintCell): int =
-    result = cmp(a.dy, b.dy)
+    result = cmp(layerRank(a), layerRank(b))
     if result != 0: return
-    result = cmp(priority(a.item), priority(b.item))
+    result = cmp(priority(a), priority(b))
     if result != 0: return
     result = cmp(a.dz, b.dz)
     if result != 0: return
@@ -47,7 +57,7 @@ proc houseBlueprint*(wood = "oak"): Blueprint =
         if dy == 2 and dz == 4 and dx == 2: continue # back window
         result.addCell(dx, dy, dz, planks)
   # Door at front center (dy = 1; vanilla oak_door occupies dy=1 and dy=2)
-  result.addCell(2, 1, 0, door)
+  result.addCell(2, 1, 0, door, "south")
   # Roof (dy = 3)
   for dx in 0..4:
     for dz in 0..4:
@@ -76,37 +86,41 @@ proc craftingBuildingBlueprint*(wood = "oak"): Blueprint =
   for dx in 0..4:
     for dz in 0..4:
       result.addCell(dx, 3, dz, planks)
-  # Stations along back wall (dy = 1)
+  # Stations along back wall (dy = 1) facing north into the room
   result.addCell(1, 1, 3, "crafting_table")
-  result.addCell(2, 1, 3, "chest")
-  result.addCell(3, 1, 3, "furnace")
+  result.addCell(2, 1, 3, "chest", "north")
+  result.addCell(3, 1, 3, "furnace", "north")
   result.sortBlueprint()
 
 proc storageBuildingBlueprint*(wood = "oak"): Blueprint =
-  ## Build a 5x4x5 covered storage shed with a row of ordinary chests (zero permissions).
+  ## Build a 5x4x5 covered storage shed with two paired double chests (zero permissions).
   let planks = wood & "_planks"
   result = Blueprint(name: "storage_building", width: 5, height: 4, depth: 5)
   # Floor (dy = 0)
   for dx in 0..4:
     for dz in 0..4:
       result.addCell(dx, 0, dz, planks)
-  # Walls (dy = 1..2) with wide 3-block front entrance (dz = 0, dx = 1..3)
+  # Walls (dy = 1..2) with wide 3-block front entrance (dz = 0, dx = 1..3) and side/back windows
   for dy in 1..2:
     for dx in 0..4:
       for dz in 0..4:
         let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
         if not edge: continue
-        if dz == 0 and dx in 1..3: continue # open entrance
+        if dz == 0 and dx in 1..3: continue # open 3-wide front entrance
+        if dy == 2 and ((dx == 0 or dx == 4) and dz == 2): continue # side windows
+        if dy == 2 and dz == 4 and dx == 2: continue # back window
         result.addCell(dx, dy, dz, planks)
-  # Roof (dy = 3)
+  # Solid flat roof (dy = 3)
   for dx in 0..4:
     for dz in 0..4:
       result.addCell(dx, 3, dz, planks)
-  # Ordinary chests along back and side walls (dy = 1)
-  result.addCell(1, 1, 3, "chest")
-  result.addCell(2, 1, 3, "chest")
-  result.addCell(3, 1, 3, "chest")
-  result.addCell(1, 1, 2, "chest")
+  # Two proper paired double chests along left and right interior walls, leaving the center aisle open
+  result.addCell(1, 1, 2, "chest", "east")
+  result.addCell(1, 1, 3, "chest", "east")
+  result.addCell(3, 1, 2, "chest", "west")
+  result.addCell(3, 1, 3, "chest", "west")
+  # Optional torch on back center floor (placed only if bot carries a torch)
+  result.addCell(2, 1, 3, "torch")
   result.sortBlueprint()
 
 proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
@@ -126,6 +140,14 @@ proc entranceDir*(facing: int): tuple[dx, dz: int] =
   of 2: (0, 1)
   of 3: (-1, 0)
   else: (0, -1)
+
+proc rotateFacing*(facing: string, rot: int): string =
+  ## Rotate a cardinal facing string clockwise by `rot` quarter-turns (0=N, 1=E, 2=S, 3=W).
+  if facing == "": return ""
+  const dirs = ["north", "east", "south", "west"]
+  let idx = dirs.find(facing)
+  if idx < 0: return facing
+  dirs[(idx + ((rot mod 4) + 4)) mod 4]
 
 proc rotateBlueprint*(bp: Blueprint, facing: int): Blueprint =
   ## Rotate a north-facing (dz=0) blueprint to face 0=N(-Z), 1=E(+X), 2=S(+Z), or 3=W(-X).
@@ -157,7 +179,7 @@ proc rotateBlueprint*(bp: Blueprint, facing: int): Blueprint =
     else:
       nx = cell.dx
       nz = cell.dz
-    result.addCell(nx, cell.dy, nz, cell.item)
+    result.addCell(nx, cell.dy, nz, cell.item, rotateFacing(cell.facing, f))
   result.sortBlueprint()
 
 proc entranceCenter*(bp: Blueprint, facing: int): tuple[dx, dz: int] =

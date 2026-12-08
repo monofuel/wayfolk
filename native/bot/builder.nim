@@ -186,6 +186,12 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.clearIdx >= task.clearCells.len:
       task.buildPhase = bsClearWalk
       return
+    let axe = view.findBestAxe()
+    if axe >= 0 and axe < 9 and view.selectedSlot != axe:
+      input.selectSlot = axe.int8
+    elif axe >= 9:
+      input.swapFrom = axe.int8
+      input.swapTo = 0
     let c = task.clearCells[task.clearIdx]
     aimAt(view, c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5, input)
     inc task.chopTicks
@@ -586,21 +592,26 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         let b = existing.getOrDefault(p)
         if b != "" and not isReplaceable(b) and not isBuildingBlock(b) and not isHazardFluid(b):
           task.clearCells.add p
-    # Fill 1-block slope gaps directly underneath the floor (dy = -1) using carried dirt/cobble/planks,
-    # plus connect a flush stepping walkway to the adjacent road if one was found.
-    var fillerItem = ""
-    if view.countCarried("dirt") > 0: fillerItem = "dirt"
-    elif view.countCarried("cobblestone") > 0: fillerItem = "cobblestone"
-    elif view.countCarried(task.woodPrefix & "_planks") > 8: fillerItem = task.woodPrefix & "_planks"
-    if fillerItem != "":
-      var foundations: seq[BlueprintCell]
-      for dx in 0 ..< task.blueprint.width:
-        for dz in 0 ..< task.blueprint.depth:
-          let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
-          let b = existing.getOrDefault(below)
-          if b == "" or isReplaceable(b) or isHazardFluid(b):
-            foundations.add BlueprintCell(dx: dx, dy: -1, dz: dz, item: fillerItem)
-      if foundations.len > 0:
+    # Fill 1-block slope gaps directly underneath the floor (dy = -1) without stealing planks needed for walls/roof.
+    var foundations: seq[BlueprintCell]
+    for dx in 0 ..< task.blueprint.width:
+      for dz in 0 ..< task.blueprint.depth:
+        let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
+        let b = existing.getOrDefault(below)
+        if b == "" or isReplaceable(b) or isHazardFluid(b):
+          foundations.add BlueprintCell(dx: dx, dy: -1, dz: dz, item: "")
+    if foundations.len > 0:
+      let planks = task.woodPrefix & "_planks"
+      let bpPlanks = materialCounts(task.blueprint).getOrDefault(planks)
+      var fillerItem = ""
+      if view.countCarried("dirt") >= foundations.len: fillerItem = "dirt"
+      elif view.countCarried("cobblestone") >= foundations.len: fillerItem = "cobblestone"
+      elif view.countCarried(planks) >= bpPlanks + foundations.len: fillerItem = planks
+      elif view.countCarried("dirt") > 0: fillerItem = "dirt"
+      elif view.countCarried("cobblestone") > 0: fillerItem = "cobblestone"
+      if fillerItem != "":
+        for i in 0 ..< foundations.len:
+          foundations[i].item = fillerItem
         task.blueprint.cells = foundations & task.blueprint.cells
     if task.roadConnector.len > 0:
       var pathItem = ""
@@ -645,28 +656,71 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       if task.placeRetries >= 3:
         inc task.placeIdx
         task.placeRetries = 0
+      else:
+        # Force a closer reposition instead of retrying from an out-of-reach spot.
+        task.nav.radius = 0
     task.buildPhase = bsPlaceWalk
+
+  of bsVerifyBuild:
+    var existing: Table[BlockPos, string]
+    if not reply.startsWith("error:") and reply.len > 0:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len == 4:
+          try:
+            existing[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+          except ValueError:
+            discard
+    var missing: seq[BlueprintCell]
+    for cell in task.blueprint.cells:
+      if cell.dy < 0: continue
+      if view.countCarried(cell.item) <= 0: continue
+      let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+      let b = existing.getOrDefault(p)
+      if b == "" or isReplaceable(b):
+        missing.add cell
+    if missing.len > 0 and task.buildVerifyPasses < 2:
+      inc task.buildVerifyPasses
+      task.blueprint.cells = missing
+      task.blueprint.sortBlueprint()
+      task.placeIdx = 0
+      task.placeRetries = 0
+      task.buildPhase = bsPlaceWalk
+      task.status = &"finishing {missing.len} remaining blocks on {task.buildingKind}"
+    else:
+      let ec = entranceCenter(task.blueprint, task.buildFacing)
+      let ed = entranceDir(task.buildFacing)
+      let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
+      let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
+      task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
+      task.buildPhase = bsExitBuilding
+      task.status = &"stepping outside {task.buildingKind}"
 
   else:
     discard
 
 proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facing: int): tuple[x, y, z: float64] =
-  ## Pick a safe standing point strictly outside the footprint so the bot never traps itself inside.
+  ## Pick a close, reachable standing point so every wall, chest, and roof cell stays inside 4.2-block reach.
   let tx = origin.x + cell.dx
   let tz = origin.z + cell.dz
   var sx = tx.float64 + 0.5
   var sz = tz.float64 + 0.5
-  if cell.dz <= 0: sz = origin.z.float64 - 1.5
-  elif cell.dz >= bp.depth - 1: sz = (origin.z + bp.depth).float64 + 1.5
-  elif cell.dx <= 0: sx = origin.x.float64 - 1.5
-  elif cell.dx >= bp.width - 1: sx = (origin.x + bp.width).float64 + 1.5
+  if cell.item.endsWith("_door"):
+    let ed = entranceDir(facing)
+    sx = tx.float64 + 0.5 + ed.dx.float64 * 1.8
+    sz = tz.float64 + 0.5 + ed.dz.float64 * 1.8
+  elif cell.dz <= 0: sz = origin.z.float64 - 1.1
+  elif cell.dz >= bp.depth - 1: sz = (origin.z + bp.depth).float64 + 1.1
+  elif cell.dx <= 0: sx = origin.x.float64 - 1.1
+  elif cell.dx >= bp.width - 1: sx = (origin.x + bp.width).float64 + 1.1
   else:
-    # Interior cell (floor, chests, interior roof): stand just outside the entrance apron.
+    # Interior cell (floor, chests, interior roof): stand right inside the open entrance doorway
+    # so even the back chests and center roof (2,3,2) are within 3.2 blocks of the bot's eyes.
     let ec = entranceCenter(bp, facing)
     let ed = entranceDir(facing)
-    sx = (origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.0
-    sz = (origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.0
-  (sx, float64(origin.y + max(0, cell.dy - 1)), sz)
+    sx = (origin.x + ec.dx).float64 + 0.5 - ed.dx.float64 * 1.0
+    sz = (origin.z + ec.dz).float64 + 0.5 - ed.dz.float64 * 1.0
+  (sx, float64(origin.y), sz)
 
 proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -820,20 +874,24 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.buildPhase = bsPlaceWalk
 
   of bsPlaceWalk:
-    # Skip any blueprint cell for which we don't carry the material (e.g. optional furnace if no cobble).
+    # Skip any blueprint cell for which we don't carry the material (e.g. optional torch/furnace).
     while task.placeIdx < task.blueprint.cells.len:
       let cell = task.blueprint.cells[task.placeIdx]
       if view.countCarried(cell.item) > 0: break
       inc task.placeIdx
     if task.placeIdx >= task.blueprint.cells.len:
       if task.placedCount > 0:
-        let ec = entranceCenter(task.blueprint, task.buildFacing)
-        let ed = entranceDir(task.buildFacing)
-        let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
-        let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
-        task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
-        task.buildPhase = bsExitBuilding
-        task.status = &"stepping outside {task.buildingKind}"
+        if task.buildVerifyPasses < 2:
+          task.buildPhase = bsVerifyBuild
+          task.status = &"verifying {task.buildingKind} for any missing blocks"
+        else:
+          let ec = entranceCenter(task.blueprint, task.buildFacing)
+          let ed = entranceDir(task.buildFacing)
+          let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
+          let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
+          task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
+          task.buildPhase = bsExitBuilding
+          task.status = &"stepping outside {task.buildingKind}"
       else:
         task.finished = true
         task.ok = false
@@ -846,24 +904,30 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let dist = dist3(view.x, view.y + EyeHeight, view.z, wx, wy, wz)
     let feetInside = abs(view.x - wx) < 0.75 and abs(view.z - wz) < 0.75 and
       view.y <= wy + 0.5 and view.y + 1.8 >= wy - 0.5
-    # Never place walls/doors/roof while standing inside the footprint — step outside first!
+    # Step outside before placing doors so the bot never seals itself behind a closed door.
     let insideFootprint =
       view.x >= task.origin.x.float64 - 0.1 and view.x <= (task.origin.x + task.blueprint.width).float64 + 0.1 and
       view.z >= task.origin.z.float64 - 0.1 and view.z <= (task.origin.z + task.blueprint.depth).float64 + 0.1
-    let mustStepOut = insideFootprint and cell.dy >= 1 and
-      (cell.dx == 0 or cell.dx == task.blueprint.width - 1 or
-       cell.dz == 0 or cell.dz == task.blueprint.depth - 1 or cell.dy >= task.blueprint.height - 1)
-    if dist <= 4.3 and not feetInside and not mustStepOut:
+    let mustStepOut = insideFootprint and cell.item.endsWith("_door")
+    if dist <= 4.1 and not feetInside and not mustStepOut:
       task.buildPhase = bsPlaceBlock
       return
     let stand = standingSpotFor(task.origin, task.blueprint, cell, task.buildFacing)
-    if dist2(task.nav.targetX, task.nav.targetZ, stand.x, stand.z) > 0.5 or task.nav.radius == 0:
-      task.nav = initNav(stand.x, stand.y, stand.z, 2.2)
+    let goalX = if task.placeRetries > 0 and not mustStepOut: wx else: stand.x
+    let goalZ = if task.placeRetries > 0 and not mustStepOut: wz else: stand.z
+    let goalR = if mustStepOut: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
+    if dist2(task.nav.targetX, task.nav.targetZ, goalX, goalZ) > 0.5 or task.nav.radius == 0:
+      task.nav = initNav(goalX, stand.y, goalZ, goalR)
     if stepNav(view, task.nav, input, outQuery):
-      task.buildPhase = bsPlaceBlock
+      if dist <= 4.35 and not feetInside and not mustStepOut:
+        task.buildPhase = bsPlaceBlock
+      elif mustStepOut:
+        task.nav = initNav(stand.x, stand.y, stand.z, 0.5)
+      else:
+        # Still out of reach from stand — walk directly closer to the target cell.
+        task.nav = initNav(wx, stand.y, wz, 2.0)
     elif task.nav.failed:
-      # Try placing directly if within reach anyway; otherwise skip cell.
-      if dist <= 4.5 and not feetInside:
+      if dist <= 4.45 and not feetInside:
         task.buildPhase = bsPlaceBlock
       else:
         inc task.placeIdx
@@ -878,8 +942,14 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let ty = task.origin.y + cell.dy
     let tz = task.origin.z + cell.dz
     aimAt(view, tx.float64 + 0.5, ty.float64 + 0.5, tz.float64 + 0.5, input)
-    let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": cell.item}
+    let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": cell.item, "facing": cell.facing}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of bsVerifyBuild:
+    let o = task.origin
+    let bp = task.blueprint
+    let box = &"{o.x},{o.y},{o.z},{o.x + bp.width - 1},{o.y + bp.height - 1},{o.z + bp.depth - 1}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsExitBuilding:
     if stepNav(view, task.nav, input, outQuery) or task.nav.failed:

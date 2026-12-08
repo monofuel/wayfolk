@@ -469,7 +469,9 @@ public class FolkPlayer extends ServerPlayer {
                 }
                 BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
                 switch (action) {
-                    case "placeBlock" -> placeSurvivalBlock(level, pos, request.get("item").getAsString());
+                    case "placeBlock" -> placeSurvivalBlock(
+                        level, pos, request.get("item").getAsString(),
+                        request.has("facing") && !request.get("facing").isJsonNull() ? request.get("facing").getAsString() : "");
                     case "openDoor" -> {
                         if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
                             throw new IllegalArgumentException("door is missing");
@@ -676,7 +678,7 @@ public class FolkPlayer extends ServerPlayer {
     }
 
     /** Place a carried block item at pos using ordinary survival placement on a nearby support face. */
-    private void placeSurvivalBlock(ServerLevel level, BlockPos pos, String itemName) {
+    private void placeSurvivalBlock(ServerLevel level, BlockPos pos, String itemName, String facingName) {
         String keyName = itemName.contains(":") ? itemName : "minecraft:" + itemName;
         ResourceLocation id = ResourceLocation.tryParse(keyName);
         if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
@@ -706,33 +708,59 @@ public class FolkPlayer extends ServerPlayer {
         ItemStack stack = inv.getItem(slot);
         BlockState existing = level.getBlockState(pos);
         if (existing.is(blockItem.getBlock())) return;
-        // Find an adjacent solid support block face (preferring below, then horizontals, then above).
-        Direction[] order = {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP};
-        BlockHitResult hit = null;
-        for (Direction dir : order) {
-            BlockPos support = pos.relative(dir);
-            if (!level.getBlockState(support).isAir()) {
-                Direction face = dir.getOpposite();
-                net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
-                    .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
-                BlockHitResult candidate = new BlockHitResult(hitPos, face, support, false);
-                var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, candidate);
-                if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) {
-                    hit = candidate;
-                    break;
-                }
+        float prevYaw = getYRot();
+        boolean prevShift = isShiftKeyDown();
+        if (facingName != null && !facingName.isEmpty()) {
+            Direction want = switch (facingName.toLowerCase(java.util.Locale.ROOT)) {
+                case "north" -> Direction.NORTH;
+                case "south" -> Direction.SOUTH;
+                case "east" -> Direction.EAST;
+                case "west" -> Direction.WEST;
+                default -> null;
+            };
+            if (want != null) {
+                boolean facesPlayer = blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
+                    || blockItem.getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock;
+                setYRot((facesPlayer ? want.getOpposite() : want).toYRot());
+                setYHeadRot(getYRot());
             }
         }
-        if (hit == null) {
-            BlockHitResult fallback = new BlockHitResult(pos.getCenter(), Direction.UP, pos, false);
-            var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, fallback);
-            if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) hit = fallback;
+        if (blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock) {
+            setShiftKeyDown(false);
         }
-        if (hit == null) throw new IllegalArgumentException("no valid support face to place " + itemName + " at " + pos);
-        gameMode.useItemOn(this, level, stack, InteractionHand.MAIN_HAND, hit);
-        swing(InteractionHand.MAIN_HAND, true);
-        if (!level.getBlockState(pos).is(blockItem.getBlock())) {
-            throw new IllegalStateException("block was not placed at " + pos);
+        try {
+            // Find an adjacent solid support block face (preferring below, then horizontals, then above).
+            Direction[] order = {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP};
+            BlockHitResult hit = null;
+            for (Direction dir : order) {
+                BlockPos support = pos.relative(dir);
+                if (!level.getBlockState(support).isAir()) {
+                    Direction face = dir.getOpposite();
+                    net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
+                        .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+                    BlockHitResult candidate = new BlockHitResult(hitPos, face, support, false);
+                    var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, candidate);
+                    if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) {
+                        hit = candidate;
+                        break;
+                    }
+                }
+            }
+            if (hit == null) {
+                BlockHitResult fallback = new BlockHitResult(pos.getCenter(), Direction.UP, pos, false);
+                var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, fallback);
+                if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) hit = fallback;
+            }
+            if (hit == null) throw new IllegalArgumentException("no valid support face to place " + itemName + " at " + pos);
+            gameMode.useItemOn(this, level, stack, InteractionHand.MAIN_HAND, hit);
+            swing(InteractionHand.MAIN_HAND, true);
+            if (!level.getBlockState(pos).is(blockItem.getBlock())) {
+                throw new IllegalStateException("block was not placed at " + pos);
+            }
+        } finally {
+            setYRot(prevYaw);
+            setYHeadRot(prevYaw);
+            setShiftKeyDown(prevShift);
         }
     }
 

@@ -175,18 +175,26 @@ public final class WayfolkDemoTests {
         helper.runAfterDelay(360, () -> {
             int planksPlaced = 0;
             int chestsPlaced = 0;
+            int linkedChests = 0;
             for (int dx = 0; dx < 5; dx++) {
                 for (int dy = 0; dy < 4; dy++) {
                     for (int dz = 0; dz < 5; dz++) {
                         var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
                         if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;
-                        if (state.is(Blocks.CHEST)) chestsPlaced++;
+                        if (state.is(Blocks.CHEST)) {
+                            chestsPlaced++;
+                            if (state.getValue(net.minecraft.world.level.block.ChestBlock.TYPE)
+                                    != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
+                                linkedChests++;
+                            }
+                        }
                     }
                 }
             }
             Folks.despawn(helper.getLevel().getServer(), name);
-            if (planksPlaced < 30 || chestsPlaced < 3) {
-                helper.fail("storage_building incomplete: planks=" + planksPlaced + " chests=" + chestsPlaced);
+            if (planksPlaced < 70 || chestsPlaced < 4 || linkedChests < 4) {
+                helper.fail("storage_building incomplete: planks=" + planksPlaced
+                    + " chests=" + chestsPlaced + " linked=" + linkedChests);
                 return;
             }
             helper.succeed();

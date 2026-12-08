@@ -66,6 +66,7 @@ type
   BlueprintCell* = object
     dx*, dy*, dz*: int
     item*: string
+    facing*: string
 
   Blueprint* = object
     name*: string
@@ -93,7 +94,7 @@ type
   BuildPhase* = enum
     bsApproachAnchor, bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood,
     bsWalkChest, bsWithdraw, bsCraftMissing, bsClearWalk, bsClearMine,
-    bsPlaceWalk, bsPlaceBlock, bsExitBuilding
+    bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsExitBuilding
 
   CraftPhase* = enum
     cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfWalkPlayer, cfDrop
@@ -200,6 +201,7 @@ type
     placeIdx*: int
     placedCount*: int
     placeRetries*: int
+    buildVerifyPasses*: int
     subHarvest*: bool
     # Completion / announcement
     finished*: bool
