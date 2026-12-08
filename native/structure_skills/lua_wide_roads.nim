@@ -331,6 +331,53 @@ proc luaRoadRestorations(L: PState): cint {.cdecl.} =
   L.pushRecord(L.roadRestorations(1, 2, L.toBool(3)))
   1
 
+proc luaRecordRestoredRoadCell(L: PState): cint {.cdecl.} =
+  ## Retain exact progress for one physically restored grade or retired spur.
+  let
+    (x, y, z) = L.roadPosition(2)
+    key = SavedRoadTile(x: x, y: y, z: z).positionKey()
+    spur = L.toBool(3)
+  if spur:
+    discard L.getfield(1, "retired")
+    L.pushbool(true)
+    L.setfield(-2, key.cstring)
+  else:
+    discard L.getfield(1, "grade")
+    discard L.getfield(-1, key.cstring)
+    L.pushbool(true)
+    L.setfield(-2, "done")
+  L.pushRecord(roadRestorationProgress(L.textField(1, "id"), spur))
+  1
+
+proc luaFinishRoadRestorations(L: PState): cint {.cdecl.} =
+  ## Commit route encodings together after the actual floor or spur work has finished.
+  if L.toBool(2):
+    L.pushbool(true)
+    L.setfield(1, "spurRetired")
+  else:
+    const segments = ["route".cstring, "shoulder", "retained"]
+    let
+      material = L.optionalTextField(1, "block")
+      kept = L.roadKeySet(3)
+      floor = L.toInt(4).int
+    var restored: array[segments.len, string]
+    try:
+      for i, segment in segments:
+        restored[i] = levelRoadSegment(L.textField(1, segment), material, kept, floor)
+    except ValueError as failure:
+      L.pushnil()
+      L.pushstring(failure.msg)
+      return 2
+    for i, segment in segments:
+      L.pushstring(restored[i])
+      L.setfield(1, segment)
+    L.pushbool(true)
+    L.setfield(1, "levelled")
+    L.pushinteger(0)
+    L.setfield(1, "progress")
+  L.pushbool(true)
+  1
+
 proc roadRestorationMatches(L: PState; road, roads, edit: cint): bool =
   ## Match both the retained cell and the original slab, leaving shared roads alone.
   let (x, y, z) = (L.intField(edit, "x"), L.intField(edit, "y"), L.intField(edit, "z"))
@@ -383,6 +430,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
   L.register("nativeRoadRestorations", luaRoadRestorations)
+  L.register("nativeRecordRestoredRoadCell", luaRecordRestoredRoadCell)
+  L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)
   L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)
   L.register("nativeResolveRoadFloorEdit", luaResolveRoadFloorEdit)
   L.register("nativeRoadRestoreStep", luaRoadRestoreStep)

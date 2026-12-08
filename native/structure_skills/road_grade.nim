@@ -1,7 +1,7 @@
 ## Preserve existing physical road surfaces before levelling a recorded route.
 
 import
-  std/[algorithm, sets, tables],
+  std/[algorithm, options, sets, tables],
   ./[building, road_records]
 
 type
@@ -15,6 +15,9 @@ type
     done*: bool
 
   RoadRestoreStep* = enum restoreUnreadable, restorePreserve, restoreCut, restoreComplete
+
+  RoadRestorationProgress* = object
+    phase*, road*: string
 
 const CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
 
@@ -83,6 +86,14 @@ proc levelRoadTiles*(nodes: openArray[SavedRoadTile]; kept: HashSet[string];
     var node = observed
     if node.positionKey() notin kept: node.y = max(node.y, floor)
     result.add node
+
+proc levelRoadSegment*(segment: string; material: Option[string]; kept: HashSet[string]; floor: int): string =
+  ## Apply the checked level to this lane while preserving its saved materials and order.
+  writeRoadTiles(levelRoadTiles(readRoadTiles([segment], material), kept, floor))
+
+proc roadRestorationProgress*(road: string; spur: bool): RoadRestorationProgress =
+  RoadRestorationProgress(road: road,
+    phase: if spur: "recovering the redundant road spur" else: "levelling the connecting road")
 
 proc pendingRoadGrade*(cells: openArray[RoadGradeCell]; material: string): seq[SavedRoadTile] =
   ## Keep the original lower positions that have not been restored.

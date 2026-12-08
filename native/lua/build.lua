@@ -2863,10 +2863,9 @@ end
 local function restoreRoadCells(road,spur)
   local cuts={}
   local function finish(cell)
-    local key=cell.x..","..cell.y..","..cell.z
-    if spur then road.retired[key]=true else road.grade[key].done=true end
+    local progress=nativeRecordRestoredRoadCell(road,cell,spur)
     saveRoad(road)
-    jobs.checkpoint({phase=spur and "recovering the redundant road spur" or "levelling the connecting road",road=road.id})
+    jobs.checkpoint(progress)
   end
   for _,cell in ipairs(nativeRoadRestorations(road,settlement.get().roads,spur)) do
     if not roadProtected(cell.x,cell.z) then
@@ -2899,7 +2898,7 @@ local function retireRoadSpur(road)
   road.retired=road.retired or {}
   local ok,why=restoreRoadCells(road,true)
   if not ok then return false,why end
-  road.spurRetired=true
+  assert(nativeFinishRoadRestorations(road,true))
   saveRoad(road)
   return true
 end
@@ -2915,11 +2914,7 @@ function settlement.levelRoad(road)
   end
   local ok,why=restoreRoadCells(road,false)
   if not ok then return false,why end
-  for _,field in ipairs({"route","shoulder","retained"}) do
-    local nodes=decodeRoadNodes(road[field],road.block)
-    road[field]=encodeRoadNodes(nativeLevelRoadTiles(nodes,kept,floor))
-  end
-  road.levelled,road.progress=true,0
+  assert(nativeFinishRoadRestorations(road,false,kept,floor))
   saveRoad(road)
   return true
 end

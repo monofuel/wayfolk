@@ -60,6 +60,19 @@ do
   assert(grade['-1,63,4']==nil and grade['0,63,4'].y==63)
   local levelled=nativeLevelRoadTiles(nodes,kept,64)
   assert(levelled[1].y==63 and levelled[2].y==64)
+  local road={id='branch',block='oak_slab',route='-1,63,4;0,63,4',
+    shoulder='0,63,5,spruce_slab',retained='0,63,6,oak_slab',steps=steps,grade=grade,retired={},progress=2}
+  assert(nativeRecordRestoredRoadCell(road,own,false).road=='branch')
+  assert(road.grade['0,63,4'].done and not road.levelled and road.progress==2)
+  assert(nativeFinishRoadRestorations(road,false,kept,64))
+  assert(road.levelled and road.progress==0 and road.steps==steps)
+  assert(road.route=='-1,63,4,oak_slab;0,64,4,oak_slab')
+  assert(road.shoulder=='0,64,5,spruce_slab' and road.retained=='0,64,6,oak_slab')
+  assert(nativeRecordRestoredRoadCell(road,own,true).phase=='recovering the redundant road spur')
+  assert(road.retired['0,63,4'] and nativeFinishRoadRestorations(road,true) and road.spurRetired)
+  local invalid={id='old',block='oak_slab',route='0,63,4',shoulder='',retained='bad',progress=3}
+  assert(nativeFinishRoadRestorations(invalid,false,{},64)==nil)
+  assert(invalid.route=='0,63,4' and invalid.progress==3 and not invalid.levelled)
 end
 
 do
