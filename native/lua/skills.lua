@@ -2751,39 +2751,35 @@ end
 
 function crafting.materialRecipe(output,ingredient,count)
   local observation,why=lookupRecipe(output,{ingredient})
-  local units,reason=nativeBuildingRecipeUnits(observation,output,ingredient,count)
-  if units==nil then return nil,nil,why or reason end
-  return observation,units
+  local work,reason=nativeBuildingMaterialRecipe(observation,output,ingredient,count)
+  return work,why or reason
 end
 
-function crafting.makeMaterials(observation,output,count,supply,required,otherUse)
-  local item=supply.item
-  local plan,why=crafting.choose(observation,count,{[item]=required},output,true)
-  if not plan or plan.incomplete or #plan.missing>0 then return false,why or 'the building recipe is incomplete' end
+function crafting.makeMaterials(work,supply,otherUse)
   local function floor(ingredient)
-    local reserved=storage.materialReserve(ingredient)
-    if ingredient==item then return nativeMaterialCraftFloor(supply,reserved,otherUse) end
-    return reserved
+    return nativeMaterialCraftFloor(supply,storage.materialReserve(ingredient),otherUse,ingredient)
   end
-  local target=countItem('^'..output..'$')+count
-  return crafting.make(output,target,plan,{},nil,nil,floor,true)
+  local carried=tools.observe() and crafting.plainCount(work.item)
+  if type(carried)~='number' then return false,'cannot verify ordinary crafted building materials' end
+  local target=nativeBuildingMaterialTarget(work,supply,carried)
+  if not target then return false,'the retained building supplies changed' end
+  return crafting.make(work.item,target,work.plan,{},nil,nil,floor,true)
 end
 
 function crafting.preparePlanks(entry,plan,wanted,save,current)
   local source,why=current,nil
   if not source then source,why=storage.rememberMaterials(entry,plan.field,plan.planks,save) end
   if not source then return nil,why end
-  local missing;missing,why=storage.acquireMaterials(source,wanted)
-  if missing==nil then return nil,why end
-  if missing==0 then return source end
-  local recipe,logs,why=crafting.materialRecipe(plan.planks,plan.ingredient,missing)
+  local stock=nativeBuildingMaterialStock(source.item,storage.acquireMaterials(source,wanted))
+  if stock.state=='materialStockUnavailable' then return nil,stock.problem end
+  if stock.state=='materialStockReady' then return source end
+  local recipe,why=crafting.materialRecipe(plan.planks,plan.ingredient,stock.remaining)
   if not recipe then return nil,why end
   local input;input,why=storage.rememberMaterials(entry,plan.logField,plan.ingredient,save)
   if not input then return nil,why end
-  local short;short,why=storage.acquireMaterials(input,logs)
-  if short==nil then return nil,why end
-  if short>0 then return nil,why or ('need '..short..' more ordinary '..crafting.label(plan.ingredient)) end
-  local made;made,why=crafting.makeMaterials(recipe,plan.planks,missing,input,logs,0)
+  local logs=nativeBuildingMaterialStock(input.item,storage.acquireMaterials(input,recipe.units))
+  if logs.state~='materialStockReady' then return nil,logs.problem end
+  local made;made,why=crafting.makeMaterials(recipe,input,0)
   if not made then return nil,why end
   return source
 end
@@ -2843,8 +2839,9 @@ function settlement.buildingMaterials(site,entry,saveBuilding,plan)
     local missing;missing,why=storage.acquireMaterials(doorSupply,1)
     if missing==nil then return false,why end
     if missing>0 then
-      doorRecipe,doorUnits,why=crafting.materialRecipe(plan.door,work.planks,1)
+      doorRecipe,why=crafting.materialRecipe(plan.door,work.planks,1)
       if not doorRecipe then return false,why end
+      doorUnits=doorRecipe.units
       -- Record the observed station before walking to a distant supply chest.
       findCraftingTable()
     end
@@ -2862,7 +2859,7 @@ function settlement.buildingMaterials(site,entry,saveBuilding,plan)
     if not woodSupply then return false,why end
   end
   if doorRecipe then
-    return crafting.makeMaterials(doorRecipe,plan.door,1,woodSupply,doorUnits,joinery.keep)
+    return crafting.makeMaterials(doorRecipe,woodSupply,joinery.keep)
   end
   return true
 end

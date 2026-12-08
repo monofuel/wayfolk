@@ -383,13 +383,22 @@ do
     and timber.field=='slabPlanks' and timber.logField=='slabLogs')
   local plank={constraint={item='minecraft:dark_oak_planks'},candidates={'minecraft:dark_oak_planks'}}
   local recipe={id='minecraft:dark_oak_slab',type='minecraft:crafting',
-    ingredients_complete=true,output_count=6,slots={plank,plank,plank}}
+    ingredients_complete=true,requires_crafting_table=true,output_count=6,slots={plank,plank,plank}}
   local recipes={complete=true,remainders_reported=true,recipes={recipe}}
-  assert(nativeBuildingRecipeUnits(recipes,work.item,work.timber.planks,work.count)==6)
-  local units,reason=nativeBuildingRecipeUnits(recipes,work.item,'spruce_planks',work.count)
-  assert(units==nil and reason=='the recipe uses different ingredients')
+  local material=nativeBuildingMaterialRecipe(recipes,work.item,work.timber.planks,work.count)
+  assert(material.units==6 and material.count==7 and material.plan.batches==2 and material.plan.table)
+  assert(material.plan.source==recipe and material.plan.use.dark_oak_planks==6)
+  assert(nativeBuildingMaterialTarget(material,{item='dark_oak_planks'},2).ordinary==9)
+  assert(not nativeBuildingMaterialTarget(material,{item='spruce_planks'},2))
+  assert(not nativeBuildingMaterialTarget(material,{item='dark_oak_planks'},nil))
+  local wrong,reason=nativeBuildingMaterialRecipe(recipes,work.item,'spruce_planks',work.count)
+  assert(wrong==nil and reason=='the recipe uses different ingredients')
   recipes.remainders_reported=false
-  assert(nativeBuildingRecipeUnits(recipes,work.item,work.timber.planks,work.count)==nil)
+  assert(nativeBuildingMaterialRecipe(recipes,work.item,work.timber.planks,work.count)==nil)
+  assert(nativeBuildingMaterialStock('dark_oak_log',0).state=='materialStockReady')
+  local short=nativeBuildingMaterialStock('dark_oak_log',2)
+  assert(short.state=='materialStockShort' and short.remaining==2 and short.problem=='need 2 more ordinary dark oak log')
+  assert(nativeBuildingMaterialStock('dark_oak_log',nil,'source changed').problem=='source changed')
 end
 do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}

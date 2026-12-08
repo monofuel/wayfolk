@@ -44,8 +44,12 @@ proc luaMaterialShortfall(L: PState): cint {.cdecl.} =
 
 proc luaMaterialCraftFloor(L: PState): cint {.cdecl.} =
   ## Apply the current reservation to the same retained ordinary supply.
+  let reserved = L.toInt(2).int
+  if L.kind(4) == TSTRING and L.textField(1, "item") != L.toString(4):
+    L.pushinteger(reserved)
+    return 1
   let supply = MaterialSupply(held: L.intField(1, "held").get(), reserved: L.intField(1, "reserved").get())
-  L.pushRecord(materialCraftFloor(supply, L.toInt(2).int, L.toInt(3).int))
+  L.pushRecord(materialCraftFloor(supply, reserved, L.toInt(3).int))
   1
 
 proc luaOrdinaryInventory(L: PState): cint {.cdecl.} =

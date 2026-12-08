@@ -2728,16 +2728,16 @@ end
 local function prepareRoadSlabs(road,needed,save)
   local supply,why=storage.rememberMaterials(road,"slabSupply",road.block,save)
   if not supply then return false,why end
-  local missing;missing,why=storage.acquireMaterials(supply,needed)
-  if missing==nil then return false,why end
-  local work=nativeRoadSlabWork(supply.item,missing)
+  local stock=nativeBuildingMaterialStock(supply.item,storage.acquireMaterials(supply,needed))
+  if stock.state=='materialStockUnavailable' then return false,stock.problem end
+  local work=nativeRoadSlabWork(supply.item,stock.remaining)
   if not work then return true end
-  local recipe,plankCount,why=crafting.materialRecipe(work.item,work.timber.planks,work.count)
+  local recipe,why=crafting.materialRecipe(work.item,work.timber.planks,work.count)
   if not recipe then return false,why end
   findCraftingTable()
-  local wood;wood,why=crafting.preparePlanks(road,work.timber,plankCount,save)
+  local wood;wood,why=crafting.preparePlanks(road,work.timber,recipe.units,save)
   if not wood then return false,why end
-  return crafting.makeMaterials(recipe,work.item,work.count,wood,plankCount,0)
+  return crafting.makeMaterials(recipe,wood,0)
 end
 
 local function prepareRoad(road,destination,repairNetwork)
@@ -3971,8 +3971,9 @@ local function repairMaterials(plan, cells, door, furniture)
     missing,why=storage.acquireMaterials(supply,1)
     if missing==nil then return nil,why end
     if missing>0 then
-      recipe,units,why=crafting.materialRecipe(plan.door,plan.planks,1)
+      recipe,why=crafting.materialRecipe(plan.door,plan.planks,1)
       if not recipe then return nil,why end
+      units=recipe.units
       findCraftingTable()
     end
   end
@@ -3985,7 +3986,7 @@ local function repairMaterials(plan, cells, door, furniture)
     if not supply then return nil,why end
     if recipe then
       local made
-      made,why=crafting.makeMaterials(recipe,plan.door,1,supply,units,target-units)
+      made,why=crafting.makeMaterials(recipe,supply,target-units)
       if not made then return nil,why end
     end
   end

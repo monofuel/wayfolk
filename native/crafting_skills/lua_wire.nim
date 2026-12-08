@@ -75,15 +75,19 @@ proc readRecipeObservation*(L: PState, index: cint): RecipeObservation =
     L.pop()
   L.pop()
 
-proc luaBuildingRecipeUnits*(L: PState): cint {.cdecl.} =
-  ## Count only the retained ingredient in a fully read building recipe.
-  let observed = L.readRecipeObservation(1)
-  let registered = L.kind(1) == TTABLE and not L.provenFalse(1, "registered_item")
-  let units = materialRecipeUnits(observed, L.toString(2), L.toString(3), L.toInt(4).int, registered)
-  L.pushRecord(units.count)
-  if units.count.isNone:
-    L.pushstring(units.reason)
-    return 2
+proc luaBuildingMaterialStock*(L: PState): cint {.cdecl.} =
+  ## Translate a settled ordinary withdrawal into ready, missing or unavailable stock.
+  let
+    remaining = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+    problem = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  L.pushRecord(materialStockReceipt(L.toString(1), remaining, problem))
+  1
+
+proc luaBuildingMaterialTarget*(L: PState): cint {.cdecl.} =
+  ## Take the confirmed ordinary output count for the same retained input.
+  let current = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushRecord(materialCraftTarget(L.intField(1, "count").get(0), L.textField(1, "ingredient"),
+    L.textField(2, "item"), current))
   1
 
 proc itemCounts*(L: PState; index: cint): Table[string, int] =
@@ -173,3 +177,31 @@ proc pushCraftPlan*(L: PState, plan: CraftPlan) =
   L.setfield(-2, "table")
   L.pushbool(plan.incomplete)
   L.setfield(-2, "incomplete")
+
+proc luaBuildingMaterialRecipe*(L: PState): cint {.cdecl.} =
+  ## Plan the live recipe and preserve its exact ordinary input count and raw source observation.
+  let
+    observed = L.readRecipeObservation(1)
+    registered = L.kind(1) == TTABLE and not L.provenFalse(1, "registered_item")
+    decision = materialRecipeWork(observed, L.toString(2), L.toString(3), L.toInt(4).int, registered)
+  if decision.work.isNone:
+    L.pushnil()
+    L.pushstring(decision.problem)
+    return 2
+  let work = decision.work.get()
+  discard L.getfield(1, "recipes")
+  let source = L.gettop()
+  L.createtable(0, 5)
+  L.pushstring(work.item)
+  L.setfield(-2, "item")
+  L.pushstring(work.ingredient)
+  L.setfield(-2, "ingredient")
+  L.pushinteger(work.count)
+  L.setfield(-2, "count")
+  L.pushinteger(work.units)
+  L.setfield(-2, "units")
+  L.pushCraftPlan(work.plan)
+  discard L.geti(source, work.recipeIndex + 1)
+  L.setfield(-2, "source")
+  L.setfield(-2, "plan")
+  1

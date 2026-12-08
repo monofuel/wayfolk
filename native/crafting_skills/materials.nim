@@ -13,11 +13,31 @@ type
     count*: int
     smelt*: bool
 
-  MaterialRecipeUnits* = object
+  MaterialRecipeUnits = object
     count*: Option[int]
     reason*: string
 
-proc materialRecipeUnits*(observed: RecipeObservation; output, ingredient: string; needed: int;
+  MaterialRecipeWork* = object
+    item*, ingredient*: string
+    count*, units*, recipeIndex*: int
+    plan*: CraftPlan
+
+  MaterialRecipeDecision* = object
+    work*: Option[MaterialRecipeWork]
+    problem*: string
+
+  MaterialStockState* = enum
+    materialStockReady, materialStockShort, materialStockUnavailable
+
+  MaterialStockReceipt* = object
+    state*: MaterialStockState
+    remaining*: int
+    problem*: Option[string]
+
+  MaterialCraftTarget* = object
+    ordinary*: int
+
+proc materialRecipeUnits(observed: RecipeObservation; output, ingredient: string; needed: int;
     registered: bool): MaterialRecipeUnits =
   ## Count a physical recipe's whole batches without crediting other stock or ingredients.
   if not observed.usable:
@@ -31,6 +51,34 @@ proc materialRecipeUnits*(observed: RecipeObservation; output, ingredient: strin
       return MaterialRecipeUnits(reason: "the recipe uses different ingredients")
     units += missing.count
   MaterialRecipeUnits(count: some(units))
+
+proc materialRecipeWork*(observed: RecipeObservation; output, ingredient: string; needed: int;
+    registered: bool): MaterialRecipeDecision =
+  ## Quote and plan the exact recipe against the ordinary quantity reserved for this conversion.
+  let units = materialRecipeUnits(observed, output, ingredient, needed, registered)
+  if units.count.isNone: return MaterialRecipeDecision(problem: units.reason)
+  let
+    count = units.count.get()
+    choice = chooseRecipe(observed.recipes, needed, {ingredient: count}.toTable, output, "", true, true, registered)
+  if choice.plan.isNone or choice.plan.get().incomplete or choice.plan.get().missing.len > 0:
+    let problem = if choice.reason != "": choice.reason else: "the building recipe is incomplete"
+    return MaterialRecipeDecision(problem: problem)
+  MaterialRecipeDecision(work: some(MaterialRecipeWork(item: output, ingredient: ingredient, count: needed,
+    units: count, recipeIndex: choice.index, plan: choice.plan.get())))
+
+proc materialStockReceipt*(item: string; remaining: Option[int]; reason: Option[string]): MaterialStockReceipt =
+  ## Interpret the physical withdrawal result without treating an unreadable inventory as a shortage.
+  if remaining.isNone: return MaterialStockReceipt(state: materialStockUnavailable, problem: reason)
+  let count = remaining.get()
+  if count <= 0: return MaterialStockReceipt(state: materialStockReady)
+  let shortage = "need " & $count & " more ordinary " & item.itemLabel()
+  MaterialStockReceipt(state: materialStockShort, remaining: count, problem: some(reason.get(shortage)))
+
+proc materialCraftTarget*(needed: int; ingredient, retainedIngredient: string;
+    observed: Option[int]): Option[MaterialCraftTarget] =
+  ## Set the ordinary output target for the same retained ingredient and requested count.
+  if observed.isSome and ingredient == retainedIngredient:
+    result = some(MaterialCraftTarget(ordinary: observed.get() + needed))
 
 proc materialProbes*(ordinary: Table[string, int], observed: seq[string], acquire: bool): seq[string] =
   ## Add supported recipe probes without crediting them as carried or stored.
