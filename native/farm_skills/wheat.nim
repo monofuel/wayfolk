@@ -30,6 +30,7 @@ type
 
   WheatPlotStudy* = object
     cells*, vegetation*: seq[WheatWorkCell]
+    plot*: Option[WheatPlot]
     wheat*, missing*: int
     observed*, newSite*, lit*, occupied*: bool
     siteBlocker*: string
@@ -127,9 +128,10 @@ proc requestedWheatClearing*(plot: WheatPlot, study: WheatPlotStudy): RequestedW
   result.fieldY = plot.floorY + 1
   result.cells = study.vegetation
 
-proc requestedWheatFinished*(observed: WheatPlotStudy): bool =
+proc requestedWheatFinished*(observed: WheatPlotStudy, plot: WheatPlot): bool =
   ## Confirm the exact retained plot is planted and lit.
-  observed.observed and observed.missing == 0 and observed.lit
+  observed.observed and observed.plot == some(plot) and not observed.occupied and
+    observed.missing == 0 and observed.lit
 
 proc farmSoil*(name: string): bool =
   name in WheatSoils
@@ -275,6 +277,7 @@ proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
       plot.floorY < box.low.y or plot.floorY + 2 > box.high.y:
     return
   result.observed = true
+  result.plot = some(plot)
   result.newSite = true
   for x in plot.x0..plot.x1:
     for z in plot.z0..plot.z1:

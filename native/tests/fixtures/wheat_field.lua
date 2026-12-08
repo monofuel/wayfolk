@@ -95,6 +95,16 @@ do
     finalSoil['-2,64,-2']='torch'
     local finished=nativeWheatPlotStudy(fieldBounds,finalSoil,plan)
     assert(not nativeCompleteRequestedWheat({other},plan,finished) and plan.state=='reserved')
-    assert(nativeCompleteRequestedWheat(plots,plan,finished) and plots[2].state=='complete' and plots[1]==other)
+    local alternate=nativeRequestedWheatPlan({},'farm_2',{x=5,y=66,z=4})
+    assert(not nativeCompleteRequestedWheat({other,alternate},plan,finished) and alternate.state=='reserved')
+    local changedView=nativeWheatPlotStudy(fieldBounds,finalSoil,plan)
+    changedView.plot.x0=changedView.plot.x0+1
+    assert(not nativeCompleteRequestedWheat(plots,plan,changedView) and plan.state=='reserved')
+    local saved={}
+    for name,value in pairs(plan) do saved[name]=value end
+    saved.note='retained independently'
+    local current={other,saved}
+    assert(nativeCompleteRequestedWheat(current,plan,finished) and saved.state=='complete' and current[1]==other)
+    assert(current[2]==saved and saved.note=='retained independently')
   end
 end

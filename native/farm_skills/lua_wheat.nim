@@ -124,9 +124,12 @@ proc luaWheatFieldWork(L: PState): cint {.cdecl.} =
 
 proc readRequestedWheatStudy(L: PState, row: cint): WheatPlotStudy =
   if L.kind(row) != TTABLE: return
-  WheatPlotStudy(observed: L.boolField(row, "observed"), occupied: L.boolField(row, "occupied"),
+  result = WheatPlotStudy(observed: L.boolField(row, "observed"), occupied: L.boolField(row, "occupied"),
     newSite: L.boolField(row, "newSite"), siteBlocker: L.textField(row, "siteBlocker"),
     missing: L.intField(row, "missing").get(1), lit: L.boolField(row, "lit"))
+  discard L.getfield(row, "plot")
+  result.plot = L.readWheatPlot(-1)
+  L.pop()
 
 proc luaReserveRequestedWheat(L: PState): cint {.cdecl.} =
   ## Append only the actual newly observed plot and preserve other saved entries.
@@ -180,21 +183,26 @@ proc luaRequestedWheatClearing(L: PState): cint {.cdecl.} =
   1
 
 proc luaCompleteRequestedWheat(L: PState): cint {.cdecl.} =
-  ## Write the finished record only after a full planting and light observation.
+  ## Settle the exact latest retained plot, preserving its other fields.
   let id = L.optionalTextField(2, "id")
-  var completed = false
-  if id.isSome and requestedWheatFinished(L.readRequestedWheatStudy(3)):
+  let plan = L.readWheatPlot(2)
+  var matched = 0
+  if id.isSome and plan.isSome and requestedWheatFinished(L.readRequestedWheatStudy(3), plan.get()):
     for index in 1..L.rawLen(1).int:
-      let matches = L.geti(1, index) == TTABLE and L.optionalTextField(-1, "id") == id
+      if L.geti(1, index) == TTABLE and L.optionalTextField(-1, "id") == id:
+        if matched != 0 or L.readWheatPlot(-1) != plan:
+          L.pushbool(false)
+          return 1
+        matched = index
       L.pop()
-      if matches:
-        completed = true
-        L.pushvalue(2)
-        L.seti(1, index)
-  if completed:
+  if matched != 0:
+    discard L.geti(1, matched)
+    L.pushstring("complete")
+    L.setfield(-2, "state")
+    L.pop()
     L.pushstring("complete")
     L.setfield(2, "state")
-  L.pushbool(completed)
+  L.pushbool(matched != 0)
   1
 
 proc luaWheatGrowthScope(L: PState): cint {.cdecl.} =

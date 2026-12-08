@@ -1855,6 +1855,7 @@ function settlement.requestedFarm(id,anchor)
   local finished,reason=beginFarm(plan)
   if not finished then return false,reason or "cannot finish planting the requested field" end
   observed=surveyWheatPlot(plan)
+  plots=memory.get("farm_plots") or {}
   if not nativeCompleteRequestedWheat(plots,plan,observed) then return false,"the requested field is not fully planted and lit" end
   memory.set("farm_plots",plots)
   return true
