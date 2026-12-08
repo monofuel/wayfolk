@@ -1843,13 +1843,9 @@ end
 -- Its reservation remains separate from the original and expanded fields.
 function settlement.requestedFarm(id,anchor)
   local plots=memory.get("farm_plots") or {}
-  local plan
-  for _,plot in ipairs(plots) do if plot.id==id then plan=plot end end
-  if not plan then
-    local selected=nativeBuildingAnchor(anchor)
-    if not selected then return false,"the requested farm site is unavailable" end
-    local x,z=selected.x,selected.z
-    plan={id=id,x0=x-1,x1=x+1,z0=z-1,z1=z+1,floorY=selected.y,state="reserved",requested=true}
+  local plan,retained=nativeRequestedWheatPlan(plots,id,nativeBuildingAnchor(anchor))
+  if not plan then return false,"the requested farm site is unavailable" end
+  if not retained then
     if settlement.protected(plan,nil,nil,true) then return false,"the requested farm site overlaps an existing building, field or road" end
     if not goTo(anchor.x,anchor.z,2,1200) then return false,"cannot reach the requested farm site" end
     local observed=surveyWheatPlot(plan)
@@ -1860,9 +1856,9 @@ function settlement.requestedFarm(id,anchor)
     jobs.checkpoint({phase="reserved requested farm",farm=id})
   end
   if plan.state=="complete" then return true end
-  local centreX=math.floor((plan.x0+plan.x1)/2)
-  local centreZ=math.floor((plan.z0+plan.z1)/2)
-  local fieldY=plan.floorY+1
+  local centre=nativeWheatPlotCenter(plan)
+  if not centre then return false,"cannot inspect the requested field" end
+  local centreX,centreZ,fieldY=centre.x,centre.z,centre.y
   -- A reserved plot can resume from the supply shed after interruption.
   -- Observe its remaining work before a tool or material trip leaves it.
   if eyeDistance(centreX+.5,fieldY+.5,centreZ+.5)>21 and
@@ -1870,15 +1866,15 @@ function settlement.requestedFarm(id,anchor)
     return false,"cannot reach the requested field to check its remaining work"
   end
   local observed=surveyWheatPlot(plan)
-  if not observed then return false,"cannot inspect the requested field" end
-  if observed.occupied then return false,"the requested field changed; preserving its contents" end
-  if observed.missing>0 then
+  local supply=nativeRequestedWheatSupplies(observed)
+  if supply.problem~="" then return false,supply.problem end
+  if supply.seeds>0 then
     local ready,reason=ensureTool("hoe")
     if not ready then return false,reason end
-    local supplied,why=prepareFarmSeeds(observed.missing)
+    local supplied,why=prepareFarmSeeds(supply.seeds)
     if not supplied then return false,why end
   end
-  if not observed.lit then
+  if supply.torch then
     local ready,reason=storage.prepareTorches(1,storage.lightingReserve)
     if not ready then return false,reason end
   end
@@ -1894,9 +1890,7 @@ function settlement.requestedFarm(id,anchor)
   local finished,reason=beginFarm(plan)
   if not finished then return false,reason or "cannot finish planting the requested field" end
   observed=surveyWheatPlot(plan)
-  if not observed or observed.missing>0 or not observed.lit then return false,"the requested field is not fully planted and lit" end
-  plan.state="complete"
-  for i,plot in ipairs(plots) do if plot.id==id then plots[i]=plan end end
+  if not nativeCompleteRequestedWheat(plots,plan,observed) then return false,"the requested field is not fully planted and lit" end
   memory.set("farm_plots",plots)
   return true
 end

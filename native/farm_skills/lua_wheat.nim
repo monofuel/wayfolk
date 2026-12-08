@@ -84,6 +84,58 @@ proc luaWheatPlotStudy(L: PState): cint {.cdecl.} =
     L.pushRecord(WheatPlotStudy())
   1
 
+proc luaRequestedWheatPlan(L: PState): cint {.cdecl.} =
+  ## Keep the original retained plan for this request, including any extra saved fields.
+  let id = L.toString(2)
+  let count = L.rawLen(1).int
+  for index in countdown(count, 1):
+    if L.geti(1, index) == TTABLE and L.optionalTextField(-1, "id") == some(id):
+      L.pushbool(true)
+      return 2
+    L.pop()
+  let floor = if L.kind(3) == TTABLE: L.cropCell(3) else: none(TerrainCell)
+  if floor.isSome: L.pushRecord(requestedWheatPlot(id, floor.get()))
+  else: L.pushnil()
+  L.pushbool(false)
+  2
+
+proc luaWheatPlotCenter(L: PState): cint {.cdecl.} =
+  ## Keep return coordinates bound to the original plot.
+  let plot = L.readWheatPlot(1)
+  if plot.isSome:
+    let point = wheatPlotCenter(plot.get())
+    L.pushRecord(BlockPosition(x: point.x, y: point.y, z: point.z))
+  else:
+    L.pushnil()
+  1
+
+proc readRequestedWheatStudy(L: PState, row: cint): WheatPlotStudy =
+  if L.kind(row) != TTABLE: return
+  WheatPlotStudy(observed: L.boolField(row, "observed"), occupied: L.boolField(row, "occupied"),
+    missing: L.intField(row, "missing").get(1), lit: L.boolField(row, "lit"))
+
+proc luaRequestedWheatSupplies(L: PState): cint {.cdecl.} =
+  L.pushRecord(requestedWheatSupplies(L.readRequestedWheatStudy(1)))
+  1
+
+proc luaCompleteRequestedWheat(L: PState): cint {.cdecl.} =
+  ## Write the finished record only after a full planting and light observation.
+  let id = L.optionalTextField(2, "id")
+  var completed = false
+  if id.isSome and requestedWheatFinished(L.readRequestedWheatStudy(3)):
+    for index in 1..L.rawLen(1).int:
+      let matches = L.geti(1, index) == TTABLE and L.optionalTextField(-1, "id") == id
+      L.pop()
+      if matches:
+        completed = true
+        L.pushvalue(2)
+        L.seti(1, index)
+  if completed:
+    L.pushstring("complete")
+    L.setfield(2, "state")
+  L.pushbool(completed)
+  1
+
 proc luaWheatGrowthScope(L: PState): cint {.cdecl.} =
   let plan = L.readWheatPlot(1)
   if plan.isNone: L.pushnil()
@@ -292,6 +344,10 @@ proc registerWheat*(L: PState) =
   L.register("nativeObservedWheatRows", luaObservedWheatRows)
   L.register("nativeObservedCaneRoots", luaObservedCaneRoots)
   L.register("nativeWheatPlotStudy", luaWheatPlotStudy)
+  L.register("nativeRequestedWheatPlan", luaRequestedWheatPlan)
+  L.register("nativeWheatPlotCenter", luaWheatPlotCenter)
+  L.register("nativeRequestedWheatSupplies", luaRequestedWheatSupplies)
+  L.register("nativeCompleteRequestedWheat", luaCompleteRequestedWheat)
   L.register("nativeWheatGrowthScope", luaWheatGrowthScope)
   L.register("nativeWheatGrowthKey", luaWheatGrowthKey)
   L.register("nativeWheatGrowthRetry", luaWheatGrowthRetry)

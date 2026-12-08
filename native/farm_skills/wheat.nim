@@ -10,6 +10,16 @@ type
   WheatPlot* = object
     x0*, x1*, z0*, z1*, floorY*, torchX*, torchZ*: int
 
+  RequestedWheatPlot* = object
+    id*, state*: string
+    x0*, x1*, z0*, z1*, floorY*: int
+    requested*: bool
+
+  RequestedWheatSupplies* = object
+    seeds*: int
+    torch*: bool
+    problem*: string
+
   WheatWorkCell* = object
     x*, z*: int
     soil*, crop*: string
@@ -50,6 +60,25 @@ type
 
 const WheatSoils = ["grass_block", "dirt", "farmland"]
 const FarmVegetation = ["grass", "fern", "tall_grass", "large_fern", "snow"]
+
+proc requestedWheatPlot*(id: string; floor: TerrainCell): RequestedWheatPlot =
+  ## Bind the same three-by-three plot to the accepted block column and soil level.
+  RequestedWheatPlot(id: id, state: "reserved", x0: floor.x - 1, x1: floor.x + 1,
+    z0: floor.z - 1, z1: floor.z + 1, floorY: floor.y, requested: true)
+
+proc wheatPlotCenter*(plot: WheatPlot): TerrainCell =
+  ## Use the actual crop height when returning to a retained requested field.
+  (plot.x0 + (plot.x1 - plot.x0) div 2, plot.floorY + 1, plot.z0 + (plot.z1 - plot.z0) div 2)
+
+proc requestedWheatSupplies*(observed: WheatPlotStudy): RequestedWheatSupplies =
+  ## Only the observed remaining plants and light account for a supply trip.
+  if not observed.observed: return RequestedWheatSupplies(problem: "cannot inspect the requested field")
+  if observed.occupied: return RequestedWheatSupplies(problem: "the requested field changed; preserving its contents")
+  RequestedWheatSupplies(seeds: observed.missing, torch: not observed.lit)
+
+proc requestedWheatFinished*(observed: WheatPlotStudy): bool =
+  ## Confirm the exact retained plot is planted and lit.
+  observed.observed and observed.missing == 0 and observed.lit
 
 proc farmSoil*(name: string): bool =
   name in WheatSoils

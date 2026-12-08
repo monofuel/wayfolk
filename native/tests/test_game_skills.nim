@@ -231,6 +231,31 @@ assert(resumed.lit and resumed.wheat==1 and resumed.missing==7 and resumed.occup
 assert(#resumed.cells==5 and #resumed.vegetation==1 and resumed.vegetation[1].crop=='fern')
 assert(not nativeWheatPlotStudy({-3,63,-3,-1,64,-1},soil,field).observed)
 do
+  local other={id='farm_1',state='complete'}
+  local plan,retained=nativeRequestedWheatPlan({other},'farm_2',{x=-2,y=63,z=-2})
+  assert(not retained and plan.requested and plan.state=='reserved' and plan.id=='farm_2')
+  assert(plan.x0==-3 and plan.x1==-1 and plan.z0==-3 and plan.z1==-1 and plan.floorY==63)
+  local plots={other,plan}
+  local existing,found=nativeRequestedWheatPlan(plots,'farm_2',{x=5,y=66,z=4})
+  assert(found and existing==plan)
+  local centre=nativeWheatPlotCenter(existing)
+  assert(centre.x==-2 and centre.y==64 and centre.z==-2)
+  local supplies=nativeRequestedWheatSupplies(empty)
+  assert(supplies.problem=='' and supplies.seeds==8 and supplies.torch)
+  assert(nativeRequestedWheatSupplies(nil).problem=='cannot inspect the requested field')
+  assert(nativeRequestedWheatSupplies(resumed).problem:find('preserving its contents'))
+  assert(not nativeCompleteRequestedWheat(plots,plan,resumed) and plan.state=='reserved')
+  local finalSoil={}
+  for x=-3,-1 do for z=-3,-1 do
+    finalSoil[x..',63,'..z]='farmland'
+    finalSoil[x..',64,'..z]='wheat'
+  end end
+  finalSoil['-2,64,-2']='torch'
+  local finished=nativeWheatPlotStudy(fieldBounds,finalSoil,plan)
+  assert(not nativeCompleteRequestedWheat({other},plan,finished) and plan.state=='reserved')
+  assert(nativeCompleteRequestedWheat(plots,plan,finished) and plots[2].state=='complete' and plots[1]==other)
+end
+do
   local function observed(x,y,z)
     if y==-1 then return 'stone' end
     if x==1 and z==0 and (y==0 or y==1) then return 'stone' end
