@@ -91,6 +91,11 @@ proc materialCraftFloor*(supply: MaterialSupply; reserved, otherUse: int): int =
   ## Leave the retained carried stock and any newly reserved quantity untouched.
   supply.held + otherUse + max(0, reserved - supply.reserved)
 
+proc shellMaterialFloor*(item: string; source: MaterialSupply; reserved, later: int): int =
+  ## Preserve matched carried logs and reserve only the extra inputs needed by later steps.
+  let floor = if source.item == item: max(reserved, materialCraftFloor(source, reserved, 0)) else: reserved
+  floor + later
+
 proc stockRestock*(target, stored, available: int): StockRestock =
   ## Fill the observed shortage using ordinary surplus before producing more.
   result.deliver = max(0, target - stored)

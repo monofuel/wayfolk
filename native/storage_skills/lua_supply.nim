@@ -82,6 +82,21 @@ proc luaMaterialCraftFloor(L: PState): cint {.cdecl.} =
   L.pushRecord(materialCraftFloor(supply, reserved, L.toInt(3).int))
   1
 
+proc luaShellMaterialFloor(L: PState): cint {.cdecl.} =
+  ## Apply live commitments and the later-step plan to the matching retained material.
+  let
+    item = L.toString(2)
+    reserved = L.toInt(3).int
+  var
+    source: MaterialSupply
+    later = 0
+  if L.kind(1) == TTABLE:
+    source = MaterialSupply(item: L.textField(1, "item"),
+      held: L.intField(1, "held").get(0), reserved: L.intField(1, "reserved").get(reserved))
+  if L.kind(4) == TTABLE: later = L.intField(4, item.cstring).get(0)
+  L.pushinteger(shellMaterialFloor(item, source, reserved, later))
+  1
+
 proc luaOrdinaryInventory(L: PState): cint {.cdecl.} =
   ## Return the carried quantity by item from the current physical slots.
   let counts = L.readMaterialStacks().ordinaryStockCounts()
@@ -269,6 +284,7 @@ proc registerSupply*(L: PState) =
   L.register("nativeMaterialSlotCount", luaMaterialSlotCount)
   L.register("nativeMaterialShortfall", luaMaterialShortfall)
   L.register("nativeMaterialCraftFloor", luaMaterialCraftFloor)
+  L.register("nativeShellMaterialFloor", luaShellMaterialFloor)
   L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
   L.register("nativePillarMaterial", luaPillarMaterial)
   L.register("nativeStockRestock", luaStockRestock)

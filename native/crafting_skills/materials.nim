@@ -37,6 +37,11 @@ type
   MaterialCraftTarget* = object
     ordinary*: int
 
+  MaterialCraftStep* = object
+    item*: string
+    outputCount*: int
+    future*: Table[string, int]
+
 proc materialRecipeUnits(observed: RecipeObservation; output, ingredient: string; needed: int;
     registered: bool): MaterialRecipeUnits =
   ## Count a physical recipe's whole batches without crediting other stock or ingredients.
@@ -74,11 +79,26 @@ proc materialStockReceipt*(item: string; remaining: Option[int]; reason: Option[
   let shortage = "need " & $count & " more ordinary " & item.itemLabel()
   MaterialStockReceipt(state: materialStockShort, remaining: count, problem: some(reason.get(shortage)))
 
+proc ordinaryMaterialTarget*(needed: int; observed: Option[int]): Option[MaterialCraftTarget] =
+  ## Count new ordinary output from the actual observed starting amount.
+  if observed.isSome: result = some(MaterialCraftTarget(ordinary: observed.get() + needed))
+
 proc materialCraftTarget*(needed: int; ingredient, retainedIngredient: string;
     observed: Option[int]): Option[MaterialCraftTarget] =
   ## Set the ordinary output target for the same retained ingredient and requested count.
-  if observed.isSome and ingredient == retainedIngredient:
-    result = some(MaterialCraftTarget(ordinary: observed.get() + needed))
+  if ingredient == retainedIngredient: result = ordinaryMaterialTarget(needed, observed)
+
+proc materialCraftSteps*(steps: openArray[CraftStep]): Option[seq[MaterialCraftStep]] =
+  ## Admit a complete ordinary crafting chain before the actor performs any of its steps.
+  var work: seq[MaterialCraftStep]
+  for index, step in steps:
+    if step.plan.isNone: return
+    let
+      plan = step.plan.get()
+      future = if index < steps.high: futureInputs(steps.toOpenArray(index + 1, steps.high))
+        else: initTable[string, int]()
+    work.add MaterialCraftStep(item: step.item, outputCount: plan.batches * plan.output_count, future: future)
+  some(work)
 
 proc materialProbes*(ordinary: Table[string, int], observed: seq[string], acquire: bool): seq[string] =
   ## Add supported recipe probes without crediting them as carried or stored.

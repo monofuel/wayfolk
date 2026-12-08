@@ -123,6 +123,17 @@ proc readCraftSteps*(L: PState; rows: cint; first: int): seq[CraftStep] =
     inc index
   L.pop()
 
+proc luaShellCraftSteps*(L: PState): cint {.cdecl.} =
+  ## Admit the full chain before crafting, with output counts and future inputs for each original step.
+  L.pushRecord(materialCraftSteps(L.readCraftSteps(1, 1)))
+  1
+
+proc luaShellCraftTarget*(L: PState): cint {.cdecl.} =
+  ## Use the fresh ordinary count and the admitted step's output quantity.
+  let current = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  L.pushRecord(ordinaryMaterialTarget(L.intField(1, "outputCount").get(0), current))
+  1
+
 proc pushItemMap*[T: bool | int | string](L: PState, items: Table[string, T]) =
   ## Write observed item identities and their typed values directly.
   L.createtable(0, items.len.cint)

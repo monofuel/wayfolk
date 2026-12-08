@@ -96,6 +96,18 @@ proc luaFieldFurnaceMaterialBudget(L: PState): cint {.cdecl.} =
   L.pushRecord(fieldFurnaceMaterialBudget(L.readCarriedStock(1), L.loadedRecipeCounts(2), retained))
   1
 
+proc luaShellRecipeBudget(L: PState): cint {.cdecl.} =
+  ## Budget the observed ordinary ingredients and leave the target shell material for placement.
+  proc retained(item: string): int =
+    ## Read the shell's current reserve without yielding inside a native binding.
+    L.recipeAmount(4, item).get()
+
+  let budget = requestRecipeBudget(carriedStock(L.readCarriedStock(1)), L.loadedRecipeCounts(2),
+    L.toString(3), reserveCombined, retained)
+  if budget.isNone: return 0
+  L.pushRecord(budget.get().available)
+  1
+
 proc luaWorkshopStockBalance(L: PState): cint {.cdecl.} =
   ## Split known ordinary stock between usable carried items and holds still left in storage.
   L.pushRecord(workshopStockBalance(L.toWholeNumber(1).int, L.toWholeNumber(2).int))
@@ -158,6 +170,7 @@ proc registerRecipeBudget*(L: PState) =
   L.register("nativeRecipeStockBudget", luaRecipeStockBudget)
   L.register("nativeRequestRecipeBudget", luaRequestRecipeBudget)
   L.register("nativeFieldFurnaceMaterialBudget", luaFieldFurnaceMaterialBudget)
+  L.register("nativeShellRecipeBudget", luaShellRecipeBudget)
   L.register("nativeObservedRecipeBudget", luaObservedRecipeBudget)
   L.register("nativeWorkshopStockBalance", luaWorkshopStockBalance)
   L.register("nativeCharcoalCarriedLogs", luaCharcoalCarriedLogs)

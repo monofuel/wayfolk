@@ -849,6 +849,8 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeBuildingMaterialRecipe", luaBuildingMaterialRecipe)
   L.register("nativeBuildingMaterialStock", luaBuildingMaterialStock)
   L.register("nativeBuildingMaterialTarget", luaBuildingMaterialTarget)
+  L.register("nativeShellCraftSteps", luaShellCraftSteps)
+  L.register("nativeShellCraftTarget", luaShellCraftTarget)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeCraftChain", luaCraftChain)
   L.register("nativeStructureGeometry", luaStructureGeometry)

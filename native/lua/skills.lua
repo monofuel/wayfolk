@@ -2786,30 +2786,23 @@ end
 local function prepareObservedShellPlanks(entry,supply,wanted,remaining)
   local supplies,why=storage.loadedIngredients()
   if not supplies then return false,why end
-  local function floor(item)
-    local reserved=storage.materialReserve(item)
-    local held=entry.logSupply
-    if held and held.item==item then return math.max(reserved,nativeMaterialCraftFloor(held,reserved,0)) end
-    return reserved
+  local function floor(item,future)
+    return nativeShellMaterialFloor(entry.logSupply,item,storage.materialReserve(item),future)
   end
   if not tools.observe() then return false,"cannot inspect the carried building materials" end
-  local available=nativeObservedRecipeBudget(inventory,supplies,crafting.plainCount,floor)
+  local available=nativeShellRecipeBudget(tools.slotObservations(),supplies,supply.item,floor)
   if not available then return false,"the ordinary building ingredients are unverified" end
-  available[supply.item]=nil
   local steps,_,reason=goalSkills.recipePlan(supply.item,remaining,available)
   local missing="need ordinary unreserved supplies for "..crafting.label(supply.item)
   if not steps then return false,reason or missing end
-  for _,step in ipairs(steps) do
-    if step.gather then return false,missing end
-  end
-  for i,step in ipairs(steps) do
+  local chain=nativeShellCraftSteps(steps)
+  if not chain then return false,missing end
+  for i,step in ipairs(chain) do
     if not tools.observe() then return false,"cannot inspect the carried building materials" end
-    local before=crafting.plainCount(step.item)
-    if before==nil then return false,"cannot verify ordinary crafted building materials" end
-    local target={ordinary=before+step.batches*step.output_count}
-    local future=goalSkills.futureInputs(steps,i)
-    local ok,reason=crafting.make(step.item,target,step,supplies,nil,true,function(item)
-      return floor(item)+(future[item] or 0)
+    local target=nativeShellCraftTarget(step,crafting.plainCount(step.item))
+    if not target then return false,"cannot verify ordinary crafted building materials" end
+    local ok,reason=crafting.make(step.item,target,steps[i],supplies,nil,true,function(item)
+      return floor(item,step.future)
     end)
     if not ok then return false,reason end
   end
@@ -2824,10 +2817,9 @@ function settlement.buildingMaterials(site,entry,saveBuilding,plan)
   local work=nativeShellMaterialWork(plan,site.cells)
   local supply,why=storage.rememberMaterials(entry,'shellSupply',work.shell,saveBuilding)
   if not supply then return false,why end
-  local remaining;remaining,why=storage.acquireMaterials(supply,work.needed)
-  if remaining==nil then return false,why end
-  if remaining>0 and not work.timber then
-    return false,why or ('need '..remaining..' more ordinary '..crafting.label(work.shell)..' for the building')
+  local stock=nativeBuildingMaterialStock(supply.item,storage.acquireMaterials(supply,work.needed))
+  if stock.state=='materialStockUnavailable' or (stock.state=='materialStockShort' and not work.timber) then
+    return false,stock.problem
   end
 
   local doorUnits=0
@@ -2835,9 +2827,9 @@ function settlement.buildingMaterials(site,entry,saveBuilding,plan)
   if work.needsDoor then
     doorSupply,why=storage.rememberMaterials(entry,'doorSupply',plan.door,saveBuilding)
     if not doorSupply then return false,why end
-    local missing;missing,why=storage.acquireMaterials(doorSupply,1)
-    if missing==nil then return false,why end
-    if missing>0 then
+    local doorStock=nativeBuildingMaterialStock(doorSupply.item,storage.acquireMaterials(doorSupply,1))
+    if doorStock.state=='materialStockUnavailable' then return false,doorStock.problem end
+    if doorStock.state=='materialStockShort' then
       doorRecipe,why=crafting.materialRecipe(plan.door,work.planks,1)
       if not doorRecipe then return false,why end
       doorUnits=doorRecipe.units
@@ -2847,8 +2839,8 @@ function settlement.buildingMaterials(site,entry,saveBuilding,plan)
   end
 
   local joinery=nativeShellJoineryWork(work,doorUnits,countItem('^dirt$'))
-  if work.separatePlanks and remaining>0 then
-    local ready,why=prepareObservedShellPlanks(entry,supply,work.needed,remaining)
+  if work.separatePlanks and stock.state=='materialStockShort' then
+    local ready,why=prepareObservedShellPlanks(entry,supply,work.needed,stock.remaining)
     if not ready then return false,why end
   end
   local woodSupply
