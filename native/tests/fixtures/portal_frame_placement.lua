@@ -72,4 +72,50 @@ outcome=nativePortalFrameOutcome(r,2,2,'the ordinary block supply changed')
 assert(outcome.placed and not outcome.retry and not outcome.problem)
 settled,changed=nativePortalPlacement(r.materials,upper,'obsidian',pending.before,2)
 assert(settled and not changed and receipt.used==2)
+
+local window=nativePortalIgnitionWindow(nil,100)
+assert(window.deadline==140 and window.remaining==40)
+window=nativePortalIgnitionWindow(window.deadline,139)
+assert(window.deadline==140 and window.remaining==1)
+assert(not nativePortalIgnitionWindow(window.deadline,140).remaining)
+local changedTool='the ordinary ignition tool changed'
+local failedFrame='the confirmed portal frame changed; leaving it untouched'
+assert(nativePortalIgnitionOutcome(1,nil,changedTool).retry==2)
+assert(nativePortalIgnitionOutcome(2,nil,changedTool).problem==changedTool)
+assert(nativePortalIgnitionOutcome(1,nil,failedFrame).problem==failedFrame)
+assert(nativePortalIgnitionOutcome(2,{}).verify)
+local first={id=35,kind='portal',buildingId='portal-35',portal={x=5,y=64,z=7,cells={}}}
+local latest={id=35,kind='portal',buildingId='portal-35',
+  portal={x=5,y=64,z=7,cells=first.portal.cells},materials=r.materials,notice='keep'}
+local lighting=nativePortalConstruction(first.portal)
+local ordinary={item='flint_and_steel',custom=false,slot=4,damage=7,maxDamage=64}
+local action=nativePortalIgnitionSlot({ordinary},4,first.portal)
+assert(action.ignitionSlot==4 and action.toolDamage==7 and action.toolMaxDamage==64 and #action.frame==14)
+assert(not nativePortalIgnitionSlot({ordinary},4).frame)
+local target=lighting.ignition
+assert(nativeTopUseHit({x=target.x,y=target.y,z=target.z,face=1},target.x,target.y,target.z))
+assert(not nativeTopUseHit({x=target.x,y=target.y,z=target.z,face=2},target.x,target.y,target.z))
+assert(not nativeTopUseHit({x=target.x+1,y=target.y,z=target.z,face=1},target.x,target.y,target.z))
+assert(not nativeTopUseHit(nil,target.x,target.y,target.z))
+local blocks={}
+for _,c in ipairs(lighting.frame) do
+  c.placed=true
+  first.portal.cells[#first.portal.cells+1]=c
+  blocks[c.x..','..c.y..','..c.z]='obsidian'
+end
+assert(nativeCheckPortalConstruction(first.portal,nil,true).issue:find('observation is unavailable'))
+local unlit=nativeCheckPortalConstruction(first.portal,blocks,true)
+assert(unlit.issue=='the portal is not confirmed lit' and not nativeCommitPortalLit(first,latest,unlit))
+assert(not latest.portal.lit)
+for x=6,7 do for y=65,67 do blocks[x..','..y..',7']='nether_portal' end end
+local lit=nativeCheckPortalConstruction(first.portal,blocks,true)
+assert(lit.lit and lit.issue=='')
+latest.id=36
+assert(not nativeCommitPortalLit(first,latest,lit) and not latest.portal.lit)
+latest.id=35
+latest.portal.x=8
+assert(not nativeCommitPortalLit(first,latest,lit) and not latest.portal.lit)
+latest.portal.x=5
+assert(nativeCommitPortalLit(first,latest,lit) and latest.portal.lit and not first.portal.lit
+  and latest.materials==r.materials and latest.notice=='keep')
 return 'passed'

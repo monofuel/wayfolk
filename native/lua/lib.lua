@@ -3429,7 +3429,7 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     if have==nil then return false,'ordinary portal supply metadata is unavailable' end
     local work,created=nativePreparePortalMaterial(r.materials,need,have,reserve)
     if created then saveRequest(r) end
-    if item=='flint_and_steel' and portal.verify(r) then r.portal.lit=true;saveRequest(r);return true end
+    if item=='flint_and_steel' and portal.verify(r,true) then return true end
     local target,deficit=work.target,work.deficit
     if deficit>0 then
       local function move(source,take,verify)

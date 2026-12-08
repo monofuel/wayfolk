@@ -47,19 +47,23 @@ jobs.registerTransfer('portal_material',function(receipt,moved)
   local m=assert(r.materials[receipt.item],'unexpected portal material')
   m.fetched=receipt.payload.fetched+moved;portal.save(r)
 end)
-function portal.observeConstruction(p,work)
+function portal.observeConstruction(p,work,requireLit)
   local b,map=work.bounds,Site.new()
-  if not map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) then
-    return nil,'the portal frame observation is unavailable'
-  end
-  local observed=nativeCheckPortalConstruction(p,map.cells)
+  local cells=map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) and map.cells
+  local observed=nativeCheckPortalConstruction(p,cells,requireLit)
   if observed.issue~='' then return nil,observed.issue end
   return observed
 end
-function portal.verify(r)
-  local observed,why=portal.observeConstruction(r.portal,nativePortalConstruction(r.portal))
+local function confirmLit(r,observed)
+  local latest=portalOrder(r.id)
+  local ok,why=nativeCommitPortalLit(r,latest,observed)
+  if ok then portal.save(latest) end
+  return ok,why
+end
+function portal.verify(r,record)
+  local observed,why=portal.observeConstruction(r.portal,nativePortalConstruction(r.portal),true)
   if not observed then return false,why end
-  if not observed.lit then return false,'the portal is not confirmed lit' end
+  if record then return confirmLit(r,observed) end
   return true
 end
 
@@ -146,34 +150,32 @@ function portal.light(r)
   local work=nativePortalConstruction(p)
   local observed,why=portal.observeConstruction(p,work)
   if not observed then return false,why end
-  if observed.lit then p.lit=true;portal.save(r);return true end
+  if observed.lit then return confirmLit(r,observed) end
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
   local approach,aim,target=work.approach,work.aim,work.ignition
   if not goTo(approach.x,approach.z,.15,600,nil,approach.y) then return false,'cannot reach the safe portal approach' end
-  local deadline,lit
-  for _=1,2 do
+  local deadline
+  local attempt=1
+  while true do
     local seen=inspectInventory()
     local slot=seen and tools.plainSlot(seen,'flint_and_steel',portal.usableIgnition)
     seen=slot and inspectInventory()
-    local ignition=seen and nativePortalIgnitionSlot(seen.items,slot)
+    local ignition=seen and nativePortalIgnitionSlot(seen.items,slot,p)
     if not ignition then return false,'need a usable ordinary ignition tool' end
     jobs.checkpoint({phase='lighting the requested portal'})
-    deadline=deadline or tick+40
-    if tick>=deadline or not waitUntil(function()
+    local window=nativePortalIgnitionWindow(deadline,tick)
+    deadline=window.deadline
+    if not window.remaining or not waitUntil(function()
       lookAt(aim.x,aim.y,aim.z)
-      return lookingAt(target.x,target.y,target.z) and me.look.face==1
-    end,deadline-tick) then return false,'cannot see the portal bottom frame safely' end
+      return nativeTopUseHit(me.look,target.x,target.y,target.z)
+    end,window.remaining) then return false,'cannot see the portal bottom frame safely' end
     if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
-    ignition.frame=work.frame
-    lit,why=interactBlock('ignitePortal',target.x,target.y,target.z,ignition)
-    if lit then break end
-    if why~='the ordinary ignition tool changed' then return false,why end
+    local applied,problem=interactBlock('ignitePortal',target.x,target.y,target.z,ignition)
+    local outcome=nativePortalIgnitionOutcome(attempt,applied,problem)
+    if outcome.verify then return portal.verify(r,true) end
+    if not outcome.retry then return false,outcome.problem end
+    attempt=outcome.retry
   end
-  if not lit then return false,why end
-  local ok
-  ok,why=portal.verify(r)
-  if not ok then return false,why end
-  p.lit=true;portal.save(r);return true
 end
 function portal.run(r)
   jobs.plan({portal=true})

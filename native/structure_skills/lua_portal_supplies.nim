@@ -4,7 +4,7 @@ import
   std/options,
   ../[lua53, lua_fields, lua_values],
   ../mining_skills/lua_receipts,
-  ./portal_supplies
+  ./[lua_portal_frame, portal_ignition, portal_supplies, portals]
 
 proc portalFieldPresent(L: PState, index: cint, field: cstring): bool =
   ## Read an outstanding action without inferring completion from an empty payload.
@@ -146,6 +146,7 @@ proc luaPortalIgnitionTool(L: PState): cint {.cdecl.} =
 proc luaPortalIgnitionSlot(L: PState): cint {.cdecl.} =
   ## Confirm the requested hotbar slot after any equip action has reached the game.
   let slot = L.toInt(2).int
+  let hasPlan = L.kind(3) == TTABLE
   var
     index = 1
     tool = none(PortalIgnition)
@@ -157,7 +158,10 @@ proc luaPortalIgnitionSlot(L: PState): cint {.cdecl.} =
       break
     L.pop()
     inc index
-  L.pushRecord(tool)
+  if tool.isSome and hasPlan:
+    L.pushRecord(portalIgnitionAction(portalConstruction(L.portalCell(3)), tool.get()))
+  else:
+    L.pushRecord(tool)
   1
 
 proc luaPortalIgnitionCount(L: PState): cint {.cdecl.} =
