@@ -3,7 +3,8 @@
 import
   std/[json, options],
   jsony,
-  ../wire_fields
+  ../wire_fields,
+  ./host_version
 
 type
   ActorPosition* = object
@@ -55,7 +56,7 @@ proc actorStatus*(memory: JsonNode, snapshot: ActorSnapshot, folk, recipient: st
   ActorStatus(
     ok: true,
     observed_at_tick: tick,
-    minecraft_version: "1.20.1",
+    minecraft_version: minecraftVersion(),
     name: displayName,
     identity: folk,
     position: snapshot.position,

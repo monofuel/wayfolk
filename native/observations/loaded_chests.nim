@@ -3,7 +3,8 @@
 import
   std/[options, strutils, tables],
   jsony,
-  ../wire_fields
+  ../wire_fields,
+  ./host_version
 
 type
   ItemCounts = OrderedTable[string, int64]
@@ -99,7 +100,7 @@ proc loadedStock(snapshot: LoadedChestSnapshot, wanted: string, tick: int64, reg
     of "": totals = items
     else: totals[wanted] = items.getOrDefault(wanted)
   result.stock = ChestStock(ok: true, complete: complete, observed_at_tick: tick, observed_containers: checked,
-    item: wanted, minecraft_version: "1.20.1", known_counts_scope: "all loaded server chests",
+    item: wanted, minecraft_version: minecraftVersion(), known_counts_scope: "all loaded server chests",
     known_counts: totals, item_breakdown: breakdown, counts: (if complete: some(totals) else: none(ItemCounts)))
 
 proc loadedStockAnswer*(read: LoadedChestRead, validateItem: bool, tick: int64): LoadedStockAnswer =

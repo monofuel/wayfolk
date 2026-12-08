@@ -8,10 +8,17 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
     in {
-      devShells.${system}.default = pkgs.mkShell {
-        packages = [ pkgs.temurin-bin-17 pkgs.curl ];
-        JAVA_HOME = "${pkgs.temurin-bin-17}";
-        WAYFOLK_CURL_LIB = "${pkgs.curl.out}/lib";
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          packages = [ pkgs.temurin-bin-17 pkgs.curl ];
+          JAVA_HOME = "${pkgs.temurin-bin-17}";
+          WAYFOLK_CURL_LIB = "${pkgs.curl.out}/lib";
+        };
+        fabric26 = pkgs.mkShell {
+          packages = [ pkgs.temurin-bin-25 pkgs.curl ];
+          JAVA_HOME = "${pkgs.temurin-bin-25}";
+          WAYFOLK_CURL_LIB = "${pkgs.curl.out}/lib";
+        };
       };
     };
 }

@@ -9,6 +9,7 @@ import
 from brain import nil
 from folks import nil
 from minecraftfacts import nil
+from observations/host_version import nil
 from ownership import nil
 from policy import nil
 
@@ -79,6 +80,10 @@ proc layoutHash(): int =
 proc helloWorld(): string =
   ## Return the fixed JNI smoke-test response without starting a runtime.
   "Hello world from Nim!"
+
+proc setMinecraftVersion(version: string) {.raises: [WayfolkError].} =
+  ## Record the host Minecraft version for live world observation metadata.
+  guard: host_version.setMinecraftVersion(version)
 
 proc devInspect(folk, name, arguments: string): int {.raises: [WayfolkError].} =
   ## Queue the developer observation and return the ID used to poll it.
@@ -479,6 +484,7 @@ exportProcs:
   takeError
   layoutHash
   helloWorld
+  setMinecraftVersion
   devInspect
   devInspectResult
   devInspectCancel
