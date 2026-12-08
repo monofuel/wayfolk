@@ -64,6 +64,20 @@ do
   assert(nativeFinishBuildingWork({state='shell'},'bulk_store',true).clearStoneSurvey)
   assert(entry.id=='original_house' and entry.plan.material=='stone_bricks' and entry.requestedKind=='house')
 end
+do
+  local plan=nativeHousePlan(-10,-8,-6,-4,63,'spruce','north')
+  plan.material='stone_bricks'
+  local entry=nativeBuildingEntry('retained_store','requested storage',plan,'shell')
+  assert(entry.plan==plan and entry.state=='shell' and entry.footprint.y0==63 and entry.footprint.y1==67)
+  assert(entry.footprint.x0==-10 and entry.footprint.z1==-4)
+  assert(entry.entrance.x==-8 and entry.entrance.y==64 and entry.entrance.z==-9)
+  local fromOutside=nativeEnterBuilding(entry,{x=-8.5,y=64.5,z=-9.8})
+  assert(fromOutside.approach.x==-8 and fromOutside.approach.z==-9)
+  assert(fromOutside.inside.x==-8 and fromOutside.inside.y==64 and fromOutside.inside.z==-7)
+  local fromInside=nativeEnterBuilding(entry,{x=-8.5,y=64.5,z=-6.5})
+  assert(not fromInside.approach and fromInside.inside.z==-7)
+  assert(not nativeEnterBuilding({plan=plan},{x=-8.5,y=64,z=-7.5}))
+end
 assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
 assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
 

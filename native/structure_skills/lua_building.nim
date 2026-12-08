@@ -172,6 +172,31 @@ proc surveyedCell(L: PState, index: cint): TerrainCell =
   ## Decode a single observed coordinate from the placement or sign record.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
 
+proc luaBuildingEntry(L: PState): cint {.cdecl.} =
+  ## Preserve the saved plan itself, including fields owned by other skills.
+  L.pushRecord(buildingEntry(L.toString(1), L.toString(2), L.toString(4), L.plan(3)))
+  L.pushvalue(3)
+  L.setfield(-2, "plan")
+  1
+
+proc luaEnterBuilding(L: PState): cint {.cdecl.} =
+  ## Decode the actual retained doorway and current position for the movement adapter.
+  let actor = L.observedRoutePoint(2)
+  if actor.isNone or L.getfield(1, "entrance") != TTABLE:
+    L.pushnil()
+    return 1
+  let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
+  L.pop()
+  if x.isNone or y.isNone or z.isNone or L.getfield(1, "plan") != TTABLE:
+    L.pushnil()
+    return 1
+  let plan = L.plan(-1)
+  L.pop()
+  let (ax, ay, az) = actor.get()
+  let entrance = BlockPosition(x: x.get(), y: y.get(), z: z.get())
+  L.pushRecord(enterBuilding(plan, entrance, Feet(x: ax, y: ay, z: az)))
+  1
+
 proc siteSurveyShape(L: PState, index: cint): Option[LevelSiteShape] =
   ## Read the original footprint and optional distance from the player's anchor.
   if L.kind(index) != TTABLE: return
@@ -828,6 +853,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativePlanBuildingWork", luaPlanBuildingWork)
   L.register("nativeAdmitBuildingWork", luaAdmitBuildingWork)
   L.register("nativeFinishBuildingWork", luaFinishBuildingWork)
+  L.register("nativeBuildingEntry", luaBuildingEntry)
+  L.register("nativeEnterBuilding", luaEnterBuilding)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)

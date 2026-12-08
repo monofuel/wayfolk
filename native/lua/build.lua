@@ -1347,14 +1347,7 @@ end
 
 function settlement.recordedRoadNodes(road) return roadNodes(road) end
 
-local function buildingEntry(id, purpose, plan, state)
-  local inwardX,inwardZ = nativeHouseDoorInward(plan)
-  local dx,dz = -inwardX,-inwardZ
-  return {id = id, purpose = purpose, plan = plan, state = state,
-    footprint = {x0 = plan.x0, x1 = plan.x1, z0 = plan.z0, z1 = plan.z1,
-      y0 = plan.floorY, y1 = plan.floorY + plan.height + 1},
-    entrance = {x = plan.doorX + dx, y = plan.floorY + 1, z = plan.doorZ + dz}}
-end
+local buildingEntry=nativeBuildingEntry
 
 function settlement.get()
   local value = memory.get("settlement") or {schema = 1, buildings = {}, roads = {}}
@@ -1614,14 +1607,15 @@ local function verifyBuilding(site, plan)
 end
 
 local function enterBuilding(entry)
-  local entrance = entry.entrance
-  if not inside(entry.plan, math.floor(me.x), math.floor(me.z)) and
+  local doorway=nativeEnterBuilding(entry,me)
+  if not doorway then return false,"the retained building entrance is unavailable" end
+  local entrance=doorway.approach
+  if entrance and
       not goTo(entrance.x + 0.5, entrance.z + 0.5, 0.3, 600) then
     return false, "cannot reach the building entrance"
   end
-  local ix = entry.plan.doorX * 2 - entrance.x
-  local iz = entry.plan.doorZ * 2 - entrance.z
-  if not goTo(ix + 0.5, iz + 0.5, 0.3, 200, entry.plan.floorY + 1) then
+  local inside=doorway.inside
+  if not goTo(inside.x + 0.5, inside.z + 0.5, 0.3, 200, inside.y) then
     return false, "cannot enter the building site"
   end
   return true

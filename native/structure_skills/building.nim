@@ -2,7 +2,8 @@
 
 import
   std/[math, options, tables],
-  ../[request_schedule, terrain_skills]
+  ../[request_schedule, terrain_skills],
+  ../observations/queries
 
 type
   Footprint* = object of RootObj
@@ -42,6 +43,18 @@ type
   BuildingWorkOutcome* = object
     state*, blocker*: Option[string]
     announce*, clearStoneSurvey*: bool
+
+  BuildingVolume* = object of Footprint
+    y0*, y1*: int
+
+  BuildingEntry* = object
+    id*, purpose*, state*: string
+    footprint*: BuildingVolume
+    entrance*: BlockPosition
+
+  BuildingDoorway* = object
+    approach*: Option[BlockPosition]
+    inside*: BlockPosition
 
 proc buildingAnchor*(feet: Feet): TerrainCell =
   ## Use the same block column and floor for planning and repeat detection.
@@ -121,6 +134,22 @@ proc doorInward*(plan: BuildingPlan): tuple[x, z: int] =
   ## Return the horizontal direction from the edge into the house.
   result.x = if plan.doorX == plan.x0: 1 elif plan.doorX == plan.x1: -1 else: 0
   result.z = if plan.doorZ == plan.z0: 1 elif plan.doorZ == plan.z1: -1 else: 0
+
+proc buildingEntry*(id, purpose, state: string; plan: BuildingPlan): BuildingEntry =
+  ## Derive the original protection and public entrance from the exact chosen shell.
+  let inward = plan.doorInward
+  result = BuildingEntry(id: id, purpose: purpose, state: state,
+    entrance: BlockPosition(x: plan.doorX - inward.x, y: plan.floorY + 1, z: plan.doorZ - inward.z))
+  Footprint(result.footprint) = Footprint(plan)
+  result.footprint.y0 = plan.floorY
+  result.footprint.y1 = plan.floorY + plan.height + 1
+
+proc enterBuilding*(plan: BuildingPlan; entrance: BlockPosition; actor: Feet): BuildingDoorway =
+  ## Keep the existing outer waypoint and reflect through the retained door to the inside.
+  if not plan.inside(floor(actor.x).int, floor(actor.z).int):
+    result.approach = some(entrance)
+  result.inside = BlockPosition(x: 2 * plan.doorX - entrance.x, y: plan.floorY + 1,
+    z: 2 * plan.doorZ - entrance.z)
 
 proc overlaps*(first, second: HorizontalBounds, margin: float64): bool =
   ## Compare the two recorded footprints using the caller's existing buffer.
