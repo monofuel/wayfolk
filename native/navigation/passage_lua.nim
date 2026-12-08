@@ -286,17 +286,6 @@ proc observedMineRoute(L: PState, target, explore: cint, limit: int): Option[Min
   finally:
     L.settop(top)
 
-proc luaMineSurveyRoute(L: PState): cint {.cdecl.} =
-  ## Keep index validation and coordinate translation independent of movement.
-  let route = L.observedMineRoute(1, 2, L.toInt(3).int)
-  if route.isNone:
-    L.pushnil()
-    return 1
-  let confirmed = route.get()
-  L.pushRecord(confirmed.indices)
-  L.pushRecord(confirmed.points)
-  2
-
 proc requestMineRoute(L: PState, request, explore: cint, limit: int): Option[MineSurveyRoute] =
   ## Use the request's original entrance, even when its reached center has moved.
   discard L.getfield(request, "target")
@@ -362,6 +351,102 @@ proc luaMineBacktrackTarget(L: PState): cint {.cdecl.} =
 proc observedFeet(L: PState, index: cint): Option[Feet] =
   ## Keep absent actor coordinates distinct from a legitimate position at zero.
   L.observedRoutePoint(index).map(proc (p: RoutePoint): Feet = Feet(x: p.x, y: p.y, z: p.z))
+
+proc luaCaptureMineExit(L: PState): cint {.cdecl.} =
+  ## Replace the return record only with the request's valid reached prefix.
+  let route = L.requestMineRoute(1, 2, L.toInt(5).int)
+  let id = L.intField(1, "id")
+  if route.isSome and id.isSome:
+    let reached = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+    let record = captureMineExit((id.get(), L.toInt(4).int), route.get(), L.textField(1, "dimension"), reached)
+    if record.isSome:
+      L.pushnil()
+      L.setfield(1, "returnedFromMine")
+      L.pushRecord(record.get())
+      return 1
+  L.pushnil()
+  1
+
+proc mineExitIdentity(L: PState, index: cint): Option[MineExitIdentity] =
+  ## Match the owning accepted request and the tick that captured this exit.
+  if L.kind(index) != TTABLE: return
+  let (id, at) = (L.intField(index, "request"), L.intField(index, "at"))
+  if id.isSome and at.isSome: result = some((id.get(), at.get()))
+
+proc readRecordedMineExit(L: PState, index: cint, limit: int): Option[RecordedMineExit] =
+  ## Read the exact reverse route and cursor from the existing schema-one record.
+  let top = L.gettop()
+  defer: L.settop(top)
+  let identity = L.mineExitIdentity(index)
+  if identity.isNone or L.boolField(index, "legacy") or L.intField(index, "schema") != some(1): return
+  let (cursor, dimension) = (L.intField(index, "next"), L.optionalTextField(index, "dimension"))
+  discard L.getfield(index, "entrance")
+  let entrance = L.observedFeet(L.gettop())
+  if cursor.isNone or dimension.isNone or entrance.isNone or L.getfield(index, "points") != TTABLE: return
+  let count = L.rawLen(-1).int
+  if count notin 1 .. limit or cursor.get() notin 0 .. count: return
+  let array = L.gettop()
+  var points = newSeqOfCap[Feet](count)
+  for i in 1 .. count:
+    discard L.geti(array, i)
+    let point = L.observedFeet(L.gettop())
+    if point.isNone: return
+    points.add point.get()
+    L.pop()
+  if points[0] != entrance.get(): return
+  let id = identity.get()
+  some(RecordedMineExit(schema: 1, request: id.request, at: id.at, dimension: dimension.get(),
+    entrance: entrance.get(), points: points, next: cursor.get()))
+
+proc sameMineExit(L: PState, expected, current: cint, limit: int): bool =
+  ## Require the same owned and reached exit after a yielding observation or walk.
+  if L.kind(expected) != TTABLE or L.kind(current) != TTABLE: return false
+  if L.boolField(expected, "legacy"):
+    let owner = L.mineExitIdentity(expected)
+    return L.boolField(current, "legacy") and owner.isSome and owner == L.mineExitIdentity(current)
+  let route = L.readRecordedMineExit(expected, limit)
+  route.isSome and route == L.readRecordedMineExit(current, limit)
+
+proc luaMineExitCurrent(L: PState): cint {.cdecl.} =
+  ## Check that an intervening policy update has not superseded the route.
+  L.pushbool(L.sameMineExit(1, 2, L.toInt(3).int))
+  1
+
+proc luaMineExitWaypoint(L: PState): cint {.cdecl.} =
+  ## Return the next waypoint or a fully traversed recorded-route indicator.
+  let route = L.readRecordedMineExit(1, L.toInt(2).int)
+  let point = if route.isSome: route.get().mineExitWaypoint() else: none(Feet)
+  L.pushRecord(point)
+  L.pushbool(route.isSome and route.get().next == 0)
+  2
+
+proc luaCommitMineExitLeg(L: PState): cint {.cdecl.} =
+  ## Update only the live cursor after physical arrival, leaving other saved fields intact.
+  let limit = L.toInt(5).int
+  let (expected, current) = (L.readRecordedMineExit(1, limit), L.readRecordedMineExit(2, limit))
+  if expected.isNone or current.isNone:
+    L.pushRecord(mineExitChanged)
+    return 1
+  var route = current.get()
+  let outcome = settleMineExitLeg(expected.get(), route, L.observedFeet(3), L.boolField(3, "onGround"), L.toBool(4))
+  if outcome == mineExitReached:
+    L.pushinteger(route.next)
+    L.setfield(2, "next")
+  L.pushRecord(outcome)
+  1
+
+proc luaCompleteMineExit(L: PState): cint {.cdecl.} =
+  ## Mark only the request that owned the confirmed exit, leaving the other rows intact.
+  let same = L.kind(1) == TTABLE and L.sameMineExit(2, 3, L.toInt(4).int)
+  if same:
+    let id = L.mineExitIdentity(2).get().request
+    for row in 1 .. L.rawLen(1).int:
+      if L.geti(1, row) == TTABLE and L.intField(-1, "id") == some(id):
+        L.pushbool(true)
+        L.setfield(-2, "returnedFromMine")
+      L.pop()
+  L.pushbool(same)
+  1
 
 proc finishMineBacktrack(L: PState): MineBacktrackOutcome =
   ## Revalidate the original pending move before changing the current route.
@@ -692,7 +777,11 @@ proc registerPassages*(L: PState) =
   L.register("nativeRecordResourceLeg", luaRecordResourceLeg)
   L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
   L.register("nativeAscendingMineReturn", luaAscendingMineReturn)
-  L.register("nativeMineSurveyRoute", luaMineSurveyRoute)
+  L.register("nativeCaptureMineExit", luaCaptureMineExit)
+  L.register("nativeMineExitCurrent", luaMineExitCurrent)
+  L.register("nativeMineExitWaypoint", luaMineExitWaypoint)
+  L.register("nativeCommitMineExitLeg", luaCommitMineExitLeg)
+  L.register("nativeCompleteMineExit", luaCompleteMineExit)
   L.register("nativeBeginMineBacktrack", luaBeginMineBacktrack)
   L.register("nativeMineBacktrackTarget", luaMineBacktrackTarget)
   L.register("nativeFinishMineBacktrack", luaFinishMineBacktrack)

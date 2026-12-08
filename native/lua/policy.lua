@@ -1196,36 +1196,27 @@ local function mineCenter(request)
   return request.target,false
 end
 
-local function surveyRoute(request,explore)
-  return nativeMineSurveyRoute(request.target,explore,mining.explore.memory)
-end
-
 -- These are walking observations belonging to this bot, not another mining
 -- order. Keep them after a blocked survey so ordinary base work can get out.
 function mineReturn.capture(request,explore,reached)
-  local _,points=surveyRoute(request,explore)
-  if not points then return false end
-  memory.set("mine_exit",{schema=1,request=request.id,at=tick,dimension=request.dimension,
-    entrance=points[1],points=points,next=reached or #points})
-  request.returnedFromMine=nil
+  local route=nativeCaptureMineExit(request,explore,reached,tick,mining.explore.memory)
+  if not route then return false end
+  memory.set("mine_exit",route)
   return true
 end
 
-local function exitRequest(id)
-  for _,r in ipairs(memory.get("requests") or {}) do if r.id==id then return r end end
-end
-
 local function exitCurrent(route)
-  local current=memory.get("mine_exit")
-  return current and current.request==route.request and current.at==route.at
+  return nativeMineExitCurrent(route,memory.get("mine_exit"),mining.explore.memory)
 end
 
 local function exitClear(route)
-  if not exitCurrent(route) then return end
   local requests=memory.get("requests") or {}
-  for _,r in ipairs(requests) do if r.id==route.request then r.returnedFromMine=true end end
+  if not nativeCompleteMineExit(requests,route,memory.get("mine_exit"),mining.explore.memory) then
+    return false,"the mine's return route changed"
+  end
   memory.set("requests",requests)
   memory.set("mine_exit",nil)
+  return true
 end
 
 -- A legacy blocked job has only its real accepted entrance, not breadcrumbs.
@@ -1269,13 +1260,12 @@ function mineReturn.run(returnToBase)
   local view=survival.refresh()
   if not view then return false,"I can't confirm the mine's return dimension yet" end
   if view.dimension~=route.dimension then return otherDimension() end
-  local request=exitRequest(route.request)
+  local request=loadRequest(route.request)
   if memory.get("__transfer") or (request and request.active and request.status~="parked") then
     return false,"I need to finish collecting or transferring the ore before leaving the mine"
   end
   if nativeGroundedResourcePoint(route.entrance,me,0.8,0.6) then
-    exitClear(route)
-    return true
+    return exitClear(route)
   end
   -- A chest on a lower ledge says nothing about returning to the base.
   local home=settlement.get().buildings.home
@@ -1286,8 +1276,7 @@ function mineReturn.run(returnToBase)
       if not exitCurrent(route) then return false,"the mine's return route changed" end
       local current=nativeMineReturnBaseFloor(home.plan,me)
       if support and nativeClearSupport(support.block) and current and current.x==floor.x and current.z==floor.z then
-        exitClear(route)
-        return true
+        return exitClear(route)
       end
     end
   end
@@ -1300,10 +1289,17 @@ function mineReturn.run(returnToBase)
     return reached and nativeGroundedResourcePoint(point,me,0.8,0.6)
   end
   if not route.legacy then
-    while route.next>0 do
-      if not walk(route.points[route.next]) then return false,"the recorded passage back to the mine entrance is blocked" end
-      route.next=route.next-1
-      if not exitCurrent(route) then return false,"the mine's return route changed" end
+    local limit=mining.explore.memory
+    while true do
+      local point,finished=nativeMineExitWaypoint(route,limit)
+      if finished then break end
+      if not point then return false,"the mine's recorded return waypoint is unavailable" end
+      local reached=walk(point)
+      local current=memory.get("mine_exit")
+      local outcome=nativeCommitMineExitLeg(route,current,me,reached,limit)
+      if outcome=="mineExitChanged" then return false,"the mine's return route changed" end
+      if outcome=="mineExitBlocked" then return false,"the recorded passage back to the mine entrance is blocked" end
+      route=current
       memory.set("mine_exit",route)
     end
   else
@@ -1311,7 +1307,7 @@ function mineReturn.run(returnToBase)
       if not route.pending and math.abs(route.entrance.y-me.y)<=12 then
         local reached=walk(route.entrance)
         if not exitCurrent(route) then return false,"the mine's return route changed" end
-        if reached then exitClear(route); return true end
+        if reached then return exitClear(route) end
       end
       local point,reason=route.pending
       if not point then point,reason=exitAscending(route.entrance,route) end
@@ -1334,8 +1330,7 @@ function mineReturn.run(returnToBase)
       return false,"I couldn't find a walking route back to the mine entrance"
     end
   end
-  exitClear(route)
-  return true
+  return exitClear(route)
 end
 
 -- Re-enter only through this request's actually reached passage cells. A

@@ -43,6 +43,18 @@ type
     backtrack*: Option[MineBacktrack]
     returned*: bool
 
+  MineExitIdentity* = tuple[request, at: int]
+
+  RecordedMineExit* = object
+    schema*, request*, at*: int
+    dimension*: string
+    entrance*: Feet
+    points*: seq[Feet]
+    next*: int
+
+  MineExitOutcome* = enum
+    mineExitChanged, mineExitBlocked, mineExitReached
+
 const
   MineParentRadius* = 0.8
   MineParentHeight* = 0.6
@@ -142,6 +154,29 @@ proc planMineApproach*(route: MineSurveyRoute, backtrack: Option[MineBacktrack],
 proc reachedMineApproach*(actual: Option[Feet], target: Feet, grounded, moved: bool): bool =
   ## Advance the cursor only for an observed grounded arrival on this leg.
   moved and actual.isSome and groundedResourcePoint(actual.get(), target, grounded, MineParentRadius, MineParentHeight)
+
+proc captureMineExit*(id: MineExitIdentity, route: MineSurveyRoute, dimension: string,
+    reached: Option[int]): Option[RecordedMineExit] =
+  ## Store the active reached prefix and the last reached index in the existing save format.
+  let cursor = reached.get(route.points.len)
+  if cursor notin 1 .. route.points.len: return
+  some(RecordedMineExit(schema: 1, request: id.request, at: id.at, dimension: dimension,
+    entrance: route.points[0], points: route.points, next: cursor))
+
+proc mineExitWaypoint*(route: RecordedMineExit): Option[Feet] =
+  ## Select the pending reverse leg by its saved cursor, without crediting movement.
+  if route.next in 1 .. route.points.len: some(route.points[route.next - 1])
+  else: none(Feet)
+
+proc settleMineExitLeg*(expected: RecordedMineExit, current: var RecordedMineExit,
+    actual: Option[Feet], grounded, moved: bool): MineExitOutcome =
+  ## Reconcile the same saved exit, waypoint and real grounded arrival exactly once.
+  if current != expected: return mineExitChanged
+  let target = current.mineExitWaypoint()
+  if target.isNone: return mineExitChanged
+  if not reachedMineApproach(actual, target.get(), grounded, moved): return mineExitBlocked
+  dec current.next
+  mineExitReached
 
 proc distance(a, b: Feet): float =
   ## Use the actual block height when comparing routes out of a shaft.

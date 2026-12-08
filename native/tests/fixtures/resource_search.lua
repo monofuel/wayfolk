@@ -155,6 +155,44 @@ do
 end
 
 do
+  local request={id=41,dimension='minecraft:overworld',target={x=.4,y=64,z=.5},returnedFromMine=true}
+  local survey={visited={{x=0,y=64,z=0},{x=3,y=63,z=0},{x=0,y=61,z=6}},
+    route={1,3},pathSchema=1,center={x=0,y=61,z=6},hops=2}
+  assert(not nativeCaptureMineExit(request,survey,3,51,24) and request.returnedFromMine)
+  local route=nativeCaptureMineExit(request,survey,2,51,24)
+  assert(route.schema==1 and route.request==41 and route.at==51 and route.dimension==request.dimension and
+    route.entrance.x==.4 and #route.points==2 and route.points[2].z==6.5 and route.next==2 and not request.returnedFromMine)
+  local function saved()
+    return {schema=1,request=41,at=51,dimension=request.dimension,entrance={x=.4,y=64,z=.5},
+      points={{x=.4,y=64,z=.5},{x=.5,y=61,z=6.5}},next=2,extra='preserve'}
+  end
+  local stance={x=.5,y=61,z=6.5,onGround=true}
+  local current=saved()
+  assert(nativeMineExitCurrent(route,current,24) and nativeMineExitWaypoint(current,24).z==6.5)
+  current.points[2].z=7.5
+  assert(not nativeMineExitCurrent(route,current,24) and nativeCommitMineExitLeg(route,current,stance,true,24)=='mineExitChanged')
+  current=saved()
+  current.at=52
+  assert(nativeCommitMineExitLeg(route,current,stance,true,24)=='mineExitChanged')
+  current=saved()
+  assert(nativeCommitMineExitLeg(route,current,{x=.5,y=61,onGround=true},true,24)=='mineExitBlocked')
+  assert(nativeCommitMineExitLeg(route,current,{x=.5,y=61,z=6.5,onGround=false},true,24)=='mineExitBlocked' and current.next==2)
+  assert(nativeCommitMineExitLeg(route,current,stance,true,24)=='mineExitReached' and current.next==1 and current.extra=='preserve')
+  assert(nativeCommitMineExitLeg(route,current,stance,true,24)=='mineExitChanged' and current.next==1)
+  local rows={request,{id=87,recipient='other'}}
+  assert(not nativeCompleteMineExit(rows,route,current,24) and not request.returnedFromMine)
+  local final=nativeMineExitWaypoint(current,24)
+  final.onGround=true
+  local last=current
+  current=saved()
+  current.next=1
+  assert(nativeCommitMineExitLeg(last,current,final,true,24)=='mineExitReached')
+  local point,done=nativeMineExitWaypoint(current,24)
+  assert(not point and done and nativeCompleteMineExit(rows,current,current,24)
+    and request.returnedFromMine and not rows[2].returnedFromMine and rows[2].recipient=='other')
+end
+
+do
   local origin={x=5.5,y=64,z=4.5,onGround=true}
   local here={x=32.54,y=60,z=4.5,onGround=true}
   local a={returnTo=origin,search={workHops=6,flatHops=4,visited={origin,here}},step={count=3,harvested=1}}
