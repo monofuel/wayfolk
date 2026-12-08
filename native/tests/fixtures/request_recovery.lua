@@ -442,6 +442,18 @@ do
   assert(nativeObserveRoadFloor(lower,{block='oak_slab',slabType='bottom'})=='roadFloorChanged')
   assert(nativeObserveRoadFloor(lower,{block='oak_slab',slabType='bottom',waterlogged=false})=='roadFloorUnchanged')
   assert(nativeObserveRoadFloor(lower,{block='air'})=='roadFloorOpening')
+  local unknown=nativeRoadFloorDecision(lower,nil,true)
+  assert(unknown.action=='floorWait' and not unknown.clearIntent)
+  local refill=nativeRoadFloorDecision(lower,'roadFloorOpening',true)
+  assert(refill.action=='floorRefill' and not refill.clearIntent)
+  local preserved=nativeRoadFloorDecision(lower,'roadFloorChanged',true)
+  assert(preserved.action=='floorPreserve' and not preserved.clearIntent)
+  local retry=nativeRoadFloorDecision(soil,'roadFloorUnchanged')
+  assert(retry.action=='floorContinue' and retry.clearIntent and not retry.reason)
+  local noCut=nativeRoadFloorDecision(lower,'roadFloorUnchanged')
+  assert(noCut.action=='floorWait' and noCut.clearIntent and noCut.reason:find('lower road slab'))
+  local finished=nativeRoadFloorDecision(raised,'roadFloorComplete')
+  assert(finished.action=='floorComplete' and finished.clearIntent)
   road.restorationSupply={item='dirt',held=2}
   road.slabSupply={item='oak_slab',held=4}
   local supply,reclaim=nativeRoadFloorRefillSupply(road,lower)

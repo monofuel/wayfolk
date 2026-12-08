@@ -2470,6 +2470,17 @@ local function observeRoadFloor(edit)
   return nativeObserveRoadFloor(edit,seen,above)
 end
 
+local function applyRoadFloorReceipt(road,pending,receipt,readFailure,recovery)
+  local decision=nativeRoadFloorDecision(pending,receipt,recovery)
+  if decision.action=="floorPreserve" then
+    local kept,reason=rememberRoadFloorChange(road,pending,receipt)
+    if not kept then return "floorWait",reason end
+  elseif decision.clearIntent then
+    jobs.intent(nil)
+  end
+  return decision.action,readFailure or decision.reason
+end
+
 local function roadFloorAvailable(road)
   local conflict=road.floorConflict
   if not conflict then return true end
@@ -2493,9 +2504,9 @@ function settlement.recoverRoadFloor(record)
   local x,y,z=pending.x,pending.y,pending.z
   local receipt,why=observeRoadFloor(pending)
   if not receipt then return false,why end
-  if receipt=="roadFloorUnchanged" or receipt=="roadFloorComplete" then jobs.intent(nil);return true end
-  if receipt=="roadFloorChanged" then return rememberRoadFloorChange(road,pending,receipt) end
-  if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
+  local action,reason=applyRoadFloorReceipt(road,pending,receipt,why,true)
+  if action=="floorComplete" or action=="floorPreserve" then return true end
+  if action~="floorRefill" then return false,reason end
   local site=Site.new()
   if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then return false,"cannot inspect the opened road floor and its support" end
   if roadProtected(x,z) or not recessibleGround(site,x,y,z) then return false,"the road opening no longer has safe dry support" end
@@ -2549,13 +2560,8 @@ local function recessRoadTile(site,node,road)
     jobs.intent(pending)
     mineAt(pending.x,pending.y,pending.z,200,pending.original)
     local receipt,why=observeRoadFloor(pending)
-    if not receipt or receipt=="roadFloorUncertain" then return false,why or "the raised road cut is unavailable" end
-    if receipt=="roadFloorChanged" then
-      local kept,reason=rememberRoadFloorChange(road,pending,receipt)
-      return false,kept and "the raised road changed; preserving the new block" or reason
-    end
-    jobs.intent(nil)
-    if receipt~="roadFloorComplete" then return false,"cannot remove the recorded raised road tile" end
+    local action,reason=applyRoadFloorReceipt(road,pending,receipt,why)
+    if action~="floorComplete" then return false,reason end
   elseif raised.action=="clearRoadSnow" then
     if not mineAt(node.x,node.y+1,node.z,100,"snow") then return false,"cannot clear target road snow" end
   end
@@ -2589,12 +2595,8 @@ local function recessRoadTile(site,node,road)
       local opened,why=inspectBlock(pending.x,pending.y,pending.z)
       if not opened then return false,why end
       local receipt=nativeRoadFloorReceipt(pending.original,opened.block)
-      if receipt=="roadFloorUnchanged" then jobs.intent(nil);return false,"cannot open the recorded road floor" end
-      if receipt=="roadFloorChanged" then
-        local _,reason=rememberRoadFloorChange(road,pending,receipt)
-        return false,reason
-      end
-      if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
+      local action,reason=applyRoadFloorReceipt(road,pending,receipt)
+      if action~="floorRefill" then return false,reason end
     end
     jobs.confirmExcavation(node.x,node.y,node.z,node.block,supply)
     if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block,supply=supply}},site) then return false,"cannot restore the owned road opening" end
@@ -2618,13 +2620,9 @@ local function flattenRoadTile(site,node,road)
         local cleared=work.action=="flattenSoil" or mineAt(pending.x,pending.y+1,pending.z,60,pending.cover)
         if cleared then useOnTop(pending.x,pending.y,pending.z,"_shovel$",pending.y,pending.material,false,pending.original) end
         local receipt,why=observeRoadFloor(pending)
-        if not receipt or receipt=="roadFloorUncertain" then return false,why or "the shovel result is unavailable" end
-        if receipt=="roadFloorChanged" then
-          local _,reason=rememberRoadFloorChange(road,pending,receipt)
-          return false,reason
-        end
-        jobs.intent(nil)
-        if receipt=="roadFloorComplete" then return true end
+        local action,reason=applyRoadFloorReceipt(road,pending,receipt,why)
+        if action=="floorComplete" then return true end
+        if action~="floorContinue" then return false,reason end
         coroutine.yield()
       end
     end
@@ -2661,15 +2659,9 @@ local function restoreRoadFloor(road,cell,spur)
   mineAt(pending.x,pending.y,pending.z,200,pending.original)
   local receipt
   receipt,why=observeRoadFloor(pending)
-  if not receipt or receipt=="roadFloorUncertain" then return false,why or "the lower road cut is unavailable" end
-  if receipt=="roadFloorChanged" then
-    local _,reason=rememberRoadFloorChange(road,pending,receipt)
-    return false,reason
-  end
-  if receipt~="roadFloorOpening" then
-    jobs.intent(nil)
-    return receipt=="roadFloorComplete","cannot recover a lower road slab"
-  end
+  local action,reason=applyRoadFloorReceipt(road,pending,receipt,why)
+  if action=="floorComplete" then return true end
+  if action~="floorRefill" then return false,reason end
   jobs.confirmExcavation(x,y,z,"dirt",supply,cell.block)
   if not refillPits({{x=x,y=y,z=z,replacement="dirt",supply=supply,reclaim=cell.block}},site) then
     return false,"cannot restore the owned road floor"

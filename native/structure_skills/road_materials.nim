@@ -115,6 +115,13 @@ type
 
   RoadFloorConflict* = enum floorConflictPending, floorConflictRecorded, floorConflictCleared
 
+  RoadFloorAction* = enum floorWait, floorPreserve, floorContinue, floorRefill, floorComplete
+
+  RoadFloorDecision* = object
+    action*: RoadFloorAction
+    clearIntent*: bool
+    reason*: Option[string]
+
 proc roadFloorReceipt*(name: string): RoadFloorReceipt =
   ## Missing and unrecognized observations keep the pending road work.
   for receipt in RoadFloorReceipt:
@@ -128,6 +135,44 @@ proc roadFloorConflict*(receipt: RoadFloorReceipt; checking, sameEdit: bool): Ro
     floorConflictRecorded
   else:
     floorConflictPending
+
+proc roadFloorDecision*(kind: RoadFloorEditKind; receipt: RoadFloorReceipt; recovery: bool): RoadFloorDecision =
+  ## Keep uncertain intents, preserve a replacement, and refill only an owned observed opening.
+  const ChangedFloor = "the road floor changed; preserving the new block"
+  const UnknownFloor = "cannot determine what happened at the recorded road floor"
+  if receipt == roadFloorChanged:
+    let reason = if not recovery and kind == roadEditRaised:
+        "the raised road changed; preserving the new block"
+      else: ChangedFloor
+    return RoadFloorDecision(action: floorPreserve, reason: some(reason))
+  if recovery:
+    case receipt
+    of roadFloorUnchanged, roadFloorComplete: return RoadFloorDecision(action: floorComplete, clearIntent: true)
+    of roadFloorOpening: return RoadFloorDecision(action: floorRefill)
+    else: return RoadFloorDecision(action: floorWait, reason: some(UnknownFloor))
+  case kind
+  of roadEditGround:
+    case receipt
+    of roadFloorOpening: RoadFloorDecision(action: floorRefill)
+    of roadFloorUnchanged: RoadFloorDecision(action: floorWait, clearIntent: true,
+        reason: some("cannot open the recorded road floor"))
+    else: RoadFloorDecision(action: floorWait, reason: some(UnknownFloor))
+  of roadEditRaised:
+    case receipt
+    of roadFloorComplete: RoadFloorDecision(action: floorComplete, clearIntent: true)
+    of roadFloorUncertain: RoadFloorDecision(action: floorWait, reason: some("the raised road cut is unavailable"))
+    else: RoadFloorDecision(action: floorWait, clearIntent: true, reason: some("cannot remove the recorded raised road tile"))
+  of roadEditSoil:
+    case receipt
+    of roadFloorComplete: RoadFloorDecision(action: floorComplete, clearIntent: true)
+    of roadFloorUncertain: RoadFloorDecision(action: floorWait, reason: some("the shovel result is unavailable"))
+    else: RoadFloorDecision(action: floorContinue, clearIntent: true)
+  of roadEditLower:
+    case receipt
+    of roadFloorOpening: RoadFloorDecision(action: floorRefill)
+    of roadFloorComplete: RoadFloorDecision(action: floorComplete, clearIntent: true)
+    of roadFloorUncertain: RoadFloorDecision(action: floorWait, reason: some("the lower road cut is unavailable"))
+    else: RoadFloorDecision(action: floorWait, clearIntent: true, reason: some("cannot recover a lower road slab"))
 
 proc roadTileMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
   ## Match the position and exact recorded material of a road surface.

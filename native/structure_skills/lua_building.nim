@@ -554,6 +554,15 @@ proc luaRoadFloorReceipt(L: PState): cint {.cdecl.} =
   L.pushRecord(roadFloorReceipt(L.toString(1), L.toString(2)))
   1
 
+proc luaRoadFloorDecision(L: PState): cint {.cdecl.} =
+  ## Reconcile the identified cut or shovel operation from its current physical receipt.
+  let kind = roadFloorEditKind(L.textField(1, "kind"))
+  if kind.isSome:
+    L.pushRecord(roadFloorDecision(kind.get(), roadFloorReceipt(L.toString(2)), L.toBool(3)))
+  else:
+    L.pushRecord(RoadFloorDecision(action: floorWait, reason: some("the recorded road floor action is unavailable")))
+  1
+
 proc roadFloorObservation(L: PState; index: cint): RoadFloorObservation =
   RoadFloorObservation(`block`: L.textField(index, "block"), slabType: L.optionalTextField(index, "slabType"),
     waterlogged: not L.provenFalse(index, "waterlogged"))
@@ -808,6 +817,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadHalfStepApproach", luaRoadHalfStepApproach)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
+  L.register("nativeRoadFloorDecision", luaRoadFloorDecision)
   L.register("nativeLowerRoadCut", luaLowerRoadCut)
   L.register("nativeRoadSoilReceipt", luaRoadSoilReceipt)
   L.register("nativeRoadRaisedReceipt", luaRoadRaisedReceipt)
