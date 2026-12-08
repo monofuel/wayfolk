@@ -606,6 +606,48 @@ do
 end
 
 do
+  local road={id='west',block='oak_slab',grade={
+    ['1,2,1']={x=1,y=2,z=1},['2,2,1']={x=2,y=2,z=1},['3,2,1']={x=3,y=2,z=1},
+  }}
+  local work=nativeBeginRoadRestoration(road,{road},false)
+  local first=nativeNextRoadRestorationCell(work)
+  assert(first.x==1 and nativeNextRoadRestorationCell(work)==first)
+  local complete,problem=nativeObserveRoadRestoration(work,first,{block='oak_slab'},false)
+  assert(not complete and not problem and not nativeNextRoadRestorationCell(work,true))
+  assert(not nativeRoadRestorationDemand(work))
+  local second=nativeNextRoadRestorationCell(work)
+  assert(second.x==2)
+  complete,problem=nativeObserveRoadRestoration(work,first,{block='oak_slab'},false)
+  assert(not complete and problem and nativeNextRoadRestorationCell(work)==second)
+  complete,problem=nativeObserveRoadRestoration(work,second,nil,true)
+  assert(not complete and problem:find('intersects') and not nativeRoadRestorationDemand(work))
+  assert(nativeNextRoadRestorationCell(work)==second)
+  assert(nativeObserveRoadRestoration(work,second,{block='dirt'},false))
+  nativeRecordRestoredRoadCell(road,second,false)
+  local third=nativeNextRoadRestorationCell(work)
+  local completeThird,problemThird=nativeObserveRoadRestoration(work,third,{block='oak_slab'},false)
+  assert(third.x==3 and not completeThird and not problemThird)
+  assert(not nativeNextRoadRestorationCell(work) and nativeRoadRestorationDemand(work).count==2)
+  assert(nativeNextRoadRestorationCell(work,true)==first and not nativeAdvanceRoadRestorationCut(work,third))
+  assert(nativeAdvanceRoadRestorationCut(work,first))
+  nativeRecordRestoredRoadCell(road,first,false)
+  assert(nativeRoadRestorationDemand(work).count==1 and nativeNextRoadRestorationCell(work,true)==third)
+  local resumed=nativeBeginRoadRestoration(road,{road},false)
+  assert(nativeNextRoadRestorationCell(resumed).x==3 and not nativeRoadRestorationDemand(resumed))
+  assert(nativeAdvanceRoadRestorationCut(work,third) and not nativeRoadRestorationDemand(work))
+  assert(not nativeNextRoadRestorationCell(work,true) and not nativeAdvanceRoadRestorationCut(work,third))
+
+  local spurRoad={id='spur',block='oak_slab',previousRoute='4,2,1,birch_slab;5,2,1,oak_slab',retired={}}
+  local spurWork=nativeBeginRoadRestoration(spurRoad,{spurRoad},true)
+  local protected=nativeNextRoadRestorationCell(spurWork)
+  complete,problem=nativeObserveRoadRestoration(spurWork,protected,nil,true)
+  assert(protected.x==4 and protected.block=='birch_slab' and not complete and not problem)
+  local adjacent=nativeNextRoadRestorationCell(spurWork)
+  assert(adjacent.x==5 and nativeObserveRoadRestoration(spurWork,adjacent,{block='polished_andesite'},false))
+  assert(not nativeRoadRestorationDemand(spurWork) and not nativeNextRoadRestorationCell(spurWork,true))
+end
+
+do
   local bottom={block='oak_slab',slabType='bottom',waterlogged=false}
   local filled={block='oak_slab',slabType='double',waterlogged=false}
   assert(nativeRoadHalfStepState('oak_slab',bottom)=='halfStepBottom')

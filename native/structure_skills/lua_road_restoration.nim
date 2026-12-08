@@ -82,6 +82,60 @@ proc luaRoadRestorations(L: PState): cint {.cdecl.} =
   L.pushRecord(L.roadRestorations(1, 2, L.toBool(3)))
   1
 
+proc luaBeginRoadRestoration(L: PState): cint {.cdecl.} =
+  ## Start a disposable pass over the saved grade or obsolete spur without changing its journal.
+  L.createtable(0, 5)
+  let work = L.gettop()
+  L.pushRecord(L.roadRestorations(1, 2, L.toBool(3)))
+  L.setfield(work, "cells")
+  L.createtable(0, 0)
+  L.setfield(work, "cuts")
+  L.pushbool(L.toBool(3))
+  L.setfield(work, "spur")
+  L.pushinteger(0)
+  L.setfield(work, "surveyed")
+  L.pushinteger(0)
+  L.setfield(work, "restored")
+  1
+
+proc restorationCursor(L: PState; work: cint): RoadRestorationCursor =
+  ## Read the two positions from this active restoration pass.
+  RoadRestorationCursor(surveyed: L.intField(work, "surveyed").get(),
+    restored: L.intField(work, "restored").get())
+
+proc pushRoadRestorationCell(L: PState; work: cint; cutting: bool): Option[int] =
+  ## Leave the original cell on the stack so its receipt can be matched after a yield.
+  discard L.getfield(work, "cells")
+  let cells = L.rawLen(-1).int
+  let cursor = L.restorationCursor(work)
+  if cutting: discard L.getfield(work, "cuts")
+  let ordinal = if cutting: nextRoadRestorationCut(cursor, cells, L.rawLen(-1).int)
+    else: nextRoadRestorationSurvey(cursor, cells)
+  if ordinal.isSome and L.geti(-1, ordinal.get()) == TTABLE:
+    result = ordinal
+
+proc luaNextRoadRestorationCell(L: PState): cint {.cdecl.} =
+  ## Expose the next surveyed or queued cut cell without advancing either cursor.
+  if L.pushRoadRestorationCell(1, L.toBool(2)).isNone: L.pushnil()
+  1
+
+proc luaRoadRestorationDemand(L: PState): cint {.cdecl.} =
+  ## Quote the exact dirt demand implied by the completed survey.
+  discard L.getfield(1, "cells")
+  discard L.getfield(1, "cuts")
+  L.pushRecord(roadRestorationDemand(L.restorationCursor(1), L.rawLen(-2).int, L.rawLen(-1).int))
+  1
+
+proc luaAdvanceRoadRestorationCut(L: PState): cint {.cdecl.} =
+  ## Retire only the current queued cell after the executor has settled its floor receipt.
+  let next = L.pushRoadRestorationCell(1, true)
+  let matched = next.isSome and L.rawEqual(-1, 2) != 0
+  if matched:
+    L.pushinteger(next.get())
+    L.setfield(1, "restored")
+  L.pushbool(matched)
+  1
+
 proc luaRecordRestoredRoadCell(L: PState): cint {.cdecl.} =
   ## Retain exact progress for one physically restored grade or retired spur.
   let
@@ -283,15 +337,41 @@ proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
   L.pushRecord(roadRestoreStep(L.toString(1), L.toString(2), L.toBool(3)))
   1
 
+proc observedRoadRestoration(L: PState; cell, observed: cint; spur, protected: bool): RoadRestoreStep =
+  ## Classify the actual observed material, leaving an unavailable read unknown.
+  let actual = if L.kind(observed) == TTABLE: L.textField(observed, "block") else: ""
+  surveyRoadRestoration(L.textField(cell, "block"), actual, spur, protected)
+
+proc appendRoadRestorationCut(L: PState; cuts, cell: cint) =
+  ## Queue the exact observed row for the later physical cut pass.
+  L.pushvalue(cell)
+  L.seti(cuts, L.rawLen(cuts).int + 1)
+
 proc luaSurveyRoadRestoration(L: PState): cint {.cdecl.} =
   ## Add only an observed cut to the same ordered survey and report completion or a blocker.
-  let actual = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
-  let step = surveyRoadRestoration(L.textField(2, "block"), actual, L.toBool(4), L.toBool(5))
-  if step == restoreCut:
-    L.pushvalue(2)
-    L.seti(1, L.rawLen(1).int + 1)
+  let step = L.observedRoadRestoration(2, 3, L.toBool(4), L.toBool(5))
+  if step == restoreCut: L.appendRoadRestorationCut(1, 2)
   L.pushbool(step == restoreComplete)
   L.pushRecord(roadRestorationProblem(step))
+  2
+
+proc luaObserveRoadRestoration(L: PState): cint {.cdecl.} =
+  ## Advance only the inspected cell, retaining a blocker and every earlier cut until survey succeeds.
+  let next = L.pushRoadRestorationCell(1, false)
+  if next.isNone or L.rawEqual(-1, 2) == 0:
+    L.pushbool(false)
+    L.pushstring("the lower road cell changed; preserving it")
+    return 2
+  let step = L.observedRoadRestoration(2, 3, L.boolField(1, "spur"), L.toBool(4))
+  let problem = roadRestorationProblem(step)
+  if problem.isNone:
+    if step == restoreCut:
+      discard L.getfield(1, "cuts")
+      L.appendRoadRestorationCut(L.gettop(), 2)
+    L.pushinteger(next.get())
+    L.setfield(1, "surveyed")
+  L.pushbool(step == restoreComplete)
+  L.pushRecord(problem)
   2
 
 proc luaRoadRestorationMaterials(L: PState): cint {.cdecl.} =
@@ -365,6 +445,11 @@ proc registerRoadRestoration*(L: PState) =
   L.register("nativeRoadRefillAdmission", luaRoadRefillAdmission)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
   L.register("nativeRoadRestorations", luaRoadRestorations)
+  L.register("nativeBeginRoadRestoration", luaBeginRoadRestoration)
+  L.register("nativeNextRoadRestorationCell", luaNextRoadRestorationCell)
+  L.register("nativeObserveRoadRestoration", luaObserveRoadRestoration)
+  L.register("nativeRoadRestorationDemand", luaRoadRestorationDemand)
+  L.register("nativeAdvanceRoadRestorationCut", luaAdvanceRoadRestorationCut)
   L.register("nativeRecordRestoredRoadCell", luaRecordRestoredRoadCell)
   L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)
   L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)

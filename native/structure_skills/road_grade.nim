@@ -29,6 +29,9 @@ type
     item*: string
     count*: int
 
+  RoadRestorationCursor* = object
+    surveyed*, restored*: int
+
 const
   CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
   RoadGradeYieldTiles = 256
@@ -186,3 +189,18 @@ proc roadRestorationMaterials*(cuts: int): Option[RoadRestorationMaterials] =
   ## Each queued physical cut needs exactly one dirt refill.
   if cuts > 0: some(RoadRestorationMaterials(item: "dirt", count: cuts))
   else: none(RoadRestorationMaterials)
+
+proc nextRoadRestorationSurvey*(cursor: RoadRestorationCursor; cells: int): Option[int] =
+  ## Survey in retained order, stopping before the dirt acquisition and cut pass.
+  if cursor.surveyed >= 0 and cursor.surveyed < cells:
+    result = some(cursor.surveyed + 1)
+
+proc roadRestorationDemand*(cursor: RoadRestorationCursor; cells, cuts: int): Option[RoadRestorationMaterials] =
+  ## Quote the remaining observed cuts only after every candidate has been inspected.
+  if cursor.surveyed == cells:
+    result = roadRestorationMaterials(cuts - cursor.restored)
+
+proc nextRoadRestorationCut*(cursor: RoadRestorationCursor; cells, cuts: int): Option[int] =
+  ## Use the original survey order for the pending cuts, with no cut before a complete survey.
+  if cursor.surveyed == cells and cursor.restored >= 0 and cursor.restored < cuts:
+    result = some(cursor.restored + 1)

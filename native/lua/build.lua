@@ -2586,36 +2586,34 @@ local function restoreRoadFloor(road,cell,spur)
 end
 
 local function restoreRoadCells(road,spur)
-  local cuts={}
+  local work=nativeBeginRoadRestoration(road,settlement.get().roads,spur)
   local function finish(cell)
     local progress=nativeRecordRestoredRoadCell(road,cell,spur)
     saveRoad(road)
     jobs.checkpoint(progress)
   end
-  for _,cell in ipairs(nativeRoadRestorations(road,settlement.get().roads,spur)) do
+  for cell in function() return nativeNextRoadRestorationCell(work) end do
     local protected=roadProtected(cell.x,cell.z)
     local seen,why
     if not protected then
       seen,why=inspectBlock(cell.x,cell.y,cell.z)
       if not seen then return false,why end
     end
-    local complete,reason=nativeSurveyRoadRestoration(cuts,cell,seen,spur,protected)
+    local complete,reason=nativeObserveRoadRestoration(work,cell,seen,protected)
     if reason then return false,reason end
     if complete then finish(cell) end
   end
-  local materials=nativeRoadRestorationMaterials(cuts)
-  if materials then
-    local supply,why=storage.rememberMaterials(road,"restorationSupply",materials.item,saveRoad,true)
-    if not supply then return false,why end
-    local missing
-    missing,why=storage.acquireMaterials(supply,materials.count)
-    if missing~=0 then return false,why or "need ordinary dirt to restore the lower road floor" end
-    for _,cell in ipairs(cuts) do
-      local ok
-      ok,why=restoreRoadFloor(road,cell,spur)
-      if not ok then return false,why end
-      finish(cell)
-    end
+  local materials=nativeRoadRestorationDemand(work)
+  if not materials then return true end
+  local supply,why=storage.rememberMaterials(road,"restorationSupply",materials.item,saveRoad,true)
+  if not supply then return false,why end
+  local missing,why=storage.acquireMaterials(supply,materials.count)
+  if missing~=0 then return false,why or "need ordinary dirt to restore the lower road floor" end
+  for cell in function() return nativeNextRoadRestorationCell(work,true) end do
+    local ok,problem=restoreRoadFloor(road,cell,spur)
+    if not ok then return false,problem end
+    assert(nativeAdvanceRoadRestorationCut(work,cell))
+    finish(cell)
   end
   return true
 end
