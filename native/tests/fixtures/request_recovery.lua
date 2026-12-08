@@ -393,6 +393,17 @@ do
   assert(nativeRoadRestorationReceipt(lower,{block='oak_slab',slabType='bottom',waterlogged=true})=='roadFloorChanged')
   assert(nativeRoadRestorationReceipt(lower,{block='polished_andesite'})=='roadFloorChanged')
   assert(nativeRoadRestorationReceipt({original='oak_planks'},{block='oak_planks'})=='roadFloorUnchanged')
+  local tile={x=1,y=2,z=3,block='oak_slab'}
+  local dry={block='oak_slab',slabType='bottom',waterlogged=false}
+  local cut=nativeLowerRoadCut(tile,dry,false)
+  assert(cut.kind=='restore lower road floor' and cut.x==1 and cut.y==2 and cut.z==3)
+  assert(cut.original=='oak_slab' and cut.material=='dirt' and cut.slabType=='bottom' and cut.spur==false)
+  assert(nativeLowerRoadCut(tile,dry,true).spur==true)
+  assert(nativeLowerRoadCut(tile,nil)==nil)
+  assert(nativeLowerRoadCut(tile,{block='oak_slab',slabType='bottom'})==nil)
+  assert(nativeLowerRoadCut(tile,{block='oak_slab',waterlogged=false})==nil)
+  assert(nativeLowerRoadCut(tile,{block='air'})==nil)
+  assert(nativeLowerRoadCut(tile,{block='spruce_slab',slabType='bottom',waterlogged=false})==nil)
   lower.kind,lower.material='restore lower road floor','dirt'
   assert(nativeResolveRoadFloorEdit(road,{road},lower))
   assert(nativeObserveRoadFloor(lower,{block='oak_slab',slabType='bottom'})=='roadFloorChanged')

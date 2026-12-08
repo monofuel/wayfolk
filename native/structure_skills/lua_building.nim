@@ -535,6 +535,17 @@ proc luaRoadFloorReceipt(L: PState): cint {.cdecl.} =
   L.pushRecord(roadFloorReceipt(L.toString(1), L.toString(2)))
   1
 
+proc roadFloorObservation(L: PState; index: cint): RoadFloorObservation =
+  RoadFloorObservation(`block`: L.textField(index, "block"), slabType: L.optionalTextField(index, "slabType"),
+    waterlogged: not L.provenFalse(index, "waterlogged"))
+
+proc luaLowerRoadCut(L: PState): cint {.cdecl.} =
+  ## Prepare the pending cut only for the retained material and actual dry slab shape.
+  if L.kind(2) == TTABLE:
+    L.pushRecord(lowerRoadCut(L.roadMaterialTile(1), L.roadFloorObservation(2), L.toBool(3)))
+  else: L.pushnil()
+  1
+
 proc luaRoadSoilReceipt(L: PState): cint {.cdecl.} =
   ## Classify the original shovel action from the current soil and its cover.
   L.pushRecord(roadSoilReceipt(L.toString(1), L.toString(2), L.toString(3), L.toString(4)))
@@ -573,10 +584,8 @@ proc luaObserveRoadFloor(L: PState): cint {.cdecl.} =
   let edit = RoadFloorEdit(kind: kind.get(), x: cell.x, y: cell.y, z: cell.z,
     material: L.textField(1, "material"), original: L.textField(1, "original"),
     cover: L.optionalTextField(1, "cover"), slabType: L.optionalTextField(1, "slabType"))
-  let observed = RoadFloorObservation(`block`: L.textField(2, "block"), slabType: L.textField(2, "slabType"),
-    waterlogged: not L.provenFalse(2, "waterlogged"))
   let cover = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
-  L.pushRecord(observedRoadFloorReceipt(edit, observed, cover))
+  L.pushRecord(observedRoadFloorReceipt(edit, L.roadFloorObservation(2), cover))
   1
 
 proc luaRoadFloorRefillSupply(L: PState): cint {.cdecl.} =
@@ -621,9 +630,9 @@ proc luaRoadGroundTool(L: PState): cint {.cdecl.} =
   L.pushstring(roadGroundTool(L.toString(1)))
   1
 
-proc luaRoadFlattenStep(L: PState): cint {.cdecl.} =
-  ## Decide whether these observed crop-independent path cells can be flattened.
-  L.pushRecord(roadFlattenStep(L.toString(1), L.toString(2)))
+proc luaRoadSoilWork(L: PState): cint {.cdecl.} =
+  ## Bind the next shovel or cover action to the actual observed floor.
+  L.pushRecord(roadSoilWork(L.roadMaterialTile(1), L.toString(2), L.toString(3)))
   1
 
 proc luaStructureStances(L: PState): cint {.cdecl.} =
@@ -778,6 +787,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
+  L.register("nativeLowerRoadCut", luaLowerRoadCut)
   L.register("nativeRoadSoilReceipt", luaRoadSoilReceipt)
   L.register("nativeRoadRaisedReceipt", luaRoadRaisedReceipt)
   L.register("nativeRoadRestorationReceipt", luaRoadRestorationReceipt)
@@ -788,7 +798,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)
   L.register("nativeRoadGroundTool", luaRoadGroundTool)
-  L.register("nativeRoadFlattenStep", luaRoadFlattenStep)
+  L.register("nativeRoadSoilWork", luaRoadSoilWork)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
   L.register("nativeImmediatePlacement", luaImmediatePlacement)
   L.register("nativeUnchangedShell", luaUnchangedShell)

@@ -67,7 +67,8 @@ type
     spur*: Option[bool]
 
   RoadFloorObservation* = object
-    `block`*, slabType*: string
+    `block`*: string
+    slabType*: Option[string]
     waterlogged*: bool
 
   RoadRecessAction* = enum
@@ -79,6 +80,10 @@ type
     tool*, reason*: string
 
   RoadFlattenStep* = enum flattenComplete, flattenBlocked, flattenClear, flattenSoil
+
+  RoadFlattenWork* = object
+    action*: RoadFlattenStep
+    edit*: Option[RoadFloorEdit]
 
   RoadHalfStepState* = enum halfStepUnknown, halfStepChanged, halfStepBottom, halfStepDouble
 
@@ -223,6 +228,13 @@ proc roadFlattenStep*(floor, cover: string): RoadFlattenStep =
   if not floor.pathSoil or not cover.replaceableSite: return flattenBlocked
   if cover == "air": flattenSoil else: flattenClear
 
+proc roadSoilWork*(tile: RoadMaterialTile; floor, cover: string): RoadFlattenWork =
+  ## Record both original blocks before clearing the cover or using the shovel.
+  result.action = roadFlattenStep(floor, cover)
+  if result.action in {flattenClear, flattenSoil}:
+    result.edit = some(RoadFloorEdit(kind: roadEditSoil, x: tile.x, y: tile.y, z: tile.z,
+      material: "dirt_path", original: floor, cover: some(cover)))
+
 proc roadSoilReceipt*(original, originalCover, observed, cover: string): RoadFloorReceipt =
   ## Accept a completed path or an unchanged surface, including cover already cleared by the original pass.
   if observed == "dirt_path": return roadFloorComplete
@@ -240,6 +252,14 @@ proc roadRestorationReceipt*(original, shape, actual, actualShape: string; wet: 
   if actual == "air": return roadFloorOpening
   if actual == original and (not slab or actualShape == shape and not wet): return roadFloorUnchanged
   roadFloorChanged
+
+proc lowerRoadCut*(tile: RoadMaterialTile; observed: RoadFloorObservation; spur: bool): Option[RoadFloorEdit] =
+  ## Keep the grade or spur identity and exact observed dry slab shape in the pending cut.
+  let shape = observed.slabType.get("")
+  if roadRestorationReceipt(tile.`block`, shape, observed.`block`, shape, observed.waterlogged) != roadFloorUnchanged:
+    return
+  some(RoadFloorEdit(kind: roadEditLower, x: tile.x, y: tile.y, z: tile.z,
+    original: tile.`block`, material: "dirt", slabType: observed.slabType, spur: some(spur)))
 
 proc roadFloorEditKind*(name: string): Option[RoadFloorEditKind] =
   ## Interpret the existing journal names without treating an unknown edit as owned.
@@ -262,7 +282,8 @@ proc observedRoadFloorReceipt*(edit: RoadFloorEdit; observed: RoadFloorObservati
   if observed.`block` == "": return roadFloorUncertain
   case edit.kind
   of roadEditLower:
-    roadRestorationReceipt(edit.original, edit.slabType.get(""), observed.`block`, observed.slabType, observed.waterlogged)
+    roadRestorationReceipt(edit.original, edit.slabType.get(""), observed.`block`,
+      observed.slabType.get(""), observed.waterlogged)
   of roadEditRaised:
     roadRaisedReceipt(edit.material, edit.original, observed.`block`)
   of roadEditGround, roadEditSoil:

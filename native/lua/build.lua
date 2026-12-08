@@ -2793,14 +2793,13 @@ local function flattenRoadTile(site,node,road)
         local ground = inspectBlock(node.x, node.y, node.z)
         local above = inspectBlock(node.x, node.y + 1, node.z)
         if not ground or not above then return false end
-        local action=nativeRoadFlattenStep(ground.block,above.block)
-        if action=="flattenComplete" then return true end
-        if action=="flattenBlocked" then return false end
-        local pending={kind="flattening road soil",x=node.x,y=node.y,z=node.z,
-          material="dirt_path",original=ground.block,cover=above.block}
+        local work=nativeRoadSoilWork(node,ground.block,above.block)
+        if work.action=="flattenComplete" then return true end
+        local pending=work.edit
+        if not pending then return false end
         jobs.intent(pending)
-        local cleared = action=="flattenSoil" or mineAt(node.x, node.y + 1, node.z, 60, above.block)
-        if cleared then useOnTop(node.x,node.y,node.z,"_shovel$",node.y,"dirt_path",false,ground.block) end
+        local cleared=work.action=="flattenSoil" or mineAt(pending.x,pending.y+1,pending.z,60,pending.cover)
+        if cleared then useOnTop(pending.x,pending.y,pending.z,"_shovel$",pending.y,pending.material,false,pending.original) end
         local receipt,why=observeRoadFloor(pending)
         if not receipt or receipt=="roadFloorUncertain" then return false,why or "the shovel result is unavailable" end
         if receipt=="roadFloorChanged" then
@@ -2837,15 +2836,12 @@ local function restoreRoadFloor(road,cell,spur)
   local seen
   seen,why=inspectBlock(x,y,z)
   if not seen then return false,why end
-  local pending={kind="restore lower road floor",x=x,y=y,z=z,original=cell.block,material="dirt",
-    slabType=seen.slabType,spur=spur}
-  if nativeRoadRestorationReceipt(pending,seen)~="roadFloorUnchanged" then
-    return false,"the lower road slab changed before the cut"
-  end
+  local pending=nativeLowerRoadCut(cell,seen,spur)
+  if not pending then return false,"the lower road slab changed before the cut" end
   local slot=toHotbar("_axe$")
   if not slot then return false,"need an axe to recover the lower road slab" end
   selectSlot(slot);waitTicks(2);jobs.intent(pending)
-  mineAt(x,y,z,200,cell.block)
+  mineAt(pending.x,pending.y,pending.z,200,pending.original)
   local receipt
   receipt,why=observeRoadFloor(pending)
   if not receipt or receipt=="roadFloorUncertain" then return false,why or "the lower road cut is unavailable" end

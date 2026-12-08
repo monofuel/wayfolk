@@ -27,10 +27,14 @@ do
   assert(nativeRecessedRoadGroundWork(tile,'air').action=='refillRoadBlock')
   assert(nativeRecessedRoadGroundWork(tile,'bricks').action=='refuseRoadBlock')
   assert(nativeRoadGroundTool('podzol')=='shovel')
-  assert(nativeRoadFlattenStep('dirt','snow')=='flattenClear')
-  assert(nativeRoadFlattenStep('dirt','air')=='flattenSoil')
-  assert(nativeRoadFlattenStep('dirt','oak_planks')=='flattenBlocked')
-  assert(nativeRoadFlattenStep('dirt_path','air')=='flattenComplete')
+  local clear=nativeRoadSoilWork(tile,'dirt','snow')
+  assert(clear.action=='flattenClear' and clear.edit.kind=='flattening road soil')
+  assert(clear.edit.x==-1 and clear.edit.y==64 and clear.edit.z==2)
+  assert(clear.edit.original=='dirt' and clear.edit.cover=='snow' and clear.edit.material=='dirt_path')
+  assert(nativeRoadSoilWork(tile,'dirt','air').action=='flattenSoil')
+  assert(nativeRoadSoilWork(tile,'dirt','oak_planks').action=='flattenBlocked')
+  assert(nativeRoadSoilWork(tile,'dirt',nil).edit==nil)
+  assert(nativeRoadSoilWork(tile,'dirt_path','air').action=='flattenComplete')
 end
 
 do
