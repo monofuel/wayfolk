@@ -2922,15 +2922,15 @@ end
 -- Complete a persisted full slab between the lower and upper half-height
 -- walking surfaces. A confirmed double slab survives retries without spending
 -- another item; only the actual top-face survival click performs placement.
-local function observeHalfStepReceipt(pending,material)
+local function observeHalfStepReceipt(pending)
   local seen,why=inspectBlock(pending.x,pending.y,pending.z)
   if not seen then return nil,why end
   local carried
   if pending.before~=nil then
     if not tools.observe() then return nil,"cannot inspect the carried road slabs" end
-    carried=crafting.plainCount(material)
+    carried=crafting.plainCount(pending.material)
   end
-  local receipt=nativeRoadHalfStepReceipt(material,seen,pending.before,carried)
+  local receipt=nativeRoadHalfStepReceipt(pending,seen,carried)
   if receipt=="roadSlabUncertain" then return nil,"the road half-step or its slab debit could not be confirmed" end
   jobs.intent(nil)
   return receipt
@@ -2939,11 +2939,10 @@ end
 function settlement.recoverHalfStep(record)
   local pending=record.pending
   local road=settlement.get().roads[(record.plan or {}).road]
-  local key=pending.x..","..pending.y..","..pending.z
-  if not road or not (road.steps or {})[key] or pending.material and pending.material~=road.block then
+  if not nativeResolveRoadHalfStep(road,pending) then
     return false,"the pending slab no longer matches the recorded road half-step"
   end
-  local receipt,why=observeHalfStepReceipt(pending,road.block)
+  local receipt,why=observeHalfStepReceipt(pending)
   return receipt~=nil,why
 end
 
@@ -2983,9 +2982,9 @@ local function completeRoadStep(node,supply)
   local function placeSlab()
     local before,why=goalSkills.stationInventory(node.block,supply.held,slot)
     if before==nil or not waitUntil(aim,5) then return nil,why or "the ordinary road slab changed before placement" end
-    pending={kind="complete road half-step",x=node.x,y=node.y,z=node.z,material=node.block,before=before}
+    pending=nativeRoadHalfStepEdit(node,before)
     jobs.intent(pending)
-    return options.perform(slot,node.block,node.x,node.y,node.z)
+    return options.perform(slot,pending.material,pending.x,pending.y,pending.z)
   end
   local used,failure=placeSlab()
   if not used and failure=="the ordinary block supply changed" then
@@ -2997,7 +2996,7 @@ local function completeRoadStep(node,supply)
   waitTicks(2)
   sneak(false)
   local receipt
-  if pending then receipt,reason=observeHalfStepReceipt(pending,node.block) end
+  if pending then receipt,reason=observeHalfStepReceipt(pending) end
   if receipt~="roadSlabApplied" then
     return false,reason or failure or "the road half-step was not confirmed"
   end

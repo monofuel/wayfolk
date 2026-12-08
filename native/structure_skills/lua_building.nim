@@ -515,19 +515,32 @@ proc luaRoadFloorHit(L: PState): cint {.cdecl.} =
   L.pushbool(target.isSome and target == hit and L.textField(1, "original") == L.textField(2, "block"))
   1
 
-proc halfStepState(L: PState): RoadHalfStepState =
+proc halfStepState(L: PState; material: string): RoadHalfStepState =
   if L.kind(2) != TTABLE: return halfStepUnknown
-  roadHalfStepState(L.toString(1), L.textField(2, "block"), L.textField(2, "slabType"),
+  let wet = L.getfield(2, "waterlogged")
+  L.pop()
+  if wet != TBOOLEAN: return halfStepUnknown
+  roadHalfStepState(material, L.textField(2, "block"), L.textField(2, "slabType"),
     L.boolField(2, "waterlogged"))
 
 proc luaRoadHalfStepState(L: PState): cint {.cdecl.} =
-  L.pushRecord(L.halfStepState())
+  L.pushRecord(L.halfStepState(L.toString(1)))
+  1
+
+proc luaRoadHalfStepEdit(L: PState): cint {.cdecl.} =
+  L.pushRecord(roadHalfStepEdit(L.roadMaterialTile(1), L.toInt(2).int))
   1
 
 proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
-  let before = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
-  let carried = if L.kind(4) == TNUMBER: some(L.toInt(4).int) else: none(int)
-  L.pushRecord(roadHalfStepReceipt(L.halfStepState(), before, carried))
+  ## Only an omitted legacy baseline can settle without a matching inventory debit.
+  let baseline = L.getfield(1, "before")
+  L.pop()
+  if baseline notin [TNIL, TNUMBER]:
+    L.pushRecord(roadSlabUncertain)
+    return 1
+  let before = L.intField(1, "before")
+  let carried = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushRecord(roadHalfStepReceipt(L.halfStepState(L.textField(1, "material")), before, carried))
   1
 
 proc luaRoadFloorReceipt(L: PState): cint {.cdecl.} =
@@ -785,6 +798,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRecessedRoadGroundWork", luaRecessedRoadGroundWork)
   L.register("nativeRoadFloorHit", luaRoadFloorHit)
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
+  L.register("nativeRoadHalfStepEdit", luaRoadHalfStepEdit)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
   L.register("nativeLowerRoadCut", luaLowerRoadCut)

@@ -419,6 +419,31 @@ proc luaResolveRoadFloorEdit(L: PState): cint {.cdecl.} =
   L.pushbool(matches)
   1
 
+proc luaResolveRoadHalfStep(L: PState): cint {.cdecl.} =
+  ## Match this road's exact saved full-step cell before observing the outcome.
+  if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let materialKind = L.getfield(2, "material")
+  L.pop()
+  if materialKind notin [TNIL, TSTRING]:
+    L.pushbool(false)
+    return 1
+  let
+    (x, y, z) = (L.intField(2, "x"), L.intField(2, "y"), L.intField(2, "z"))
+    material = L.textField(1, "block")
+    saved = L.optionalTextField(2, "material")
+  if x.isNone or y.isNone or z.isNone or material == "" or saved.get(material) != material:
+    L.pushbool(false)
+    return 1
+  let key = SavedRoadTile(x: x.get(), y: y.get(), z: z.get()).positionKey()
+  let matches = L.getfield(1, "steps") == TTABLE and L.boolField(-1, key.cstring)
+  if matches and saved.isNone:
+    L.pushstring(material)
+    L.setfield(2, "material")
+  L.pushbool(matches)
+  1
+
 proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
   ## Classify current terrain before withdrawing or spending any dirt.
   L.pushRecord(roadRestoreStep(L.toString(1), L.toString(2), L.toBool(3)))
@@ -434,6 +459,7 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)
   L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)
   L.register("nativeResolveRoadFloorEdit", luaResolveRoadFloorEdit)
+  L.register("nativeResolveRoadHalfStep", luaResolveRoadHalfStep)
   L.register("nativeRoadRestoreStep", luaRoadRestoreStep)
   L.register("nativeRoadEncoding", luaRoadEncoding)
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)

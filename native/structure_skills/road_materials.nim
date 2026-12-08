@@ -89,6 +89,10 @@ type
 
   RoadHalfStepReceipt* = enum roadSlabUncertain, roadSlabUnchanged, roadSlabApplied
 
+  RoadHalfStepEdit* = object
+    kind*, material*: string
+    x*, y*, z*, before*: int
+
   RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged,
     roadFloorComplete
 
@@ -128,6 +132,11 @@ proc roadHalfStepReceipt*(state: RoadHalfStepState; before, carried: Option[int]
       return roadSlabApplied
   else: discard
   roadSlabUncertain
+
+proc roadHalfStepEdit*(tile: RoadMaterialTile; before: int): RoadHalfStepEdit =
+  ## Keep the exact slab, cell and baseline together for the interrupted placement.
+  RoadHalfStepEdit(kind: "complete road half-step", material: tile.`block`,
+    x: tile.x, y: tile.y, z: tile.z, before: before)
 
 proc available(stock: RoadStock): int =
   max(0, stock.carried + stock.stored - stock.reserved)

@@ -452,13 +452,22 @@ do
   local bottom={block='oak_slab',slabType='bottom',waterlogged=false}
   local filled={block='oak_slab',slabType='double',waterlogged=false}
   assert(nativeRoadHalfStepState('oak_slab',bottom)=='halfStepBottom')
-  assert(nativeRoadHalfStepReceipt('oak_slab',bottom,7,7)=='roadSlabUnchanged')
-  assert(nativeRoadHalfStepReceipt('oak_slab',filled,7,6)=='roadSlabApplied')
-  assert(nativeRoadHalfStepReceipt('oak_slab',filled,7,7)=='roadSlabUncertain')
-  assert(nativeRoadHalfStepReceipt('oak_slab',bottom,7,6)=='roadSlabUncertain')
-  assert(nativeRoadHalfStepReceipt('oak_slab',filled)== 'roadSlabApplied')
+  local step=nativeRoadHalfStepEdit({x=1,y=64,z=2,block='oak_slab'},7)
+  assert(step.kind=='complete road half-step' and step.before==7)
+  assert(nativeRoadHalfStepReceipt(step,bottom,7)=='roadSlabUnchanged')
+  assert(nativeRoadHalfStepReceipt(step,filled,6)=='roadSlabApplied')
+  assert(nativeRoadHalfStepReceipt(step,filled,7)=='roadSlabUncertain')
+  assert(nativeRoadHalfStepReceipt(step,bottom,6)=='roadSlabUncertain')
+  local older={x=1,y=64,z=2}
+  local road={block='oak_slab',steps={['1,64,2']=true}}
+  assert(nativeResolveRoadHalfStep(road,older) and older.material=='oak_slab')
+  assert(nativeRoadHalfStepReceipt(older,filled)== 'roadSlabApplied')
+  assert(not nativeResolveRoadHalfStep(road,{x=1,y=63,z=2,material='oak_slab'}))
+  assert(not nativeResolveRoadHalfStep(road,{x=1,y=64,z=2,material='spruce_slab'}))
+  assert(not nativeResolveRoadHalfStep(road,{x=1,y=64,z=2,material=7}))
+  assert(nativeRoadHalfStepReceipt(step,{block='oak_slab',slabType='double'},6)=='roadSlabUncertain')
   filled.waterlogged=true
-  assert(nativeRoadHalfStepReceipt('oak_slab',filled,7,6)=='roadSlabUncertain')
+  assert(nativeRoadHalfStepReceipt(step,filled,6)=='roadSlabUncertain')
 end
 
 do
