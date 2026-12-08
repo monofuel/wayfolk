@@ -659,17 +659,21 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       return
     let step = task.craftQueue[0]
     if step.item.endsWith("_pickaxe") and task.tablePos.isNone:
-      if view.countCarried("crafting_table") <= 0:
+      if view.countCarried("crafting_table") > 0:
+        let tp: BlockPos = (floor(view.x).int + 1, floor(view.y).int, floor(view.z).int)
+        task.tablePos = some(tp)
+        let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
+        outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+        return
+      elif view.countCarried("*_planks") >= 4:
         let id = itemIds.getOrDefault("crafting_table", 0)
         if id > 0:
           input.craft = true
           input.craftItem = id
           return
-      let tp: BlockPos = (floor(view.x).int + 1, floor(view.y).int, floor(view.z).int)
-      task.tablePos = some(tp)
-      let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
-      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
-      return
+      # No crafting table carried (and < 4 planks to craft one): mark tablePos checked so
+      # ActionCraft can still use an already-placed nearby crafting table without looping forever.
+      task.tablePos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
     let id = itemIds.getOrDefault(step.item, 0)
     if id > 0:
       input.craft = true
