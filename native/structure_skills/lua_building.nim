@@ -531,6 +531,12 @@ proc luaRoadHalfStepEdit(L: PState): cint {.cdecl.} =
   L.pushRecord(roadHalfStepEdit(L.roadMaterialTile(1), L.toInt(2).int))
   1
 
+proc luaRoadHalfStepApproach(L: PState): cint {.cdecl.} =
+  ## Provide the original approach order and top-slab aim for this retained cell.
+  let actor = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
+  L.pushRecord(roadHalfStepApproach(L.roadMaterialTile(1), actor))
+  1
+
 proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
   ## Only an omitted legacy baseline can settle without a matching inventory debit.
   let baseline = L.getfield(1, "before")
@@ -799,6 +805,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadFloorHit", luaRoadFloorHit)
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepEdit", luaRoadHalfStepEdit)
+  L.register("nativeRoadHalfStepApproach", luaRoadHalfStepApproach)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
   L.register("nativeLowerRoadCut", luaLowerRoadCut)

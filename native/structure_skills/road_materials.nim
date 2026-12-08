@@ -2,7 +2,8 @@
 
 import
   std/[options, strutils],
-  ../terrain_skills,
+  ../[placement_skills, terrain_skills],
+  ../observations/queries,
   ./[building, road_records, survey]
 
 type
@@ -104,6 +105,11 @@ type
     kind*, material*: string
     x*, y*, z*, before*: int
 
+  RoadHalfStepApproach* = object
+    distant*: bool
+    sides*: seq[BlockPosition]
+    aim*: TopUseAim
+
   RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged,
     roadFloorComplete
 
@@ -164,6 +170,16 @@ proc roadHalfStepEdit*(tile: RoadMaterialTile; before: int): RoadHalfStepEdit =
   ## Keep the exact slab, cell and baseline together for the interrupted placement.
   RoadHalfStepEdit(kind: "complete road half-step", material: tile.`block`,
     x: tile.x, y: tile.y, z: tile.z, before: before)
+
+proc roadHalfStepApproach*(tile: RoadMaterialTile; actor: Feet): RoadHalfStepApproach =
+  ## Approach the recorded bottom slab and aim just below its visible upper face.
+  const ApproachDistance = 20.0
+  let dx = tile.x.float - actor.x
+  let dz = tile.z.float - actor.z
+  result.distant = dx * dx + dz * dz > ApproachDistance * ApproachDistance
+  result.aim = topUseAim((tile.x, tile.y, tile.z), ordinary = true, height = 0.49)
+  for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+    result.sides.add BlockPosition(x: tile.x + x, y: tile.y, z: tile.z + z)
 
 proc available(stock: RoadStock): int =
   max(0, stock.carried + stock.stored - stock.reserved)

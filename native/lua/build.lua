@@ -2764,7 +2764,9 @@ function settlement.recoverHalfStep(record)
 end
 
 local function completeRoadStep(node,supply)
-  if distanceTo(node.x,node.z)>20 and not goTo(node.x+0.5,node.z+0.5,3,1200) then
+  local approach=nativeRoadHalfStepApproach(node,me)
+  local target=approach.aim
+  if approach.distant and not goTo(target.x,target.z,3,1200) then
     return false,"cannot approach the road half-step"
   end
   local seen,reason=inspectBlock(node.x,node.y,node.z)
@@ -2773,8 +2775,8 @@ local function completeRoadStep(node,supply)
   if state=="halfStepDouble" then return true end
   if state~="halfStepBottom" then return false,"the road step changed" end
   local reached=false
-  for _,d in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-    if not roadProtected(node.x+d[1],node.z+d[2]) and goTo(node.x+d[1]+0.5,node.z+d[2]+0.5,0.2,400) and
+  for _,side in ipairs(approach.sides) do
+    if not roadProtected(side.x,side.z) and goTo(side.x+0.5,side.z+0.5,0.2,400) and
         not bodyOverlaps(me.x,me.y,me.z,node.x,node.y,node.z) then reached=true; break end
   end
   if not reached then return false,"cannot stand beside the road half-step" end
@@ -2785,8 +2787,8 @@ local function completeRoadStep(node,supply)
   coroutine.yield()
   local function aim()
     selectSlot(slot)
-    lookAt(node.x+0.5,node.y+0.49,node.z+0.5,PLACE_EYE_HEIGHT)
-    return lookingAt(node.x,node.y,node.z) and me.look.face==1
+    lookAt(target.x,target.y,target.z,PLACE_EYE_HEIGHT)
+    return nativeTopUseHit(me.look,node.x,node.y,node.z,node.block)
   end
   if not waitUntil(aim,30) then sneak(false); return false,"cannot reach the top of the road half-step" end
   seen,reason=inspectBlock(node.x,node.y,node.z)

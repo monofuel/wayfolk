@@ -467,6 +467,15 @@ do
   local filled={block='oak_slab',slabType='double',waterlogged=false}
   assert(nativeRoadHalfStepState('oak_slab',bottom)=='halfStepBottom')
   local step=nativeRoadHalfStepEdit({x=1,y=64,z=2,block='oak_slab'},7)
+  local approach=nativeRoadHalfStepApproach(step,{x=-20,y=65,z=2})
+  assert(approach.distant and approach.aim.x==1.5 and approach.aim.y==64.49 and approach.aim.z==2.5)
+  assert(#approach.sides==4 and approach.sides[1].x==0 and approach.sides[2].x==2
+    and approach.sides[3].z==1 and approach.sides[4].z==3)
+  assert(not nativeRoadHalfStepApproach(step,{x=-19,y=65,z=2}).distant)
+  local top={x=1,y=64,z=2,face=1,block='oak_slab'}
+  assert(nativeTopUseHit(top,1,64,2,step.material))
+  top.block='birch_slab'
+  assert(not nativeTopUseHit(top,1,64,2,step.material))
   assert(step.kind=='complete road half-step' and step.before==7)
   assert(nativeRoadHalfStepReceipt(step,bottom,7)=='roadSlabUnchanged')
   assert(nativeRoadHalfStepReceipt(step,filled,6)=='roadSlabApplied')

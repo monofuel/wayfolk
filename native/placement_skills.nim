@@ -93,9 +93,9 @@ proc placementHit*(target, support, seen: TerrainCell; wantedFace, actualFace: i
   ## Accept the actual support face or a hit on the replaceable target itself.
   (seen == support and actualFace == wantedFace) or (seen == target and replaceable)
 
-proc topUseAim*(target: TerrainCell; ordinary: bool): TopUseAim =
+proc topUseAim*(target: TerrainCell; ordinary: bool; height = 0.9): TopUseAim =
   ## Preserve the top-face aim and allow one slot refresh for ordinary placement.
-  TopUseAim(x: target.x.float + 0.5, y: target.y.float + 0.9, z: target.z.float + 0.5,
+  TopUseAim(x: target.x.float + 0.5, y: target.y.float + height, z: target.z.float + 0.5,
     attempts: if ordinary: 2 else: 1)
 
 proc topUseHit*(target, seen: TerrainCell; face: int; actual: string; original: Option[string]): bool =
