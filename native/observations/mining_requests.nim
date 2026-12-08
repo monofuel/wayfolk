@@ -40,13 +40,13 @@ type
     work: Option[int]
     active: Option[MineFace]
 
-  OreObservation = object
-    at: Option[int64]
-    clock: Option[SavedWallClock]
-    center: Option[RequestTarget]
-    all_ore, all_exposed, candidates, attempted, rechecks: Option[int]
-    matching_blocks_observed, other_blocks_observed, unavailable_reads: Option[int]
-    approach_reads_unavailable, metadata_missing, tool_unconfirmed: Option[int]
+  OreObservation* = object
+    at*: Option[int64]
+    clock*: Option[SavedWallClock]
+    center*: Option[RequestTarget]
+    all_ore*, all_exposed*, candidates*, attempted*, rechecks*: Option[int]
+    matching_blocks_observed*, other_blocks_observed*, unavailable_reads*: Option[int]
+    approach_reads_unavailable*, metadata_missing*, tool_unconfirmed*: Option[int]
 
   MiningRequest* = object of SavedWorkRequest
     item, family, unit, dimension, placeName, locationSource: Option[string]

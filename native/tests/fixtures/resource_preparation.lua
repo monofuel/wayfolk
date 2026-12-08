@@ -568,6 +568,51 @@ end
 
 do
   local request={id=18,item='raw_iron',family='iron',count=1,requestedDestination='Blue Crate',stored={raw_iron=0}}
+  local copper={block='copper_ore',ore=true,oreDrops={'raw_copper'}}
+  local iron={block='iron_ore',ore=true,oreDrops={'raw_iron'},harvestTools={'stone_pickaxe'},
+    fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+  local tally={}
+  for _=1,13 do assert(not nativeRecordOreCandidate(tally,request,copper)) end
+  assert(nativeRecordOreCandidate(tally,request,iron)[1]=='stone_pickaxe')
+  assert(tally.attempted==14 and tally.other==13 and tally.matching==1)
+  assert(nativeContinueOreSurvey(tally,true,false,0,0).action=='oreSurveyPrepareTool')
+  assert(nativeContinueOreSurvey(tally,true,false,1,0).action=='oreSurveyNeedsTool')
+  assert(not nativeRecordOreCandidate(tally,request,nil))
+  assert(nativeContinueOreSurvey(tally,false,false,0,0).action=='oreSurveyRecheck')
+  assert(nativeContinueOreSurvey(tally,false,false,0,0).rechecks==1)
+  assert(nativeContinueOreSurvey(tally,false,false,0,1).action=='oreSurveyUnavailable')
+  assert(nativeContinueOreSurvey(tally,false,true,0,0).action=='oreSurveyUnavailable')
+  nativeRecordOreApproach(tally,true,nil)
+  nativeRecordOreApproach(tally,false,'the original reach changed')
+  nativeRecordOreApproach(tally,false,'ore drop observations are incomplete')
+  local center={x=-12.5,y=-59,z=3.5}
+  nativeSaveOreObservation(request,tally,center,{ores=18,exposed=16},15,1,40000000,1700000002.5)
+  local report=request.lastOreObservation
+  assert(report.at==40000000 and report.clock==1700000002.5 and report.center.x==-12.5
+    and report.all_ore==18 and report.all_exposed==16 and report.candidates==15 and report.attempted==15
+    and report.matching_blocks_observed==1 and report.other_blocks_observed==13 and report.unavailable_reads==1
+    and report.approach_reads_unavailable==1 and report.metadata_missing==1 and report.tool_unconfirmed==0
+    and report.rechecks==1 and request.requestedDestination=='Blue Crate' and request.stored.raw_iron==0
+    and tally.actionError=='the original reach changed')
+  local missing={}
+  assert(not nativeRecordOreCandidate(missing,request,{block='iron_ore'}))
+  assert(nativeContinueOreSurvey(missing,false,false,0,0).action=='oreSurveyUntagged')
+  assert(not nativeRecordOreCandidate(missing,request,copper))
+  assert(nativeContinueOreSurvey(missing,false,false,0,0).action=='oreSurveyPartial')
+  local unsafe={}
+  iron.fluidAdjacent=true
+  assert(not nativeRecordOreCandidate(unsafe,request,iron) and unsafe.unsafe==1 and unsafe.matching==1)
+  iron.fluidAdjacent=false
+  iron.harvestTools={}
+  assert(not nativeRecordOreCandidate(unsafe,request,iron) and unsafe.unknownTools==1)
+  assert(nativeContinueOreSurvey(unsafe,false,false,0,0).action=='oreSurveyUnknownTool')
+  iron.oreDrops=nil
+  assert(not nativeRecordOreCandidate(unsafe,request,iron) and unsafe.missingDrops==1 and unsafe.other==0)
+  assert(nativeContinueOreSurvey(unsafe,false,false,0,0).action=='oreSurveyMissingDrops')
+end
+
+do
+  local request={id=18,item='raw_iron',family='iron',count=1,requestedDestination='Blue Crate',stored={raw_iron=0}}
   local cell={x=3,y=64,z=5}
   local stance={x=2,y=64,z=5}
   local actor={x=2.5,y=64,z=5.5,onGround=true}

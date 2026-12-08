@@ -1033,7 +1033,7 @@ end
 
 -- Yielding: from a verified standing cell, mine one observed exposed ore
 -- with a confirmed tool. The receipt is saved before the first swing.
-local ORE_DROPS_INCOMPLETE="ore drop observations are incomplete"
+local ORE_DROPS_INCOMPLETE=nativeOreDropsIncomplete
 local function mineCandidate(request,candidate,site)
   if not mining.inDomain(request.target,candidate.x+0.5,candidate.y,candidate.z+0.5) then
     return false,nil,nil,"the ore lies beyond this mine's surveyed limit"
@@ -1636,95 +1636,82 @@ local function mineRequestJob(request)
       end
       candidates=kept
     end
-    local mined,needed,unsafe,observed,untagged=false,nil,0,0,0
-    local matching,other,unread,approachUnread,toolUnknown,dropMissing=0,0,0,0,0,0
-    local actionError
+    local mined,needed=false,nil
+    local tally={attempted=0}
     for _,candidate in ipairs(candidates) do
       if mined or needed then break end
       -- Inspect the whole bounded survey before declaring the resource absent.
       -- The slice is a yielding checkpoint, not a nearest-ore cutoff: nearby
       -- coal must not hide iron later in the same observation.
-      if observed>0 and observed%mining.maxInspections==0 then
-        jobs.checkpoint({phase="checking exposed ore",request=request.id,observed=observed,total=#candidates})
+      if tally.attempted>0 and tally.attempted%mining.maxInspections==0 then
+        jobs.checkpoint({phase="checking exposed ore",request=request.id,observed=tally.attempted,total=#candidates})
       end
-      observed=observed+1
       local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
-      if not seen then unread=unread+1
-      elseif seen.ore==nil then untagged=untagged+1
-      elseif mining.resource(seen) and type(seen.oreDrops)~="table" then dropMissing=dropMissing+1
-      elseif seen and mining.matches(request,seen) then
-        matching=matching+1
-        if mining.hazard(seen) then unsafe=unsafe+1
-        elseif type(seen.harvestTools)=="table" and #seen.harvestTools>0 then
-          request=loadRequest(request.id)
-          request.harvestTools=seen.harvestTools
-          saveRequest(request)
-          local known=memory.get("mining_tools") or {}
-          known[request.family]=seen.harvestTools
-          memory.set("mining_tools",known)
-          local done,missing,pickupError,miningError,readUnavailable=mineCandidate(request,candidate,site)
-          mined=done
-          if readUnavailable then approachUnread=approachUnread+1 else actionError=actionError or miningError end
-          if miningError==ORE_DROPS_INCOMPLETE then dropMissing=dropMissing+1 end
-          if type(missing)=="table" then needed=missing end
-          if pickupError then
-            outcome,detail="blocked",{reason=pickupError,friendly="The ore was broken, but I haven't recovered all its drops: "..pickupError.."."}
-            break
-          end
-          if miningError and loadRequest(request.id).active then
-            outcome,detail="blocked",{reason=miningError,friendly=miningError}
-            break
-          end
-        else toolUnknown=toolUnknown+1 end
-      elseif seen.ore then other=other+1 end
+      local harvest=nativeRecordOreCandidate(tally,request,seen)
+      if harvest then
+        request=loadRequest(request.id)
+        request.harvestTools=harvest
+        saveRequest(request)
+        local known=memory.get("mining_tools") or {}
+        known[request.family]=harvest
+        memory.set("mining_tools",known)
+        local done,missing,pickupError,miningError,readUnavailable=mineCandidate(request,candidate,site)
+        mined=done
+        nativeRecordOreApproach(tally,readUnavailable,miningError)
+        if type(missing)=="table" then needed=missing end
+        if pickupError then
+          outcome,detail="blocked",{reason=pickupError,friendly="The ore was broken, but I haven't recovered all its drops: "..pickupError.."."}
+          break
+        end
+        if miningError and loadRequest(request.id).active then
+          outcome,detail="blocked",{reason=miningError,friendly=miningError}
+          break
+        end
+      end
       coroutine.yield()
     end
     request=loadRequest(request.id)
-    request.lastOreObservation={at=tick,clock=wallClock(),center={x=t.x,y=t.y,z=t.z},
-      all_ore=counts.ores,all_exposed=counts.exposed,candidates=#candidates,attempted=observed,
-      matching_blocks_observed=matching,other_blocks_observed=other,unavailable_reads=unread,
-      approach_reads_unavailable=approachUnread,metadata_missing=untagged+dropMissing,tool_unconfirmed=toolUnknown,rechecks=readRetries}
+    nativeSaveOreObservation(request,tally,t,counts,#candidates,readRetries,tick,wallClock())
     saveRequest(request)
     if outcome then break end
     if not mined then
-      if needed and toolTrips<1 then
-        toolTrips=toolTrips+1
-      elseif needed then
+      local continuation=nativeContinueOreSurvey(tally,needed~=nil,request.active~=nil,toolTrips,readRetries)
+      toolTrips,readRetries=continuation.toolTrips,continuation.rechecks
+      if continuation.action=="oreSurveyNeedsTool" then
         outcome,detail="blocked",{reason="need a correct mining tool",friendly="I still don't have a usable "..
           mining.toolLabel(needed).." for the "..oreLabel(request).."."}
         break
-      elseif unread+approachUnread>0 and readRetries<1 and not request.active then
+      elseif continuation.action=="oreSurveyRecheck" then
         -- Retry only observations made before a swing. An uncertain broken
         -- block/transfer keeps its existing active receipt and is never replayed.
-        readRetries=readRetries+1
         status("rechecking unavailable ore observations")
         jobs.checkpoint({phase="rechecking ore observations",request=request.id})
         waitTicks(1)
         goto nextRound
-      elseif unread+approachUnread>0 then
+      elseif continuation.action=="oreSurveyUnavailable" then
         outcome,detail="blocked",{reason="ore observations are unavailable",
           friendly="I couldn't reliably check the exposed ore yet, so I haven't treated it as missing or mined it."}
         break
-      elseif dropMissing>0 then
+      elseif continuation.action=="oreSurveyMissingDrops" then
         outcome,detail="blocked",{reason=ORE_DROPS_INCOMPLETE,
           friendly="I couldn't verify what the exposed ore drops, so I haven't mined it or counted it as unrelated ore."}
         break
-      elseif actionError then
-        outcome,detail="blocked",{reason=actionError,friendly="I found exposed "..oreLabel(request)..", but "..actionError.."."}
+      elseif continuation.action=="oreSurveyActionError" then
+        outcome,detail="blocked",{reason=tally.actionError,friendly="I found exposed "..oreLabel(request)..", but "..tally.actionError.."."}
         break
-      elseif untagged>0 and untagged==observed then
+      elseif continuation.action=="oreSurveyUntagged" then
         outcome,detail="blocked",{reason="ore observations need the updated Java bridge",
           friendly="I need the updated Wayfolk mod installed before I can check which tool and drops this ore needs."}
         break
-      elseif untagged>0 then
+      elseif continuation.action=="oreSurveyPartial" then
         outcome,detail="blocked",{reason="some ore observations are incomplete",
           friendly="I couldn't identify all the exposed ore reliably yet."}
         break
-      elseif toolUnknown>0 then
+      elseif continuation.action=="oreSurveyUnknownTool" then
         outcome,detail="blocked",{reason="no suitable mining tool was confirmed",
           friendly="I couldn't confirm a suitable tool for the exposed "..oreLabel(request).."."}
         break
-      else
+      elseif continuation.action=="oreSurveyExplore" then
         local advanced,limit
         request,advanced,limit=exploreMine(request,site,reach or mining.reachable(site,request.target))
         if not advanced then
@@ -1741,6 +1728,7 @@ local function mineRequestJob(request)
           end
           local explore=request.explore or {}
           local hops,blocked=explore.hops or 0,#(explore.blocked or {})
+          local unsafe=tally.unsafe or 0
           local left=unsafe>0 and "; I left ore beside fluid, falling blocks or attached blocks alone" or ""
           outcome,detail="blocked",{reason="no safely accessible exposed ore ("..counts.ores.." ore, "..counts.exposed.." exposed, "..
             counts.protected.." protected, "..counts.unreachable.." without a standing cell, "..unsafe.." unsafe; "..

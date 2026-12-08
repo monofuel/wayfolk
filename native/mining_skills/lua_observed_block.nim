@@ -2,8 +2,9 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, lua_values, terrain_skills],
+  ../[lua53, lua_fields, lua_values, terrain_skills, work_requests],
   ../navigation/recorded_route_lua,
+  ../observations/mining_requests,
   ../terrain_skills/pickup,
   ./[block_break, observed_block, ore_kinds, receipts]
 
@@ -55,6 +56,82 @@ proc luaMiningLootItems(L: PState): cint {.cdecl.} =
   L.pushRecord(miningLootItems(L.observedNames(1, "oreDrops"), L.optionalTextField(1, "oreItem")))
   1
 
+proc oreSurveyTally(L: PState, index: cint): OreSurveyTally =
+  ## Read the current scan's transient counters without rewriting its saved request.
+  for name, value in result.fieldPairs:
+    when value is int: value = L.intField(index, name.cstring).get(0)
+    else: value = L.optionalTextField(index, name.cstring)
+
+proc updateOreSurvey(L: PState, index: cint, tally: OreSurveyTally) =
+  ## Keep the adapter's scan table current across per-candidate yields.
+  for name, value in tally.fieldPairs:
+    L.pushRecord(value)
+    L.setfield(index, name.cstring)
+
+proc luaRecordOreCandidate(L: PState): cint {.cdecl.} =
+  ## Classify a fresh observed ore candidate and return only confirmed usable harvest choices.
+  var read: Option[OreCandidate]
+  if L.kind(3) == TTABLE:
+    let tagged = L.observedFlag(3, "ore").isSome
+    let dropsKnown = L.getfield(3, "oreDrops") == TTABLE
+    L.pop()
+    read = some(OreCandidate(mineral: L.readMineral(3), hazards: L.readBreakObservation(3),
+      tagged: tagged, dropsKnown: dropsKnown, harvestTools: L.observedNames(3, "harvestTools")))
+  let unit = if L.textField(2, "unit") == "blocks": minedBlocks else: minedItems
+  let state = classifyOreCandidate(read, L.textField(2, "item"), L.textField(2, "family"), unit)
+  var survey = L.oreSurveyTally(1)
+  survey.countOreObservation(state)
+  L.updateOreSurvey(1, survey)
+  if state == oreReadReady: L.pushRecord(read.get().harvestTools)
+  else: L.pushnil()
+  1
+
+proc luaRecordOreApproach(L: PState): cint {.cdecl.} =
+  ## Retain approach observations and the first meaningful action blocker.
+  let issue = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  var survey = L.oreSurveyTally(1)
+  survey.countOreApproach(L.toBool(2), issue)
+  L.updateOreSurvey(1, survey)
+  0
+
+proc luaContinueOreSurvey(L: PState): cint {.cdecl.} =
+  ## Choose the existing tool or read retry before considering exploration.
+  L.pushRecord(continueOreSurvey(L.oreSurveyTally(1), L.toBool(2), L.toBool(3), L.toInt(4).int, L.toInt(5).int))
+  1
+
+proc pushOreObservation(L: PState, report: OreObservation) =
+  ## Publish the typed report in the established Lua and saved-memory shape.
+  L.createtable(0, 14)
+  for name, value in report.fieldPairs:
+    if value.isSome:
+      when value is Option[RequestTarget]:
+        let p = value.get()
+        L.pushRecord(Feet(x: p.x.float64, y: p.y.float64, z: p.z.float64))
+      elif value is Option[SavedWallClock]:
+        L.pushnumber(value.get().float64)
+      else:
+        L.pushRecord(value.get())
+      L.setfield(-2, name.cstring)
+
+proc luaSaveOreObservation(L: PState): cint {.cdecl.} =
+  ## Bind the observed local scan and its clock to the original mining request.
+  let survey = L.oreSurveyTally(2)
+  let point = L.observedRoutePoint(3)
+  let center = if point.isSome:
+      let p = point.get()
+      some(RequestTarget(x: RequestCoordinate(p.x), y: RequestCoordinate(p.y), z: RequestCoordinate(p.z)))
+    else: none(RequestTarget)
+  let clock = if L.kind(8) == TNUMBER: some(SavedWallClock(L.toNumber(8))) else: none(SavedWallClock)
+  let report = OreObservation(at: some(L.toNumber(7).int64), clock: clock, center: center,
+    all_ore: L.intField(4, "ores"), all_exposed: L.intField(4, "exposed"), candidates: some(L.toInt(5).int),
+    attempted: some(survey.attempted), rechecks: some(L.toInt(6).int), matching_blocks_observed: some(survey.matching),
+    other_blocks_observed: some(survey.other), unavailable_reads: some(survey.unavailable),
+    approach_reads_unavailable: some(survey.approachUnavailable), metadata_missing: some(survey.untagged + survey.missingDrops),
+    tool_unconfirmed: some(survey.unknownTools))
+  L.pushOreObservation(report)
+  L.setfield(1, "lastOreObservation")
+  0
+
 proc luaExplicitMiningFace(L: PState): cint {.cdecl.} =
   ## Bind the observed matching ore and loot to the reached non-support stance.
   var
@@ -102,11 +179,17 @@ proc luaMatchesResourceInput(L: PState): cint {.cdecl.} =
 
 proc registerMineralObservations*(L: PState) =
   ## Share the mineral selectors while preserving each actor's observed facts.
+  L.pushRecord(OreDropsIncomplete)
+  L.setglobal("nativeOreDropsIncomplete")
   L.register("nativeMiningMeasure", luaMiningMeasure)
   L.register("nativeMiningBlockName", luaMiningBlockName)
   L.register("nativeMineralResource", luaMineralResource)
   L.register("nativeMatchesMiningRequest", luaMatchesMiningRequest)
   L.register("nativeMiningLootItems", luaMiningLootItems)
+  L.register("nativeRecordOreCandidate", luaRecordOreCandidate)
+  L.register("nativeRecordOreApproach", luaRecordOreApproach)
+  L.register("nativeContinueOreSurvey", luaContinueOreSurvey)
+  L.register("nativeSaveOreObservation", luaSaveOreObservation)
   L.register("nativeExplicitMiningFace", luaExplicitMiningFace)
   L.register("nativeResourcePatterns", luaResourcePatterns)
   L.register("nativeMatchesResourceInput", luaMatchesResourceInput)

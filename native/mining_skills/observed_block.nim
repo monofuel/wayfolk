@@ -17,6 +17,30 @@ type
   ExplicitMiningFaceState* = enum
     mineFaceUnavailable, mineFaceDropsUnavailable, mineFaceRefused, mineFaceReady
 
+  OreCandidate* = object
+    mineral*: MineralObservation
+    hazards*: BreakObservation
+    tagged*, dropsKnown*: bool
+    harvestTools*: seq[string]
+
+  OreRead* = enum
+    oreReadUnavailable, oreReadUntagged, oreReadMissingDrops, oreReadOther, oreReadClear,
+    oreReadUnsafe, oreReadUnknownTool, oreReadReady
+
+  OreSurveyTally* = object
+    attempted*, untagged*, missingDrops*, matching*, other*, unavailable*, approachUnavailable*, unsafe*, unknownTools*: int
+    actionError*: Option[string]
+
+  OreSurveyAction* = enum
+    oreSurveyPrepareTool, oreSurveyNeedsTool, oreSurveyRecheck, oreSurveyUnavailable, oreSurveyMissingDrops,
+    oreSurveyActionError, oreSurveyUntagged, oreSurveyPartial, oreSurveyUnknownTool, oreSurveyExplore
+
+  OreSurveyContinuation* = object
+    action*: OreSurveyAction
+    toolTrips*, rechecks*: int
+
+const OreDropsIncomplete* = "ore drop observations are incomplete"
+
 proc mineralResource*(seen: MineralObservation): bool =
   ## Use the host-reported ore tag or an actual obsidian block.
   seen.ore or seen.blockName == "obsidian"
@@ -47,6 +71,65 @@ proc breakHazard*(seen: BreakObservation): string =
   if seen.fluidAdjacent != some(false): return "fluid beside it"
   if seen.fallingAbove != some(false): return "a falling block above it"
   if seen.neighborsStable != some(true): return "attached or non-solid blocks beside it"
+
+proc classifyOreCandidate*(read: Option[OreCandidate], item, family: string, measure: MiningMeasure): OreRead =
+  ## Distinguish unavailable facts, other ore and exposed ore before any approach or swing.
+  if read.isNone: return oreReadUnavailable
+  let seen = read.get()
+  if not seen.tagged: return oreReadUntagged
+  if seen.mineral.mineralResource and not seen.dropsKnown: return oreReadMissingDrops
+  if not seen.mineral.matchesMiningRequest(item, family, measure):
+    return (if seen.mineral.ore: oreReadOther else: oreReadClear)
+  if seen.hazards.breakHazard() != "": return oreReadUnsafe
+  if seen.harvestTools.len == 0: return oreReadUnknownTool
+  oreReadReady
+
+proc countOreObservation*(survey: var OreSurveyTally, read: OreRead) =
+  ## Account for each actual observation in the current bounded survey.
+  inc survey.attempted
+  case read
+  of oreReadUnavailable: inc survey.unavailable
+  of oreReadUntagged: inc survey.untagged
+  of oreReadMissingDrops: inc survey.missingDrops
+  of oreReadOther: inc survey.other
+  of oreReadClear: discard
+  of oreReadUnsafe:
+    inc survey.matching
+    inc survey.unsafe
+  of oreReadUnknownTool:
+    inc survey.matching
+    inc survey.unknownTools
+  of oreReadReady: inc survey.matching
+
+proc countOreApproach*(survey: var OreSurveyTally, unavailable: bool, issue: Option[string]) =
+  ## Keep a later lost approach read separate from an unavailable initial observation.
+  if unavailable: inc survey.approachUnavailable
+  elif survey.actionError.isNone: survey.actionError = issue
+  if issue == some(OreDropsIncomplete): inc survey.missingDrops
+
+proc continueOreSurvey*(survey: OreSurveyTally, needsTool, pendingCut: bool, toolTrips, rechecks: int):
+    OreSurveyContinuation =
+  ## Keep the original retry order and allow a recheck only before an uncommitted action.
+  result.toolTrips = toolTrips
+  result.rechecks = rechecks
+  result.action =
+    if needsTool:
+      if toolTrips < 1:
+        inc result.toolTrips
+        oreSurveyPrepareTool
+      else: oreSurveyNeedsTool
+    elif survey.unavailable + survey.approachUnavailable > 0:
+      if rechecks < 1 and not pendingCut:
+        inc result.rechecks
+        oreSurveyRecheck
+      else: oreSurveyUnavailable
+    elif survey.missingDrops > 0: oreSurveyMissingDrops
+    elif survey.actionError.isSome: oreSurveyActionError
+    elif survey.untagged > 0:
+      if survey.untagged == survey.attempted: oreSurveyUntagged
+      else: oreSurveyPartial
+    elif survey.unknownTools > 0: oreSurveyUnknownTool
+    else: oreSurveyExplore
 
 proc ordinarySoilCut*(seen: BreakObservation, expected: string): bool =
   ## Verify the actual unprotected dirt variant and its ordinary drop.
