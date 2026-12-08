@@ -17,4 +17,10 @@ public final class LoadedRoadPlanningTests {
     public static void replacesTheStaleSurveyMaterialBeforePlanning(GameTestHelper h) {
         OrdinaryRoadSlabsTests.verifyChangedSurveyRoad(h);
     }
+
+    @GameTest(templateNamespace = "wayfolk_raised_road_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "legacy_raised_road_renovation")
+    public static void renovatesTheRecordedRaisedBoardwalk(GameTestHelper h) {
+        WayfolkTests.raisedRoadIsReplacedWithBottomSlabsAcrossReload(h);
+    }
 }

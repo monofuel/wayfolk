@@ -215,6 +215,22 @@ do
 end
 
 do
+  local steps={['2,63,1']=true}
+  local supply={item='oak_slab',held=3}
+  local road={id='workshop',block='oak_planks',route='1,64,1;2,63,1,birch_slab',
+    shoulder='1,64,2,spruce_planks',retained='-1,63,2,dirt_path',progress=2,state='complete',
+    steps=steps,slabSupply=supply}
+  local roads={road}
+  assert(nativeRecessRoads(roads) and road.state=='complete')
+  assert(nativeRecessRoads(roads,true))
+  assert(road.route=='1,63,1,oak_slab;2,63,1,birch_slab' and road.shoulder=='1,63,2,spruce_slab')
+  assert(road.retained=='-1,63,2,dirt_path' and road.block=='oak_slab')
+  assert(road.raised and road.recessed and road.progress==0 and road.state=='renovating')
+  assert(road.steps==steps and road.slabSupply==supply)
+  assert(not nativeRecessRoads(roads) and not nativeRecessRoads(roads,true))
+end
+
+do
   local band={lowFloor=63,highFloor=64}
   local road={source={x=1,y=64,z=2},block='oak_slab',surface='boardwalk'}
   local cells={['1,64,2']='grass_block',['1,63,2']='stone',['1,62,2']='stone'}

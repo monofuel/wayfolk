@@ -221,6 +221,36 @@ proc luaRoadFloorMatches(L: PState): cint {.cdecl.} =
   L.pushbool(L.roadFloorMatches(1, 2, kind, L.textField(2, "material")))
   1
 
+proc luaRecessRoads(L: PState): cint {.cdecl.} =
+  ## Find or record legacy plank renovations without changing the world or other saved work.
+  let apply = L.toBool(2)
+  var changed = false
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-1) == TTABLE:
+      let row = L.gettop()
+      if not apply:
+        if needsRoadRecession(L.recordedRoad(row)):
+          L.pushbool(true)
+          return 1
+      else:
+        let
+          material = L.optionalTextField(row, "block")
+          renovation = recessedRoadPlan(readRoadTiles([L.textField(row, "route")], material),
+            readRoadTiles([L.textField(row, "shoulder")], material),
+            readRoadTiles([L.textField(row, "retained")], material), material.get(""))
+        if renovation.isSome:
+          L.pushRecord(renovation.get())
+          let fields = L.gettop()
+          L.pushnil()
+          while L.next(fields) != 0:
+            L.setfield(row, L.toString(-2).cstring)
+          L.pop()
+          changed = true
+    L.pop()
+  L.pushbool(changed)
+  1
+
 proc roadPointField(L: PState, index: cint, name: cstring): Option[RouteCell] =
   ## Preserve an unavailable road link or source instead of guessing coordinates.
   if L.getfield(index, name) == TTABLE:
@@ -724,6 +754,7 @@ proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
+  L.register("nativeRecessRoads", luaRecessRoads)
   L.register("nativeRoadRestorations", luaRoadRestorations)
   L.register("nativeRecordRestoredRoadCell", luaRecordRestoredRoadCell)
   L.register("nativeFinishRoadRestorations", luaFinishRoadRestorations)

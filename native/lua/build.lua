@@ -2121,39 +2121,11 @@ end
 
 function settlement.recessRoads()
   local value=settlement.get()
-  local changed=false
-  for _,road in pairs(value.roads) do
-    local nodes=roadNodes(road)
-    local converted=false
-    local encoded={}
-    for _,node in ipairs(nodes) do
-      if node.block:match("_planks$") then
-        node.y=node.y-1
-        node.block=node.block:gsub("_planks$","_slab")
-        converted=true
-      end
-      encoded[#encoded+1]=node.x..","..node.y..","..node.z..","..node.block
-    end
-    if converted then
-      road.route=table.concat(encoded,";")
-      road.block=road.block:gsub("_planks$","_slab")
-      road.raised=true
-      road.recessed=true
-      road.state="renovating"
-      road.progress=0
-      changed=true
-    end
-  end
-  if changed then memory.set("settlement",value) end
+  if nativeRecessRoads(value.roads,true) then memory.set("settlement",value) end
 end
 
 function settlement.needsRecessing()
-  for _,road in pairs(settlement.get().roads or {}) do
-    for _,node in ipairs(roadNodes(road)) do
-      if node.block:match("_planks$") then return true end
-    end
-  end
-  return false
+  return nativeRecessRoads(settlement.get().roads or {})
 end
 
 local function recessibleGround(site,x,y,z)

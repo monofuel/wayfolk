@@ -58,6 +58,12 @@ type
     finished*, blocked*: bool
     raisedMaterial*, tool*: string
 
+  RaisedRoadRenovation* = object
+    route*, shoulder*, retained*: Option[string]
+    `block`*, state*: string
+    raised*, recessed*: bool
+    progress*: int
+
   RoadFloorEditKind* = enum
     roadEditGround = "replace road ground"
     roadEditRaised = "remove raised road"
@@ -225,6 +231,32 @@ proc roadGroundTool*(blockName: string): string =
 proc roadRaisedMaterial*(surface: string): string =
   ## Recover the original raised boardwalk material from the retained road surface.
   if surface.endsWith("_slab"): surface[0..^6] & "_planks" else: surface
+
+proc needsRoadRecession*(tiles: openArray[SavedRoadTile]): bool =
+  ## Mark a recorded road for renovation when its original raised planks remain planned.
+  for tile in tiles:
+    if tile.`block`.endsWith("_planks"): return true
+
+proc recessedRoadLane(tiles: openArray[SavedRoadTile]): Option[string] =
+  ## Lower only the plank cells in this lane, keeping all other positions and materials.
+  if not needsRoadRecession(tiles): return
+  var route = @tiles
+  for tile in route.mitems:
+    if tile.`block`.endsWith("_planks"):
+      dec tile.y
+      tile.`block` = tile.`block`[0..^8] & "_slab"
+  some(writeRoadTiles(route))
+
+proc recessedRoadPlan*(route, shoulder, retained: openArray[SavedRoadTile]; material: string): Option[RaisedRoadRenovation] =
+  ## Keep each lane distinct while retiring the raised boardwalk layout.
+  let
+    mainLane = recessedRoadLane(route)
+    sideLane = recessedRoadLane(shoulder)
+    oldLane = recessedRoadLane(retained)
+  if mainLane.isNone and sideLane.isNone and oldLane.isNone: return
+  let surface = if material.endsWith("_planks"): material[0..^8] & "_slab" else: material
+  some(RaisedRoadRenovation(route: mainLane, shoulder: sideLane, retained: oldLane,
+    `block`: surface, state: "renovating", raised: true, recessed: true))
 
 proc roadRecession*(slab, above, floor: string, raised: bool): RoadRecession =
   ## Identify the original raised plank, finished surface, and required floor tool.
