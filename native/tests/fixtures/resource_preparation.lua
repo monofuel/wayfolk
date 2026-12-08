@@ -966,9 +966,27 @@ do
     opened={{x=1,y=64,z=3,block='stone',marker=true}},steps=0,stand={x=0.5,y=64,z=3.5}}
   local pick={slot=1,item='stone_pickaxe',damage=1,maxDamage=131,custom=false,count=1}
   assert(nativeAccessCutFitsPlan(dig))
+  local stair={dig=dig}
+  local face,cursor=nativePlanAccessFace(stair,dig)
+  assert(face~=dig.cells[1] and face.x==cut.x and face.y==cut.y and face.z==cut.z and cursor==1)
+  assert(nativeCheckAccessFace(stair,dig,face,cursor,{block='stone'},cut)=='continue')
+  assert(nativeCheckAccessFace(stair,dig,face,cursor,{block='cave_air'},cut)=='reconcile')
+  local action,reason=nativeCheckAccessFace(stair,dig,face,cursor,{block='granite'},cut)
+  assert(not action and reason=='the retained access cut changed to another block')
+  action,reason=nativeCheckAccessFace(stair,dig,face,cursor,nil,cut)
+  assert(not action and reason=='the retained access cut is unavailable')
+  dig.pending={x=cut.x,y=cut.y,z=cut.z,block=cut.block}
+  assert(not nativeCheckAccessFace(stair,dig,face,cursor,{block='air'},cut))
+  dig.pending=cut
   dig.index=2
-  assert(not nativeAccessCutFitsPlan(dig))
+  assert(not nativeAccessCutFitsPlan(dig) and not nativeCheckAccessFace(stair,dig,face,cursor,{block='air'},cut))
+  local wrongFace,wrongCursor=nativePlanAccessFace(stair,dig)
+  assert(not nativeCheckAccessFace(stair,dig,wrongFace,wrongCursor,{block='air'},cut))
   dig.index=1
+  dig.cells[1].z=nil
+  assert(not nativePlanAccessFace(stair,dig) and not nativeCheckAccessFace(stair,dig,face,cursor,{block='air'},cut))
+  dig.cells[1].z=cut.z
+  assert(not nativeCheckAccessFace({},dig,face,cursor,{block='air'},cut))
   assert(nativeApplyAccessOpening(dig,cut,nil,{pick})=='the retained access cut is unavailable')
   assert(nativeApplyAccessOpening(dig,cut,{block='granite'},{pick})=='the retained access cut changed to another block')
   pick.slot=2
@@ -977,6 +995,7 @@ do
   pick.slot=1
   local issue,applied=nativeApplyAccessOpening(dig,cut,{block='air'},{pick})
   assert(issue=='' and applied and dig.pending==nil and #dig.opened==2)
+  assert(nativeCheckAccessFace(stair,dig,face,cursor,{block='air'},nil)=='continue')
   assert(dig.opened[1].marker and dig.opened[2].x==2 and dig.opened[2].block=='stone')
   assert(dig.index==1 and dig.steps==0 and dig.stand.x==0.5)
   issue,applied=nativeApplyAccessOpening(dig,cut,{block='air'},{pick})

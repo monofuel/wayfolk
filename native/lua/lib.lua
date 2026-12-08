@@ -2317,9 +2317,9 @@ end
 
 -- Reconcile one already issued access cut before any new excavation. Access
 -- is not ore yield; desired resources still need the extraction receipt.
-function goalSkills.resolveAccess(request,search,persist,observed)
+function goalSkills.resolveAccess(request,search,persist,observed,expectedCut)
   local dig=search.dig
-  local cut=dig and dig.pending
+  local cut=expectedCut or (dig and dig.pending)
   if not cut then return true end
   local view,why=observed
   if not view then view,why=inspectBlock(cut.x,cut.y,cut.z) end
@@ -2327,6 +2327,7 @@ function goalSkills.resolveAccess(request,search,persist,observed)
   local issue=nativeAccessCutIssue(cut,view)
   if issue~='' then return false,issue end
   local inventory=inspectInventory()
+  if search.dig~=dig then return false,'the retained access stair changed during observation' end
   local issue,applied=nativeApplyAccessOpening(dig,cut,view,inventory and inventory.items)
   if issue~='' then return false,issue end
   if not applied then return true end
@@ -2345,13 +2346,15 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
   local dig,created=nativeProspectStair(search,me)
   if not dig then return false,'prospecting needs observed grounded footing' end
   if created then persist(request) end
-  if dig.pending then
-    local seen,why=inspectBlock(dig.pending.x,dig.pending.y,dig.pending.z)
+  local pending=dig.pending
+  if pending then
+    local p,index=nativePlanAccessFace(search,dig)
+    if not p or not nativeAccessCutFitsPlan(dig) then return false,'the retained access cut no longer matches its planned cell' end
+    local seen,why=inspectBlock(p.x,p.y,p.z)
     if not seen then return false,why or 'the retained access cut is unavailable' end
-    if nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
-      return goalSkills.resolveAccess(request,search,persist,seen)
-    end
-    if not nativeAccessCutFitsPlan(dig) then return false,'the retained access cut no longer matches its planned cell' end
+    local face,why=nativeCheckAccessFace(search,dig,p,index,seen,pending)
+    if not face then return false,why end
+    if face=='reconcile' then return goalSkills.resolveAccess(request,search,persist,seen,pending) end
   end
   if not dig.cells then
     local protection=settlement.protection(settlement.get())
@@ -2373,8 +2376,9 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
     end
     if not dig.cells then return false,'no dry stable unprotected adjacent staircase fits the bounded search' end
   end
-  while dig.index<=#dig.cells do
-    local p=dig.cells[dig.index]
+  while true do
+    local p,index=nativePlanAccessFace(search,dig)
+    if not p then break end
     local seen,why=inspectBlock(p.x,p.y,p.z)
     if not seen then return false,why end
     -- A finished stair may have already carried the actor down from its old stance.
@@ -2383,9 +2387,9 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       seen,why=inspectBlock(p.x,p.y,p.z)
       if not seen then return false,why end
     end
-    if dig.pending and nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
-      return goalSkills.resolveAccess(request,search,persist,seen)
-    end
+    local face,why=nativeCheckAccessFace(search,dig,p,index,seen,pending)
+    if not face then return false,why end
+    if face=='reconcile' then return goalSkills.resolveAccess(request,search,persist,seen,pending) end
     local action=nativeAccessAction(dig,seen)
     if action=='refuseHiddenFace' then return false,'the next access face is not actually visible from the reached standing cell' end
     if action=='refuseUnsafeFace' then return false,'the next natural access face is no longer safe' end
@@ -2396,9 +2400,9 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'cannot return to the prepared access face' end
       seen,why=inspectBlock(p.x,p.y,p.z)
       if not seen then return false,why or 'the access face is unavailable after preparation' end
-      if dig.pending and nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
-        return goalSkills.resolveAccess(request,search,persist,seen)
-      end
+      local face,why=nativeCheckAccessFace(search,dig,p,index,seen,pending)
+      if not face then return false,why end
+      if face=='reconcile' then return goalSkills.resolveAccess(request,search,persist,seen,pending) end
       local prepared=nativePreparedAccessFace(seen)
       if not prepared then return false,'the access face changed during preparation' end
       local tool=mining.carriedTool(seen.requiresTool and seen.harvestTools or mining.prospectTools)
@@ -2419,7 +2423,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       else _,blocked=mining.breakBlock(p.x,p.y,p.z,seen.block,300,seen.harvestTools,nil,'opening goal access',nil,bindTool) end
       local view=inspectBlock(p.x,p.y,p.z)
       if not airBlock(view) then return false,blocked or 'the natural access face did not open' end
-      return goalSkills.resolveAccess(request,search,persist,view)
+      return goalSkills.resolveAccess(request,search,persist,view,cut)
     end
     persist(request)
   end

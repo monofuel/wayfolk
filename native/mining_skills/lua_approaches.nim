@@ -206,20 +206,81 @@ proc luaAccessCutIssue(L: PState): cint {.cdecl.} =
   L.pushstring(accessCutIssue(L.observedAccessCut(1, 2)))
   1
 
+proc retainedAccessCell(L: PState, index: cint): Option[TerrainCell] =
+  ## Incomplete saved or observed coordinates cannot identify the physical face.
+  if L.kind(index) != TTABLE: return
+  let x = L.intField(index, "x")
+  let y = L.intField(index, "y")
+  let z = L.intField(index, "z")
+  if x.isSome and y.isSome and z.isSome: some((x.get(), y.get(), z.get())) else: none(TerrainCell)
+
 proc plannedAccessCell(L: PState, dig: cint): Option[TerrainCell] =
   ## Read the original current cell without advancing the retained staircase.
   let top = L.gettop()
   defer: L.settop(top)
   let index = L.intField(dig, "index").get(0)
   if index > 0 and L.getfield(dig, "cells") == TTABLE and L.geti(-1, index) == TTABLE:
-    return some(L.cellAt(L.gettop()))
+    return L.retainedAccessCell(L.gettop())
 
 proc luaAccessCutFitsPlan(L: PState): cint {.cdecl.} =
   ## Only resume a solid pending cut at the staircase's original current cell.
   discard L.getfield(1, "pending")
-  let pending = L.gettop()
-  L.pushbool(L.kind(pending) == TTABLE and L.plannedAccessCell(1) == some(L.cellAt(pending)))
+  let pending = L.retainedAccessCell(L.gettop())
+  L.pushbool(pending.isSome and L.plannedAccessCell(1) == pending)
   1
+
+proc currentStair(L: PState, search, dig: cint): bool =
+  ## Check that observations still belong to the same retained staircase.
+  result = L.getfield(search, "dig") == TTABLE and L.rawEqual(-1, dig) != 0
+  L.pop()
+
+proc luaPlanAccessFace(L: PState): cint {.cdecl.} =
+  ## Freeze the next observation coordinate and cursor before a physical walk or inspection.
+  if not L.currentStair(1, 2): return 0
+  let cell = L.plannedAccessCell(2)
+  if cell.isNone: return 0
+  let (x, y, z) = cell.get()
+  L.pushRecord(AccessPosition(x: x, y: y, z: z))
+  L.pushinteger(L.intField(2, "index").get())
+  2
+
+proc accessFaceDecision(L: PState, dig, observed: cint): cint =
+  ## Reconcile only observations of the exact pending face. A new face can be observed independently.
+  let cell = L.plannedAccessCell(dig)
+  if L.getfield(dig, "pending") == TNIL:
+    L.pushstring("continue")
+    return 1
+  let pending = L.gettop()
+  if cell.isNone or cell != L.retainedAccessCell(pending):
+    L.pushnil()
+    L.pushstring("the retained access cut no longer matches its planned cell")
+    return 2
+  let state = L.observedAccessCut(pending, observed)
+  case state
+  of accessCutIntact: L.pushstring("continue")
+  of accessCutOpen: L.pushstring("reconcile")
+  of accessCutChanged, accessCutUnobserved:
+    L.pushnil()
+    L.pushstring(accessCutIssue(state))
+    return 2
+  1
+
+proc luaCheckAccessFace(L: PState): cint {.cdecl.} =
+  ## Revalidate the face and cursor after yielding for the observation or tool preparation.
+  let planned = L.retainedAccessCell(3)
+  if planned.isNone or not L.currentStair(1, 2) or L.intField(2, "index") != some(L.toInt(4).int) or
+      L.plannedAccessCell(2) != planned:
+    L.pushnil()
+    L.pushstring("the retained access face changed during observation")
+    return 2
+  if L.gettop() >= 6:
+    discard L.getfield(2, "pending")
+    if L.rawEqual(-1, 6) == 0:
+      L.pushnil()
+      L.pushstring("the retained access cut changed during observation")
+      return 2
+    L.pop()
+  L.accessFaceDecision(2, 5)
 
 proc accessOpeningResult(L: PState, issue: string; applied = false): cint =
   ## Tell the actor whether this call committed a cut and left drops to collect.
@@ -695,6 +756,8 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeAccessCutState", luaAccessCutState)
   L.register("nativeAccessCutIssue", luaAccessCutIssue)
   L.register("nativeAccessCutFitsPlan", luaAccessCutFitsPlan)
+  L.register("nativePlanAccessFace", luaPlanAccessFace)
+  L.register("nativeCheckAccessFace", luaCheckAccessFace)
   L.register("nativeApplyAccessOpening", luaApplyAccessOpening)
   L.register("nativeBeginProspectOpening", luaBeginProspectOpening)
   L.register("nativeFinishProspectOpening", luaFinishProspectOpening)
