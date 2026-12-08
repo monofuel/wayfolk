@@ -1932,32 +1932,22 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     if not ok then return false,why end
   end
   local function matches(seen,p,selecting)
-    if exposedStone and ((selecting and seen.visible~=true) or
-        settlement.protected({x0=p.x,x1=p.x,z0=p.z,z1=p.z})) then return false end
-    if structureStone then
-      local b=request.structurePlan.bounds
-      if p.x>=b[1] and p.x<=b[4] and p.z>=b[3] and p.z<=b[6] then return false end
-    end
-    return goalSkills.resourceMatches(a.step.item,seen,true)
+    return nativeResourceMaterialSite(a.step.item,seen,p,selecting,
+      structureStone and request.structurePlan,settlement.protected)
   end
   -- Static passage discovery intentionally excludes doors. A resource goal
   -- starting in a known room first uses its existing normal doorway route;
   -- protected floors are never a substitute exit or excavation site.
   if not a.returning and not a.step.mineOrigin then
-    for _,building in pairs(settlement.get().buildings or {}) do
-      local p,e,plan=building.footprint,building.entrance,building.plan
-      if p and e and plan and plan.doorX and plan.doorZ and
-          me.x>=p.x0 and me.x<p.x1+1 and me.z>=p.z0 and me.z<p.z1+1 and math.abs(me.y-e.y)<=3 then
-        local inner=goalSkills.insideDoor(building)
-        if not goalSkills.searchInside(a.origin,e) then return false,'the recorded building exit is outside the resource search domain' end
-        -- Match approachBuilding: normal pathfinding observes the actual
-        -- floor (including slabs); the walking receipt records reached feet.
-        local ok,why=move(inner.x+.5,inner.z+.5,.2,400)
-        if not ok then return false,why or 'the known inner doorway is unreachable' end
-        ok,why=move(e.x+.5,e.z+.5,.2,600)
-        if not ok then return false,why or 'the known building exit is unreachable' end
-        break
-      end
+    local inner,exit,issue=nativeResourceDeparture(settlement.get().buildings,me,a.origin,
+      goalSkills.searchRange,goalSkills.searchDepth)
+    if issue then return false,issue end
+    if inner then
+      -- Leave the floor height to the actual path so slabs remain walkable.
+      local ok,why=move(inner.x+.5,inner.z+.5,.2,400)
+      if not ok then return false,why or 'the known inner doorway is unreachable' end
+      ok,why=move(exit.x+.5,exit.z+.5,.2,600)
+      if not ok then return false,why or 'the known building exit is unreachable' end
     end
   end
   -- Enclosing work may approach its own site again after a reload. Resume

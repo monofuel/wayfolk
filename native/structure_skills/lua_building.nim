@@ -4,7 +4,7 @@ import
   std/[options, sets, strformat, tables],
   ../[lua53, lua_fields, structure_skills, terrain_skills, tree_skills],
   ../terrain_skills/lua_box,
-  ../navigation/passage_search,
+  ../navigation/[passage_search, recorded_route_lua, resource_search],
   ../observations/queries,
   ../storage_skills/physical_chests,
   ../tree_skills/ground,
@@ -201,6 +201,46 @@ proc luaInsideEntrance(L: PState): cint {.cdecl.} =
   ## Share the same doorway waypoint between navigation and layout.
   L.pushBuildingCell(L.inwardCell(1))
   1
+
+proc recordedDeparture(L: PState, building: cint, feet: Feet):
+    tuple[inner: Option[TerrainCell], outer: TerrainCell] =
+  ## Match the first room with an existing planned and observed doorway.
+  if L.kind(building) != TTABLE: return
+  let top = L.gettop()
+  defer: L.settop(top)
+  if L.getfield(building, "plan") != TTABLE or L.intField(-1, "doorX").isNone or
+      L.intField(-1, "doorZ").isNone: return
+  if L.getfield(building, "entrance") != TTABLE: return
+  if L.observedRoutePoint(-1).isNone: return
+  result.outer = L.surveyedCell(-1)
+  if L.getfield(building, "footprint") == TTABLE:
+    result.inner = roomDeparture(feet, L.footprint(-1), result.outer)
+
+proc luaResourceDeparture(L: PState): cint {.cdecl.} =
+  ## Give the walker the known doorway without fixing the height of either reached floor.
+  let point = L.observedRoutePoint(2)
+  if L.kind(1) == TTABLE and point.isSome:
+    let p = point.get()
+    let feet = Feet(x: p.x, y: p.y, z: p.z)
+    L.pushnil()
+    while L.next(1) != 0:
+      let departure = L.recordedDeparture(L.gettop(), feet)
+      L.pop()
+      if departure.inner.isNone: continue
+      let (x, y, z) = departure.outer
+      let origin = L.observedRoutePoint(3)
+      if origin.isSome:
+        let anchor = origin.get()
+        if resourceInside(Feet(x: x.float, y: y.float, z: z.float),
+            Feet(x: anchor.x, y: anchor.y, z: anchor.z), L.toNumber(4), L.toNumber(5)):
+          L.pushBuildingCell(departure.inner)
+          L.pushBuildingCell(some(departure.outer))
+          return 2
+      L.pushnil()
+      L.pushnil()
+      L.pushstring("the recorded building exit is outside the resource search domain")
+      return 3
+  0
 
 proc luaFurniturePoint(L: PState): cint {.cdecl.} =
   ## Keep the preferred point unless it obstructs the way in or another fixture.
@@ -573,6 +613,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeHouseInside", luaInside)
   L.register("nativeHouseDoorInward", luaDoorInward)
   L.register("nativeInsideEntrance", luaInsideEntrance)
+  L.register("nativeResourceDeparture", luaResourceDeparture)
   L.register("nativeFurniturePoint", luaFurniturePoint)
   L.register("nativeFurniturePlan", luaFurniturePlan)
   L.register("nativeWorkstationSites", luaWorkstationSites)

@@ -1,4 +1,41 @@
 do
+  local room={plan={doorX=2,doorZ=4},
+    footprint={x0=2,x1=8,z0=1,z1=7},entrance={x=1,y=64,z=4}}
+  local buildings={home=room}
+  local feet={x=8.75,y=63.5,z=4.5}
+  local inner,outer=nativeResourceDeparture(buildings,feet,{x=5.5,y=64,z=4.5},96,96)
+  assert(inner.x==3 and inner.y==64 and inner.z==4 and outer.x==1 and outer.z==4)
+  assert(not nativeResourceDeparture(buildings,{x=9,y=63.5,z=4.5},feet,96,96))
+  assert(not nativeResourceDeparture(buildings,{x=8.75,y=60,z=4.5},feet,96,96))
+  local departed,_,issue=nativeResourceDeparture(buildings,feet,{x=105,y=64,z=4},96,96)
+  assert(not departed and issue=='the recorded building exit is outside the resource search domain')
+
+  local stone={block='stone',oreDrops={'cobblestone'}}
+  local source={x=11,y=63,z=5}
+  local structure={bounds={2,64,1,8,66,7}}
+  local protected=false
+  local function observedProtection(column)
+    assert(column.x0==source.x and column.x1==source.x and column.z0==source.z and column.z1==source.z)
+    return protected
+  end
+  assert(not nativeResourceMaterialSite('cobblestone',stone,source,true,structure,observedProtection))
+  assert(nativeResourceMaterialSite('cobblestone',stone,source,false,structure,observedProtection))
+  stone.visible=true
+  assert(nativeResourceMaterialSite('cobblestone',stone,source,true,structure,observedProtection))
+  protected=true
+  assert(not nativeResourceMaterialSite('cobblestone',stone,source,true,structure,observedProtection))
+  assert(not nativeResourceMaterialSite('cobblestone',stone,source,false,structure,observedProtection))
+  protected=false
+  source.x=8
+  assert(not nativeResourceMaterialSite('cobblestone',stone,source,true,structure,observedProtection),
+    'source below the exact building column is still part of its support')
+  local gold={block='gold_ore',oreKinds={'gold'},oreDrops={'raw_gold'}}
+  local function noStoneCheck() error('ore is not subject to the exposed stone rule') end
+  assert(nativeResourceMaterialSite('raw_gold',gold,source,true,nil,noStoneCheck))
+  gold.oreDrops=nil
+  assert(not nativeResourceMaterialSite('raw_gold',gold,source,true,nil,noStoneCheck))
+end
+do
   local owner={id=37,materialOrigin={x=1.5,y=64,z=2.5,grounded=true}}
   local output={station={cell={x=-1,y=65,z=4},stand={x=-.5,y=64.98,z=3.5}}}
   local feet={x=-2.25,y=65,z=4.5,onGround=true}

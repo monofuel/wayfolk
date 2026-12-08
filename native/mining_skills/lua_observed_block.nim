@@ -5,7 +5,8 @@ import
   ../[lua53, lua_fields, lua_values, terrain_skills, work_requests],
   ../navigation/[passage_search, recorded_route_lua, resource_search],
   ../observations/mining_requests,
-  ../terrain_skills/pickup,
+  ../structure_skills/[building, protection],
+  ../terrain_skills/[lua_box, pickup],
   ./[block_break, observed_block, ore_kinds, receipts]
 
 proc observedFlag(L: PState, index: cint, key: cstring): Option[bool] =
@@ -181,6 +182,37 @@ proc resourceCell(L: PState, index: cint): Option[TerrainCell] =
   let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
   if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
 
+proc protectedMaterialColumn(L: PState, observer: cint, cell: TerrainCell): bool =
+  ## Read the current settlement protection for this exact stone column.
+  let (x, z) = (cell.x.float, cell.z.float)
+  L.pushvalue(observer)
+  L.pushRecord(HorizontalBounds(x0: x, x1: x, z0: z, z1: z))
+  let issue = L.call(1, 1)
+  if issue != "": raise newException(LuaError, issue)
+  result = L.toBool(-1)
+  L.pop()
+
+proc luaResourceMaterialSite(L: PState): cint {.cdecl.} =
+  ## Admit the observed drop only from a source outside the work it would supply.
+  L.pushbool(false)
+  let item = L.toString(1)
+  let position = L.resourceCell(3)
+  if position.isNone or not L.readMineral(2).matchesResourceInput(item, true): return 1
+  let cell = position.get()
+  if item == "cobblestone" and
+      ((L.toBool(4) and not L.boolField(2, "visible")) or L.protectedMaterialColumn(6, cell)):
+    return 1
+  if L.kind(5) == TTABLE:
+    if L.getfield(5, "bounds") != TTABLE:
+      raise newException(LuaError, "the structure material footprint is unavailable")
+    let volume = L.readBounds(L.absIndex(-1))
+    let area = HorizontalBounds(x0: volume.low.x.float, x1: volume.high.x.float,
+      z0: volume.low.z.float, z1: volume.high.z.float)
+    L.pop()
+    if area.containsColumn(cell.x.float, cell.z.float, 0): return 1
+  L.pushbool(true)
+  1
+
 proc reservedResourceCell(L: PState, request: cint, cell: TerrainCell): bool =
   if L.getfield(request, "reservedBlocks") == TTABLE:
     discard L.getfield(-1, cell.passageKey().cstring)
@@ -246,6 +278,7 @@ proc registerMineralObservations*(L: PState) =
   L.register("nativeExplicitMiningFace", luaExplicitMiningFace)
   L.register("nativeResourcePatterns", luaResourcePatterns)
   L.register("nativeMatchesResourceInput", luaMatchesResourceInput)
+  L.register("nativeResourceMaterialSite", luaResourceMaterialSite)
   L.register("nativeResourceCandidateEligible", luaResourceCandidateEligible)
   L.register("nativeReservedResourceCell", luaReservedResourceCell)
   L.register("nativeResourceFace", luaResourceFace)

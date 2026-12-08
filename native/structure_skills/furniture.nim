@@ -10,12 +10,21 @@ type FurnitureCell* = object
   item*: string
   category*: Option[string]
 
+const RoomEntranceHeightTolerance = 3.0
+
 proc insideEntrance*(outer: TerrainCell, bounds: Footprint): TerrainCell =
   ## Reserve the first cell after crossing the recorded doorway.
   let
     x = if outer.x < bounds.x0: bounds.x0 + 1 elif outer.x > bounds.x1: bounds.x1 - 1 else: outer.x
     z = if outer.z < bounds.z0: bounds.z0 + 1 elif outer.z > bounds.z1: bounds.z1 - 1 else: outer.z
   (x, outer.y, z)
+
+proc roomDeparture*(feet: Feet, bounds: Footprint, entrance: TerrainCell): Option[TerrainCell] =
+  ## Use the recorded doorway when the actor is in the room, including fractional floors.
+  if feet.x >= bounds.x0.float and feet.x < (bounds.x1 + 1).float and
+      feet.z >= bounds.z0.float and feet.z < (bounds.z1 + 1).float and
+      abs(feet.y - entrance.y.float) <= RoomEntranceHeightTolerance:
+    return some(insideEntrance(entrance, bounds))
 
 proc furniturePosition*(plan: BuildingPlan, entrance, preferred: TerrainCell,
     occupied: openArray[TerrainCell]): Option[TerrainCell] =
