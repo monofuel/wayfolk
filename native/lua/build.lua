@@ -851,22 +851,9 @@ local function surveyBlocked(category,reason)
   memory.set("storage_expansion_blocked",blocked)
 end
 
--- Managed cells a new chest must never take, even while their block is
--- missing: planned building furniture, stations and the Drop Off.
--- Values name the expected block.
 local function storageReservedCells()
-  local cells={}
-  local function add(c,item) if c and c.x and c.y and c.z then cells[c.x..","..c.y..","..c.z]=item end end
-  for _,entry in pairs(settlement.get().buildings) do
-    for _,cell in ipairs(entry.furniture or {}) do add(cell,cell.item or "furniture") end
-  end
-  add(memory.get("crafting_table"),"crafting_table"); add(memory.get("furnace"),"furnace")
-  local dropOff=memory.get("drop_off")
-  if dropOff then
-    add(dropOff,"chest")
-    if dropOff.x2 then add({x=dropOff.x2,y=dropOff.y,z=dropOff.z},"chest") end
-  end
-  return cells
+  return nativeStorageExpansionReservations(settlement.get().buildings,memory.get("crafting_table"),
+    memory.get("furnace"),memory.get("drop_off"))
 end
 
 local function changeStorageSite(pending,reason,failedAttempt)
@@ -911,14 +898,7 @@ local function adoptStorage(pending,view)
   local entry=registry.buildings[pending.building]
   if entry then
     entry.furniture=entry.furniture or {}
-    local listed=false
-    for _,cell in ipairs(entry.furniture) do
-      if cell.x==pending.x and cell.y==pending.y and cell.z==pending.z then listed=true end
-    end
-    if not listed then
-      entry.furniture[#entry.furniture+1]={x=pending.x,y=pending.y,z=pending.z,item="chest",category=pending.category}
-    end
-    memory.set("settlement",registry)
+    if nativeAdoptStorageExpansionFurniture(entry.furniture,pending) then memory.set("settlement",registry) end
   end
   storage.queueLabel(pending.category,pending,"new storage needs a label")
   surveyBlocked(pending.category,nil)
@@ -984,12 +964,10 @@ local function planStorageSite(category,chests)
       if site:scan(p.x0,p.floorY,p.z0,p.x1,p.floorY+3,p.z1) then
         for _,candidate in ipairs(nativeStorageExpansionSites(site.cells,p,reserved,chests,me)) do
           local cell=candidate.cell
-          local x,y,z=cell.x,cell.y,cell.z
-          local lower=candidate.raised and inspectBlock(x,y-1,z)
-          if not candidate.raised or lower and lower.block=="chest" and lower.containerSlots==27 and lower.items then
-            local pending={schema=1,category=category,building=entry.id,x=x,y=y,z=z,stand=candidate.stand,
-              floor=candidate.floor,raised=candidate.raised or nil,phase="planned",labelsComplete=memory.get("storage_labeled")}
-            if group and group~="unhoused" and storage.capacityPoolGroup(category,entry.id)~=group then pending.overflowFrom=group end
+          local lower=candidate.raised and inspectBlock(cell.x,cell.y-1,cell.z)
+          local pending=nativeStorageExpansionPlan(candidate,category,entry.id,lower,group,
+            group and storage.capacityPoolGroup(category,entry.id),memory.get("storage_labeled"))
+          if pending then
             memory.set("storage_expansion",pending)
             surveyBlocked(category,nil)
             return pending
@@ -1084,7 +1062,7 @@ function storage.expand(category,replanned)
     local site=Site.new()
     if pending.raised then
       local lower=inspectBlock(pending.x,pending.y-1,pending.z)
-      if not lower or lower.block~="chest" or lower.containerSlots~=27 or not lower.items then return nil,"storage support changed",true end
+      if not nativeStorageExpansionSupport(lower) then return nil,"storage support changed",true end
     end
     if not site:scan(pending.x-2,pending.raised and pending.y-2 or pending.y-1,pending.z-2,pending.x+2,pending.y+2,pending.z+2) then
       return nil,"cannot recheck storage site"

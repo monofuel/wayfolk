@@ -4,7 +4,8 @@ import
   std/[algorithm, options, tables],
   ../terrain_skills,
   ../structure_skills/building,
-  chest_places
+  ../terrain_skills/survey_windows,
+  ./chest_places
 
 type
   ExpansionRoom* = object
@@ -16,7 +17,48 @@ type
     floor*: string
     raised*: bool
 
+  ExpansionFurniture* = object
+    x*, y*, z*: int
+    item*, category*: string
+
+  ExpansionPlan* = object
+    schema*: int
+    category*, building*, floor*, phase*: string
+    x*, y*, z*: int
+    stand*: ChestCell
+    raised*, labelsComplete*: Option[bool]
+    overflowFrom*: Option[string]
+
 const Sides = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+proc expansionReservations*(fixtures: openArray[ExpansionFurniture]): Table[string, string] =
+  ## Keep planned furniture cells available to their original fixtures.
+  for fixture in fixtures:
+    let key = surveyCellKey((fixture.x, fixture.y, fixture.z))
+    result[key] = if fixture.item == "": "furniture" else: fixture.item
+
+proc expansionSupport*(blockName: string, slots: int, observedInventory: bool): bool =
+  ## Check that the lower chest is a real, readable single chest.
+  blockName == "chest" and slots == 27 and observedInventory
+
+proc expansionPlan*(site: ExpansionSite, category, building, sourcePool, destinationPool: string,
+    supported: bool, labelsComplete: Option[bool]): Option[ExpansionPlan] =
+  ## Retain the observed site and record an overflow link only after placement.
+  if site.raised and not supported: return
+  var plan = ExpansionPlan(schema: 1, phase: "planned", category: category, building: building,
+    x: site.cell.x, y: site.cell.y, z: site.cell.z, stand: site.stand, floor: site.floor,
+    labelsComplete: labelsComplete)
+  if site.raised: plan.raised = some(true)
+  if sourcePool notin ["", "unhoused"] and sourcePool != destinationPool:
+    plan.overflowFrom = some(sourcePool)
+  some(plan)
+
+proc placedExpansionFurniture*(fixtures: openArray[ExpansionFurniture], cell: ChestCell,
+    category: string): Option[ExpansionFurniture] =
+  ## Adopt an already confirmed chest once, keeping any existing entry at that cell.
+  for fixture in fixtures:
+    if (fixture.x, fixture.y, fixture.z) == (cell.x, cell.y, cell.z): return
+  some(ExpansionFurniture(x: cell.x, y: cell.y, z: cell.z, item: "chest", category: category))
 
 proc solid(room: ExpansionRoom, cell: TerrainCell): bool =
   ## Interpret solid blocks consistently with the placement adapter.

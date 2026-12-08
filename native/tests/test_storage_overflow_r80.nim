@@ -8,7 +8,8 @@ if paramCount()==0:
       "pool-linked", "pool-unlinked", "pool-other-category", "pool-private", "pool-cycle", "pool-missing", "pool-cold",
       "chest-plain", "chest-reserved", "chest-custom-only", "chest-unknown", "chest-hotbar",
       "stacked", "stack-ceiling", "stack-unknown", "stack-changed",
-      "capacity-visible-full", "capacity-unobserved-full", "capacity-unreachable-spare", "retry-category"]:
+      "capacity-visible-full", "capacity-unobserved-full", "capacity-unreachable-spare", "retry-category",
+      "expansion-records"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -31,6 +32,33 @@ w.write(folkSlot(0)+FolkPosY,64.0)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
 let scenario=paramStr(1)
+if scenario=="expansion-records":
+  discard lua("""
+  local fixtures={{x=1,y=64,z=2,item='chest',category='food',note='preserve'}}
+  local reserved=nativeStorageExpansionReservations({home={furniture=fixtures}},
+    {x=4,y=64,z=2},{x=5,y=64,z=2},{x=6,x2=7,y=64,z=2})
+  assert(reserved['1,64,2']=='chest' and reserved['4,64,2']=='crafting_table' and reserved['5,64,2']=='furnace')
+  assert(reserved['6,64,2']=='chest' and reserved['7,64,2']=='chest')
+  local site={cell={x=1,y=65,z=2},stand={x=2,y=64,z=2},floor='chest',raised=true}
+  local lower={block='chest',containerSlots=27,items={}}
+  assert(nativeStorageExpansionSupport(lower))
+  assert(not nativeStorageExpansionSupport({block='chest',containerSlots=27}))
+  assert(not nativeStorageExpansionPlan(site,'food','annex',{block='chest',containerSlots=54,items={}},'home','annex'))
+  local upper=nativeStorageExpansionPlan(site,'food','annex',lower,'home','annex',true)
+  assert(upper.schema==1 and upper.phase=='planned' and upper.building=='annex' and upper.category=='food')
+  assert(upper.raised and upper.overflowFrom=='home' and upper.labelsComplete and upper.stand.y==64)
+  site.raised=false
+  local localPlan=nativeStorageExpansionPlan(site,'food','home',nil,'home','home')
+  assert(not localPlan.raised and not localPlan.overflowFrom and not localPlan.labelsComplete)
+  assert(not nativeAdoptStorageExpansionFurniture(fixtures,upper) and #fixtures==1)
+  upper.phase='placed'
+  assert(nativeAdoptStorageExpansionFurniture(fixtures,upper) and #fixtures==2)
+  assert(not nativeAdoptStorageExpansionFurniture(fixtures,upper) and #fixtures==2)
+  assert(fixtures[1].note=='preserve' and fixtures[2].y==65 and fixtures[2].category=='food')
+  """)
+  policy.shutdown()
+  echo "PASS ",scenario
+  quit(0)
 if scenario=="retry-category":
   discard lua("""
   local plan={phase='planned',category='food',x=1,y=64,z=2}
