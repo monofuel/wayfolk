@@ -444,16 +444,23 @@ public class MiningApproachTests {
             if(state.equals("blocked")) h.fail("ordinary raw iron goal blocked: "+WayfolkTests.lua(name,"memory.get('requests')[2].error"));
             var cutStage = WayfolkTests.lua(name, """
                 local r=(memory.get('requests') or {})[2];local s=r and r.discovery and r.discovery.step
-                return s and s.cut and s.cut.stage
+                local cut=s and s.cut
+                if cut and cut.stage=='breaking' and me.mining>0 and cut.toolSlot==2 then return 'live_swing' end
+                return cut and cut.stage
                 """);
-            if (!reload[0] && cutStage.equals(named ? "pickup" : "breaking")) {
+            if (!reload[0] && cutStage.equals(named ? "pickup" : "live_swing")) {
                 if (named) {
                     var fresh = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(target).inflate(2),
                         item -> item.getItem().is(Items.RAW_IRON) && item.getItem().getCount() == 1);
                     h.assertTrue(h.getLevel().getBlockState(target).isAir() && fresh.size() == 1
                         && WayfolkTests.count(name, Items.RAW_IRON) == 4, "reload did not catch the real uncollected ore");
+                } else {
+                    h.assertBlockPresent(Blocks.IRON_ORE, ore);
+                    var cuttingPick = folk.getInventory().getItem(2);
+                    h.assertTrue(cuttingPick.is(Items.IRON_PICKAXE) && cuttingPick.getDamageValue() == 0,
+                        "the original bag pick was changed before the interrupted swing");
                 }
-                h.assertTrue(ReloadCoordinator.request(named ? "native" : "lua").startsWith("reload requested"),
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),
                     "mining recovery reload did not start");
                 reload[0] = true;
             }
@@ -501,6 +508,8 @@ public class MiningApproachTests {
                     && p.get("x").getAsInt()==at.getX() && p.get("y").getAsInt()==at.getY() && p.get("z").getAsInt()==at.getZ(),
                     "the exact destination is missing from the typed receipt");
                 System.out.println("PASS fresh raw iron recovered after post-cut native reload and delivered to Blue Crate");
+            } else {
+                System.out.println("PASS actual mid-cut native reload with the ordinary bag pick and one delivered iron");
             }
             System.out.println("PASS companion private iron detour, actual reload, exact fresh break and storage, protected floor and old stock retained");
             Folks.despawn(h.getLevel().getServer(),name);
