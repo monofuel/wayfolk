@@ -2458,9 +2458,9 @@ end
 
 function goalSkills.settleToolPreparation()
   local _,work=jobs.toolPreparation()
-  if work and not (work.toolAcquisition and not work.toolAcquisition.returned) and
-      tools.observe() and (crafting.plainCount(work.item) or -1)>=work.plainTarget and
-      countItem('^'..work.item..'$')>=work.target then jobs.toolPreparation(nil,true) end
+  local item=nativeMiningRecipeTarget(work)
+  if item and tools.observe() and nativeMiningRecipeFinished(work,
+      countItem('^'..item..'$'),crafting.plainCount(item)) then jobs.toolPreparation(nil,true) end
 end
 
 local function finishToolSmelting(owner,work,available)
@@ -3711,8 +3711,9 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
   goalSkills.settleToolPreparation()
   local options=nativeMiningOptions(harvest,tools.upkeepTiers)
   local _,pending=jobs.toolPreparation()
-  if mayCraft and pending and (options.allowed[pending.item] or pending.upgrade and pending.item=='wooden_pickaxe') then
-    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade,declined)
+  local resume=nativeResumeMiningRecipe(harvest,pending,mayCraft)
+  if resume then
+    local ok,why=goalSkills.craftOrdinaryTool(resume.item,nil,resume.upgrade,declined)
     if not ok then return false,why end
   end
   if mining.carriedTool(harvest) then return true end
@@ -3731,13 +3732,13 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
         if made and mining.carriedTool(harvest) then return true end
         reason=why or reason
         if select(2,jobs.toolPreparation()) then return false,reason end
-        -- A wooden pick can supply stone for an adequate tool. Try that
-        -- before taking on the materials for a stronger pick.
-        if kind.kind=='pickaxe' and tier=='stone' and not upgrading and not mining.carriedTool(mining.prospectTools) then
-          local ready,blocked=tools.fetchHealthy('pickaxe',function(item)
-            return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
-          end,{wooden=true})
-          if not ready then ready,blocked=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true,declined) end
+        local bootstrap=nativeMiningBootstrap(kind.kind,tier,upgrading)
+        if bootstrap and not mining.carriedTool(mining.prospectTools) then
+          local recipe=bootstrap.recipe
+          local ready,blocked=tools.fetchHealthy(kind.kind,function(item)
+            return item==recipe.item and storage.requestedOutstanding(item,true)==0
+          end,bootstrap.stocked)
+          if not ready then ready,blocked=goalSkills.craftOrdinaryTool(recipe.item,nil,recipe.upgrade,declined) end
           if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true,declined) end
           reason=blocked or reason
           if select(2,jobs.toolPreparation()) then return false,reason end

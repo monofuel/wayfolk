@@ -14,15 +14,39 @@ let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
   ## Advance one deterministic tick using the fixture's current world snapshot.
- inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
+  inc ticks
+  w.write(HeaderTick, ticks)
+  policy.tick(w,a)
 proc lua(s:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
- result=evalLua("Probe",s);doAssert not result.startsWith("error:"),result
+  result = evalLua("Probe", s)
+  doAssert not result.startsWith("error:"), result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");addFolk("Probe",7);step()
 const Fixture="""
 say=function() end;survival.poll=function() end;survival.guard=function() end
+local function checkMiningRecipeDecisions()
+ local harvest={'stone_pickaxe','iron_pickaxe'}
+ local retained={item='wooden_pickaxe',upgrade=true,target=2,plainTarget=1,reserve={stick=2}}
+ assert(nativeResumeMiningRecipe(harvest,retained,true)==retained)
+ assert(not nativeResumeMiningRecipe(harvest,retained,false))
+ retained.upgrade=nil
+ assert(not nativeResumeMiningRecipe(harvest,retained,true))
+ retained.item='stone_pickaxe'
+ assert(nativeResumeMiningRecipe(harvest,retained,true)==retained)
+ local lower=nativeMiningBootstrap('pickaxe','stone',false)
+ assert(lower.recipe.item=='wooden_pickaxe' and lower.recipe.upgrade and lower.stocked.wooden)
+ assert(not nativeMiningBootstrap('pickaxe','stone',true) and not nativeMiningBootstrap('axe','stone',false))
+ assert(not nativeMiningBootstrap('pickaxe','iron',false))
+ assert(nativeMiningRecipeTarget(retained)=='stone_pickaxe')
+ assert(not nativeMiningRecipeFinished(retained,2,nil) and not nativeMiningRecipeFinished(retained,2,0))
+ assert(not nativeMiningRecipeFinished(retained,1,1))
+ retained.toolAcquisition={returned=false}
+ assert(not nativeMiningRecipeTarget(retained) and not nativeMiningRecipeFinished(retained,2,1))
+ retained.toolAcquisition.returned=true
+ assert(nativeMiningRecipeFinished(retained,2,1) and retained.reserve.stick==2)
+end
 local function refresh()
  inventory={}
  for _,s in ipairs(memory.get('basic_stock') or {}) do inventory[#inventory+1]={slot=s.slot,item=s.item,count=s.count} end
@@ -55,6 +79,7 @@ goalSkills.craftOrdinaryTool=function(item,preparedMetal,upgrade)
  return false,'needs its real lower-tier prerequisite'
 end
 jobs.register('basic_fixture',function()
+ checkMiningRecipeDecisions()
  memory.set('basic_receipt',memory.get('basic_receipt') or {id=41,item='raw_iron',count=3,recipient='owner'})
  local ok,why=mining.prepareTool({'stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'},true)
  memory.set('basic_result',{ok=ok,why=why});memory.set('basic_done',ok)
@@ -66,7 +91,8 @@ update=function()
  tasks.step()
 end
 """
-doAssert setPolicy("Probe",Fixture)==""
+let fixtureError = setPolicy("Probe", Fixture)
+doAssert fixtureError == "", fixtureError
 discard lua("memory.set('basic_mode','" & mode & "');memory.set('requests',{{id=99,kind='craft',status='blocked',retryClock=123456,outputs={{item='chest',count=1,delivered=0}}}})")
 for _ in 0..<30:
  step()

@@ -14,6 +14,14 @@ type
     allowed*: Table[string, bool]
     kinds*: seq[MiningToolKind]
 
+  MiningRecipe* = object
+    item*: string
+    upgrade*: Option[bool]
+
+  MiningBootstrap* = object
+    recipe*: MiningRecipe
+    stocked*: Table[string, bool]
+
   PilotMiningTool* = object
     item*, preferredAlternative*: string
     retained*: bool
@@ -58,6 +66,23 @@ proc miningToolOptions*(harvest: openArray[string], upkeep: Table[string, bool])
       if tiers.getOrDefault(tier): choice.recipeTiers.add tier
     if not cheaper and tiers.getOrDefault("diamond"): choice.recipeTiers.add "diamond"
     result.kinds.add choice
+
+proc resumableMiningRecipe*(recipe: MiningRecipe, harvest: openArray[string]): bool =
+  ## An interrupted recipe may finish for the observed harvest tools or its wooden prerequisite.
+  recipe.item != "" and (recipe.item in harvest or
+    (recipe.upgrade.get(false) and recipe.item == "wooden_pickaxe"))
+
+proc miningBootstrap*(kind, tier: string, upgrading: bool): Option[MiningBootstrap] =
+  ## Offer one wooden prerequisite when an attempted stone pick needs a lower-tier tool.
+  if kind != "pickaxe" or tier != "stone" or upgrading: return
+  some(MiningBootstrap(recipe: MiningRecipe(item: "wooden_pickaxe", upgrade: some(true)),
+    stocked: {"wooden": true}.toTable))
+
+proc miningRecipeFinished*(target, plainTarget: Option[int], total, plain: int,
+    materialReturnPending: bool): bool =
+  ## Release ingredients only after the ordinary tool and total are observed and material return is settled.
+  not materialReturnPending and target.isSome and plainTarget.isSome and
+    plain >= 0 and total >= target.get() and plain >= plainTarget.get()
 
 proc bestMiningTool*(inventory: openArray[ObservedTool], allowed: Table[string, bool],
     minimum, fraction: float): Option[int] =

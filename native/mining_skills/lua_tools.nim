@@ -54,6 +54,43 @@ proc luaMiningOptions(L: PState): cint {.cdecl.} =
   L.pushRecord(miningToolOptions(L.luaHarvestItems(), upkeep))
   1
 
+proc luaResumeMiningRecipe(L: PState): cint {.cdecl.} =
+  ## Keep the exact unfinished recipe when it supplies the actor's requested harvest tier.
+  if L.kind(2) != TTABLE or not L.toBool(3): return 0
+  let upgrade = if L.getfield(2, "upgrade") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
+  L.pop()
+  let recipe = MiningRecipe(item: L.textField(2, "item"), upgrade: upgrade)
+  if not recipe.resumableMiningRecipe(L.luaHarvestItems()): return 0
+  L.pushvalue(2)
+  1
+
+proc luaMiningBootstrap(L: PState): cint {.cdecl.} =
+  ## Expose the ordinary wooden fallback. The actor must still observe, fetch or craft it.
+  let prerequisite = miningBootstrap(L.toString(1), L.toString(2), L.toBool(3))
+  if prerequisite.isNone: return 0
+  L.pushRecord(prerequisite.get())
+  1
+
+proc miningMaterialReturnPending(L: PState): bool =
+  ## Keep a recipe's material return separate from verifying its finished tool.
+  result = L.getfield(1, "toolAcquisition") == TTABLE and not L.boolField(-1, "returned")
+  L.pop()
+
+proc luaMiningRecipeTarget(L: PState): cint {.cdecl.} =
+  ## Request tool counts only when the retained work can settle from inventory.
+  if L.kind(1) != TTABLE or L.miningMaterialReturnPending(): return 0
+  let item = L.textField(1, "item")
+  if item == "": return 0
+  L.pushstring(item)
+  1
+
+proc luaMiningRecipeFinished(L: PState): cint {.cdecl.} =
+  ## Read the existing recipe targets without crediting unknown counts or an unfinished return.
+  let observed = L.kind(1) == TTABLE and L.kind(2) == TNUMBER and L.kind(3) == TNUMBER
+  L.pushbool(observed and miningRecipeFinished(L.intField(1, "target"), L.intField(1, "plainTarget"),
+    L.toInt(2).int, L.toInt(3).int, L.miningMaterialReturnPending()))
+  1
+
 proc luaPilotMiningTool(L: PState): cint {.cdecl.} =
   ## Use only current ordinary inventory and the retained recipe's target.
   var carried, pending: Table[string, int]
@@ -146,6 +183,10 @@ proc registerMiningTools*(L: PState) =
   L.register("nativeMiningToolHotbar", luaMiningToolHotbar)
   L.register("nativeHeldMiningTool", luaHeldMiningTool)
   L.register("nativeMiningOptions", luaMiningOptions)
+  L.register("nativeResumeMiningRecipe", luaResumeMiningRecipe)
+  L.register("nativeMiningBootstrap", luaMiningBootstrap)
+  L.register("nativeMiningRecipeTarget", luaMiningRecipeTarget)
+  L.register("nativeMiningRecipeFinished", luaMiningRecipeFinished)
   L.register("nativePilotMiningTool", luaPilotMiningTool)
   L.register("nativeBindMiningUse", luaBindMiningUse)
   L.register("nativeRecordSelectedMiningUse", luaRecordSelectedMiningUse)
