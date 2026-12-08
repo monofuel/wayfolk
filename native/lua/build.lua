@@ -2882,15 +2882,16 @@ function settlement.buildRoad(destination,repairNetwork)
     local ok,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
     if not ok then return false,reason end
   end
-  road.state = "building"
+  nativeBeginRoadBuild(road)
   saveRoad(road)
   jobs.plan({road = road.id})
   for i, node in ipairs(nodes) do
     if roadProtected(node.x, node.z) then return false, "road now intersects a protected building or farm" end
+    local reachedSurface,why
     if node.sharedStep then
-      local seen,why=inspectBlock(node.x,node.y,node.z)
-      if not seen then return false,why end
-      local shared=nativeRoadMaterialSurvey(nil,node,seen,road.block,true)
+      reachedSurface,why=inspectBlock(node.x,node.y,node.z)
+      if not reachedSurface then return false,why end
+      local shared=nativeRoadMaterialSurvey(nil,node,reachedSurface,road.block,true)
       if shared.reason~="" then return false,shared.reason end
     else
       local site = Site.new()
@@ -2918,9 +2919,14 @@ function settlement.buildRoad(destination,repairNetwork)
             not placeFurniture(site, node.x, node.y, node.z, "^" .. node.block .. "$", node.y + 1, allowed) then return false, "cannot place a road tile" end
       end
     end
-    road.progress = i
+    if not reachedSurface then
+      reachedSurface,why=inspectBlock(node.x,node.y,node.z)
+      if not reachedSurface then return false,why end
+    end
+    local checkpoint=nativeRoadTileCheckpoint(road,nodes,i,reachedSurface)
+    if not checkpoint then return false,"the road tile changed before its completed surface could be confirmed" end
     saveRoad(road)
-    jobs.checkpoint({phase = "building road", road = road.id, tile = i})
+    jobs.checkpoint(checkpoint)
   end
   if not goTo(road.source.x + 0.5, road.source.z + 0.5, 0.2, 600) then return false, "cannot verify the road from its starting point" end
   for _,cell in ipairs(nativeRoadWalkCells(road)) do

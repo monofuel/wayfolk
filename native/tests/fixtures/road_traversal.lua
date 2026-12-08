@@ -271,6 +271,17 @@ do
   assert(nativeRoadTileWork(cell,observed).reason=='road ground or headroom has changed')
   local road={state='building',progress=12,destination='workshop',route='7,64,2',
     slabSupply={},slabLogs={},slabPlanks={},raised=true,restorationSupply={},steps={['7,64,2']=true}}
+  local progressRoad={id='grade',state='planned',progress=7,slabSupply=road.slabSupply}
+  local order={{x=7,y=64,z=2,block='oak_slab',double=true}}
+  nativeBeginRoadBuild(progressRoad)
+  assert(progressRoad.state=='building' and progressRoad.progress==7 and progressRoad.slabSupply==road.slabSupply)
+  assert(not nativeRoadTileCheckpoint(progressRoad,order,1,{block='oak_slab',slabType='bottom',waterlogged=false}))
+  assert(not nativeRoadTileCheckpoint(progressRoad,order,1,{block='oak_slab',slabType='double',waterlogged=true}))
+  assert(not nativeRoadTileCheckpoint(progressRoad,order,1,nil) and progressRoad.progress==7)
+  local complete=nativeRoadTileCheckpoint(progressRoad,order,1,{block='oak_slab',slabType='double',waterlogged=false})
+  assert(complete.road=='grade' and complete.tile==1 and progressRoad.progress==1)
+  assert(not nativeRoadTileCheckpoint(progressRoad,order,2,{block='oak_slab',slabType='double',waterlogged=false}))
+  assert(progressRoad.slabSupply==road.slabSupply)
   nativeFinishRoadBuild(road)
   assert(road.state=='complete' and road.width==2 and road.progress==12 and road.destination=='workshop')
   assert(road.route=='7,64,2' and road.steps['7,64,2'] and not road.raised and

@@ -15,6 +15,10 @@ type
   RoadWalkTarget* = object
     x*, y*, z*, radius*: float64
 
+  RoadTileCheckpoint* = object
+    phase*, road*: string
+    tile*: int
+
   RoadStepPlan* = object
     steps*: seq[string]
     replan*: bool
@@ -274,6 +278,13 @@ proc roadWalkArrived*(target: RoadWalkTarget; actual: Feet; grounded, walked: bo
   walked and reachedRouteEndpoint((actual.x, actual.y, actual.z), (target.x, target.y, target.z),
     target.radius, grounded, exactLevel = false) and
     reachedWalkingLevel(actual, grounded, target.y, false, blockName, levelBlock, support)
+
+proc roadTileCheckpoint*(road, state: string; ordinal: int; tile: SavedRoadTile;
+    actual, slabType: string; dry: bool): Option[RoadTileCheckpoint] =
+  ## Credit only a current observed material and slab shape on this building pass.
+  if road.len > 0 and state == "building" and ordinal > 0 and
+      roadWalkingHeight(tile, actual, slabType, not dry).isSome:
+    result = some(RoadTileCheckpoint(phase: "building road", road: road, tile: ordinal))
 
 proc roadSourceStandable*(surface: SavedRoadTile, actual, slabType, body, head: string,
     waterlogged: bool): bool =

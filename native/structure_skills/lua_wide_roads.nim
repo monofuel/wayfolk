@@ -387,6 +387,30 @@ proc luaRoadWalkArrived(L: PState): cint {.cdecl.} =
     L.toString(5), L.toString(6), L.toString(7)))
   1
 
+proc luaBeginRoadBuild(L: PState): cint {.cdecl.} =
+  ## Enter the existing construction state while preserving all previously saved progress and supply.
+  L.pushstring("building")
+  L.setfield(1, "state")
+  0
+
+proc luaRoadTileCheckpoint(L: PState): cint {.cdecl.} =
+  ## Update the original saved progress only once this pass's exact tile is physically observed.
+  let ordinal = L.toInt(3).int
+  if ordinal <= 0 or L.kind(4) != TTABLE or L.geti(2, ordinal) != TTABLE:
+    L.pushnil()
+    return 1
+  let row = L.gettop()
+  let (x, y, z) = L.roadPosition(row)
+  let tile = SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(row, "block"),
+    double: some(L.boolField(row, "double")))
+  let checkpoint = roadTileCheckpoint(L.textField(1, "id"), L.textField(1, "state"), ordinal, tile,
+    L.textField(4, "block"), L.textField(4, "slabType"), L.provenFalse(4, "waterlogged"))
+  if checkpoint.isSome:
+    L.pushinteger(ordinal)
+    L.setfield(1, "progress")
+  L.pushRecord(checkpoint)
+  1
+
 proc luaWideningObservations(L: PState): cint {.cdecl.} =
   ## Project actual surveyed slabs and eligible owned obstructions without modifying live blocks.
   var
@@ -716,6 +740,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
   L.register("nativeRoadWalkTarget", luaRoadWalkTarget)
   L.register("nativeRoadWalkArrived", luaRoadWalkArrived)
+  L.register("nativeBeginRoadBuild", luaBeginRoadBuild)
+  L.register("nativeRoadTileCheckpoint", luaRoadTileCheckpoint)
   L.register("nativeRoadSourcePlan", luaRoadSourcePlan)
   L.register("nativeRoadSourceStandable", luaRoadSourceStandable)
   L.register("nativeLowerRoadCells", luaLowerRoadCells)
