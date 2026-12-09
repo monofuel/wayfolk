@@ -82,7 +82,12 @@ type
 
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
-    tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish
+    tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
+    tkVisitNether
+
+  NetherPhase* = enum
+    ntCheckDim, ntFindPortal, ntEnterPortal, ntNetherFindPortal, ntNetherRegion,
+    ntNetherStepOut, ntReturnPortal, ntReturnHome
 
   EnchantPhase* = enum
     enCheckSurvival, enCheckChests, enFindTable, enFindCraftTable,
@@ -223,6 +228,15 @@ type
     placeRetries*: int
     buildVerifyPasses*: int
     subHarvest*: bool
+    # Nether travel
+    netherPhase*: NetherPhase
+    netherVisited*: bool
+    netherDepartPos*: BlockPos
+    netherPortalPos*: BlockPos
+    netherSafePos*: BlockPos
+    netherArrivalPos*: BlockPos
+    netherWaitTicks*: int
+    netherLastPollTick*: int64
     # Completion / announcement
     finished*: bool
     ok*: bool

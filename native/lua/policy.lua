@@ -11,13 +11,14 @@ local ACTIONS = {
   tend_crops = "Harvest nearby mature wheat, carrots, potatoes, or beetroots, replant immediately, store extras in an ordinary chest, and keep checking the farm periodically.",
   enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
   light_portal = "Light or relight a nearby Nether portal frame with flint_and_steel (auto-finds the nearest obsidian portal frame, or uses optional x, y, z).",
+  visit_nether = "Travel through a nearby lit Nether portal into the Nether, step out onto safe ground, and return through the portal to the overworld.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
   cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
   choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
   set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
-  run_lua = "Run a short Lua snippet against the bot.* API (bot.goto_pos, bot.mine_block, bot.place_block, bot.use_item_at, bot.light_portal, bot.drop_item, bot.build, bot.build_near, bot.enchant_gear, bot.harvest_trees, bot.mine_resource, bot.tend_crops, bot.craft, bot.smelt, bot.chest_take, bot.chest_put, bot.follow, bot.stop, bot.cancel_all). Put Lua in code.",
+  run_lua = "Run a short Lua snippet against the bot.* API (bot.goto_pos, bot.mine_block, bot.place_block, bot.use_item_at, bot.light_portal, bot.visit_nether, bot.drop_item, bot.build, bot.build_near, bot.enchant_gear, bot.harvest_trees, bot.mine_resource, bot.tend_crops, bot.craft, bot.smelt, bot.chest_take, bot.chest_put, bot.follow, bot.stop, bot.cancel_all). Put Lua in code.",
   set_lua_policy = "Replace this bot's reflexive policy.lua with new Lua defining update() and callbacks using bot.*. Put Lua in code."
 }
 
@@ -247,6 +248,16 @@ function on_agent_action(turnKey, choice, args)
     actionInFlight = true
     deferredDone = nil
     say("Heading over to light the Nether portal.")
+  elseif choice == "visit_nether" then
+    if busy then
+      bot.queue({ action = "visit_nether" }, "visit the Nether and return")
+      say("I'll make a quick trip through the Nether portal right after I finish this.")
+    else
+      bot.visit_nether()
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading through the Nether portal—I'll be right back.")
+    end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then

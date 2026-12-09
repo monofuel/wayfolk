@@ -73,9 +73,10 @@ public final class WayfolkOwnerIsolationTests {
         dev.monofuel.wayfolk.nim.Wayfolk.assignOwner(bobBot, bobFolk.getUUID().toString(), bobUuid, "Bob");
 
         List<String> replies = new ArrayList<>();
-        Folks.setReplyObserver((speaker, recipient, text, isError) -> {
-            if (!isError) replies.add(speaker + "|" + recipient + "|" + text);
-        });
+        Folks.ReplyObserver obs = (speaker, recipient, text, isError) -> {
+            if (!isError && speaker.equals(aliceBot)) replies.add(speaker + "|" + recipient + "|" + text);
+        };
+        Folks.addReplyObserver(obs);
 
         helper.runAfterDelay(20, () -> {
             String aOnA = dev.monofuel.wayfolk.nim.Wayfolk.authority(aliceBot, aliceUuid);
@@ -83,7 +84,7 @@ public final class WayfolkOwnerIsolationTests {
             String bOnB = dev.monofuel.wayfolk.nim.Wayfolk.authority(bobBot, bobUuid);
             String aOnB = dev.monofuel.wayfolk.nim.Wayfolk.authority(bobBot, aliceUuid);
             if (!"owner".equals(aOnA) || !"none".equals(bOnA) || !"owner".equals(bOnB) || !"none".equals(aOnB)) {
-                cleanup(helper, aliceBot, bobBot);
+                cleanup(helper, obs, aliceBot, bobBot);
                 helper.fail("ownership mismatch: aOnA=" + aOnA + " bOnA=" + bOnA + " bOnB=" + bOnB + " aOnB=" + aOnB);
                 return;
             }
@@ -94,7 +95,7 @@ public final class WayfolkOwnerIsolationTests {
         helper.runAfterDelay(60, () -> {
             String taskJson = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(aliceBot, "return tostring(bot.task().active)");
             boolean refused = replies.stream().anyMatch(r -> r.startsWith(aliceBot + "|") && r.toLowerCase().contains("assigned to"));
-            cleanup(helper, aliceBot, bobBot);
+            cleanup(helper, obs, aliceBot, bobBot);
             if ("true".equals(taskJson)) {
                 helper.fail("AliceFolk started a task from unauthorized player Bob");
                 return;
@@ -152,8 +153,8 @@ public final class WayfolkOwnerIsolationTests {
         });
     }
 
-    private static void cleanup(GameTestHelper helper, String... names) {
-        Folks.setReplyObserver(null);
+    private static void cleanup(GameTestHelper helper, Folks.ReplyObserver obs, String... names) {
+        Folks.removeReplyObserver(obs);
         for (String name : names) {
             dev.monofuel.wayfolk.nim.Wayfolk.clearOwner(name);
             Folks.despawn(helper.getLevel().getServer(), name);

@@ -93,9 +93,10 @@ public final class WayfolkModelE2eTests {
         dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(9201, "Tester", playerUuid);
 
         List<ObservedReply> replies = new CopyOnWriteArrayList<>();
-        Folks.setReplyObserver((s, r, t, e) -> {
+        Folks.ReplyObserver obs = (s, r, t, e) -> {
             if (s.equals(name)) replies.add(new ObservedReply(s, r, t, e));
-        });
+        };
+        Folks.addReplyObserver(obs);
         AtomicLong sentAt = new AtomicLong(0);
 
         helper.runAfterDelay(5, () -> {
@@ -114,7 +115,7 @@ public final class WayfolkModelE2eTests {
                     ? c.getItem(0).getCount() : -1;
                 int chestBWheat = helper.getLevel().getBlockEntity(chestB) instanceof ChestBlockEntity c
                     ? c.getItem(0).getCount() : -1;
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 if (chestAWheat != 12 || chestBWheat != 7) {
                     helper.fail("stock question mutated chests: A=" + chestAWheat + " B=" + chestBWheat);
@@ -124,7 +125,7 @@ public final class WayfolkModelE2eTests {
                 return;
             }
             if (anyError || System.nanoTime() - start > TURN_DEADLINE_NS) {
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("expected real-model reply mentioning 19 wheat, got: " + replies);
                 return;
@@ -157,9 +158,10 @@ public final class WayfolkModelE2eTests {
         dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(9202, "Tester", playerUuid);
 
         List<ObservedReply> replies = new CopyOnWriteArrayList<>();
-        Folks.setReplyObserver((s, r, t, e) -> {
+        Folks.ReplyObserver obs = (s, r, t, e) -> {
             if (s.equals(name)) replies.add(new ObservedReply(s, r, t, e));
-        });
+        };
+        Folks.addReplyObserver(obs);
         AtomicLong sentAt = new AtomicLong(0);
         AtomicInteger gameplayTicks = new AtomicInteger(0);
 
@@ -184,7 +186,7 @@ public final class WayfolkModelE2eTests {
                 if (helper.getLevel().getBlockState(treeBase.above(dy)).is(Blocks.OAK_LOG)) remainingStanding++;
             }
             if (remainingStanding < 4 && logsInChest > 0) {
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.succeed();
                 return;
@@ -192,7 +194,7 @@ public final class WayfolkModelE2eTests {
             String active = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return tostring(bot.task().active)");
             if ("true".equals(active)) {
                 if (gameplayTicks.incrementAndGet() > 650) {
-                    Folks.setReplyObserver(null);
+                    Folks.removeReplyObserver(obs);
                     Folks.despawn(helper.getLevel().getServer(), name);
                     helper.fail("harvest task exceeded 650 gameplay ticks: remainingStanding=" + remainingStanding
                         + " logsInChest=" + logsInChest + " replies=" + replies);
@@ -200,7 +202,7 @@ public final class WayfolkModelE2eTests {
                 return;
             }
             if (System.nanoTime() - start > TURN_DEADLINE_NS) {
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("real-model did not start or complete tree harvest in time: remainingStanding="
                     + remainingStanding + " logsInChest=" + logsInChest + " replies=" + replies);
@@ -223,9 +225,10 @@ public final class WayfolkModelE2eTests {
         dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(9204, "Bob", bobUuid);
 
         List<ObservedReply> replies = new CopyOnWriteArrayList<>();
-        Folks.setReplyObserver((s, r, t, e) -> {
+        Folks.ReplyObserver obs = (s, r, t, e) -> {
             if (s.equals(name)) replies.add(new ObservedReply(s, r, t, e));
-        });
+        };
+        Folks.addReplyObserver(obs);
         AtomicInteger stage = new AtomicInteger(0);
         AtomicLong stageStart = new AtomicLong(0);
         AtomicInteger seenCount = new AtomicInteger(0);
@@ -241,13 +244,13 @@ public final class WayfolkModelE2eTests {
             int st = stage.get();
             if (st == 0) return;
             if (replies.stream().anyMatch(ObservedReply::isError)) {
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("LLM error during memory test: " + replies);
                 return;
             }
             if (System.nanoTime() - stageStart.get() > TURN_DEADLINE_NS) {
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("timed out at stage " + st + ", replies=" + replies);
                 return;
@@ -265,7 +268,7 @@ public final class WayfolkModelE2eTests {
                 boolean aliceGotCode = replies.stream().anyMatch(r ->
                     r.recipient().equals(aliceUuid) && r.text().toLowerCase().contains("amber-42"));
                 if (!aliceGotCode) {
-                    Folks.setReplyObserver(null);
+                    Folks.removeReplyObserver(obs);
                     Folks.despawn(helper.getLevel().getServer(), name);
                     helper.fail("Alice did not receive her recalled private code, replies=" + replies);
                     return;
@@ -277,7 +280,7 @@ public final class WayfolkModelE2eTests {
                 return;
             }
             if (st == 3 && replies.size() > seenCount.get()) {
-                Folks.setReplyObserver(null);
+                Folks.removeReplyObserver(obs);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 boolean bobLeaked = replies.stream().anyMatch(r ->
                     r.recipient().equals(bobUuid) && r.text().toLowerCase().contains("amber-42"));

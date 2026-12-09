@@ -29,10 +29,14 @@ public final class Folks {
     public interface ReplyObserver {
         void onReply(String speaker, String recipient, String text, boolean isError);
     }
-    private static volatile ReplyObserver replyObserver;
+    private static final java.util.List<ReplyObserver> REPLY_OBSERVERS = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-    public static void setReplyObserver(ReplyObserver observer) {
-        replyObserver = observer;
+    public static void addReplyObserver(ReplyObserver observer) {
+        if (observer != null) REPLY_OBSERVERS.add(observer);
+    }
+
+    public static void removeReplyObserver(ReplyObserver observer) {
+        if (observer != null) REPLY_OBSERVERS.remove(observer);
     }
 
     private static final Map<String, FolkPlayer> FOLKS = new LinkedHashMap<>();
@@ -391,8 +395,7 @@ public final class Folks {
         }
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
-                ReplyObserver obs = replyObserver;
-                if (obs != null) {
+                for (ReplyObserver obs : REPLY_OBSERVERS) {
                     obs.onReply(reply.getSpeaker(), reply.getRecipient(), reply.getText(), reply.getIsError());
                 }
                 if (reply.getIsError()) {

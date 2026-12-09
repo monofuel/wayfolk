@@ -219,6 +219,13 @@ proc luaBotLightPortal(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotVisitNether(L: PState): cint {.cdecl.} =
+  ## bot.visit_nether() -> enter the nearest lit Nether portal, step clear safely, and return to the overworld.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startVisitNether(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -327,6 +334,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("place_block", luaBotPlaceBlock)
   L.setFn("use_item_at", luaBotUseItemAt)
   L.setFn("light_portal", luaBotLightPortal)
+  L.setFn("visit_nether", luaBotVisitNether)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

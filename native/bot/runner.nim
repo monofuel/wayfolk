@@ -3,10 +3,10 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, mining, nav, smelting, types]
+  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, mining, nav, nether, smelting, types]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
-  startMiningResource, startBuildNear, startDemolish
+  startMiningResource, startBuildNear, startDemolish, startVisitNether
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -268,6 +268,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
       handleBuildReply(task, view, kind, reply)
   of tkDemolish:
     handleDemolishReply(task, view, kind, reply)
+  of tkVisitNether:
+    handleNetherReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -508,6 +510,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of tkDemolish:
     stepDemolish(task, view, input, outQuery)
+  of tkVisitNether:
+    stepNether(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -589,6 +593,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let deliver = doc{"deliver_to"}.getStr(doc{"player"}.getStr())
       startEnchanting(task, view, target, deliver, recipient)
       return (true, &"Preparing enchanted {target}.")
+    of "visit_nether", "nether_trip":
+      startVisitNether(task, view, recipient)
+      return (true, "Heading through the Nether portal and back.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)
@@ -644,6 +651,9 @@ proc serializeTask*(task: BotTask): JsonNode =
   of tkEnchantGear:
     %*{"kind": "enchant_gear", "item": task.targetItem, "deliverPlayer": task.deliverPlayer,
        "recipient": task.replyRecipient}
+  of tkVisitNether:
+    %*{"kind": "visit_nether", "departX": task.netherDepartPos.x, "departY": task.netherDepartPos.y,
+       "departZ": task.netherDepartPos.z, "visited": task.netherVisited, "recipient": task.replyRecipient}
   of tkFollow:
     %*{"kind": "follow", "player": task.targetPlayer, "recipient": task.replyRecipient}
   of tkGoto:
@@ -690,6 +700,11 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
     true
   of "enchant_gear":
     startEnchanting(task, view, saved{"item"}.getStr("gear"), saved{"deliverPlayer"}.getStr(), recip)
+    true
+  of "visit_nether":
+    let dep = some((saved{"departX"}.getInt(floor(view.x).int),
+      saved{"departY"}.getInt(floor(view.y).int), saved{"departZ"}.getInt(floor(view.z).int)))
+    startVisitNether(task, view, recip, dep, saved{"visited"}.getBool())
     true
   of "follow":
     let player = saved{"player"}.getStr()
