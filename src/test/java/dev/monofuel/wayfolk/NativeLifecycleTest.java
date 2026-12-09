@@ -20,11 +20,14 @@ public final class NativeLifecycleTest {
         Wayfolk.reload(args[1]);
         Thread server = new Thread(() -> {
             try {
+                Path previousCopy = null;
                 for (int i = 0; i < 1000; i++) {
                     if (i % 2 == 0) {
                         Path copy = dir.resolve("generation-" + i + ".so");
                         Files.copy(Path.of(args[1]), copy);
                         Wayfolk.reload(copy.toString());
+                        if (previousCopy != null) Files.deleteIfExists(previousCopy);
+                        previousCopy = copy;
                     }
                     if (Wayfolk.layoutHash() != Wayfolk.LAYOUT_HASH) {
                         throw new AssertionError("buffer layout changed");
@@ -63,6 +66,8 @@ public final class NativeLifecycleTest {
                         Wayfolk.bindBuffers(world, world.capacity(), actions, actions.capacity());
                         Wayfolk.resumeReload();
                         Wayfolk.commitReload();
+                        if (previousCopy != null) Files.deleteIfExists(previousCopy);
+                        previousCopy = copy;
                         Wayfolk.tick();
                     }
                     Wayfolk.removeFolk("Wayfarer");
