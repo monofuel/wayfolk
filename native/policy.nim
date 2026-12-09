@@ -528,17 +528,95 @@ proc remoteControl*(name, lease, op, id, payload: string): string =
     folk.remoteLease = lease
     return """{"ok":true}"""
   of "status":
+    var queuedArr = newJArray()
+    for row in listQueuedTasks(name):
+      queuedArr.add %*{"id": row.id, "summary": row.summary, "payload": row.payload}
+    var jobsArr = newJArray()
+    for job in listActiveAsyncJobs(name):
+      jobsArr.add %*{
+        "id": job.id, "kind": job.kind, "output": job.outputItem,
+        "loaded": job.loadedCount, "collected": job.collectedCount,
+        "x": job.x, "y": job.y, "z": job.z
+      }
+    var playersArr = newJArray()
+    for p in folk.lastView.players:
+      playersArr.add %*{"id": p.id, "name": p.name, "x": p.x, "y": p.y, "z": p.z}
     return $(%*{
       "ok": true,
       "task": $folk.task.kind,
       "active": folk.task.kind != tkNone and not folk.task.finished,
       "status": folk.task.status,
       "message": folk.task.message,
-      "error": folk.lastError
+      "error": folk.lastError,
+      "queued": queuedArr,
+      "jobs": jobsArr,
+      "players": playersArr
     })
   of "action":
-    let (ok, msg) = dispatchActionJson(folk.task, folk.lastView, payload, "")
+    let (ok, msg) = dispatchActionJson(folk.task, folk.lastView, payload, id)
     return $(%*{"ok": ok, "message": msg, "task": $folk.task.kind, "status": folk.task.status})
+  of "queue":
+    var summary = payload
+    try:
+      let doc = parseJson(payload)
+      if doc{"summary"} != nil and doc["summary"].kind == JString and doc["summary"].getStr() != "":
+        summary = doc["summary"].getStr()
+      elif doc{"action"} != nil and doc["action"].kind == JString:
+        summary = doc["action"].getStr()
+    except CatchableError:
+      return """{"ok":false,"error":"queue payload must be valid JSON"}"""
+    let qid = enqueueTask(name, summary, payload)
+    return $(%*{"ok": qid > 0, "id": qid, "summary": summary, "queued": listQueuedTasks(name).len})
+  of "cancel":
+    clearTask(folk.task)
+    clearActiveTask(name)
+    clearQueuedTasks(name)
+    cancelAsyncJobs(name)
+    folks.setStatus(name, "idle")
+    return """{"ok":true,"message":"Stopped active task and cleared queue."}"""
+  of "say":
+    if ownership.owned(name):
+      return """{"ok":false,"error":"cannot send remote speech for a player-owned bot"}"""
+    var text = payload
+    var recipient = id
+    if payload.strip().startsWith("{"):
+      try:
+        let doc = parseJson(payload)
+        text = doc{"text"}.getStr()
+        if doc{"recipient"} != nil and doc["recipient"].kind == JString:
+          recipient = doc["recipient"].getStr()
+      except CatchableError:
+        return """{"ok":false,"error":"invalid say payload"}"""
+    text = text.strip()
+    if text == "" or text.len > 4096:
+      return """{"ok":false,"error":"message text must be 1..4096 bytes"}"""
+    if recipient != "" and not ownership.validUuid(recipient):
+      return """{"ok":false,"error":"recipient must be a valid player UUID or empty"}"""
+    folks.say(name, text, recipient)
+    return $(%*{"ok": true, "recipient": recipient})
+  of "memory":
+    if payload.strip() == "":
+      return $(%*{"ok": true, "memory": folk.memory})
+    try:
+      let doc = parseJson(payload)
+      if doc.hasKey("delete") and doc["delete"].kind == JString:
+        let k = doc["delete"].getStr()
+        if not k.startsWith("__"):
+          folk.memory.delete(k)
+          folk.memoryDirty = true
+          folk.saveMemory()
+      elif doc.hasKey("key") and doc["key"].kind == JString:
+        let k = doc["key"].getStr()
+        if k == "" or k.startsWith("__"):
+          return """{"ok":false,"error":"reserved or empty memory key"}"""
+        folk.memory[k] = if doc.hasKey("value"): doc["value"] else: newJNull()
+        folk.memoryDirty = true
+        folk.saveMemory()
+      else:
+        return """{"ok":false,"error":"memory update requires 'key' or 'delete'"}"""
+      return $(%*{"ok": true, "memory": folk.memory})
+    except CatchableError as e:
+      return $(%*{"ok": false, "error": e.msg})
   else:
     return $(%*{"ok": false, "error": "unknown remote op: " & op})
 
