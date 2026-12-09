@@ -997,16 +997,27 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
 
   of mnMine:
-    equipDigTool(view, task.mineDropItem, task.mineMinTier, input)
     let p = task.targetPos
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let lookName = if view.hasLook: view.lookBlock else: task.mineDropItem
+    equipDigTool(view, lookName, task.mineMinTier, input)
     inc task.chopTicks
+    let distP = dist3(view.x, view.y + EyeHeight, view.z,
+      p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    let lookDist = if view.hasLook: dist3(view.x, view.y + EyeHeight, view.z,
+      view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5) else: 99.0
     if view.hasLook and view.look == p and not isAirLike(view.lookBlock):
       input.mine = true
+    elif view.hasLook and not isAirLike(view.lookBlock) and lookDist < distP and
+        not isBuildingBlock(view.lookBlock) and not isUnsafeFluid(view.lookBlock) and view.lookBlock != "bedrock":
+      # Break through a 1-block rock skin occluding our line of sight to the target ore!
+      input.mine = true
     elif task.chopTicks > 6:
+      if view.hasLook and lookDist < distP:
+        task.skippedTrees.add p
       task.pickupTicks = 0
       task.minePhase = mnPickup
-    if task.chopTicks > 140:
+    if task.chopTicks > 200:
       task.skippedTrees.add p
       inc task.candidateIdx
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
@@ -1016,7 +1027,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     var bestDrop: Option[DropInfo]
     var bestDist = 7.0
     for d in view.drops:
-      if d.item == task.mineDropItem or d.item == "cobbled_deepslate":
+      if d.item == task.mineDropItem:
         let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
         if dist < bestDist:
           bestDist = dist
