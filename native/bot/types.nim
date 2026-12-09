@@ -108,7 +108,7 @@ type
     mnCheckChests, mnWalkChest, mnWithdraw, mnFindTable, mnWalkTable, mnCraftPick,
     mnScan, mnInspect, mnWalk, mnMine, mnPickup,
     mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
-    mnShaftStep, mnShaftTorch, mnBranchScan, mnReturnSurface,
+    mnShaftStep, mnShaftTorch, mnShaftDropJunk, mnBranchScan, mnReturnSurface,
     mnFindChestOut, mnWalkChestOut, mnDepositOut
 
   FarmPhase* = enum

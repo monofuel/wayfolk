@@ -645,9 +645,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.mineTurns = 0
           task.mineAscending = false
           task.minePhase = mnFindChestOut
-        elif descending and by < 55:
-          # Already underground: bypass horizontally around an aquifer/lava pocket for 6 steps.
-          task.mineBypassSteps = 6
+        elif by < 55 and task.mineShaftRetries < 4:
+          # Already underground: bypass horizontally around an aquifer/lava pocket and retry descent.
+          inc task.mineShaftRetries
+          task.mineBypassSteps = 10
           task.mineTurns = 0
           task.status = &"routing horizontally around underground fluids at Y={by}"
         elif by >= 55 and task.mineShaftRetries < 5:
@@ -747,6 +748,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.minePhase = mnShaftCheck
 
   of mnShaftTorch:
+    task.minePhase = mnShaftCheck
+
+  of mnShaftDropJunk:
     task.minePhase = mnShaftCheck
 
   of mnBranchScan:
@@ -1136,6 +1140,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           task.mineWaypoints.add curPos
       if task.mineAscending:
         task.minePhase = mnShaftCheck
+      elif view.inventory.len >= 31:
+        # Keep >= 5 free inventory slots underground so diamonds/ores never get left on the floor!
+        task.minePhase = mnShaftDropJunk
       elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 650 else: 450):
         transitionToSurfaceReturn(task, view)
       elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
@@ -1165,6 +1172,26 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       return
     aimAt(view, tx.float64 + 0.5, ty.float64 + 0.1, tz.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": "torch"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of mnShaftDropJunk:
+    var junk = ""
+    for candidate in ["diorite", "granite", "andesite", "tuff", "dirt", "gravel"]:
+      if candidate != task.mineDropItem and view.countCarried(candidate) > 0:
+        junk = candidate
+        break
+    if junk == "":
+      for stone in ["cobblestone", "cobbled_deepslate"]:
+        if stone != task.mineDropItem and view.countCarried(stone) > 128:
+          junk = stone
+          break
+    if junk == "":
+      task.minePhase = mnShaftCheck
+      return
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    let req = %*{"action": "dropItem", "x": bx, "y": by, "z": bz, "item": junk, "count": 64}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of mnBranchScan:
