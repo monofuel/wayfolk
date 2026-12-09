@@ -428,6 +428,12 @@ exportConsts:
   FolkContainerCount
   FolkContainer
   FolkGrid
+  FolkThreatDist
+  FolkThreatDx
+  FolkThreatDz
+  FolkHostileId
+  FolkThreatFlags
+  FolkThreatCount
   FolkSlotSize
   PlayerEntityId
   PlayerLookHit

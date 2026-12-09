@@ -34,6 +34,7 @@ local PILOT_ACTIONS = {
   sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore.",
   defend = "Defend against nearby hostile mobs or tactically retreat when low on health or outnumbered.",
   recover_death = "Return to your last death site (when keepInventory is off) to pick up dropped gear and re-equip armor.",
+  sleep_bed = "Find a nearby Overworld bed and sleep at dusk or during thunderstorms (never in Nether or End).",
   walk = "Walk to the pointed block or to explicit (x, y, z) coordinates.",
   cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches."
 }
@@ -217,6 +218,9 @@ function on_goal(key, choice, args)
   elseif choice == "recover_death" then
     bot.recover_death()
     phase(r, "running", "Recovering dropped equipment...")
+  elseif choice == "sleep_bed" then
+    bot.sleep_bed()
+    phase(r, "running", "Finding a nearby Overworld bed to rest...")
   elseif choice == "walk" then
     if args.x and args.y and args.z then
       bot.goto_pos(args.x, args.y, args.z, 1.5)

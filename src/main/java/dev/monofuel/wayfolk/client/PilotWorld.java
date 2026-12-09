@@ -76,6 +76,39 @@ final class PilotWorld {
         var feet=p.blockPosition();
         for(int y=0;y<GRID_HEIGHT;y++) for(int z=0;z<GRID_DEPTH;z++) for(int x=0;x<GRID_WIDTH;x++)
             world.putInt(at(FOLK_GRID+(x+z*GRID_WIDTH+y*GRID_WIDTH*GRID_DEPTH)*4),id(feet.offset(x-4,y-2,z-4)));
+        float threatDist=999f, threatDx=0f, threatDz=0f;
+        int hostileId=0, threatFlags=0, closeCount=0;
+        long tod=mc.level.getDayTime()%24000L;
+        boolean overworld=mc.level.dimension()==net.minecraft.world.level.Level.OVERWORLD;
+        if(overworld && (mc.level.isThundering() || (tod>=12541L && tod<=23458L))) threatFlags|=16;
+        if(p.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem) threatFlags|=32;
+        if(p.isBlocking() || p.isUsingItem()) threatFlags|=64;
+        if(!overworld) threatFlags|=128;
+        var hostiles=mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,
+            p.getBoundingBox().inflate(16), e->e instanceof net.minecraft.world.entity.monster.Enemy && e.isAlive());
+        net.minecraft.world.entity.LivingEntity nearest=null; double best=Double.MAX_VALUE;
+        for(var h:hostiles) {
+            if(h.hasCustomName()) continue;
+            if(h instanceof net.minecraft.world.entity.NeutralMob || h instanceof net.minecraft.world.entity.monster.piglin.Piglin) continue;
+            double d2=p.distanceToSqr(h);
+            if(d2<=100.0) closeCount++;
+            if(h instanceof net.minecraft.world.entity.monster.Creeper c && (c.isIgnited() || c.getSwellDir()>0)) threatFlags|=4;
+            if(d2<best) { best=d2; nearest=h; }
+        }
+        if(nearest!=null) {
+            threatDist=(float)Math.sqrt(best);
+            threatDx=(float)(nearest.getX()-p.getX());
+            threatDz=(float)(nearest.getZ()-p.getZ());
+            hostileId=nearest.getId();
+            threatFlags|=1;
+            if(nearest instanceof net.minecraft.world.entity.monster.Creeper) threatFlags|=2;
+        }
+        world.putFloat(at(FOLK_THREAT_DIST),threatDist);
+        world.putFloat(at(FOLK_THREAT_DX),threatDx);
+        world.putFloat(at(FOLK_THREAT_DZ),threatDz);
+        world.putInt(at(FOLK_HOSTILE_ID),hostileId);
+        world.put(at(FOLK_THREAT_FLAGS),(byte)threatFlags);
+        world.put(at(FOLK_THREAT_COUNT),(byte)Math.min(255,closeCount));
     }
     static JsonObject error(String why) { var o=new JsonObject(); o.addProperty("ok",false); o.addProperty("error",why); return o; }
     JsonObject inventory() {

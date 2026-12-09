@@ -51,7 +51,13 @@ const
   FolkContainerCount* = FolkDrops + MaxDrops * 32  ## int32, slots of the looked-at container, -1 = none
   FolkContainer* = FolkContainerCount + 8  ## MaxContainerSlots x (item id int32, count int32)
   FolkGrid* = FolkContainer + MaxContainerSlots * 8  ## int32 block ids (0 = any air), index x + z*W + y*W*D
-  FolkSlotSize* = (FolkGrid + GridWidth * GridHeight * GridDepth * 4 + 7) div 8 * 8
+  FolkThreatDist* = FolkGrid + GridWidth * GridHeight * GridDepth * 4  ## float32, nearest attackable hostile dist (999 = none)
+  FolkThreatDx* = FolkThreatDist + 4     ## float32, nearest hostile dx
+  FolkThreatDz* = FolkThreatDx + 4       ## float32, nearest hostile dz
+  FolkHostileId* = FolkThreatDz + 4      ## int32, nearest hostile entity id (0 = none)
+  FolkThreatFlags* = FolkHostileId + 4   ## uint8 bitmask: 1=present 2=creeper 4=swelling 8=ranged 16=canSleep 32=shieldOffhand 64=blocking 128=nonOverworld
+  FolkThreatCount* = FolkThreatFlags + 1 ## uint8, attackable hostiles within 10 blocks
+  FolkSlotSize* = (FolkThreatCount + 1 + 7) div 8 * 8
 
   DropPosX* = 0    ## float64, nearby dropped item
   DropPosY* = 8

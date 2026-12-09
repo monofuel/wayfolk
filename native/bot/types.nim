@@ -36,6 +36,14 @@ type
     onGround*, blocked*: bool
     inWater*, headInWater*, inLava*, nearLava*, iceOverhead*: bool
     lavaRepelX*, lavaRepelZ*: float64
+    threatPresent*, threatCreeper*, threatCreeperSwelling*, threatRanged*: bool
+    canSleepNow*, hasShieldOffhand*, shieldBlocking*, nonOverworld*: bool
+    threatDist*, threatDx*, threatDz*: float32
+    threatId*: int32
+    threatCount*: int
+    nearStructure*: bool
+    structDx*, structDz*: float64
+    safeDirMask*: uint8
     selectedSlot*: int
     hasLook*: bool
     look*: BlockPos
@@ -84,16 +92,21 @@ type
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
-    tkCombat, tkDeathRecovery
+    tkCombat, tkDeathRecovery, tkSleep
 
   HostileEntry* = object
     id*: int
     kind*: string
     x*, y*, z*, distance*: float64
     visible*: bool
+    swelling*, ranged*, axeWielder*, targetingMe*, neutral*: bool
 
   CombatPhase* = enum
-    cbEquipArmor, cbPoll, cbRetreat, cbEngage, cbAttack
+    cbEquipArmor, cbEquipShield, cbDrinkMilk, cbPoll, cbRaiseShield, cbLowerShield,
+    cbDeflect, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow
+
+  SleepPhase* = enum
+    slCheckSurvival, slFindBed, slWalkBed, slSleep, slWaitMorning
 
   DeathPhase* = enum
     drInspect, drWalk, drSweep, drEquipArmor, drClear
@@ -331,6 +344,16 @@ type
     combatTarget*: HostileEntry
     combatHealth*, combatAttackCharge*: float64
     combatRetreatTicks*, combatDefeated*, combatHits*: int
+    combatFireballId*: int
+    combatFireballDist*: float64
+    combatPoisoned*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
+    combatShieldRaised*, combatHasBow*: bool
+    combatLastShotTick*, combatShieldTick*: int64
+    combatCreeperBackoffTicks*: int
+    # Night-time bed sleeping
+    sleepPhase*: SleepPhase
+    sleepBedPos*: Option[BlockPos]
+    sleepWaitTicks*: int
     # Post-death recovery (#26)
     deathPhase*: DeathPhase
     deathPos*: BlockPos
@@ -476,6 +499,57 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
           result.nearLava = true
           result.lavaRepelX -= dx.float64
           result.lavaRepelZ -= dz.float64
+
+  # Read fast 20 Hz hostile & night/shield snapshot fields.
+  let tFlags = world.read[:uint8](slot + FolkThreatFlags)
+  result.threatPresent = (tFlags and 1'u8) != 0
+  result.threatCreeper = (tFlags and 2'u8) != 0
+  result.threatCreeperSwelling = (tFlags and 4'u8) != 0
+  result.threatRanged = (tFlags and 8'u8) != 0
+  result.canSleepNow = (tFlags and 16'u8) != 0
+  result.hasShieldOffhand = (tFlags and 32'u8) != 0
+  result.shieldBlocking = (tFlags and 64'u8) != 0
+  result.nonOverworld = (tFlags and 128'u8) != 0
+  result.threatDist = world.read[:float32](slot + FolkThreatDist)
+  result.threatDx = world.read[:float32](slot + FolkThreatDx)
+  result.threatDz = world.read[:float32](slot + FolkThreatDz)
+  result.threatId = world.read[:int32](slot + FolkHostileId)
+  result.threatCount = world.read[:uint8](slot + FolkThreatCount).int
+
+  # Scan local 9x5x9 grid for nearby player structures (to kite creepers away) and safe retreat directions.
+  var structCount = 0
+  for dy in -1 .. 2:
+    for dx in -4 .. 4:
+      for dz in -4 .. 4:
+        let b = gridBlock(dx, dy, dz)
+        if b in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
+                 "crafting_table", "enchanting_table", "bookshelf", "anvil"] or
+            b.endsWith("_planks") or b.endsWith("_bed") or b.endsWith("_door") or b.endsWith("_wall_sign"):
+          result.nearStructure = true
+          result.structDx += dx.float64
+          result.structDz += dz.float64
+          inc structCount
+  if structCount > 0:
+    result.structDx /= structCount.float64
+    result.structDz /= structCount.float64
+
+  proc passableBlock(b: string): bool =
+    b in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "snow", "torch", "wall_torch", "wheat", "carrots", "potatoes"] or b.endsWith("_door")
+
+  const compassDirs = [(0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1)]
+  var safeMask = 0'u8
+  for i, d in compassDirs:
+    let (dx, dz) = d
+    let b0 = gridBlock(dx, 0, dz)
+    let b1 = gridBlock(dx, 1, dz)
+    let g1 = gridBlock(dx, -1, dz)
+    let g2 = gridBlock(dx, -2, dz)
+    let noLava = b0 != "lava" and b1 != "lava" and g1 != "lava" and g2 != "lava"
+    let hasFloor = (not passableBlock(g1) and g1 != "water") or (not passableBlock(g2) and g2 != "water")
+    let headClear = (passableBlock(b0) and passableBlock(b1)) or (not passableBlock(b0) and passableBlock(b1) and passableBlock(gridBlock(dx, 2, dz)))
+    if noLava and hasFloor and headClear:
+      safeMask = safeMask or (1'u8 shl i)
+  result.safeDirMask = safeMask
 
   for i in 0 ..< InventorySize:
     let itemId = world.read[:int32](slot + FolkInventory + i * 8)

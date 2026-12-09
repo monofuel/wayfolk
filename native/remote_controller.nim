@@ -50,7 +50,7 @@ Commands:
     "harvest_trees", "build_building", "craft_item", "smelt_item", "mine_resource",
     "tend_crops", "enchant_gear", "light_portal", "visit_nether", "breed_animals",
     "herd_animals", "build_road", "build_farm", "base_upkeep", "trade_villager",
-    "go_fishing", "sail_boat", "defend", "recover_death", "follow", "come",
+    "go_fishing", "sail_boat", "defend", "recover_death", "sleep_bed", "follow", "come",
     "stay", "cancel_all"
   ]
 
@@ -154,11 +154,15 @@ proc handleMessage(c: RemoteClient, api: OpenAiApi, model: string, state: JsonNo
   var startedAny = false
   var finalReply = ""
 
+  let reasoning = defaultReasoningForModel(model, getEnv("WAYFOLK_LLM_REASONING", ""))
   for _ in 0 ..< 4:
     let req = CreateResponseReq(
       model: model,
       input: some(inputItems),
       tools: some(tools),
+      temperature: some(llmTemperature()),
+      top_p: some(llmTopP()),
+      reasoning: if reasoning != "": some(%*{"effort": reasoning}) else: none(JsonNode),
       max_output_tokens: some(outputTokens(model, 512))
     )
     let resp = api.createResponse(req)
@@ -347,6 +351,8 @@ proc main() =
     echo client.request("POST", "action", $(%*{"action": "defend"}))
   of "recover":
     echo client.request("POST", "action", $(%*{"action": "recover_death"}))
+  of "sleep":
+    echo client.request("POST", "action", $(%*{"action": "sleep_bed"}))
   of "lua":
     if args.len < 2: quit "Provide Lua code."
     echo client.request("POST", "lua", $(%*{"code": args[1], "replace": false}))

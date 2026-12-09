@@ -113,7 +113,7 @@ public final class WayfolkCombatDeathTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "combat", timeoutTicks = 200)
+    @GameTest(template = "empty16", batch = "combat_retreat", timeoutTicks = 200)
     public static void retreatFromHostilesWhenLowHealth(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
         Difficulty prevDiff = server.getWorldData().getDifficulty();

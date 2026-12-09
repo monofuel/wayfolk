@@ -37,6 +37,9 @@ type
     invHash*, dropsHash*, playersHash*: Hash
     snapshotAt*: uint64
     task*: BotTask
+    suspendedTask*: BotTask
+    hasSuspendedTask*: bool
+    lastCombatEndTick*: int64
     lastView*: ActorView
     lastHealth*: float32
     pendingResume*: bool

@@ -276,7 +276,7 @@ public class FolkPlayer extends ServerPlayer {
 
     private void applyActions() {
         ByteBuffer actions = Bridge.actions();
-        if (slot < 0 || actions == null) {
+        if (slot < 0 || actions == null || isSleeping()) {
             neutralize();
             return;
         }
@@ -571,7 +571,11 @@ public class FolkPlayer extends ServerPlayer {
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
                     case "dropItem" -> result.addProperty("dropped", dropCarriedItem(request));
                     case "enchant" -> EnchantingActions.enchantAtTable(this, level, pos, request, result);
-                    case "equipArmor" -> result.addProperty("equipped", EnchantingActions.equipBestArmor(this));
+                    case "equipArmor" -> {
+                        boolean preferGold = (request.has("preferGold") && request.get("preferGold").getAsBoolean())
+                            || level.dimension() == Level.NETHER;
+                        result.addProperty("equipped", EnchantingActions.equipBestArmor(this, preferGold));
+                    }
                     case "till" -> useToolOnBlock(level, pos, net.minecraft.world.item.HoeItem.class, "hoe");
                     case "path" -> useToolOnBlock(level, pos, net.minecraft.world.item.ShovelItem.class, "shovel");
                     case "harvest" -> {

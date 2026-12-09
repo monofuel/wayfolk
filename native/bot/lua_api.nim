@@ -9,6 +9,7 @@ import
 proc luaBotStop(L: PState): cint {.cdecl.} =
   ## Stop any active Nim task immediately.
   clearTask(cur.task)
+  cur.hasSuspendedTask = false
   L.pushbool(true)
   1
 
@@ -176,6 +177,7 @@ proc luaBotQueued(L: PState): cint {.cdecl.} =
 proc luaBotCancelAll(L: PState): cint {.cdecl.} =
   ## bot.cancel_all() -> stop active task, clear FIFO queue, and cancel background jobs.
   clearTask(cur.task)
+  cur.hasSuspendedTask = false
   clearActiveTask(cur.name)
   clearQueuedTasks(cur.name)
   cancelAsyncJobs(cur.name)
@@ -304,6 +306,13 @@ proc luaBotRecoverDeath(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotSleepBed(L: PState): cint {.cdecl.} =
+  ## bot.sleep_bed() -> find a nearby Overworld bed, walk to it, and sleep (never in Nether/End).
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startSleep(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -334,8 +343,8 @@ proc luaBotChestTake(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotTask(L: PState): cint {.cdecl.} =
-  ## bot.task() -> {kind, status, active, ok, message} describing the current Nim task.
-  L.createtable(0, 5)
+  ## bot.task() -> {kind, status, active, ok, message, suspended} describing the current Nim task.
+  L.createtable(0, 6)
   L.pushstring($cur.task.kind)
   L.setfield(-2, "kind")
   L.pushstring(cur.task.status)
@@ -346,6 +355,8 @@ proc luaBotTask(L: PState): cint {.cdecl.} =
   L.setfield(-2, "ok")
   L.pushstring(cur.task.message)
   L.setfield(-2, "message")
+  L.pushbool(cur.hasSuspendedTask)
+  L.setfield(-2, "suspended")
   1
 
 proc luaBotJobs(L: PState): cint {.cdecl.} =
@@ -423,6 +434,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("sail_boat", luaBotSailBoat)
   L.setFn("defend", luaBotDefend)
   L.setFn("recover_death", luaBotRecoverDeath)
+  L.setFn("sleep_bed", luaBotSleepBed)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

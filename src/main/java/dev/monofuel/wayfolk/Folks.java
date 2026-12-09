@@ -288,15 +288,35 @@ public final class Folks {
             FolkPlayer folk = e.getValue();
             if (folk.isDeadOrDying() && folk.deathTime >= RESPAWN_AFTER_TICKS) {
                 String name = e.getKey();
+                BlockPos bedPos = folk.getRespawnPosition();
+                var bedDim = folk.getRespawnDimension();
+                float bedAngle = folk.getRespawnAngle();
+                boolean bedForced = folk.isRespawnForced();
                 DevLog.info(name + " died (" + folk.getCombatTracker().getDeathMessage().getString()
                     + ") at " + folk.blockPosition().toShortString() + ", respawning");
                 despawn(server, name);
                 spawn(server, name);
                 FolkPlayer fresh = FOLKS.get(name);
                 if (fresh != null) {
-                    BlockPos top = server.overworld().getHeightmapPos(
-                        Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, server.overworld().getSharedSpawnPos());
-                    fresh.teleportTo(server.overworld(), top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+                    boolean placedAtBed = false;
+                    if (bedPos != null) {
+                        var respawnLevel = server.getLevel(bedDim);
+                        if (respawnLevel != null) {
+                            var found = net.minecraft.world.entity.player.Player
+                                .findRespawnPositionAndUseSpawnBlock(respawnLevel, bedPos, bedAngle, bedForced, true);
+                            if (found.isPresent()) {
+                                var pt = found.get();
+                                fresh.setRespawnPosition(bedDim, bedPos, bedAngle, bedForced, false);
+                                fresh.teleportTo(respawnLevel, pt.x, pt.y, pt.z, bedAngle, 0);
+                                placedAtBed = true;
+                            }
+                        }
+                    }
+                    if (!placedAtBed) {
+                        BlockPos top = server.overworld().getHeightmapPos(
+                            Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, server.overworld().getSharedSpawnPos());
+                        fresh.teleportTo(server.overworld(), top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+                    }
                 }
             }
         }

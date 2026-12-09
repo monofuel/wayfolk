@@ -112,7 +112,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     model: cfg.model,
     max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation: 4 else: 2))),
     stream: some(true),
-    temperature: some(0.35'f32),
+    temperature: some(llmTemperature()),
+    top_p: some(llmTopP()),
     tools: (if tools.len > 0: some(tools) else: none(seq[FunctionTool])),
     tool_choice: (if tools.len > 0: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
@@ -124,9 +125,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     body.input.get().add message("user", job.transcript.legacyText.get())
   else:
     body.input.get().add replyInput(job)
-  let reasoning = if cfg.reasoning != "": cfg.reasoning
-    elif not job.requireObservation: "none"
-    else: ""
+  let reasoning = defaultReasoningForModel(cfg.model, cfg.reasoning)
   if reasoning != "":
     body.reasoning = some(fromJson(toJson(ModelReasoning(effort: reasoning)), JsonNode))
   let

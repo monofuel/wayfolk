@@ -20,8 +20,9 @@ local ACTIONS = {
   trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
   go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
   sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
-  defend = "Defend against nearby hostile mobs (equipping armor/weapons, fighting manageable threats, or retreating safely from creepers/overwhelming mobs).",
+  defend = "Defend against nearby hostile mobs (equipping armor/weapons/shield, kiting creepers away from structures, fighting manageable threats, or retreating safely).",
   recover_death = "Return to your last death site (when keepInventory is off) to pick up dropped gear, re-equip armor, and resume work.",
+  sleep_bed = "Find a nearby Overworld bed and sleep at dusk or during thunderstorms (or set your bed respawn point in daytime). Never uses beds in the Nether or End.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -36,6 +37,7 @@ local ACTIONS = {
 
 local pending = memory.get("pending_chats") or {}
 local survivalTick = -999
+local sleepRetryTick = -999
 local lastSpeaker = nil
 local actionInFlight = false
 local deferredDone = nil
@@ -384,6 +386,11 @@ function on_agent_action(turnKey, choice, args)
     actionInFlight = true
     deferredDone = nil
     say("Heading back to recover my dropped gear.")
+  elseif choice == "sleep_bed" then
+    bot.sleep_bed()
+    actionInFlight = true
+    deferredDone = nil
+    say("Heading to a nearby bed to rest.")
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then
@@ -474,11 +481,17 @@ function on_query(id, reply)
   end
   if reply.hostiles and type(reply.hostiles) == "table" and idle then
     for _, h in ipairs(reply.hostiles) do
-      if h.attackable and (h.distance or 99) <= 8.0 then
+      local trig = (h.type == "creeper") and 10.0 or 7.5
+      if h.attackable and (h.distance or 99) <= trig then
         bot.defend()
         return
       end
     end
+  end
+  if idle and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+    sleepRetryTick = tick
+    bot.sleep_bed()
+    return
   end
 end
 

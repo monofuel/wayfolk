@@ -137,6 +137,10 @@ final class EnchantingActions {
     }
 
     static int equipBestArmor(FolkPlayer folk) {
+        return equipBestArmor(folk, false);
+    }
+
+    static int equipBestArmor(FolkPlayer folk, boolean preferGold) {
         Inventory inv = folk.getInventory();
         int equipped = 0;
         for (var eqSlot : new EquipmentSlot[]{
@@ -160,6 +164,41 @@ final class EnchantingActions {
                 inv.items.set(bestIdx, current.copy());
                 folk.setItemSlot(eqSlot, next);
                 equipped++;
+            }
+        }
+        // In the Nether (or near Piglins), ensure at least one piece of gold armor is worn if carried.
+        if (preferGold && !net.minecraft.world.entity.monster.piglin.PiglinAi.isWearingGold(folk)) {
+            for (var eqSlot : new EquipmentSlot[]{
+                    EquipmentSlot.FEET, EquipmentSlot.HEAD, EquipmentSlot.LEGS, EquipmentSlot.CHEST}) {
+                int goldIdx = -1;
+                for (int i = 0; i < inv.items.size(); i++) {
+                    ItemStack cand = inv.items.get(i);
+                    if (cand.isEmpty() || !(cand.getItem() instanceof ArmorItem armor)) continue;
+                    if (armor.getEquipmentSlot() == eqSlot && cand.makesPiglinsNeutral(folk)) {
+                        goldIdx = i;
+                        break;
+                    }
+                }
+                if (goldIdx >= 0) {
+                    ItemStack current = folk.getItemBySlot(eqSlot);
+                    ItemStack next = inv.items.get(goldIdx).copy();
+                    inv.items.set(goldIdx, current.copy());
+                    folk.setItemSlot(eqSlot, next);
+                    equipped++;
+                    break;
+                }
+            }
+        }
+        // Auto-equip a carried shield into offhand when offhand is empty.
+        if (folk.getOffhandItem().isEmpty()) {
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack cand = inv.items.get(i);
+                if (cand.getItem() instanceof net.minecraft.world.item.ShieldItem) {
+                    folk.setItemSlot(EquipmentSlot.OFFHAND, cand.copy());
+                    inv.items.set(i, ItemStack.EMPTY);
+                    equipped++;
+                    break;
+                }
             }
         }
         if (equipped > 0) inv.setChanged();

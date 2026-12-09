@@ -569,6 +569,7 @@ proc remoteControl*(name, lease, op, id, payload: string): string =
     return $(%*{"ok": qid > 0, "id": qid, "summary": summary, "queued": listQueuedTasks(name).len})
   of "cancel":
     clearTask(folk.task)
+    folk.hasSuspendedTask = false
     clearActiveTask(name)
     clearQueuedTasks(name)
     cancelAsyncJobs(name)
@@ -663,6 +664,27 @@ proc runFolk(folk: Folk, playerCount: int) =
   let L = folk.L
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name,
     folk.entityId, blockNames, itemNames, playerNames)
+  let tookDamageNow = folk.lastView.health < folk.lastHealth and folk.lastHealth > 0
+  # Fast 20 Hz hostile-mob reflex: interrupt any active task cleanly (saving it to resume after combat)
+  # when a creeper approaches/swells or any attackable hostile closes in.
+  if folk.task.kind notin [tkCombat, tkDeathRecovery] and not folk.memory{"__remote"}.getBool():
+    let v = folk.lastView
+    let cooled = tickNow - folk.lastCombatEndTick >= 20
+    let urgentThreat =
+      (v.threatCreeperSwelling and v.threatDist <= 12.0'f32) or
+      (v.threatCreeper and v.threatDist <= 10.0'f32 and cooled) or
+      (v.threatPresent and v.threatDist <= 6.5'f32 and cooled) or
+      (tookDamageNow and v.threatPresent and v.threatDist <= 14.0'f32)
+    if urgentThreat:
+      if folk.task.kind != tkNone and not folk.task.finished and not folk.hasSuspendedTask:
+        folk.suspendedTask = folk.task
+        folk.suspendedTask.waitingQueryId = 0
+        folk.suspendedTask.waitingQueryKind = ""
+        if folk.suspendedTask.deadlineTick < int64.high - 1500:
+          folk.suspendedTask.deadlineTick += 1500
+        folk.hasSuspendedTask = true
+        log(folk.name & ": suspending " & $folk.suspendedTask.kind & " to handle hostile threat")
+      startCombat(folk.task, v)
   if folk.pendingResume:
     folk.pendingResume = false
     if folk.task.kind == tkNone:
@@ -753,15 +775,23 @@ proc runFolk(folk: Folk, playerCount: int) =
     let doneOk = folk.task.ok
     let doneKind = $folk.task.kind
     let doneRecip = folk.task.replyRecipient
-    clearTask(folk.task)
-    folks.setStatus(folk.name, "idle")
-    if L.prepare("on_task_done"):
-      L.pushstring(doneKind)
-      L.pushbool(doneOk)
-      L.pushstring(doneMsg)
-      discard folk.callGlobal("on_task_done", 3)
-    elif doneMsg != "" and not folk.memory{"__remote"}.getBool():
-      folks.say(folk.name, doneMsg, doneRecip)
+    if folk.task.kind == tkCombat:
+      folk.lastCombatEndTick = tickNow
+    if folk.task.kind == tkCombat and folk.hasSuspendedTask:
+      folk.task = folk.suspendedTask
+      folk.hasSuspendedTask = false
+      folks.setStatus(folk.name, folk.task.status)
+      log(folk.name & ": resumed " & $folk.task.kind & " after combat (" & doneMsg & ")")
+    else:
+      clearTask(folk.task)
+      folks.setStatus(folk.name, "idle")
+      if L.prepare("on_task_done"):
+        L.pushstring(doneKind)
+        L.pushbool(doneOk)
+        L.pushstring(doneMsg)
+        discard folk.callGlobal("on_task_done", 3)
+      elif doneMsg != "" and not folk.memory{"__remote"}.getBool():
+        folks.say(folk.name, doneMsg, doneRecip)
 
   for e in events:
     case e.kind

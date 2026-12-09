@@ -3,12 +3,12 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startBuildFarm, startBaseUpkeep, startTrading, startFishing, startSailBoat,
-  startCombat, startDeathRecovery
+  startCombat, startDeathRecovery, startSleep
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -288,6 +288,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleCombatReply(task, view, kind, reply)
   of tkDeathRecovery:
     handleDeathReply(task, view, kind, reply)
+  of tkSleep:
+    handleSleepReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -546,6 +548,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepCombat(task, view, input, outQuery)
   of tkDeathRecovery:
     stepDeathRecovery(task, view, input, outQuery)
+  of tkSleep:
+    stepSleep(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -676,6 +680,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "recover_death", "recover_gear":
       startDeathRecovery(task, view, recipient)
       return (true, "Checking recent death location to recover dropped gear.")
+    of "sleep_bed", "sleep":
+      startSleep(task, view, recipient)
+      return (true, "Heading to a nearby bed to rest.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

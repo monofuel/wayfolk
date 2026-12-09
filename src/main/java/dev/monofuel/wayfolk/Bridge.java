@@ -69,6 +69,12 @@ public final class Bridge {
     static final int FOLK_INVENTORY = (int) Wayfolk.FOLK_INVENTORY;
     static final int FOLK_DROPS = (int) Wayfolk.FOLK_DROPS;
     static final int FOLK_GRID = (int) Wayfolk.FOLK_GRID;
+    static final int FOLK_THREAT_DIST = (int) Wayfolk.FOLK_THREAT_DIST;
+    static final int FOLK_THREAT_DX = (int) Wayfolk.FOLK_THREAT_DX;
+    static final int FOLK_THREAT_DZ = (int) Wayfolk.FOLK_THREAT_DZ;
+    static final int FOLK_HOSTILE_ID = (int) Wayfolk.FOLK_HOSTILE_ID;
+    static final int FOLK_THREAT_FLAGS = (int) Wayfolk.FOLK_THREAT_FLAGS;
+    static final int FOLK_THREAT_COUNT = (int) Wayfolk.FOLK_THREAT_COUNT;
     static final int FOLK_SLOT_SIZE = (int) Wayfolk.FOLK_SLOT_SIZE;
     static final int DROP_POS_X = (int) Wayfolk.DROP_POS_X;
     static final int DROP_POS_Y = (int) Wayfolk.DROP_POS_Y;
@@ -294,6 +300,49 @@ public final class Bridge {
                 }
             }
         }
+
+        // Fast 20 Hz hostile & night/shield summary so Nim/Lua reacts within 1 tick (50 ms).
+        float threatDist = 999f;
+        float threatDx = 0f;
+        float threatDz = 0f;
+        int hostileId = 0;
+        int threatFlags = 0;
+        int closeCount = 0;
+        if (Survival.canSleepNow(level)) threatFlags |= 16;
+        if (folk.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem) threatFlags |= 32;
+        if (folk.isBlocking() || folk.isUsingItem()) threatFlags |= 64;
+        if (level.dimension() != net.minecraft.world.level.Level.OVERWORLD) threatFlags |= 128;
+
+        var hostiles = level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,
+            folk.getBoundingBox().inflate(16),
+            entity -> entity instanceof net.minecraft.world.entity.monster.Enemy && entity.isAlive());
+        net.minecraft.world.entity.LivingEntity nearest = null;
+        double nearestSqr = Double.MAX_VALUE;
+        for (var h : hostiles) {
+            if (!Survival.isAttackable(folk, h)) continue;
+            double d2 = folk.distanceToSqr(h);
+            if (d2 <= 100.0) closeCount++;
+            if (Survival.isCreeperSwelling(h)) threatFlags |= 4;
+            if (d2 < nearestSqr) {
+                nearestSqr = d2;
+                nearest = h;
+            }
+        }
+        if (nearest != null) {
+            threatDist = (float) Math.sqrt(nearestSqr);
+            threatDx = (float) (nearest.getX() - folk.getX());
+            threatDz = (float) (nearest.getZ() - folk.getZ());
+            hostileId = nearest.getId();
+            threatFlags |= 1;
+            if (nearest instanceof net.minecraft.world.entity.monster.Creeper) threatFlags |= 2;
+            if (Survival.isRangedHostile(nearest)) threatFlags |= 8;
+        }
+        world.putFloat(f + FOLK_THREAT_DIST, threatDist);
+        world.putFloat(f + FOLK_THREAT_DX, threatDx);
+        world.putFloat(f + FOLK_THREAT_DZ, threatDz);
+        world.putInt(f + FOLK_HOSTILE_ID, hostileId);
+        world.put(f + FOLK_THREAT_FLAGS, (byte) threatFlags);
+        world.put(f + FOLK_THREAT_COUNT, (byte) Math.min(255, closeCount));
     }
 
     /** Average snapshot fill and Nim tick time over the last minute of ticks. */

@@ -117,13 +117,13 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
   of drSweep:
     inc task.pickupTicks
     var bestDrop: Option[DropInfo]
-    var bestD = 8.0
+    var bestD = 12.0
     for d in view.drops:
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       if dist < bestD:
         bestD = dist
         bestDrop = some(d)
-    if bestDrop.isSome and task.pickupTicks < 45:
+    if bestDrop.isSome and task.pickupTicks < 90:
       let d = bestDrop.get()
       aimAt(view, d.x, d.y, d.z, input)
       input.forward = 1.0'f32

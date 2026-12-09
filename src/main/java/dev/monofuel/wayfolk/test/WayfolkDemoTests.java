@@ -152,7 +152,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "demo_build", timeoutTicks = 400)
     public static void buildStorageBuildingInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -201,7 +201,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "demo_house", timeoutTicks = 400)
     public static void buildHouseInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -241,7 +241,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "demo_craft", timeoutTicks = 400)
     public static void buildCraftingBuildingInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -287,7 +287,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 450)
+    @GameTest(template = "empty16", batch = "demo_enchant", timeoutTicks = 450)
     public static void enchantGearInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
