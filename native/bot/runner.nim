@@ -3,11 +3,11 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, livestock, mining, nav, nether, roads, smelting, types, upkeep]
+  ./[blueprints, boating, builder, crafting, enchanting, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
-  startBuildRoad, startBuildFarm, startBaseUpkeep
+  startBuildRoad, startBuildFarm, startBaseUpkeep, startTrading, startFishing, startSailBoat
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -277,6 +277,12 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleRoadReply(task, view, kind, reply)
   of tkBaseUpkeep:
     handleUpkeepReply(task, view, kind, reply)
+  of tkTradeVillager:
+    handleTradeReply(task, view, kind, reply)
+  of tkFishing:
+    handleFishReply(task, view, kind, reply)
+  of tkSailBoat:
+    handleBoatReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -525,6 +531,12 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepRoadOrFarm(task, view, input, outQuery)
   of tkBaseUpkeep:
     stepUpkeep(task, view, input, outQuery, itemIds)
+  of tkTradeVillager:
+    stepTrading(task, view, input, outQuery)
+  of tkFishing:
+    stepFishing(task, view, input, outQuery, itemIds)
+  of tkSailBoat:
+    stepBoat(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -635,6 +647,20 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "base_upkeep", "upkeep":
       startBaseUpkeep(task, view, recipient)
       return (true, "Checking base chests, labels, and tools.")
+    of "trade_villager", "trade":
+      let item = doc{"item"}.getStr(doc{"name"}.getStr())
+      let count = doc{"count"}.getInt(1)
+      startTrading(task, view, item, count, recipient)
+      return (true, "Heading over to trade with a villager.")
+    of "go_fishing", "fish":
+      let count = doc{"count"}.getInt(3)
+      startFishing(task, view, count, recipient)
+      return (true, &"Heading to the water to catch {count} fish.")
+    of "sail_boat", "boat":
+      let dx = doc{"x"}.getFloat(view.x + 12.0)
+      let dz = doc{"z"}.getFloat(view.z)
+      startSailBoat(task, view, dx, dz, recipient)
+      return (true, &"Taking a boat across the water toward ({dx.int}, {dz.int}).")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

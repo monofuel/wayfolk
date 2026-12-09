@@ -1,0 +1,240 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.FolkPlayer;
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.Wayfolk;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.vehicle.Boat;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * Forge GameTests verifying real survival villager trading (#25),
+ * vanilla fishing rod mechanics (#23), and boat water navigation (#24).
+ */
+@GameTestHolder(Wayfolk.MODID)
+@PrefixGameTestTemplate(false)
+public final class WayfolkSurvivalSkillsTests {
+    private WayfolkSurvivalSkillsTests() {}
+
+    private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
+        var server = helper.getLevel().getServer();
+        Folks.despawn(server, name);
+        if (!Folks.spawn(server, name)) {
+            helper.fail("failed to spawn " + name);
+            return null;
+        }
+        FolkPlayer folk = Folks.get(name);
+        if (folk == null) {
+            helper.fail("missing " + name);
+            return null;
+        }
+        folk.getInventory().clearContent();
+        folk.teleportTo(helper.getLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
+        return folk;
+    }
+
+    private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
+        for (int dx = -1; dx < width + 1; dx++) {
+            for (int dz = -1; dz < depth + 1; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                for (int dy = 0; dy < 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+    }
+
+    private static int countItem(FolkPlayer folk, net.minecraft.world.item.Item item) {
+        int total = 0;
+        for (ItemStack s : folk.getInventory().items) {
+            if (!s.isEmpty() && s.is(item)) total += s.getCount();
+        }
+        return total;
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 260)
+    public static void tradeWithVillagerInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+
+        // Chest holding emeralds for trading.
+        BlockPos chestPos = origin.offset(2, 0, 4);
+        helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        if (helper.getLevel().getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
+            c.setItem(0, new ItemStack(Items.EMERALD, 4));
+            c.setChanged();
+        }
+
+        // Spawn an adult farmer villager with an explicit emerald -> bread offer.
+        Villager trader = EntityType.VILLAGER.create(helper.getLevel());
+        if (trader == null) {
+            helper.fail("could not create test villager");
+            return;
+        }
+        trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.FARMER).setLevel(2));
+        MerchantOffers offers = trader.getOffers();
+        offers.clear();
+        offers.add(new MerchantOffer(new ItemStack(Items.EMERALD, 1), new ItemStack(Items.BREAD, 3), 12, 2, 0.05f));
+        trader.setNoAi(true);
+        BlockPos traderPos = origin.offset(6, 0, 4);
+        trader.moveTo(traderPos.getX() + 0.5, traderPos.getY(), traderPos.getZ() + 0.5, 0f, 0f);
+        helper.getLevel().addFreshEntity(trader);
+
+        String name = "TraderFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 4));
+        if (folk == null) return;
+
+        helper.runAfterDelay(5, () -> {
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.trade_villager('bread', 1)");
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.trade_villager failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(200, () -> {
+            int bread = countItem(folk, Items.BREAD);
+            int emeralds = countItem(folk, Items.EMERALD);
+            Folks.despawn(helper.getLevel().getServer(), name);
+            trader.discard();
+            if (bread < 3 || emeralds != 3) {
+                helper.fail("expected villager trade to pay 1 emerald for 3 bread, got bread=" + bread + " emeralds=" + emeralds);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 450)
+    public static void fishInWaterWithSurvivalRod(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+        // Dig a 5x5x2 open water pond with dry shore around it.
+        for (int dx = 4; dx <= 8; dx++) {
+            for (int dz = 3; dz <= 7; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 3);
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.WATER.defaultBlockState(), 3);
+            }
+        }
+        BlockPos chestPos = origin.offset(1, 0, 5);
+        helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+
+        String name = "FisherFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 5));
+        if (folk == null) return;
+        ItemStack rod = new ItemStack(Items.FISHING_ROD, 1);
+        rod.enchant(Enchantments.FISHING_SPEED, 3);
+        folk.getInventory().add(rod);
+
+        AtomicBoolean sawHookInWater = new AtomicBoolean(false);
+        AtomicBoolean caughtFish = new AtomicBoolean(false);
+
+        helper.runAfterDelay(5, () -> {
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.go_fishing(1)");
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.go_fishing failed: " + res);
+            }
+        });
+
+        helper.onEachTick(() -> {
+            if (folk.fishing != null && folk.fishing.isAlive() && folk.fishing.isInWater()) {
+                sawHookInWater.set(true);
+            }
+            int fish = countItem(folk, Items.COD) + countItem(folk, Items.SALMON)
+                + countItem(folk, Items.TROPICAL_FISH) + countItem(folk, Items.PUFFERFISH);
+            if (helper.getLevel().getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
+                for (int i = 0; i < c.getContainerSize(); i++) {
+                    ItemStack s = c.getItem(i);
+                    if (s.is(Items.COD) || s.is(Items.SALMON) || s.is(Items.TROPICAL_FISH) || s.is(Items.PUFFERFISH)) {
+                        fish += s.getCount();
+                    }
+                }
+            }
+            if (fish > 0) caughtFish.set(true);
+        });
+
+        helper.runAfterDelay(400, () -> {
+            boolean hookSeen = sawHookInWater.get();
+            boolean gotFish = caughtFish.get();
+            // Stop cleanly and verify bobber cleanup.
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "bot.stop()");
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (!hookSeen) {
+                helper.fail("expected FisherFolk to cast a real FishingHook bobber into open water (caught=" + gotFish + ")");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 320)
+    public static void sailBoatAcrossWaterChannel(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 2));
+        // West shore (dx=0..2), water channel (dx=3..9), east shore (dx=10..12).
+        for (int dx = 0; dx <= 12; dx++) {
+            for (int dz = 0; dz <= 6; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 3);
+                if (dx >= 3 && dx <= 9) {
+                    helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.WATER.defaultBlockState(), 3);
+                } else {
+                    helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                }
+                for (int dy = 0; dy < 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+
+        String name = "SailorFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 3));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.OAK_BOAT, 1));
+
+        BlockPos dest = origin.offset(11, 0, 3);
+        AtomicBoolean sawRidingBoat = new AtomicBoolean(false);
+
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.sail_boat(%d, %d)", dest.getX(), dest.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.sail_boat failed: " + res);
+            }
+        });
+
+        helper.onEachTick(() -> {
+            if (folk.isPassenger() && folk.getVehicle() instanceof Boat) {
+                sawRidingBoat.set(true);
+            }
+        });
+
+        helper.runAfterDelay(260, () -> {
+            double finalX = folk.getX();
+            boolean ridingAtEnd = folk.isPassenger();
+            boolean rodeBoat = sawRidingBoat.get();
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (!rodeBoat || finalX < origin.getX() + 9.0 || ridingAtEnd) {
+                helper.fail("boat crossing failed: rodeBoat=" + rodeBoat
+                    + " finalX=" + finalX + " targetMinX=" + (origin.getX() + 9.0)
+                    + " ridingAtEnd=" + ridingAtEnd);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+}

@@ -171,9 +171,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for hoe in ["iron_hoe", "stone_hoe", "wooden_hoe"]:
           pullWanted(hoe, 1)
           if task.withdrawQueue.len > 0: break
-      pullWanted("wheat_seeds", 24)
-      pullWanted("carrot", 16)
-      pullWanted("potato", 16)
+      let carriedSeeds = view.countCarried("wheat_seeds") + view.countCarried("carrot") +
+        view.countCarried("potato") + view.countCarried("beetroot_seeds")
+      if carriedSeeds < 16:
+        pullWanted("wheat_seeds", 24)
+        pullWanted("carrot", 16)
+        pullWanted("potato", 16)
       pullWanted("torch", 4)
     else:
       pullWanted("cobblestone", min(64, task.roadCells.len))

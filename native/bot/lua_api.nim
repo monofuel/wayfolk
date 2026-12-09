@@ -264,6 +264,32 @@ proc luaBotBaseUpkeep(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotTradeVillager(L: PState): cint {.cdecl.} =
+  ## bot.trade_villager([item], [count]) -> inspect nearby villager offers and complete legitimate trades.
+  let item = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 1
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startTrading(cur.task, cur.lastView, item, count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotGoFishing(L: PState): cint {.cdecl.} =
+  ## bot.go_fishing([count]) -> cast a fishing rod in open water, reel bites, and store caught fish.
+  let count = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 3
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startFishing(cur.task, cur.lastView, count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotSailBoat(L: PState): cint {.cdecl.} =
+  ## bot.sail_boat(x, z) -> place and board a boat to cross water toward (x, z) and dismount safely.
+  let dx = L.coordinateNumber(1)
+  let dz = L.coordinateNumber(2)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startSailBoat(cur.task, cur.lastView, dx, dz, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -378,6 +404,9 @@ proc registerBotApi*(L: PState) =
   L.setFn("build_road", luaBotBuildRoad)
   L.setFn("build_farm", luaBotBuildFarm)
   L.setFn("base_upkeep", luaBotBaseUpkeep)
+  L.setFn("trade_villager", luaBotTradeVillager)
+  L.setFn("go_fishing", luaBotGoFishing)
+  L.setFn("sail_boat", luaBotSailBoat)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

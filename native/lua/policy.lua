@@ -17,6 +17,9 @@ local ACTIONS = {
   build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
   build_farm = "Build a 5x5 irrigated survival crop farm plot (tilling farmland with a hoe and planting seeds). Optional x, y, z.",
   base_upkeep = "Run a batched base upkeep pass: label unlabeled category chests with signs (preserving existing player signs), expand full storage chests, and replenish low tool stock.",
+  trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
+  go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
+  sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -318,6 +321,41 @@ function on_agent_action(turnKey, choice, args)
       actionInFlight = true
       deferredDone = nil
       say("Checking over the base chests, labels, and tools now.")
+    end
+  elseif choice == "trade_villager" then
+    local entry = args.items and args.items[1]
+    local item = (entry and entry.item) or args.name or ""
+    local count = (entry and entry.count) or args.count or 1
+    if busy then
+      bot.queue({ action = "trade_villager", item = item, count = count }, "trade with villager")
+      say("I'll go trade with the villagers right after I finish this.")
+    else
+      bot.trade_villager(item, count)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading over to check the villager's trades.")
+    end
+  elseif choice == "go_fishing" then
+    local count = args.count or 3
+    if busy then
+      bot.queue({ action = "go_fishing", count = count }, "go fishing")
+      say("I'll head out to fish right after I finish this.")
+    else
+      bot.go_fishing(count)
+      actionInFlight = true
+      deferredDone = nil
+      say("Grabbing a rod and heading to the water to fish.")
+    end
+  elseif choice == "sail_boat" then
+    local dx, dz = args.x or (me.x + 12), args.z or me.z
+    if busy then
+      bot.queue({ action = "sail_boat", x = dx, z = dz }, "sail boat across water")
+      say("I'll take a boat across the water right after this.")
+    else
+      bot.sail_boat(dx, dz)
+      actionInFlight = true
+      deferredDone = nil
+      say("Taking a boat across the water toward " .. tostring(math.floor(dx)) .. ", " .. tostring(math.floor(dz)) .. ".")
     end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName

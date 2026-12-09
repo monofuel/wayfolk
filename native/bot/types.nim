@@ -83,7 +83,25 @@ type
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
-    tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep
+    tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat
+
+  VillagerEntry* = object
+    id*: int
+    uuid*, profession*: string
+    x*, y*, z*: float64
+
+  TradePhase* = enum
+    trResolvePrev, trCheckChests, trWalkChest, trWithdraw, trScanVillagers,
+    trWalkVillager, trReadOffers, trExecuteTrade
+
+  FishPhase* = enum
+    fiCheckChests, fiWalkChest, fiWithdraw, fiFindTable, fiWalkTable, fiCraftRod,
+    fiFindWater, fiSurveyShore, fiWalkShore, fiCast, fiWaitBite, fiReel,
+    fiSweepDrops, fiFindChestOut, fiWalkChestOut, fiDepositOut
+
+  BoatPhase* = enum
+    btCheckChests, btWalkChest, btWithdraw, btFindWater, btWalkShore,
+    btPlaceBoat, btFindBoat, btBoardBoat, btSail, btDismount, btWalkLand
 
   RoadPhase* = enum
     rdCheckChests, rdWalkChest, rdWithdraw, rdWalkCell, rdInspectCol,
@@ -275,6 +293,25 @@ type
     upkeepLabel*: string
     upkeepDoneNotes*: seq[string]
     upkeepCraftedTool*: bool
+    # Villager trading (#25)
+    tradePhase*: TradePhase
+    tradePrevOp*: string
+    tradeVillagers*: seq[VillagerEntry]
+    tradeTarget*: VillagerEntry
+    tradeVisitedIds*: seq[int]
+    tradeOfferJson*: string
+    tradeDone*, tradeReceivedCount*: int
+    tradeReceivedSummary*: string
+    # Fishing (#23)
+    fishPhase*: FishPhase
+    fishWaterPos*, fishShorePos*: BlockPos
+    fishStartCount*, fishCaught*, fishCasts*: int
+    fishCastActive*: bool
+    fishCastTick*: int64
+    # Boat travel (#24)
+    boatPhase*: BoatPhase
+    boatEntityId*, boatSailTicks*, boatStallTicks*: int
+    boatLastX*, boatLastZ*: float64
     # Completion / announcement
     finished*: bool
     ok*: bool
