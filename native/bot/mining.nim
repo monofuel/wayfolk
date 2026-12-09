@@ -713,7 +713,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let hasTier1 = view.findPickaxeOfTier(1) >= 0
     let hasTier2 = view.findPickaxeOfTier(2) >= 0
     if not task.mineAscending:
-      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1)]:
+      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0)]:
         let p: BlockPos = (nx + dx, ny + dy, nz + dz)
         if p == (bx, by - 1, bz) or (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
           continue
@@ -760,7 +760,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if doc{"rows"} != nil and doc["rows"].kind == JArray:
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p in task.skippedTrees or abs(p.y - by) > 3: continue
+          if p in task.skippedTrees or p.y < by or p.y > by + 2: continue
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
           if d < bestDist:
             bestDist = d
@@ -1060,7 +1060,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         return
       transitionToSurfaceReturn(task, view, "pickaxe wore out — climbing back up to surface")
       return
-    if not task.mineAscending and (task.mineGained >= task.targetCount or task.mineSteps >= 400):
+    let maxSteps = if task.mineTargetY <= -40: 650 else: 450
+    if not task.mineAscending and (task.mineGained >= task.targetCount or task.mineSteps >= maxSteps):
       transitionToSurfaceReturn(task, view)
       return
     let bx = floor(view.x).int
@@ -1135,7 +1136,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           task.mineWaypoints.add curPos
       if task.mineAscending:
         task.minePhase = mnShaftCheck
-      elif task.mineGained >= task.targetCount or task.mineSteps >= 400:
+      elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 650 else: 450):
         transitionToSurfaceReturn(task, view)
       elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
         task.minePhase = mnShaftTorch
