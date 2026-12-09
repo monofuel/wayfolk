@@ -475,10 +475,16 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       if gained > 0:
         transitionToSurfaceReturn(task, view)
-      elif task.mineUnderground and floor(view.y).int > task.mineTargetY + 4:
-        # No exposed surface ore — dig a safe lit 1x3 staircase down to target ore depth!
-        task.minePhase = mnPickShaft
-        task.status = &"picking a safe mine entrance to dig down to Y={task.mineTargetY} for {task.mineDropItem}"
+      elif task.mineUnderground:
+        if floor(view.y).int > task.mineTargetY + 4:
+          # No exposed surface ore — dig a safe lit 1x3 staircase down to target ore depth!
+          task.minePhase = mnPickShaft
+          task.status = &"picking a safe mine entrance to dig down to Y={task.mineTargetY} for {task.mineDropItem}"
+        else:
+          # Already at ore depth — start branch-mining immediately!
+          task.mineWaypoints = @[(floor(view.x).int, floor(view.y).int, floor(view.z).int)]
+          task.minePhase = mnShaftCheck
+          task.status = &"branch-mining at Y={floor(view.y).int} for {task.mineDropItem}"
       else:
         task.finished = true
         task.ok = false
