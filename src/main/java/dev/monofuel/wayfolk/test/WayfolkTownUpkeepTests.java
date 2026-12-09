@@ -1,0 +1,187 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.FolkPlayer;
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.Wayfolk;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * Forge GameTests verifying connecting road construction (#15), on-demand
+ * irrigated farm plot creation (#15), and base upkeep chest sign labeling (#8).
+ */
+@GameTestHolder(Wayfolk.MODID)
+@PrefixGameTestTemplate(false)
+public final class WayfolkTownUpkeepTests {
+    private WayfolkTownUpkeepTests() {}
+
+    private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
+        var server = helper.getLevel().getServer();
+        Folks.despawn(server, name);
+        if (!Folks.spawn(server, name)) {
+            helper.fail("failed to spawn " + name);
+            return null;
+        }
+        FolkPlayer folk = Folks.get(name);
+        if (folk == null) {
+            helper.fail("missing " + name);
+            return null;
+        }
+        folk.getInventory().clearContent();
+        folk.teleportTo(helper.getLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
+        return folk;
+    }
+
+    private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
+        for (int dx = -2; dx < width + 2; dx++) {
+            for (int dz = -2; dz < depth + 2; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                for (int dy = 0; dy < 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 300)
+    public static void buildConnectingRoadInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 10);
+        // Place a protected oak plank block right next to the path to confirm preservation.
+        BlockPos houseBlock = origin.offset(4, 0, 2);
+        helper.getLevel().setBlock(houseBlock, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+
+        String name = "RoadFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 4));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.IRON_SHOVEL, 1));
+
+        BlockPos start = origin.offset(2, 0, 4);
+        BlockPos end = origin.offset(9, 0, 4);
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build_road(%d, %d, %d, %d)",
+                start.getX(), start.getZ(), end.getX(), end.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.build_road failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(240, () -> {
+            int pathBlocks = 0;
+            for (int dx = 2; dx <= 9; dx++) {
+                for (int dz = 4; dz <= 5; dz++) {
+                    if (helper.getLevel().getBlockState(origin.offset(dx, -1, dz)).is(Blocks.DIRT_PATH)) {
+                        pathBlocks++;
+                    }
+                }
+            }
+            boolean houseIntact = helper.getLevel().getBlockState(houseBlock).is(Blocks.OAK_PLANKS);
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (pathBlocks < 10 || !houseIntact) {
+                helper.fail("road incomplete: pathBlocks=" + pathBlocks + " houseIntact=" + houseIntact);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 400)
+    public static void buildIrrigatedFarmPlotInSurvival(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        BlockPos center = origin.offset(5, 0, 5);
+        helper.getLevel().setBlock(center.below(), Blocks.WATER.defaultBlockState(), 3);
+        helper.getLevel().setBlock(center.offset(-3, 0, -3), Blocks.TORCH.defaultBlockState(), 3);
+        helper.getLevel().setBlock(center.offset(3, 0, -3), Blocks.TORCH.defaultBlockState(), 3);
+        helper.getLevel().setBlock(center.offset(-3, 0, 3), Blocks.TORCH.defaultBlockState(), 3);
+        helper.getLevel().setBlock(center.offset(3, 0, 3), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "FarmPlotFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 5));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.STONE_HOE, 1));
+        folk.getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 24));
+
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build_farm(%d, %d, %d)",
+                center.getX(), center.getY(), center.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.build_farm failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(350, () -> {
+            int farmland = 0;
+            int wheat = 0;
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (dx == 0 && dz == 0) continue;
+                    if (helper.getLevel().getBlockState(center.offset(dx, -1, dz)).is(Blocks.FARMLAND)) farmland++;
+                    if (helper.getLevel().getBlockState(center.offset(dx, 0, dz)).is(Blocks.WHEAT)) wheat++;
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (farmland < 16 || wheat < 16) {
+                helper.fail("farm plot incomplete: farmland=" + farmland + " wheat=" + wheat);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 250)
+    public static void baseUpkeepLabelsUnlabeledChest(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+        BlockPos woodChest = origin.offset(4, 0, 4);
+        helper.getLevel().setBlock(woodChest, Blocks.CHEST.defaultBlockState(), 3);
+        if (helper.getLevel().getBlockEntity(woodChest) instanceof ChestBlockEntity c) {
+            c.setItem(0, new ItemStack(Items.OAK_LOG, 32));
+            c.setItem(1, new ItemStack(Items.OAK_PLANKS, 64));
+            c.setChanged();
+        }
+        String name = "UpkeepFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 4));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.OAK_SIGN, 2));
+
+        helper.runAfterDelay(5, () -> {
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.base_upkeep()");
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.base_upkeep failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(180, () -> {
+            boolean foundWoodSign = false;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (Math.abs(dx) + Math.abs(dz) != 1) continue;
+                    if (helper.getLevel().getBlockEntity(woodChest.offset(dx, 0, dz)) instanceof SignBlockEntity sign) {
+                        String line0 = sign.getFrontText().getMessage(0, false).getString();
+                        if ("Wood".equals(line0)) foundWoodSign = true;
+                    }
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (!foundWoodSign) {
+                helper.fail("expected base_upkeep to place and label a 'Wood' sign on the unlabeled wood chest");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+}

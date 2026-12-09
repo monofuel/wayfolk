@@ -83,7 +83,15 @@ type
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
-    tkVisitNether, tkTendLivestock
+    tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep
+
+  RoadPhase* = enum
+    rdCheckChests, rdWalkChest, rdWithdraw, rdWalkCell, rdInspectCol,
+    rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble
+
+  UpkeepPhase* = enum
+    ukReadIngredients, ukReadLabels, ukWalkLabel, ukPlaceSign, ukWriteSign,
+    ukWalkExpand, ukPlaceChest, ukCraftTool
 
   NetherPhase* = enum
     ntCheckDim, ntFindPortal, ntEnterPortal, ntNetherFindPortal, ntNetherRegion,
@@ -256,6 +264,17 @@ type
     livestockTarget*: LivestockEntry
     livestockHandledIds*: seq[int]
     livestockBred*, livestockHerded*, livestockSheared*: int
+    # Roads & farm plots (#15)
+    roadPhase*: RoadPhase
+    roadIsFarm*: bool
+    roadCells*: seq[BlockPos]
+    roadIdx*, roadPlaced*: int
+    roadCenter*: BlockPos
+    # Base upkeep (#8)
+    upkeepPhase*: UpkeepPhase
+    upkeepLabel*: string
+    upkeepDoneNotes*: seq[string]
+    upkeepCraftedTool*: bool
     # Completion / announcement
     finished*: bool
     ok*: bool

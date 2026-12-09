@@ -3,10 +3,11 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, livestock, mining, nav, nether, smelting, types]
+  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, livestock, mining, nav, nether, roads, smelting, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
-  startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare
+  startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
+  startBuildRoad, startBuildFarm, startBaseUpkeep
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -272,6 +273,10 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleNetherReply(task, view, kind, reply)
   of tkTendLivestock:
     handleLivestockReply(task, view, kind, reply)
+  of tkBuildRoad:
+    handleRoadReply(task, view, kind, reply)
+  of tkBaseUpkeep:
+    handleUpkeepReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -516,6 +521,10 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepNether(task, view, input, outQuery)
   of tkTendLivestock:
     stepLivestock(task, view, input, outQuery)
+  of tkBuildRoad:
+    stepRoadOrFarm(task, view, input, outQuery)
+  of tkBaseUpkeep:
+    stepUpkeep(task, view, input, outQuery, itemIds)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -610,6 +619,22 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
         some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
       startLivestockCare(task, view, doc{"species"}.getStr(doc{"name"}.getStr()), target, recipient)
       return (true, "Heading out to guide animals into the pasture.")
+    of "build_road", "road":
+      let x1 = doc{"x1"}.getInt(floor(view.x).int)
+      let z1 = doc{"z1"}.getInt(floor(view.z).int)
+      let x2 = doc{"x2"}.getInt(doc{"x"}.getInt(x1 + 10))
+      let z2 = doc{"z2"}.getInt(doc{"z"}.getInt(z1))
+      startBuildRoad(task, view, x1, z1, x2, z2, recipient)
+      return (true, &"Building a connecting road to ({x2}, {z2}).")
+    of "build_farm", "farm_plot":
+      let cx = doc{"x"}.getInt(floor(view.x).int)
+      let cy = doc{"y"}.getInt(floor(view.y).int)
+      let cz = doc{"z"}.getInt(floor(view.z).int)
+      startBuildFarm(task, view, cx, cy, cz, recipient)
+      return (true, &"Building a 5x5 farm plot at ({cx}, {cy}, {cz}).")
+    of "base_upkeep", "upkeep":
+      startBaseUpkeep(task, view, recipient)
+      return (true, "Checking base chests, labels, and tools.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

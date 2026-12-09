@@ -14,6 +14,9 @@ local ACTIONS = {
   visit_nether = "Travel through a nearby lit Nether portal into the Nether, step out onto safe ground, and return through the portal to the overworld.",
   breed_animals = "Feed and breed nearby cows, sheep, or chickens (respecting population bounds and preserving named/leashed pets), shear sheep if carrying shears, and store supplies in chests. Optional name (cow, sheep, chicken).",
   herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
+  build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
+  build_farm = "Build a 5x5 irrigated survival crop farm plot (tilling farmland with a hoe and planting seeds). Optional x, y, z.",
+  base_upkeep = "Run a batched base upkeep pass: label unlabeled category chests with signs (preserving existing player signs), expand full storage chests, and replenish low tool stock.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -282,6 +285,39 @@ function on_agent_action(turnKey, choice, args)
       actionInFlight = true
       deferredDone = nil
       say("Grabbing feed to lure the animals into the pasture.")
+    end
+  elseif choice == "build_road" then
+    local x1, z1 = math.floor(me.x), math.floor(me.z)
+    local x2, z2 = args.x or (x1 + 10), args.z or z1
+    if busy then
+      bot.queue({ action = "build_road", x1 = x1, z1 = z1, x2 = x2, z2 = z2 }, "build a connecting road")
+      say("I'll build the connecting road right after I finish this.")
+    else
+      bot.build_road(x1, z1, x2, z2)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading out to lay the connecting road.")
+    end
+  elseif choice == "build_farm" then
+    local fx, fy, fz = args.x or math.floor(me.x), args.y or math.floor(me.y), args.z or math.floor(me.z)
+    if busy then
+      bot.queue({ action = "build_farm", x = fx, y = fy, z = fz }, "build a farm plot")
+      say("I'll build the farm plot right after I finish this.")
+    else
+      bot.build_farm(fx, fy, fz)
+      actionInFlight = true
+      deferredDone = nil
+      say("Starting on the farm plot now.")
+    end
+  elseif choice == "base_upkeep" then
+    if busy then
+      bot.queue({ action = "base_upkeep" }, "do base upkeep")
+      say("I'll run a base upkeep pass right after I finish this.")
+    else
+      bot.base_upkeep()
+      actionInFlight = true
+      deferredDone = nil
+      say("Checking over the base chests, labels, and tools now.")
     end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName

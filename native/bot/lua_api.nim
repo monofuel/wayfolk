@@ -243,6 +243,27 @@ proc luaBotHerdAnimals(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotBuildRoad(L: PState): cint {.cdecl.} =
+  ## bot.build_road(x1, z1, x2, z2) -> build a 2-wide connecting road using shovel paths or cobblestone.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startBuildRoad(cur.task, cur.lastView, L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotBuildFarm(L: PState): cint {.cdecl.} =
+  ## bot.build_farm(x, y, z) -> till and plant a 5x5 irrigated survival crop plot centered at (x, y, z).
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startBuildFarm(cur.task, cur.lastView, L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotBaseUpkeep(L: PState): cint {.cdecl.} =
+  ## bot.base_upkeep() -> run a batched base upkeep pass (chest labels, storage expansion, tool replenishment).
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startBaseUpkeep(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -354,6 +375,9 @@ proc registerBotApi*(L: PState) =
   L.setFn("visit_nether", luaBotVisitNether)
   L.setFn("breed_animals", luaBotBreedAnimals)
   L.setFn("herd_animals", luaBotHerdAnimals)
+  L.setFn("build_road", luaBotBuildRoad)
+  L.setFn("build_farm", luaBotBuildFarm)
+  L.setFn("base_upkeep", luaBotBaseUpkeep)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

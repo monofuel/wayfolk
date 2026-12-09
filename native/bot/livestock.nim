@@ -165,7 +165,9 @@ proc handleLivestockReply*(task: var BotTask, view: ActorView, kind, reply: stri
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
-          var ci = ChestInfo(pos: (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt()))
+          let cp: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if dist2(view.x, view.z, cp.x.float64 + 0.5, cp.z.float64 + 0.5) > 32.0: continue
+          var ci = ChestInfo(pos: cp)
           if c{"items"} != nil and c["items"].kind == JObject:
             for k, v in c["items"]: ci.items[k] = v.getInt()
           task.chests.add ci
