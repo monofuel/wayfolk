@@ -362,16 +362,16 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               task.craftQueue.add ("stick", (extraSticks - sticksAvail + 3) div 4)
             task.craftQueue.add ("stone_pickaxe", canStone)
 
-    # 3. Grab emergency logs (4) + torches for deep underground runs so staircases stay lit
-    #    and the bot can craft fresh pickaxes underground if needed.
+    # 3. Grab emergency logs (8) + torches for deep underground runs so staircases stay lit
+    #    and the bot can craft fresh stone pickaxes underground to conserve iron/diamond picks.
     if task.mineUnderground:
       var logsCarried = view.countCarried("*_log")
-      if logsCarried < 4:
+      if logsCarried < 8:
         for c in chests:
-          if logsCarried >= 4: break
+          if logsCarried >= 8: break
           for k, v in c.items:
             if k.endsWith("_log") and v > 0:
-              let take = min(4 - logsCarried, v)
+              let take = min(8 - logsCarried, v)
               task.withdrawQueue.add (c.pos, k, take)
               logsCarried += take
               break
@@ -452,7 +452,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.placeRetries = 0
     else:
       inc task.placeRetries
-      if task.placeRetries >= 5:
+      if task.placeRetries >= 9:
         task.tablePos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
         task.placeRetries = 0
 
@@ -928,7 +928,11 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let step = task.craftQueue[0]
     if step.item.endsWith("_pickaxe") and task.tablePos.isNone:
       if view.countCarried("crafting_table") > 0:
-        const tableOffsets = [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0), (0, 2, 0)]
+        const tableOffsets = [
+          (0, 1, -1), (0, 1, 1), (-1, 1, 0), (1, 1, 0),
+          (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0),
+          (0, 2, 0)
+        ]
         let off = tableOffsets[task.placeRetries mod tableOffsets.len]
         let tp: BlockPos = (floor(view.x).int + off[0], floor(view.y).int + off[1], floor(view.z).int + off[2])
         task.targetPos = tp
@@ -1030,7 +1034,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnShaftCheck:
     let needTier = if task.mineAscending: 0 else: task.mineMinTier
-    if view.findPickaxeOfTier(needTier) < 0:
+    # Keep cheap stone pickaxes stocked underground on deep runs so iron/diamond pickaxes last for veins!
+    let wantUndergroundStone = (not task.mineAscending) and task.mineMinTier >= 2 and
+      view.countCarried("stone_pickaxe") == 0 and view.countCarried("cobblestone") >= 9 and
+      (view.countCarried("*_planks") + view.countCarried("*_log") * 4) >= 8 and
+      estimatedSlotsUsed(view) <= 32
+    if view.findPickaxeOfTier(needTier) < 0 or wantUndergroundStone:
       # Craft a fresh replacement pickaxe on the spot from carried logs/planks/sticks + cobble/iron!
       let wood = view.findAnyWoodPrefix()
       let planks = wood & "_planks"
@@ -1039,9 +1048,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       let haveSticks = view.countCarried("stick")
       let haveTable = view.countCarried("crafting_table") > 0 or task.tablePos.isSome
       let needTable = not haveTable
-      let needStickBatches = if haveSticks >= 2: 0 else: 1
+      let craftStoneCount = if wantUndergroundStone: 3 else: 1
+      let needStickBatches = if haveSticks >= craftStoneCount * 2: 0 else: ((craftStoneCount * 2 - haveSticks) + 3) div 4
       let totalPlanksNeeded = (if needTable: 4 else: 0) + needStickBatches * 2
-      if needTier <= 1 and view.countCarried("cobblestone") >= 3 and havePlanks >= totalPlanksNeeded:
+      if (needTier <= 1 or wantUndergroundStone) and view.countCarried("cobblestone") >= craftStoneCount * 3 and havePlanks >= totalPlanksNeeded:
         task.craftQueue.setLen(0)
         let extraPlanks = max(0, totalPlanksNeeded - view.countCarried(planks))
         if extraPlanks > 0:
@@ -1050,10 +1060,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           task.craftQueue.add ("crafting_table", 1)
         if needStickBatches > 0:
           task.craftQueue.add ("stick", needStickBatches)
-        task.craftQueue.add ("stone_pickaxe", 1)
+        task.craftQueue.add ("stone_pickaxe", craftStoneCount)
         task.tablePos = none(BlockPos)
         task.minePhase = mnCraftPick
-        task.status = "crafting a fresh stone pickaxe underground"
+        task.status = &"crafting {craftStoneCount} stone pickaxe underground"
         return
       elif needTier == 2 and view.countCarried("iron_ingot") >= 3 and havePlanks >= totalPlanksNeeded:
         task.craftQueue.setLen(0)
