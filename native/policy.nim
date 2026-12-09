@@ -755,7 +755,10 @@ proc runFolk(folk: Folk, playerCount: int) =
     elif action.choice == "run_lua" and action.arguments.code.isSome:
       let res = folk.L.eval(action.arguments.code.get())
       ok = not res.startsWith("error:")
-      folk.actionMessages.add (if ok: "Ran Lua: " & res else: res)
+      if ok:
+        if res.len > 0: folk.actionMessages.add res
+      else:
+        log(folk.name & ": run_lua failed: " & res)
     elif L.prepare("on_agent_action"):
       L.pushstring(request.turnKey)
       L.pushstring(action.choice)
@@ -765,7 +768,7 @@ proc runFolk(folk: Folk, playerCount: int) =
     folk.inChat = false
     var receipt = ActionReceipt(ok: ok, policy_reply: some(folk.actionMessages.join(" ")))
     if not ok and folk.actionMessages.len == 0:
-      receipt.error = some("could not run that action")
+      receipt.error = some("could not run that action; check available actions or bot.* helpers")
     chattools.respond(request, receipt)
     folk.actionMessages.setLen(0)
   profile[3] += (getMonoTime() - t0).inNanoseconds

@@ -77,7 +77,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): Func
     ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
       description: some("Optional name, such as a player name, bot name, or chest label."))),
     ("building", ArgumentSchema(`type`: "string", maxLength: some(64),
-      description: some("Building kind for build_building: house, crafting_building, or storage_building."))),
+      description: some("Building kind for build_building: house, crafting_building, storage_building, enchanting_building, or nether_portal."))),
     ("count", integerArgument(1, MaxRequestedCount)),
     ("destination", ArgumentSchema(`type`: "string", maxLength: some(160),
       description: some("Optional chest label for delivering items."))),

@@ -63,7 +63,7 @@ proc startPlaceBlock*(task: var BotTask, view: ActorView, pos: BlockPos, item: s
   )
 
 proc startUseHeld*(task: var BotTask, view: ActorView, pos: BlockPos, item: string, recipient = "") =
-  ## Walk within reach, aim at a target block, and trigger Survival.useHeld (e.g. scoop/pour bucket).
+  ## Walk within reach, aim at a target block, and trigger Survival.useHeld (or vanilla right-click for flint_and_steel).
   task = BotTask(
     kind: tkUseHeld,
     status: &"using {item} at {pos.x}, {pos.y}, {pos.z}",
@@ -72,6 +72,19 @@ proc startUseHeld*(task: var BotTask, view: ActorView, pos: BlockPos, item: stri
     targetPos: pos,
     targetItem: item,
     nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.2),
+    replyRecipient: recipient
+  )
+
+proc startLightPortal*(task: var BotTask, view: ActorView, pos: BlockPos = (0, -999, 0), recipient = "") =
+  ## Locate the nearest obsidian Nether portal frame (or use explicit coordinates) and ignite it with flint_and_steel.
+  task = BotTask(
+    kind: tkUseHeld,
+    status: "finding the Nether portal to light",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 800,
+    targetPos: pos,
+    targetItem: "flint_and_steel",
+    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 0.8),
     replyRecipient: recipient
   )
 
@@ -148,6 +161,52 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   of tkUseHeld:
     if kind == "path":
       applyPathReply(task.nav, reply, view.tick)
+    elif kind == "findBlocks":
+      # Locate the lowest obsidian block of the nearest Nether portal frame and pick a standing pad beside it.
+      var pts: seq[BlockPos]
+      try:
+        let doc = parseJson(reply)
+        if doc{"rows"} != nil and doc["rows"].kind == JArray:
+          for b in doc["rows"]:
+            pts.add (b{"x"}.getInt(), b{"y"}.getInt(), b{"z"}.getInt())
+      except CatchableError:
+        discard
+      if pts.len == 0:
+        task.finished = true
+        task.ok = false
+        task.message = "I don't see a Nether portal nearby."
+        return
+      var best = pts[0]
+      var bestScore = best.y.float64 * 100.0 + dist2(view.x, view.z, best.x.float64 + 0.5, best.z.float64 + 0.5)
+      for p in pts:
+        # Prefer the bottom bar of a portal (an obsidian block with another obsidian directly beside it at the same Y, and air above).
+        var hasAboveObs = false
+        var sameYNeighbors = 0
+        for q in pts:
+          if q.x == p.x and q.z == p.z and q.y == p.y + 1:
+            hasAboveObs = true
+          if q.y == p.y and abs(q.x - p.x) + abs(q.z - p.z) == 1:
+            inc sameYNeighbors
+        let penalty = (if hasAboveObs: 500.0 else: 0.0) + (if sameYNeighbors == 0: 200.0 else: 0.0)
+        let sc = p.y.float64 * 100.0 + penalty + dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+        if sc < bestScore:
+          bestScore = sc
+          best = p
+      # Detect portal orientation so we stand on the open face at Y = best.y (eyes above top face!).
+      var eastWest = false
+      for q in pts:
+        if q.y == best.y and q.z == best.z and q.x != best.x:
+          eastWest = true
+          break
+      let sx = if eastWest: best.x.float64 + 0.5
+        elif view.x < best.x.float64 + 0.5: best.x.float64 - 0.5
+        else: best.x.float64 + 1.5
+      let sz = if not eastWest: best.z.float64 + 0.5
+        elif view.z < best.z.float64 + 0.5: best.z.float64 - 0.5
+        else: best.z.float64 + 1.5
+      task.targetPos = best
+      task.nav = initNav(sx, best.y.float64, sz, 0.8)
+      task.status = &"lighting the Nether portal at {best.x}, {best.y}, {best.z}"
     elif kind == "useHeld":
       let doc = (try: parseJson(reply) except CatchableError: newJObject())
       let ok = doc{"ok"}.getBool()
@@ -317,9 +376,15 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.waitingQueryId != 0: return
     if view.headInWater:
       input.jump = true
+    if task.targetPos.y <= -900:
+      outQuery = some(BotQueryReq(kind: "findBlocks", payload: "obsidian", radius: 32))
+      return
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
-    if d > 4.1:
+    let isPortalIgnite = task.targetItem == "flint_and_steel"
+    let offStand = isPortalIgnite and (dist2(view.x, view.z, task.nav.targetX, task.nav.targetZ) > 0.65 or
+      view.y + EyeHeight < p.y.float64 + 1.33)
+    if d > 4.1 or offStand:
       discard stepNav(view, task.nav, input, outQuery)
       if task.nav.failed:
         task.finished = true
@@ -330,7 +395,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if slot < 0:
       task.finished = true
       task.ok = false
-      task.message = &"Not carrying {task.targetItem}."
+      task.message = &"I'm not carrying {task.targetItem} right now."
       return
     if slot >= 9:
       input.swapFrom = slot.int8
@@ -338,15 +403,20 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     if view.selectedSlot != slot:
       input.selectSlot = slot.int8
-    if task.targetItem == "flint_and_steel":
+    if isPortalIgnite:
       aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.98, p.z.float64 + 0.5, input)
       inc task.chopTicks
-      if task.chopTicks == 4:
-        input.use = true
-      elif task.chopTicks >= 8:
+      if view.hasLook and view.lookBlock == "nether_portal":
         task.finished = true
         task.ok = true
-        task.message = &"Used flint_and_steel at {p.x}, {p.y}, {p.z}."
+        task.message = "Lit the Nether portal!"
+        return
+      if view.hasLook and view.look == p and view.lookFace == 1 and task.chopTicks in [4, 10, 16]:
+        input.use = true
+      elif task.chopTicks >= 24:
+        task.finished = true
+        task.ok = false
+        task.message = "I aimed at the portal frame, but it didn't ignite."
       return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     inc task.chopTicks

@@ -200,11 +200,22 @@ proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotUseItemAt(L: PState): cint {.cdecl.} =
-  ## bot.use_item_at(x, y, z, item) -> walk within reach, aim at block, and use held item (e.g. bucket).
+  ## bot.use_item_at(x, y, z, item) -> walk within reach, aim at block, and use held item (e.g. bucket or flint_and_steel).
   let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
   let item = L.toString(4)
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startUseHeld(cur.task, cur.lastView, pos, item, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotLightPortal(L: PState): cint {.cdecl.} =
+  ## bot.light_portal([x, y, z]) -> locate the nearest Nether portal obsidian frame and ignite it with flint_and_steel.
+  let pos: BlockPos = if L.gettop() >= 3 and L.kind(1) == TNUMBER and L.kind(2) == TNUMBER and L.kind(3) == TNUMBER:
+    (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  else:
+    (0, -999, 0)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startLightPortal(cur.task, cur.lastView, pos, recip)
   L.pushbool(true)
   1
 
@@ -315,6 +326,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("mine_block", luaBotMineBlock)
   L.setFn("place_block", luaBotPlaceBlock)
   L.setFn("use_item_at", luaBotUseItemAt)
+  L.setFn("light_portal", luaBotLightPortal)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)
