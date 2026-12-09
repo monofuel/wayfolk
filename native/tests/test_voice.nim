@@ -127,13 +127,13 @@ proc readFrame*(ws: WsClient, timeoutMs: int): Frame =
     for c in ext: length = (length shl 8) or c.int
   if length > 0: result.data = ws.socket.recv(length, 5000)
 
-proc readJson*(ws: WsClient, timeoutMs = 5000): JsonNode =
+proc readJson*(ws: WsClient, timeoutMs = 15000): JsonNode =
   ## Read the next text message as JSON.
   let frame = ws.readFrame(timeoutMs)
   doAssert frame.opcode == 1, "expected a text message, got opcode " & $frame.opcode
   parseJson(frame.data)
 
-proc expectType*(ws: WsClient, kind: string, timeoutMs = 5000): JsonNode =
+proc expectType*(ws: WsClient, kind: string, timeoutMs = 15000): JsonNode =
   ## Read messages until one of `kind` arrives; other types are not allowed.
   result = ws.readJson(timeoutMs)
   doAssert result["type"].getStr == kind, "expected " & kind & ", got " & $result

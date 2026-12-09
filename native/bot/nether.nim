@@ -189,7 +189,7 @@ proc walkIntoPortalBlock(view: ActorView, p: BlockPos, nav: var NavState,
   let ty = p.y.float64
   let tz = p.z.float64 + 0.5
   let d = dist2(view.x, view.z, tx, tz)
-  if d > 2.4:
+  if d > 1.5 and not nav.failed:
     discard stepNav(view, nav, input, outQuery)
     return
   if d > 0.28:
@@ -198,6 +198,9 @@ proc walkIntoPortalBlock(view: ActorView, p: BlockPos, nav: var NavState,
     input.yaw = radToDeg(arctan2(-dx, dz)).float32
     input.pitch = 0.0'f32
     input.forward = if d > 0.7: 0.9'f32 else: 0.5'f32
+    if view.blocked:
+      # Sidestep cleanly around an obsidian portal pillar if approaching at a corner angle.
+      input.strafe = if ((view.tick div 15) mod 2) == 0: 0.75'f32 else: -0.75'f32
     if (ty > view.y + 0.3 or view.blocked) and view.onGround:
       input.jump = true
   else:
