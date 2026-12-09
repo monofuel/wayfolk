@@ -42,6 +42,8 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
     (@["gravel"], "flint", false, 0, 64, false)
   of "clay":
     (@["clay"], "clay_ball", false, 0, 64, false)
+  of "surface", "escape", "climb_out":
+    (@["stone"], "cobblestone", true, 0, 72, true)
   else:
     (@[clean], clean, true, 0, 64, false)
 
@@ -109,15 +111,17 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
   let hasGoodPick = (not spec.needsPick) or (view.findPickaxeOfTier(spec.minTier) >= 0)
   let wantGearCheck = (not hasGoodPick) or spec.underground
   let budget: int64 = if spec.underground: 24000 else: 3600
+  let ascendingNow = resource.strip().toLowerAscii() in ["surface", "escape", "climb_out"]
   task = BotTask(
     kind: tkMineResource,
-    status: (if not hasGoodPick: &"checking chests for a pickaxe to mine {spec.dropItem}"
+    status: (if ascendingNow: "digging staircase back up to the surface"
+      elif not hasGoodPick: &"checking chests for a pickaxe to mine {spec.dropItem}"
       else: &"preparing to mine {spec.dropItem}"),
     startedTick: view.tick,
     deadlineTick: view.tick + budget,
     targetItem: spec.dropItem,
     targetCount: clamp(count, 1, 64),
-    minePhase: (if wantGearCheck: mnCheckChests else: mnScan),
+    minePhase: (if ascendingNow: mnShaftCheck elif wantGearCheck: mnCheckChests else: mnScan),
     mineBlocks: spec.blocks,
     mineDropItem: spec.dropItem,
     mineStartCount: view.countCarried(spec.dropItem),
@@ -127,6 +131,7 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
     mineUnderground: spec.underground,
     mineDirX: 1,
     mineDirZ: 0,
+    mineAscending: ascendingNow,
     replyRecipient: recipient
   )
 
@@ -390,6 +395,21 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.minePhase = mnCraftPick
       task.status = &"crafting {task.craftQueue[^1].item}"
 
+  of mnCraftPick:
+    var ok = false
+    try:
+      ok = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok:
+      task.tablePos = some(task.targetPos)
+      task.placeRetries = 0
+    else:
+      inc task.placeRetries
+      if task.placeRetries >= 5:
+        task.tablePos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
+        task.placeRetries = 0
+
   of mnScan:
     task.candidates.setLen(0)
     task.candidateIdx = 0
@@ -544,14 +564,29 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let bx = floor(view.x).int
     let by = floor(view.y).int
     let bz = floor(view.z).int
-    let descending = by > task.mineTargetY and task.mineBypassSteps <= 0
+    if task.mineAscending:
+      # Stop ascending once we reach open surface sky (by >= 64 and air above us).
+      var openSky = by >= 64
+      if openSky:
+        for dy in 1..3:
+          if not isAirLike(blocks.getOrDefault((bx, by + dy, bz))):
+            openSky = false
+            break
+      if openSky:
+        task.mineAscending = false
+        task.mineWaypoints.setLen(0)
+        task.minePhase = mnFindChestOut
+        task.status = &"back on surface — finding chest for {task.mineDropItem}"
+        return
+    let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
     let nx = bx + task.mineDirX
-    let ny = if descending: by - 1 else: by
+    let ny = if task.mineAscending: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
     # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
-    var hazard = false
+    # Also forbid 180-degree reversals while descending so we never undercut our own stairs!
+    var hazard = descending and task.mineLastDirX == -task.mineDirX and task.mineLastDirZ == -task.mineDirZ
     for dx in -1..1:
       if hazard: break
       for dz in -1..1:
@@ -570,7 +605,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineDirZ = oldX
       inc task.mineTurns
       if task.mineTurns >= 4:
-        if descending and by < 55:
+        if task.mineAscending:
+          # Try clearing out even if a corner had something nearby — keep spiraling up.
+          task.mineTurns = 0
+          task.mineAscending = false
+          task.minePhase = mnFindChestOut
+        elif descending and by < 55:
           # Already underground: bypass horizontally around an aquifer/lava pocket for 6 steps.
           task.mineBypassSteps = 6
           task.mineTurns = 0
@@ -591,7 +631,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           transitionToSurfaceReturn(task, view, &"hit fluids/hazards underground — climbing back up")
       return
 
-    # Check if the floor we would step onto is air/void (cave drop-off).
+    # Check if the floor we would step onto is air/void (cave drop-off or ascending step).
     let floorPos: BlockPos = (nx, ny - 1, nz)
     let floorBlock = blocks.getOrDefault(floorPos)
     if isAirLike(floorBlock):
@@ -605,39 +645,63 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.mineDirZ = oldX
         inc task.mineTurns
         if task.mineTurns >= 4:
-          transitionToSurfaceReturn(task, view, "hit a cave drop with no bridge blocks — climbing back up")
+          if task.mineAscending:
+            task.mineAscending = false
+            task.minePhase = mnFindChestOut
+          else:
+            transitionToSurfaceReturn(task, view, "hit a cave drop with no bridge blocks — climbing back up")
         return
 
-    # Collect blocks to clear: open 4 blocks vertically on descending steps (by+2 down to ny)
-    # so climbing back up NEVER head-bonks the ceiling, and 2 high on horizontal branch tunnels.
+    # Collect blocks to clear:
+    # - Ascending: clear ceiling above current head (bx, by+2, bz) + (nx, ny..ny+2, nz) so stepping UP is smooth.
+    # - Descending: open 4 blocks vertically (by+2 down to ny) so climbing back up NEVER head-bonks.
+    # - Horizontal branch: 2 high (by+1 down to by).
     task.clearCells.setLen(0)
     task.clearIdx = 0
-    let topClear = if descending: by + 2 else: by + 1
-    for y in countdown(topClear, ny):
-      let p: BlockPos = (nx, y, nz)
-      let b = blocks.getOrDefault(p)
-      if not isAirLike(b) and p notin task.clearCells:
-        task.clearCells.add p
-    # Only mine opportunistic ore directly adjacent to the carved step (never diagonally into unseen fluids).
-    for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1)]:
-      let p: BlockPos = (nx + dx, ny + dy, nz + dz)
-      let b = blocks.getOrDefault(p)
-      let bonusOre = b in ["iron_ore", "deepslate_iron_ore", "diamond_ore", "deepslate_diamond_ore"]
-      if (b in task.mineBlocks or bonusOre) and p notin task.clearCells:
-        var oreSafe = true
-        for ox in -1..1:
-          for oy in -1..1:
-            for oz in -1..1:
-              if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
-                oreSafe = false
-        if oreSafe:
+    if task.mineAscending:
+      let headAbove: BlockPos = (bx, by + 2, bz)
+      if not isAirLike(blocks.getOrDefault(headAbove)):
+        task.clearCells.add headAbove
+      for y in countdown(ny + 2, ny):
+        let p: BlockPos = (nx, y, nz)
+        if not isAirLike(blocks.getOrDefault(p)) and p notin task.clearCells:
           task.clearCells.add p
+    else:
+      let topClear = if descending: by + 2 else: by + 1
+      for y in countdown(topClear, ny):
+        let p: BlockPos = (nx, y, nz)
+        let b = blocks.getOrDefault(p)
+        if not isAirLike(b) and p notin task.clearCells:
+          task.clearCells.add p
+    # Only mine opportunistic ore directly adjacent to the carved step — NEVER mine the
+    # staircase floor block we just stepped off (bx, by - 1, bz) or ore above our pickaxe tier!
+    let hasTier1 = view.findPickaxeOfTier(1) >= 0
+    let hasTier2 = view.findPickaxeOfTier(2) >= 0
+    if not task.mineAscending:
+      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1)]:
+        let p: BlockPos = (nx + dx, ny + dy, nz + dz)
+        if p == (bx, by - 1, bz) or (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
+          continue
+        let b = blocks.getOrDefault(p)
+        let bonusOre = (b in ["coal_ore", "deepslate_coal_ore"]) or
+          (hasTier1 and b in ["iron_ore", "deepslate_iron_ore", "lapis_ore", "deepslate_lapis_ore"]) or
+          (hasTier2 and b in ["diamond_ore", "deepslate_diamond_ore", "redstone_ore", "deepslate_redstone_ore"])
+        if (b in task.mineBlocks or bonusOre) and p notin task.clearCells:
+          var oreSafe = true
+          for ox in -1..1:
+            for oy in -1..1:
+              for oz in -1..1:
+                if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
+                  oreSafe = false
+          if oreSafe:
+            task.clearCells.add p
 
     task.mineNextPos = (nx, ny, nz)
     if task.clearCells.len > 0:
       task.chopTicks = 0
       task.minePhase = mnShaftDig
-      task.status = if descending: &"digging staircase down to Y={task.mineTargetY} (at Y={by}) for {task.mineDropItem}"
+      task.status = if task.mineAscending: &"digging staircase back up to surface (at Y={by})"
+        elif descending: &"digging staircase down to Y={task.mineTargetY} (at Y={by}) for {task.mineDropItem}"
         else: &"branch-mining at Y={by} for {task.mineDropItem} ({task.mineGained}/{task.targetCount})"
     else:
       task.nav = initNav(nx.float64 + 0.5, ny.float64, nz.float64 + 0.5, 0.35)
@@ -801,19 +865,24 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnCraftPick:
     if task.craftQueue.len == 0:
-      if view.findPickaxeOfTier(task.mineMinTier) < 0:
+      let needTier = if task.mineAscending: 0 else: task.mineMinTier
+      if view.findPickaxeOfTier(needTier) < 0:
         task.finished = true
         task.ok = false
         task.message = &"Couldn't craft a strong enough pickaxe to mine {task.mineDropItem}."
       else:
-        task.minePhase = if task.mineSteps > 0: mnShaftCheck else: mnScan
-        task.status = &"mining {task.mineDropItem}"
+        task.minePhase = if task.mineAscending or task.mineSteps > 0: mnShaftCheck else: mnScan
+        task.status = if task.mineAscending: &"digging staircase back up to surface (at Y={floor(view.y).int})"
+          else: &"mining {task.mineDropItem}"
       return
     let step = task.craftQueue[0]
     if step.item.endsWith("_pickaxe") and task.tablePos.isNone:
       if view.countCarried("crafting_table") > 0:
-        let tp: BlockPos = (floor(view.x).int + 1, floor(view.y).int, floor(view.z).int)
-        task.tablePos = some(tp)
+        const tableOffsets = [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0), (0, 2, 0)]
+        let off = tableOffsets[task.placeRetries mod tableOffsets.len]
+        let tp: BlockPos = (floor(view.x).int + off[0], floor(view.y).int + off[1], floor(view.z).int + off[2])
+        task.targetPos = tp
+        aimAt(view, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5, input)
         let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
         outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
         return
@@ -910,33 +979,61 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
 
   of mnShaftCheck:
-    if view.findPickaxeOfTier(task.mineMinTier) < 0:
-      # Craft a fresh replacement pickaxe on the spot if we carry materials + crafting table!
-      if task.mineMinTier <= 1 and view.countCarried("cobblestone") >= 3 and
-          view.countCarried("stick") >= 2 and view.countCarried("crafting_table") >= 1:
-        task.craftQueue = @[("stone_pickaxe", 1)]
+    let needTier = if task.mineAscending: 0 else: task.mineMinTier
+    if view.findPickaxeOfTier(needTier) < 0:
+      # Craft a fresh replacement pickaxe on the spot from carried logs/planks/sticks + cobble/iron!
+      let wood = view.findAnyWoodPrefix()
+      let planks = wood & "_planks"
+      let logs = wood & "_log"
+      let havePlanks = view.countCarried(planks) + view.countCarried(logs) * 4
+      let haveSticks = view.countCarried("stick")
+      let haveTable = view.countCarried("crafting_table") > 0 or task.tablePos.isSome
+      let needTable = not haveTable
+      let needStickBatches = if haveSticks >= 2: 0 else: 1
+      let totalPlanksNeeded = (if needTable: 4 else: 0) + needStickBatches * 2
+      if needTier <= 1 and view.countCarried("cobblestone") >= 3 and havePlanks >= totalPlanksNeeded:
+        task.craftQueue.setLen(0)
+        let extraPlanks = max(0, totalPlanksNeeded - view.countCarried(planks))
+        if extraPlanks > 0:
+          task.craftQueue.add (planks, (extraPlanks + 3) div 4)
+        if needTable:
+          task.craftQueue.add ("crafting_table", 1)
+        if needStickBatches > 0:
+          task.craftQueue.add ("stick", needStickBatches)
+        task.craftQueue.add ("stone_pickaxe", 1)
         task.tablePos = none(BlockPos)
         task.minePhase = mnCraftPick
         task.status = "crafting a fresh stone pickaxe underground"
         return
-      elif task.mineMinTier == 2 and view.countCarried("iron_ingot") >= 3 and
-          view.countCarried("stick") >= 2 and view.countCarried("crafting_table") >= 1:
-        task.craftQueue = @[("iron_pickaxe", 1)]
+      elif needTier == 2 and view.countCarried("iron_ingot") >= 3 and havePlanks >= totalPlanksNeeded:
+        task.craftQueue.setLen(0)
+        let extraPlanks = max(0, totalPlanksNeeded - view.countCarried(planks))
+        if extraPlanks > 0:
+          task.craftQueue.add (planks, (extraPlanks + 3) div 4)
+        if needTable:
+          task.craftQueue.add ("crafting_table", 1)
+        if needStickBatches > 0:
+          task.craftQueue.add ("stick", needStickBatches)
+        task.craftQueue.add ("iron_pickaxe", 1)
         task.tablePos = none(BlockPos)
         task.minePhase = mnCraftPick
         task.status = "crafting a fresh iron pickaxe underground"
         return
+      if task.mineAscending:
+        task.mineAscending = false
+        task.minePhase = mnFindChestOut
+        return
       transitionToSurfaceReturn(task, view, "pickaxe wore out — climbing back up to surface")
       return
-    if task.mineGained >= task.targetCount or task.mineSteps >= 400:
+    if not task.mineAscending and (task.mineGained >= task.targetCount or task.mineSteps >= 400):
       transitionToSurfaceReturn(task, view)
       return
     let bx = floor(view.x).int
     let by = floor(view.y).int
     let bz = floor(view.z).int
-    let descending = by > task.mineTargetY and task.mineBypassSteps <= 0
+    let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
     let nx = bx + task.mineDirX
-    let ny = if descending: by - 1 else: by
+    let ny = if task.mineAscending: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
     let box = &"{nx - 1},{ny - 1},{nz - 1},{nx + 1},{ny + 3},{nz + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
@@ -984,21 +1081,26 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if stepNav(view, task.nav, input, outQuery):
       inc task.mineSteps
       task.mineTurns = 0
+      task.mineLastDirX = task.mineDirX
+      task.mineLastDirZ = task.mineDirZ
       if task.mineBypassSteps > 0: dec task.mineBypassSteps
       let curPos: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
-      if task.mineSteps mod 4 == 0:
+      if not task.mineAscending and task.mineSteps mod 4 == 0:
         task.mineWaypoints.add curPos
-      # Turn 90 degrees every 16 steps while descending on a 1-step flat landing (spiral
+      # Turn 90 degrees every 16 steps while descending/ascending on a 1-step flat landing (spiral
       # staircase stays inside a 20x20 loaded-chunk footprint and never pinches at corners!).
-      let turnPeriod = if curPos.y > task.mineTargetY: 16 else: 20
+      let turnPeriod = if task.mineAscending or curPos.y > task.mineTargetY: 16 else: 20
       if task.mineSteps mod turnPeriod == 0:
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
         task.mineDirZ = oldX
-        if curPos.y > task.mineTargetY:
+        if not task.mineAscending and curPos.y > task.mineTargetY:
           task.mineBypassSteps = max(task.mineBypassSteps, 1)
-        task.mineWaypoints.add curPos
-      if task.mineGained >= task.targetCount or task.mineSteps >= 400:
+        if not task.mineAscending:
+          task.mineWaypoints.add curPos
+      if task.mineAscending:
+        task.minePhase = mnShaftCheck
+      elif task.mineGained >= task.targetCount or task.mineSteps >= 400:
         transitionToSurfaceReturn(task, view)
       elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
         task.minePhase = mnShaftTorch
@@ -1053,13 +1155,28 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     # Always swim upward if in water while climbing back up!
     if not view.onGround and view.vy < 0.05:
       input.jump = true
-    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+    if stepNav(view, task.nav, input, outQuery):
       discard task.mineWaypoints.pop()
       if task.mineWaypoints.len > 0:
         let wp = task.mineWaypoints[^1]
         task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
       else:
         task.minePhase = mnReturnSurface
+    elif task.nav.failed:
+      if floor(view.y).int < 60:
+        # Shaft blocked or broken on return: self-rescue by digging a safe 1x3 ascending staircase!
+        task.mineAscending = true
+        task.mineTurns = 0
+        task.mineWaypoints.setLen(0)
+        task.minePhase = mnShaftCheck
+        task.status = &"digging staircase back up to surface (at Y={floor(view.y).int})"
+      else:
+        discard task.mineWaypoints.pop()
+        if task.mineWaypoints.len > 0:
+          let wp = task.mineWaypoints[^1]
+          task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
+        else:
+          task.minePhase = mnReturnSurface
 
   of mnFindChestOut:
     outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
@@ -1087,7 +1204,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
     var dropItem = ""
     var dropCount = 0
-    for candidate in [task.mineDropItem, "raw_iron", "diamond"]:
+    for candidate in [task.mineDropItem, "raw_iron", "diamond", "lapis_lazuli", "coal", "redstone", "obsidian", "raw_gold", "raw_copper"]:
       let c = view.countCarried(candidate)
       if c > 0:
         dropItem = candidate

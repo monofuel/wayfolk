@@ -162,6 +162,8 @@ type
     mineTargetY*: int
     mineUnderground*: bool
     mineDirX*, mineDirZ*: int
+    mineLastDirX*, mineLastDirZ*: int
+    mineAscending*: bool
     mineSteps*: int
     mineTurns*: int
     mineBypassSteps*: int
