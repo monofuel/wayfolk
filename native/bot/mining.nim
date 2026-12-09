@@ -320,15 +320,50 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                   woodPull.add (c.pos, k, take)
                   pHave += take
                   if pHave >= pNeed: break
+          var stoneLogItem = ""
+          var stoneLogBatches = 0
+          if pHave < pNeed:
+            stoneLogBatches = (pNeed - pHave + 3) div 4
+            var lHave = 0
+            for e in view.inventory:
+              if e.item.endsWith("_log"):
+                stoneLogItem = e.item
+                lHave += e.count
+            if lHave < stoneLogBatches:
+              for c in chests:
+                if lHave >= stoneLogBatches: break
+                for k, v in c.items:
+                  if k.endsWith("_log") and v > 0:
+                    let take = min(stoneLogBatches - lHave, v)
+                    woodPull.add (c.pos, k, take)
+                    stoneLogItem = k
+                    lHave += take
+                    if lHave >= stoneLogBatches: break
+            if lHave >= stoneLogBatches:
+              pHave += stoneLogBatches * 4
           if sticksAvail >= extraSticks or pHave >= pNeed:
             for w in cobblePull: task.withdrawQueue.add w
             for w in woodPull: task.withdrawQueue.add w
+            if stoneLogBatches > 0 and stoneLogItem != "":
+              let targetPlank = stoneLogItem[0 ..< stoneLogItem.len - "_log".len] & "_planks"
+              task.craftQueue.add (targetPlank, stoneLogBatches)
             if pNeed > 0:
               task.craftQueue.add ("stick", (extraSticks - sticksAvail + 3) div 4)
             task.craftQueue.add ("stone_pickaxe", canStone)
 
-    # 3. Grab or craft torches for deep underground runs so staircases stay well lit.
+    # 3. Grab emergency logs (4) + torches for deep underground runs so staircases stay lit
+    #    and the bot can craft fresh pickaxes underground if needed.
     if task.mineUnderground:
+      var logsCarried = view.countCarried("*_log")
+      if logsCarried < 4:
+        for c in chests:
+          if logsCarried >= 4: break
+          for k, v in c.items:
+            if k.endsWith("_log") and v > 0:
+              let take = min(4 - logsCarried, v)
+              task.withdrawQueue.add (c.pos, k, take)
+              logsCarried += take
+              break
       var torchHave = view.countCarried("torch")
       if torchHave < 12:
         for c in chests:
