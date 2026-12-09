@@ -104,7 +104,6 @@ diagnostics() {
         if (line ~ /privatebenchleavesunrelatedloosedirtuntouched/ &&
             match(line, /loose dirt near the proposed cut cannot be distinguished from borrowed soil|no reachable dry natural soil column has room for a bounded dirt pillar beside this tree|the blocked case must preserve the concrete safety blocker|high-trunk safety refusal changed the tree, supplies or private goal|the refused dirt was taken or another stock was spent/))
           stage = substr(line, RSTART, RLENGTH)
-        sub(/ failed!.*/, " failed", line)
         if (stage != "") line = line " (" stage ")"
       }
       if (detail > 0 || line ~ /Running test batch|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
