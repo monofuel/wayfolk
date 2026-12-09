@@ -565,10 +565,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let by = floor(view.y).int
     let bz = floor(view.z).int
     if task.mineAscending:
-      # Stop ascending once we reach open surface sky (by >= 64 and air above us).
-      var openSky = by >= 64
+      # Stop ascending only once we reach genuine surface elevation (by >= 70) with open sky above!
+      var openSky = by >= 70
       if openSky:
-        for dy in 1..3:
+        for dy in 1..4:
           if not isAirLike(blocks.getOrDefault((bx, by + dy, bz))):
             openSky = false
             break
