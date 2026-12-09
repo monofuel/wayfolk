@@ -408,6 +408,46 @@ proc main() =
     "audio follows the epoch the browser counts after the error"
   doAssert ws2.readFrame(5000).opcode == 2
 
+  # Overlapping simultaneous spoken turns and private replies from two owners
+  # (Owner -> Wayfarer and Friend -> Treebot) stay strictly isolated.
+  withLock fakeLock:
+    asrDelayMs = SlowAsrMs
+    speechDelayMs = SlowSpeechMs div 2
+  ws1.sendJson(%*{"type": "start"})
+  ws1.sendFrame(2, newString(24_000))
+  ws1.sendJson(%*{"type": "commit"})
+  ws2.sendJson(%*{"type": "start"})
+  ws2.sendFrame(2, newString(14_000))
+  ws2.sendJson(%*{"type": "commit"})
+  doAssert ws1.expectType("status")["status"].getStr == "transcribing"
+  doAssert ws2.expectType("status")["status"].getStr == "transcribing"
+  doAssert ws1.expectType("heard", 10_000)["text"].getStr == "turn 24000"
+  doAssert ws2.expectType("heard", 10_000)["text"].getStr == "turn 14000"
+  var overlapTurns: seq[JsonNode]
+  for _ in 0 ..< 2:
+    let raw = nextTurn()
+    doAssert raw != "", "both overlapping owner turns must be queued"
+    overlapTurns.add parseJson(raw)
+  doAssert nextTurn() == ""
+  var sawOwnerTurn, sawFriendTurn = false
+  for t in overlapTurns:
+    if t["player"].getStr == Owner and t["bot"].getStr == "Wayfarer" and t["text"].getStr == "turn 24000":
+      sawOwnerTurn = true
+    elif t["player"].getStr == Friend and t["bot"].getStr == "Treebot" and t["text"].getStr == "turn 14000":
+      sawFriendTurn = true
+  doAssert sawOwnerTurn and sawFriendTurn, "overlapping turns crossed owners or bots: " & $overlapTurns
+  queueReply("Wayfarer", Owner, "Private reply for monofuel.")
+  queueReply("Treebot", Friend, "Private reply for treeform.")
+  doAssert ws1.expectType("reply")["text"].getStr == "Private reply for monofuel."
+  doAssert ws2.expectType("reply")["text"].getStr == "Private reply for treeform."
+  doAssert ws1.expectType("audio", 10_000)["type"].getStr == "audio"
+  doAssert ws1.readFrame(5000).opcode == 2
+  doAssert ws2.expectType("audio", 10_000)["type"].getStr == "audio"
+  doAssert ws2.readFrame(5000).opcode == 2
+  withLock fakeLock:
+    asrDelayMs = 0
+    speechDelayMs = 0
+
   # Stopping drops queued speech and recognition first, so it waits only for
   # speech-service calls already in flight.
   let waiting = createSession(port)

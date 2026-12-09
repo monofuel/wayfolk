@@ -5,7 +5,7 @@
 ## re-equips armor, clears the death marker, and reports honestly what was recovered.
 
 import
-  std/[json, math, options, strformat, tables],
+  std/[json, math, options, strformat],
   ./[nav, types]
 
 proc totalCarriedItems(view: ActorView): int =

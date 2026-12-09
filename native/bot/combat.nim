@@ -4,7 +4,7 @@
 ## spacing, and low-health/outnumbered retreat.
 
 import
-  std/[json, math, options, strformat, strutils, tables],
+  std/[json, math, options, strformat, strutils],
   ./[nav, types]
 
 const

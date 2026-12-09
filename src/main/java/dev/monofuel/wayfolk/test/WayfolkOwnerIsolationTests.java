@@ -55,7 +55,7 @@ public final class WayfolkOwnerIsolationTests {
         }
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 120)
+    @GameTest(template = "empty16", batch = "owners_basic", timeoutTicks = 120)
     public static void twoOwnersSeparateBotsAndRejectUnauthorizedOrders(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 8, 8);
@@ -108,7 +108,7 @@ public final class WayfolkOwnerIsolationTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 80)
+    @GameTest(template = "empty16", batch = "owners_chests", timeoutTicks = 80)
     public static void ordinaryUnlabeledChestsCountWithoutPermissions(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 8, 8);
@@ -147,6 +147,128 @@ public final class WayfolkOwnerIsolationTests {
             }
             if (chestAWheat != 12 || chestBWheat != 7) {
                 helper.fail("read-only count mutated chest contents: A=" + chestAWheat + " B=" + chestBWheat);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", batch = "owners_delegate", timeoutTicks = 220)
+    public static void ownerDelegationGrantAndRevokeControlsBotAccess(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 8, 8);
+        String botName = "DelegateFolk";
+        FolkPlayer folk = spawnAt(helper, botName, origin.offset(2, 0, 2));
+        if (folk == null) return;
+
+        String carolUuid = UUID.nameUUIDFromBytes("test:delegate-carol".getBytes()).toString();
+        String daveUuid = UUID.nameUUIDFromBytes("test:delegate-dave".getBytes()).toString();
+        dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(9101, "Carol", carolUuid);
+        dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(9102, "Dave", daveUuid);
+        dev.monofuel.wayfolk.nim.Wayfolk.assignOwner(botName, folk.getUUID().toString(), carolUuid, "Carol");
+
+        // Install a minimal deterministic chat hook exercising real ownership.change inside cur.inChat.
+        helper.runAfterDelay(20, () -> {
+            String hook =
+                "function on_chat(sid, sender, text, key, recip, actor)\n" +
+                "  if text == 'grant_dave' then ownership.change('grant', 'Dave'); return end\n" +
+                "  if text == 'revoke_dave' then ownership.change('revoke', 'Dave'); return end\n" +
+                "  if ownership.authority() == 'none' then say('refused:' .. sender); return end\n" +
+                "  say('accepted:' .. sender .. ':' .. ownership.authority())\n" +
+                "end";
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botName, hook);
+            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9101, "Carol", "grant_dave", carolUuid);
+        });
+
+        List<String> replies = new ArrayList<>();
+        Folks.ReplyObserver obs = (speaker, recipient, text, isError) -> {
+            if (!isError && speaker.equals(botName)) replies.add(text);
+        };
+        Folks.addReplyObserver(obs);
+
+        helper.runAfterDelay(70, () -> {
+            String authAfterGrant = dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, daveUuid);
+            if (!"delegate".equals(authAfterGrant)) {
+                cleanup(helper, obs, botName);
+                helper.fail("expected Dave to be delegate after owner grant, got: " + authAfterGrant);
+                return;
+            }
+            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9102, "Dave", "check_access", daveUuid);
+        });
+
+        helper.runAfterDelay(110, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9101, "Carol", "revoke_dave", carolUuid);
+        });
+
+        helper.runAfterDelay(160, () -> {
+            String authAfterRevoke = dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, daveUuid);
+            if (!"none".equals(authAfterRevoke)) {
+                cleanup(helper, obs, botName);
+                helper.fail("expected Dave authority 'none' after revoke, got: " + authAfterRevoke);
+                return;
+            }
+            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9102, "Dave", "check_access", daveUuid);
+        });
+
+        helper.runAfterDelay(200, () -> {
+            boolean acceptedWhenGranted = replies.stream().anyMatch(r -> r.contains("accepted:Dave:delegate"));
+            boolean refusedWhenRevoked = replies.stream().anyMatch(r -> r.contains("refused:Dave"));
+            cleanup(helper, obs, botName);
+            if (!acceptedWhenGranted || !refusedWhenRevoked) {
+                helper.fail("delegation lifecycle failed: acceptedWhenGranted=" + acceptedWhenGranted
+                    + " refusedWhenRevoked=" + refusedWhenRevoked + " replies=" + replies);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", batch = "owners_overlap", timeoutTicks = 200)
+    public static void twoOwnersOverlappingTasksAndMemoryStayIsolated(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+        String botA = "OverlapEveFolk";
+        String botB = "OverlapFrankFolk";
+        FolkPlayer folkA = spawnAt(helper, botA, origin.offset(1, 0, 1));
+        FolkPlayer folkB = spawnAt(helper, botB, origin.offset(1, 0, 7));
+        if (folkA == null || folkB == null) return;
+
+        folkA.getInventory().add(new ItemStack(Items.OAK_PLANKS, 16));
+        folkB.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+
+        String eveUuid = UUID.nameUUIDFromBytes("test:overlap-eve".getBytes()).toString();
+        String frankUuid = UUID.nameUUIDFromBytes("test:overlap-frank".getBytes()).toString();
+        dev.monofuel.wayfolk.nim.Wayfolk.assignOwner(botA, folkA.getUUID().toString(), eveUuid, "Eve");
+        dev.monofuel.wayfolk.nim.Wayfolk.assignOwner(botB, folkB.getUUID().toString(), frankUuid, "Frank");
+
+        BlockPos targetA = origin.offset(7, 0, 1);
+        BlockPos targetB = origin.offset(7, 0, 7);
+
+        helper.runAfterDelay(15, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botA,
+                String.format("memory.set('secret', 'alice_only'); bot.goto_pos(%d, %d, %d, 1.5)",
+                    targetA.getX(), targetA.getY(), targetA.getZ()));
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botB,
+                String.format("memory.set('secret', 'bob_only'); bot.goto_pos(%d, %d, %d, 1.5)",
+                    targetB.getX(), targetB.getY(), targetB.getZ()));
+        });
+
+        helper.runAfterDelay(160, () -> {
+            String memA = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botA, "return tostring(memory.get('secret'))");
+            String memB = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botB, "return tostring(memory.get('secret'))");
+            boolean aReached = folkA.blockPosition().distManhattan(targetA) <= 3;
+            boolean bReached = folkB.blockPosition().distManhattan(targetB) <= 3;
+            boolean invIsolated = folkA.getInventory().countItem(Items.OAK_PLANKS) == 16
+                && folkA.getInventory().countItem(Items.COBBLESTONE) == 0
+                && folkB.getInventory().countItem(Items.COBBLESTONE) == 16
+                && folkB.getInventory().countItem(Items.OAK_PLANKS) == 0;
+            dev.monofuel.wayfolk.nim.Wayfolk.clearOwner(botA);
+            dev.monofuel.wayfolk.nim.Wayfolk.clearOwner(botB);
+            Folks.despawn(helper.getLevel().getServer(), botA);
+            Folks.despawn(helper.getLevel().getServer(), botB);
+            if (!"alice_only".equals(memA) || !"bob_only".equals(memB) || !aReached || !bReached || !invIsolated) {
+                helper.fail("two-owner isolation failed: memA=" + memA + " memB=" + memB
+                    + " aReached=" + aReached + " bReached=" + bReached + " invIsolated=" + invIsolated);
                 return;
             }
             helper.succeed();

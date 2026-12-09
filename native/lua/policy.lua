@@ -28,6 +28,8 @@ local ACTIONS = {
   cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
   choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
   set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
+  grant_access = "Owner-only: allow another player (supply their Minecraft name in name) to give you tasks and pair voice with you.",
+  revoke_access = "Owner-only: revoke another player's delegated access to give you tasks (supply their Minecraft name in name).",
   run_lua = "Run a short Lua snippet against the bot.* API (bot.goto_pos, bot.mine_block, bot.place_block, bot.use_item_at, bot.light_portal, bot.visit_nether, bot.drop_item, bot.build, bot.build_near, bot.enchant_gear, bot.harvest_trees, bot.mine_resource, bot.tend_crops, bot.craft, bot.smelt, bot.chest_take, bot.chest_put, bot.follow, bot.stop, bot.cancel_all). Put Lua in code.",
   set_lua_policy = "Replace this bot's reflexive policy.lua with new Lua defining update() and callbacks using bot.*. Put Lua in code."
 }
@@ -59,6 +61,15 @@ end
 local function findPlayer(name)
   for _, p in ipairs(players or {}) do
     if p.name == name then return p end
+  end
+  return nil
+end
+
+local function findPendingTurn(turnKey)
+  if not turnKey then return nil end
+  local intentKey = turnKey:gsub("^agent:", "intent:")
+  for i = #pending, 1, -1 do
+    if pending[i].key == intentKey then return pending[i] end
   end
   return nil
 end
@@ -123,7 +134,11 @@ end
 
 function on_agent_action(turnKey, choice, args)
   args = args or {}
-  local speakerName = lastSpeaker and lastSpeaker.name or ""
+  local turn = findPendingTurn(turnKey)
+  local speakerName = (turn and turn.sender) or (lastSpeaker and lastSpeaker.name) or ""
+  if turn then
+    lastSpeaker = { id = turn.senderId, name = turn.sender, recipient = turn.recipient or "", actor = turn.actor or "" }
+  end
   local curTask = bot.task()
   local busy = curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkNone"
 
@@ -399,6 +414,17 @@ function on_agent_action(turnKey, choice, args)
       say("I'll go by " .. newName .. " now.")
     else
       say("What name should I use?")
+    end
+  elseif choice == "grant_access" or choice == "revoke_access" then
+    local target = args.name or ""
+    if target == "" then
+      say("Which player did you want to update access for?")
+    else
+      local action = (choice == "grant_access") and "grant" or "revoke"
+      local ok, msg = ownership.change(action, target)
+      if msg and msg ~= "" then say(msg)
+      elseif ok then say("Saving that access update for " .. target .. ".")
+      else say("Couldn't update access for " .. target .. ".") end
     end
   else
     say("I'm not sure how to do " .. tostring(choice) .. " yet.")
