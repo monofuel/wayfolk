@@ -473,7 +473,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if task.mineScanIdx < task.mineBlocks.len:
         return
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
-      if gained > 0:
+      if gained >= task.targetCount or (gained > 0 and not task.mineUnderground):
         transitionToSurfaceReturn(task, view)
       elif task.mineUnderground:
         if floor(view.y).int > task.mineTargetY + 4:
