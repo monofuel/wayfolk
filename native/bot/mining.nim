@@ -31,7 +31,11 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
   of "redstone", "redstone_ore":
     (@["redstone_ore", "deepslate_redstone_ore"], "redstone", true, 2, -54, true)
   of "obsidian":
-    (@["obsidian"], "obsidian", true, 3, -54, false)
+    (@["obsidian"], "obsidian", true, 3, -54, true)
+  of "bookshelf", "bookshelves", "book", "books":
+    (@["bookshelf"], "book", false, 0, 64, false)
+  of "sugar_cane", "sugarcane", "cane":
+    (@["sugar_cane"], "sugar_cane", false, 0, 64, false)
   of "sand":
     (@["sand", "red_sand"], "sand", false, 0, 64, false)
   of "dirt":
@@ -83,11 +87,14 @@ proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var A
     let sh = view.findBestShovel()
     if sh >= 0: sh else: view.findBestPickaxe()
   else:
+    let diaSlot = view.findSlot("diamond_pickaxe")
     let needsHighTier = blockName in ["diamond_ore", "deepslate_diamond_ore", "gold_ore",
       "deepslate_gold_ore", "redstone_ore", "deepslate_redstone_ore", "emerald_ore",
       "deepslate_emerald_ore", "obsidian"]
     let stoneSlot = view.findSlot("stone_pickaxe")
-    if not needsHighTier and blockName != "" and stoneSlot >= 0:
+    if diaSlot >= 0:
+      diaSlot
+    elif not needsHighTier and blockName != "" and stoneSlot >= 0:
       stoneSlot
     else:
       let pk = view.findPickaxeOfTier(minTier)
@@ -505,7 +512,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for dz in -1..1:
           let p: BlockPos = (target.x + dx, target.y + dy, target.z + dz)
           let b = blocks.getOrDefault(p)
-          if isUnsafeFluid(b) or isBuildingBlock(b):
+          if isUnsafeFluid(b) or (isBuildingBlock(b) and "bookshelf" notin task.mineBlocks):
             safe = false
           if abs(dx) + abs(dy) + abs(dz) == 1 and isAirLike(b):
             exposed = true

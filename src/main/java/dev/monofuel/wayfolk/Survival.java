@@ -117,7 +117,8 @@ final class Survival {
             ItemStack item=folk.getInventory().getItem(slot);
             if(item.isEmpty() || !BuiltInRegistries.ITEM.getKey(item.getItem()).getPath().equals(request.get("item").getAsString()))
                 throw new IllegalArgumentException("the selected item changed");
-            if(!(item.getItem() instanceof ArmorItem) && !item.isEdible() && !(item.getItem() instanceof ShieldItem))
+            if(!(item.getItem() instanceof ArmorItem) && !item.isEdible() && !(item.getItem() instanceof ShieldItem)
+                && !(item.getItem() instanceof net.minecraft.world.item.BucketItem))
                 throw new IllegalArgumentException("that held item has no supported survival use");
             if(folk.isUsingItem()) throw new IllegalArgumentException("an item is already being used");
             folk.getInventory().selected=slot;
