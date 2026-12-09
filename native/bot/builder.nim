@@ -306,6 +306,94 @@ proc planSupplies(task: var BotTask, view: ActorView) =
             cobbleNeed -= take
       if virtualHave.getOrDefault("cobblestone") >= deficit * 8:
         task.craftQueue.add ("furnace", deficit)
+    elif item == "enchanting_table":
+      # Pull obsidian (4), diamond (2), and book (or sugar_cane + leather) if available.
+      for (ing, cnt) in [("obsidian", 4), ("diamond", 2), ("book", 1)]:
+        var needIng = cnt - virtualHave.getOrDefault(ing)
+        if needIng > 0:
+          for c in task.chests:
+            if needIng <= 0: break
+            let avail = c.items.getOrDefault(ing)
+            if avail > 0:
+              let take = min(needIng, avail)
+              task.withdrawQueue.add (c.pos, ing, take)
+              virtualHave[ing] = virtualHave.getOrDefault(ing) + take
+              needIng -= take
+      if virtualHave.getOrDefault("book") < 1:
+        for (ing, cnt) in [("paper", 3), ("leather", 1), ("sugar_cane", 3)]:
+          var needIng = cnt - virtualHave.getOrDefault(ing)
+          if needIng > 0:
+            for c in task.chests:
+              if needIng <= 0: break
+              let avail = c.items.getOrDefault(ing)
+              if avail > 0:
+                let take = min(needIng, avail)
+                task.withdrawQueue.add (c.pos, ing, take)
+                virtualHave[ing] = virtualHave.getOrDefault(ing) + take
+                needIng -= take
+        if virtualHave.getOrDefault("paper") < 3 and virtualHave.getOrDefault("sugar_cane") >= 3:
+          task.craftQueue.add ("paper", 1)
+          virtualHave["paper"] = virtualHave.getOrDefault("paper") + 3
+        if virtualHave.getOrDefault("paper") >= 3 and virtualHave.getOrDefault("leather") >= 1:
+          task.craftQueue.add ("book", 1)
+          virtualHave["book"] = virtualHave.getOrDefault("book") + 1
+      if virtualHave.getOrDefault("obsidian") >= 4 and virtualHave.getOrDefault("diamond") >= 2 and
+          virtualHave.getOrDefault("book") >= 1:
+        task.craftQueue.add ("enchanting_table", 1)
+    elif item == "bookshelf":
+      var booksNeed = deficit * 3 - virtualHave.getOrDefault("book")
+      if booksNeed > 0:
+        for c in task.chests:
+          if booksNeed <= 0: break
+          let avail = c.items.getOrDefault("book")
+          if avail > 0:
+            let take = min(booksNeed, avail)
+            task.withdrawQueue.add (c.pos, "book", take)
+            virtualHave["book"] = virtualHave.getOrDefault("book") + take
+            booksNeed -= take
+      if booksNeed > 0:
+        for (ing, mult) in [("leather", 1), ("paper", 3), ("sugar_cane", 3)]:
+          var needIng = booksNeed * mult - virtualHave.getOrDefault(ing)
+          if needIng > 0:
+            for c in task.chests:
+              if needIng <= 0: break
+              let avail = c.items.getOrDefault(ing)
+              if avail > 0:
+                let take = min(needIng, avail)
+                task.withdrawQueue.add (c.pos, ing, take)
+                virtualHave[ing] = virtualHave.getOrDefault(ing) + take
+                needIng -= take
+        let paperFromCane = (virtualHave.getOrDefault("sugar_cane") div 3) * 3
+        if paperFromCane > 0:
+          task.craftQueue.add ("paper", paperFromCane div 3)
+          virtualHave["paper"] = virtualHave.getOrDefault("paper") + paperFromCane
+        let craftBooks = min(booksNeed, min(virtualHave.getOrDefault("leather"), virtualHave.getOrDefault("paper") div 3))
+        if craftBooks > 0:
+          task.craftQueue.add ("book", craftBooks)
+          virtualHave["book"] = virtualHave.getOrDefault("book") + craftBooks
+      let craftShelves = min(deficit, virtualHave.getOrDefault("book") div 3)
+      if craftShelves > 0:
+        task.craftQueue.add ("bookshelf", craftShelves)
+        extraPlanksNeeded += craftShelves * 6
+
+  # For nether_portal, also pull or craft a flint_and_steel to ignite the frame!
+  if task.buildingKind == "nether_portal" and virtualHave.getOrDefault("flint_and_steel") <= 0:
+    var gotIgniter = false
+    for c in task.chests:
+      if c.items.getOrDefault("flint_and_steel") > 0:
+        task.withdrawQueue.add (c.pos, "flint_and_steel", 1)
+        gotIgniter = true
+        break
+    if not gotIgniter:
+      for ing in ["iron_ingot", "flint"]:
+        if virtualHave.getOrDefault(ing) <= 0:
+          for c in task.chests:
+            if c.items.getOrDefault(ing) > 0:
+              task.withdrawQueue.add (c.pos, ing, 1)
+              virtualHave[ing] = virtualHave.getOrDefault(ing) + 1
+              break
+      if virtualHave.getOrDefault("iron_ingot") >= 1 and virtualHave.getOrDefault("flint") >= 1:
+        task.craftQueue.add ("flint_and_steel", 1)
 
   # 3. Account for planks needed directly + for crafted wood items.
   #    Prefer carried logs first before walking to distant chests for extra planks.
@@ -711,23 +799,40 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsPlaceWalk
       task.status = &"finishing {missing.len} remaining blocks on {task.buildingKind}"
     else:
-      let ec = entranceCenter(task.blueprint, task.buildFacing)
-      let ed = entranceDir(task.buildFacing)
-      let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
-      let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
-      task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
-      task.buildPhase = bsExitBuilding
-      task.status = &"stepping outside {task.buildingKind}"
+      if task.buildingKind == "nether_portal" and view.findSlot("flint_and_steel") >= 0:
+        let ec = entranceCenter(task.blueprint, task.buildFacing)
+        let ed = entranceDir(task.buildFacing)
+        let ix = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 1.5
+        let iz = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 1.5
+        task.nav = initNav(ix, float64(task.origin.y + 1), iz, 1.5)
+        task.chopTicks = 0
+        task.buildPhase = bsIgnitePortal
+        task.status = "igniting the Nether portal"
+      else:
+        let ec = entranceCenter(task.blueprint, task.buildFacing)
+        let ed = entranceDir(task.buildFacing)
+        let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
+        let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
+        task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
+        task.buildPhase = bsExitBuilding
+        task.status = &"stepping outside {task.buildingKind}"
 
   else:
     discard
 
 proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facing: int): tuple[x, y, z: float64] =
-  ## Pick a close, reachable standing point so every wall, chest, and roof cell stays inside 4.2-block reach.
+  ## Pick a close, reachable standing point so every wall, chest, roof, and portal cell stays inside 4.2-block reach.
   let tx = origin.x + cell.dx
   let tz = origin.z + cell.dz
   var sx = tx.float64 + 0.5
   var sz = tz.float64 + 0.5
+  if bp.name == "nether_portal":
+    # Stand right on the cobblestone base platform (dy = 0 -> feet at origin.y + 1) in front of the frame.
+    let ec = entranceCenter(bp, facing)
+    let ed = entranceDir(facing)
+    sx = (origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 0.6
+    sz = (origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 0.6
+    return (sx, float64(origin.y + 1), sz)
   if cell.item.endsWith("_door"):
     let ed = entranceDir(facing)
     sx = tx.float64 + 0.5 + ed.dx.float64 * 1.8
@@ -737,13 +842,16 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
   elif cell.dx <= 0: sx = origin.x.float64 - 1.1
   elif cell.dx >= bp.width - 1: sx = (origin.x + bp.width).float64 + 1.1
   else:
-    # Interior cell (floor, chests, interior roof): stand right inside the open entrance doorway
-    # so even the back chests and center roof (2,3,2) are within 3.2 blocks of the bot's eyes.
-    let ec = entranceCenter(bp, facing)
-    let ed = entranceDir(facing)
-    sx = (origin.x + ec.dx).float64 + 0.5 - ed.dx.float64 * 1.0
-    sz = (origin.z + ec.dz).float64 + 0.5 - ed.dz.float64 * 1.0
-  (sx, float64(origin.y), sz)
+    # Interior cell (floor, furniture, interior roof): stand cleanly inside the room near the cell
+    # so even 7x5x7 enchanting_building roofs stay within 2.8-block reach!
+    sx = clamp(tx.float64 + 0.5, origin.x.float64 + 1.5, (origin.x + bp.width).float64 - 1.5)
+    sz = clamp(tz.float64 + 0.5, origin.z.float64 + 1.5, (origin.z + bp.depth).float64 - 1.5)
+    if bp.width <= 5 and bp.depth <= 5:
+      let ec = entranceCenter(bp, facing)
+      let ed = entranceDir(facing)
+      sx = (origin.x + ec.dx).float64 + 0.5 - ed.dx.float64 * 1.0
+      sz = (origin.z + ec.dz).float64 + 0.5 - ed.dz.float64 * 1.0
+  (sx, float64(origin.y + (if cell.dy >= 2: 1 else: 0)), sz)
 
 proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -830,7 +938,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let step = task.craftQueue[0]
     # Ensure a crafting table is placed nearby if this item needs 3x3 crafting.
-    let needsTable = step.item in ["chest", "furnace"] or step.item.endsWith("_door")
+    let needsTable = step.item in ["chest", "furnace", "paper", "bookshelf", "enchanting_table"] or step.item.endsWith("_door")
     if needsTable and task.tablePos.isNone:
       let reservedTables = materialCounts(task.blueprint).getOrDefault("crafting_table")
       if view.countCarried("crafting_table") <= reservedTables:
@@ -976,6 +1084,41 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let bp = task.blueprint
     let box = &"{o.x},{o.y},{o.z},{o.x + bp.width - 1},{o.y + bp.height - 1},{o.z + bp.depth - 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of bsIgnitePortal:
+    let flintSlot = view.findSlot("flint_and_steel")
+    if flintSlot < 0:
+      task.buildPhase = bsExitBuilding
+      return
+    if flintSlot < 9 and view.selectedSlot != flintSlot:
+      input.selectSlot = flintSlot.int8
+    elif flintSlot >= 9:
+      input.swapFrom = flintSlot.int8
+      input.swapTo = 0
+      return
+    # Aim at the top face of the lower inner obsidian block (rotated from (1, 1, 1)).
+    var obsCell = (1, 1, 1)
+    for c in task.blueprint.cells:
+      if c.item == "obsidian" and c.dy == 1:
+        obsCell = (c.dx, c.dy, c.dz)
+        break
+    let ox = (task.origin.x + obsCell[0]).float64 + 0.5
+    let oy = (task.origin.y + obsCell[1]).float64 + 0.98
+    let oz = (task.origin.z + obsCell[2]).float64 + 0.5
+    let d = dist3(view.x, view.y + EyeHeight, view.z, ox, oy, oz)
+    if d > 3.8:
+      discard stepNav(view, task.nav, input, outQuery)
+    aimAt(view, ox, oy, oz, input)
+    inc task.chopTicks
+    if task.chopTicks in [4, 8, 12]:
+      input.use = true
+    if task.chopTicks >= 16:
+      let ec = entranceCenter(task.blueprint, task.buildFacing)
+      let ed = entranceDir(task.buildFacing)
+      let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
+      let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
+      task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
+      task.buildPhase = bsExitBuilding
 
   of bsExitBuilding:
     if stepNav(view, task.nav, input, outQuery) or task.nav.failed:

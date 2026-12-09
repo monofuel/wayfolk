@@ -38,6 +38,8 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
     (@["dirt", "grass_block"], "dirt", false, 0, 64, false)
   of "gravel":
     (@["gravel"], "gravel", false, 0, 64, false)
+  of "flint":
+    (@["gravel"], "flint", false, 0, 64, false)
   of "clay":
     (@["clay"], "clay_ball", false, 0, 64, false)
   else:
@@ -568,11 +570,23 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineDirZ = oldX
       inc task.mineTurns
       if task.mineTurns >= 4:
-        if descending:
-          # All 4 downward directions hit an aquifer/lava pocket below — bypass horizontally for 6 steps!
+        if descending and by < 55:
+          # Already underground: bypass horizontally around an aquifer/lava pocket for 6 steps.
           task.mineBypassSteps = 6
           task.mineTurns = 0
           task.status = &"routing horizontally around underground fluids at Y={by}"
+        elif by >= 55 and task.mineShaftRetries < 5:
+          # Still on the surface near buildings/ponds: walk 18 blocks out into open ground!
+          const offsets = [(-18, 0), (0, -18), (-18, -18), (0, 18), (18, 0)]
+          let (ox, oz) = offsets[task.mineShaftRetries mod 5]
+          inc task.mineShaftRetries
+          task.skippedTrees.add (bx, by, bz)
+          task.mineWaypoints.setLen(0)
+          task.mineTurns = 0
+          task.mineBypassSteps = 0
+          task.nav = initNav((bx + ox).float64 + 0.5, by.float64, (bz + oz).float64 + 0.5, 2.5)
+          task.minePhase = mnWalkShaft
+          task.status = &"walking out to a clear dry mine spot ({task.mineShaftRetries}/5)"
         else:
           transitionToSurfaceReturn(task, view, &"hit fluids/hazards underground — climbing back up")
       return

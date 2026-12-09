@@ -123,10 +123,78 @@ proc storageBuildingBlueprint*(wood = "oak"): Blueprint =
   result.addCell(2, 1, 3, "torch")
   result.sortBlueprint()
 
+proc enchantingBuildingBlueprint*(wood = "oak"): Blueprint =
+  ## Build a 7x5x7 enchanting library matching Java 1.20.1 Level-30 rules:
+  ## center enchanting_table at (3,1,3), strictly empty 3x3 air gap (2..4, 1..2, 2..4),
+  ## 15 active bookshelves on the 5x5 ring, supply chest at (1,1,1), and torch outside the gap.
+  let planks = wood & "_planks"
+  result = Blueprint(name: "enchanting_building", width: 7, height: 5, depth: 7)
+  # Floor (dy = 0)
+  for dx in 0..6:
+    for dz in 0..6:
+      result.addCell(dx, 0, dz, planks)
+  # Walls (dy = 1..3) with wide 3-block front entrance (dz = 0, dx = 2..4, dy = 1..2) and windows
+  for dy in 1..3:
+    for dx in 0..6:
+      for dz in 0..6:
+        let edge = dx == 0 or dx == 6 or dz == 0 or dz == 6
+        if not edge: continue
+        if dz == 0 and dx in 2..4 and dy in 1..2: continue # 3-wide front doorway
+        if dy == 2 and (dx == 0 or dx == 6) and dz in [2, 4]: continue # side windows
+        if dy == 2 and dz == 6 and dx in [2, 4]: continue # back windows
+        result.addCell(dx, dy, dz, planks)
+  # Solid roof (dy = 4)
+  for dx in 0..6:
+    for dz in 0..6:
+      result.addCell(dx, 4, dz, planks)
+  # Center enchanting table at (3, 1, 3) with strictly empty 3x3 air gap (2..4, 1..2, 2..4)
+  result.addCell(3, 1, 3, "enchanting_table")
+  # 15 bookshelves on the exact vanilla 5x5 ring (12 on dy=1 + 3 on dy=2 = max Level 30!)
+  for dx in 1..5:
+    result.addCell(dx, 1, 5, "bookshelf")
+  for dz in 2..4:
+    result.addCell(1, 1, dz, "bookshelf")
+    result.addCell(5, 1, dz, "bookshelf")
+  result.addCell(5, 1, 1, "bookshelf")
+  for dx in 2..4:
+    result.addCell(dx, 2, 5, "bookshelf")
+  # Supply chest for lapis/books in front-left corner + torch on top of front-right bookshelf
+  # (both strictly outside the 3x3 air gap so zero bookshelves are blocked!)
+  result.addCell(1, 1, 1, "chest", "east")
+  result.addCell(5, 2, 1, "torch")
+  result.sortBlueprint()
+
+proc netherPortalBlueprint*(): Blueprint =
+  ## Build a 4x6x3 cobblestone-padded Nether portal with a 10-obsidian 4x5 frame (clear 2x3 interior).
+  result = Blueprint(name: "nether_portal", width: 4, height: 6, depth: 3)
+  # Non-flammable cobblestone base platform (dy = 0)
+  for dx in 0..3:
+    for dz in 0..2:
+      result.addCell(dx, 0, dz, "cobblestone")
+  # Bottom bar (dy = 1): 2 center obsidian + 2 decorative cobblestone corners
+  result.addCell(0, 1, 1, "cobblestone")
+  result.addCell(1, 1, 1, "obsidian")
+  result.addCell(2, 1, 1, "obsidian")
+  result.addCell(3, 1, 1, "cobblestone")
+  # Left & right vertical pillars (dy = 2..4): 6 obsidian
+  for dy in 2..4:
+    result.addCell(0, dy, 1, "obsidian")
+    result.addCell(3, dy, 1, "obsidian")
+  # Top bar (dy = 5): 2 center obsidian + 2 decorative cobblestone corners
+  result.addCell(0, 5, 1, "cobblestone")
+  result.addCell(1, 5, 1, "obsidian")
+  result.addCell(2, 5, 1, "obsidian")
+  result.addCell(3, 5, 1, "cobblestone")
+  result.sortBlueprint()
+
 proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
   ## Map a friendly building kind name to one of the built-in blueprints.
   let k = kind.strip().toLowerAscii().replace(" ", "_")
-  if "storage" in k or "shed" in k or "warehouse" in k:
+  if "portal" in k or "nether" in k:
+    netherPortalBlueprint()
+  elif "enchant" in k or "library" in k:
+    enchantingBuildingBlueprint(wood)
+  elif "storage" in k or "shed" in k or "warehouse" in k:
     storageBuildingBlueprint(wood)
   elif "craft" in k or "workshop" in k or "smith" in k:
     craftingBuildingBlueprint(wood)

@@ -61,6 +61,8 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[(torchFuel, 1), ("stick", 1)], outputCount: 4, needsTable: false))
   of "bucket":
     some(RecipeSpec(ingredients: @[("iron_ingot", 3)], outputCount: 1, needsTable: true))
+  of "flint_and_steel":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 1), ("flint", 1)], outputCount: 1, needsTable: false))
   of "shears":
     some(RecipeSpec(ingredients: @[("iron_ingot", 2)], outputCount: 1, needsTable: false))
   of "shield":
