@@ -12,6 +12,7 @@ from minecraftfacts import nil
 from observations/host_version import nil
 from ownership import nil
 from policy import nil
+from remote_mcp import nil
 
 type
   Reply* = ref object
@@ -333,6 +334,15 @@ proc remoteControl(folk, lease, operation, id, code: string): string {.raises: [
     result = policy.remoteControl(folk, lease, operation, id, code)
     if operation == "enable": folks.removeFolk(folk)
 
+proc remoteMcp(folk, lease, body, hostData: string): string {.raises: [WayfolkError].} =
+  ## Process one authenticated RemoteBots MCP JSON-RPC 2.0 request through mcport/mcp_core.
+  guard:
+    result = remote_mcp.handleRemoteMcp(folk, lease, body, hostData)
+
+proc remoteLlmsTxt(): string =
+  ## Return the bundled llms.txt documentation for connecting to the Remote Bot MCP server.
+  remote_mcp.RemoteLlmsTxt
+
 proc reloadLua(): string {.raises: [WayfolkError].} =
   ## Reload the policy bundle through the native runtime and return its diagnostic result.
   guard:
@@ -501,6 +511,8 @@ exportProcs:
   addFolk
   addFolkNamed
   remoteControl
+  remoteMcp
+  remoteLlmsTxt
   removeFolk
   playerJoined
   playerIdentity

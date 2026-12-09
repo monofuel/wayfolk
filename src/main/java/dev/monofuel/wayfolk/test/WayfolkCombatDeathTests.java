@@ -167,7 +167,16 @@ public final class WayfolkCombatDeathTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 10);
-        BlockPos deathSpot = origin.offset(8, 0, 5);
+        // Low 1-block cobble curb around the perimeter so death drops never bounce off the floating test island.
+        for (int dx = -1; dx <= 12; dx++) {
+            helper.getLevel().setBlock(origin.offset(dx, 0, -1), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            helper.getLevel().setBlock(origin.offset(dx, 0, 10), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        }
+        for (int dz = -1; dz <= 10; dz++) {
+            helper.getLevel().setBlock(origin.offset(-1, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            helper.getLevel().setBlock(origin.offset(12, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        }
+        BlockPos deathSpot = origin.offset(6, 0, 5);
         BlockPos respawnSpot = origin.offset(2, 0, 5);
 
         String name = "RecoverFolk";

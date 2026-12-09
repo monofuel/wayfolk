@@ -41,6 +41,8 @@ public final class WayfolkMobTacticsTests {
 
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
+        // Keep natural random mob spawning off so only explicitly spawned test mobs enter arenas.
+        server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, server);
         Folks.despawn(server, name);
         if (!Folks.spawn(server, name)) {
             helper.fail("failed to spawn " + name);
@@ -270,10 +272,15 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
-        // Light the entire arena floor with glowstone tiles so bright light keeps the daytime spider neutral everywhere.
-        for (int dx = 0; dx <= 14; dx += 3) {
-            for (int dz = 0; dz <= 14; dz += 3) {
-                level.setBlock(origin.offset(dx, -1, dz), Blocks.GLOWSTONE.defaultBlockState(), 3);
+        // Light the entire arena floor with glowstone and curb the perimeter so neutral mobs don't wander off the platform.
+        for (int dx = 0; dx <= 14; dx++) {
+            for (int dz = 0; dz <= 14; dz++) {
+                if (dx % 3 == 0 && dz % 3 == 0) {
+                    level.setBlock(origin.offset(dx, -1, dz), Blocks.GLOWSTONE.defaultBlockState(), 3);
+                }
+                if (dx == 0 || dx == 14 || dz == 0 || dz == 14) {
+                    level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                }
             }
         }
 
@@ -292,9 +299,9 @@ public final class WayfolkMobTacticsTests {
             return;
         }
         enderman.setPersistenceRequired();
-        enderman.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 1.5, 0f, 0f);
+        enderman.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 2.5, 0f, 0f);
         spider.setPersistenceRequired();
-        spider.moveTo(origin.getX() + 1.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        spider.moveTo(origin.getX() + 3.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
         witch.setPersistenceRequired();
         witch.setHealth(12.0f);
         witch.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);

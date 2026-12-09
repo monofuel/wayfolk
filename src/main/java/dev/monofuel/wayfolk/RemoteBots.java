@@ -32,18 +32,16 @@ import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 
 /**
- * Thin loopback HTTP bridge giving off-server controllers full feature parity
- * with local companions: same FolkPlayer, same Nim primitives, same Lua engine.
+ * Loopback Streamable HTTP MCP server for off-server remote bots, powered by
+ * Nim's mcport/mcp_core (`native/remote_mcp.nim`).
  *
- * Routes (Bearer token auth per bot from wayfolk-remote.json):
- *   GET  /v1/bots/{name}/state[?after=ID] - position, vitals, inventory, survival, runtime, chat inbox
- *   GET  /v1/bots/{name}/chests[?item=..] - ordinary loaded chest counts & labeled locations
- *   POST /v1/bots/{name}/action           - invoke any unified Nim/Lua bot action JSON
- *   POST /v1/bots/{name}/queue            - push a multi-step action onto the persistent FIFO queue
- *   POST /v1/bots/{name}/cancel           - stop active task, clear FIFO queue, cancel background jobs
- *   POST /v1/bots/{name}/say              - send a public or private (UUID recipient) chat reply
- *   GET|POST /v1/bots/{name}/memory       - read or update persistent bot memory JSON
- *   POST /v1/bots/{name}/lua              - eval or replace the bot's Lua policy
+ * Endpoint:
+ *   POST http://127.0.0.1:<port>/mcp
+ *   Authorization: Bearer <bot-token from wayfolk-remote.json>
+ *
+ * Exposes standard MCP tools with full companion parity:
+ *   get_state, check_chests, run_action, queue_action, cancel_all,
+ *   say, get_memory, set_memory, run_lua
  */
 public final class RemoteBots implements AutoCloseable {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -89,7 +87,7 @@ public final class RemoteBots implements AutoCloseable {
     private final ThreadPoolExecutor requests = new ThreadPoolExecutor(
         4, 4, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(24),
         work -> {
-            Thread thread = new Thread(work, "Wayfolk Remote HTTP");
+            Thread thread = new Thread(work, "Wayfolk Remote MCP");
             thread.setDaemon(true);
             return thread;
         });
@@ -98,7 +96,8 @@ public final class RemoteBots implements AutoCloseable {
         this.server = server;
         this.bots = bots;
         this.http = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 24);
-        this.http.createContext("/v1/bots/", this::handle);
+        this.http.createContext("/mcp", this::handleMcp);
+        this.http.createContext("/llms.txt", this::handleLlmsTxt);
         this.http.setExecutor(requests);
         this.http.start();
     }
@@ -128,9 +127,9 @@ public final class RemoteBots implements AutoCloseable {
                 if (Folks.get(bot.name) == null) Folks.spawn(server, bot.name);
                 Wayfolk.remoteControl(bot.name, bot.lease, "enable", "", "");
             }
-            LOGGER.info("wayfolk: remote API listening on http://127.0.0.1:{}/v1/bots/", port);
+            LOGGER.info("wayfolk: remote MCP listening on http://127.0.0.1:{}/mcp", port);
         } catch (IOException | RuntimeException e) {
-            LOGGER.error("wayfolk: remote API startup failed", e);
+            LOGGER.error("wayfolk: remote MCP startup failed", e);
             stop();
         }
     }
@@ -141,7 +140,7 @@ public final class RemoteBots implements AutoCloseable {
         installed = null;
     }
 
-    /** Starts an isolated loopback RemoteBots HTTP server on an ephemeral port for integration tests. */
+    /** Starts an isolated loopback RemoteBots MCP server on an ephemeral port for integration tests. */
     public static int startForTest(MinecraftServer server, String botName, String token) throws IOException {
         stop();
         Map<String, Bot> configured = new LinkedHashMap<>();
@@ -199,23 +198,63 @@ public final class RemoteBots implements AutoCloseable {
         }
     }
 
-    private JsonObject onServer(Supplier<JsonObject> task) {
+    private Bot authenticate(String authHeader) {
+        if (authHeader == null || authHeader.isEmpty()) return null;
+        byte[] candidate = digest(authHeader);
+        Bot matched = null;
+        for (Bot bot : bots.values()) {
+            if (MessageDigest.isEqual(bot.authorization, candidate)) {
+                matched = bot;
+            }
+        }
+        return matched;
+    }
+
+    private String onServerString(Supplier<String> task) {
         try {
             return server.submit(task).get(10, TimeUnit.SECONDS);
         } catch (Exception e) {
-            var err = new JsonObject();
-            err.addProperty("ok", false);
-            err.addProperty("error", e.getMessage() == null ? e.toString() : e.getMessage());
-            return err;
+            return errorJson(e.getMessage() == null ? e.toString() : e.getMessage());
         }
     }
 
-    private void handle(HttpExchange exchange) throws IOException {
+    private void handleLlmsTxt(HttpExchange exchange) throws IOException {
         try (exchange) {
-            String[] path = exchange.getRequestURI().getRawPath().split("/", -1);
-            Bot bot = path.length >= 4 ? bots.get(path[3]) : null;
-            String auth = exchange.getRequestHeaders().getFirst("Authorization");
-            if (bot == null || auth == null || !MessageDigest.isEqual(bot.authorization, digest(auth))) {
+            if (!"GET".equals(exchange.getRequestMethod())) {
+                respond(exchange, 405, errorJson("method not allowed; use GET /llms.txt"));
+                return;
+            }
+            if (ReloadCoordinator.detached()) {
+                respond(exchange, 503, errorJson("runtime reloading"));
+                return;
+            }
+            String text = Wayfolk.remoteLlmsTxt();
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        } catch (Exception e) {
+            respond(exchange, 500, errorJson(e.getMessage() == null ? e.toString() : e.getMessage()));
+        }
+    }
+
+    private void handleMcp(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            if (!"/mcp".equals(exchange.getRequestURI().getRawPath())) {
+                respond(exchange, 404, errorJson("not found"));
+                return;
+            }
+            if (!"POST".equals(exchange.getRequestMethod())) {
+                respond(exchange, 405, errorJson("method not allowed; use POST /mcp"));
+                return;
+            }
+            if (exchange.getRequestHeaders().getFirst("Origin") != null) {
+                respond(exchange, 403, errorJson("browser origin forbidden"));
+                return;
+            }
+            Bot bot = authenticate(exchange.getRequestHeaders().getFirst("Authorization"));
+            if (bot == null) {
                 respond(exchange, 401, errorJson("unauthorized"));
                 return;
             }
@@ -223,79 +262,38 @@ public final class RemoteBots implements AutoCloseable {
                 respond(exchange, 503, errorJson("runtime reloading"));
                 return;
             }
-            String method = exchange.getRequestMethod();
-            String endpoint = path.length >= 5 ? path[4] : "state";
-            String rawQuery = exchange.getRequestURI().getRawQuery();
-            if (method.equals("GET") && endpoint.equals("state")) {
-                long after = parseLongParam(rawQuery, "after", 0L);
-                respond(exchange, 200, onServer(() -> stateJson(bot, after)).toString());
-            } else if (method.equals("GET") && endpoint.equals("chests")) {
-                String item = parseStringParam(rawQuery, "item");
-                respond(exchange, 200, onServer(() -> chestsJson(bot, item)).toString());
-            } else if (method.equals("POST") && endpoint.equals("action")) {
-                String body = readBody(exchange);
-                respond(exchange, 200, onServer(() -> {
-                    String recipient = "";
-                    try {
-                        JsonObject parsed = JsonParser.parseString(body).getAsJsonObject();
-                        if (parsed.has("recipient") && parsed.get("recipient").isJsonPrimitive()) {
-                            recipient = parsed.get("recipient").getAsString();
+            String body = readBody(exchange);
+            String reply = onServerString(() -> {
+                String hostData = "";
+                try {
+                    JsonObject rpc = JsonParser.parseString(body).getAsJsonObject();
+                    if (rpc.has("method") && "tools/call".equals(rpc.get("method").getAsString())
+                            && rpc.has("params") && rpc.get("params").isJsonObject()) {
+                        JsonObject params = rpc.getAsJsonObject("params");
+                        String toolName = params.has("name") ? params.get("name").getAsString() : "";
+                        JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
+                            ? params.getAsJsonObject("arguments") : new JsonObject();
+                        if ("get_state".equals(toolName)) {
+                            long after = args.has("after") && args.get("after").isJsonPrimitive()
+                                ? args.get("after").getAsLong() : 0L;
+                            hostData = stateJson(bot, after).toString();
+                        } else if ("check_chests".equals(toolName)) {
+                            String item = args.has("item") && args.get("item").isJsonPrimitive()
+                                ? args.get("item").getAsString() : "";
+                            hostData = chestsJson(bot, item).toString();
                         }
-                    } catch (RuntimeException ignored) {}
-                    String out = Wayfolk.remoteControl(bot.name, bot.lease, "action", recipient, body);
-                    return JsonParser.parseString(out).getAsJsonObject();
-                }).toString());
-            } else if (method.equals("POST") && endpoint.equals("queue")) {
-                String body = readBody(exchange);
-                respond(exchange, 200, onServer(() -> {
-                    String out = Wayfolk.remoteControl(bot.name, bot.lease, "queue", "", body);
-                    return JsonParser.parseString(out).getAsJsonObject();
-                }).toString());
-            } else if (method.equals("POST") && endpoint.equals("cancel")) {
-                respond(exchange, 200, onServer(() -> {
-                    String out = Wayfolk.remoteControl(bot.name, bot.lease, "cancel", "", "");
-                    return JsonParser.parseString(out).getAsJsonObject();
-                }).toString());
-            } else if (method.equals("POST") && endpoint.equals("say")) {
-                String body = readBody(exchange);
-                respond(exchange, 200, onServer(() -> {
-                    String out = Wayfolk.remoteControl(bot.name, bot.lease, "say", "", body);
-                    return JsonParser.parseString(out).getAsJsonObject();
-                }).toString());
-            } else if (endpoint.equals("memory") && (method.equals("GET") || method.equals("POST"))) {
-                String body = method.equals("POST") ? readBody(exchange) : "";
-                respond(exchange, 200, onServer(() -> {
-                    String out = Wayfolk.remoteControl(bot.name, bot.lease, "memory", "", body);
-                    return JsonParser.parseString(out).getAsJsonObject();
-                }).toString());
-            } else if (method.equals("POST") && endpoint.equals("lua")) {
-                String body = readBody(exchange);
-                respond(exchange, 200, onServer(() -> runLua(bot, body)).toString());
+                    }
+                } catch (RuntimeException ignored) {}
+                return Wayfolk.remoteMcp(bot.name, bot.lease, body, hostData);
+            });
+            if (reply == null || reply.isEmpty()) {
+                exchange.sendResponseHeaders(204, -1);
             } else {
-                respond(exchange, 404, errorJson("unknown endpoint"));
+                respond(exchange, 200, reply);
             }
         } catch (Exception e) {
             respond(exchange, 400, errorJson(e.getMessage() == null ? e.toString() : e.getMessage()));
         }
-    }
-
-    private static String parseStringParam(String rawQuery, String key) {
-        if (rawQuery == null || rawQuery.isEmpty()) return "";
-        for (String pair : rawQuery.split("&")) {
-            int eq = pair.indexOf('=');
-            String k = eq >= 0 ? pair.substring(0, eq) : pair;
-            if (k.equals(key) && eq >= 0) {
-                return java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
-            }
-        }
-        return "";
-    }
-
-    private static long parseLongParam(String rawQuery, String key, long fallback) {
-        String raw = parseStringParam(rawQuery, key);
-        if (raw.isEmpty()) return fallback;
-        try { return Long.parseLong(raw); }
-        catch (NumberFormatException ignored) { return fallback; }
     }
 
     private JsonObject stateJson(Bot bot, long afterMessageId) {
@@ -358,23 +356,6 @@ public final class RemoteBots implements AutoCloseable {
         }
         var out = LoadedChests.counts(folk, item);
         out.add("locations", LoadedChests.destinations(folk).get("chests"));
-        return out;
-    }
-
-    private JsonObject runLua(Bot bot, String body) {
-        var req = JsonParser.parseString(body).getAsJsonObject();
-        String code = req.get("code").getAsString();
-        boolean replace = req.has("replace") && req.get("replace").getAsBoolean();
-        var out = new JsonObject();
-        if (replace) {
-            String err = Wayfolk.setPolicy(bot.name, code);
-            out.addProperty("ok", err.isEmpty());
-            if (!err.isEmpty()) out.addProperty("error", err);
-        } else {
-            String res = Wayfolk.evalLua(bot.name, code);
-            out.addProperty("ok", !res.startsWith("error:"));
-            out.addProperty("result", res);
-        }
         return out;
     }
 

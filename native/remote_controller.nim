@@ -1,110 +1,132 @@
-## Off-server CLI and autonomous companion controller for the unified RemoteBots HTTP API.
-## Shares 1-to-1 skill, queue, chest, chat, and survival parity with local server companions.
+## Wayfolk Remote Bot MCP Controller CLI & Autonomous Companion Daemon.
+## Connects to Wayfolk's Streamable HTTP MCP endpoint (`POST http://127.0.0.1:<port>/mcp`,
+## powered by mcport/mcp_core) with Bearer auth from wayfolk-remote.json, giving
+## remote bots 100% skill, memory, chat, queue, survival, and LLM parity.
 
 import
-  std/[json, options, os, strformat, strutils],
-  curly, openai_leap,
-  ./[modelconfig, modelwire]
+  std/[httpclient, json, options, os, strformat, strutils],
+  openai_leap,
+  modelconfig, modelwire, tool_schema
 
 const
   Usage = """
-wayfolk-remote — off-server Wayfolk bot controller
+Usage:
+  wayfolk-remote [options] <command> [args...]
 
-Environment:
-  WAYFOLK_REMOTE_URL   Base URL (default: http://127.0.0.1:8787)
-  WAYFOLK_REMOTE_BOT   Remote bot name from wayfolk-remote.json
-  WAYFOLK_REMOTE_TOKEN Bearer token from wayfolk-remote.json
-  WAYFOLK_LLM_BASE_URL OpenAI-compatible base URL for `serve` (default: Switchyard)
-  WAYFOLK_LLM_MODEL    Model name for `serve` (default: local)
+Options:
+  --url=URL        Base URL (default: http://127.0.0.1:25596/mcp or WAYFOLK_REMOTE_URL)
+  --token=TOKEN    Bearer token (or WAYFOLK_REMOTE_TOKEN)
+  --bot=NAME       Optional bot display label (auth token selects the bot on the MCP server)
 
 Commands:
-  state [--after ID]                 Inspect position, vitals, inventory, survival, runtime, inbox
-  chests [item]                      Inspect ordinary loaded chest counts & labeled locations
-  say <text> [recipient-uuid]        Send a public or private chat reply as the bot
-  action <json>                      Invoke any unified Nim bot action JSON
-  queue <json>                       Push an action onto the persistent SQLite FIFO queue
-  cancel                             Stop active task, clear FIFO queue, cancel background jobs
-  memory [key [json-value]]          Read or update persistent bot memory
-  harvest [count] [species]          Chop natural trees and deposit logs
-  mine <resource> [count]            Mine stone, coal, iron, diamond, obsidian, etc.
-  build <kind> [x y z]               Build house|crafting_building|storage_building|enchanting_building|nether_portal|pasture
-  craft <item> [count]               Craft an item using nearby chests and crafting tables
-  smelt <item> [count]               Smelt an item in a nearby furnace
-  farm                               Tend nearby mature crops
-  enchant [target]                   Enchant gear at an enchanting table
-  nether                             Travel through a lit Nether portal and return
-  breed [species]                    Breed and care for nearby livestock
-  road <x2> <z2>                     Build a connecting road toward (x2, z2)
-  upkeep                             Run a batched base upkeep pass (chest labels, storage, tools)
-  trade [item] [count]               Trade with a nearby adult villager
-  fish [count]                       Catch and store fish with a fishing rod
-  boat <x> <z>                       Sail a boat across water toward (x, z)
-  defend                             Handle nearby hostile mobs or retreat safely
-  recover                            Return to last death site to recover dropped gear
-  lua <code>                         Evaluate a Lua snippet on the bot
-  policy <path.lua>                  Hot-replace the bot's Lua policy file
-  serve                              Run the autonomous off-server LLM companion loop
+  tools                            List all MCP tools exposed by the remote bot server
+  state [afterId]                  Show full bot state, inventory, survival, runtime, and chat inbox
+  chests [item]                    Inspect ordinary loaded chests (counts & locations)
+  say <text>                       Send a chat reply from the remote bot
+  memory [key] [jsonValue]         Read all memory or set a memory key
+  action <json>                    Invoke any unified Nim bot action JSON via MCP run_action
+  queue <json>                     Push a multi-step action onto the persistent FIFO queue
+  cancel                           Stop active task, clear queue, and cancel background jobs
+  harvest [count] [species]        Harvest natural trees and store logs
+  build <kind> [x y z]             Build house, crafting_building, storage_building, enchanting_building, nether_portal, pasture
+  craft <item> [count]             Craft item (pulling from ordinary chests as needed)
+  mine <resource> [count]          Mine stone, coal, iron, diamond, obsidian, etc.
+  farm                             Tend mature crops and replant
+  smelt <item> [count]             Smelt item in nearby furnace
+  enchant [target]                 Set up enchanting table and enchant gear
+  nether                           Visit Nether through lit portal and return
+  breed [species]                  Feed, breed, and shear nearby livestock
+  road <x2> <z2>                   Build a connecting road toward (x2, z2)
+  upkeep                           Label unlabeled chests, expand full chests, replenish tools
+  trade [item] [count]             Trade with a nearby villager
+  fish [count]                     Go fishing at nearby open water
+  boat <x> <z>                     Take a boat across water toward (x, z)
+  defend                           Defend against nearby hostile mobs or retreat safely
+  recover                          Return to last death site and recover dropped gear
+  sleep                            Find a nearby Overworld bed and sleep (never in Nether/End)
+  lua <code>                       Evaluate a Lua snippet in the bot's sandbox
+  policy <file>                    Hot-replace the bot's reflexive Lua policy from file
+  serve                            Run autonomous LLM companion loop via MCP + Switchyard
 """
 
-  RemoteActionNames = @[
-    "harvest_trees", "build_building", "craft_item", "smelt_item", "mine_resource",
-    "tend_crops", "enchant_gear", "light_portal", "visit_nether", "breed_animals",
-    "herd_animals", "build_road", "build_farm", "base_upkeep", "trade_villager",
-    "go_fishing", "sail_boat", "defend", "recover_death", "sleep_bed", "follow", "come",
-    "stay", "cancel_all"
+  RemoteActions = @[
+    "harvest_trees", "build_building", "build_near", "demolish", "craft_item",
+    "smelt_item", "mine_resource", "tend_crops", "enchant_gear", "visit_nether",
+    "breed_animals", "herd_animals", "build_road", "build_farm", "base_upkeep",
+    "trade_villager", "go_fishing", "sail_boat", "defend", "recover_death",
+    "sleep_bed", "follow", "come", "stay", "cancel_all", "goto"
   ]
 
 type
-  RemoteClient = object
-    curl: Curly
-    baseUrl, bot, token: string
+  McpClient = object
+    mcpUrl: string
+    token: string
+    botLabel: string
+    seqId: int
 
-proc initRemoteClient(): RemoteClient =
-  ## Initialize an authenticated Curly client from WAYFOLK_REMOTE_* environment variables.
-  let
-    baseUrl = getEnv("WAYFOLK_REMOTE_URL", "http://127.0.0.1:8787").strip(leading = false, chars = {'/'})
-    bot = getEnv("WAYFOLK_REMOTE_BOT")
-    token = getEnv("WAYFOLK_REMOTE_TOKEN")
-  if bot == "" or token == "":
-    raise newException(ValueError, "Set WAYFOLK_REMOTE_BOT and WAYFOLK_REMOTE_TOKEN.")
-  RemoteClient(curl: newCurly(), baseUrl: baseUrl, bot: bot, token: token)
+proc normalizeMcpUrl(raw: string): string =
+  ## Ensure the configured endpoint targets `/mcp`.
+  let trimmed = raw.strip(leading = false, chars = {'/'})
+  if trimmed.endsWith("/mcp"): trimmed
+  else: trimmed & "/mcp"
 
-proc close(c: RemoteClient) =
-  ## Close the underlying Curly connection pool.
-  c.curl.close()
+proc rpc(c: var McpClient, meth: string, params: JsonNode = nil, notification = false): JsonNode =
+  ## Send one MCP JSON-RPC 2.0 request over Streamable HTTP with Bearer authentication.
+  var client = newHttpClient(timeout = 15_000)
+  defer: client.close()
+  client.headers = newHttpHeaders({
+    "Authorization": "Bearer " & c.token,
+    "Content-Type": "application/json",
+    "Accept": "application/json"
+  })
+  var payload = %*{"jsonrpc": "2.0", "method": meth}
+  if not notification:
+    inc c.seqId
+    payload["id"] = %c.seqId
+  if params != nil:
+    payload["params"] = params
+  let resp = client.request(c.mcpUrl, httpMethod = HttpPost, body = $payload)
+  if resp.code == Http204 or resp.body.strip() == "":
+    return newJNull()
+  if resp.code.int >= 400:
+    raise newException(IOError, &"HTTP {resp.code}: {resp.body}")
+  parseJson(resp.body)
 
-proc request(c: RemoteClient, methodName, path: string, body = ""): string =
-  ## Send an authenticated loopback HTTP request to RemoteBots.
-  var headers: HttpHeaders
-  headers["Authorization"] = "Bearer " & c.token
-  headers["Content-Type"] = "application/json"
-  let url = c.baseUrl & "/v1/bots/" & c.bot & "/" & path
-  let resp = c.curl.makeRequest(methodName, url, headers, body, timeout = 15)
-  if resp.code notin 200..299:
-    raise newException(IOError, "HTTP " & $resp.code & ": " & resp.body)
-  resp.body
+proc initialize(c: var McpClient) =
+  ## Perform the standard MCP initialize handshake before calling tools.
+  discard c.rpc("initialize", %*{
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "wayfolk-remote", "version": "1.0.0"}
+  })
+  discard c.rpc("notifications/initialized", newJObject(), notification = true)
 
-proc postAction(c: RemoteClient, payload: JsonNode, queue = false): JsonNode =
-  ## Dispatch or queue a unified Nim action JSON payload.
-  let endpoint = if queue: "queue" else: "action"
-  parseJson(c.request("POST", endpoint, $payload))
+proc callTool(c: var McpClient, name: string, arguments: JsonNode = newJObject()): JsonNode =
+  ## Invoke an MCP tool via tools/call and return its parsed JSON payload.
+  let env = c.rpc("tools/call", %*{"name": name, "arguments": arguments})
+  if env.hasKey("error"):
+    return %*{"ok": false, "error": env["error"]}
+  let res = env{"result"}
+  if res != nil and res.kind == JObject:
+    if res.hasKey("structuredContent") and res["structuredContent"].kind != JNull:
+      return res["structuredContent"]
+    if res.hasKey("content") and res["content"].kind == JArray and res["content"].len > 0:
+      let text = res["content"][0]{"text"}.getStr()
+      try: return parseJson(text)
+      except CatchableError: return %*{"ok": not res{"isError"}.getBool(false), "text": text}
+  %*{"ok": false, "error": "empty MCP tool result"}
 
-proc sayChat(c: RemoteClient, text: string, recipient = "") =
-  ## Send a public or private chat reply through RemoteBots.
-  if text.strip() == "": return
-  discard c.request("POST", "say", $(%*{"text": text.strip(), "recipient": recipient}))
-
-proc buildTools(): seq[ResponseTool] =
-  ## Declare the structured OpenAI Responses tools for the remote companion loop.
+proc buildTools(): seq[FunctionTool] =
+  ## Build the Responses API tool schema for the autonomous off-server LLM loop.
   let actionTool = functionTool(
     "game_action",
-    "Execute or queue one survival skill on the remote Minecraft bot. Call multiple times in order to queue multi-step work.",
+    "Start or queue a survival gameplay action on the remote Minecraft bot.",
     [
-      ("action", ArgumentSchema(`type`: "string", `enum`: some(RemoteActionNames))),
-      ("item", ArgumentSchema(`type`: "string", description: some("Item or resource name (e.g. iron_ingot, diamond, oak_log, bread)."))),
+      ("action", ArgumentSchema(`type`: "string", `enum`: some(RemoteActions), description: some("Survival action to perform."))),
+      ("item", ArgumentSchema(`type`: "string", description: some("Item or resource ID (e.g. iron_ore, oak_planks, torch)."))),
+      ("count", integerArgument(1, 64)),
       ("building", ArgumentSchema(`type`: "string", description: some("house, crafting_building, storage_building, enchanting_building, nether_portal, or pasture."))),
-      ("name", ArgumentSchema(`type`: "string", description: some("Optional player name, species, or chest label."))),
-      ("count", integerArgument(1, 256)),
+      ("name", ArgumentSchema(`type`: "string", description: some("Player name, animal species, villager trade item, or log species."))),
       ("x", integerArgument(-30_000_000, 30_000_000)),
       ("y", integerArgument(-64, 320)),
       ("z", integerArgument(-30_000_000, 30_000_000))
@@ -119,11 +141,12 @@ proc buildTools(): seq[ResponseTool] =
   )
   @[actionTool, chestTool]
 
-proc handleMessage(c: RemoteClient, api: OpenAiApi, model: string, state: JsonNode, msg: JsonNode) =
-  ## Process one inbound player message via openai_leap and dispatch resulting actions/replies.
+proc handleMessage(c: var McpClient, api: OpenAiApi, model: string, state: JsonNode, msg: JsonNode) =
+  ## Process one inbound player message via openai_leap and dispatch resulting MCP tool calls.
   let sender = msg{"sender"}.getStr("player")
   let recipient = msg{"recipient"}.getStr()
   let text = msg{"text"}.getStr()
+  let botName = state{"bot"}.getStr(c.botLabel)
   let runtime = state{"runtime"}
   let taskKind = if runtime != nil: runtime{"task"}.getStr("tkNone") else: "tkNone"
   let taskStatus = if runtime != nil: runtime{"status"}.getStr("idle") else: "idle"
@@ -143,7 +166,7 @@ proc handleMessage(c: RemoteClient, api: OpenAiApi, model: string, state: JsonNo
     food = state{"food"}.getInt(20)
     carried = invSummary.join(", ")
   let systemPrompt =
-    &"You are {c.bot}, a survival Minecraft teammate talking to {sender}. " &
+    &"You are {botName}, a survival Minecraft teammate talking to {sender}. " &
     &"Position: ({sx:.1f}, {sy:.1f}, {sz:.1f}), HP: {hp:.1f}, Food: {food}. " &
     &"Current task: {taskKind} ({taskStatus}). Carried: {carried}. " &
     "Ordinary Minecraft chests work without permissions. Use check_chests before answering stock questions, " &
@@ -178,20 +201,18 @@ proc handleMessage(c: RemoteClient, api: OpenAiApi, model: string, state: JsonNo
         try:
           let args = parseJson(rawArgs)
           if fnName == "check_chests":
-            let filter = args{"item"}.getStr()
-            let q = if filter != "": "chests?item=" & filter else: "chests"
-            toolResult = c.request("GET", q)
+            toolResult = $c.callTool("check_chests", %*{"item": args{"item"}.getStr("")})
           elif fnName == "game_action":
             let act = args{"action"}.getStr()
             if act == "cancel_all":
-              toolResult = c.request("POST", "cancel", "{}")
+              toolResult = $c.callTool("cancel_all", newJObject())
             else:
               var payload = copy(args)
               payload["recipient"] = %recipient
               if act in ["come", "follow"] and not payload.hasKey("player") and not payload.hasKey("name"):
                 payload["player"] = %sender
               let shouldQueue = busy or startedAny
-              let res = c.postAction(payload, queue = shouldQueue)
+              let res = c.callTool(if shouldQueue: "queue_action" else: "run_action", payload)
               if res{"ok"}.getBool(false): startedAny = true
               toolResult = $res
         except CatchableError as e:
@@ -206,161 +227,183 @@ proc handleMessage(c: RemoteClient, api: OpenAiApi, model: string, state: JsonNo
       break
 
   if finalReply.strip() != "":
-    c.sayChat(finalReply, recipient)
+    discard c.callTool("say", %*{"text": finalReply.strip(), "recipient": recipient})
 
-proc runServe(c: RemoteClient) =
-  ## Run the autonomous off-server companion loop polling RemoteBots and calling Switchyard via openai_leap.
+proc runServe(c: var McpClient) =
+  ## Run the autonomous off-server companion loop polling MCP get_state and calling Switchyard.
   let baseUrl = llmBaseUrl()
   let model = llmModel()
   let apiKey = getEnv("WAYFOLK_LLM_API_KEY", "unused")
   let api = newOpenAiApi(baseUrl = baseUrl, apiKey = if apiKey != "": apiKey else: "unused")
   defer: api.close()
 
-  echo &"Starting wayfolk-remote autonomous loop for {c.bot} at {c.baseUrl} (model={model}, llm={baseUrl})"
+  c.initialize()
+  echo &"Starting wayfolk-remote MCP autonomous loop at {c.mcpUrl} (model={model}, llm={baseUrl})"
   stdout.flushFile()
   var lastMsgId = 0'i64
   var wasActive = false
   var lastTaskMsg = ""
 
-  # Initialize message cursor to avoid replaying historical messages on boot.
   try:
-    let initState = parseJson(c.request("GET", "state"))
+    let initState = c.callTool("get_state", %*{"after": 0})
     lastMsgId = initState{"lastMessageId"}.getBiggestInt(0)
   except CatchableError as e:
-    stderr.writeLine("Initial state poll failed: " & e.msg)
+    stderr.writeLine("Initial MCP get_state failed: " & e.msg)
 
   while true:
     try:
-      let state = parseJson(c.request("GET", "state?after=" & $lastMsgId))
-      if state{"ok"}.getBool(false):
-        lastMsgId = max(lastMsgId, state{"lastMessageId"}.getBiggestInt(lastMsgId))
-        let runtime = state{"runtime"}
-        let activeNow = runtime != nil and runtime{"active"}.getBool(false)
-        let curMsg = if runtime != nil: runtime{"message"}.getStr() else: ""
-        if wasActive and not activeNow and curMsg != "" and curMsg != lastTaskMsg:
-          lastTaskMsg = curMsg
-          c.sayChat(curMsg)
-        wasActive = activeNow
+      let state = c.callTool("get_state", %*{"after": lastMsgId})
+      if not state{"ok"}.getBool(false):
+        sleep(1000)
+        continue
+      lastMsgId = max(lastMsgId, state{"lastMessageId"}.getBiggestInt(lastMsgId))
+      let runtime = state{"runtime"}
+      let isActive = runtime != nil and runtime{"active"}.getBool(false)
+      let taskMsg = if runtime != nil: runtime{"message"}.getStr() else: ""
+      if wasActive and not isActive and taskMsg != "" and taskMsg != lastTaskMsg:
+        lastTaskMsg = taskMsg
+        discard c.callTool("say", %*{"text": taskMsg})
+      wasActive = isActive
 
-        # Reflexive survival checks matching local policy.lua when idle.
-        let surv = state{"survival"}
-        if not activeNow and surv != nil:
-          if surv{"lastDeath"} != nil and surv["lastDeath"].kind == JObject:
-            discard c.postAction(%*{"action": "recover_death"})
-          elif surv{"hostiles"} != nil and surv["hostiles"].kind == JArray:
-            for h in surv["hostiles"]:
-              if h{"attackable"}.getBool(false) and h{"distance"}.getFloat(99.0) <= 8.0:
-                discard c.postAction(%*{"action": "defend"})
-                break
+      # Survival reflex parity: recover dropped gear or defend against close hostiles when idle.
+      let surv = state{"survival"}
+      if not isActive and surv != nil and surv.kind == JObject:
+        if surv.hasKey("lastDeath") and surv["lastDeath"].kind == JObject:
+          discard c.callTool("run_action", %*{"action": "recover_death"})
+        elif surv.hasKey("hostiles") and surv["hostiles"].kind == JArray:
+          for h in surv["hostiles"]:
+            let trig = if h{"type"}.getStr() == "creeper": 10.0 else: 7.5
+            if h{"attackable"}.getBool(false) and h{"distance"}.getFloat(99.0) <= trig:
+              discard c.callTool("run_action", %*{"action": "defend"})
+              break
 
-        if state{"messages"} != nil and state["messages"].kind == JArray:
-          for msg in state["messages"]:
-            handleMessage(c, api, model, state, msg)
+      # Handle any new inbound player chat messages.
+      if state.hasKey("messages") and state["messages"].kind == JArray:
+        for msg in state["messages"]:
+          handleMessage(c, api, model, state, msg)
     except CatchableError as e:
-      stderr.writeLine("wayfolk-remote poll error: " & e.msg)
-    sleep(500)
+      stderr.writeLine("wayfolk-remote MCP poll error: " & e.msg)
+    sleep(800)
 
 proc main() =
-  ## Dispatch CLI subcommands or launch the autonomous remote companion daemon.
-  let args = commandLineParams()
-  if args.len == 0 or args[0] in ["-h", "--help", "help"]:
+  var
+    rawUrl = getEnv("WAYFOLK_REMOTE_URL", "http://127.0.0.1:25596/mcp")
+    token = getEnv("WAYFOLK_REMOTE_TOKEN", "")
+    botLabel = getEnv("WAYFOLK_REMOTE_BOT", "RemoteBot")
+    args: seq[string]
+
+  for p in commandLineParams():
+    if p.startsWith("--url="): rawUrl = p[6..^1]
+    elif p.startsWith("--token="): token = p[8..^1]
+    elif p.startsWith("--bot="): botLabel = p[6..^1]
+    elif p in ["-h", "--help"]:
+      echo Usage
+      quit 0
+    else:
+      args.add p
+
+  if args.len == 0:
     echo Usage
-    quit 0
+    quit 1
+  if token == "":
+    quit "Missing Bearer token: pass --token=... or set WAYFOLK_REMOTE_TOKEN."
 
-  let client = initRemoteClient()
-  defer: client.close()
+  var client = McpClient(mcpUrl: normalizeMcpUrl(rawUrl), token: token, botLabel: botLabel)
+  let cmd = args[0].toLowerAscii()
+  if cmd == "serve":
+    runServe(client)
+    return
 
-  case args[0]
+  client.initialize()
+  case cmd
+  of "tools":
+    echo client.rpc("tools/list", newJObject()).pretty()
   of "state":
-    var path = "state"
-    if args.len >= 3 and args[1] == "--after": path = "state?after=" & args[2]
-    echo client.request("GET", path)
+    let after = if args.len >= 2: parseBiggestInt(args[1]) else: 0'i64
+    echo client.callTool("get_state", %*{"after": after}).pretty()
   of "chests":
-    let q = if args.len >= 2: "chests?item=" & args[1] else: "chests"
-    echo client.request("GET", q)
+    let item = if args.len >= 2: args[1] else: ""
+    echo client.callTool("check_chests", %*{"item": item}).pretty()
   of "say":
-    if args.len < 2: quit "Provide message text."
-    let recip = if args.len >= 3: args[2] else: ""
-    echo client.request("POST", "say", $(%*{"text": args[1], "recipient": recip}))
-  of "action":
-    if args.len < 2: quit "Provide a JSON action payload."
-    echo client.request("POST", "action", args[1])
-  of "queue":
-    if args.len < 2: quit "Provide a JSON action payload to queue."
-    echo client.request("POST", "queue", args[1])
-  of "cancel":
-    echo client.request("POST", "cancel", "{}")
+    if args.len < 2: quit "Specify message text."
+    echo client.callTool("say", %*{"text": args[1..^1].join(" ")}).pretty()
   of "memory":
     if args.len == 1:
-      echo client.request("GET", "memory")
-    elif args.len == 2:
-      echo client.request("POST", "memory", $(%*{"delete": args[1]}))
-    else:
+      echo client.callTool("get_memory", newJObject()).pretty()
+    elif args.len >= 3:
       let val = (try: parseJson(args[2]) except CatchableError: %args[2])
-      echo client.request("POST", "memory", $(%*{"key": args[1], "value": val}))
+      echo client.callTool("set_memory", %*{"key": args[1], "value": val}).pretty()
+    else:
+      quit "Usage: memory [key jsonValue]"
+  of "action":
+    if args.len < 2: quit "Provide JSON action payload."
+    echo client.callTool("run_action", parseJson(args[1])).pretty()
+  of "queue":
+    if args.len < 2: quit "Provide JSON action payload."
+    echo client.callTool("queue_action", parseJson(args[1])).pretty()
+  of "cancel":
+    echo client.callTool("cancel_all", newJObject()).pretty()
   of "harvest":
     let count = if args.len >= 2: parseInt(args[1]) else: 8
     let species = if args.len >= 3: args[2] else: ""
-    echo client.request("POST", "action", $(%*{"action": "harvest_trees", "count": count, "species": species}))
-  of "mine":
-    let item = if args.len >= 2: args[1] else: "cobblestone"
-    let count = if args.len >= 3: parseInt(args[2]) else: 16
-    echo client.request("POST", "action", $(%*{"action": "mine_resource", "item": item, "count": count}))
+    echo client.callTool("run_action", %*{"action": "harvest_trees", "count": count, "species": species}).pretty()
   of "build":
-    let kind = if args.len >= 2: args[1] else: "house"
-    var body = %*{"action": "build", "building": kind}
+    if args.len < 2: quit "Specify building kind."
+    var payload = %*{"action": "build_building", "building": args[1]}
     if args.len >= 5:
-      body["x"] = %parseInt(args[2])
-      body["y"] = %parseInt(args[3])
-      body["z"] = %parseInt(args[4])
-    echo client.request("POST", "action", $body)
+      payload["x"] = %parseInt(args[2])
+      payload["y"] = %parseInt(args[3])
+      payload["z"] = %parseInt(args[4])
+    echo client.callTool("run_action", payload).pretty()
   of "craft":
-    if args.len < 2: quit "Specify item to craft."
+    if args.len < 2: quit "Specify item."
     let count = if args.len >= 3: parseInt(args[2]) else: 1
-    echo client.request("POST", "action", $(%*{"action": "craft", "item": args[1], "count": count}))
-  of "smelt":
-    let item = if args.len >= 2: args[1] else: "charcoal"
-    let count = if args.len >= 3: parseInt(args[2]) else: 8
-    echo client.request("POST", "action", $(%*{"action": "smelt", "item": item, "count": count}))
+    echo client.callTool("run_action", %*{"action": "craft_item", "item": args[1], "count": count}).pretty()
+  of "mine":
+    if args.len < 2: quit "Specify resource."
+    let count = if args.len >= 3: parseInt(args[2]) else: 16
+    echo client.callTool("run_action", %*{"action": "mine_resource", "item": args[1], "count": count}).pretty()
   of "farm":
-    echo client.request("POST", "action", $(%*{"action": "tend_crops"}))
+    echo client.callTool("run_action", %*{"action": "tend_crops"}).pretty()
+  of "smelt":
+    if args.len < 2: quit "Specify item."
+    let count = if args.len >= 3: parseInt(args[2]) else: 8
+    echo client.callTool("run_action", %*{"action": "smelt_item", "item": args[1], "count": count}).pretty()
   of "enchant":
     let target = if args.len >= 2: args[1] else: "gear"
-    echo client.request("POST", "action", $(%*{"action": "enchant_gear", "item": target}))
+    echo client.callTool("run_action", %*{"action": "enchant_gear", "item": target}).pretty()
   of "nether":
-    echo client.request("POST", "action", $(%*{"action": "visit_nether"}))
+    echo client.callTool("run_action", %*{"action": "visit_nether"}).pretty()
   of "breed":
     let species = if args.len >= 2: args[1] else: ""
-    echo client.request("POST", "action", $(%*{"action": "breed_animals", "species": species}))
+    echo client.callTool("run_action", %*{"action": "breed_animals", "species": species}).pretty()
   of "road":
-    if args.len < 3: quit "Specify target x2 z2."
-    echo client.request("POST", "action", $(%*{"action": "build_road", "x2": parseInt(args[1]), "z2": parseInt(args[2])}))
+    if args.len < 3: quit "Specify destination x2 z2."
+    echo client.callTool("run_action", %*{"action": "build_road", "x2": parseInt(args[1]), "z2": parseInt(args[2])}).pretty()
   of "upkeep":
-    echo client.request("POST", "action", $(%*{"action": "base_upkeep"}))
+    echo client.callTool("run_action", %*{"action": "base_upkeep"}).pretty()
   of "trade":
     let item = if args.len >= 2: args[1] else: ""
     let count = if args.len >= 3: parseInt(args[2]) else: 1
-    echo client.request("POST", "action", $(%*{"action": "trade_villager", "item": item, "count": count}))
+    echo client.callTool("run_action", %*{"action": "trade_villager", "item": item, "count": count}).pretty()
   of "fish":
     let count = if args.len >= 2: parseInt(args[1]) else: 3
-    echo client.request("POST", "action", $(%*{"action": "go_fishing", "count": count}))
+    echo client.callTool("run_action", %*{"action": "go_fishing", "count": count}).pretty()
   of "boat":
     if args.len < 3: quit "Specify destination x z."
-    echo client.request("POST", "action", $(%*{"action": "sail_boat", "x": parseFloat(args[1]), "z": parseFloat(args[2])}))
+    echo client.callTool("run_action", %*{"action": "sail_boat", "x": parseFloat(args[1]), "z": parseFloat(args[2])}).pretty()
   of "defend":
-    echo client.request("POST", "action", $(%*{"action": "defend"}))
+    echo client.callTool("run_action", %*{"action": "defend"}).pretty()
   of "recover":
-    echo client.request("POST", "action", $(%*{"action": "recover_death"}))
+    echo client.callTool("run_action", %*{"action": "recover_death"}).pretty()
   of "sleep":
-    echo client.request("POST", "action", $(%*{"action": "sleep_bed"}))
+    echo client.callTool("run_action", %*{"action": "sleep_bed"}).pretty()
   of "lua":
     if args.len < 2: quit "Provide Lua code."
-    echo client.request("POST", "lua", $(%*{"code": args[1], "replace": false}))
+    echo client.callTool("run_lua", %*{"code": args[1], "replace": false}).pretty()
   of "policy":
     if args.len < 2: quit "Provide a Lua policy path."
-    echo client.request("POST", "lua", $(%*{"code": readFile(args[1]), "replace": true}))
-  of "serve":
-    runServe(client)
+    echo client.callTool("run_lua", %*{"code": readFile(args[1]), "replace": true}).pretty()
   else:
     echo Usage
     quit 1

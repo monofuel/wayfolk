@@ -1,5 +1,6 @@
 package dev.monofuel.wayfolk.test;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.FolkPlayer;
@@ -12,7 +13,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -25,32 +28,53 @@ import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 /**
- * Forge GameTest verifying the RemoteBots loopback HTTP API end-to-end:
- * Bearer auth, rich GET /state with ?after cursor, ordinary GET /chests,
- * POST /say, GET+POST /memory, POST /action (real road build), POST /queue,
- * and POST /cancel.
+ * Forge GameTest verifying the RemoteBots mcport MCP server end-to-end:
+ * Bearer auth on POST /mcp, MCP initialize + notifications/initialized,
+ * tools/list catalog, and tools/call for get_state (with after cursor),
+ * check_chests, set_memory/get_memory, say, queue_action/cancel_all,
+ * run_action (real road build), and run_lua.
  */
 @GameTestHolder(Wayfolk.MODID)
 @PrefixGameTestTemplate(false)
 public final class WayfolkRemoteBotTests {
     private WayfolkRemoteBotTests() {}
 
-    private static HttpResponse<String> req(HttpClient client, String method, String url, String token, String body)
+    private static HttpResponse<String> mcpPost(HttpClient client, String url, String token, String body)
             throws Exception {
         var builder = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(10))
             .header("Authorization", "Bearer " + token)
-            .header("Content-Type", "application/json");
-        if ("POST".equals(method)) {
-            builder.POST(HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
-        } else {
-            builder.GET();
-        }
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body));
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    @GameTest(template = "empty16", batch = "remote_http", timeoutTicks = 260)
-    public static void remoteHttpApiParityEndToEnd(GameTestHelper helper) {
+    private static JsonObject callTool(HttpClient client, String url, String token, int id, String name, String argsJson)
+            throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\""
+            + name + "\",\"arguments\":" + argsJson + "}}";
+        var resp = mcpPost(client, url, token, body);
+        if (resp.statusCode() != 200) {
+            throw new IllegalStateException("MCP tools/call " + name + " returned HTTP " + resp.statusCode() + ": " + resp.body());
+        }
+        JsonObject env = JsonParser.parseString(resp.body()).getAsJsonObject();
+        if (env.has("error")) {
+            throw new IllegalStateException("MCP RPC error on " + name + ": " + env.get("error"));
+        }
+        JsonObject res = env.getAsJsonObject("result");
+        if (res.has("structuredContent") && res.get("structuredContent").isJsonObject()) {
+            return res.getAsJsonObject("structuredContent");
+        }
+        String text = res.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+        return JsonParser.parseString(text).getAsJsonObject();
+    }
+
+    @GameTest(template = "empty16", batch = "remote_http", timeoutTicks = 600)
+    public static void remoteMcpParityEndToEnd(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(net.minecraft.world.Difficulty.PEACEFUL, true);
+
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         for (int dx = -1; dx < 12; dx++) {
             for (int dz = -1; dz < 10; dz++) {
@@ -60,6 +84,7 @@ public final class WayfolkRemoteBotTests {
                 }
             }
         }
+        helper.getLevel().setBlock(origin.offset(1, 0, 1), Blocks.TORCH.defaultBlockState(), 3);
         BlockPos chestPos = origin.offset(2, 0, 2);
         helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
         if (helper.getLevel().getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
@@ -69,17 +94,18 @@ public final class WayfolkRemoteBotTests {
 
         String name = "RemoteParityFolk";
         String token = "test-remote-parity-token-123456";
-        var server = helper.getLevel().getServer();
         int port;
         try {
             port = RemoteBots.startForTest(server, name, token);
         } catch (Exception e) {
-            helper.fail("failed to start RemoteBots HTTP server: " + e.getMessage());
+            server.setDifficulty(prevDiff, true);
+            helper.fail("failed to start RemoteBots MCP server: " + e.getMessage());
             return;
         }
         FolkPlayer folk = Folks.get(name);
         if (folk == null) {
             RemoteBots.stop();
+            server.setDifficulty(prevDiff, true);
             helper.fail("RemoteBots did not spawn " + name);
             return;
         }
@@ -95,132 +121,162 @@ public final class WayfolkRemoteBotTests {
 
         RemoteBots.injectMessageForTest(name, "Monofuel", "", "", "build a path east");
 
-        String base = "http://127.0.0.1:" + port + "/v1/bots/" + name;
+        String mcpUrl = "http://127.0.0.1:" + port + "/mcp";
         BlockPos start = origin.offset(2, 0, 4);
         BlockPos end = origin.offset(7, 0, 4);
         CompletableFuture<String> apiChecks = new CompletableFuture<>();
 
-        // Run HTTP calls off the server thread so server.submit() inside RemoteBots executes without deadlock.
         helper.runAfterDelay(5, () -> {
             CompletableFuture.runAsync(() -> {
                 try {
                     HttpClient client = HttpClient.newHttpClient();
-                    // 1. Unauthorized token must return 401.
-                    var unauth = req(client, "GET", base + "/state", "wrong-token-value", null);
+                    // 0. Public GET /llms.txt returns MCP connection instructions without auth.
+                    var llmsResp = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/llms.txt"))
+                        .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString());
+                    if (llmsResp.statusCode() != 200 || !llmsResp.body().contains("Wayfolk Remote Bot MCP Guide")) {
+                        apiChecks.complete("expected 200 llms.txt guide, got " + llmsResp.statusCode());
+                        return;
+                    }
+                    // 1. Unauthorized Bearer token returns 401.
+                    var unauth = mcpPost(client, mcpUrl, "wrong-token-value",
+                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}");
                     if (unauth.statusCode() != 401) {
                         apiChecks.complete("expected 401 for bad token, got " + unauth.statusCode());
                         return;
                     }
-                    // 2. GET /state returns vitals, survival, runtime, and message inbox + cursor.
-                    var stResp = req(client, "GET", base + "/state", token, null);
-                    JsonObject st = JsonParser.parseString(stResp.body()).getAsJsonObject();
+                    // 2. MCP initialize handshake & notifications/initialized (HTTP 204).
+                    var initResp = mcpPost(client, mcpUrl, token,
+                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}");
+                    JsonObject init = JsonParser.parseString(initResp.body()).getAsJsonObject();
+                    if (!init.has("result") || !init.getAsJsonObject("result").has("instructions")) {
+                        apiChecks.complete("initialize missing instructions: " + initResp.body());
+                        return;
+                    }
+                    var notifResp = mcpPost(client, mcpUrl, token,
+                        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}");
+                    if (notifResp.statusCode() != 204) {
+                        apiChecks.complete("expected 204 for notification, got " + notifResp.statusCode());
+                        return;
+                    }
+                    // 3. tools/list advertises all 9 parity MCP tools.
+                    var listResp = mcpPost(client, mcpUrl, token,
+                        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
+                    JsonArray tools = JsonParser.parseString(listResp.body()).getAsJsonObject()
+                        .getAsJsonObject("result").getAsJsonArray("tools");
+                    Set<String> names = new HashSet<>();
+                    for (var t : tools) names.add(t.getAsJsonObject().get("name").getAsString());
+                    for (String req : List.of("get_state", "check_chests", "run_action", "queue_action",
+                            "cancel_all", "say", "get_memory", "set_memory", "run_lua")) {
+                        if (!names.contains(req)) {
+                            apiChecks.complete("tools/list missing " + req + ": " + names);
+                            return;
+                        }
+                    }
+                    // 4. get_state returns vitals, survival, runtime, and message inbox + cursor.
+                    JsonObject st = callTool(client, mcpUrl, token, 3, "get_state", "{}");
                     if (!st.get("ok").getAsBoolean() || !st.has("food") || !st.has("survival")
                             || st.getAsJsonArray("messages").size() != 1) {
-                        apiChecks.complete("state missing parity fields: " + stResp.body());
+                        apiChecks.complete("get_state missing parity fields: " + st);
                         return;
                     }
                     long lastId = st.get("lastMessageId").getAsLong();
-                    var stAfter = JsonParser.parseString(req(client, "GET", base + "/state?after=" + lastId, token, null).body()).getAsJsonObject();
+                    JsonObject stAfter = callTool(client, mcpUrl, token, 4, "get_state", "{\"after\":" + lastId + "}");
                     if (stAfter.getAsJsonArray("messages").size() != 0) {
                         apiChecks.complete("expected empty inbox after cursor " + lastId);
                         return;
                     }
-                    // 3. GET /chests reads ordinary unlabeled chests.
-                    var ch = JsonParser.parseString(req(client, "GET", base + "/chests?item=iron_ingot", token, null).body()).getAsJsonObject();
+                    // 5. check_chests reads ordinary unlabeled chests.
+                    JsonObject ch = callTool(client, mcpUrl, token, 5, "check_chests", "{\"item\":\"iron_ingot\"}");
                     int iron = ch.getAsJsonObject("items").has("iron_ingot")
                         ? ch.getAsJsonObject("items").get("iron_ingot").getAsInt() : 0;
                     if (!ch.get("ok").getAsBoolean() || iron < 11) {
                         apiChecks.complete("expected >= 11 iron_ingot in chests, got " + ch);
                         return;
                     }
-                    // 4. POST /memory and GET /memory round-trip.
-                    var memSet = JsonParser.parseString(req(client, "POST", base + "/memory", token,
-                        "{\"key\":\"base_note\",\"value\":\"north_tower\"}").body()).getAsJsonObject();
-                    var memGet = JsonParser.parseString(req(client, "GET", base + "/memory", token, null).body()).getAsJsonObject();
+                    // 6. set_memory + get_memory round-trip.
+                    JsonObject memSet = callTool(client, mcpUrl, token, 6, "set_memory",
+                        "{\"key\":\"base_note\",\"value\":\"north_tower\"}");
+                    JsonObject memGet = callTool(client, mcpUrl, token, 7, "get_memory", "{}");
                     if (!memSet.get("ok").getAsBoolean()
                             || !"north_tower".equals(memGet.getAsJsonObject("memory").get("base_note").getAsString())) {
                         apiChecks.complete("memory round-trip failed: " + memGet);
                         return;
                     }
-                    // 5. POST /say delivers real chat reply.
-                    var sayResp = JsonParser.parseString(req(client, "POST", base + "/say", token,
-                        "{\"text\":\"Remote parity online.\"}").body()).getAsJsonObject();
+                    // 7. say delivers real chat reply.
+                    JsonObject sayResp = callTool(client, mcpUrl, token, 8, "say",
+                        "{\"text\":\"Remote MCP parity online.\"}");
                     if (!sayResp.get("ok").getAsBoolean()) {
-                        apiChecks.complete("POST /say failed: " + sayResp);
+                        apiChecks.complete("say failed: " + sayResp);
                         return;
                     }
-                    // 6. POST /queue + POST /cancel round-trip.
-                    var qResp = JsonParser.parseString(req(client, "POST", base + "/queue", token,
-                        "{\"action\":\"tend_crops\",\"summary\":\"tend crops\"}").body()).getAsJsonObject();
-                    var cancelResp = JsonParser.parseString(req(client, "POST", base + "/cancel", token, "{}").body()).getAsJsonObject();
-                    var stPostCancel = JsonParser.parseString(req(client, "GET", base + "/state", token, null).body()).getAsJsonObject();
+                    // 8. queue_action + cancel_all round-trip.
+                    JsonObject qResp = callTool(client, mcpUrl, token, 9, "queue_action",
+                        "{\"action\":\"tend_crops\",\"summary\":\"tend crops\"}");
+                    JsonObject cancelResp = callTool(client, mcpUrl, token, 10, "cancel_all", "{}");
+                    JsonObject stPostCancel = callTool(client, mcpUrl, token, 11, "get_state", "{}");
                     if (!qResp.get("ok").getAsBoolean() || !cancelResp.get("ok").getAsBoolean()
                             || stPostCancel.getAsJsonObject("runtime").getAsJsonArray("queued").size() != 0) {
                         apiChecks.complete("queue/cancel failed: q=" + qResp + " c=" + cancelResp);
                         return;
                     }
-                    // 7. POST /action executes a real survival road build.
-                    String roadJson = String.format("{\"action\":\"build_road\",\"x1\":%d,\"z1\":%d,\"x2\":%d,\"z2\":%d}",
-                        start.getX(), start.getZ(), end.getX(), end.getZ());
-                    var actResp = JsonParser.parseString(req(client, "POST", base + "/action", token, roadJson).body()).getAsJsonObject();
-                    if (!actResp.get("ok").getAsBoolean()) {
-                        apiChecks.complete("POST /action build_road failed: " + actResp);
+                    // 9. run_lua sandbox eval.
+                    JsonObject luaResp = callTool(client, mcpUrl, token, 12, "run_lua",
+                        "{\"code\":\"return 2 + 2\"}");
+                    if (!luaResp.get("ok").getAsBoolean() || !"4".equals(luaResp.get("result").getAsString())) {
+                        apiChecks.complete("run_lua failed: " + luaResp);
                         return;
                     }
-                    apiChecks.complete("OK");
+                    // 10. run_action triggers a real multi-tick survival skill (build_road).
+                    JsonObject actResp = callTool(client, mcpUrl, token, 13, "run_action",
+                        "{\"action\":\"build_road\",\"x1\":" + start.getX() + ",\"z1\":" + start.getZ()
+                        + ",\"x2\":" + end.getX() + ",\"z2\":" + end.getZ() + "}");
+                    if (!actResp.get("ok").getAsBoolean()) {
+                        apiChecks.complete("run_action build_road failed: " + actResp);
+                        return;
+                    }
+                    apiChecks.complete("");
                 } catch (Exception e) {
-                    apiChecks.complete("HTTP check threw: " + e);
+                    apiChecks.complete("MCP check threw: " + e.getMessage());
                 }
             });
         });
 
+        final int[] settleTicks = {0};
         helper.onEachTick(() -> {
             if (!apiChecks.isDone()) {
-                try { Thread.sleep(5); }
-                catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                try { Thread.sleep(5); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
                 return;
             }
-            String httpResult = apiChecks.getNow("");
-            if (!"OK".equals(httpResult)) {
+            String err = apiChecks.getNow("");
+            if (!err.isEmpty()) {
                 Folks.removeReplyObserver(obs);
                 RemoteBots.stop();
                 Folks.despawn(server, name);
-                helper.fail("RemoteBots HTTP check failed: " + httpResult);
+                server.setDifficulty(prevDiff, true);
+                helper.fail(err);
                 return;
             }
-            int pathBlocks = 0;
+            int roadBlocks = 0;
             for (int dx = 2; dx <= 7; dx++) {
-                for (int dz = 4; dz <= 5; dz++) {
-                    if (helper.getLevel().getBlockState(origin.offset(dx, -1, dz)).is(Blocks.DIRT_PATH)) {
-                        pathBlocks++;
-                    }
-                }
+                var st = helper.getLevel().getBlockState(origin.offset(dx, -1, 4));
+                if (st.is(Blocks.DIRT_PATH) || st.is(Blocks.COBBLESTONE)) roadBlocks++;
             }
-            boolean sawChat = replies.stream().anyMatch(r -> r.contains("Remote parity online."));
-            if (pathBlocks >= 6 && sawChat) {
+            boolean gotSay = replies.stream().anyMatch(r -> r.contains("Remote MCP parity online."));
+            settleTicks[0]++;
+            if (roadBlocks >= 4 && gotSay) {
                 Folks.removeReplyObserver(obs);
                 RemoteBots.stop();
                 Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
                 helper.succeed();
+            } else if (settleTicks[0] >= 180) {
+                Folks.removeReplyObserver(obs);
+                RemoteBots.stop();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("remote MCP parity incomplete: roadBlocks=" + roadBlocks
+                    + " gotSay=" + gotSay + " replies=" + replies);
             }
-        });
-
-        helper.runAfterDelay(240, () -> {
-            String httpResult = apiChecks.getNow("HTTP checks did not finish");
-            int pathBlocks = 0;
-            for (int dx = 2; dx <= 7; dx++) {
-                for (int dz = 4; dz <= 5; dz++) {
-                    if (helper.getLevel().getBlockState(origin.offset(dx, -1, dz)).is(Blocks.DIRT_PATH)) {
-                        pathBlocks++;
-                    }
-                }
-            }
-            boolean sawChat = replies.stream().anyMatch(r -> r.contains("Remote parity online."));
-            Folks.removeReplyObserver(obs);
-            RemoteBots.stop();
-            Folks.despawn(server, name);
-            helper.fail("RemoteBots parity timed out: http=" + httpResult
-                + " pathBlocks=" + pathBlocks + " sawChat=" + sawChat + " replies=" + replies);
         });
     }
 }

@@ -1,0 +1,119 @@
+# Wayfolk Remote Bot MCP Guide
+
+> Connect an external AI agent or MCP client to control a survival Minecraft bot
+> on a Wayfolk Forge 1.20.1 server using the Streamable HTTP MCP interface.
+
+## Overview
+
+Wayfolk lets off-server agents drive a real server-side Minecraft fake player
+(`FolkPlayer`) backed by the same unified Nim survival engine, Lua reflexive
+sandbox, persistent SQLite task queue, and memory store used by local companions.
+
+Remote bots are configured per world in `<world>/wayfolk-remote.json`:
+
+```json
+{
+  "port": 25596,
+  "bots": {
+    "ScoutBot": "replace-with-random-token-at-least-16-chars"
+  }
+}
+```
+
+When present at server startup, Wayfolk spawns each listed bot and serves a
+Streamable HTTP MCP server (powered by `mcport`) on loopback:
+
+- **MCP endpoint:** `POST http://127.0.0.1:<port>/mcp`
+- **Discovery doc:** `GET http://127.0.0.1:<port>/llms.txt` (also served at `/llms.txt` on the Wayfolk voice HTTP server)
+- **Authentication:** `Authorization: Bearer <bot-token>` (required on `POST /mcp`; the token uniquely selects which bot you control)
+- **Protocol:** JSON-RPC 2.0, MCP protocol version `2025-06-18`
+
+## Connecting with an MCP Client
+
+1. Send `initialize`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": { "name": "my-agent", "version": "1.0.0" }
+  }
+}
+```
+
+2. Send `notifications/initialized` (server returns HTTP `204 No Content`):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "notifications/initialized",
+  "params": {}
+}
+```
+
+3. Call `tools/list` to inspect the full live JSON Schemas, then call `tools/call`.
+
+## Available MCP Tools
+
+- `get_state` (`{ "after"?: integer }`):
+  Read position, dimension, health, food, saturation, XP, inventory, survival
+  snapshot (equipment, hostiles, swelling creepers, time of day, `canSleepNow`,
+  `lastDeath`), active Nim task + queued tasks + async jobs + nearby players,
+  and incoming player chat messages with `id > after` plus `lastMessageId`.
+- `check_chests` (`{ "item"?: string }`):
+  Count items and labeled chest locations across ordinary loaded chests without
+  opening or modifying them. Ordinary chests work without registration or
+  permissions. Pass an empty string for all items or a filter (`iron_ingot`,
+  `logs`, `planks`, `food`, `pickaxes`, `seeds`, etc.).
+- `run_action` (`{ "action": string, ... }`):
+  Immediately start any unified Nim survival skill or primitive action:
+  - **Gathering & crafting:** `harvest_trees`, `mine_resource`, `craft_item`, `smelt_item`, `tend_crops`, `go_fishing`
+  - **Building & town:** `build_building` (`house`, `crafting_building`, `storage_building`, `enchanting_building`, `nether_portal`, `pasture`), `build_near`, `demolish`, `build_road`, `build_farm`, `base_upkeep`
+  - **Survival & exploration:** `enchant_gear`, `visit_nether`, `breed_animals`, `herd_animals`, `trade_villager`, `sail_boat`, `defend`, `recover_death`, `sleep_bed`
+  - **Movement & primitives:** `goto`, `come`, `follow`, `stop`, `mine`, `place`, `chest_put`, `chest_take`
+- `queue_action` (`{ "action": string, "summary"?: string, ... }`):
+  Append a follow-up step to the bot's persistent SQLite FIFO queue so multi-step
+  plans run sequentially without interrupting the current job.
+- `cancel_all` (`{}`):
+  Stop the active task, clear all queued tasks, and cancel background jobs.
+- `say` (`{ "text": string, "recipient"?: string }`):
+  Send a natural public chat reply, or pass a player UUID in `recipient` for a
+  private reply.
+- `get_memory` (`{}`) / `set_memory` (`{ "key"?: string, "value"?: any, "delete"?: string }`):
+  Read or update persistent per-bot JSON memory.
+- `run_lua` (`{ "code": string, "replace"?: boolean }`):
+  Evaluate a Lua snippet against the sandboxed `bot.*` API, or pass
+  `replace: true` to hot-replace the bot's reflexive `policy.lua`.
+
+## Recommended Agent Loop
+
+1. Poll `get_state` with `after = lastMessageId` every ~1 second.
+2. Check `survival.lastDeath` (call `run_action { "action": "recover_death" }`) and
+   close attackable `survival.hostiles` (call `run_action { "action": "defend" }`).
+3. Before answering inventory or storage questions, call `check_chests`.
+4. When a player addresses the bot (either `@BotName ...` in public chat or via
+   `/msg BotName ...`), dispatch `run_action` (or `queue_action` if already busy)
+   and reply concisely via `say` (passing `msg.recipient` for private messages).
+
+## CLI & Autonomous Daemon (`wayfolk-remote`)
+
+Build and run the bundled Nim MCP client from the `wayfolk` repo:
+
+```sh
+nix develop -c ./gradlew buildRemoteController
+./build/wayfolk-remote --url=http://127.0.0.1:25596/mcp --token=<TOKEN> tools
+./build/wayfolk-remote --url=http://127.0.0.1:25596/mcp --token=<TOKEN> state
+./build/wayfolk-remote --url=http://127.0.0.1:25596/mcp --token=<TOKEN> serve
+```
+
+## Survival Rules to Respect
+
+- Never use beds in the Nether or End (beds explode outside the Overworld);
+  `sleep_bed` enforces this automatically.
+- Creepers do not burn in sunlight; never melee creepers near chests or builds.
+- Ordinary chests require no registration or permissions; never break player
+  buildings when harvesting trees or mining.

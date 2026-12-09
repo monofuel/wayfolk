@@ -7,6 +7,7 @@ import
 const
   IndexHtml = staticRead("../web/index.html")
   AppJs = staticRead("../web/app.js")
+  LlmsTxt = staticRead("../web/llms.txt")
 
 proc bearer*(request: Request): string =
   ## Extract a bearer token from the Authorization header.
@@ -69,6 +70,8 @@ proc respondPublicVoiceAsset*(request: Request): bool =
     request.respondAsset("text/html; charset=utf-8", IndexHtml)
   elif path == "/app.js" and request.httpMethod == "GET":
     request.respondAsset("text/javascript; charset=utf-8", AppJs)
+  elif path == "/llms.txt" and request.httpMethod == "GET":
+    request.respondAsset("text/plain; charset=utf-8", LlmsTxt)
   elif path == "/healthz":
     request.respond(200, emptyHttpHeaders(), "ok")
   else:
