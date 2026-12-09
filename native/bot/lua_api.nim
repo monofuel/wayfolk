@@ -290,6 +290,20 @@ proc luaBotSailBoat(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotDefend(L: PState): cint {.cdecl.} =
+  ## bot.defend() -> engage manageable nearby hostile mobs or tactically retreat when low on health/outnumbered.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startCombat(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotRecoverDeath(L: PState): cint {.cdecl.} =
+  ## bot.recover_death() -> return to the recorded death location, collect dropped gear, re-equip armor, and clear marker.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startDeathRecovery(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -407,6 +421,8 @@ proc registerBotApi*(L: PState) =
   L.setFn("trade_villager", luaBotTradeVillager)
   L.setFn("go_fishing", luaBotGoFishing)
   L.setFn("sail_boat", luaBotSailBoat)
+  L.setFn("defend", luaBotDefend)
+  L.setFn("recover_death", luaBotRecoverDeath)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

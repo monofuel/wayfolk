@@ -20,6 +20,8 @@ local ACTIONS = {
   trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
   go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
   sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
+  defend = "Defend against nearby hostile mobs (equipping armor/weapons, fighting manageable threats, or retreating safely from creepers/overwhelming mobs).",
+  recover_death = "Return to your last death site (when keepInventory is off) to pick up dropped gear, re-equip armor, and resume work.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -357,6 +359,16 @@ function on_agent_action(turnKey, choice, args)
       deferredDone = nil
       say("Taking a boat across the water toward " .. tostring(math.floor(dx)) .. ", " .. tostring(math.floor(dz)) .. ".")
     end
+  elseif choice == "defend" then
+    bot.defend()
+    actionInFlight = true
+    deferredDone = nil
+    say("Handling the hostile mobs nearby.")
+  elseif choice == "recover_death" then
+    bot.recover_death()
+    actionInFlight = true
+    deferredDone = nil
+    say("Heading back to recover my dropped gear.")
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then
@@ -426,8 +438,26 @@ function on_damage(amount)
   move(-0.8, 0)
 end
 
+function on_query(id, reply)
+  if type(reply) ~= "table" then return end
+  local curTask = bot.task()
+  local idle = not curTask or not curTask.active or curTask.kind == "tkNone"
+  if reply.lastDeath and idle then
+    bot.recover_death()
+    return
+  end
+  if reply.hostiles and type(reply.hostiles) == "table" and idle then
+    for _, h in ipairs(reply.hostiles) do
+      if h.attackable and (h.distance or 99) <= 8.0 then
+        bot.defend()
+        return
+      end
+    end
+  end
+end
+
 function update()
-  -- Periodic survival observation for health/food awareness.
+  -- Periodic survival observation for health/food, hostile awareness, and death recovery.
   if tick - survivalTick >= 40 then
     survivalTick = tick
     query.survival()

@@ -3,11 +3,12 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, crafting, enchanting, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
-  startBuildRoad, startBuildFarm, startBaseUpkeep, startTrading, startFishing, startSailBoat
+  startBuildRoad, startBuildFarm, startBaseUpkeep, startTrading, startFishing, startSailBoat,
+  startCombat, startDeathRecovery
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -283,6 +284,10 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleFishReply(task, view, kind, reply)
   of tkSailBoat:
     handleBoatReply(task, view, kind, reply)
+  of tkCombat:
+    handleCombatReply(task, view, kind, reply)
+  of tkDeathRecovery:
+    handleDeathReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -537,6 +542,10 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepFishing(task, view, input, outQuery, itemIds)
   of tkSailBoat:
     stepBoat(task, view, input, outQuery)
+  of tkCombat:
+    stepCombat(task, view, input, outQuery)
+  of tkDeathRecovery:
+    stepDeathRecovery(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -661,6 +670,12 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let dz = doc{"z"}.getFloat(view.z)
       startSailBoat(task, view, dx, dz, recipient)
       return (true, &"Taking a boat across the water toward ({dx.int}, {dz.int}).")
+    of "defend", "fight_hostiles", "combat":
+      startCombat(task, view, recipient)
+      return (true, "Handling nearby hostile mobs.")
+    of "recover_death", "recover_gear":
+      startDeathRecovery(task, view, recipient)
+      return (true, "Checking recent death location to recover dropped gear.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

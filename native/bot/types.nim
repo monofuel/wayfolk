@@ -83,7 +83,20 @@ type
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
-    tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat
+    tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
+    tkCombat, tkDeathRecovery
+
+  HostileEntry* = object
+    id*: int
+    kind*: string
+    x*, y*, z*, distance*: float64
+    visible*: bool
+
+  CombatPhase* = enum
+    cbEquipArmor, cbPoll, cbRetreat, cbEngage, cbAttack
+
+  DeathPhase* = enum
+    drInspect, drWalk, drSweep, drEquipArmor, drClear
 
   VillagerEntry* = object
     id*: int
@@ -312,6 +325,17 @@ type
     boatPhase*: BoatPhase
     boatEntityId*, boatSailTicks*, boatStallTicks*: int
     boatLastX*, boatLastZ*: float64
+    # Combat & hostile survival (#14)
+    combatPhase*: CombatPhase
+    combatHostiles*: seq[HostileEntry]
+    combatTarget*: HostileEntry
+    combatHealth*, combatAttackCharge*: float64
+    combatRetreatTicks*, combatDefeated*, combatHits*: int
+    # Post-death recovery (#26)
+    deathPhase*: DeathPhase
+    deathPos*: BlockPos
+    deathStartInvCount*, deathDroppedCount*, deathRetries*: int
+    deathSummary*: string
     # Completion / announcement
     finished*: bool
     ok*: bool

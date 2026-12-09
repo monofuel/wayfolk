@@ -28,14 +28,21 @@ type
   Equipment = object
     mainhand, offhand, feet, legs, chest, head: Option[EquipmentStack]
 
+  DeathRecord* = object
+    dimension*: Option[string]
+    x*, y*, z*: Option[float64]
+    tick*, droppedCount*: Option[int]
+    keepInventory*: Option[bool]
+
   SurvivalRead* = object
-    ok, usingItem, hostiles_truncated: Option[bool]
+    ok, usingItem, hostiles_truncated, keepInventory*: Option[bool]
     error, dimension: Option[string]
     health*, maxHealth*, saturation, attackCharge, x, y, z: Option[float64]
     food*: Option[int]
     experience: Option[int]
     equipment: Option[Equipment]
     hostiles*: Option[seq[Hostile]]
+    lastDeath*: Option[DeathRecord]
 
   LivestockRead* = object
     ok*, complete, truncated: Option[bool]
@@ -58,7 +65,7 @@ type
     ok: Option[bool]
     name, error: Option[string]
 
-proc dumpHook*(wire: var string, observed: Animal | Hostile | EquipmentStack | SurvivalRead | HeldUse | AttackRead | NameRead) =
+proc dumpHook*(wire: var string, observed: Animal | Hostile | EquipmentStack | DeathRecord | SurvivalRead | HeldUse | AttackRead | NameRead) =
   ## Preserve absent observations and action fields without manufacturing values.
   wire.dumpPresent(observed)
 
