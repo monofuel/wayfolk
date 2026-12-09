@@ -631,6 +631,14 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let deliver = doc{"deliver_to"}.getStr(doc{"player"}.getStr())
       startEnchanting(task, view, target, deliver, recipient)
       return (true, &"Preparing enchanted {target}.")
+    of "light_portal", "ignite_portal":
+      let pos: BlockPos =
+        if doc.hasKey("x") and doc.hasKey("y") and doc.hasKey("z"):
+          (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
+        else:
+          (0, -999, 0)
+      startLightPortal(task, view, pos, recipient)
+      return (true, "Locating the Nether portal frame to ignite it.")
     of "visit_nether", "nether_trip":
       startVisitNether(task, view, recipient)
       return (true, "Heading through the Nether portal and back.")

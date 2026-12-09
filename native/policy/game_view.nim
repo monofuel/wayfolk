@@ -1,7 +1,7 @@
 ## Decode the current Minecraft world buffer for Lua policies and read tools.
 
 import
-  std/[hashes, json, options, strutils, tables],
+  std/[hashes, json, math, options, strutils, tables],
   ../[bridge, lua53],
   ../observations/actor_status,
   ./actors
@@ -305,9 +305,50 @@ proc luaBlockNameAt(L: PState): cint {.cdecl.} =
   if i < 0: L.pushnil() else: L.pushstring(blockNames.shortName(gridBlock(i)))
   1
 
+proc worldGridIndex(L: PState): int =
+  ## Map world integer coordinates (x, y, z) into the 9x5x9 local block grid around `me`.
+  if world == nil or cur.slot <= 0:
+    return -1
+  let
+    bx = floor(folkF64(FolkPosX)).int64
+    by = floor(folkF64(FolkPosY)).int64
+    bz = floor(folkF64(FolkPosZ)).int64
+    rx = L.toInt(1) - bx
+    ry = L.toInt(2) - by
+    rz = L.toInt(3) - bz
+  if rx notin -4'i64 .. 4'i64 or ry notin -2'i64 .. 2'i64 or rz notin -4'i64 .. 4'i64:
+    return -1
+  let
+    dx = rx.int + GridWidth div 2
+    dy = ry.int + 2
+    dz = rz.int + GridDepth div 2
+  if dx notin 0 ..< GridWidth or dy notin 0 ..< GridHeight or dz notin 0 ..< GridDepth:
+    return -1
+  dx + dz * GridWidth + dy * GridWidth * GridDepth
+
+proc luaBlockWorldAt(L: PState): cint {.cdecl.} =
+  ## Return numeric block ID at world integer (x, y, z), or nil outside the local 9x5x9 grid.
+  let i = L.worldGridIndex()
+  if i < 0: L.pushnil() else: L.pushinteger(gridBlock(i))
+  1
+
+proc luaBlockWorldSolid(L: PState): cint {.cdecl.} =
+  ## Return true when the block at world integer (x, y, z) is non-air, or nil outside the grid.
+  let i = L.worldGridIndex()
+  if i < 0: L.pushnil() else: L.pushbool(gridBlock(i) != 0)
+  1
+
+proc luaBlockWorldName(L: PState): cint {.cdecl.} =
+  ## Return short block name at world integer (x, y, z), or nil outside the local 9x5x9 grid.
+  let i = L.worldGridIndex()
+  if i < 0: L.pushnil() else: L.pushstring(blockNames.shortName(gridBlock(i)))
+  1
+
 proc snapshotCallback*(fn: CFunction): bool =
   ## Allow side-effect-free snapshot readers during Lua bootstrap.
-  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaBlockAt, luaBlockSolid, luaBlockNameAt]
+  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId,
+    luaBlockAt, luaBlockSolid, luaBlockNameAt,
+    luaBlockWorldAt, luaBlockWorldSolid, luaBlockWorldName]
 
 proc registerBlockSnapshot*(L: PState) =
   ## Register registry helpers and the `blocks` local-grid table in Lua.
@@ -315,8 +356,11 @@ proc registerBlockSnapshot*(L: PState) =
   L.register("itemName", luaItemName)
   L.register("blockId", luaBlockId)
   L.register("itemId", luaItemId)
-  L.createtable(0, 3)
+  L.createtable(0, 6)
   L.setFn("at", luaBlockAt)
   L.setFn("solid", luaBlockSolid)
   L.setFn("name", luaBlockNameAt)
+  L.setFn("world_at", luaBlockWorldAt)
+  L.setFn("world_solid", luaBlockWorldSolid)
+  L.setFn("world_name", luaBlockWorldName)
   L.setglobal("blocks")

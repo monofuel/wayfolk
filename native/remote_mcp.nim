@@ -1,14 +1,15 @@
 ## Remote Bot MCP server built on mcport/mcp_core (Streamable HTTP JSON-RPC 2.0).
 ## Exposes full companion parity over standard MCP tools (`get_state`, `check_chests`,
-## `run_action`, `queue_action`, `cancel_all`, `say`, `get_memory`, `set_memory`, `run_lua`)
-## so any MCP client (Claude Code, Codex, Hermes/OpenClaw, Antigravity, or wayfolk-remote)
-## can drive a remote Wayfolk bot natively.
+## `run_action`, `queue_action`, `cancel_all`, `say`, `get_memory`, `set_memory`,
+## `run_lua`, `read_docs`) plus MCP documentation resources (`wayfolk://docs/<topic>`),
+## so any MCP client (Claude Code, Codex, Hermes/OpenClaw, Antigravity, Switchyard
+## harnesses, or wayfolk-remote) can drive a remote Wayfolk bot natively.
 
 import
   std/[json, options, strutils],
   jsony,
   mcport/mcp_core,
-  policy, tool_schema
+  minecraftfacts, policy, tool_schema
 
 const
   RemoteLlmsTxt* = staticRead("voice/web/llms.txt")
@@ -19,18 +20,18 @@ const
     "survival/hostiles, runtime task/queue status, and incoming player chat (pass 'after' with the " &
     "previous lastMessageId cursor to read only new messages). Call check_chests before answering " &
     "storage questions (ordinary chests work without permissions). Use run_action or queue_action " &
-    "for survival skills (harvest_trees, build_building, craft_item, smelt_item, mine_resource, " &
-    "tend_crops, enchant_gear, visit_nether, breed_animals, herd_animals, build_road, build_farm, " &
-    "base_upkeep, trade_villager, go_fishing, sail_boat, defend, recover_death, sleep_bed, goto, " &
-    "come, follow, stop), and use say to reply naturally in Minecraft chat."
+    "for survival skills and say to reply in chat. Before writing Lua (`run_lua`) or replacing " &
+    "policy.lua, call read_docs with topic='lua-api' for exact bot.* signatures, sandbox globals " &
+    "(me, inventory, blocks, memory), and policy.lua callbacks. Call read_docs (with topic or query) " &
+    "for official server Minecraft guides (enchanting, mobs-and-combat, nether-portals, remote-actions, etc.)."
 
   RemoteActionEnum* = @[
     "harvest_trees", "build_building", "build_near", "demolish", "craft_item",
-    "smelt_item", "mine_resource", "tend_crops", "enchant_gear", "visit_nether",
-    "breed_animals", "herd_animals", "build_road", "build_farm", "base_upkeep",
-    "trade_villager", "go_fishing", "sail_boat", "defend", "recover_death",
-    "sleep_bed", "goto", "come", "follow", "stop", "mine", "place",
-    "chest_put", "chest_take"
+    "smelt_item", "mine_resource", "tend_crops", "enchant_gear", "light_portal",
+    "visit_nether", "breed_animals", "herd_animals", "build_road", "build_farm",
+    "base_upkeep", "trade_villager", "go_fishing", "sail_boat", "defend",
+    "recover_death", "sleep_bed", "goto", "come", "follow", "stop", "mine",
+    "place", "chest_put", "chest_take"
   ]
 
 proc toolResultFromJson(wire: string): ToolResult =
@@ -50,16 +51,81 @@ proc toolResultFromJson(wire: string): ToolResult =
     isError: isErr
   )
 
+proc docsIndexJson(): JsonNode =
+  ## Build a compact JSON index of all bundled reference and knowledge documents.
+  var topics = newJArray()
+  for doc in bundledDocs():
+    topics.add(%*{
+      "topic": doc.name,
+      "uri": "wayfolk://docs/" & doc.name,
+      "path": doc.path,
+      "title": doc.title,
+      "bytes": doc.content.len
+    })
+  %*{"ok": true, "topics": topics}
+
+proc handleReadDocs(args: JsonNode): string =
+  ## Serve full bundled docs by topic, search sections by query, or list all topics.
+  let topic = args{"topic"}.getStr("").strip()
+  let query = args{"query"}.getStr("").strip()
+  if topic != "" and topic.toLowerAscii() != "index" and topic.toLowerAscii() != "list":
+    let found = readBundledDoc(topic)
+    if found.isSome:
+      let d = found.get()
+      return $(%*{
+        "ok": true,
+        "topic": d.name,
+        "uri": "wayfolk://docs/" & d.name,
+        "path": d.path,
+        "title": d.title,
+        "content": d.content
+      })
+    var available: seq[string]
+    for d in bundledDocs(): available.add d.name
+    return $(%*{
+      "ok": false,
+      "error": "unknown doc topic: " & topic,
+      "available_topics": available
+    })
+  if query != "":
+    let refResult = parseJson(toJson(lookupMinecraftFact(query)))
+    var available: seq[string]
+    for d in bundledDocs(): available.add d.name
+    refResult["available_topics"] = %available
+    return $refResult
+  $docsIndexJson()
+
+proc readDocResource(reqUri: string): ResourceContent {.gcsafe.} =
+  ## Resolve `wayfolk://docs/<topic>` to its exact embedded Markdown document.
+  const Prefix = "wayfolk://docs/"
+  let topic = if reqUri.startsWith(Prefix): reqUri[Prefix.len .. ^1] else: reqUri
+  let found = readBundledDoc(topic)
+  if found.isSome:
+    ResourceContent(isText: true, text: found.get().content)
+  else:
+    ResourceContent(isText: true, text: "unknown doc resource: " & reqUri)
+
 proc buildRemoteMcpServer(botName, lease, hostData: string): McpServer =
   ## Build an mcport McpServer instance scoped to one authenticated remote bot.
   result = newMcpServer("Wayfolk Remote Bot", "1.0.0")
-  result.toolsOnly = true
+  result.toolsOnly = false
+
+  # Register all embedded knowledge and API docs as MCP resources (`wayfolk://docs/<topic>`).
+  for doc in bundledDocs():
+    let uri = "wayfolk://docs/" & doc.name
+    result.registerResource(
+      McpResource(
+        uri: uri,
+        name: some(doc.name),
+        title: some(doc.title),
+        description: some("Official Wayfolk documentation (" & doc.path & ")"),
+        mimeType: some("text/markdown"),
+        size: some(doc.content.len)
+      ),
+      readDocResource
+    )
 
   let
-    strArg = ArgumentSchema(`type`: "string")
-    intArg = ArgumentSchema(`type`: "integer")
-    numArg = ArgumentSchema(`type`: "number")
-    boolArg = ArgumentSchema(`type`: "boolean")
     actionArg = ArgumentSchema(`type`: "string", `enum`: some(RemoteActionEnum),
       description: some("Survival skill or primitive action to start."))
 
@@ -110,31 +176,31 @@ proc buildRemoteMcpServer(botName, lease, hostData: string): McpServer =
     "type": "object",
     "properties": {
       "action": parseJson(toJson(actionArg)),
-      "item": parseJson(toJson(strArg)),
-      "count": parseJson(toJson(intArg)),
-      "building": parseJson(toJson(strArg)),
-      "name": parseJson(toJson(strArg)),
-      "species": parseJson(toJson(strArg)),
-      "player": parseJson(toJson(strArg)),
-      "deliver_to": parseJson(toJson(strArg)),
-      "chest": parseJson(toJson(strArg)),
-      "recipient": parseJson(toJson(strArg)),
-      "x": parseJson(toJson(numArg)),
-      "y": parseJson(toJson(numArg)),
-      "z": parseJson(toJson(numArg)),
-      "x1": parseJson(toJson(intArg)),
-      "y1": parseJson(toJson(intArg)),
-      "z1": parseJson(toJson(intArg)),
-      "x2": parseJson(toJson(intArg)),
-      "y2": parseJson(toJson(intArg)),
-      "z2": parseJson(toJson(intArg)),
-      "radius": parseJson(toJson(numArg))
+      "item": {"type": "string", "description": "Item or resource ID for craft_item, smelt_item, mine_resource, enchant_gear, trade_villager, place, chest_put, chest_take."},
+      "count": {"type": "integer", "description": "Quantity for harvest_trees, mine_resource, craft_item, smelt_item, trade_villager, go_fishing, chest_put, chest_take."},
+      "building": {"type": "string", "description": "Building kind for build_building/build_near: house, crafting_building, storage_building, enchanting_building, nether_portal, or pasture."},
+      "name": {"type": "string", "description": "Optional player, species, or trade item alias."},
+      "species": {"type": "string", "description": "Log species for harvest_trees or animal species (cow, sheep, chicken) for breed_animals/herd_animals."},
+      "player": {"type": "string", "description": "Target player name for come, follow, or build_building anchor."},
+      "deliver_to": {"type": "string", "description": "Player name to deliver crafted/enchanted items to."},
+      "chest": {"type": "string", "description": "Optional chest label hint for harvest_trees."},
+      "recipient": {"type": "string", "description": "Optional player UUID for private completion reply."},
+      "x": {"type": "number", "description": "Target X coordinate (goto, build_building, build_near, build_farm, build_road dest, herd_animals, light_portal, sail_boat, mine, place, chest_put/take)."},
+      "y": {"type": "number", "description": "Target Y coordinate."},
+      "z": {"type": "number", "description": "Target Z coordinate."},
+      "x1": {"type": "integer", "description": "Start/min X for build_road or demolish."},
+      "y1": {"type": "integer", "description": "Min Y for demolish."},
+      "z1": {"type": "integer", "description": "Start/min Z for build_road or demolish."},
+      "x2": {"type": "integer", "description": "End/max X for build_road or demolish."},
+      "y2": {"type": "integer", "description": "Max Y for demolish."},
+      "z2": {"type": "integer", "description": "End/max Z for build_road or demolish."},
+      "radius": {"type": "number", "description": "Arrival radius in blocks for goto (default 1.5)."}
     },
     "required": ["action"],
     "additionalProperties": true
   }
   result.reg("run_action",
-    "Immediately start a unified Nim survival skill or primitive action on this bot.",
+    "Immediately start a unified Nim survival skill or primitive action. Call read_docs(topic='remote-actions') for exact per-action arguments.",
     actionProps,
     proc(args: JsonNode): string =
       let recipient = args{"recipient"}.getStr("")
@@ -200,11 +266,11 @@ proc buildRemoteMcpServer(botName, lease, hostData: string): McpServer =
 
   # 9. run_lua
   let luaSchema = parseJson(toJson(objectArgument([
-    ("code", ArgumentSchema(`type`: "string", description: some("Lua snippet (or full policy.lua when replace=true)."))),
+    ("code", ArgumentSchema(`type`: "string", description: some("Lua snippet (or full policy.lua when replace=true). Returned Lua tables are auto-serialized as JSON."))),
     ("replace", ArgumentSchema(`type`: "boolean", description: some("If true, hot-replace the bot's reflexive Lua policy.")))
   ], ["code"])))
   result.reg("run_lua",
-    "Evaluate a Lua snippet against the bot.* sandbox or hot-replace the bot's reflexive Lua policy.",
+    "Evaluate a Lua snippet against the bot.* sandbox (returned tables serialize as JSON) or hot-replace policy.lua. Call read_docs(topic='lua-api') first for exact bot.* signatures, globals (me, inventory, blocks, memory), and policy.lua callbacks.",
     luaSchema,
     proc(args: JsonNode): string =
       let code = args{"code"}.getStr("")
@@ -216,6 +282,17 @@ proc buildRemoteMcpServer(botName, lease, hostData: string): McpServer =
       else:
         let res = policy.evalLua(botName, code)
         $(%*{"ok": not res.startsWith("error:"), "result": res})
+  )
+
+  # 10. read_docs
+  let docsSchema = parseJson(toJson(objectArgument([
+    ("topic", ArgumentSchema(`type`: "string", description: some("Exact doc topic to read in full (e.g. 'lua-api', 'remote-actions', 'enchanting', 'mobs-and-combat', 'nether-portals', 'playing-minecraft', 'biomes', 'aiming-and-moving-in-3d', or 'index' to list all)."))),
+    ("query", ArgumentSchema(`type`: "string", description: some("Search term across all bundled Minecraft & Wayfolk knowledgebase sections (e.g. 'enchanting bookshelves', 'place_block', 'creeper').")))
+  ], [])))
+  result.reg("read_docs",
+    "Read official bundled Wayfolk & Minecraft 1.20.1 docs (Lua API signatures, sandbox globals, policy.lua callbacks, remote action schemas, enchanting, mobs/combat, nether portals). Call with {} to list all topics, topic='lua-api' for the full Lua reference, or query='...' to search.",
+    docsSchema,
+    handleReadDocs
   )
 
 proc handleRemoteMcp*(botName, lease, body, hostData: string): string =

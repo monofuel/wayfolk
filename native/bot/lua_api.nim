@@ -6,6 +6,32 @@ import
   ../policy/actors,
   ./[blueprints, runner, types]
 
+proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
+  ## Require an integer Minecraft coordinate and name the exact signature on mismatch.
+  if L.kind(idx) != TNUMBER:
+    raise newException(LuaError, fnSig & ": arg #" & $idx & " (" & paramName & ") must be an integer coordinate")
+  try:
+    result = L.toInt(idx).int
+  except LuaError:
+    raise newException(LuaError, fnSig & ": arg #" & $idx & " (" & paramName & ") must be an integer within Minecraft coordinate bounds")
+
+proc reqCoordNum(L: PState, idx: cint, fnSig, paramName: string): float64 =
+  ## Require a numeric coordinate and name the exact signature on mismatch.
+  if L.kind(idx) != TNUMBER:
+    raise newException(LuaError, fnSig & ": arg #" & $idx & " (" & paramName & ") must be a number")
+  try:
+    result = L.coordinateNumber(idx)
+  except LuaError:
+    raise newException(LuaError, fnSig & ": arg #" & $idx & " (" & paramName & ") exceeds Minecraft coordinate bounds")
+
+proc reqNonEmptyStr(L: PState, idx: cint, fnSig, paramName: string): string =
+  ## Require a non-empty string argument and name the exact signature on mismatch.
+  if L.kind(idx) != TSTRING:
+    raise newException(LuaError, fnSig & ": arg #" & $idx & " (" & paramName & ") must be a string")
+  result = L.toString(idx).strip()
+  if result == "":
+    raise newException(LuaError, fnSig & ": arg #" & $idx & " (" & paramName & ") cannot be empty")
+
 proc luaBotStop(L: PState): cint {.cdecl.} =
   ## Stop any active Nim task immediately.
   clearTask(cur.task)
@@ -14,10 +40,11 @@ proc luaBotStop(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotGoto(L: PState): cint {.cdecl.} =
-  ## bot.goto(x, y, z, [radius]) -> start walking to coordinates.
-  let x = L.coordinateNumber(1)
-  let y = L.coordinateNumber(2)
-  let z = L.coordinateNumber(3)
+  ## bot.goto_pos(x, y, z, [radius]) -> start walking to coordinates.
+  const Sig = "bot.goto_pos(x, y, z, [radius])"
+  let x = L.reqCoordNum(1, Sig, "x")
+  let y = L.reqCoordNum(2, Sig, "y")
+  let z = L.reqCoordNum(3, Sig, "z")
   let r = if L.gettop() >= 4 and L.kind(4) == TNUMBER: L.toNumber(4) else: 1.5
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startGoto(cur.task, cur.lastView, x, y, z, r, recip)
@@ -186,7 +213,8 @@ proc luaBotCancelAll(L: PState): cint {.cdecl.} =
 
 proc luaBotMineBlock(L: PState): cint {.cdecl.} =
   ## bot.mine_block(x, y, z) -> walk to and mine one block.
-  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  const Sig = "bot.mine_block(x, y, z)"
+  let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startMineBlock(cur.task, cur.lastView, pos, recip)
   L.pushbool(true)
@@ -194,8 +222,9 @@ proc luaBotMineBlock(L: PState): cint {.cdecl.} =
 
 proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
   ## bot.place_block(x, y, z, item) -> walk near and place a carried block.
-  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
-  let item = L.toString(4)
+  const Sig = "bot.place_block(x, y, z, item)"
+  let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
+  let item = L.reqNonEmptyStr(4, Sig, "item")
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startPlaceBlock(cur.task, cur.lastView, pos, item, recip)
   L.pushbool(true)
@@ -203,8 +232,9 @@ proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
 
 proc luaBotUseItemAt(L: PState): cint {.cdecl.} =
   ## bot.use_item_at(x, y, z, item) -> walk within reach, aim at block, and use held item (e.g. bucket or flint_and_steel).
-  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
-  let item = L.toString(4)
+  const Sig = "bot.use_item_at(x, y, z, item)"
+  let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
+  let item = L.reqNonEmptyStr(4, Sig, "item")
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startUseHeld(cur.task, cur.lastView, pos, item, recip)
   L.pushbool(true)
@@ -324,8 +354,9 @@ proc luaBotDropItem(L: PState): cint {.cdecl.} =
 
 proc luaBotChestPut(L: PState): cint {.cdecl.} =
   ## bot.chest_put(x, y, z, item, [count]) -> deposit items into an ordinary chest.
-  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
-  let item = L.toString(4)
+  const Sig = "bot.chest_put(x, y, z, item, [count])"
+  let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
+  let item = L.reqNonEmptyStr(4, Sig, "item")
   let count = if L.gettop() >= 5 and L.kind(5) == TNUMBER: L.toInt(5).int else: 64
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startChestTransfer(cur.task, cur.lastView, pos, item, count, true, recip)
@@ -334,8 +365,9 @@ proc luaBotChestPut(L: PState): cint {.cdecl.} =
 
 proc luaBotChestTake(L: PState): cint {.cdecl.} =
   ## bot.chest_take(x, y, z, item, [count]) -> withdraw items from an ordinary chest.
-  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
-  let item = L.toString(4)
+  const Sig = "bot.chest_take(x, y, z, item, [count])"
+  let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
+  let item = L.reqNonEmptyStr(4, Sig, "item")
   let count = if L.gettop() >= 5 and L.kind(5) == TNUMBER: L.toInt(5).int else: 64
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startChestTransfer(cur.task, cur.lastView, pos, item, count, false, recip)

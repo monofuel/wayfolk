@@ -3,7 +3,7 @@
 import
   std/[base64, hashes, json, locks, monotimes, options, os, sequtils, strutils, tables, times],
   jsony,
-  agent_reply, bridge, chattools, game_actions, lua53, memories,
+  agent_reply, bridge, chattools, game_actions, lua53, lua_values, memories,
   ownership, policy_state,
   bot/[lua_api, runner, types],
   policy/[actor_actions, actors, conversation_api, game_view, logging, lua_memory, memory_store,
@@ -913,7 +913,7 @@ proc evalLua*(folkName, code: string): string =
   folk.L.budget()
   try:
     pushWorld(folk.L, lastPlayerCount, tickNow)
-    result = folk.L.eval(code)
+    result = folk.L.eval(code, toEvalJsonString)
   except CatchableError as e:
     result = "error: " & e.msg
   finally:

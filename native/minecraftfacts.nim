@@ -60,6 +60,9 @@ type Section = object
   heading, source, body: string
   titleTerms, bodyTerms: seq[string]
 
+type BundledDoc* = object
+  name*, path*, title*, content*: string
+
 proc terms(text: string): seq[string] =
   ## Normalize distinct topic words without counting prose and edition labels.
   for word in text.toLowerAscii.split(WordSeparators):
@@ -107,7 +110,42 @@ proc bundledSections(): seq[Section] {.compileTime.} =
     if heading != "" and body.strip != "": result.add section(path, heading, body)
   doAssert result.len in 1..256, "expected a bounded set of Markdown sections in knowledge/"
 
-const Sections = bundledSections()
+proc bundledDocList(): seq[BundledDoc] {.compileTime.} =
+  ## Embed complete Markdown docs directly under knowledge/ for full-page MCP/tool reads.
+  let root = currentSourcePath().parentDir.parentDir / "knowledge"
+  var paths: seq[string]
+  for (kind, path) in staticWalkDir(root, relative = true):
+    if kind == pcFile and path.endsWith(".md"): paths.add path
+  paths.sort()
+  for file in paths:
+    let text = staticRead(root / file)
+    let stem = file[0 ..< file.len - 3]
+    var title = stem
+    for line in text.splitLines:
+      let s = line.strip()
+      if s.startsWith("# "):
+        title = s[2 .. ^1].strip()
+        break
+    result.add BundledDoc(name: stem, path: "knowledge/" & file, title: title, content: text)
+
+const
+  Sections = bundledSections()
+  Docs = bundledDocList()
+
+proc bundledDocs*(): seq[BundledDoc] =
+  ## Return all bundled Markdown knowledge and API reference documents.
+  Docs
+
+proc readBundledDoc*(topic: string): Option[BundledDoc] =
+  ## Match a bundled doc by stem (`lua-api`), filename (`lua-api.md`), or `knowledge/lua-api.md`.
+  let needle = topic.strip().toLowerAscii()
+  if needle == "": return none(BundledDoc)
+  for doc in Docs:
+    if doc.name.toLowerAscii() == needle or
+       (doc.name & ".md").toLowerAscii() == needle or
+       doc.path.toLowerAscii() == needle:
+      return some(doc)
+  none(BundledDoc)
 
 proc appendSections(facts: var seq[ReferenceFact], query: string) =
   ## Rank headings above incidental text and return only the best short excerpts.

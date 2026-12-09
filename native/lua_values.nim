@@ -67,3 +67,73 @@ proc toJson*(L: PState, idx: cint): JsonNode =
     result = L.toJsonValue(idx, 2, nodes, visiting)
   finally:
     L.settop(top)
+
+proc toEvalJsonValue(L: PState, idx: cint, depth: int, nodes: var int,
+    visiting: var HashSet[pointer]): JsonNode =
+  ## Lossy JSON serializer for interactive `run_lua` inspection (never fails on functions/cycles).
+  let idx = L.absIndex(idx)
+  inc nodes
+  if nodes > 2048 or depth > 8:
+    return newJString("<truncated>")
+  case L.kind(idx)
+  of TNIL: newJNull()
+  of TBOOLEAN: newJBool(L.toBool(idx))
+  of TNUMBER:
+    let n = L.toNumber(idx)
+    if classify(n) in {fcNan, fcInf, fcNegInf}: newJString($n)
+    elif n == floor(n) and abs(n) < 1e15: newJInt(n.int)
+    else: newJFloat(n)
+  of TSTRING: newJString(L.toString(idx))
+  of TTABLE:
+    let identity = L.toPointer(idx)
+    if identity in visiting:
+      return newJString("<cycle>")
+    visiting.incl identity
+    defer: visiting.excl identity
+    var arr: Table[int, JsonNode]
+    var obj = newJObject()
+    var count = 0
+    L.pushnil()
+    while L.next(idx) != 0:
+      inc count
+      if count > 256:
+        obj["..."] = newJString("<more entries>")
+        L.pop(2)
+        break
+      let v = L.toEvalJsonValue(-1, depth + 1, nodes, visiting)
+      if L.kind(-2) == TNUMBER:
+        let k = L.toNumber(-2)
+        if k == floor(k) and k >= 1 and k <= 256:
+          arr[k.int] = v
+        else:
+          obj[$k] = v
+      elif L.kind(-2) == TSTRING:
+        obj[L.toString(-2)] = v
+      else:
+        obj["<" & $L.kind(-2) & ">"] = v
+      L.pop()
+    if obj.len == 0 and arr.len > 0:
+      var contiguous = true
+      for i in 1 .. arr.len:
+        if i notin arr:
+          contiguous = false
+          break
+      if contiguous:
+        var j = newJArray()
+        for i in 1 .. arr.len: j.add arr[i]
+        return j
+    for k, v in arr:
+      obj[$k] = v
+    obj
+  of TFUNCTION: newJString("<function>")
+  else: newJString("<" & $L.kind(idx) & ">")
+
+proc toEvalJsonString*(L: PState, idx: cint): string =
+  ## Serialize a Lua value at `idx` to compact JSON for interactive `run_lua` inspection.
+  var nodes: int
+  var visiting: HashSet[pointer]
+  let top = L.gettop()
+  try:
+    result = $L.toEvalJsonValue(idx, 0, nodes, visiting)
+  finally:
+    L.settop(top)

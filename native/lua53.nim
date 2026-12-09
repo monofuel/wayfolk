@@ -255,9 +255,12 @@ proc load*(L: PState, code, name: string): string =
     result = L.toString(-1)
     L.pop()
 
-proc eval*(L: PState, code: string): string =
-  ## Runs a snippet and returns its first result as text (Lua `tostring`),
-  ## trying it as an expression first. Errors come back as "error: ...".
+proc luaGetMetatable(L: PState, idx: cint): cint {.cdecl, importc: "lua_getmetatable".}
+
+proc eval*(L: PState, code: string, formatTable: proc(L: PState, idx: cint): string = nil): string =
+  ## Runs a snippet and returns its first result as text (using `formatTable` for
+  ## plain tables without a metatable when supplied, otherwise Lua `tostring`),
+  ## trying it as an expression first.
   if code.len > 262_144:
     return "error: Lua source exceeds 256 KiB limit"
   var status = L.loadbufferx(cstring("return " & code), csize_t(code.len + 7), "eval", "t")
@@ -271,10 +274,20 @@ proc eval*(L: PState, code: string): string =
     L.pop()
     return
   try:
-    discard L.operation(10, -1)
-    result = L.toString(-1)
-    L.pop(2)
-  except LuaError as e:
+    var useTableFormatter = false
+    if L.kind(-1) == TTABLE and formatTable != nil:
+      if L.luaGetMetatable(-1) != 0:
+        L.pop()
+      else:
+        useTableFormatter = true
+    if useTableFormatter:
+      result = formatTable(L, -1)
+      L.pop()
+    else:
+      discard L.operation(10, -1)
+      result = L.toString(-1)
+      L.pop(2)
+  except CatchableError as e:
     result = "error: " & e.msg
     L.pop()
 

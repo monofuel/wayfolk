@@ -44,6 +44,7 @@ Commands:
   defend                           Defend against nearby hostile mobs or retreat safely
   recover                          Return to last death site and recover dropped gear
   sleep                            Find a nearby Overworld bed and sleep (never in Nether/End)
+  docs [topic]                     List or read bundled Wayfolk & Minecraft docs (lua-api, enchanting, etc.)
   lua <code>                       Evaluate a Lua snippet in the bot's sandbox
   policy <file>                    Hot-replace the bot's reflexive Lua policy from file
   serve                            Run autonomous LLM companion loop via MCP + Switchyard
@@ -51,10 +52,10 @@ Commands:
 
   RemoteActions = @[
     "harvest_trees", "build_building", "build_near", "demolish", "craft_item",
-    "smelt_item", "mine_resource", "tend_crops", "enchant_gear", "visit_nether",
-    "breed_animals", "herd_animals", "build_road", "build_farm", "base_upkeep",
-    "trade_villager", "go_fishing", "sail_boat", "defend", "recover_death",
-    "sleep_bed", "follow", "come", "stay", "cancel_all", "goto"
+    "smelt_item", "mine_resource", "tend_crops", "enchant_gear", "light_portal",
+    "visit_nether", "breed_animals", "herd_animals", "build_road", "build_farm",
+    "base_upkeep", "trade_villager", "go_fishing", "sail_boat", "defend",
+    "recover_death", "sleep_bed", "follow", "come", "stay", "cancel_all", "goto"
   ]
 
 type
@@ -139,7 +140,25 @@ proc buildTools(): seq[FunctionTool] =
     [("item", ArgumentSchema(`type`: "string", description: some("Optional item or category filter, or empty for all.")))],
     []
   )
-  @[actionTool, chestTool]
+  let docsTool = functionTool(
+    "read_docs",
+    "Read official Wayfolk & Minecraft 1.20.1 docs (lua-api, remote-actions, enchanting, mobs-and-combat, nether-portals) or search by keyword.",
+    [
+      ("topic", ArgumentSchema(`type`: "string", description: some("Doc topic (e.g. lua-api, enchanting, mobs-and-combat) or empty to list all."))),
+      ("query", ArgumentSchema(`type`: "string", description: some("Optional keyword search across all bundled docs.")))
+    ],
+    []
+  )
+  let luaTool = functionTool(
+    "run_lua",
+    "Evaluate a Lua snippet against the bot.* sandbox (returned tables serialize as JSON). Call read_docs(topic='lua-api') first if unsure of signatures.",
+    [
+      ("code", ArgumentSchema(`type`: "string", description: some("Lua code snippet."))),
+      ("replace", ArgumentSchema(`type`: "boolean", description: some("If true, replace policy.lua.")))
+    ],
+    ["code"]
+  )
+  @[actionTool, chestTool, docsTool, luaTool]
 
 proc handleMessage(c: var McpClient, api: OpenAiApi, model: string, state: JsonNode, msg: JsonNode) =
   ## Process one inbound player message via openai_leap and dispatch resulting MCP tool calls.
@@ -202,6 +221,10 @@ proc handleMessage(c: var McpClient, api: OpenAiApi, model: string, state: JsonN
           let args = parseJson(rawArgs)
           if fnName == "check_chests":
             toolResult = $c.callTool("check_chests", %*{"item": args{"item"}.getStr("")})
+          elif fnName == "read_docs":
+            toolResult = $c.callTool("read_docs", args)
+          elif fnName == "run_lua":
+            toolResult = $c.callTool("run_lua", args)
           elif fnName == "game_action":
             let act = args{"action"}.getStr()
             if act == "cancel_all":
@@ -398,6 +421,11 @@ proc main() =
     echo client.callTool("run_action", %*{"action": "recover_death"}).pretty()
   of "sleep":
     echo client.callTool("run_action", %*{"action": "sleep_bed"}).pretty()
+  of "docs":
+    if args.len >= 2:
+      echo client.callTool("read_docs", %*{"topic": args[1]}).pretty()
+    else:
+      echo client.callTool("read_docs", newJObject()).pretty()
   of "lua":
     if args.len < 2: quit "Provide Lua code."
     echo client.callTool("run_lua", %*{"code": args[1], "replace": false}).pretty()

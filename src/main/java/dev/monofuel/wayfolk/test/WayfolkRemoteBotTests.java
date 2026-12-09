@@ -158,7 +158,7 @@ public final class WayfolkRemoteBotTests {
                         apiChecks.complete("expected 204 for notification, got " + notifResp.statusCode());
                         return;
                     }
-                    // 3. tools/list advertises all 9 parity MCP tools.
+                    // 3. tools/list advertises all 10 parity MCP tools, and resources/list + resources/read expose docs.
                     var listResp = mcpPost(client, mcpUrl, token,
                         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
                     JsonArray tools = JsonParser.parseString(listResp.body()).getAsJsonObject()
@@ -166,11 +166,42 @@ public final class WayfolkRemoteBotTests {
                     Set<String> names = new HashSet<>();
                     for (var t : tools) names.add(t.getAsJsonObject().get("name").getAsString());
                     for (String req : List.of("get_state", "check_chests", "run_action", "queue_action",
-                            "cancel_all", "say", "get_memory", "set_memory", "run_lua")) {
+                            "cancel_all", "say", "get_memory", "set_memory", "run_lua", "read_docs")) {
                         if (!names.contains(req)) {
                             apiChecks.complete("tools/list missing " + req + ": " + names);
                             return;
                         }
+                    }
+                    var resListResp = mcpPost(client, mcpUrl, token,
+                        "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"resources/list\",\"params\":{}}");
+                    JsonArray resources = JsonParser.parseString(resListResp.body()).getAsJsonObject()
+                        .getAsJsonObject("result").getAsJsonArray("resources");
+                    boolean hasLuaRes = false;
+                    for (var r : resources) {
+                        if ("wayfolk://docs/lua-api".equals(r.getAsJsonObject().get("uri").getAsString())) {
+                            hasLuaRes = true;
+                        }
+                    }
+                    if (!hasLuaRes) {
+                        apiChecks.complete("resources/list missing wayfolk://docs/lua-api: " + resources);
+                        return;
+                    }
+                    var resReadResp = mcpPost(client, mcpUrl, token,
+                        "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"resources/read\",\"params\":{\"uri\":\"wayfolk://docs/lua-api\"}}");
+                    if (!resReadResp.body().contains("bot.place_block(x, y, z, item)")) {
+                        apiChecks.complete("resources/read lua-api missing signature: " + resReadResp.body());
+                        return;
+                    }
+                    JsonObject docsIndex = callTool(client, mcpUrl, token, 23, "read_docs", "{}");
+                    JsonObject docsLua = callTool(client, mcpUrl, token, 24, "read_docs", "{\"topic\":\"lua-api\"}");
+                    JsonObject docsQuery = callTool(client, mcpUrl, token, 25, "read_docs", "{\"query\":\"enchanting bookshelves\"}");
+                    if (!docsIndex.get("ok").getAsBoolean()
+                            || !docsLua.get("ok").getAsBoolean()
+                            || !docsLua.get("content").getAsString().contains("on_chat(senderId, sender, text, key, recipient, actor)")
+                            || !docsQuery.get("ok").getAsBoolean()
+                            || !docsQuery.get("known").getAsBoolean()) {
+                        apiChecks.complete("read_docs checks failed: lua=" + docsLua + " q=" + docsQuery);
+                        return;
                     }
                     // 4. get_state returns vitals, survival, runtime, and message inbox + cursor.
                     JsonObject st = callTool(client, mcpUrl, token, 3, "get_state", "{}");
@@ -219,11 +250,25 @@ public final class WayfolkRemoteBotTests {
                         apiChecks.complete("queue/cancel failed: q=" + qResp + " c=" + cancelResp);
                         return;
                     }
-                    // 9. run_lua sandbox eval.
+                    // 9. run_lua sandbox eval (scalars, JSON-serialized Lua tables, and signature-aware errors).
                     JsonObject luaResp = callTool(client, mcpUrl, token, 12, "run_lua",
                         "{\"code\":\"return 2 + 2\"}");
                     if (!luaResp.get("ok").getAsBoolean() || !"4".equals(luaResp.get("result").getAsString())) {
                         apiChecks.complete("run_lua failed: " + luaResp);
+                        return;
+                    }
+                    JsonObject luaTable = callTool(client, mcpUrl, token, 26, "run_lua",
+                        "{\"code\":\"return {x = me.x, task = bot.task().kind, ok = true}\"}");
+                    if (!luaTable.get("ok").getAsBoolean()
+                            || !luaTable.get("result").getAsString().contains("\"task\":\"tkNone\"")) {
+                        apiChecks.complete("run_lua table JSON serialization failed: " + luaTable);
+                        return;
+                    }
+                    JsonObject luaBadArgs = callTool(client, mcpUrl, token, 27, "run_lua",
+                        "{\"code\":\"bot.place_block('cobblestone', 0, 0, 0)\"}");
+                    if (luaBadArgs.get("ok").getAsBoolean()
+                            || !luaBadArgs.get("result").getAsString().contains("bot.place_block(x, y, z, item)")) {
+                        apiChecks.complete("run_lua bad-arg error missing signature: " + luaBadArgs);
                         return;
                     }
                     // 10. run_action triggers a real multi-tick survival skill (build_road).

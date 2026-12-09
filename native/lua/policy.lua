@@ -31,8 +31,8 @@ local ACTIONS = {
   set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
   grant_access = "Owner-only: allow another player (supply their Minecraft name in name) to give you tasks and pair voice with you.",
   revoke_access = "Owner-only: revoke another player's delegated access to give you tasks (supply their Minecraft name in name).",
-  run_lua = "Run a short Lua snippet against the bot.* API (bot.goto_pos, bot.mine_block, bot.place_block, bot.use_item_at, bot.light_portal, bot.visit_nether, bot.drop_item, bot.build, bot.build_near, bot.enchant_gear, bot.harvest_trees, bot.mine_resource, bot.tend_crops, bot.craft, bot.smelt, bot.chest_take, bot.chest_put, bot.follow, bot.stop, bot.cancel_all). Put Lua in code.",
-  set_lua_policy = "Replace this bot's reflexive policy.lua with new Lua defining update() and callbacks using bot.*. Put Lua in code."
+  run_lua = "Run a short Lua snippet against the bot.* API and sandbox globals (me.x/y/z, inventory, blocks, memory). Call lookup_minecraft_fact('lua-api') first if unsure of exact signatures (note: coordinates x, y, z come before item names, e.g. bot.place_block(x, y, z, item)). Put Lua in code.",
+  set_lua_policy = "Replace this bot's reflexive policy.lua defining update() and on_* callbacks (call lookup_minecraft_fact('policy callbacks') for exact signatures). Put Lua in code."
 }
 
 local pending = memory.get("pending_chats") or {}
