@@ -51,7 +51,7 @@ public final class WayfolkTownUpkeepTests {
         }
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 300)
+    @GameTest(template = "empty16", batch = "town", timeoutTicks = 300)
     public static void buildConnectingRoadInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 10);
@@ -95,7 +95,7 @@ public final class WayfolkTownUpkeepTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "town", timeoutTicks = 400)
     public static void buildIrrigatedFarmPlotInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -141,7 +141,7 @@ public final class WayfolkTownUpkeepTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 250)
+    @GameTest(template = "empty16", batch = "town", timeoutTicks = 250)
     public static void baseUpkeepLabelsUnlabeledChest(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 10, 10);

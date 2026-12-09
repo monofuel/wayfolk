@@ -66,7 +66,7 @@ public final class WayfolkSurvivalSkillsTests {
         return total;
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 260)
+    @GameTest(template = "empty16", batch = "skills", timeoutTicks = 260)
     public static void tradeWithVillagerInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 10, 10);
@@ -119,7 +119,7 @@ public final class WayfolkSurvivalSkillsTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 450)
+    @GameTest(template = "empty16", batch = "skills", timeoutTicks = 450)
     public static void fishInWaterWithSurvivalRod(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 10, 10);
@@ -182,7 +182,7 @@ public final class WayfolkSurvivalSkillsTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 320)
+    @GameTest(template = "empty16", batch = "skills", timeoutTicks = 320)
     public static void sailBoatAcrossWaterChannel(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 2));
         // West shore (dx=0..2), water channel (dx=3..9), east shore (dx=10..12).

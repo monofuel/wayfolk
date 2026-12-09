@@ -54,7 +54,7 @@ public final class WayfolkLivestockTests {
         }
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 450)
+    @GameTest(template = "empty16", batch = "livestock", timeoutTicks = 450)
     public static void buildPastureInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 13, 13);
@@ -92,7 +92,7 @@ public final class WayfolkLivestockTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "livestock", timeoutTicks = 400)
     public static void breedLivestockInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
