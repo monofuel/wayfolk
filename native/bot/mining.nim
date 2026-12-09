@@ -1034,8 +1034,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnShaftCheck:
     let needTier = if task.mineAscending: 0 else: task.mineMinTier
-    # Keep cheap stone pickaxes stocked underground on deep runs so iron/diamond pickaxes last for veins!
+    # Keep cheap stone pickaxes stocked while descending (or down to last iron pickaxe) so iron picks last!
     let wantUndergroundStone = (not task.mineAscending) and task.mineMinTier >= 2 and
+      (floor(view.y).int > -40 or view.countCarried("iron_pickaxe") <= 1) and
       view.countCarried("stone_pickaxe") == 0 and view.countCarried("cobblestone") >= 9 and
       (view.countCarried("*_planks") + view.countCarried("*_log") * 4) >= 8 and
       estimatedSlotsUsed(view) <= 32
@@ -1046,7 +1047,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       let logs = wood & "_log"
       let havePlanks = view.countCarried(planks) + view.countCarried(logs) * 4
       let haveSticks = view.countCarried("stick")
-      let haveTable = view.countCarried("crafting_table") > 0 or task.tablePos.isSome
+      let tableNear = task.tablePos.isSome and dist3(view.x, view.y, view.z,
+        task.tablePos.get().x.float64 + 0.5, task.tablePos.get().y.float64 + 0.5,
+        task.tablePos.get().z.float64 + 0.5) <= 4.2
+      let haveTable = view.countCarried("crafting_table") > 0 or tableNear
       let needTable = not haveTable
       let craftStoneCount = if wantUndergroundStone: 3 else: 1
       let needStickBatches = if haveSticks >= craftStoneCount * 2: 0 else: ((craftStoneCount * 2 - haveSticks) + 3) div 4
