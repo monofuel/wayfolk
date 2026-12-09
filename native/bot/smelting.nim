@@ -302,6 +302,42 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.smeltPhase = smWalkFurnace
       task.status = &"walking to furnace to smelt {task.targetItem}"
 
+  of smInspectFurnace:
+    task.smeltStaleOut = ""
+    try:
+      let doc = parseJson(reply)
+      if doc{"items"} != nil and doc["items"].kind == JArray:
+        for entry in doc["items"]:
+          if entry{"slot"}.getInt(-1) == 2:
+            let item = entry{"item"}.getStr()
+            if item != "" and (task.kind != tkCollectFurnace or item != task.targetItem):
+              task.smeltStaleOut = item
+              break
+    except CatchableError:
+      discard
+    if task.smeltStaleOut != "":
+      task.smeltPhase = smClearOutput
+      task.status = &"clearing {task.smeltStaleOut} from furnace output"
+    else:
+      task.smeltPhase = if task.kind == tkCollectFurnace: smCollect else: smLoadInput
+
+  of smClearOutput:
+    task.smeltStaleOut = ""
+    if task.kind == tkCollectFurnace:
+      # Clearing stale output unblocks smelting; check back once items finish cooking.
+      if task.asyncJobId > 0:
+        let jobOpt = getAsyncJob(task.asyncJobId)
+        if jobOpt.isSome:
+          let job = jobOpt.get()
+          job.emptyChecks = 0
+          job.nextCheckAt = getTime().toUnix() + 35
+          updateAsyncJob(job)
+      task.finished = true
+      task.ok = true
+      task.message = ""
+    else:
+      task.smeltPhase = smLoadInput
+
   of smLoadInput:
     try:
       task.smeltLoaded = parseJson(reply){"moved"}.getInt(0)
@@ -471,7 +507,7 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     let d = dist3(view.x, view.y + EyeHeight, view.z,
       fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5)
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
-      task.smeltPhase = if task.kind == tkCollectFurnace: smCollect else: smLoadInput
+      task.smeltPhase = smInspectFurnace
     elif task.nav.failed:
       if task.kind == tkCollectFurnace and task.asyncJobId > 0:
         let jobOpt = getAsyncJob(task.asyncJobId)
@@ -483,6 +519,22 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.ok = false
       task.message = if task.kind == tkCollectFurnace: ""
         else: &"Couldn't reach the furnace at {fp.x}, {fp.y}, {fp.z}."
+
+  of smInspectFurnace:
+    let fp = task.furnacePos.get()
+    aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
+    let req = %*{"x": fp.x, "y": fp.y, "z": fp.z}
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $req, radius: 0))
+
+  of smClearOutput:
+    let fp = task.furnacePos.get()
+    aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
+    let req = %*{
+      "action": "transfer", "direction": "withdraw",
+      "x": fp.x, "y": fp.y, "z": fp.z, "slot": 2,
+      "item": "minecraft:" & task.smeltStaleOut, "count": 64
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of smLoadInput:
     let fp = task.furnacePos.get()

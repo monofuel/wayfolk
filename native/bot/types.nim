@@ -101,7 +101,8 @@ type
 
   SmeltPhase* = enum
     smCheckChests, smFindFurnace, smGatherWood, smWalkChest, smWithdraw,
-    smWalkFurnace, smLoadInput, smLoadFuel, smCollect, smFindChestOut, smWalkChestOut, smDepositOut
+    smWalkFurnace, smInspectFurnace, smClearOutput, smLoadInput, smLoadFuel,
+    smCollect, smFindChestOut, smWalkChestOut, smDepositOut
 
   MinePhase* = enum
     mnCheckChests, mnWalkChest, mnWithdraw, mnFindTable, mnWalkTable, mnCraftPick,
@@ -144,6 +145,7 @@ type
     smeltInput*: string
     smeltFuel*: string
     smeltFuelCount*: int
+    smeltStaleOut*: string
     smeltLoaded*: int
     smeltCollected*: int
     smeltJobDone*: bool
