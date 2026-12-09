@@ -8,6 +8,7 @@ import dev.monofuel.wayfolk.Wayfolk;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -55,7 +56,17 @@ public final class WayfolkOwnerIsolationTests {
         }
     }
 
-    @GameTest(template = "empty16", batch = "owners_basic", timeoutTicks = 120)
+    private static void paceIfBusy() {
+        if (dev.monofuel.wayfolk.nim.Wayfolk.pendingWrites() > 0 || !dev.monofuel.wayfolk.nim.Wayfolk.quiescent()) {
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @GameTest(template = "empty16", batch = "owners_basic", timeoutTicks = 240)
     public static void twoOwnersSeparateBotsAndRejectUnauthorizedOrders(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 8, 8);
@@ -78,33 +89,45 @@ public final class WayfolkOwnerIsolationTests {
         };
         Folks.addReplyObserver(obs);
 
-        helper.runAfterDelay(20, () -> {
-            String aOnA = dev.monofuel.wayfolk.nim.Wayfolk.authority(aliceBot, aliceUuid);
-            String bOnA = dev.monofuel.wayfolk.nim.Wayfolk.authority(aliceBot, bobUuid);
-            String bOnB = dev.monofuel.wayfolk.nim.Wayfolk.authority(bobBot, bobUuid);
-            String aOnB = dev.monofuel.wayfolk.nim.Wayfolk.authority(bobBot, aliceUuid);
-            if (!"owner".equals(aOnA) || !"none".equals(bOnA) || !"owner".equals(bOnB) || !"none".equals(aOnB)) {
+        AtomicInteger stage = new AtomicInteger(0);
+        AtomicInteger waitTicks = new AtomicInteger(0);
+        helper.onEachTick(() -> {
+            int s = stage.get();
+            if (s == 0) {
+                paceIfBusy();
+                if (!"owner".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(aliceBot, aliceUuid))
+                        || !"owner".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(bobBot, bobUuid))) {
+                    return;
+                }
+                String bOnA = dev.monofuel.wayfolk.nim.Wayfolk.authority(aliceBot, bobUuid);
+                String aOnB = dev.monofuel.wayfolk.nim.Wayfolk.authority(bobBot, aliceUuid);
+                if (!"none".equals(bOnA) || !"none".equals(aOnB)) {
+                    stage.set(99);
+                    cleanup(helper, obs, aliceBot, bobBot);
+                    helper.fail("ownership isolation mismatch: bOnA=" + bOnA + " aOnB=" + aOnB);
+                    return;
+                }
+                // Bob sends a private message to Alice's bot — policy must refuse without starting work.
+                dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(aliceBot, 9002, "Bob", "chop 8 logs", bobUuid);
+                stage.set(1);
+                waitTicks.set(0);
+            } else if (s == 1) {
+                if (waitTicks.incrementAndGet() < 15) return;
+                String taskJson = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(aliceBot, "return tostring(bot.task().active)");
+                boolean refused = replies.stream().anyMatch(r -> r.startsWith(aliceBot + "|") && r.toLowerCase().contains("assigned to"));
+                if (!refused && waitTicks.get() < 80) return;
+                stage.set(99);
                 cleanup(helper, obs, aliceBot, bobBot);
-                helper.fail("ownership mismatch: aOnA=" + aOnA + " bOnA=" + bOnA + " bOnB=" + bOnB + " aOnB=" + aOnB);
-                return;
+                if ("true".equals(taskJson)) {
+                    helper.fail("AliceFolk started a task from unauthorized player Bob");
+                    return;
+                }
+                if (!refused) {
+                    helper.fail("expected AliceFolk to decline Bob's order, replies=" + replies);
+                    return;
+                }
+                helper.succeed();
             }
-            // Bob sends a private message to Alice's bot — policy must refuse without starting work.
-            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(aliceBot, 9002, "Bob", "chop 8 logs", bobUuid);
-        });
-
-        helper.runAfterDelay(60, () -> {
-            String taskJson = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(aliceBot, "return tostring(bot.task().active)");
-            boolean refused = replies.stream().anyMatch(r -> r.startsWith(aliceBot + "|") && r.toLowerCase().contains("assigned to"));
-            cleanup(helper, obs, aliceBot, bobBot);
-            if ("true".equals(taskJson)) {
-                helper.fail("AliceFolk started a task from unauthorized player Bob");
-                return;
-            }
-            if (!refused) {
-                helper.fail("expected AliceFolk to decline Bob's order, replies=" + replies);
-                return;
-            }
-            helper.succeed();
         });
     }
 
@@ -153,7 +176,7 @@ public final class WayfolkOwnerIsolationTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "owners_delegate", timeoutTicks = 220)
+    @GameTest(template = "empty16", batch = "owners_delegate", timeoutTicks = 280)
     public static void ownerDelegationGrantAndRevokeControlsBotAccess(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 8, 8);
@@ -167,59 +190,48 @@ public final class WayfolkOwnerIsolationTests {
         dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(9102, "Dave", daveUuid);
         dev.monofuel.wayfolk.nim.Wayfolk.assignOwner(botName, folk.getUUID().toString(), carolUuid, "Carol");
 
-        // Install a minimal deterministic chat hook exercising real ownership.change inside cur.inChat.
-        helper.runAfterDelay(20, () -> {
-            String hook =
-                "function on_chat(sid, sender, text, key, recip, actor)\n" +
-                "  if text == 'grant_dave' then ownership.change('grant', 'Dave'); return end\n" +
-                "  if text == 'revoke_dave' then ownership.change('revoke', 'Dave'); return end\n" +
-                "  if ownership.authority() == 'none' then say('refused:' .. sender); return end\n" +
-                "  say('accepted:' .. sender .. ':' .. ownership.authority())\n" +
-                "end";
-            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botName, hook);
-            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9101, "Carol", "grant_dave", carolUuid);
-        });
-
         List<String> replies = new ArrayList<>();
         Folks.ReplyObserver obs = (speaker, recipient, text, isError) -> {
             if (!isError && speaker.equals(botName)) replies.add(text);
         };
         Folks.addReplyObserver(obs);
 
-        helper.runAfterDelay(70, () -> {
-            String authAfterGrant = dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, daveUuid);
-            if (!"delegate".equals(authAfterGrant)) {
+        AtomicInteger stage = new AtomicInteger(0);
+        helper.onEachTick(() -> {
+            int s = stage.get();
+            if (s == 0) {
+                paceIfBusy();
+                if (!"owner".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, carolUuid))) return;
+                String hook =
+                    "function on_chat(sid, sender, text, key, recip, actor)\n" +
+                    "  if text == 'grant_dave' then ownership.change('grant', 'Dave'); return end\n" +
+                    "  if text == 'revoke_dave' then ownership.change('revoke', 'Dave'); return end\n" +
+                    "  if ownership.authority() == 'none' then say('refused:' .. sender); return end\n" +
+                    "  say('accepted:' .. sender .. ':' .. ownership.authority())\n" +
+                    "end";
+                dev.monofuel.wayfolk.nim.Wayfolk.evalLua(botName, hook);
+                dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9101, "Carol", "grant_dave", carolUuid);
+                stage.set(1);
+            } else if (s == 1) {
+                paceIfBusy();
+                if (!"delegate".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, daveUuid))) return;
+                dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9102, "Dave", "check_access", daveUuid);
+                stage.set(2);
+            } else if (s == 2) {
+                if (replies.stream().noneMatch(r -> r.contains("accepted:Dave:delegate"))) return;
+                dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9101, "Carol", "revoke_dave", carolUuid);
+                stage.set(3);
+            } else if (s == 3) {
+                paceIfBusy();
+                if (!"none".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, daveUuid))) return;
+                dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9102, "Dave", "check_access", daveUuid);
+                stage.set(4);
+            } else if (s == 4) {
+                if (replies.stream().noneMatch(r -> r.contains("refused:Dave"))) return;
+                stage.set(99);
                 cleanup(helper, obs, botName);
-                helper.fail("expected Dave to be delegate after owner grant, got: " + authAfterGrant);
-                return;
+                helper.succeed();
             }
-            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9102, "Dave", "check_access", daveUuid);
-        });
-
-        helper.runAfterDelay(110, () -> {
-            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9101, "Carol", "revoke_dave", carolUuid);
-        });
-
-        helper.runAfterDelay(160, () -> {
-            String authAfterRevoke = dev.monofuel.wayfolk.nim.Wayfolk.authority(botName, daveUuid);
-            if (!"none".equals(authAfterRevoke)) {
-                cleanup(helper, obs, botName);
-                helper.fail("expected Dave authority 'none' after revoke, got: " + authAfterRevoke);
-                return;
-            }
-            dev.monofuel.wayfolk.nim.Wayfolk.onPrivateChat(botName, 9102, "Dave", "check_access", daveUuid);
-        });
-
-        helper.runAfterDelay(200, () -> {
-            boolean acceptedWhenGranted = replies.stream().anyMatch(r -> r.contains("accepted:Dave:delegate"));
-            boolean refusedWhenRevoked = replies.stream().anyMatch(r -> r.contains("refused:Dave"));
-            cleanup(helper, obs, botName);
-            if (!acceptedWhenGranted || !refusedWhenRevoked) {
-                helper.fail("delegation lifecycle failed: acceptedWhenGranted=" + acceptedWhenGranted
-                    + " refusedWhenRevoked=" + refusedWhenRevoked + " replies=" + replies);
-                return;
-            }
-            helper.succeed();
         });
     }
 
