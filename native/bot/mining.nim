@@ -172,8 +172,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     except CatchableError:
       discard
 
-    # 1. Ensure we carry enough pickaxes meeting mineMinTier (3 stone or 2 iron for deep runs).
-    let wantedPicks = if task.mineUnderground: (if task.mineMinTier >= 2: 2 else: 3) else: 1
+    # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 2 iron for deep runs).
+    let wantedPicks = if task.mineUnderground: (if task.mineMinTier >= 2: 2 else: 5) else: 1
     var pickCount = 0
     for e in view.inventory:
       if pickaxeTier(e.item) >= task.mineMinTier: inc pickCount
@@ -274,20 +274,20 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.message = &"I need {needName} to mine {task.mineDropItem}, and I didn't find one in the nearby chests."
       return
 
-    # 2. For deep high-tier runs (e.g. diamond), also prepare up to 3 cheap stone pickaxes
+    # 2. For deep high-tier runs (e.g. diamond), also prepare up to 5 cheap stone pickaxes
     #    so equipDigTool burns stone pickaxes on plain stone/deepslate and saves iron+ for rare ore.
     if task.mineUnderground and task.mineMinTier >= 2:
       var stonePicks = view.countCarried("stone_pickaxe")
-      if stonePicks < 3:
+      if stonePicks < 5:
         for c in chests:
-          if stonePicks >= 3: break
+          if stonePicks >= 5: break
           let avail = c.items.getOrDefault("stone_pickaxe")
           if avail > 0:
-            let take = min(3 - stonePicks, avail)
+            let take = min(5 - stonePicks, avail)
             task.withdrawQueue.add (c.pos, "stone_pickaxe", take)
             stonePicks += take
-      if stonePicks < 3:
-        let wantStone = 3 - stonePicks
+      if stonePicks < 5:
+        let wantStone = 5 - stonePicks
         var cobbleHave = view.countCarried("cobblestone")
         var cobblePull: seq[tuple[pos: BlockPos, item: string, count: int]]
         for c in chests:
@@ -1163,8 +1163,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       else:
         task.minePhase = mnReturnSurface
     elif task.nav.failed:
-      if floor(view.y).int < 60:
-        # Shaft blocked or broken on return: self-rescue by digging a safe 1x3 ascending staircase!
+      if floor(view.y).int < 60 and task.mineWaypoints.len <= 1 and view.findPickaxeOfTier(0) >= 0:
+        # Only dig an ascending escape staircase if we exhausted waypoints AND have a pickaxe.
         task.mineAscending = true
         task.mineTurns = 0
         task.mineWaypoints.setLen(0)

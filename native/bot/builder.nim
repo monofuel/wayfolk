@@ -277,9 +277,51 @@ proc planSupplies(task: var BotTask, view: ActorView) =
         virtualHave[item] = virtualHave.getOrDefault(item) + take
         deficit -= take
 
-  # 2. Plan crafting for wood items (planks, crafting_table, chest, door) & furnace.
+  # 2a. Prioritize enchanting_table BEFORE bookshelves so the table always reserves its 1 book first.
   var extraPlanksNeeded = 0
+  if freshNeeded.getOrDefault("enchanting_table") > virtualHave.getOrDefault("enchanting_table"):
+    for (ing, cnt) in [("obsidian", 4), ("diamond", 2), ("book", 1)]:
+      var needIng = cnt - virtualHave.getOrDefault(ing)
+      if needIng > 0:
+        for c in task.chests:
+          if needIng <= 0: break
+          let avail = c.items.getOrDefault(ing)
+          if avail > 0:
+            let take = min(needIng, avail)
+            task.withdrawQueue.add (c.pos, ing, take)
+            virtualHave[ing] = virtualHave.getOrDefault(ing) + take
+            needIng -= take
+    if virtualHave.getOrDefault("book") < 1:
+      for (ing, cnt) in [("paper", 3), ("leather", 1), ("sugar_cane", 3)]:
+        var needIng = cnt - virtualHave.getOrDefault(ing)
+        if needIng > 0:
+          for c in task.chests:
+            if needIng <= 0: break
+            let avail = c.items.getOrDefault(ing)
+            if avail > 0:
+              let take = min(needIng, avail)
+              task.withdrawQueue.add (c.pos, ing, take)
+              virtualHave[ing] = virtualHave.getOrDefault(ing) + take
+              needIng -= take
+      if virtualHave.getOrDefault("paper") < 3 and virtualHave.getOrDefault("sugar_cane") >= 3:
+        task.craftQueue.add ("paper", 1)
+        virtualHave["sugar_cane"] = virtualHave.getOrDefault("sugar_cane") - 3
+        virtualHave["paper"] = virtualHave.getOrDefault("paper") + 3
+      if virtualHave.getOrDefault("paper") >= 3 and virtualHave.getOrDefault("leather") >= 1:
+        task.craftQueue.add ("book", 1)
+        virtualHave["paper"] = virtualHave.getOrDefault("paper") - 3
+        virtualHave["leather"] = virtualHave.getOrDefault("leather") - 1
+        virtualHave["book"] = virtualHave.getOrDefault("book") + 1
+    if virtualHave.getOrDefault("obsidian") >= 4 and virtualHave.getOrDefault("diamond") >= 2 and
+        virtualHave.getOrDefault("book") >= 1:
+      task.craftQueue.add ("enchanting_table", 1)
+      virtualHave["obsidian"] = virtualHave.getOrDefault("obsidian") - 4
+      virtualHave["diamond"] = virtualHave.getOrDefault("diamond") - 2
+      virtualHave["book"] = virtualHave.getOrDefault("book") - 1
+
+  # 2b. Plan crafting for wood items (planks, crafting_table, chest, door), furnace, and bookshelves.
   for item, req in freshNeeded:
+    if item == "enchanting_table": continue
     let deficit = req - virtualHave.getOrDefault(item)
     if deficit <= 0: continue
     if item == "crafting_table":
@@ -306,40 +348,6 @@ proc planSupplies(task: var BotTask, view: ActorView) =
             cobbleNeed -= take
       if virtualHave.getOrDefault("cobblestone") >= deficit * 8:
         task.craftQueue.add ("furnace", deficit)
-    elif item == "enchanting_table":
-      # Pull obsidian (4), diamond (2), and book (or sugar_cane + leather) if available.
-      for (ing, cnt) in [("obsidian", 4), ("diamond", 2), ("book", 1)]:
-        var needIng = cnt - virtualHave.getOrDefault(ing)
-        if needIng > 0:
-          for c in task.chests:
-            if needIng <= 0: break
-            let avail = c.items.getOrDefault(ing)
-            if avail > 0:
-              let take = min(needIng, avail)
-              task.withdrawQueue.add (c.pos, ing, take)
-              virtualHave[ing] = virtualHave.getOrDefault(ing) + take
-              needIng -= take
-      if virtualHave.getOrDefault("book") < 1:
-        for (ing, cnt) in [("paper", 3), ("leather", 1), ("sugar_cane", 3)]:
-          var needIng = cnt - virtualHave.getOrDefault(ing)
-          if needIng > 0:
-            for c in task.chests:
-              if needIng <= 0: break
-              let avail = c.items.getOrDefault(ing)
-              if avail > 0:
-                let take = min(needIng, avail)
-                task.withdrawQueue.add (c.pos, ing, take)
-                virtualHave[ing] = virtualHave.getOrDefault(ing) + take
-                needIng -= take
-        if virtualHave.getOrDefault("paper") < 3 and virtualHave.getOrDefault("sugar_cane") >= 3:
-          task.craftQueue.add ("paper", 1)
-          virtualHave["paper"] = virtualHave.getOrDefault("paper") + 3
-        if virtualHave.getOrDefault("paper") >= 3 and virtualHave.getOrDefault("leather") >= 1:
-          task.craftQueue.add ("book", 1)
-          virtualHave["book"] = virtualHave.getOrDefault("book") + 1
-      if virtualHave.getOrDefault("obsidian") >= 4 and virtualHave.getOrDefault("diamond") >= 2 and
-          virtualHave.getOrDefault("book") >= 1:
-        task.craftQueue.add ("enchanting_table", 1)
     elif item == "bookshelf":
       var booksNeed = deficit * 3 - virtualHave.getOrDefault("book")
       if booksNeed > 0:
@@ -366,10 +374,13 @@ proc planSupplies(task: var BotTask, view: ActorView) =
         let paperFromCane = (virtualHave.getOrDefault("sugar_cane") div 3) * 3
         if paperFromCane > 0:
           task.craftQueue.add ("paper", paperFromCane div 3)
+          virtualHave["sugar_cane"] = virtualHave.getOrDefault("sugar_cane") - paperFromCane
           virtualHave["paper"] = virtualHave.getOrDefault("paper") + paperFromCane
         let craftBooks = min(booksNeed, min(virtualHave.getOrDefault("leather"), virtualHave.getOrDefault("paper") div 3))
         if craftBooks > 0:
           task.craftQueue.add ("book", craftBooks)
+          virtualHave["leather"] = virtualHave.getOrDefault("leather") - craftBooks
+          virtualHave["paper"] = virtualHave.getOrDefault("paper") - craftBooks * 3
           virtualHave["book"] = virtualHave.getOrDefault("book") + craftBooks
       let craftShelves = min(deficit, virtualHave.getOrDefault("book") div 3)
       if craftShelves > 0:
