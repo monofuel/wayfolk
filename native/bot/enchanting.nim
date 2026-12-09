@@ -46,12 +46,13 @@ proc pullEnchantItem(task: var BotTask, virtualHave: var Table[string, int],
   ## Queue withdrawals from nearest ordinary chests; returns remaining shortfall.
   var deficit = need - virtualHave.getOrDefault(item)
   if deficit <= 0: return 0
-  for c in task.chests:
+  for i in 0 ..< task.chests.len:
     if deficit <= 0: break
-    let avail = c.items.getOrDefault(item)
+    let avail = task.chests[i].items.getOrDefault(item)
     if avail > 0:
       let take = min(deficit, avail)
-      task.withdrawQueue.add (c.pos, item, take)
+      task.withdrawQueue.add (task.chests[i].pos, item, take)
+      task.chests[i].items[item] = avail - take
       virtualHave[item] = virtualHave.getOrDefault(item) + take
       deficit -= take
   deficit
@@ -213,13 +214,16 @@ proc planEnchanting(task: var BotTask, view: ActorView) =
       continue
     for ing in ings:
       if ing.item == "stick":
-        let stickShort = pullEnchantItem(task, virtualHave, "stick", virtualHave.getOrDefault("stick") + ing.count)
+        let stickShort = pullEnchantItem(task, virtualHave, "stick", ing.count)
         if stickShort > 0:
           let batches = (stickShort + 3) div 4
           task.craftQueue.add ("stick", batches)
+          virtualHave["stick"] = virtualHave.getOrDefault("stick") + batches * 4
           totalPlanksNeed += batches * 2
+        virtualHave["stick"] = max(0, virtualHave.getOrDefault("stick") - ing.count)
       else:
-        discard pullEnchantItem(task, virtualHave, ing.item, virtualHave.getOrDefault(ing.item) + ing.count)
+        discard pullEnchantItem(task, virtualHave, ing.item, ing.count)
+        virtualHave[ing.item] = max(0, virtualHave.getOrDefault(ing.item) - ing.count)
     task.craftQueue.add (item, 1)
     readyTargets.add item
 
@@ -424,6 +428,13 @@ proc handleEnchantReply*(task: var BotTask, view: ActorView, kind, reply: string
         task.enchantPhase = enWalkPlayer
       else:
         task.enchantPhase = enEquipArmor
+    elif "no unenchanted" in err.toLowerAscii():
+      # Piece is already enchanted (e.g. from an earlier run) — move on to the next target!
+      inc task.enchantIdx
+      if task.enchantIdx < task.enchantTargets.len and view.countCarried("lapis_lazuli") > 0:
+        return
+      if task.deliverPlayer != "": task.enchantPhase = enWalkPlayer
+      else: task.enchantPhase = enEquipArmor
     else:
       # Out of XP or lapis—wrap up cleanly with whatever was enchanted so far.
       if task.enchantApplied.len > 0:

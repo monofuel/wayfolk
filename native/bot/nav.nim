@@ -44,9 +44,10 @@ proc applyPathReply*(nav: var NavState, rawJson: string, tick: int64) =
 proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     outQuery: var Option[BotQueryReq]): bool =
   ## Advance walking toward nav's target. Returns true when within radius.
+  let anyY = nav.targetY <= -900.0
   let dHoriz = dist2(view.x, view.z, nav.targetX, nav.targetZ)
-  let dVert = abs(view.y - nav.targetY)
-  if dHoriz <= nav.radius and dVert <= max(2.2, nav.radius + 0.5):
+  let dVert = if anyY: 0.0 else: abs(view.y - nav.targetY)
+  if dHoriz <= nav.radius and (anyY or dVert <= max(2.2, nav.radius + 0.5)):
     return true
 
   # Request vanilla pathfinder periodically when farther than 2.5 blocks or blocked.
@@ -57,17 +58,30 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     nav.waitingPath = true
     var reqX = nav.targetX
     var reqZ = nav.targetZ
-    var reqY = clamp(nav.targetY, view.y - 10.0, view.y + 10.0)
-    if dHoriz > 44.0:
-      let scale = 40.0 / dHoriz
+    var reqY = if anyY: view.y else: clamp(nav.targetY, view.y - 10.0, view.y + 10.0)
+    let stepDist = if anyY: 22.0 else: 40.0
+    if dHoriz > stepDist + 2.0:
+      let scale = stepDist / dHoriz
       reqX = view.x + (nav.targetX - view.x) * scale
       reqZ = view.z + (nav.targetZ - view.z) * scale
       reqY = view.y
+    if anyY and nav.stuckTicks >= 15:
+      # Probe surface elevation changes (+-6/+-10) and sidestep around hills/trees during overland hikes.
+      const yOffsets = [0.0, -6.0, 6.0, -10.0, 10.0]
+      let phase = int(view.tick div 20) mod 5
+      reqY = view.y + yOffsets[phase]
+      if nav.stuckTicks >= 25:
+        # Hold one sidestep direction for 12s (240 ticks) so we cleanly arc around wide cliffs/ridges.
+        let side = if ((view.tick div 240) mod 2) == 0: 1.0 else: -1.0
+        let dirX = (nav.targetX - view.x) / max(dHoriz, 1.0)
+        let dirZ = (nav.targetZ - view.z) / max(dHoriz, 1.0)
+        reqX = view.x + dirX * 8.0 - dirZ * 28.0 * side
+        reqZ = view.z + dirZ * 8.0 + dirX * 28.0 * side
     let req = %*{
       "x": reqX,
       "z": reqZ,
       "targetY": reqY,
-      "radius": clamp(nav.radius, 0.5, 4.0)
+      "radius": (if anyY and dHoriz > 12.0: 4.5 else: clamp(nav.radius, 0.5, 4.0))
     }
     outQuery = some(BotQueryReq(kind: "path", payload: $req, radius: 0))
 
@@ -93,7 +107,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
 
   var
     tx = nav.targetX
-    ty = nav.targetY
+    ty = if anyY: view.y else: nav.targetY
     tz = nav.targetZ
   if nav.waypointIdx < nav.waypoints.len:
     let wp = nav.waypoints[nav.waypointIdx]
@@ -103,18 +117,52 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
 
   let dx = tx - view.x
   let dz = tz - view.z
+
+  # Reflexive lava avoidance: flee immediately if touching lava or heading straight into nearby lava.
+  if view.inLava or (view.nearLava and (dx * (-view.lavaRepelX) + dz * (-view.lavaRepelZ) > 0.25)):
+    let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: -dx
+    let fz = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelZ else: -dz
+    input.yaw = radToDeg(arctan2(-fx, fz)).float32
+    input.pitch = 0.0'f32
+    input.forward = 1.0'f32
+    input.sprint = true
+    input.jump = view.onGround or view.inLava
+    nav.waypoints.setLen(0)
+    if not view.inLava:
+      inc nav.stuckTicks
+      if nav.stuckTicks > 20:
+        nav.failed = true
+        nav.failReason = "There's lava blocking the way, so I backed off."
+    return false
+
   input.yaw = radToDeg(arctan2(-dx, dz)).float32
   input.pitch = 0.0'f32
   input.forward = 1.0'f32
-  input.sprint = dHoriz > 4.0 and nav.stuckTicks < 5
+  # Sneak (edge-clamp) only when stepping down a steep drop (>2.5 blocks), never blocking normal 1-block jumps.
+  let nearDrop = (nav.waypoints.len > 0 and ty < view.y - 2.5)
+  if nearDrop and view.onGround:
+    input.sneak = true
+    input.sprint = false
+  else:
+    input.sprint = dHoriz > 4.0 and nav.stuckTicks < 5
 
-  # Jump over 1-block rises or horizontal collisions.
-  if (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
+  # Jump over 1-block rises or horizontal collisions, and swim upward continuously when in water.
+  if view.inWater:
+    input.jump = true
+    input.sprint = false
+  elif (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
+    input.jump = true
+  elif not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
     input.jump = true
   # Gentle sidestep if wedged on a corner.
   if nav.stuckTicks > 14:
     input.strafe = if ((view.tick div 10) mod 2) == 0: 0.7'f32 else: -0.7'f32
   if nav.stuckTicks > MaxStuckTicks:
-    nav.failed = true
-    nav.failReason = "could not walk around an obstacle"
+    if anyY and dHoriz > 25.0:
+      nav.stuckTicks = 0
+      nav.waypoints.setLen(0)
+      nav.repathAt = 0
+    else:
+      nav.failed = true
+      nav.failReason = "I hit a dead end trying to get over there."
   false

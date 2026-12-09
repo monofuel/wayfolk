@@ -34,6 +34,8 @@ type
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
     onGround*, blocked*: bool
+    inWater*, headInWater*, inLava*, nearLava*, iceOverhead*: bool
+    lavaRepelX*, lavaRepelZ*: float64
     selectedSlot*: int
     hasLook*: bool
     look*: BlockPos
@@ -79,7 +81,7 @@ type
     items*: Table[string, int]
 
   TaskKind* = enum
-    tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkSmelt, tkCollectFurnace,
+    tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish
 
   EnchantPhase* = enum
@@ -338,6 +340,29 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     )
     result.lookFace = world.read[:uint8](slot + FolkLookFace)
     result.lookBlock = short(blockNames, world.read[:int32](slot + FolkLookBlock))
+
+  # Scan the local 9x5x9 block grid for immediate water/lava hazards (zero extra queries).
+  proc gridBlock(dx, dy, dz: int): string =
+    ## Read the short block name at a relative offset inside the actor's local snapshot grid.
+    let idx = (dx + 4) + (dz + 4) * GridWidth + (dy + 2) * GridWidth * GridDepth
+    short(blockNames, world.read[:int32](slot + FolkGrid + idx * 4))
+
+  result.headInWater = gridBlock(0, 1, 0) == "water"
+  result.inWater = gridBlock(0, 0, 0) == "water" or result.headInWater
+  result.iceOverhead = result.inWater and gridBlock(0, 2, 0) in ["ice", "packed_ice", "frosted_ice"]
+  result.inLava = gridBlock(0, 0, 0) == "lava" or gridBlock(0, 1, 0) == "lava" or gridBlock(0, -1, 0) == "lava"
+  for dy in -1 .. 1:
+    for dx in -2 .. 2:
+      for dz in -2 .. 2:
+        if gridBlock(dx, dy, dz) == "lava":
+          # Ignore lava safely capped under solid stone at dy = -1.
+          if dy == -1:
+            let above = gridBlock(dx, 0, dz)
+            if above notin ["", "air", "cave_air", "void_air", "lava", "water"]:
+              continue
+          result.nearLava = true
+          result.lavaRepelX -= dx.float64
+          result.lavaRepelZ -= dz.float64
 
   for i in 0 ..< InventorySize:
     let itemId = world.read[:int32](slot + FolkInventory + i * 8)

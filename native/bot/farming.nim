@@ -8,7 +8,7 @@ import
   ./[job_store, nav, types]
 
 const
-  CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots"]
+  CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
 
 proc seedForCrop(cropBlock: string): string =
   ## Map a Minecraft crop block ID to its planting item ID.
@@ -17,6 +17,7 @@ proc seedForCrop(cropBlock: string): string =
   of "carrots": "carrot"
   of "potatoes": "potato"
   of "beetroots": "beetroot_seeds"
+  of "sugar_cane": ""
   else: "wheat_seeds"
 
 proc harvestItemForCrop(cropBlock: string): string =
@@ -26,6 +27,7 @@ proc harvestItemForCrop(cropBlock: string): string =
   of "carrots": "carrot"
   of "potatoes": "potato"
   of "beetroots": "beetroot"
+  of "sugar_cane": "sugar_cane"
   else: "wheat"
 
 proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = false) =
@@ -68,15 +70,25 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of fmScan:
     task.candidates.setLen(0)
     task.candidateIdx = 0
+    let scanningCane = task.mineScanIdx < CropBlockTypes.len and CropBlockTypes[task.mineScanIdx] == "sugar_cane"
+    var allFound: seq[BlockPos]
     try:
       let doc = parseJson(reply)
       if doc{"rows"} != nil and doc["rows"].kind == JArray:
         for row in doc["rows"]:
-          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p notin task.skippedTrees:
-            task.candidates.add p
+          allFound.add (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
     except CatchableError:
       discard
+    for p in allFound:
+      if p in task.skippedTrees: continue
+      if scanningCane:
+        # Harvest only the 2nd stalk from the ground so the base block regrows and top stalk drops too.
+        let hasBelow = (p.x, p.y - 1, p.z) in allFound
+        let hasBelow2 = (p.x, p.y - 2, p.z) in allFound
+        if hasBelow and not hasBelow2:
+          task.candidates.add p
+      else:
+        task.candidates.add p
     if task.candidates.len == 0:
       inc task.mineScanIdx
       if task.mineScanIdx >= CropBlockTypes.len:
@@ -98,15 +110,19 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let doc = parseJson(reply)
       if doc{"ok"}.getBool():
         blk = doc{"block"}.getStr()
-        let age = doc{"age"}.getInt(-1)
-        let maxAge = doc{"maxAge"}.getInt(-1)
-        mature = age >= 0 and maxAge > 0 and age >= maxAge
+        if blk == "sugar_cane":
+          mature = true
+        else:
+          let age = doc{"age"}.getInt(-1)
+          let maxAge = doc{"maxAge"}.getInt(-1)
+          mature = age >= 0 and maxAge > 0 and age >= maxAge
     except CatchableError:
       discard
     if mature:
       task.farmCropPos = some(pos)
       task.farmSeedItem = seedForCrop(blk)
       task.targetItem = harvestItemForCrop(blk)
+      task.chopTicks = 0
       task.nav = initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 2.8)
       task.status = &"harvesting mature {blk}"
       task.farmPhase = fmWalk
@@ -217,15 +233,24 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
   of fmHarvest:
     let p = task.farmCropPos.get()
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    let req = %*{"action": "harvest", "x": p.x, "y": p.y, "z": p.z}
-    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+    if task.targetItem == "sugar_cane":
+      inc task.chopTicks
+      if view.hasLook and view.look == p and view.lookBlock == "sugar_cane":
+        input.mine = true
+      elif task.chopTicks > 3:
+        inc task.farmHarvested
+        task.pickupTicks = 0
+        task.farmPhase = fmPickup
+    else:
+      let req = %*{"action": "harvest", "x": p.x, "y": p.y, "z": p.z}
+      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of fmPickup:
     inc task.pickupTicks
     var bestDrop: Option[DropInfo]
     var bestDist = 5.0
     for d in view.drops:
-      if d.item in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds"]:
+      if d.item in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds", "sugar_cane"]:
         let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
         if dist < bestDist:
           bestDist = dist
@@ -238,7 +263,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.farmPhase = fmReplant
 
   of fmReplant:
-    if task.farmCropPos.isNone or view.countCarried(task.farmSeedItem) <= 0:
+    if task.farmCropPos.isNone or task.farmSeedItem == "" or view.countCarried(task.farmSeedItem) <= 0:
       if task.farmCropPos.isSome:
         task.skippedTrees.add task.farmCropPos.get()
       inc task.candidateIdx
@@ -270,7 +295,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     # Deposit surplus harvest (keep up to 8 edible carrots/potatoes for hunger/replanting).
     var depositItem = ""
     var depositCount = 0
-    for item in ["wheat", "beetroot", "carrot", "potato"]:
+    for item in ["wheat", "beetroot", "carrot", "potato", "sugar_cane"]:
       let have = view.countCarried(item)
       let keep = if item in ["carrot", "potato"]: 8 else: 0
       if have - keep > depositCount:

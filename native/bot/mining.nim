@@ -25,7 +25,7 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
   of "gold", "gold_ore", "raw_gold":
     (@["gold_ore", "deepslate_gold_ore"], "raw_gold", true, 2, -16, true)
   of "diamond", "diamond_ore", "diamonds":
-    (@["diamond_ore", "deepslate_diamond_ore"], "diamond", true, 2, -54, true)
+    (@["diamond_ore", "deepslate_diamond_ore"], "diamond", true, 2, -57, true)
   of "lapis", "lapis_lazuli", "lapis_ore":
     (@["lapis_ore", "deepslate_lapis_ore"], "lapis_lazuli", true, 1, 0, true)
   of "redstone", "redstone_ore":
@@ -33,7 +33,7 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
   of "obsidian":
     (@["obsidian"], "obsidian", true, 3, -54, true)
   of "bookshelf", "bookshelves", "book", "books":
-    (@["bookshelf"], "book", false, 0, 64, false)
+    (@["bookshelf"], "book", true, 0, -18, true)
   of "sugar_cane", "sugarcane", "cane":
     (@["sugar_cane"], "sugar_cane", false, 0, 64, false)
   of "sand":
@@ -63,11 +63,12 @@ proc isSoftDigBlock(name: string): bool =
 proc isAirLike(name: string): bool =
   ## Blocks that need no mining to walk through.
   name in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern",
-    "large_fern", "torch", "wall_torch", "glow_lichen", "rail", "cobweb"]
+    "large_fern", "torch", "wall_torch", "glow_lichen", "rail"]
 
 proc isShaftBuildingHazard(name: string): bool =
-  ## Player building blocks that a mine shaft must avoid, excluding our own torches and cobble bridges.
-  isBuildingBlock(name) and name notin ["torch", "wall_torch", "cobblestone", "cobbled_deepslate"]
+  ## Player building and farm blocks that a mine shaft must avoid, excluding our own torches and cobble bridges.
+  (isBuildingBlock(name) and name notin ["torch", "wall_torch", "cobblestone", "cobbled_deepslate"]) or
+    name in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "sugar_cane", "dirt_path"]
 
 proc parseRegionMap(reply: string): Table[BlockPos, string] =
   ## Parse a "x,y,z,block;..." region query reply into a coordinate table.
@@ -92,13 +93,15 @@ proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var A
       "deepslate_gold_ore", "redstone_ore", "deepslate_redstone_ore", "emerald_ore",
       "deepslate_emerald_ore", "obsidian"]
     let stoneSlot = view.findSlot("stone_pickaxe")
-    if diaSlot >= 0:
+    if blockName == "obsidian" and diaSlot >= 0:
       diaSlot
     elif not needsHighTier and blockName != "" and stoneSlot >= 0:
       stoneSlot
     else:
       let pk = view.findPickaxeOfTier(minTier)
-      if pk >= 0: pk else: view.findBestPickaxe()
+      if pk >= 0: pk
+      elif diaSlot >= 0: diaSlot
+      else: view.findBestPickaxe()
   if slot >= 0 and slot < 9 and view.selectedSlot != slot:
     input.selectSlot = slot.int8
   elif slot >= 9:
@@ -488,10 +491,11 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.minePhase = mnPickShaft
           task.status = &"picking a safe mine entrance to dig down to Y={task.mineTargetY} for {task.mineDropItem}"
         else:
-          # Already at ore depth — start branch-mining immediately!
+          # Already at ore depth — immediately scan for nearest vein/library to steer straight toward it!
           task.mineWaypoints = @[(floor(view.x).int, floor(view.y).int, floor(view.z).int)]
-          task.minePhase = mnShaftCheck
-          task.status = &"branch-mining at Y={floor(view.y).int} for {task.mineDropItem}"
+          task.mineScanIdx = 0
+          task.minePhase = mnBranchScan
+          task.status = &"scanning at Y={floor(view.y).int} for {task.mineDropItem}"
       else:
         task.finished = true
         task.ok = false
@@ -505,6 +509,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     let target = task.candidates[task.candidateIdx]
     let blocks = parseRegionMap(reply)
+    let miningObsidian = "obsidian" in task.mineBlocks
+    let waterOnTop = blocks.getOrDefault((target.x, target.y + 1, target.z)) == "water"
     var safe = true
     var exposed = false
     for dx in -1..1:
@@ -512,9 +518,15 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for dz in -1..1:
           let p: BlockPos = (target.x + dx, target.y + dy, target.z + dz)
           let b = blocks.getOrDefault(p)
-          if isUnsafeFluid(b) or (isBuildingBlock(b) and "bookshelf" notin task.mineBlocks):
+          if miningObsidian:
+            # Water-cooled obsidian is safe; lava directly underneath cools immediately when water sits on top.
+            if b == "lava" and not (waterOnTop and dx == 0 and dz == 0 and dy == -1):
+              safe = false
+            elif isBuildingBlock(b):
+              safe = false
+          elif isUnsafeFluid(b) or (isBuildingBlock(b) and "bookshelf" notin task.mineBlocks):
             safe = false
-          if abs(dx) + abs(dy) + abs(dz) == 1 and isAirLike(b):
+          if abs(dx) + abs(dy) + abs(dz) == 1 and (isAirLike(b) or (miningObsidian and b == "water")):
             exposed = true
     let underFeet = target.x == floor(view.x).int and target.z == floor(view.z).int and target.y == floor(view.y).int - 1
     if not safe or not exposed or underFeet:
@@ -552,35 +564,35 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if not hasSolid: continue
         let surf = blocks.getOrDefault((ox, gy, oz))
         if isUnsafeFluid(surf) or isBuildingBlock(surf) or
-           surf in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "ice", "bedrock"]:
+           surf in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "sugar_cane", "dirt_path", "ice", "bedrock"]:
           continue
-        # Require 3-block clearance from water/lava and 2-block clearance from buildings/farms.
+        # Require 3-block clearance from water/lava and 5-block clearance from buildings, roads, and farms.
         var bad = false
         for old in task.skippedTrees:
           if dist2(old.x.float64, old.z.float64, ox.float64, oz.float64) < 8.0:
             bad = true
             break
         if bad: continue
-        for dx in -3..3:
+        for dx in -5..5:
           if bad: break
-          for dz in -3..3:
+          for dz in -5..5:
             for dy in -2..3:
               let b = blocks.getOrDefault((ox + dx, gy + dy, oz + dz))
-              if isUnsafeFluid(b):
+              if abs(dx) <= 3 and abs(dz) <= 3 and isUnsafeFluid(b):
                 bad = true
                 break
-              if abs(dx) <= 2 and abs(dz) <= 2 and (isBuildingBlock(b) or b in ["farmland", "wheat", "carrots", "potatoes", "beetroots"]):
+              if isShaftBuildingHazard(b):
                 bad = true
                 break
         if bad: continue
         let d = dist2(view.x, view.z, ox.float64 + 0.5, oz.float64 + 0.5)
         for (ddx, ddz) in dirs:
-          # Make sure the first 4 steps in (ddx, ddz) are free of buildings/water.
+          # Make sure the first 6 steps in (ddx, ddz) are free of buildings, farms, and water.
           var dirBad = false
-          for s in 1..4:
+          for s in 1..6:
             for dy in -3..2:
               let b = blocks.getOrDefault((ox + ddx * s, gy + dy, oz + ddz * s))
-              if isBuildingBlock(b) or isUnsafeFluid(b):
+              if isShaftBuildingHazard(b) or isUnsafeFluid(b):
                 dirBad = true
                 break
             if dirBad: break
@@ -645,18 +657,23 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
     # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
+    # Hard floor at Y=-58 keeps full 3x4x3 fluid shell strictly lava-free while reaching peak diamond depth!
     # Also forbid 180-degree reversals while descending so we never undercut our own stairs!
-    var hazard = descending and task.mineLastDirX == -task.mineDirX and task.mineLastDirZ == -task.mineDirZ
+    var hazard = (not task.mineAscending and ny < -58) or
+      (descending and task.mineLastDirX == -task.mineDirX and task.mineLastDirZ == -task.mineDirZ)
     for dx in -1..1:
       if hazard: break
       for dz in -1..1:
         for dy in -1..3:
+          if not descending and not task.mineAscending and not steppingUp and dy == 3:
+            continue
           let p: BlockPos = (nx + dx, ny + dy, nz + dz)
           let b = blocks.getOrDefault(p)
           if isUnsafeFluid(b) or (dx == 0 and dz == 0 and dy in 0..2 and b == "bedrock"):
             hazard = true
             break
-          if p != (bx, by, bz) and isShaftBuildingHazard(b):
+          if p != (bx, by, bz) and isShaftBuildingHazard(b) and
+              "bookshelf" notin task.mineBlocks and not (task.mineAscending and by < 50):
             hazard = true
             break
     if hazard:
@@ -673,7 +690,14 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.mineTurns = 0
           task.mineAscending = false
           task.minePhase = mnFindChestOut
-        elif by < 55 and task.mineShaftRetries < 4:
+        elif by <= -45 and task.mineShaftRetries < 16:
+          # Deep underground surrounded by a Y=-55 lava lake: step up 2 blocks over the lava roof and continue!
+          inc task.mineShaftRetries
+          task.mineTargetY = min(-46, by + 2)
+          task.mineBypassSteps = 0
+          task.mineTurns = 0
+          task.status = &"climbing over deep lava pocket at Y={by}"
+        elif by < 55 and task.mineShaftRetries < 8:
           # Already underground: bypass horizontally around an aquifer/lava pocket and retry descent.
           inc task.mineShaftRetries
           task.mineBypassSteps = 10
@@ -722,6 +746,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     # - Horizontal branch: 2 high (by+1 down to by).
     task.clearCells.setLen(0)
     task.clearIdx = 0
+    # Immediately clear fallen gravel/sand at our own head/feet before anything else so we never suffocate.
+    for selfPos in [(bx, by + 1, bz), (bx, by, bz)]:
+      if not isAirLike(blocks.getOrDefault(selfPos)):
+        task.clearCells.add selfPos
     if task.mineAscending or steppingUp:
       let headAbove: BlockPos = (bx, by + 2, bz)
       if not isAirLike(blocks.getOrDefault(headAbove)):
@@ -773,6 +801,17 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
   of mnShaftBridge:
     task.mineBridgePos = none(BlockPos)
+    var ok = false
+    try: ok = parseJson(reply){"ok"}.getBool()
+    except CatchableError: discard
+    if not ok:
+      let oldX = task.mineDirX
+      task.mineDirX = -task.mineDirZ
+      task.mineDirZ = oldX
+      inc task.mineTurns
+      if task.mineTurns >= 4:
+        task.mineTurns = 0
+        task.mineBypassSteps = 2
     task.minePhase = mnShaftCheck
 
   of mnShaftTorch:
@@ -869,6 +908,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Advance resource and underground staircase/branch mining by one game tick.
+  if view.headInWater:
+    input.jump = true
   let carriedNow = view.countCarried(task.mineDropItem)
   if carriedNow > task.mineStartCount:
     task.mineGained = max(task.mineGained, carriedNow - task.mineStartCount)
@@ -1016,7 +1057,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if view.hasLook and view.look == p and not isAirLike(view.lookBlock):
       input.mine = true
     elif view.hasLook and not isAirLike(view.lookBlock) and lookDist < distP and
-        not isBuildingBlock(view.lookBlock) and not isUnsafeFluid(view.lookBlock) and view.lookBlock != "bedrock":
+        (not isBuildingBlock(view.lookBlock) or "bookshelf" in task.mineBlocks) and
+        not isUnsafeFluid(view.lookBlock) and view.lookBlock != "bedrock":
       # Break through a 1-block rock skin occluding our line of sight to the target ore!
       input.mine = true
     elif task.chopTicks > 6:
@@ -1024,7 +1066,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.skippedTrees.add p
       task.pickupTicks = 0
       task.minePhase = mnPickup
-    if task.chopTicks > 200:
+    let maxMineTicks = if "obsidian" in task.mineBlocks: 360 else: 200
+    if task.chopTicks > maxMineTicks:
       task.skippedTrees.add p
       inc task.candidateIdx
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
@@ -1135,6 +1178,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnShaftBridge:
+    # Always sneak while bridging over a cave drop so vanilla edge-clamping prevents falling.
+    input.sneak = true
     if task.mineBridgePos.isNone:
       task.minePhase = mnShaftCheck
       return
@@ -1149,6 +1194,22 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of mnShaftDig:
+    # Immediate lava-flee reflex: back out and retreat if lava appears in front or we take lava/fire damage.
+    if (view.hasLook and view.lookBlock in ["lava", "flowing_lava"]) or
+        (view.health < 18.0 and floor(view.y).int < 50):
+      input.mine = false
+      input.forward = -1.0'f32
+      input.jump = not view.onGround
+      if task.targetPos != (0, 0, 0) and task.targetPos notin task.skippedTrees:
+        task.skippedTrees.add task.targetPos
+      let oldX = task.mineDirX
+      task.mineDirX = -task.mineDirZ
+      task.mineDirZ = oldX
+      if view.health < 16.0:
+        transitionToSurfaceReturn(task, view, "fleeing lava — retreating to surface")
+      else:
+        task.minePhase = mnShaftCheck
+      return
     if task.clearIdx >= task.clearCells.len:
       let np = task.mineNextPos
       task.nav = initNav(np.x.float64 + 0.5, np.y.float64, np.z.float64 + 0.5, 0.35)
@@ -1159,13 +1220,17 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let lookName = if view.hasLook: view.lookBlock else: ""
     equipDigTool(view, lookName, task.mineMinTier, input)
     inc task.chopTicks
-    let hitTarget = view.hasLook and (view.look == c or view.look in task.clearCells) and not isAirLike(view.lookBlock)
+    let selfHead: BlockPos = (floor(view.x).int, floor(view.y).int + 1, floor(view.z).int)
+    let selfFeet: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
+    let hitTarget = view.hasLook and
+      (view.look == c or view.look in task.clearCells or view.look == selfHead or view.look == selfFeet) and
+      not isAirLike(view.lookBlock)
     if hitTarget:
       input.mine = true
       if task.chopTicks > 150:
         inc task.clearIdx
         task.chopTicks = 0
-    elif task.chopTicks > 5:
+    elif task.chopTicks > 10:
       inc task.clearIdx
       task.chopTicks = 0
 
@@ -1174,6 +1239,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     for d in view.drops:
       if d.item == task.mineDropItem and dist3(view.x, view.y, view.z, d.x, d.y, d.z) <= 3.5:
         aimAt(view, d.x, d.y, d.z, input)
+    if view.health < 18.0 and floor(view.y).int < 50:
+      # Taking underground environmental damage (e.g. flowing lava): back away immediately!
+      input.forward = -1.0'f32
+      input.jump = not view.onGround
+      transitionToSurfaceReturn(task, view, "fleeing underground hazard — retreating to surface")
+      return
     if stepNav(view, task.nav, input, outQuery):
       inc task.mineSteps
       task.mineTurns = 0
@@ -1183,10 +1254,20 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       let curPos: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
       if not task.mineAscending and task.mineSteps mod 4 == 0:
         task.mineWaypoints.add curPos
-      # Turn 90 degrees every 16 steps while descending/ascending on a 1-step flat landing (spiral
-      # staircase stays inside a 20x20 loaded-chunk footprint and never pinches at corners!).
-      let turnPeriod = if task.mineAscending or curPos.y > task.mineTargetY: 16 else: 35
-      if task.mineSteps mod turnPeriod == 0:
+      # While descending/ascending, turn 90 degrees every 16 steps on a 1-step flat landing.
+      # While branch-mining at ore depth, use an expanding spiral (30, 38, 46, 54, 62...) so
+      # tunnels NEVER loop back into already-mined corridors and always sweep fresh rock!
+      var shouldTurn = false
+      if task.mineAscending or curPos.y > task.mineTargetY:
+        shouldTurn = (task.mineSteps mod 16 == 0)
+      else:
+        var acc = 30
+        var seg = 30
+        while acc < task.mineSteps:
+          seg += 8
+          acc += seg
+        shouldTurn = (acc == task.mineSteps)
+      if shouldTurn:
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
         task.mineDirZ = oldX
@@ -1214,7 +1295,13 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.mineDirX = -task.mineDirZ
       task.mineDirZ = oldX
       inc task.mineTurns
-      if task.mineTurns >= 4:
+      let byNow = floor(view.y).int
+      if task.mineTurns >= 4 and not task.mineAscending and byNow <= -40 and task.mineTargetY != byNow:
+        # Flatten vertical steering instead of aborting an entire deep run!
+        task.mineTargetY = clamp(byNow, -56, -52)
+        task.mineTurns = 0
+        task.minePhase = mnShaftCheck
+      elif task.mineTurns >= 4:
         transitionToSurfaceReturn(task, view, "tunnel blocked — climbing back up")
       else:
         task.minePhase = mnShaftCheck
@@ -1247,8 +1334,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let bx = floor(view.x).int
     let by = floor(view.y).int
     let bz = floor(view.z).int
-    # Aim backward up the staircase so tossed stone lands behind us instead of getting picked back up.
+    # Aim backward up the staircase for 3 ticks so yaw settles before tossing stone behind us.
     aimAt(view, view.x - task.mineDirX.float64 * 3.0, view.y + 2.0, view.z - task.mineDirZ.float64 * 3.0, input)
+    inc task.chopTicks
+    if task.chopTicks < 3:
+      return
+    task.chopTicks = 0
     let req = %*{"action": "dropItem", "x": bx, "y": by, "z": bz, "item": junk, "count": 64}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 

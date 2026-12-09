@@ -65,7 +65,11 @@ import net.minecraft.world.phys.BlockHitResult;
 public class FolkPlayer extends ServerPlayer {
     private static final int SWING_EVERY_TICKS = 4;
     private static final String CHOSEN_NAME_TAG = "WayfolkChosenName";
+    private static final net.minecraft.server.level.TicketType<Integer> FOLK_CHUNK_TICKET =
+        net.minecraft.server.level.TicketType.create("wayfolk_chunk", Integer::compareTo);
     private GameProfile chosenProfile;
+    private net.minecraft.world.level.ChunkPos loadedChunkPos;
+    private ServerLevel loadedChunkLevel;
 
     /** Action slot written by Nim for this folk, or -1 before the first snapshot. */
     int slot = -1;
@@ -81,6 +85,7 @@ public class FolkPlayer extends ServerPlayer {
 
     @Override
     public net.minecraft.world.entity.Entity changeDimension(ServerLevel destination, net.minecraftforge.common.util.ITeleporter teleporter) {
+        clearChunkTicket();
         ServerLevel origin = serverLevel();
         var changed = super.changeDimension(destination, teleporter);
         // Connected players finish this handoff on their teleport acknowledgement.
@@ -191,10 +196,37 @@ public class FolkPlayer extends ServerPlayer {
 
     @Override
     public void tick() {
+        updateChunkTicket();
         applyActions();
         tickHungerUpkeep();
         super.tick();
         doTick();
+    }
+
+    @Override
+    public void onRemovedFromWorld() {
+        clearChunkTicket();
+        super.onRemovedFromWorld();
+    }
+
+    /** Keep a small 3-chunk radius loaded around this folk so overland exploration works unattended. */
+    private void updateChunkTicket() {
+        if (!isAlive()) return;
+        ServerLevel level = serverLevel();
+        var now = chunkPosition();
+        if (level == loadedChunkLevel && now.equals(loadedChunkPos)) return;
+        clearChunkTicket();
+        level.getChunkSource().addRegionTicket(FOLK_CHUNK_TICKET, now, 3, getId());
+        loadedChunkLevel = level;
+        loadedChunkPos = now;
+    }
+
+    private void clearChunkTicket() {
+        if (loadedChunkLevel != null && loadedChunkPos != null) {
+            loadedChunkLevel.getChunkSource().removeRegionTicket(FOLK_CHUNK_TICKET, loadedChunkPos, 3, getId());
+            loadedChunkLevel = null;
+            loadedChunkPos = null;
+        }
     }
 
     /** Automatically eat safe carried food when hungry or hurt, obeying vanilla pacing. */

@@ -13,12 +13,14 @@ proc clearTask*(task: var BotTask) =
   task = BotTask(kind: tkNone, status: "idle")
 
 proc startGoto*(task: var BotTask, view: ActorView, x, y, z: float64, radius = 1.5, recipient = "") =
-  ## Walk to a world coordinate within radius.
+  ## Walk to a world coordinate within radius (pass y <= -900 for overland surface XZ hikes).
+  let dist = dist2(view.x, view.z, x, z)
+  let budget = max(1200'i64, int64(dist * 18.0))
   task = BotTask(
     kind: tkGoto,
     status: &"walking to {x.int}, {y.int}, {z.int}",
     startedTick: view.tick,
-    deadlineTick: view.tick + 1200,
+    deadlineTick: view.tick + budget,
     nav: initNav(x, y, z, radius),
     goalX: x, goalY: y, goalZ: z, goalRadius: radius,
     replyRecipient: recipient
@@ -57,6 +59,31 @@ proc startPlaceBlock*(task: var BotTask, view: ActorView, pos: BlockPos, item: s
     targetPos: pos,
     targetItem: item,
     nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.2),
+    replyRecipient: recipient
+  )
+
+proc startUseHeld*(task: var BotTask, view: ActorView, pos: BlockPos, item: string, recipient = "") =
+  ## Walk within reach, aim at a target block, and trigger Survival.useHeld (e.g. scoop/pour bucket).
+  task = BotTask(
+    kind: tkUseHeld,
+    status: &"using {item} at {pos.x}, {pos.y}, {pos.z}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 600,
+    targetPos: pos,
+    targetItem: item,
+    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.2),
+    replyRecipient: recipient
+  )
+
+proc startDropItem*(task: var BotTask, view: ActorView, item: string, count = 64, recipient = "") =
+  ## Toss carried junk items away cleanly to free inventory space.
+  task = BotTask(
+    kind: tkDropItem,
+    status: &"dropping {count} {item}",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 120,
+    targetItem: item,
+    targetCount: clamp(count, 1, 64),
     replyRecipient: recipient
   )
 
@@ -118,6 +145,23 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
       task.ok = ok
       task.message = if ok: &"Placed {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
         else: &"Could not place {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
+  of tkUseHeld:
+    if kind == "path":
+      applyPathReply(task.nav, reply, view.tick)
+    elif kind == "useHeld":
+      let doc = (try: parseJson(reply) except CatchableError: newJObject())
+      let ok = doc{"ok"}.getBool()
+      let res = doc{"result"}.getStr()
+      let err = doc{"error"}.getStr()
+      task.finished = true
+      task.ok = ok
+      task.message = if ok: &"Used {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z} ({res})."
+        else: &"Could not use {task.targetItem}: {err}."
+  of tkDropItem:
+    if kind == "interact":
+      task.finished = true
+      task.ok = true
+      task.message = ""
   of tkChestTransfer:
     if kind == "path":
       applyPathReply(task.nav, reply, view.tick)
@@ -169,7 +213,18 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Step the active Nim task by one game tick.
-  if task.kind == tkNone or task.finished: return
+  if task.kind == tkNone or task.finished:
+    # Keep breathing in water and flee lava even while idle between tasks.
+    if view.inLava:
+      let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: 1.0
+      let fz = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelZ else: 0.0
+      input.yaw = radToDeg(arctan2(-fx, fz)).float32
+      input.forward = 1.0'f32
+      input.sprint = true
+      input.jump = true
+    elif view.inWater:
+      input.jump = true
+    return
 
   case task.kind
   of tkNone: discard
@@ -178,16 +233,16 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if view.tick >= task.deadlineTick:
       task.finished = true
       task.ok = false
-      task.message = "Timed out trying to reach the destination."
+      task.message = if task.replyRecipient != "": "Couldn't make it over there in time." else: ""
       return
     if stepNav(view, task.nav, input, outQuery):
       task.finished = true
       task.ok = true
-      task.message = "I'm here."
+      task.message = if task.replyRecipient != "": "Made it over." else: ""
     elif task.nav.failed:
       task.finished = true
       task.ok = false
-      task.message = task.nav.failReason
+      task.message = if task.replyRecipient != "": task.nav.failReason else: ""
 
   of tkFollow:
     var target: Option[PlayerInfo]
@@ -214,6 +269,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.ok = false
       task.message = "Timed out mining block."
       return
+    if view.headInWater:
+      input.jump = true
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if d > 4.2:
@@ -224,16 +281,24 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.message = "Could not reach that block."
       return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let toolSlot = view.findBestPickaxe()
+    if toolSlot >= 0 and toolSlot < 9 and view.selectedSlot != toolSlot:
+      input.selectSlot = toolSlot.int8
+    elif toolSlot >= 9:
+      input.swapFrom = toolSlot.int8
+      input.swapTo = 0
     inc task.chopTicks
     if view.hasLook and view.look == p and view.lookBlock != "air":
       input.mine = true
-    elif task.chopTicks > 5:
+    elif task.chopTicks > 12:
       task.finished = true
       task.ok = true
       task.message = &"Mined block at {p.x}, {p.y}, {p.z}."
 
   of tkPlace:
     if task.waitingQueryId != 0: return
+    if view.headInWater:
+      input.jump = true
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if d > 4.3:
@@ -241,6 +306,66 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": task.targetItem}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of tkUseHeld:
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = false
+      task.message = &"Timed out using {task.targetItem}."
+      return
+    if task.waitingQueryId != 0: return
+    if view.headInWater:
+      input.jump = true
+    let p = task.targetPos
+    let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d > 4.1:
+      discard stepNav(view, task.nav, input, outQuery)
+      if task.nav.failed:
+        task.finished = true
+        task.ok = false
+        task.message = &"Could not walk within reach of {p.x}, {p.y}, {p.z}."
+      return
+    let slot = view.findSlot(task.targetItem)
+    if slot < 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Not carrying {task.targetItem}."
+      return
+    if slot >= 9:
+      input.swapFrom = slot.int8
+      input.swapTo = 0
+      return
+    if view.selectedSlot != slot:
+      input.selectSlot = slot.int8
+    if task.targetItem == "flint_and_steel":
+      aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.98, p.z.float64 + 0.5, input)
+      inc task.chopTicks
+      if task.chopTicks == 4:
+        input.use = true
+      elif task.chopTicks >= 8:
+        task.finished = true
+        task.ok = true
+        task.message = &"Used flint_and_steel at {p.x}, {p.y}, {p.z}."
+      return
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    inc task.chopTicks
+    if task.chopTicks < 4:
+      return
+    let req = %*{"slot": slot, "item": task.targetItem}
+    outQuery = some(BotQueryReq(kind: "useHeld", payload: $req, radius: 0))
+
+  of tkDropItem:
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = false
+      task.message = ""
+      return
+    if task.waitingQueryId != 0: return
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    let req = %*{"action": "dropItem", "x": bx, "y": by, "z": bz, "item": task.targetItem, "count": task.targetCount}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of tkCraft:
@@ -277,6 +402,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of tkChestTransfer:
     if task.waitingQueryId != 0: return
+    if view.headInWater:
+      input.jump = true
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if d > 4.2:

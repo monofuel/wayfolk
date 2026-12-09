@@ -260,49 +260,36 @@ proc planSupplies(task: var BotTask, view: ActorView) =
   let freshNeeded = materialCounts(task.blueprint)
   var virtualHave = have
 
+  # Helper to withdraw up to `deficit` of `item` across chests while decrementing chest stock.
+  template withdrawFromChests(itemName: string, wantCount: int) =
+    var rem = wantCount - virtualHave.getOrDefault(itemName)
+    if rem > 0:
+      for i in 0 ..< task.chests.len:
+        if rem <= 0: break
+        let avail = task.chests[i].items.getOrDefault(itemName)
+        if avail > 0:
+          let take = min(rem, avail)
+          task.withdrawQueue.add (task.chests[i].pos, itemName, take)
+          task.chests[i].items[itemName] = avail - take
+          virtualHave[itemName] = virtualHave.getOrDefault(itemName) + take
+          rem -= take
+
   # 1. Queue withdrawals from ordinary nearby chests for directly needed non-plank items
   #    (planks are handled in step 3 so carried logs are used directly before hiking to chests).
   let planks = task.woodPrefix & "_planks"
   let logItem = task.woodPrefix & "_log"
   for item, req in freshNeeded:
     if item == planks: continue
-    var deficit = req - virtualHave.getOrDefault(item)
-    if deficit <= 0: continue
-    for c in task.chests:
-      if deficit <= 0: break
-      let avail = c.items.getOrDefault(item)
-      if avail > 0:
-        let take = min(deficit, avail)
-        task.withdrawQueue.add (c.pos, item, take)
-        virtualHave[item] = virtualHave.getOrDefault(item) + take
-        deficit -= take
+    withdrawFromChests(item, req)
 
   # 2a. Prioritize enchanting_table BEFORE bookshelves so the table always reserves its 1 book first.
   var extraPlanksNeeded = 0
   if freshNeeded.getOrDefault("enchanting_table") > virtualHave.getOrDefault("enchanting_table"):
     for (ing, cnt) in [("obsidian", 4), ("diamond", 2), ("book", 1)]:
-      var needIng = cnt - virtualHave.getOrDefault(ing)
-      if needIng > 0:
-        for c in task.chests:
-          if needIng <= 0: break
-          let avail = c.items.getOrDefault(ing)
-          if avail > 0:
-            let take = min(needIng, avail)
-            task.withdrawQueue.add (c.pos, ing, take)
-            virtualHave[ing] = virtualHave.getOrDefault(ing) + take
-            needIng -= take
+      withdrawFromChests(ing, cnt)
     if virtualHave.getOrDefault("book") < 1:
       for (ing, cnt) in [("paper", 3), ("leather", 1), ("sugar_cane", 3)]:
-        var needIng = cnt - virtualHave.getOrDefault(ing)
-        if needIng > 0:
-          for c in task.chests:
-            if needIng <= 0: break
-            let avail = c.items.getOrDefault(ing)
-            if avail > 0:
-              let take = min(needIng, avail)
-              task.withdrawQueue.add (c.pos, ing, take)
-              virtualHave[ing] = virtualHave.getOrDefault(ing) + take
-              needIng -= take
+        withdrawFromChests(ing, cnt)
       if virtualHave.getOrDefault("paper") < 3 and virtualHave.getOrDefault("sugar_cane") >= 3:
         task.craftQueue.add ("paper", 1)
         virtualHave["sugar_cane"] = virtualHave.getOrDefault("sugar_cane") - 3
@@ -335,42 +322,15 @@ proc planSupplies(task: var BotTask, view: ActorView) =
       task.craftQueue.add (item, batches)
       extraPlanksNeeded += batches * 6
     elif item == "furnace":
-      let cobbleHave = virtualHave.getOrDefault("cobblestone")
-      var cobbleNeed = deficit * 8 - cobbleHave
-      if cobbleNeed > 0:
-        for c in task.chests:
-          if cobbleNeed <= 0: break
-          let avail = c.items.getOrDefault("cobblestone")
-          if avail > 0:
-            let take = min(cobbleNeed, avail)
-            task.withdrawQueue.add (c.pos, "cobblestone", take)
-            virtualHave["cobblestone"] = virtualHave.getOrDefault("cobblestone") + take
-            cobbleNeed -= take
+      withdrawFromChests("cobblestone", deficit * 8)
       if virtualHave.getOrDefault("cobblestone") >= deficit * 8:
         task.craftQueue.add ("furnace", deficit)
     elif item == "bookshelf":
+      withdrawFromChests("book", deficit * 3)
       var booksNeed = deficit * 3 - virtualHave.getOrDefault("book")
       if booksNeed > 0:
-        for c in task.chests:
-          if booksNeed <= 0: break
-          let avail = c.items.getOrDefault("book")
-          if avail > 0:
-            let take = min(booksNeed, avail)
-            task.withdrawQueue.add (c.pos, "book", take)
-            virtualHave["book"] = virtualHave.getOrDefault("book") + take
-            booksNeed -= take
-      if booksNeed > 0:
         for (ing, mult) in [("leather", 1), ("paper", 3), ("sugar_cane", 3)]:
-          var needIng = booksNeed * mult - virtualHave.getOrDefault(ing)
-          if needIng > 0:
-            for c in task.chests:
-              if needIng <= 0: break
-              let avail = c.items.getOrDefault(ing)
-              if avail > 0:
-                let take = min(needIng, avail)
-                task.withdrawQueue.add (c.pos, ing, take)
-                virtualHave[ing] = virtualHave.getOrDefault(ing) + take
-                needIng -= take
+          withdrawFromChests(ing, booksNeed * mult)
         let paperFromCane = (virtualHave.getOrDefault("sugar_cane") div 3) * 3
         if paperFromCane > 0:
           task.craftQueue.add ("paper", paperFromCane div 3)
@@ -389,20 +349,10 @@ proc planSupplies(task: var BotTask, view: ActorView) =
 
   # For nether_portal, also pull or craft a flint_and_steel to ignite the frame!
   if task.buildingKind == "nether_portal" and virtualHave.getOrDefault("flint_and_steel") <= 0:
-    var gotIgniter = false
-    for c in task.chests:
-      if c.items.getOrDefault("flint_and_steel") > 0:
-        task.withdrawQueue.add (c.pos, "flint_and_steel", 1)
-        gotIgniter = true
-        break
-    if not gotIgniter:
-      for ing in ["iron_ingot", "flint"]:
-        if virtualHave.getOrDefault(ing) <= 0:
-          for c in task.chests:
-            if c.items.getOrDefault(ing) > 0:
-              task.withdrawQueue.add (c.pos, ing, 1)
-              virtualHave[ing] = virtualHave.getOrDefault(ing) + 1
-              break
+    withdrawFromChests("flint_and_steel", 1)
+    if virtualHave.getOrDefault("flint_and_steel") <= 0:
+      withdrawFromChests("iron_ingot", 1)
+      withdrawFromChests("flint", 1)
       if virtualHave.getOrDefault("iron_ingot") >= 1 and virtualHave.getOrDefault("flint") >= 1:
         task.craftQueue.add ("flint_and_steel", 1)
 
@@ -413,28 +363,11 @@ proc planSupplies(task: var BotTask, view: ActorView) =
   let carriedLogs = virtualHave.getOrDefault(logItem)
   if plankDeficit > 0 and carriedLogs * 4 < plankDeficit:
     # Pull extra planks from chests only when carried planks + logs aren't enough.
-    var pullNeed = plankDeficit - carriedLogs * 4
-    for c in task.chests:
-      if pullNeed <= 0: break
-      let avail = c.items.getOrDefault(planks)
-      if avail > 0:
-        let take = min(pullNeed, avail)
-        task.withdrawQueue.add (c.pos, planks, take)
-        virtualHave[planks] = virtualHave.getOrDefault(planks) + take
-        plankDeficit -= take
-        pullNeed -= take
+    withdrawFromChests(planks, totalPlanksNeeded - carriedLogs * 4)
+    plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
   if plankDeficit > 0:
     let logsForPlanks = (plankDeficit + 3) div 4
-    var logDeficit = logsForPlanks - virtualHave.getOrDefault(logItem)
-    if logDeficit > 0:
-      for c in task.chests:
-        if logDeficit <= 0: break
-        let avail = c.items.getOrDefault(logItem)
-        if avail > 0:
-          let take = min(logDeficit, avail)
-          task.withdrawQueue.add (c.pos, logItem, take)
-          virtualHave[logItem] = virtualHave.getOrDefault(logItem) + take
-          logDeficit -= take
+    withdrawFromChests(logItem, logsForPlanks)
     if logsForPlanks > 0:
       # Craft planks before crafting chests/tables/doors.
       task.craftQueue.insert((planks, logsForPlanks), 0)
@@ -812,10 +745,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     else:
       if task.buildingKind == "nether_portal" and view.findSlot("flint_and_steel") >= 0:
         let ec = entranceCenter(task.blueprint, task.buildFacing)
-        let ed = entranceDir(task.buildFacing)
-        let ix = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 1.5
-        let iz = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 1.5
-        task.nav = initNav(ix, float64(task.origin.y + 1), iz, 1.5)
+        let ix = (task.origin.x + ec.dx).float64 + 0.5
+        let iz = (task.origin.z + ec.dz).float64 + 0.5
+        task.nav = initNav(ix, float64(task.origin.y + 1), iz, 0.7)
         task.chopTicks = 0
         task.buildPhase = bsIgnitePortal
         task.status = "igniting the Nether portal"
@@ -838,11 +770,11 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
   var sx = tx.float64 + 0.5
   var sz = tz.float64 + 0.5
   if bp.name == "nether_portal":
-    # Stand right on the cobblestone base platform (dy = 0 -> feet at origin.y + 1) in front of the frame.
+    # Stand clearly in front of the frame (never on the dz=1 frame row itself) while keeping dy=5 inside 4.1 reach.
     let ec = entranceCenter(bp, facing)
     let ed = entranceDir(facing)
-    sx = (origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 0.6
-    sz = (origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 0.6
+    sx = (origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 1.1
+    sz = (origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 1.1
     return (sx, float64(origin.y + 1), sz)
   if cell.item.endsWith("_door"):
     let ed = entranceDir(facing)
@@ -1040,7 +972,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       else:
         task.finished = true
         task.ok = false
-        task.message = &"Couldn't build the {task.buildingKind}: missing building materials ({task.woodPrefix}_planks)."
+        task.message = &"Couldn't build the {task.buildingKind}: couldn't reach or place the required blocks."
       return
     let cell = task.blueprint.cells[task.placeIdx]
     let wx = (task.origin.x + cell.dx).float64 + 0.5
@@ -1058,15 +990,15 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.buildPhase = bsPlaceBlock
       return
     let stand = standingSpotFor(task.origin, task.blueprint, cell, task.buildFacing)
-    let goalX = if task.placeRetries > 0 and not mustStepOut: wx else: stand.x
-    let goalZ = if task.placeRetries > 0 and not mustStepOut: wz else: stand.z
-    let goalR = if mustStepOut: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
+    let goalX = if task.placeRetries > 0 and not mustStepOut and not feetInside: wx else: stand.x
+    let goalZ = if task.placeRetries > 0 and not mustStepOut and not feetInside: wz else: stand.z
+    let goalR = if mustStepOut or feetInside: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
     if dist2(task.nav.targetX, task.nav.targetZ, goalX, goalZ) > 0.5 or task.nav.radius == 0:
       task.nav = initNav(goalX, stand.y, goalZ, goalR)
     if stepNav(view, task.nav, input, outQuery):
       if dist <= 4.35 and not feetInside and not mustStepOut:
         task.buildPhase = bsPlaceBlock
-      elif mustStepOut:
+      elif mustStepOut or feetInside:
         task.nav = initNav(stand.x, stand.y, stand.z, 0.5)
       else:
         # Still out of reach from stand — walk directly closer to the target cell.
@@ -1117,8 +1049,10 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let oy = (task.origin.y + obsCell[1]).float64 + 0.98
     let oz = (task.origin.z + obsCell[2]).float64 + 0.5
     let d = dist3(view.x, view.y + EyeHeight, view.z, ox, oy, oz)
-    if d > 3.8:
+    # Must stand at least at origin.y + 1 (on the pad) so eyes look DOWN onto the top face of the bottom obsidian bar.
+    if d > 3.2 or view.y + EyeHeight < oy + 0.35:
       discard stepNav(view, task.nav, input, outQuery)
+      return
     aimAt(view, ox, oy, oz, input)
     inc task.chopTicks
     if task.chopTicks in [4, 8, 12]:

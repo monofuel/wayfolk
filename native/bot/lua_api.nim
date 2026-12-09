@@ -199,6 +199,24 @@ proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotUseItemAt(L: PState): cint {.cdecl.} =
+  ## bot.use_item_at(x, y, z, item) -> walk within reach, aim at block, and use held item (e.g. bucket).
+  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let item = L.toString(4)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startUseHeld(cur.task, cur.lastView, pos, item, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotDropItem(L: PState): cint {.cdecl.} =
+  ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
+  let item = L.toString(1)
+  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 64
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startDropItem(cur.task, cur.lastView, item, count, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotChestPut(L: PState): cint {.cdecl.} =
   ## bot.chest_put(x, y, z, item, [count]) -> deposit items into an ordinary chest.
   let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -296,6 +314,8 @@ proc registerBotApi*(L: PState) =
   L.setFn("cancel_all", luaBotCancelAll)
   L.setFn("mine_block", luaBotMineBlock)
   L.setFn("place_block", luaBotPlaceBlock)
+  L.setFn("use_item_at", luaBotUseItemAt)
+  L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)
   L.setFn("task", luaBotTask)
