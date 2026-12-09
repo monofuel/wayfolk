@@ -653,6 +653,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             hazard = true
             break
     if hazard:
+      if task.targetPos != (0, 0, 0) and task.targetPos notin task.skippedTrees:
+        # Don't keep oscillating toward a vein behind a lava lake or aquifer — skip it and find another!
+        task.skippedTrees.add task.targetPos
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
       task.mineDirZ = oldX
@@ -782,7 +785,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if doc{"rows"} != nil and doc["rows"].kind == JArray:
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p in task.skippedTrees or p.y < -58 or abs(p.y - by) > 4: continue
+          if p in task.skippedTrees or p.y < -54 or abs(p.y - by) > 4: continue
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
           if d < bestDist:
             bestDist = d
@@ -791,6 +794,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       discard
     if bestOre.isSome:
       let ore = bestOre.get()
+      task.targetPos = ore
       let dx = ore.x - bx
       let dz = ore.z - bz
       if abs(dx) >= abs(dz) and dx != 0:
@@ -799,7 +803,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       elif dz != 0:
         task.mineDirX = 0
         task.mineDirZ = (if dz > 0: 1 else: -1)
-      task.mineTargetY = clamp(ore.y, -58, 60)
+      task.mineTargetY = clamp(ore.y, -54, 60)
       task.status = &"tunneling toward {task.mineDropItem} vein at {ore.x}, {ore.y}, {ore.z}"
     else:
       inc task.mineScanIdx
@@ -1210,14 +1214,14 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnShaftDropJunk:
     var junk = ""
-    for candidate in ["diorite", "granite", "andesite", "tuff", "dirt", "gravel"]:
-      if candidate != task.mineDropItem and view.countCarried(candidate) > 0:
-        junk = candidate
+    for stone in ["cobbled_deepslate", "cobblestone"]:
+      if stone != task.mineDropItem and view.countCarried(stone) > 128:
+        junk = stone
         break
     if junk == "":
-      for stone in ["cobblestone", "cobbled_deepslate"]:
-        if stone != task.mineDropItem and view.countCarried(stone) > 128:
-          junk = stone
+      for candidate in ["diorite", "granite", "andesite", "tuff", "dirt", "gravel"]:
+        if candidate != task.mineDropItem and view.countCarried(candidate) > 0:
+          junk = candidate
           break
     if junk == "":
       task.minePhase = mnShaftCheck
