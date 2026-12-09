@@ -187,11 +187,30 @@ proc netherPortalBlueprint*(): Blueprint =
   result.addCell(3, 5, 1, "cobblestone")
   result.sortBlueprint()
 
+proc pastureBlueprint*(wood = "oak"): Blueprint =
+  ## Build a 9x2x9 fenced livestock pasture with a front fence gate and corner torches.
+  let fence = wood & "_fence"
+  let gate = wood & "_fence_gate"
+  result = Blueprint(name: "pasture", width: 9, height: 2, depth: 9)
+  for dx in 0..8:
+    for dz in 0..8:
+      let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
+      if not edge: continue
+      if dz == 0 and dx == 4:
+        result.addCell(dx, 0, dz, gate, "south")
+      else:
+        result.addCell(dx, 0, dz, fence)
+  for (dx, dz) in [(0, 0), (8, 0), (0, 8), (8, 8)]:
+    result.addCell(dx, 1, dz, "torch")
+  result.sortBlueprint()
+
 proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
   ## Map a friendly building kind name to one of the built-in blueprints.
   let k = kind.strip().toLowerAscii().replace(" ", "_")
   if "portal" in k or "nether" in k:
     netherPortalBlueprint()
+  elif "pasture" in k or "pen" in k or "barn" in k or "livestock" in k:
+    pastureBlueprint(wood)
   elif "enchant" in k or "library" in k:
     enchantingBuildingBlueprint(wood)
   elif "storage" in k or "shed" in k or "warehouse" in k:

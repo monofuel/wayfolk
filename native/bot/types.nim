@@ -83,11 +83,21 @@ type
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
-    tkVisitNether
+    tkVisitNether, tkTendLivestock
 
   NetherPhase* = enum
     ntCheckDim, ntFindPortal, ntEnterPortal, ntNetherFindPortal, ntNetherRegion,
     ntNetherStepOut, ntReturnPortal, ntReturnHome
+
+  LivestockEntry* = object
+    id*: int
+    kind*: string
+    x*, y*, z*: float64
+    named*, leashed*, baby*, inLove*: bool
+
+  LivestockPhase* = enum
+    lvCheckChests, lvWalkChest, lvWithdraw, lvScan, lvWalkAnimal, lvInteractAnimal,
+    lvLurePasture, lvPickupDrops, lvFindChestOut, lvWalkChestOut, lvDepositOut
 
   EnchantPhase* = enum
     enCheckSurvival, enCheckChests, enFindTable, enFindCraftTable,
@@ -237,6 +247,15 @@ type
     netherArrivalPos*: BlockPos
     netherWaitTicks*: int
     netherLastPollTick*: int64
+    # Livestock care & pasture herding
+    livestockPhase*: LivestockPhase
+    livestockHerd*: bool
+    livestockSpecies*: string
+    livestockPasturePos*: BlockPos
+    livestockSeen*: seq[LivestockEntry]
+    livestockTarget*: LivestockEntry
+    livestockHandledIds*: seq[int]
+    livestockBred*, livestockHerded*, livestockSheared*: int
     # Completion / announcement
     finished*: bool
     ok*: bool

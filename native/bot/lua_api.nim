@@ -226,6 +226,23 @@ proc luaBotVisitNether(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotBreedAnimals(L: PState): cint {.cdecl.} =
+  ## bot.breed_animals([species]) -> feed eligible livestock pairs below the population cap and shear sheep.
+  let species = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startLivestockCare(cur.task, cur.lastView, species, none(BlockPos), recip)
+  L.pushbool(true)
+  1
+
+proc luaBotHerdAnimals(L: PState): cint {.cdecl.} =
+  ## bot.herd_animals(x, y, z, [species]) -> lure nearby cows, sheep, or chickens into the pasture at (x, y, z).
+  let pos: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  let species = if L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startLivestockCare(cur.task, cur.lastView, species, some(pos), recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -335,6 +352,8 @@ proc registerBotApi*(L: PState) =
   L.setFn("use_item_at", luaBotUseItemAt)
   L.setFn("light_portal", luaBotLightPortal)
   L.setFn("visit_nether", luaBotVisitNether)
+  L.setFn("breed_animals", luaBotBreedAnimals)
+  L.setFn("herd_animals", luaBotHerdAnimals)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

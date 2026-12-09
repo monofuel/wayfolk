@@ -195,6 +195,12 @@ public class FolkPlayer extends ServerPlayer {
     private int eatCooldown;
 
     @Override
+    public void die(net.minecraft.world.damagesource.DamageSource source) {
+        Folks.recordDeath(this);
+        super.die(source);
+    }
+
+    @Override
     public void tick() {
         updateChunkTicket();
         applyActions();
@@ -293,6 +299,10 @@ public class FolkPlayer extends ServerPlayer {
         setJumping(actions.get(a + Bridge.ACTION_JUMP) != 0);
         setSprinting(actions.get(a + Bridge.ACTION_SPRINT) != 0);
         setShiftKeyDown(actions.get(a + Bridge.ACTION_SNEAK) != 0);
+        if (getVehicle() instanceof net.minecraft.world.entity.vehicle.Boat boat) {
+            boat.setInput(strafe > 0.1f, strafe < -0.1f, forward > 0.1f, forward < -0.1f);
+            boat.setYRot(yaw);
+        }
 
         int swapFrom = actions.get(a + Bridge.ACTION_SWAP_FROM);
         int swapTo = actions.get(a + Bridge.ACTION_SWAP_TO);
@@ -560,8 +570,10 @@ public class FolkPlayer extends ServerPlayer {
                     case "placeOrdinaryBlock" -> PlacementInteraction.place(this, level, target, pos, request.getAsJsonObject("placement"));
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
                     case "dropItem" -> result.addProperty("dropped", dropCarriedItem(request));
-                    case "enchant" -> enchantAtTable(level, pos, request, result);
-                    case "equipArmor" -> result.addProperty("equipped", equipBestArmor());
+                    case "enchant" -> EnchantingActions.enchantAtTable(this, level, pos, request, result);
+                    case "equipArmor" -> result.addProperty("equipped", EnchantingActions.equipBestArmor(this));
+                    case "till" -> useToolOnBlock(level, pos, net.minecraft.world.item.HoeItem.class, "hoe");
+                    case "path" -> useToolOnBlock(level, pos, net.minecraft.world.item.ShovelItem.class, "shovel");
                     case "harvest" -> {
                         if (!(state.getBlock() instanceof CropBlock crop) || !crop.isMaxAge(state)) {
                             throw new IllegalArgumentException("crop is not mature");
@@ -953,160 +965,29 @@ public class FolkPlayer extends ServerPlayer {
         return dropped;
     }
 
-    /**
-     * Enchants a carried unenchanted item at an adjacent enchanting table using
-     * real vanilla bookshelf power, enchantment seed, lapis lazuli, and XP levels.
-     */
-    private void enchantAtTable(ServerLevel level, BlockPos pos, JsonObject request, JsonObject result) {
-        if (!level.getBlockState(pos).is(Blocks.ENCHANTING_TABLE)) {
-            throw new IllegalArgumentException("enchanting table is missing");
-        }
-        if (!request.has("item")) throw new IllegalArgumentException("enchant requires item");
-        String itemName = request.get("item").getAsString();
-        ResourceLocation id = ResourceLocation.tryParse(itemName.contains(":") ? itemName : "minecraft:" + itemName);
-        if (id == null) throw new IllegalArgumentException("unknown enchant item");
-        Item targetItem = BuiltInRegistries.ITEM.get(id);
-        if (targetItem == Items.AIR) throw new IllegalArgumentException("unknown enchant item");
-
+    /** Uses a carried hoe or shovel on the top face of a ground block (tilling farmland or creating dirt_path). */
+    private void useToolOnBlock(ServerLevel level, BlockPos pos, Class<?> toolClass, String toolLabel) {
         Inventory inv = getInventory();
-        int itemSlot = -1;
+        int slot = -1;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
-            if (!s.isEmpty() && s.is(targetItem) && !s.isEnchanted() && (s.isEnchantable() || s.is(Items.BOOK))) {
-                itemSlot = i;
+            if (!s.isEmpty() && toolClass.isInstance(s.getItem())) {
+                slot = i;
                 break;
             }
         }
-        if (itemSlot < 0) throw new IllegalArgumentException("no unenchanted " + itemName + " in inventory");
-
-        int lapisHave = 0;
-        for (int i = 0; i < inv.items.size(); i++) {
-            ItemStack s = inv.items.get(i);
-            if (s.is(Items.LAPIS_LAZULI)) lapisHave += s.getCount();
+        if (slot < 0) throw new IllegalArgumentException("missing " + toolLabel + " in inventory");
+        if (slot >= Inventory.getSelectionSize()) {
+            ItemStack swap = inv.items.get(0);
+            inv.items.set(0, inv.items.get(slot));
+            inv.items.set(slot, swap);
+            slot = 0;
         }
-
-        int bookshelfPower = 0;
-        for (BlockPos offset : net.minecraft.world.level.block.EnchantmentTableBlock.BOOKSHELF_OFFSETS) {
-            if (net.minecraft.world.level.block.EnchantmentTableBlock.isValidBookShelf(level, pos, offset)) {
-                bookshelfPower++;
-            }
-        }
-        bookshelfPower = Math.min(15, bookshelfPower);
-
-        ItemStack stack = inv.items.get(itemSlot);
-        var random = net.minecraft.util.RandomSource.create(getEnchantmentSeed());
-        int[] costs = new int[3];
-        for (int s = 0; s < 3; s++) {
-            int c = net.minecraft.world.item.enchantment.EnchantmentHelper.getEnchantmentCost(random, s, bookshelfPower, stack);
-            costs[s] = c < s + 1 ? 0 : c;
-        }
-
-        int chosen = -1;
-        int requestedSlot = request.has("slot") ? request.get("slot").getAsInt() : -1;
-        if (requestedSlot >= 0 && requestedSlot <= 2) {
-            if (costs[requestedSlot] > 0 && experienceLevel >= costs[requestedSlot] && lapisHave >= requestedSlot + 1) {
-                chosen = requestedSlot;
-            }
-        } else {
-            for (int s = 2; s >= 0; s--) {
-                if (costs[s] > 0 && experienceLevel >= costs[s] && lapisHave >= s + 1) {
-                    chosen = s;
-                    break;
-                }
-            }
-        }
-        result.addProperty("bookshelves", bookshelfPower);
-        result.addProperty("experienceLevel", experienceLevel);
-        result.addProperty("lapis", lapisHave);
-        if (chosen < 0) {
-            int minCost = costs[0] > 0 ? costs[0] : 1;
-            throw new IllegalArgumentException("need at least " + minCost + " XP levels and 1 lapis_lazuli (have "
-                + experienceLevel + " XP, " + lapisHave + " lapis)");
-        }
-
-        int lapisCost = chosen + 1;
-        var enchantRandom = net.minecraft.util.RandomSource.create(getEnchantmentSeed() + chosen);
-        var applied = net.minecraft.world.item.enchantment.EnchantmentHelper.selectEnchantment(
-            enchantRandom, stack, costs[chosen], false);
-        if (applied.isEmpty()) throw new IllegalStateException("no valid enchantments rolled for " + itemName);
-
-        // Consume lapis lazuli cleanly from survival inventory.
-        int lapisLeft = lapisCost;
-        for (int i = 0; i < inv.items.size() && lapisLeft > 0; i++) {
-            ItemStack s = inv.items.get(i);
-            if (!s.is(Items.LAPIS_LAZULI)) continue;
-            int take = Math.min(lapisLeft, s.getCount());
-            s.shrink(take);
-            lapisLeft -= take;
-        }
-
-        ItemStack out = stack;
-        if (stack.is(Items.BOOK)) {
-            stack.shrink(1);
-            out = new ItemStack(Items.ENCHANTED_BOOK);
-            for (var inst : applied) {
-                net.minecraft.world.item.EnchantedBookItem.addEnchantment(out, inst);
-            }
-            if (!inv.add(out)) drop(out, false, true);
-        } else {
-            for (var inst : applied) {
-                out.enchant(inst.enchantment, inst.level);
-            }
-        }
-        onEnchantmentPerformed(out, lapisCost);
-        inv.setChanged();
+        inv.selected = slot;
+        BlockHitResult hit = new BlockHitResult(
+            net.minecraft.world.phys.Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false);
+        gameMode.useItemOn(this, level, inv.getItem(slot), InteractionHand.MAIN_HAND, hit);
         swing(InteractionHand.MAIN_HAND, true);
-        level.playSound(null, pos, net.minecraft.sounds.SoundEvents.ENCHANTMENT_TABLE_USE,
-            net.minecraft.sounds.SoundSource.BLOCKS, 1.0f, level.random.nextFloat() * 0.1f + 0.9f);
-
-        JsonArray names = new JsonArray();
-        for (var inst : applied) {
-            var key = BuiltInRegistries.ENCHANTMENT.getKey(inst.enchantment);
-            names.add((key != null ? key.getPath() : "enchant") + " " + inst.level);
-        }
-        result.addProperty("slot", chosen);
-        result.addProperty("levelCost", costs[chosen]);
-        result.addProperty("lapisSpent", lapisCost);
-        result.add("enchantments", names);
-    }
-
-    /** Equips the strongest carried armor pieces (preferring enchanted & higher defense). */
-    private int equipBestArmor() {
-        Inventory inv = getInventory();
-        int equipped = 0;
-        for (var eqSlot : new net.minecraft.world.entity.EquipmentSlot[]{
-                net.minecraft.world.entity.EquipmentSlot.HEAD,
-                net.minecraft.world.entity.EquipmentSlot.CHEST,
-                net.minecraft.world.entity.EquipmentSlot.LEGS,
-                net.minecraft.world.entity.EquipmentSlot.FEET}) {
-            ItemStack current = getItemBySlot(eqSlot);
-            int curScore = armorScore(current);
-            int bestIdx = -1;
-            int bestScore = curScore;
-            for (int i = 0; i < inv.items.size(); i++) {
-                ItemStack cand = inv.items.get(i);
-                if (cand.isEmpty() || !(cand.getItem() instanceof net.minecraft.world.item.ArmorItem armor)) continue;
-                if (armor.getEquipmentSlot() != eqSlot) continue;
-                int score = armorScore(cand);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestIdx = i;
-                }
-            }
-            if (bestIdx >= 0) {
-                ItemStack next = inv.items.get(bestIdx).copy();
-                inv.items.set(bestIdx, current.copy());
-                setItemSlot(eqSlot, next);
-                equipped++;
-            }
-        }
-        if (equipped > 0) inv.setChanged();
-        return equipped;
-    }
-
-    private static int armorScore(ItemStack stack) {
-        if (stack.isEmpty() || !(stack.getItem() instanceof net.minecraft.world.item.ArmorItem armor)) return -1;
-        return armor.getDefense() * 10 + (stack.isEnchanted() ? 50 : 0) + (int) (armor.getToughness() * 5);
     }
 
     /**

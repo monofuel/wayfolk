@@ -1,0 +1,174 @@
+## Supply planning and chest/crafting accounting for the survival blueprint builder.
+
+import
+  std/[strformat, strutils, tables],
+  ./[blueprints, nav, types]
+
+proc planSupplies*(task: var BotTask, view: ActorView) =
+  ## Determine withdrawals from ordinary chests and crafting steps needed for the blueprint.
+  task.withdrawQueue.setLen(0)
+  task.craftQueue.setLen(0)
+  var have: Table[string, int]
+  for entry in view.inventory:
+    have[entry.item] = have.getOrDefault(entry.item) + entry.count
+
+  # Also see if any ordinary chest holds planks of another wood species so we adapt seamlessly.
+  if have.getOrDefault(task.woodPrefix & "_planks") == 0:
+    for c in task.chests:
+      for item, count in c.items:
+        if item.endsWith("_planks") and count >= 16:
+          let prefix = item[0 ..< item.len - "_planks".len]
+          if prefix != task.woodPrefix:
+            task.woodPrefix = prefix
+            task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, prefix), task.buildFacing)
+            break
+
+  let freshNeeded = materialCounts(task.blueprint)
+  var virtualHave = have
+
+  template withdrawFromChests(itemName: string, wantCount: int) =
+    var rem = wantCount - virtualHave.getOrDefault(itemName)
+    if rem > 0:
+      for i in 0 ..< task.chests.len:
+        if rem <= 0: break
+        let avail = task.chests[i].items.getOrDefault(itemName)
+        if avail > 0:
+          let take = min(rem, avail)
+          task.withdrawQueue.add (task.chests[i].pos, itemName, take)
+          task.chests[i].items[itemName] = avail - take
+          virtualHave[itemName] = virtualHave.getOrDefault(itemName) + take
+          rem -= take
+
+  let planks = task.woodPrefix & "_planks"
+  let logItem = task.woodPrefix & "_log"
+  for item, req in freshNeeded:
+    if item == planks: continue
+    withdrawFromChests(item, req)
+
+  var extraPlanksNeeded = 0
+  var extraSticksNeeded = 0
+
+  # Prioritize enchanting_table BEFORE bookshelves so the table always reserves its 1 book first.
+  if freshNeeded.getOrDefault("enchanting_table") > virtualHave.getOrDefault("enchanting_table"):
+    for (ing, cnt) in [("obsidian", 4), ("diamond", 2), ("book", 1)]:
+      withdrawFromChests(ing, cnt)
+    if virtualHave.getOrDefault("book") < 1:
+      for (ing, cnt) in [("paper", 3), ("leather", 1), ("sugar_cane", 3)]:
+        withdrawFromChests(ing, cnt)
+      if virtualHave.getOrDefault("paper") < 3 and virtualHave.getOrDefault("sugar_cane") >= 3:
+        task.craftQueue.add ("paper", 1)
+        virtualHave["sugar_cane"] = virtualHave.getOrDefault("sugar_cane") - 3
+        virtualHave["paper"] = virtualHave.getOrDefault("paper") + 3
+      if virtualHave.getOrDefault("paper") >= 3 and virtualHave.getOrDefault("leather") >= 1:
+        task.craftQueue.add ("book", 1)
+        virtualHave["paper"] = virtualHave.getOrDefault("paper") - 3
+        virtualHave["leather"] = virtualHave.getOrDefault("leather") - 1
+        virtualHave["book"] = virtualHave.getOrDefault("book") + 1
+    if virtualHave.getOrDefault("obsidian") >= 4 and virtualHave.getOrDefault("diamond") >= 2 and
+        virtualHave.getOrDefault("book") >= 1:
+      task.craftQueue.add ("enchanting_table", 1)
+      virtualHave["obsidian"] = virtualHave.getOrDefault("obsidian") - 4
+      virtualHave["diamond"] = virtualHave.getOrDefault("diamond") - 2
+      virtualHave["book"] = virtualHave.getOrDefault("book") - 1
+
+  # Plan crafting for wood items (planks, crafting_table, chest, door, fence, fence_gate), furnace, and bookshelves.
+  for item, req in freshNeeded:
+    if item == "enchanting_table": continue
+    let deficit = req - virtualHave.getOrDefault(item)
+    if deficit <= 0: continue
+    if item == "crafting_table":
+      task.craftQueue.add ("crafting_table", deficit)
+      extraPlanksNeeded += deficit * 4
+    elif item == "chest":
+      task.craftQueue.add ("chest", deficit)
+      extraPlanksNeeded += deficit * 8
+    elif item.endsWith("_door"):
+      let batches = (deficit + 2) div 3
+      task.craftQueue.add (item, batches)
+      extraPlanksNeeded += batches * 6
+    elif item.endsWith("_fence_gate"):
+      task.craftQueue.add (item, deficit)
+      extraPlanksNeeded += deficit * 2
+      extraSticksNeeded += deficit * 4
+    elif item.endsWith("_fence"):
+      let batches = (deficit + 2) div 3
+      task.craftQueue.add (item, batches)
+      extraPlanksNeeded += batches * 4
+      extraSticksNeeded += batches * 2
+    elif item == "furnace":
+      withdrawFromChests("cobblestone", deficit * 8)
+      if virtualHave.getOrDefault("cobblestone") >= deficit * 8:
+        task.craftQueue.add ("furnace", deficit)
+    elif item == "bookshelf":
+      withdrawFromChests("book", deficit * 3)
+      var booksNeed = deficit * 3 - virtualHave.getOrDefault("book")
+      if booksNeed > 0:
+        for (ing, mult) in [("leather", 1), ("paper", 3), ("sugar_cane", 3)]:
+          withdrawFromChests(ing, booksNeed * mult)
+        let paperFromCane = (virtualHave.getOrDefault("sugar_cane") div 3) * 3
+        if paperFromCane > 0:
+          task.craftQueue.add ("paper", paperFromCane div 3)
+          virtualHave["sugar_cane"] = virtualHave.getOrDefault("sugar_cane") - paperFromCane
+          virtualHave["paper"] = virtualHave.getOrDefault("paper") + paperFromCane
+        let craftBooks = min(booksNeed, min(virtualHave.getOrDefault("leather"), virtualHave.getOrDefault("paper") div 3))
+        if craftBooks > 0:
+          task.craftQueue.add ("book", craftBooks)
+          virtualHave["leather"] = virtualHave.getOrDefault("leather") - craftBooks
+          virtualHave["paper"] = virtualHave.getOrDefault("paper") - craftBooks * 3
+          virtualHave["book"] = virtualHave.getOrDefault("book") + craftBooks
+      let craftShelves = min(deficit, virtualHave.getOrDefault("book") div 3)
+      if craftShelves > 0:
+        task.craftQueue.add ("bookshelf", craftShelves)
+        extraPlanksNeeded += craftShelves * 6
+
+  # Craft sticks before fences/gates if needed.
+  if extraSticksNeeded > 0:
+    withdrawFromChests("stick", extraSticksNeeded)
+    let stickDeficit = extraSticksNeeded - virtualHave.getOrDefault("stick")
+    if stickDeficit > 0:
+      let stickBatches = (stickDeficit + 3) div 4
+      task.craftQueue.insert(("stick", stickBatches), 0)
+      extraPlanksNeeded += stickBatches * 2
+
+  # For nether_portal, also pull or craft a flint_and_steel to ignite the frame.
+  if task.buildingKind == "nether_portal" and virtualHave.getOrDefault("flint_and_steel") <= 0:
+    withdrawFromChests("flint_and_steel", 1)
+    if virtualHave.getOrDefault("flint_and_steel") <= 0:
+      withdrawFromChests("iron_ingot", 1)
+      withdrawFromChests("flint", 1)
+      if virtualHave.getOrDefault("iron_ingot") >= 1 and virtualHave.getOrDefault("flint") >= 1:
+        task.craftQueue.add ("flint_and_steel", 1)
+
+  # Account for planks needed directly + for crafted wood items (prefer carried logs first).
+  let totalPlanksNeeded = freshNeeded.getOrDefault(planks) + extraPlanksNeeded
+  var plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
+  let carriedLogs = virtualHave.getOrDefault(logItem)
+  if plankDeficit > 0 and carriedLogs * 4 < plankDeficit:
+    withdrawFromChests(planks, totalPlanksNeeded - carriedLogs * 4)
+    plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
+  if plankDeficit > 0:
+    let logsForPlanks = (plankDeficit + 3) div 4
+    withdrawFromChests(logItem, logsForPlanks)
+    if logsForPlanks > 0:
+      task.craftQueue.insert((planks, logsForPlanks), 0)
+
+  let totalLogsInQueue = if plankDeficit > 0: (plankDeficit + 3) div 4 else: 0
+  let logsAvailable = virtualHave.getOrDefault(logItem)
+  if totalLogsInQueue > logsAvailable:
+    task.logsWanted = clamp(totalLogsInQueue - logsAvailable, 4, 24)
+    task.startLogs = view.countCarried("*_log")
+    task.species = ""
+    task.forestPhase = fsScan
+    task.subHarvest = true
+    task.buildPhase = bsGatherWood
+    task.status = &"gathering {task.logsWanted} logs for {task.buildingKind}"
+  elif task.withdrawQueue.len > 0:
+    let nextW = task.withdrawQueue[0]
+    task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
+    task.buildPhase = bsWalkChest
+    task.status = &"fetching {nextW.count} {nextW.item} from chest"
+  elif task.craftQueue.len > 0:
+    task.buildPhase = bsCraftMissing
+    task.status = &"crafting materials for {task.buildingKind}"
+  else:
+    task.buildPhase = bsSurveySite

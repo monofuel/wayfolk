@@ -47,6 +47,18 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     let pfx = item[0 ..< item.len - "_door".len]
     let mat = if pfx == "iron": "iron_ingot" else: pfx & "_planks"
     return some(RecipeSpec(ingredients: @[(mat, 6)], outputCount: 3, needsTable: true))
+  if item.endsWith("_fence_gate"):
+    let pfx = item[0 ..< item.len - "_fence_gate".len]
+    return some(RecipeSpec(ingredients: @[(pfx & "_planks", 2), ("stick", 4)], outputCount: 1, needsTable: true))
+  if item.endsWith("_fence"):
+    let pfx = item[0 ..< item.len - "_fence".len]
+    return some(RecipeSpec(ingredients: @[(pfx & "_planks", 4), ("stick", 2)], outputCount: 3, needsTable: true))
+  if item.endsWith("_sign"):
+    let pfx = item[0 ..< item.len - "_sign".len]
+    return some(RecipeSpec(ingredients: @[(pfx & "_planks", 6), ("stick", 1)], outputCount: 3, needsTable: true))
+  if item.endsWith("_boat"):
+    let pfx = item[0 ..< item.len - "_boat".len]
+    return some(RecipeSpec(ingredients: @[(pfx & "_planks", 5)], outputCount: 1, needsTable: true))
 
   case item
   of "stick":

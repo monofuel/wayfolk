@@ -97,6 +97,54 @@ final class Survival {
         }
         result.add("hostiles",hostiles);
         result.addProperty("hostiles_truncated",nearby.size()>16);
+        result.addProperty("riding",folk.isPassenger());
+        if(folk.getVehicle()!=null) {
+            result.addProperty("vehicleType",BuiltInRegistries.ENTITY_TYPE.getKey(folk.getVehicle().getType()).getPath());
+            result.addProperty("vehicleId",folk.getVehicle().getId());
+        }
+        JsonArray boats=new JsonArray();
+        var nearbyBoats=folk.serverLevel().getEntitiesOfClass(net.minecraft.world.entity.vehicle.Boat.class,
+            folk.getBoundingBox().inflate(16), boat->boat.isAlive());
+        nearbyBoats.sort(Comparator.comparingDouble(boat->folk.distanceToSqr(boat)));
+        for(int i=0;i<Math.min(8,nearbyBoats.size());i++) {
+            var b=nearbyBoats.get(i);
+            JsonObject row=new JsonObject();
+            row.addProperty("id",b.getId());
+            row.addProperty("x",b.getX()); row.addProperty("y",b.getY()); row.addProperty("z",b.getZ());
+            row.addProperty("passengers",b.getPassengers().size());
+            row.addProperty("distance",folk.distanceTo(b));
+            boats.add(row);
+        }
+        result.add("nearbyBoats",boats);
+        JsonObject fishing=new JsonObject();
+        if(folk.fishing!=null && folk.fishing.isAlive()) {
+            int nibble=0;
+            boolean biting=false;
+            try {
+                Integer n=net.minecraftforge.fml.util.ObfuscationReflectionHelper.getPrivateValue(
+                    net.minecraft.world.entity.projectile.FishingHook.class, folk.fishing, "f_37089_");
+                if(n!=null) nibble=n;
+            } catch(RuntimeException ignored) {}
+            try {
+                Boolean b=net.minecraftforge.fml.util.ObfuscationReflectionHelper.getPrivateValue(
+                    net.minecraft.world.entity.projectile.FishingHook.class, folk.fishing, "f_37099_");
+                if(b!=null) biting=b;
+            } catch(RuntimeException ignored) {}
+            fishing.addProperty("cast",true);
+            fishing.addProperty("nibble",nibble);
+            fishing.addProperty("biting",biting || nibble>0 || folk.fishing.getDeltaMovement().y < -0.15);
+            fishing.addProperty("x",folk.fishing.getX());
+            fishing.addProperty("y",folk.fishing.getY());
+            fishing.addProperty("z",folk.fishing.getZ());
+        } else {
+            fishing.addProperty("cast",false);
+            fishing.addProperty("biting",false);
+        }
+        result.add("fishing",fishing);
+        result.addProperty("keepInventory",folk.serverLevel().getGameRules().getBoolean(
+            net.minecraft.world.level.GameRules.RULE_KEEPINVENTORY));
+        JsonObject death=Folks.lastDeath(folk.identityName());
+        if(death!=null) result.add("lastDeath",death);
         return result.toString();
     }
 
@@ -118,9 +166,12 @@ final class Survival {
             if(item.isEmpty() || !BuiltInRegistries.ITEM.getKey(item.getItem()).getPath().equals(request.get("item").getAsString()))
                 throw new IllegalArgumentException("the selected item changed");
             if(!(item.getItem() instanceof ArmorItem) && !item.isEdible() && !(item.getItem() instanceof ShieldItem)
-                && !(item.getItem() instanceof net.minecraft.world.item.BucketItem))
+                && !(item.getItem() instanceof net.minecraft.world.item.BucketItem)
+                && !(item.getItem() instanceof net.minecraft.world.item.FishingRodItem)
+                && !(item.getItem() instanceof net.minecraft.world.item.BoatItem))
                 throw new IllegalArgumentException("that held item has no supported survival use");
-            if(folk.isUsingItem()) throw new IllegalArgumentException("an item is already being used");
+            if(folk.isUsingItem() && !(item.getItem() instanceof net.minecraft.world.item.FishingRodItem))
+                throw new IllegalArgumentException("an item is already being used");
             folk.getInventory().selected=slot;
             var used=folk.gameMode.useItem(folk,folk.serverLevel(),item,InteractionHand.MAIN_HAND);
             result.addProperty("ok",true);
@@ -167,6 +218,55 @@ final class Survival {
             result.addProperty("ok",false);
             result.addProperty("error",error.getMessage()==null?error.getClass().getSimpleName():error.getMessage());
         }
+        return result.toString();
+    }
+
+    /** Vanilla entity interaction (breeding/shearing livestock, boarding boats) within normal reach. */
+    static String interactEntity(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            JsonObject request = JsonParser.parseString(payload).getAsJsonObject();
+            int id = request.get("id").getAsInt();
+            var entity = folk.serverLevel().getEntity(id);
+            if (entity == null || !entity.isAlive()) throw new IllegalArgumentException("target entity is missing");
+            if (folk.distanceToSqr(entity) > 20.25) throw new IllegalArgumentException("target entity is out of reach");
+            int slot = request.has("slot") ? request.get("slot").getAsInt() : -1;
+            if (slot >= 0 && slot <= 8) {
+                ItemStack held = folk.getInventory().getItem(slot);
+                if (request.has("item") && !request.get("item").getAsString().isEmpty()) {
+                    String want = request.get("item").getAsString();
+                    String actual = BuiltInRegistries.ITEM.getKey(held.getItem()).getPath();
+                    if (held.isEmpty() || !actual.equals(want)) {
+                        throw new IllegalArgumentException("selected item changed: expected " + want + ", got " + actual);
+                    }
+                }
+                folk.getInventory().selected = slot;
+            }
+            var res = folk.interactOn(entity, InteractionHand.MAIN_HAND);
+            folk.swing(InteractionHand.MAIN_HAND, true);
+            result.addProperty("ok", true);
+            result.addProperty("result", res.toString());
+            result.addProperty("riding", folk.isPassenger());
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    static String dismount(FolkPlayer folk) {
+        folk.stopRiding();
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", true);
+        result.addProperty("riding", folk.isPassenger());
+        return result.toString();
+    }
+
+    static String clearLastDeath(FolkPlayer folk) {
+        Folks.clearLastDeath(folk.identityName());
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", true);
         return result.toString();
     }
 }

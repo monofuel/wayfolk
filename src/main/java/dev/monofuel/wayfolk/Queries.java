@@ -85,6 +85,12 @@ public final class Queries {
                     result=Survival.useHeld(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("attackEntity")) {
                     result=Survival.attack(folk,q.getName());
+                } else if (folk != null && q.getKind().equals("interactEntity")) {
+                    result=Survival.interactEntity(folk,q.getName());
+                } else if (folk != null && q.getKind().equals("dismount")) {
+                    result=Survival.dismount(folk);
+                } else if (folk != null && q.getKind().equals("clearLastDeath")) {
+                    result=Survival.clearLastDeath(folk);
                 } else if (folk != null && q.getKind().equals("craft")) {
                     result = folk.craftRequest(q.getName());
                 } else if (folk != null && q.getKind().equals("chooseName")) {

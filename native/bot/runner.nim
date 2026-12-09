@@ -3,10 +3,10 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, mining, nav, nether, smelting, types]
+  ./[blueprints, builder, crafting, enchanting, farming, forestry, job_store, livestock, mining, nav, nether, smelting, types]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
-  startMiningResource, startBuildNear, startDemolish, startVisitNether
+  startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -270,6 +270,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleDemolishReply(task, view, kind, reply)
   of tkVisitNether:
     handleNetherReply(task, view, kind, reply)
+  of tkTendLivestock:
+    handleLivestockReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -512,6 +514,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepDemolish(task, view, input, outQuery)
   of tkVisitNether:
     stepNether(task, view, input, outQuery)
+  of tkTendLivestock:
+    stepLivestock(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -596,6 +600,16 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "visit_nether", "nether_trip":
       startVisitNether(task, view, recipient)
       return (true, "Heading through the Nether portal and back.")
+    of "breed_animals", "tend_livestock", "care_animals":
+      startLivestockCare(task, view, doc{"species"}.getStr(doc{"name"}.getStr()), none(BlockPos), recipient)
+      return (true, "Checking and caring for nearby livestock.")
+    of "herd_animals":
+      let target = if doc.hasKey("x") and doc.hasKey("z"):
+        some((doc{"x"}.getInt(), doc{"y"}.getInt(floor(view.y).int), doc{"z"}.getInt()))
+      else:
+        some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
+      startLivestockCare(task, view, doc{"species"}.getStr(doc{"name"}.getStr()), target, recipient)
+      return (true, "Heading out to guide animals into the pasture.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)
@@ -654,6 +668,10 @@ proc serializeTask*(task: BotTask): JsonNode =
   of tkVisitNether:
     %*{"kind": "visit_nether", "departX": task.netherDepartPos.x, "departY": task.netherDepartPos.y,
        "departZ": task.netherDepartPos.z, "visited": task.netherVisited, "recipient": task.replyRecipient}
+  of tkTendLivestock:
+    %*{"kind": "tend_livestock", "species": task.livestockSpecies, "herd": task.livestockHerd,
+       "x": task.livestockPasturePos.x, "y": task.livestockPasturePos.y, "z": task.livestockPasturePos.z,
+       "recipient": task.replyRecipient}
   of tkFollow:
     %*{"kind": "follow", "player": task.targetPlayer, "recipient": task.replyRecipient}
   of tkGoto:
@@ -705,6 +723,12 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
     let dep = some((saved{"departX"}.getInt(floor(view.x).int),
       saved{"departY"}.getInt(floor(view.y).int), saved{"departZ"}.getInt(floor(view.z).int)))
     startVisitNether(task, view, recip, dep, saved{"visited"}.getBool())
+    true
+  of "tend_livestock":
+    let herdOpt = if saved{"herd"}.getBool():
+      some((saved{"x"}.getInt(floor(view.x).int), saved{"y"}.getInt(floor(view.y).int), saved{"z"}.getInt(floor(view.z).int)))
+    else: none(BlockPos)
+    startLivestockCare(task, view, saved{"species"}.getStr(), herdOpt, recip)
     true
   of "follow":
     let player = saved{"player"}.getStr()

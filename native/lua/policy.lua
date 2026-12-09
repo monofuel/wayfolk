@@ -4,7 +4,7 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a survival building on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, enchanting_building, or nether_portal. Optional x, y, z.",
+  build_building = "Construct a survival building on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, enchanting_building, nether_portal, or pasture. Optional x, y, z.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
   mine_resource = "Safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (digging a safe lit staircase and branch mine down to ore depth if none is exposed on the surface, avoiding lava, water, and player buildings). Set items to [{item, count}, ...] or name + count.",
@@ -12,6 +12,8 @@ local ACTIONS = {
   enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
   light_portal = "Light or relight a nearby Nether portal frame with flint_and_steel (auto-finds the nearest obsidian portal frame, or uses optional x, y, z).",
   visit_nether = "Travel through a nearby lit Nether portal into the Nether, step out onto safe ground, and return through the portal to the overworld.",
+  breed_animals = "Feed and breed nearby cows, sheep, or chickens (respecting population bounds and preserving named/leashed pets), shear sheep if carrying shears, and store supplies in chests. Optional name (cow, sheep, chicken).",
+  herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -257,6 +259,29 @@ function on_agent_action(turnKey, choice, args)
       actionInFlight = true
       deferredDone = nil
       say("Heading through the Nether portal—I'll be right back.")
+    end
+  elseif choice == "breed_animals" then
+    local species = args.name or ""
+    if busy then
+      bot.queue({ action = "breed_animals", species = species }, "tend the livestock")
+      say("I'll check and breed the farm animals right after I finish this.")
+    else
+      bot.breed_animals(species)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading over to feed and care for the animals.")
+    end
+  elseif choice == "herd_animals" then
+    local species = args.name or ""
+    local hx, hy, hz = args.x or math.floor(me.x), args.y or math.floor(me.y), args.z or math.floor(me.z)
+    if busy then
+      bot.queue({ action = "herd_animals", x = hx, y = hy, z = hz, species = species }, "herd animals into pasture")
+      say("I'll guide the animals into the pasture right after this.")
+    else
+      bot.herd_animals(hx, hy, hz, species)
+      actionInFlight = true
+      deferredDone = nil
+      say("Grabbing feed to lure the animals into the pasture.")
     end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName

@@ -40,6 +40,7 @@ public final class Folks {
     }
 
     private static final Map<String, FolkPlayer> FOLKS = new LinkedHashMap<>();
+    private static final Map<String, JsonObject> LAST_DEATHS = new LinkedHashMap<>();
     private static final Map<String, String> KNOWN_IDENTITIES = new LinkedHashMap<>();
     private static final Map<String, net.minecraft.server.level.ServerLevel> KNOWN_LEVELS = new LinkedHashMap<>();
     private static MinecraftServer attachedServer;
@@ -234,6 +235,51 @@ public final class Folks {
         for (String name : names().toArray(new String[0])) {
             despawn(server, name);
         }
+    }
+
+    /** Record real death coordinates, keepInventory state, and dropped items before vanilla death drops them. */
+    static void recordDeath(FolkPlayer folk) {
+        boolean keepInv = folk.serverLevel().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_KEEPINVENTORY);
+        JsonObject info = new JsonObject();
+        info.addProperty("dimension", folk.serverLevel().dimension().location().toString());
+        info.addProperty("x", folk.getX());
+        info.addProperty("y", folk.getY());
+        info.addProperty("z", folk.getZ());
+        info.addProperty("tick", folk.serverLevel().getServer().getTickCount());
+        info.addProperty("keepInventory", keepInv);
+        var items = new com.google.gson.JsonArray();
+        int totalCount = 0;
+        if (!keepInv) {
+            for (var stack : folk.getInventory().items) {
+                if (stack.isEmpty()) continue;
+                var row = new JsonObject();
+                row.addProperty("item", net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
+                row.addProperty("count", stack.getCount());
+                row.addProperty("custom", Survival.custom(stack));
+                items.add(row);
+                totalCount += stack.getCount();
+            }
+            for (var stack : folk.getInventory().armor) {
+                if (stack.isEmpty()) continue;
+                var row = new JsonObject();
+                row.addProperty("item", net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
+                row.addProperty("count", stack.getCount());
+                row.addProperty("custom", Survival.custom(stack));
+                items.add(row);
+                totalCount += stack.getCount();
+            }
+        }
+        info.addProperty("droppedCount", totalCount);
+        info.add("items", items);
+        LAST_DEATHS.put(folk.identityName(), info);
+    }
+
+    static JsonObject lastDeath(String identity) {
+        return LAST_DEATHS.get(identity);
+    }
+
+    static void clearLastDeath(String identity) {
+        LAST_DEATHS.remove(identity);
     }
 
     /** Respawns folks that died; nobody is there to press "Respawn" for them. */
