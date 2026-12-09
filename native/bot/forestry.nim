@@ -53,18 +53,34 @@ proc parseChestList(rawJson: string): seq[tuple[pos: BlockPos, labels: seq[strin
   except CatchableError:
     discard
 
+proc normalizeLogSpecies(raw: string): string =
+  ## Normalize a requested wood/tree species to a valid vanilla *_log ID, or "" for any natural log.
+  var s = raw.strip().toLowerAscii().replace(' ', '_')
+  s.removePrefix("minecraft:")
+  if s.endsWith("_logs"): s = s[0 ..< s.len - 1]
+  elif s.endsWith("_wood"): s = s[0 ..< s.len - "_wood".len] & "_log"
+  elif s.endsWith("_tree"): s = s[0 ..< s.len - "_tree".len] & "_log"
+  elif s.endsWith("_trees"): s = s[0 ..< s.len - "_trees".len] & "_log"
+  case s
+  of "", "log", "logs", "wood", "tree", "trees", "any", "timber": ""
+  of "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry": s & "_log"
+  of "crimson", "warped": s & "_stem"
+  else:
+    if isNaturalLog(s): s else: ""
+
 proc startForestry*(task: var BotTask, view: ActorView, count: int, species, chestHint, recipient: string) =
   ## Start a clean tree-harvesting job.
+  let cleanSpecies = normalizeLogSpecies(species)
   task = BotTask(
     kind: tkHarvestTrees,
     status: "looking for trees",
     startedTick: view.tick,
     deadlineTick: view.tick + 2400,
     forestPhase: fsScan,
-    species: species.strip().toLowerAscii(),
+    species: cleanSpecies,
     chestHint: chestHint.strip().toLowerAscii(),
     logsWanted: clamp(if count <= 0: 8 else: count, 1, 64),
-    startLogs: view.countCarried(if species == "": "*_log" else: species),
+    startLogs: view.countCarried(if cleanSpecies == "": "*_log" else: cleanSpecies),
     replyRecipient: recipient
   )
 

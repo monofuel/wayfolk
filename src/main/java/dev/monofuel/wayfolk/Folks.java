@@ -26,6 +26,15 @@ import org.slf4j.Logger;
 /** The fake players in the world. Called on the server thread. */
 public final class Folks {
     private static final Logger LOGGER = LogUtils.getLogger();
+    public interface ReplyObserver {
+        void onReply(String speaker, String recipient, String text, boolean isError);
+    }
+    private static volatile ReplyObserver replyObserver;
+
+    public static void setReplyObserver(ReplyObserver observer) {
+        replyObserver = observer;
+    }
+
     private static final Map<String, FolkPlayer> FOLKS = new LinkedHashMap<>();
     private static final Map<String, String> KNOWN_IDENTITIES = new LinkedHashMap<>();
     private static final Map<String, net.minecraft.server.level.ServerLevel> KNOWN_LEVELS = new LinkedHashMap<>();
@@ -382,6 +391,10 @@ public final class Folks {
         }
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
+                ReplyObserver obs = replyObserver;
+                if (obs != null) {
+                    obs.onReply(reply.getSpeaker(), reply.getRecipient(), reply.getText(), reply.getIsError());
+                }
                 if (reply.getIsError()) {
                     DevMcp.failure("chat for " + reply.getSpeaker(), reply.getText());
                     DevLog.info("LLM request for " + reply.getSpeaker() + " failed: " + reply.getText());

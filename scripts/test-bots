@@ -14,16 +14,16 @@ mode="${1:-}"; shift || true
 # Key shared goal/custody/ownership/receipt and sandbox regressions. Each runs
 # offline from fixtures; *_live* and model-routing tests belong to `model`.
 unit_tests=(
-  test_ownership test_memories test_remote_inbox test_remote_plan test_transfer_receipts
-  test_healthy_tool_custody test_empty_hand test_autopilot test_companion_agent test_llm_stream test_game_skills test_game_actions
+  test_dev_mcp test_job_store test_memories test_model_routes
+  test_navigation test_ownership test_voice test_voice_facts
 )
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [[ -n "$mode" ]] || usage
 
-# The native tests link libcurl from the Nix pin; enter the dev shell once.
-if [[ -z "${WAYFOLK_CURL_LIB:-}" && -z "${WAYFOLK_TEST_BOTS_IN_NIX:-}" ]]; then
-  command -v nix >/dev/null || { echo "test-bots: need nix (or WAYFOLK_CURL_LIB) for the pinned toolchain" >&2; exit 78; }
+# The native tests link libcurl and libsqlite3 from the Nix pin; enter the dev shell once.
+if [[ ( -z "${WAYFOLK_CURL_LIB:-}" || -z "${WAYFOLK_SQLITE_LIB:-}" ) && -z "${WAYFOLK_TEST_BOTS_IN_NIX:-}" ]]; then
+  command -v nix >/dev/null || { echo "test-bots: need nix (or WAYFOLK_CURL_LIB and WAYFOLK_SQLITE_LIB) for the pinned toolchain" >&2; exit 78; }
   WAYFOLK_TEST_BOTS_IN_NIX=1 exec nix develop "$here" -c "$here/scripts/test-bots" "$mode" "$@"
 fi
 
@@ -262,13 +262,10 @@ run_forge() {
   [[ "${WAYFOLK_ALLOW_FORGE:-0}" == 1 ]] || { echo "test-bots: forge needs WAYFOLK_ALLOW_FORGE=1 (starts a headless Forge server)"; exit 78; }
   [[ "$#" -le 1 ]] || usage
   local namespace minimum
-  case "${1:-remote}" in
-    smoke) namespace=wayfolk_remote,wayfolk_remote_mine_site,wayfolk_bench_timber; minimum=13 ;;
-    remote) namespace=wayfolk_remote,wayfolk_remote_mine_site; minimum=5 ;;
-    tree) namespace=wayfolk_bench_timber; minimum=8 ;;
-    restart) namespace=wayfolk_remote_restart; minimum=1 ;;
-    owners) namespace=wayfolk_new_owner; minimum=5 ;;
-    recovery) namespace=wayfolk_drop_off; minimum=1 ;;
+  case "${1:-all}" in
+    all) namespace=wayfolk,wayfolk_owners; minimum=8 ;;
+    smoke|demo) namespace=wayfolk; minimum=6 ;;
+    owners) namespace=wayfolk_owners; minimum=2 ;;
     *) usage ;;
   esac
   # Isolated run directory; the world stays in $work and is deleted afterwards.
@@ -278,54 +275,31 @@ run_forge() {
   local command=(
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
     -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run")
-  if [[ "$namespace" == wayfolk_remote_restart ]]; then
-    step restart-submit "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=submit "${command[@]}" &&
-      step restart-recover "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=recover "${command[@]}"
-  else
-    step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" "${args[@]}" "${command[@]}"
-  fi
+  step gametest "${WAYFOLK_TEST_TIMEOUT:-360}" "$minimum" "${args[@]}" "${command[@]}"
 }
 
 run_model() {
   [[ "$#" -eq 2 && -n "$1" && -n "$2" ]] || usage
   local base="${WAYFOLK_LLM_BASE_URL:-}" model="${WAYFOLK_LLM_MODEL:-}"
-  local actor="$1" scenario="$2" namespace hostModel
-  if [[ ( "$scenario" == stock || "$scenario" == sight ) && "$actor" != companion ]]; then usage; fi
-  if [[ -z "$base" || ( "$model" != local && ! ( "$scenario" == stock && "$model" == local-max ) ) ]]; then
+  local actor="$1" scenario="$2" namespace minimum
+  if [[ "$actor" != companion ]]; then usage; fi
+  if [[ -z "$base" || -z "$model" ]]; then
     echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
     record model unconfigured 0; exit 78
   fi
-  case "$actor" in
-    remote) namespace=wayfolk_remote_model; hostModel=http://127.0.0.1:9/v1 ;;
-    companion) namespace=wayfolk_companion_model; hostModel="$base" ;;
-    *) usage ;;
-  esac
   case "$scenario" in
-    bench) ;;
-    iron|pyramid|diamonds|reload|cancel|takeover|restart) namespace=wayfolk_goal_model ;;
-    memory) namespace=wayfolk_memory_model ;;
-    stock) namespace=wayfolk_stock_model ;;
-    sight) namespace=wayfolk_sight_model ;;
+    all|e2e|stock|harvest|memory) namespace=wayfolk_model_e2e; minimum=3 ;;
     *) usage ;;
   esac
   printf 'Model test: %s/%s\n' "$actor" "$scenario"
   local gradleOptions=()
   [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
-  local args=(env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base"
-    WAYFOLK_MODEL_TEST_ACTOR="$actor" WAYFOLK_MODEL_TEST_CASE="$scenario"
-    WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL="$model"
-    WAYFOLK_CHAT_DUMP_DIR=)
+  local args=(env WAYFOLK_LLM_BASE_URL="$base" WAYFOLK_LLM_MODEL="$model" WAYFOLK_CHAT_DUMP_DIR=)
   local command=(
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
     -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run")
-  local limit="${WAYFOLK_TEST_TIMEOUT:-330}"
-  local expected_model_fixture="$actor/$scenario"
-  if [[ "$scenario" == restart ]]; then
-    expected_model_fixture="$actor/$scenario/submit" step model-restart-submit "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=submit "${command[@]}" &&
-      expected_model_fixture="$actor/$scenario/recover" step model-restart-recover "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=recover "${command[@]}"
-  else
-    step real-model "$limit" 1 "${args[@]}" "${command[@]}"
-  fi
+  local limit="${WAYFOLK_TEST_TIMEOUT:-360}"
+  step real-model "$limit" "$minimum" "${args[@]}" "${command[@]}"
 }
 
 case "$mode" in

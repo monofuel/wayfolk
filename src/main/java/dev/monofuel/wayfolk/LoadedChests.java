@@ -19,7 +19,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 /** Observes chests already loaded by Minecraft. */
-final class LoadedChests {
+public final class LoadedChests {
     private LoadedChests() {}
 
     /** Read resident or packed slot contents without opening the chest or rolling loot. */
@@ -67,7 +67,7 @@ final class LoadedChests {
     }
 
     /** Read each physical chest inventory in loaded chunks without opening or changing it. */
-    static JsonObject counts(FolkPlayer folk, String item) {
+    public static JsonObject counts(FolkPlayer folk, String item) {
         var counts = new java.util.TreeMap<String, Long>();
         var items = new JsonObject();
         int checked = 0;

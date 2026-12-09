@@ -7,7 +7,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/cache/restore@v4
+    - uses: actions/cache@v4
       id: closure
       with:
         path: ${{ github.workspace }}/.wayfolk-toolchain-cache
@@ -44,8 +44,3 @@ runs:
         nix print-dev-env --offline "$profile" > "$environment"
         echo "environment=$environment" >> "$GITHUB_OUTPUT"
         echo "Pinned toolchain ready in $((SECONDS - start))s (restored closure: $restored)"
-    - uses: actions/cache/save@v4
-      if: steps.closure.outputs.cache-hit != 'true'
-      with:
-        path: ${{ github.workspace }}/.wayfolk-toolchain-cache
-        key: ${{ steps.closure.outputs.cache-primary-key }}

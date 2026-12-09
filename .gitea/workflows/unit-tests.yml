@@ -44,16 +44,20 @@ jobs:
           export PATH="$HOME/.nimble/bin:$PATH"
           nimble install -y nimby@0.2.3
           nimby create && (cd wayfolk && nimby sync -g nimby.lock)
-      - name: Resolve libcurl for native tests
+      - name: Resolve libcurl and libsqlite3 for native tests
         run: |
-          library="$(cc -print-file-name=libcurl.so)"
-          if [[ "$library" != /* || ! -f "$library" ]]; then
+          curl_lib="$(cc -print-file-name=libcurl.so)"
+          sqlite_lib="$(cc -print-file-name=libsqlite3.so)"
+          if [[ "$curl_lib" != /* || ! -f "$curl_lib" || "$sqlite_lib" != /* || ! -f "$sqlite_lib" ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
-            library="$(cc -print-file-name=libcurl.so)"
+            sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libsqlite3-dev
+            curl_lib="$(cc -print-file-name=libcurl.so)"
+            sqlite_lib="$(cc -print-file-name=libsqlite3.so)"
           fi
-          [[ "$library" = /* && -f "$library" ]]
-          printf 'WAYFOLK_CURL_LIB=%s\n' "$(dirname "$(realpath "$library")")" >> "$GITHUB_ENV"
+          [[ "$curl_lib" = /* && -f "$curl_lib" ]]
+          [[ "$sqlite_lib" = /* && -f "$sqlite_lib" ]]
+          printf 'WAYFOLK_CURL_LIB=%s\n' "$(dirname "$(realpath "$curl_lib")")" >> "$GITHUB_ENV"
+          printf 'WAYFOLK_SQLITE_LIB=%s\n' "$(dirname "$(realpath "$sqlite_lib")")" >> "$GITHUB_ENV"
       - run: wayfolk/scripts/test-bots unit
         env: {WAYFOLK_TEST_TIMEOUT: "300", WAYFOLK_TEST_RESULTS: "${{ github.workspace }}/results"}
       - if: always()

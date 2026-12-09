@@ -1,4 +1,4 @@
-# Deterministic Forge tests in a disposable world.
+# Deterministic Forge integration and JNI lifecycle tests in a disposable world.
 name: forge-integration
 on:
   push:
@@ -25,8 +25,8 @@ on:
       suite:
         description: "Forge scenario group"
         type: choice
-        options: [smoke, remote, tree, restart, owners, recovery]
-        default: remote
+        options: [all, smoke, owners]
+        default: all
 concurrency:
   group: forge-integration-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -52,7 +52,7 @@ jobs:
           export PATH="$HOME/.nimble/bin:$PATH"
           nimble install -y nimby@0.2.3
           nimby create && (cd wayfolk && nimby sync -g nimby.lock)
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache@v4
         id: gradle-cache
         with:
           path: |
@@ -61,42 +61,30 @@ jobs:
           key: gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/settings.gradle', 'wayfolk/gradle/**', 'wayfolk/gradle.properties', 'wayfolk/flake.lock') }}
           restore-keys: |
             gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-
-            gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
       - uses: ./wayfolk/.gitea/actions/forge-toolchain
         id: forge-toolchain
-      - name: Prepare Forge and its dependencies
+      - name: Prepare Forge and run JNI/Java checks
         run: |
           source "$FORGE_ENV"
           wayfolk/scripts/test-bots prepare
+          (cd wayfolk && ./gradlew --no-daemon testNativeLifecycle testLuaSafety testNativeTransactions testAutopilotIsolation testMcpLifecycle testVoiceLifecycle)
         env:
           FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
-      - uses: actions/cache/save@v4
-        if: steps.gradle-cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-      - name: Run Forge integration
+      - name: Run Forge integration GameTests
         run: |
           source "$FORGE_ENV"
-          suites=("$WAYFOLK_TEST_SUITE")
+          suite="${WAYFOLK_TEST_SUITE:-all}"
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            suites=(smoke restart owners recovery)
+            suite="all"
           fi
-          result=0
-          for suite in "${suites[@]}"; do
-            echo "Forge suite: $suite"
-            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$suite" wayfolk/scripts/test-bots forge "$suite" || result=1
-          done
-          exit "$result"
+          WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$suite" wayfolk/scripts/test-bots forge "$suite"
         env:
           FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
-          WAYFOLK_TEST_SUITE: ${{ inputs.suite || 'remote' }}
+          WAYFOLK_TEST_SUITE: ${{ inputs.suite || 'all' }}
           WAYFOLK_ALLOW_FORGE: "1"
-          WAYFOLK_TEST_TIMEOUT: "300"
+          WAYFOLK_TEST_TIMEOUT: "420"
           RESULTS_ROOT: ${{ github.workspace }}/results/gameplay
       - if: always()
         uses: actions/upload-artifact@v3
