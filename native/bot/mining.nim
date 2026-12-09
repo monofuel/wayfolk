@@ -98,6 +98,17 @@ proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var A
     input.swapFrom = slot.int8
     input.swapTo = 0
 
+proc estimatedSlotsUsed(view: ActorView): int =
+  ## Estimate Minecraft inventory slots occupied (tools take 1 slot each; stackables take ceil(count/64)).
+  for e in view.inventory:
+    if e.item.endsWith("_pickaxe") or e.item.endsWith("_axe") or e.item.endsWith("_shovel") or
+        e.item.endsWith("_sword") or e.item.endsWith("_hoe") or e.item.endsWith("_helmet") or
+        e.item.endsWith("_chestplate") or e.item.endsWith("_leggings") or e.item.endsWith("_boots") or
+        e.item in ["bucket", "water_bucket", "lava_bucket", "flint_and_steel", "shears", "shield"]:
+      result += e.count
+    else:
+      result += (e.count + 63) div 64
+
 proc pickBridgeItem(view: ActorView): string =
   ## Pick a solid carried filler block to bridge across 1-block cave drops in a mine shaft.
   for item in ["cobblestone", "cobbled_deepslate", "dirt", "andesite", "diorite", "granite", "tuff"]:
@@ -110,7 +121,7 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
   let spec = resolveMineTarget(resource)
   let hasGoodPick = (not spec.needsPick) or (view.findPickaxeOfTier(spec.minTier) >= 0)
   let wantGearCheck = (not hasGoodPick) or spec.underground
-  let budget: int64 = if spec.underground: 24000 else: 3600
+  let budget: int64 = if spec.targetY <= -40: 48000 elif spec.underground: 24000 else: 3600
   let ascendingNow = resource.strip().toLowerAscii() in ["surface", "escape", "climb_out"]
   task = BotTask(
     kind: tkMineResource,
@@ -129,7 +140,7 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
     mineMinTier: spec.minTier,
     mineTargetY: spec.targetY,
     mineUnderground: spec.underground,
-    mineDirX: 1,
+    mineDirX: (if ascendingNow: -1 else: 1),
     mineDirZ: 0,
     mineAscending: ascendingNow,
     replyRecipient: recipient
@@ -172,8 +183,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     except CatchableError:
       discard
 
-    # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 2 iron for deep runs).
-    let wantedPicks = if task.mineUnderground: (if task.mineMinTier >= 2: 2 else: 5) else: 1
+    # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 4 iron for deep runs).
+    let wantedPicks = if task.mineUnderground: (if task.mineMinTier >= 2: 4 else: 5) else: 1
     var pickCount = 0
     for e in view.inventory:
       if pickaxeTier(e.item) >= task.mineMinTier: inc pickCount
@@ -1064,7 +1075,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         return
       transitionToSurfaceReturn(task, view, "pickaxe wore out — climbing back up to surface")
       return
-    let maxSteps = if task.mineTargetY <= -40: 650 else: 450
+    let maxSteps = if task.mineTargetY <= -40: 950 else: 450
     if not task.mineAscending and (task.mineGained >= task.targetCount or task.mineSteps >= maxSteps):
       transitionToSurfaceReturn(task, view)
       return
@@ -1140,10 +1151,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           task.mineWaypoints.add curPos
       if task.mineAscending:
         task.minePhase = mnShaftCheck
-      elif view.inventory.len >= 31:
+      elif estimatedSlotsUsed(view) >= 31:
         # Keep >= 5 free inventory slots underground so diamonds/ores never get left on the floor!
         task.minePhase = mnShaftDropJunk
-      elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 650 else: 450):
+      elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 950 else: 450):
         transitionToSurfaceReturn(task, view)
       elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
         task.minePhase = mnShaftTorch
@@ -1191,6 +1202,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let bx = floor(view.x).int
     let by = floor(view.y).int
     let bz = floor(view.z).int
+    # Aim backward up the staircase so tossed stone lands behind us instead of getting picked back up.
+    aimAt(view, view.x - task.mineDirX.float64 * 3.0, view.y + 2.0, view.z - task.mineDirZ.float64 * 3.0, input)
     let req = %*{"action": "dropItem", "x": bx, "y": by, "z": bz, "item": junk, "count": 64}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
