@@ -785,7 +785,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if doc{"rows"} != nil and doc["rows"].kind == JArray:
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p in task.skippedTrees or p.y < -54 or abs(p.y - by) > 4: continue
+          if p in task.skippedTrees or p.y < -58 or abs(p.y - by) > 6: continue
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
           if d < bestDist:
             bestDist = d
@@ -803,7 +803,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       elif dz != 0:
         task.mineDirX = 0
         task.mineDirZ = (if dz > 0: 1 else: -1)
-      task.mineTargetY = clamp(ore.y, -54, 60)
+      task.mineTargetY = clamp(ore.y, -58, 60)
       task.status = &"tunneling toward {task.mineDropItem} vein at {ore.x}, {ore.y}, {ore.z}"
     else:
       inc task.mineScanIdx
@@ -1189,8 +1189,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           task.mineWaypoints.add curPos
       if task.mineAscending:
         task.minePhase = mnShaftCheck
-      elif estimatedSlotsUsed(view) >= 31:
-        # Keep >= 5 free inventory slots underground so diamonds/ores never get left on the floor!
+      elif estimatedSlotsUsed(view) >= 28:
+        # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
         task.minePhase = mnShaftDropJunk
       elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 950 else: 450):
         transitionToSurfaceReturn(task, view)
