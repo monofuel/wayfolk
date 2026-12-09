@@ -631,8 +631,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.status = &"back on surface — finding chest for {task.mineDropItem}"
         return
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
+    let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX
-    let ny = if task.mineAscending: by + 1 elif descending: by - 1 else: by
+    let ny = if task.mineAscending or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
@@ -711,7 +712,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     # - Horizontal branch: 2 high (by+1 down to by).
     task.clearCells.setLen(0)
     task.clearIdx = 0
-    if task.mineAscending:
+    if task.mineAscending or steppingUp:
       let headAbove: BlockPos = (bx, by + 2, bz)
       if not isAirLike(blocks.getOrDefault(headAbove)):
         task.clearCells.add headAbove
@@ -781,7 +782,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if doc{"rows"} != nil and doc["rows"].kind == JArray:
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p in task.skippedTrees or p.y < by or p.y > by + 2: continue
+          if p in task.skippedTrees or p.y < -58 or abs(p.y - by) > 4: continue
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
           if d < bestDist:
             bestDist = d
@@ -798,6 +799,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       elif dz != 0:
         task.mineDirX = 0
         task.mineDirZ = (if dz > 0: 1 else: -1)
+      task.mineTargetY = clamp(ore.y, -58, 60)
       task.status = &"tunneling toward {task.mineDropItem} vein at {ore.x}, {ore.y}, {ore.z}"
     else:
       inc task.mineScanIdx
@@ -1103,8 +1105,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let by = floor(view.y).int
     let bz = floor(view.z).int
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
+    let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX
-    let ny = if task.mineAscending: by + 1 elif descending: by - 1 else: by
+    let ny = if task.mineAscending or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
     let box = &"{nx - 1},{ny - 1},{nz - 1},{nx + 1},{ny + 3},{nz + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
@@ -1160,7 +1163,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.mineWaypoints.add curPos
       # Turn 90 degrees every 16 steps while descending/ascending on a 1-step flat landing (spiral
       # staircase stays inside a 20x20 loaded-chunk footprint and never pinches at corners!).
-      let turnPeriod = if task.mineAscending or curPos.y > task.mineTargetY: 16 else: 20
+      let turnPeriod = if task.mineAscending or curPos.y > task.mineTargetY: 16 else: 35
       if task.mineSteps mod turnPeriod == 0:
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
@@ -1178,7 +1181,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         transitionToSurfaceReturn(task, view)
       elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
         task.minePhase = mnShaftTorch
-      elif curPos.y <= task.mineTargetY + 6 and task.mineSteps mod 4 == 0:
+      elif curPos.y <= task.mineTargetY + 6 and task.mineSteps mod 3 == 0:
         task.mineScanIdx = 0
         task.minePhase = mnBranchScan
       else:
@@ -1229,7 +1232,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnBranchScan:
     let blockId = task.mineBlocks[min(task.mineScanIdx, task.mineBlocks.len - 1)]
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: 12))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: 24))
 
   of mnReturnSurface:
     if task.mineWaypoints.len == 0:
