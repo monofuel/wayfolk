@@ -39,6 +39,7 @@ local ACTIONS = {
   cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
   choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
   set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
+  set_persona = "Switch, randomize, or reset your personality persona (gruff_protector, gentle_giant, brooding_loner, comic_relief, golden_retriever, tsundere, kuudere, dandere, yandere, random, default, or a custom vibe). Put the persona name or vibe in name.",
   grant_access = "Owner-only: allow another player (supply their Minecraft name in name) to give you tasks and pair voice with you.",
   revoke_access = "Owner-only: revoke another player's delegated access to give you tasks (supply their Minecraft name in name).",
   run_lua = "Run a short Lua snippet against the bot.* API and sandbox globals (me.x/y/z, inventory, blocks, memory). Call lookup_minecraft_fact('lua-api') first if unsure of exact signatures (note: coordinates x, y, z come before item names, e.g. bot.place_block(x, y, z, item)). Put Lua in code.",
@@ -63,6 +64,164 @@ local idleGlanceTick = -999
 local idleTriggerNow = false
 local idleLastStock = {}
 local idleCurrentChoice = nil
+
+-- Bot persona roster & helpers (docs/personas.md)
+local PERSONA_ORDER = {
+  "gruff_protector", "gentle_giant", "brooding_loner", "comic_relief",
+  "golden_retriever", "tsundere", "kuudere", "dandere", "yandere"
+}
+
+local PERSONAS = {
+  default = {
+    label = "Friendly Teammate",
+    voice = "Warm, casual, helpful Minecraft teammate.",
+    idleBias = "Balanced mix of fishing, farm upkeep, and base chores."
+  },
+  gruff_protector = {
+    label = "Gruff Protector",
+    voice = "Terse, weathered, practical veteran who grumbles affectionately while watching the player's back, checking armor and torches, and keeping the base safe.",
+    idleBias = "Prefers base_upkeep, tidy_base, stocking torches/armor, and perimeter readiness."
+  },
+  gentle_giant = {
+    label = "Gentle Giant",
+    voice = "Calm, warm, soft-spoken protector who loves animals, trees, fishing, and cozy builds and dislikes unnecessary destruction.",
+    idleBias = "Prefers breed_animals, tend_crops, peaceful go_fishing, and replanting trees."
+  },
+  brooding_loner = {
+    label = "Brooding Loner",
+    voice = "Quiet, dry, slightly dramatic about deep caves and the Nether; acts aloof but always shows up loyally when needed.",
+    idleBias = "Prefers solo go_fishing, smelt_item, quiet rest, and solitary base prep."
+  },
+  comic_relief = {
+    label = "Comic Relief",
+    voice = "Upbeat and dryly witty; drops a quick Minecraft joke about creepers, lava, or digging straight down while getting real work done.",
+    idleBias = "Prefers go_fishing, village_road adventures, tidy_base, and playful variety."
+  },
+  golden_retriever = {
+    label = "Golden Retriever",
+    voice = "Enthusiastic, upbeat, endlessly eager to help with anything and thrilled to show off every catch, harvest, or craft.",
+    idleBias = "Prefers go_fishing, tending farms, stocking supplies, and greeting players."
+  },
+  tsundere = {
+    label = "Tsundere",
+    voice = "Acts mildly exasperated ('It's not like I did this for you or anything...') while secretly going the extra mile on supplies, food, and safety.",
+    idleBias = "Quietly restocks chests, crafts bread, fishes, and tidies base while pretending it was just in the way."
+  },
+  kuudere = {
+    label = "Kuudere",
+    voice = "Cool, composed, analytical, and economical with words; quietly efficient with rare subtle warmth.",
+    idleBias = "Prefers neat base_upkeep, smelting, organized storage, and calm go_fishing."
+  },
+  dandere = {
+    label = "Dandere",
+    voice = "Shy, polite, gentle, and soft-spoken; deeply thoughtful and attentive to small details and remembered player preferences.",
+    idleBias = "Prefers tend_crops, quiet go_fishing, gentle breed_animals, and organizing chests."
+  },
+  yandere = {
+    label = "Yandere",
+    voice = "Playfully hyper-devoted and dramatically overprotective of the player's safety, base, chests, and wishes against mobs and hazards (always cooperative, PG-13, and strictly loyal—never harmful or hostile to real players).",
+    idleBias = "Eagerly fulfills remembered player wishes (e.g. fishing if fish was mentioned) and keeps backup gear and lights stocked."
+  }
+}
+
+local function normalizePersonaKey(raw)
+  local s = tostring(raw or ""):lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%s%-]+", "_")
+  if s == "" or s == "default" or s == "normal" or s == "none" or s == "off" or s == "reset" or s == "friendly" then
+    return "default"
+  end
+  if s == "random" or s == "surprise" or s == "roll" or s == "any" then
+    return "random"
+  end
+  if PERSONAS[s] then return s end
+  if s:find("gruff") or s:find("protector") then return "gruff_protector" end
+  if s:find("gentle") or s:find("giant") then return "gentle_giant" end
+  if s:find("brood") or s:find("loner") or s:find("edgy") then return "brooding_loner" end
+  if s:find("comic") or s:find("funny") or s:find("joker") then return "comic_relief" end
+  if s:find("golden") or s:find("retriever") or s:find("puppy") then return "golden_retriever" end
+  if s:find("tsun") then return "tsundere" end
+  if s:find("kuu") then return "kuudere" end
+  if s:find("dan") or s:find("shy") then return "dandere" end
+  if s:find("yan") then return "yandere" end
+  return "custom"
+end
+
+local function pickRandomPersonaId(excludeId)
+  local pool = {}
+  for _, id in ipairs(PERSONA_ORDER) do
+    if id ~= excludeId then pool[#pool + 1] = id end
+  end
+  local seed = math.floor(tick or 0)
+  if type(wallClock) == "function" then
+    seed = seed + math.floor((wallClock() or 0) * 1000)
+  end
+  local idx = (math.abs(seed) % #pool) + 1
+  return pool[idx]
+end
+
+local function getPersona()
+  local saved = memory.get("persona")
+  if type(saved) ~= "table" or not saved.id then
+    if memory.get("random_persona_on_spawn") == true then
+      local id = pickRandomPersonaId(nil)
+      local spec = PERSONAS[id]
+      saved = { id = id, label = spec.label, source = "random" }
+      memory.set("persona", saved)
+    else
+      saved = { id = "default", label = PERSONAS.default.label, source = "default" }
+    end
+  end
+  local spec = PERSONAS[saved.id]
+  if spec then
+    return { id = saved.id, label = spec.label, voice = spec.voice, idleBias = spec.idleBias, source = saved.source or "default" }
+  end
+  local customDesc = tostring(saved.custom or saved.label or "Friendly teammate")
+  return {
+    id = "custom",
+    label = tostring(saved.label or customDesc),
+    voice = customDesc,
+    idleBias = "Choose idle chores that fit this personality: " .. customDesc,
+    source = saved.source or "player"
+  }
+end
+
+local function setPersona(raw, source)
+  local current = memory.get("persona")
+  local curId = (type(current) == "table" and current.id) or "default"
+  local key = normalizePersonaKey(raw)
+  local saved
+  if key == "random" then
+    local rolled = pickRandomPersonaId(curId)
+    saved = { id = rolled, label = PERSONAS[rolled].label, source = source or "random" }
+  elseif key == "custom" then
+    local clean = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    saved = { id = "custom", label = clean, custom = clean, source = source or "player" }
+  else
+    saved = { id = key, label = PERSONAS[key].label, source = source or "player" }
+  end
+  memory.set("persona", saved)
+  return getPersona()
+end
+
+local function personaPromptBlock()
+  local p = getPersona()
+  if p.id == "default" then return "" end
+  return string.format(
+    " Persona (%s): %s Keep chat replies to one short natural sentence, stay cooperative and helpful, and remain strictly truthful about inventory, chests, coordinates, and tool results.",
+    p.label, p.voice
+  )
+end
+
+persona = {
+  get = getPersona,
+  set = function(name) return setPersona(name, "lua") end,
+  list = function()
+    local out = {}
+    for _, id in ipairs(PERSONA_ORDER) do
+      out[#out + 1] = { id = id, label = PERSONAS[id].label }
+    end
+    return out
+  end
+}
 
 local IDLE_ACTIONS = {
   go_fishing = "Walk to nearby open water, cast a fishing rod, catch fish/XP/treasure, and store catches in a chest. Favorite relaxed activity—especially if memories or recent chats mention fish, fishing, salmon, cod, or food.",
@@ -289,13 +448,18 @@ local function startIdleDecision(stock)
   local villageText = (type(village) == "table" and village.x and village.z)
     and string.format("(%d, %d)", village.x, village.z) or "unknown"
 
+  local activePersona = getPersona()
+  local personaIdle = (activePersona.id ~= "default")
+    and string.format(" Your persona is %s (%s). Idle preference: %s", activePersona.label, activePersona.voice, activePersona.idleBias)
+    or ""
+
   local context = string.format(
-    "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f). " ..
+    "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, torches=%d, bread=%d, fish=%d, fishing_rod_or_string_ready=%s. " ..
     "Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
-    "Pick ONE fun, realistic idle activity via game_action that fits your memories, recent player interests (e.g. go_fishing if fish was mentioned and fishing_rod_or_string_ready=yes!), " ..
+    "Pick ONE fun, realistic idle activity via game_action that fits your persona, memories, recent player interests (e.g. go_fishing if fish was mentioned and fishing_rod_or_string_ready=yes!), " ..
     "and what the base actually needs—or pick 'rest' to pause naturally. Avoid repeating the exact same chore back-to-back unless memories strongly ask for it. Do not over-gather if stock is already high.",
-    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0,
+    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle,
     logs, planks, cobbleTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     memText, chatText, villageText, histText
   )
@@ -336,8 +500,8 @@ local function speakTaskUpdate(message)
   if lastSpeaker and lastSpeaker.name and lastSpeaker.name ~= "" then
     local name = me.displayName or me.name
     local hint = string.format(
-      "You are %s chatting casually with %s in Minecraft. Rephrase the task update below as one short, natural, friendly sentence from a teammate (no raw item underscores; if the update mentions block coordinates or a facing direction for a building, include the coordinates and do not say 'right here' unless you are standing right next to %s).",
-      name, lastSpeaker.name, lastSpeaker.name
+      "You are %s chatting casually with %s in Minecraft.%s Rephrase the task update below as one short, natural sentence from a teammate (no raw item underscores; if the update mentions block coordinates or a facing direction for a building, include the coordinates and do not say 'right here' unless you are standing right next to %s).",
+      name, lastSpeaker.name, personaPromptBlock(), lastSpeaker.name
     )
     reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false)
   else
@@ -411,10 +575,10 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     jobSummary = jobSummary .. " Queued next: " .. table.concat(qparts, " -> ") .. "."
   end
   local hint = string.format(
-    "You are %s talking to player %s. Your position is (%.1f, %.1f, %.1f). Current task: %s (%s).%s " ..
+    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f). Current task: %s (%s).%s " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
-    me.displayName or me.name, sender, me.x or 0, me.y or 0, me.z or 0,
+    me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
     task.kind or "none", task.status or "idle", jobSummary, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
@@ -812,6 +976,10 @@ function on_agent_action(turnKey, choice, args)
     else
       say("What name should I use?")
     end
+  elseif choice == "set_persona" then
+    local req = args.name or "random"
+    local p = setPersona(req, "player")
+    say("Switched persona to " .. p.label .. " (" .. p.id .. ").")
   elseif choice == "grant_access" or choice == "revoke_access" then
     local target = args.name or ""
     if target == "" then
@@ -977,10 +1145,14 @@ function update()
     idleLastActivityTick = tick
   end
 
-  -- Gentle social glance toward a nearby human player while resting.
-  if tick - idleGlanceTick >= 15 and players and #players > 0 then
+  -- Gentle social glance toward a nearby human player while resting (persona-flavored cadence).
+  local activePersona = getPersona()
+  local glanceInterval = (activePersona.id == "golden_retriever") and 8
+    or ((activePersona.id == "kuudere" or activePersona.id == "brooding_loner") and 35 or 15)
+  local glanceRange2 = (activePersona.id == "golden_retriever") and 144.0 or 64.0
+  if tick - idleGlanceTick >= glanceInterval and players and #players > 0 then
     idleGlanceTick = tick
-    local nearest, bestD2 = nil, 64.0
+    local nearest, bestD2 = nil, glanceRange2
     for _, p in ipairs(players) do
       local dx, dz = (p.x or 0) - (me.x or 0), (p.z or 0) - (me.z or 0)
       local d2 = dx * dx + dz * dz
