@@ -299,7 +299,8 @@ proc advanceRoadCell(task: var BotTask) =
     finishRoadOrFarm(task)
   else:
     let p = task.roadCells[task.roadIdx]
-    task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.2)
+    let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
+    task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.2)
     task.roadPhase = rdWalkCell
 
 proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
@@ -403,7 +404,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.roadPhase = rdWalkChest
     elif task.roadCells.len > 0:
       let p = task.roadCells[0]
-      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.2)
+      let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
+      task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.2)
       task.status = &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
       task.roadPhase = rdWalkCell
     else:
@@ -418,7 +420,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.roadPhase = rdWalkChest
     elif task.roadCells.len > 0:
       let p = task.roadCells[0]
-      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.2)
+      let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
+      task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.2)
       task.status = &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
       task.roadPhase = rdWalkCell
     else:
