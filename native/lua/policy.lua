@@ -34,7 +34,8 @@ local ACTIONS = {
   upgrade_netherite = "Upgrade diamond armor or a tool to Netherite at a nearby Smithing Table using a template and netherite ingot (preserving all enchantments). Optional name (item).",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
-  stay = "Stop the current task and wait where you are.",
+  stay = "Stop the current task and wait where you are (pauses idle chores until resumed).",
+  relax_idle = "Control autonomous idle behavior (fishing, tending crops, caring for livestock, tidying base, or resting based on memories and base stock). Set name to 'off' to pause idle chores, 'on' to resume, or 'now' to pick an idle activity immediately.",
   cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
   choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
   set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
@@ -51,6 +52,261 @@ local eatRetryTick = -999
 local lastSpeaker = nil
 local actionInFlight = false
 local deferredDone = nil
+
+-- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
+local idleTaskActive = false
+local idleStockQueryId = nil
+local idleDecisionKey = nil
+local idleDecisionSentTick = -9999
+local idleLastActivityTick = nil
+local idleGlanceTick = -999
+local idleTriggerNow = false
+local idleLastStock = {}
+
+local IDLE_ACTIONS = {
+  go_fishing = "Walk to nearby open water, cast a fishing rod, catch fish/XP/treasure, and store catches in a chest. Favorite relaxed activity—especially if memories or recent chats mention fish, fishing, salmon, cod, or food.",
+  tend_crops = "Harvest mature wheat, carrots, potatoes, or beetroots, replant immediately, and store surplus in chests.",
+  breed_animals = "Feed and breed nearby cows, sheep, or chickens (up to population cap) and shear sheep for wool.",
+  base_upkeep = "Label unlabeled category chests, expand full storage chests, and replenish worn basic tools.",
+  tidy_base = "Fill stray 1-2 block surface pits around base while protecting buildings, crops, water, and mines.",
+  harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
+  smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
+  craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
+  village_road = "Extend the connecting road toward the remembered nearest village if cobblestone or a shovel is available.",
+  rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
+}
+
+local function getIdleCfg()
+  local cfg = memory.get("idle")
+  if type(cfg) ~= "table" then cfg = {} end
+  if cfg.enabled == nil then cfg.enabled = true end
+  if type(cfg.quietDelayTicks) ~= "number" then cfg.quietDelayTicks = 1200 end
+  if type(cfg.pauseTicks) ~= "number" then cfg.pauseTicks = 600 end
+  if type(cfg.lastRun) ~= "table" then cfg.lastRun = {} end
+  if type(cfg.history) ~= "table" then cfg.history = {} end
+  if type(cfg.notes) ~= "table" then cfg.notes = {} end
+  return cfg
+end
+
+local function saveIdleCfg(cfg)
+  memory.set("idle", cfg)
+end
+
+local function recordRecentChat(sender, text)
+  local chats = memory.get("recent_chats")
+  if type(chats) ~= "table" then chats = {} end
+  chats[#chats + 1] = { sender = sender, text = text, at = tick }
+  while #chats > 8 do table.remove(chats, 1) end
+  memory.set("recent_chats", chats)
+end
+
+local function summarizeChestStock(reply)
+  local stock = {}
+  if type(reply) == "table" and type(reply.chests) == "table" then
+    for _, c in ipairs(reply.chests) do
+      if type(c.items) == "table" then
+        for k, v in pairs(c.items) do
+          if type(v) == "number" then
+            stock[k] = (stock[k] or 0) + v
+          end
+        end
+      end
+    end
+  end
+  return stock
+end
+
+local function totalLogsAndPlanks(stock)
+  local logs, planks = bot.count("_log"), bot.count("_planks")
+  for k, v in pairs(stock) do
+    if k:sub(-4) == "_log" then logs = logs + v end
+    if k:sub(-7) == "_planks" then planks = planks + v end
+  end
+  return logs, planks
+end
+
+local function canFishNow(stock)
+  if bot.count("fishing_rod") > 0 or (stock.fishing_rod or 0) > 0 then return true end
+  local str = bot.count("string") + (stock.string or 0)
+  local sticks = bot.count("stick") + (stock.stick or 0)
+  local logs, planks = totalLogsAndPlanks(stock)
+  return str >= 2 and (sticks >= 3 or planks >= 2 or logs >= 1)
+end
+
+local function recordIdleChoice(choice)
+  local cfg = getIdleCfg()
+  cfg.lastRun[choice] = tick
+  cfg.history[#cfg.history + 1] = choice
+  while #cfg.history > 6 do table.remove(cfg.history, 1) end
+  saveIdleCfg(cfg)
+end
+
+local function dispatchIdleChoice(choice, args)
+  args = args or {}
+  local cfg = getIdleCfg()
+  if not choice or choice == "" or choice == "rest" then
+    recordIdleChoice("rest")
+    idleLastActivityTick = tick
+    -- Gentle relaxed stroll near base home when resting.
+    if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local dx = (tick % 7) - 3
+      local dz = (math.floor(tick / 7) % 7) - 3
+      local dist2 = (me.x - cfg.home.x)^2 + (me.z - cfg.home.z)^2
+      if dist2 > 225 then
+        idleTaskActive = true
+        bot.goto_pos(cfg.home.x + dx, cfg.home.y or me.y, cfg.home.z + dz, 2.0)
+        log("idle: strolling back toward home")
+        return
+      end
+    end
+    log("idle: resting quietly")
+    return
+  end
+
+  local started = false
+  if choice == "go_fishing" then
+    bot.go_fishing(args.count or 2)
+    started = true
+  elseif choice == "tend_crops" then
+    bot.tend_crops()
+    started = true
+  elseif choice == "breed_animals" then
+    bot.breed_animals(args.name or "")
+    started = true
+  elseif choice == "base_upkeep" then
+    bot.base_upkeep()
+    started = true
+  elseif choice == "tidy_base" then
+    bot.tidy_base(args.count or 12)
+    started = true
+  elseif choice == "harvest_trees" then
+    bot.harvest_trees(math.min(args.count or 6, 12), args.name or "", "")
+    started = true
+  elseif choice == "smelt_item" then
+    local item = (args.items and args.items[1] and args.items[1].item) or args.name or "charcoal"
+    local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 8, 16)
+    bot.smelt(item, count)
+    started = true
+  elseif choice == "craft_item" then
+    local item = (args.items and args.items[1] and args.items[1].item) or args.name or ""
+    local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 1, 16)
+    if item ~= "" then
+      bot.craft(item, count, "")
+      started = true
+    end
+  elseif choice == "village_road" then
+    local v = memory.get("nearest_village")
+    if args.x and args.z then
+      bot.village_road(args.x, args.z)
+      started = true
+    elseif type(v) == "table" and v.x and v.z then
+      bot.village_road(v.x, v.z)
+      started = true
+    end
+  end
+
+  recordIdleChoice(started and choice or "rest")
+  idleLastActivityTick = tick
+  if started then
+    idleTaskActive = true
+    log("idle: started " .. tostring(choice))
+  else
+    log("idle: skipped " .. tostring(choice) .. ", resting instead")
+  end
+end
+
+local function pickFallbackIdle(stock, memFacts, recentChats)
+  local cfg = getIdleCfg()
+  local function ready(name, cooldown)
+    local prev = cfg.lastRun[name]
+    return (prev == nil) or (tick - prev >= cooldown)
+  end
+
+  local combined = {}
+  for _, f in ipairs(memFacts or {}) do combined[#combined + 1] = tostring(f):lower() end
+  for _, c in ipairs(recentChats or {}) do
+    if type(c) == "table" and c.text then combined[#combined + 1] = tostring(c.text):lower() end
+  end
+  for _, n in ipairs(cfg.notes or {}) do combined[#combined + 1] = tostring(n):lower() end
+  local blob = table.concat(combined, " | ")
+
+  local fishable = canFishNow(stock)
+  local logs, planks = totalLogsAndPlanks(stock)
+
+  -- Memory-weighted preferences first (e.g. player asked for fish, wood, wool, crops, or village road).
+  if fishable and ready("go_fishing", 2400) and (blob:find("fish") or blob:find("salmon") or blob:find("cod") or blob:find("rod")) then
+    return "go_fishing", { count = 2 }
+  end
+  if ready("breed_animals", 3600) and (blob:find("wool") or blob:find("bed") or blob:find("sheep") or blob:find("cow") or blob:find("leather")) then
+    return "breed_animals", {}
+  end
+  if ready("tend_crops", 3600) and (blob:find("wheat") or blob:find("crop") or blob:find("farm") or blob:find("bread")) then
+    return "tend_crops", {}
+  end
+  if ready("harvest_trees", 4800) and logs < 48 and planks < 96 and (blob:find("wood") or blob:find("log") or blob:find("tree")) then
+    return "harvest_trees", { count = 6 }
+  end
+
+  -- General lived-in rotation favoring fishing when available, then light base chores, then resting.
+  if fishable and ready("go_fishing", 4800) then return "go_fishing", { count = 2 } end
+  if ready("tend_crops", 6000) then return "tend_crops", {} end
+  if ready("breed_animals", 6000) then return "breed_animals", {} end
+  if ready("base_upkeep", 9600) then return "base_upkeep", {} end
+  if ready("tidy_base", 12000) then return "tidy_base", { count = 10 } end
+  if logs < 32 and planks < 64 and ready("harvest_trees", 9600) then return "harvest_trees", { count = 6 } end
+  return "rest", {}
+end
+
+local function startIdleDecision(stock)
+  idleLastStock = stock or {}
+  local cfg = getIdleCfg()
+  local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
+  local recentChats = memory.get("recent_chats") or {}
+
+  -- Summarize key stock numbers compactly for the LLM.
+  local logs, planks = totalLogsAndPlanks(idleLastStock)
+  local fishTotal = bot.count("cod") + bot.count("salmon") + (idleLastStock.cod or 0) + (idleLastStock.salmon or 0)
+  local breadTotal = bot.count("bread") + (idleLastStock.bread or 0)
+  local rodAvail = canFishNow(idleLastStock) and "yes" or "no"
+  local torchTotal = bot.count("torch") + (idleLastStock.torch or 0)
+  local cobbleTotal = bot.count("cobblestone") + (idleLastStock.cobblestone or 0)
+
+  local chatLines = {}
+  for i = math.max(1, #recentChats - 5), #recentChats do
+    local c = recentChats[i]
+    if type(c) == "table" and c.text then
+      chatLines[#chatLines + 1] = string.format("%s: %s", tostring(c.sender or "player"), tostring(c.text))
+    end
+  end
+  local memText = (#memFacts > 0) and table.concat(memFacts, "; ") or "none"
+  local chatText = (#chatLines > 0) and table.concat(chatLines, " | ") or "none"
+  local histText = (#cfg.history > 0) and table.concat(cfg.history, " -> ") or "none"
+  local village = memory.get("nearest_village")
+  local villageText = (type(village) == "table" and village.x and village.z)
+    and string.format("(%d, %d)", village.x, village.z) or "unknown"
+
+  local context = string.format(
+    "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f). " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, torches=%d, bread=%d, fish=%d, fishing_rod_or_string_ready=%s. " ..
+    "Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
+    "Pick ONE fun, realistic idle activity via game_action that fits your memories, recent player interests (e.g. go_fishing if fish was mentioned and fishing_rod_or_string_ready=yes!), " ..
+    "and what the base actually needs—or pick 'rest' to pause naturally. Avoid repeating the exact same chore back-to-back unless memories strongly ask for it. Do not over-gather if stock is already high.",
+    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0,
+    logs, planks, cobbleTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    memText, chatText, villageText, histText
+  )
+  local key = "agent:idle:" .. tostring(tick)
+  local actor = (lastSpeaker and lastSpeaker.actor) or ""
+  if cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, IDLE_ACTIONS, actor) then
+    idleDecisionKey = key
+    idleDecisionSentTick = tick
+    log("idle: asking LLM to choose an idle activity")
+    return
+  end
+
+  local choice, args = pickFallbackIdle(idleLastStock, memFacts, recentChats)
+  dispatchIdleChoice(choice, args)
+end
 
 local function savePending()
   memory.set("pending_chats", pending)
@@ -93,6 +349,9 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     return
   end
   lastSpeaker = { id = senderId, name = sender, recipient = recipient or "", actor = actor or "" }
+  idleLastActivityTick = tick
+  idleDecisionKey = nil
+  recordRecentChat(sender, text)
   local intentKey = "intent:" .. key
   local agentKey = "agent:" .. key
   local p = findPlayer(sender)
@@ -152,7 +411,12 @@ function on_agent_action(turnKey, choice, args)
     lastSpeaker = { id = turn.senderId, name = turn.sender, recipient = turn.recipient or "", actor = turn.actor or "" }
   end
   local curTask = bot.task()
-  local busy = curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkNone"
+  local busy = (not idleTaskActive) and curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkNone"
+  if idleTaskActive and choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" then
+    idleTaskActive = false
+  end
+  idleLastActivityTick = tick
+  idleDecisionKey = nil
 
   if choice == "harvest_trees" then
     local count = args.count or (args.items and args.items[1] and args.items[1].count) or 8
@@ -488,9 +752,38 @@ function on_agent_action(turnKey, choice, args)
     end
   elseif choice == "stay" then
     bot.stop()
-    say("Okay, stopping here.")
+    idleTaskActive = false
+    idleDecisionKey = nil
+    local cfg = getIdleCfg()
+    cfg.enabled = false
+    saveIdleCfg(cfg)
+    say("Okay, stopping here and pausing idle chores until you want me active again.")
+  elseif choice == "relax_idle" then
+    local mode = tostring(args.name or "on"):lower()
+    local cfg = getIdleCfg()
+    if mode == "off" or mode == "pause" or mode == "disable" or mode == "stop" then
+      cfg.enabled = false
+      saveIdleCfg(cfg)
+      if idleTaskActive then
+        bot.stop()
+        idleTaskActive = false
+      end
+      say("Got it—I'll pause idle chores and wait for your orders.")
+    else
+      cfg.enabled = true
+      cfg.home = cfg.home or { x = math.floor(me.x), y = math.floor(me.y), z = math.floor(me.z) }
+      saveIdleCfg(cfg)
+      if mode == "now" or mode == "go" or mode == "pick" or mode == "fish" then
+        idleTriggerNow = true
+        say("Sounds good—I'll see what looks fun to do around base.")
+      else
+        say("Sounds good—I'll keep myself busy with base chores and fishing whenever I'm free.")
+      end
+    end
   elseif choice == "cancel_all" then
     bot.cancel_all()
+    idleTaskActive = false
+    idleDecisionKey = nil
     say("Stopped everything and cleared my queue.")
   elseif choice == "choose_name" or choice == "set_name" then
     local newName = args.name or ""
@@ -534,7 +827,39 @@ function on_agent_reply(turnKey, replyObj)
   end
 end
 
+function on_goal(key, choice, args)
+  if type(key) ~= "string" or key:sub(1, 11) ~= "agent:idle:" then return end
+  if idleDecisionKey ~= key then return end
+  idleDecisionKey = nil
+  local curTask = bot.task()
+  local busy = curTask and curTask.active and curTask.kind ~= "tkNone"
+  local queued = bot.queued() or {}
+  if busy or #queued > 0 or me.nonOverworld then
+    return
+  end
+  if choice and choice ~= "" then
+    dispatchIdleChoice(choice, args or {})
+  else
+    local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
+    local recentChats = memory.get("recent_chats") or {}
+    local fbChoice, fbArgs = pickFallbackIdle(idleLastStock, memFacts, recentChats)
+    dispatchIdleChoice(fbChoice, fbArgs)
+  end
+end
+
 function on_task_done(kind, ok, message)
+  idleLastActivityTick = tick
+  if idleTaskActive then
+    idleTaskActive = false
+    if message and message ~= "" then
+      log("idle done (" .. tostring(kind) .. "): " .. tostring(message))
+      local low = message:lower()
+      if low:find("enchanted_book") or low:find("saddle") or low:find("name_tag") then
+        speakTaskUpdate(message)
+      end
+    end
+    return
+  end
   if not message or message == "" then return end
   if actionInFlight then
     deferredDone = message
@@ -551,9 +876,20 @@ end
 
 function on_query(id, reply)
   if type(reply) ~= "table" then return end
+  if idleStockQueryId ~= nil and id == idleStockQueryId then
+    idleStockQueryId = nil
+    local curTask = bot.task()
+    local idleNow = not curTask or not curTask.active or curTask.kind == "tkNone"
+    local queued = bot.queued() or {}
+    if idleNow and #queued == 0 and not me.nonOverworld then
+      startIdleDecision(summarizeChestStock(reply))
+    end
+    return
+  end
   local curTask = bot.task()
   local idle = not curTask or not curTask.active or curTask.kind == "tkNone"
   if reply.lastDeath and idle then
+    idleTaskActive = false
     bot.recover_death()
     return
   end
@@ -568,26 +904,81 @@ function on_query(id, reply)
       query.eatFood("")
     end
   end
-  if reply.hostiles and type(reply.hostiles) == "table" and idle then
+  if reply.hostiles and type(reply.hostiles) == "table" and (idle or idleTaskActive) then
     for _, h in ipairs(reply.hostiles) do
       local trig = (h.type == "creeper") and 10.0 or 7.5
       if h.attackable and (h.distance or 99) <= trig then
+        idleTaskActive = false
         bot.defend()
         return
       end
     end
   end
-  if idle and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+  if (idle or idleTaskActive) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     sleepRetryTick = tick
+    idleTaskActive = false
     bot.sleep_bed()
     return
   end
 end
 
 function update()
+  if idleLastActivityTick == nil then
+    idleLastActivityTick = tick
+  end
   -- Periodic survival observation for health/food, hostile awareness, and death recovery.
   if tick - survivalTick >= 40 then
     survivalTick = tick
     query.survival()
+  end
+
+  local curTask = bot.task()
+  local active = curTask and curTask.active and curTask.kind ~= "tkNone"
+  if active then
+    if not idleTaskActive then
+      idleLastActivityTick = tick
+    end
+    return
+  end
+  if idleTaskActive then
+    idleTaskActive = false
+    idleLastActivityTick = tick
+  end
+
+  -- Expire a stalled LLM idle decision after ~30s so idle never wedges.
+  if idleDecisionKey ~= nil and (tick - idleDecisionSentTick >= 600) then
+    idleDecisionKey = nil
+    idleLastActivityTick = tick
+  end
+
+  -- Gentle social glance toward a nearby human player while resting.
+  if tick - idleGlanceTick >= 15 and players and #players > 0 then
+    idleGlanceTick = tick
+    local nearest, bestD2 = nil, 64.0
+    for _, p in ipairs(players) do
+      local dx, dz = (p.x or 0) - (me.x or 0), (p.z or 0) - (me.z or 0)
+      local d2 = dx * dx + dz * dz
+      if d2 < bestD2 then
+        bestD2 = d2
+        nearest = p
+      end
+    end
+    if nearest then
+      lookAt(nearest.x, (nearest.y or me.y) + 1.62, nearest.z)
+    end
+  end
+
+  -- Autonomous idle scheduler (Overworld only, quiet window, zero chat spam).
+  if not me.nonOverworld and idleStockQueryId == nil and idleDecisionKey == nil then
+    local cfg = getIdleCfg()
+    if cfg.enabled then
+      local queued = bot.queued() or {}
+      local waitTicks = idleTriggerNow and 0 or math.max(10, cfg.quietDelayTicks or 1200)
+      if #queued == 0 and (idleTriggerNow or (tick - idleLastActivityTick >= waitTicks)) then
+        idleTriggerNow = false
+        idleLastActivityTick = tick
+        idleStockQueryId = query.craftIngredients()
+      end
+    end
   end
 end

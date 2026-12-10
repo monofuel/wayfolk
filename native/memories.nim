@@ -481,3 +481,23 @@ proc locate*(directory, folk, actor: string, privateChannel: bool, name: string)
   elif matches.len > 1: result = PlaceLookup(ok: false, reason: plAmbiguous)
   elif unlocated: result = PlaceLookup(ok: false, reason: plUnlocated)
   else: result = PlaceLookup(ok: false, reason: plUnknown)
+
+proc listFacts*(directory, folk: string, maxFacts = 16): seq[string] =
+  ## Return up to `maxFacts` cached remembered facts ("key: value") without disk I/O.
+  if directory.len == 0 or not mailboxOpen: return
+  if folk.len notin 1..64 or not folk.allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9', '_'}): return
+  poll()
+  let path = directory / (folk & ".json")
+  if path notin cachedStores:
+    if path notin requestedStores:
+      requestedStores.incl path
+      loads.send(path)
+    return
+  let store = cachedStores[path]
+  if store.isNone: return
+  let facts = store.get()
+  let startIdx = max(0, facts.len - max(1, maxFacts))
+  for i in startIdx ..< facts.len:
+    let f = facts[i]
+    if f.key.len > 0 and f.value.len > 0:
+      result.add(f.key & ": " & f.value)

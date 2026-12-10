@@ -164,6 +164,16 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           except ValueError:
             discard
     let w = task.fishWaterPos
+    # Skip 1x1 farm irrigation holes when larger open water candidates are available.
+    var waterCells = 0
+    var nearFarmland = false
+    for _, bName in blocks:
+      if bName == "water": inc waterCells
+      elif bName in ["farmland", "wheat", "carrots", "potatoes", "beetroots"]: nearFarmland = true
+    if nearFarmland and waterCells < 3 and task.candidateIdx + 1 < min(16, task.candidates.len):
+      inc task.candidateIdx
+      task.fishWaterPos = task.candidates[task.candidateIdx]
+      return
     var bestShore: Option[BlockPos]
     var bestScore = 1e9
     for dx in -2 .. 2:

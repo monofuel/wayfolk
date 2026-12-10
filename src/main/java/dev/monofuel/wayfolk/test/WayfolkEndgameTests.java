@@ -582,4 +582,47 @@ public final class WayfolkEndgameTests {
             helper.succeed();
         });
     }
+
+    /** Idle autonomy: bot reads fish preference from memory while idle and autonomously walks to water to fish without being commanded. */
+    @GameTest(template = "empty16", batch = "endgame_idle_fishing", timeoutTicks = 320)
+    public static void idleFishingFromMemory(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 2);
+                boolean pond = (dx >= 6 && dx <= 9 && dz >= 4 && dz <= 7);
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz),
+                    (pond ? Blocks.WATER : Blocks.GRASS_BLOCK).defaultBlockState(), 2);
+            }
+        }
+        FolkPlayer folk = spawnAt(helper, "IdleFisher", origin.offset(2, 0, 5));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.FISHING_ROD, 1));
+
+        // Seed memory with a player fish preference and a short idle quiet window (no direct bot.go_fishing call!).
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("IdleFisher",
+            "memory.set('recent_chats', {{sender='Monofuel', text='I would love some fresh fish later!', at=1}}); "
+            + "memory.set('idle', {enabled=true, useLlm=false, quietDelayTicks=15, pauseTicks=60, lastRun={}, history={}}); return true"));
+
+        final int[] ticks = {0};
+        final boolean[] sawFishingTask = {false};
+        final boolean[] sawCastHook = {false};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            if (ticks[0] % 10 == 0) {
+                String taskRes = dev.monofuel.wayfolk.nim.Wayfolk.evalLua("IdleFisher", "return bot.task().kind");
+                if (taskRes.contains("tkFishing")) sawFishingTask[0] = true;
+            }
+            if (folk.fishing != null) sawCastHook[0] = true;
+            if (sawFishingTask[0] && sawCastHook[0]) {
+                Folks.despawn(helper.getLevel().getServer(), "IdleFisher");
+                helper.succeed();
+            } else if (ticks[0] > 280) {
+                String taskRes = dev.monofuel.wayfolk.nim.Wayfolk.evalLua("IdleFisher", "return bot.task()");
+                Folks.despawn(helper.getLevel().getServer(), "IdleFisher");
+                helper.fail("idle fishing did not start/cast from memory: sawTask=" + sawFishingTask[0]
+                    + " sawCast=" + sawCastHook[0] + " task=" + taskRes);
+            }
+        });
+    }
 }

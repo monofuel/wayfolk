@@ -25,6 +25,7 @@ The engine refreshes these globals before every tick and every `run_lua` call:
   - **World coords (within 4 blocks of `me`):** `blocks.world_at(x, y, z)`, `blocks.world_solid(x, y, z)`, `blocks.world_name(x, y, z)`. All return `nil` outside the 9x5x9 box.
   - Registry helpers: `blockName(id)`, `itemName(id)`, `blockId(name)`, `itemId(name)`.
 - `memory`: persistent per-bot JSON KV store (`memory.get(key)`, `memory.set(key, value)`, `memory.delete(key)`, `memory.all()`).
+- `recallMemories([maxCount])`: returns an array of cached player-taught memory facts (`"key: value"`) without disk I/O.
 - `say(text)`, `remoteSay(text, [recipient])`, `reply(hint, prompt, ...)`, `log(msg)`, `status(text)`.
 - Low-level tick inputs (used in `update()`, not needed when using `bot.*` tasks): `move(forward, strafe)`, `look(yaw, pitch)`, `lookAt(x, y, z)`, `jump(bool)`, `sprint(bool)`, `sneak(bool)`, `mine(bool)`, `use(bool)`, `selectSlot(slot)`, `deposit(slot, count)`, `withdraw(slot, count)`, `craft(recipeId)`, `swapSlots(a, b)`. Note: there is no global `place()` function; use `bot.place_block(x, y, z, item)`.
 

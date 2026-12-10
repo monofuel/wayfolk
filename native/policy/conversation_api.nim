@@ -149,26 +149,43 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
   1
 
 proc luaPilotGoal(L: PState): cint {.cdecl.} =
-  ## Submit one Autopilot goal to the common chat agent with the client's offered actions.
+  ## Submit one Autopilot or Idle goal to the common chat agent with offered actions (silent captureAction).
   let
     key = L.toString(1)
     goal = L.toString(2)
     context = L.toString(3)
+    actor = if L.gettop() >= 5 and L.kind(5) == TSTRING: L.toString(5) else: ""
   L.pushbool(false)
+  let validKey = key.startsWith("agent:pilot:") or key.startsWith("agent:idle:")
   if not conversation.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool() or
-      not key.startsWith("agent:pilot:") or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
+      not validKey or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
       goal.len notin 1..1000 or context.len > 16384 or L.kind(4) != TTABLE:
     return 1
   let actions = L.readOfferedActions(4)
   if toJson(actions.descriptions).len > 16_384: return 1
   try:
-    conversation.reply(cur.name, context, goal, includeStatus = false, storageKey = key,
+    conversation.reply(cur.name, context, goal, includeStatus = false, actor = actor,
+      displayName = cur.memory{"display_name"}.getStr, storageKey = key,
       agentActions = actions, captureAction = true, actionSlots = 8)
   except CatchableError:
     return 1
   cur.pending.add key
   L.pop()
   L.pushbool(true)
+  1
+
+proc luaRecallMemories(L: PState): cint {.cdecl.} =
+  ## recallMemories([maxCount]) -> array of cached remembered fact strings ("key: value") without disk I/O.
+  let maxCount = if L.gettop() >= 1 and L.kind(1) == TNUMBER: clamp(L.toInt(1).int, 1, 32) else: 12
+  var items: seq[string]
+  try:
+    items = memories.listFacts(memories.factsDirectory, cur.name, maxCount)
+  except CatchableError:
+    discard
+  L.createtable(items.len.cint, 0)
+  for i, fact in items:
+    L.pushstring(fact)
+    L.seti(-2, i + 1)
   1
 
 proc luaAgentPending(L: PState): cint {.cdecl.} =
@@ -213,7 +230,7 @@ proc deliverAgentTurn*(turn: conversation.StorageTurn) =
   if index<0: return
   folk.pending.delete(index)
   withLock eventLock:
-    if turn.key.startsWith("agent:pilot:"):
+    if turn.key.startsWith("agent:pilot:") or turn.key.startsWith("agent:idle:"):
       if turn.selectedAction.isSome:
         let action = turn.selectedAction.get()
         folk.events.add Event(kind: ekGoal, key: turn.key, choice: action.choice,
@@ -284,6 +301,7 @@ proc registerConversation*(L: PState) =
   L.register("pilotGoal", luaPilotGoal)
   L.register("agentPending", luaAgentPending)
   L.register("recallLocation", luaRecallLocation)
+  L.register("recallMemories", luaRecallMemories)
 
 proc addressWord(word:string):string =
   ## Normalize one address word without changing the underlying chat text.

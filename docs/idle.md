@@ -47,6 +47,14 @@ Long-running goals only run while idle if the player opts in (stored in `memory`
 
 Keep the idle scheduler in hot-reloadable `native/lua/policy.lua` calling the existing Nim `bot.*` skills. That allows tuning weights, cooldowns, and hangout spots live (`scripts/wf reload lua`) without restarting Minecraft.
 
+### LLM-Driven Choice + Memory Influence
+When the quiet window elapses, `policy.lua` gathers:
+- **Real chest stock** via `query.craftIngredients()` (logs, planks, cobble, torches, bread, fish, rods/string).
+- **Persistent memories** via `recallMemories(12)` (player-taught facts from `memories.nim`) plus `memory.recent_chats` (last 8 player messages) and `memory.nearest_village`.
+- **Recent idle history** (`memory.idle.history`) so the bot naturally varies its routine.
+
+It submits a silent `pilotGoal("agent:idle:<tick>", ..., IDLE_ACTIONS)` turn (`captureAction = true`, zero chat spam) so the configured LLM chooses a fun, context-aware idle activity via `game_action` (for example, choosing `go_fishing` when the player recently mentioned wanting fish, or `rest` for a quiet breather). When no LLM planner is running (offline or headless GameTests), `policy.lua` falls back to a memory-weighted deterministic picker that still honors keywords from remembered facts and recent chats.
+
 ### Persistent State (`memory`)
 ```lua
 idle = {
