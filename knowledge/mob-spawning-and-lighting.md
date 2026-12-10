@@ -22,3 +22,8 @@ Raising **block light to >= 1** on every spawnable block completely prevents Ove
 - **Nether Fortresses & Blazes:** Blazes and Wither Skeletons spawn up to **block light 11** (only light >= 12 stops them).
 - **Slimes (swamps / slime chunks) and Silverfish spawners:** Ignore ordinary light level 1; break Silverfish spawners in Strongholds.
 - **Passive mobs & crops:** Wheat, carrots, potatoes, and beetroots need light >= 9 to grow, so keeping farm edges well-lit boosts both growth and safety.
+
+## Base Intrusion Diagnosis
+If a hostile mob appears inside or right next to the base, there are only two root causes:
+1. **Insufficient lighting (`blockLight == 0`):** A solid surface tile inside the base (often a flat roof, narrow alley behind a building, sloped hillside, or dark doorway corner) dropped to block light 0. Run `light_base` or place torches so every spawnable block has `blockLight >= 1`.
+2. **Perimeter hole or open access:** A missing wall/fence block, an unlit mine shaft opening directly into the base, a 1-block climbable snow/dirt ledge beside a fence, or an open door allowed a mob to walk in from outside. Seal perimeter gaps, close doors, and torch mine entrances.

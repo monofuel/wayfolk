@@ -259,6 +259,12 @@ public final class WayfolkEndgameTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         walledArena(helper, origin, 10, 10, Blocks.STONE_BRICKS);
+        // Shade the arena roof so vanilla daylight AI does not randomly teleport the Enderman out of bounds.
+        for (int dx = 0; dx < 10; dx++) {
+            for (int dz = 0; dz < 10; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, 4, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
 
         FolkPlayer folk = spawnAt(helper, "EnderHunter", origin.offset(2, 0, 5));
         if (folk == null) { server.setDifficulty(prevDiff, true); return; }
@@ -622,6 +628,215 @@ public final class WayfolkEndgameTests {
                 Folks.despawn(helper.getLevel().getServer(), "IdleFisher");
                 helper.fail("idle fishing did not start/cast from memory: sawTask=" + sawFishingTask[0]
                     + " sawCast=" + sawCastHook[0] + " task=" + taskRes);
+            }
+        });
+    }
+
+    /** Party Mode (Vanguard): bodyguard equips armor/sword and defeats a hostile mob in Difficulty.NORMAL. */
+    @GameTest(template = "empty16", batch = "party_vanguard", timeoutTicks = 320)
+    public static void partyBodyguardDefendsLeader(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 10, 10, Blocks.STONE_BRICKS);
+
+        FolkPlayer guard = spawnAt(helper, "PartyGuard", origin.offset(2, 0, 5));
+        if (guard == null) { server.setDifficulty(prevDiff, true); return; }
+        guard.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        guard.getInventory().add(new ItemStack(Items.DIAMOND_CHESTPLATE, 1));
+        guard.getInventory().add(new ItemStack(Items.SHIELD, 1));
+
+        Zombie zombie = EntityType.ZOMBIE.create(helper.getLevel());
+        zombie.setPos(origin.getX() + 7.5, origin.getY(), origin.getZ() + 5.5);
+        zombie.setHealth(12.0f);
+        helper.getLevel().addFreshEntity(zombie);
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(
+            "PartyGuard", "return bot.join_party('monofuel', 'vanguard', 'escort')"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            if (!zombie.isAlive()) {
+                Folks.despawn(server, "PartyGuard");
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 280) {
+                zombie.discard();
+                Folks.despawn(server, "PartyGuard");
+                server.setDifficulty(prevDiff, true);
+                helper.fail("party vanguard did not defeat zombie: hp=" + zombie.getHealth());
+            }
+        });
+    }
+
+    /** Party Mode (Scout / Torchbearer): automatically places a torch in an enclosed blockLight==0 cave. */
+    @GameTest(template = "empty16", batch = "party_torchbearer", timeoutTicks = 250)
+    public static void partyTorchbearerLightsDarkCave(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        // Enclosed stone cave room (solid roof so skyLight == 0 and blockLight == 0).
+        for (int dx = 0; dx < 8; dx++) {
+            for (int dz = 0; dz < 8; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 2);
+                helper.getLevel().setBlock(origin.offset(dx, 3, dz), Blocks.STONE.defaultBlockState(), 2);
+                if (dx == 0 || dx == 7 || dz == 0 || dz == 7) {
+                    for (int dy = 0; dy < 3; dy++) {
+                        helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.STONE.defaultBlockState(), 2);
+                    }
+                }
+            }
+        }
+        FolkPlayer scout = spawnAt(helper, "PartyScout", origin.offset(3, 0, 3));
+        if (scout == null) return;
+        scout.getInventory().add(new ItemStack(Items.TORCH, 8));
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(
+            "PartyScout", "return bot.join_party('monofuel', 'scout', 'mine_assist')"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            int torches = 0;
+            for (int dx = 1; dx < 7; dx++) {
+                for (int dz = 1; dz < 7; dz++) {
+                    if (helper.getLevel().getBlockState(origin.offset(dx, 0, dz)).is(Blocks.TORCH)) torches++;
+                }
+            }
+            if (torches >= 1) {
+                Folks.despawn(helper.getLevel().getServer(), "PartyScout");
+                helper.succeed();
+            } else if (ticks[0] > 210) {
+                Folks.despawn(helper.getLevel().getServer(), "PartyScout");
+                helper.fail("party scout did not place a torch in dark cave (torches=" + torches + ")");
+            }
+        });
+    }
+
+    /** Party Mode (Mine Assist): spots exposed iron_ore nearby, mines it with diamond pickaxe, and collects raw_iron. */
+    @GameTest(template = "empty16", batch = "party_mine_assist", timeoutTicks = 320)
+    public static void partyMineAssistMinesNearbyOre(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 10, 10, Blocks.STONE);
+        BlockPos orePos = origin.offset(6, 1, 5);
+        helper.getLevel().setBlock(orePos, Blocks.IRON_ORE.defaultBlockState(), 3);
+
+        FolkPlayer buddy = spawnAt(helper, "PartyMiner", origin.offset(3, 0, 5));
+        if (buddy == null) return;
+        buddy.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE, 1));
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(
+            "PartyMiner", "return bot.join_party('monofuel', 'buddy', 'mine_assist', 'iron')"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            boolean oreBroken = helper.getLevel().getBlockState(orePos).isAir();
+            int rawIron = countItem(buddy, Items.RAW_IRON);
+            if (oreBroken && rawIron >= 1) {
+                Folks.despawn(helper.getLevel().getServer(), "PartyMiner");
+                helper.succeed();
+            } else if (ticks[0] > 280) {
+                Folks.despawn(helper.getLevel().getServer(), "PartyMiner");
+                helper.fail("party mine_assist failed: oreBroken=" + oreBroken + " rawIron=" + rawIron);
+            }
+        });
+    }
+
+    /** Fire Safety: when set on fire with water 3 blocks away, bot jumps into water and extinguishes flames. */
+    @GameTest(template = "empty16", batch = "safety_fire_water", timeoutTicks = 220)
+    public static void onFireJumpsIntoNearbyWater(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 10, 10, Blocks.STONE);
+        // 2x2 water pool 3 blocks away from bot.
+        for (int dx = 6; dx <= 7; dx++) {
+            for (int dz = 4; dz <= 5; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.WATER.defaultBlockState(), 3);
+            }
+        }
+        FolkPlayer folk = spawnAt(helper, "FireWaterBot", origin.offset(3, 0, 5));
+        if (folk == null) return;
+        folk.setSecondsOnFire(15);
+
+        helper.runAfterDelay(3, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("FireWaterBot", "return bot.extinguish()"));
+
+        final int[] ticks = {0};
+        final boolean[] touchedWater = {false};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            if (folk.isInWater()) touchedWater[0] = true;
+            if (touchedWater[0] && !folk.isOnFire()) {
+                Folks.despawn(helper.getLevel().getServer(), "FireWaterBot");
+                helper.succeed();
+            } else if (ticks[0] > 180) {
+                Folks.despawn(helper.getLevel().getServer(), "FireWaterBot");
+                helper.fail("bot did not extinguish in nearby water: touchedWater=" + touchedWater[0] + " onFire=" + folk.isOnFire());
+            }
+        });
+    }
+
+    /** Fire Safety: when on fire in a dry Overworld arena with a water_bucket + cooked_beef, bot eats & pours/scoops water. */
+    @GameTest(template = "empty16", batch = "safety_fire_bucket", timeoutTicks = 220)
+    public static void onFirePoursWaterBucketAndEats(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 8, 8, Blocks.STONE);
+        FolkPlayer folk = spawnAt(helper, "FireBucketBot", origin.offset(4, 0, 4));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.WATER_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 4));
+        folk.setHealth(12.0f);
+        folk.getFoodData().setFoodLevel(14);
+        folk.setSecondsOnFire(15);
+
+        helper.runAfterDelay(3, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("FireBucketBot", "return bot.extinguish()"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            boolean ate = folk.getFoodData().getFoodLevel() > 14;
+            boolean bucketBack = countItem(folk, Items.WATER_BUCKET) >= 1;
+            if (!folk.isOnFire() && ate && bucketBack) {
+                Folks.despawn(helper.getLevel().getServer(), "FireBucketBot");
+                helper.succeed();
+            } else if (ticks[0] > 180) {
+                Folks.despawn(helper.getLevel().getServer(), "FireBucketBot");
+                helper.fail("fire bucket safety failed: onFire=" + folk.isOnFire() + " food=" + folk.getFoodData().getFoodLevel() + " bucketBack=" + bucketBack);
+            }
+        });
+    }
+
+    /** Base Security: light_base audits blockLight==0 tiles inside an enclosed dark room and places torches. */
+    @GameTest(template = "empty16", batch = "safety_light_base", timeoutTicks = 240)
+    public static void lightBaseEliminatesDarkSpots(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 8, 8, Blocks.STONE);
+        for (int dx = 0; dx < 8; dx++) {
+            for (int dz = 0; dz < 8; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, 3, dz), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+        FolkPlayer folk = spawnAt(helper, "BaseLightBot", origin.offset(4, 0, 4));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.TORCH, 8));
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("BaseLightBot", "return bot.light_base(6)"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            int torches = 0;
+            for (int dx = 1; dx < 7; dx++) {
+                for (int dz = 1; dz < 7; dz++) {
+                    if (helper.getLevel().getBlockState(origin.offset(dx, 0, dz)).is(Blocks.TORCH)) torches++;
+                }
+            }
+            if (torches >= 1) {
+                Folks.despawn(helper.getLevel().getServer(), "BaseLightBot");
+                helper.succeed();
+            } else if (ticks[0] > 200) {
+                Folks.despawn(helper.getLevel().getServer(), "BaseLightBot");
+                helper.fail("light_base did not place any torches in dark room (torches=" + torches + ")");
             }
         });
     }

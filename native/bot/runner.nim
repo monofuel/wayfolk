@@ -3,13 +3,14 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, endgame, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, endgame, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
   startFishing, startSailBoat, startCombat, startDeathRecovery, startSleep, startNetherScout,
-  startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, triangulateRays
+  startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, startParty,
+  startExtinguish, startLightBase, triangulateRays
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -329,6 +330,12 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleRoadReply(task, view, kind, reply)
   of tkUpgradeNetherite:
     handleUpgradeNetheriteReply(task, view, kind, reply)
+  of tkParty:
+    handlePartyReply(task, view, kind, reply)
+  of tkExtinguish:
+    handleExtinguishReply(task, view, kind, reply)
+  of tkLightBase:
+    handleLightBaseReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -610,6 +617,12 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepRoadOrFarm(task, view, input, outQuery)
   of tkUpgradeNetherite:
     stepUpgradeNetherite(task, view, input, outQuery)
+  of tkParty:
+    stepParty(task, view, input, outQuery)
+  of tkExtinguish:
+    stepExtinguish(task, view, input, outQuery)
+  of tkLightBase:
+    stepLightBase(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -789,6 +802,41 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let item = doc{"item"}.getStr(doc{"name"}.getStr())
       startUpgradeNetherite(task, view, item, recipient)
       return (true, task.status)
+    of "join_party", "party":
+      let leader = doc{"leader"}.getStr(doc{"player"}.getStr(doc{"name"}.getStr()))
+      let role = doc{"role"}.getStr("buddy")
+      let goal = doc{"goal"}.getStr(doc{"destination"}.getStr("escort"))
+      let ore = doc{"ore"}.getStr(doc{"item"}.getStr())
+      startParty(task, view, leader, role, goal, ore, recipient)
+      return (true, task.status)
+    of "leave_party", "disband_party":
+      clearTask(task)
+      return (true, "Left the party.")
+    of "extinguish", "put_out_fire":
+      startExtinguish(task, view, recipient)
+      return (true, task.status)
+    of "light_base", "torch_base", "audit_base_lighting":
+      let r = doc{"radius"}.getInt(doc{"count"}.getInt(12))
+      startLightBase(task, view, r, recipient)
+      return (true, task.status)
+    of "party_point":
+      let leader = doc{"leader"}.getStr(doc{"player"}.getStr())
+      let verb = doc{"verb"}.getStr(doc{"name"}.getStr("dig")).strip().toLowerAscii()
+      let item = doc{"item"}.getStr("cobblestone")
+      for p in view.players:
+        if leader == "" or p.name.cmpIgnoreCase(leader) == 0:
+          if not p.hasLook:
+            return (false, "I can't see what block you're pointing at.")
+          if verb in ["torch", "light"]:
+            startPlaceBlock(task, view, (p.look.x, p.look.y + 1, p.look.z), "torch", recipient)
+            return (true, task.status)
+          elif verb in ["place", "fill", "put"]:
+            startPlaceBlock(task, view, (p.look.x, p.look.y + 1, p.look.z), item, recipient)
+            return (true, task.status)
+          else:
+            startMineBlock(task, view, p.look, recipient)
+            return (true, task.status)
+      return (false, "I can't see you nearby right now.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)
@@ -853,6 +901,9 @@ proc serializeTask*(task: BotTask): JsonNode =
        "recipient": task.replyRecipient}
   of tkFollow:
     %*{"kind": "follow", "player": task.targetPlayer, "recipient": task.replyRecipient}
+  of tkParty:
+    %*{"kind": "party", "leader": task.partyLeader, "role": task.partyRole,
+       "goal": task.partyGoal, "ore": task.partyOreTarget, "recipient": task.replyRecipient}
   of tkGoto:
     %*{"kind": "goto", "x": task.nav.targetX, "y": task.nav.targetY, "z": task.nav.targetZ,
        "radius": task.nav.radius, "recipient": task.replyRecipient}
@@ -913,6 +964,12 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
     let player = saved{"player"}.getStr()
     if player == "": return false
     startFollow(task, view, player, recip)
+    true
+  of "party":
+    let leader = saved{"leader"}.getStr()
+    if leader == "": return false
+    startParty(task, view, leader, saved{"role"}.getStr("buddy"),
+      saved{"goal"}.getStr("escort"), saved{"ore"}.getStr(), recip)
     true
   of "goto":
     startGoto(task, view, saved{"x"}.getFloat(view.x), saved{"y"}.getFloat(view.y),

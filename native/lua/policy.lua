@@ -30,9 +30,13 @@ local ACTIONS = {
   open_end_portal = "In a Stronghold portal room, break the Silverfish spawner and fill empty End Portal frames with Eyes of Ender; outdoors, throw two Eyes of Ender to triangulate the Stronghold.",
   eat_food = "Eat the best carried safe food item (or optional golden_apple) to restore hunger and health.",
   tidy_base = "Scan around the base and neatly fill stray 1-2 block surface pits with dirt or cobblestone while protecting buildings, crops, water, and mines. Optional count (radius).",
+  light_base = "Scan around the base for dark spawnable blockLight==0 spots and place carried torches (also checks for open doors or perimeter gaps that let mobs into base). Optional count (radius).",
   village_road = "Locate the nearest Overworld village (or use optional x, z) and build a lit connecting road with cobblestone bridges across water.",
   upgrade_netherite = "Upgrade diamond armor or a tool to Netherite at a nearby Smithing Table using a template and netherite ingot (preserving all enchantments). Optional name (item).",
   follow = "Follow the requesting player continuously until asked to stop.",
+  join_party = "Join the requesting player's RPG party to adventure together in shoulder formation (defending them, auto-torching dark caves, mining nearby exposed ores, and sweeping drops; pauses solo idle chores). Set name to optional role ('vanguard', 'scout', 'quartermaster', 'buddy'), destination to goal ('escort', 'mine_assist', 'explore', 'point_assist'), and optional items[1].item for target ore (e.g. 'diamond', 'iron').",
+  leave_party = "Leave the current RPG party and return to normal base life.",
+  party_point = "Act on the exact block the player is currently pointing at (set name to 'dig', 'torch', or 'place', and optional items[1].item for block to place), then stay in party.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are (pauses idle chores until resumed).",
   relax_idle = "Control autonomous idle behavior (fishing, tending crops, caring for livestock, tidying base, or resting based on memories and base stock). Set name to 'off' to pause idle chores, 'on' to resume, or 'now' to pick an idle activity immediately.",
@@ -229,7 +233,8 @@ local IDLE_ACTIONS = {
   tend_crops = "Harvest mature wheat, carrots, potatoes, or beetroots, replant immediately, and store surplus in chests.",
   breed_animals = "Feed and breed nearby cows, sheep, or chickens (up to population cap) and shear sheep for wool.",
   base_upkeep = "Label unlabeled category chests, expand full storage chests, and replenish worn basic tools.",
-  tidy_base = "Fill stray 1-2 block surface pits around base while protecting buildings, crops, water, and mines.",
+  tidy_base = "Fill stray surface pits and narrow trenches around base while protecting buildings, slabs, crops, and water.",
+  light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
@@ -240,8 +245,8 @@ local function getIdleCfg()
   local cfg = memory.get("idle")
   if type(cfg) ~= "table" then cfg = {} end
   if cfg.enabled == nil then cfg.enabled = true end
-  if type(cfg.quietDelayTicks) ~= "number" then cfg.quietDelayTicks = 1200 end
-  if type(cfg.pauseTicks) ~= "number" then cfg.pauseTicks = 600 end
+  if type(cfg.quietDelayTicks) ~= "number" or cfg.quietDelayTicks > 600 then cfg.quietDelayTicks = 400 end
+  if type(cfg.pauseTicks) ~= "number" then cfg.pauseTicks = 300 end
   if type(cfg.lastRun) ~= "table" then cfg.lastRun = {} end
   if type(cfg.failedUntil) ~= "table" then cfg.failedUntil = {} end
   if type(cfg.history) ~= "table" then cfg.history = {} end
@@ -310,15 +315,12 @@ local function dispatchIdleChoice(choice, args)
     idleLastActivityTick = tick
     -- Gentle relaxed stroll near base home when resting.
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
-      local dx = (tick % 7) - 3
-      local dz = (math.floor(tick / 7) % 7) - 3
-      local dist2 = (me.x - cfg.home.x)^2 + (me.z - cfg.home.z)^2
-      if dist2 > 225 then
-        idleTaskActive = true
-        bot.goto_pos(cfg.home.x + dx, cfg.home.y or me.y, cfg.home.z + dz, 2.0)
-        log("idle: strolling back toward home")
-        return
-      end
+      local dx = ((tick * 3) % 11) - 5
+      local dz = ((math.floor(tick / 5) * 3) % 11) - 5
+      idleTaskActive = true
+      bot.goto_pos(cfg.home.x + dx, -999, cfg.home.z + dz, 2.0)
+      log("idle: strolling around base")
+      return
     end
     log("idle: resting quietly")
     return
@@ -338,7 +340,10 @@ local function dispatchIdleChoice(choice, args)
     bot.base_upkeep()
     started = true
   elseif choice == "tidy_base" then
-    bot.tidy_base(args.count or 12)
+    bot.tidy_base(args.count or 16)
+    started = true
+  elseif choice == "light_base" then
+    bot.light_base(args.count or 14)
     started = true
   elseif choice == "harvest_trees" then
     bot.harvest_trees(math.min(args.count or 6, 12), args.name or "", "")
@@ -414,8 +419,9 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   if fishable and ready("go_fishing", 4800) then return "go_fishing", { count = 2 } end
   if ready("tend_crops", 6000) then return "tend_crops", {} end
   if ready("breed_animals", 6000) then return "breed_animals", {} end
-  if ready("base_upkeep", 9600) then return "base_upkeep", {} end
-  if ready("tidy_base", 12000) then return "tidy_base", { count = 10 } end
+  if ready("base_upkeep", 7200) then return "base_upkeep", {} end
+  if ready("tidy_base", 6000) then return "tidy_base", { count = 16 } end
+  if bot.count("torch") > 0 and ready("light_base", 6000) then return "light_base", { count = 14 } end
   if logs < 32 and planks < 64 and ready("harvest_trees", 9600) then return "harvest_trees", { count = 6 } end
   return "rest", {}
 end
@@ -467,19 +473,25 @@ local function startIdleDecision(stock)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
+  local offeredNonRest = 0
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
-    if tick >= blockedUntil then
+    if tick >= blockedUntil and name ~= "rest" then
       if name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
+      elseif name == "light_base" and bot.count("torch") <= 0 then
+        -- wait until carrying torches
       elseif name == "village_road" and not (type(village) == "table" and village.x and village.z) then
         -- wait until a village coordinate is remembered
       else
         offered[name] = desc
+        offeredNonRest = offeredNonRest + 1
       end
     end
   end
-  offered.rest = IDLE_ACTIONS.rest
+  if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
+    offered.rest = IDLE_ACTIONS.rest
+  end
   if cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, offered, actor) then
     idleDecisionKey = key
     idleDecisionSentTick = tick
@@ -595,7 +607,7 @@ function on_agent_action(turnKey, choice, args)
     lastSpeaker = { id = turn.senderId, name = turn.sender, recipient = turn.recipient or "", actor = turn.actor or "" }
   end
   local curTask = bot.task()
-  local busy = (not idleTaskActive) and curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkNone"
+  local busy = (not idleTaskActive) and curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkParty" and curTask.kind ~= "tkNone"
   if idleTaskActive and choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" then
     idleTaskActive = false
   end
@@ -893,6 +905,17 @@ function on_agent_action(turnKey, choice, args)
       deferredDone = nil
       say("Scanning around base to fill in stray surface pits safely.")
     end
+  elseif choice == "light_base" then
+    local radius = args.count or 12
+    if busy then
+      bot.queue({ action = "light_base", radius = radius }, "light dark spots around base")
+      say("I'll audit dark spots and place torches around base right after this.")
+    else
+      bot.light_base(radius)
+      actionInFlight = true
+      deferredDone = nil
+      say("Checking around base for dark spots and placing torches now.")
+    end
   elseif choice == "village_road" then
     if busy then
       local payload = { action = "village_road" }
@@ -927,6 +950,40 @@ function on_agent_action(turnKey, choice, args)
       say("Following you, " .. target .. ".")
     else
       say("I don't see who to follow.")
+    end
+  elseif choice == "join_party" then
+    local leader = speakerName
+    if leader == "" then leader = args.name or "" end
+    local role = args.name or ""
+    if role == "" or role:lower() == leader:lower() then
+      local pid = getPersona().id
+      if pid == "gruff_protector" or pid == "yandere" then role = "vanguard"
+      elseif pid == "golden_retriever" or pid == "dandere" or pid == "comic_relief" then role = "scout"
+      elseif pid == "gentle_giant" or pid == "kuudere" or pid == "tsundere" then role = "quartermaster"
+      else role = "buddy" end
+    end
+    local goal = args.destination or "escort"
+    local ore = (args.items and args.items[1] and args.items[1].item) or ""
+    if ore ~= "" and goal == "escort" then goal = "mine_assist" end
+    memory.set("party", { leader = leader, role = role, goal = goal, ore = ore })
+    bot.join_party(leader, role, goal, ore)
+    say("Right with you, " .. leader .. "—rolling as your " .. role .. " (" .. goal:gsub("_", " ") .. ").")
+  elseif choice == "leave_party" then
+    memory.delete("party")
+    bot.leave_party()
+    say("Leaving the party—I'll head back to normal base life.")
+  elseif choice == "party_point" then
+    local verb = args.name or "dig"
+    local item = (args.items and args.items[1] and args.items[1].item) or "cobblestone"
+    local ok = bot.party_point(speakerName, verb, item)
+    if ok then
+      local savedParty = memory.get("party")
+      if type(savedParty) == "table" and savedParty.leader then
+        bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
+      end
+      say("On it.")
+    else
+      say("I can't tell which block you're pointing at.")
     end
   elseif choice == "come" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
@@ -1072,7 +1129,11 @@ function on_task_done(kind, ok, message)
 end
 
 function on_damage(amount)
-  -- Simple 20 Hz reflex: hop and back away slightly when hurt.
+  -- Simple 20 Hz reflex: hop and back away slightly when idle/hurt (never override active combat/extinguish steering).
+  local curTask = bot.task()
+  if curTask and (curTask.kind == "tkExtinguish" or curTask.kind == "tkCombat" or curTask.kind == "tkParty") then
+    return
+  end
   if me.onGround then jump() end
   move(-0.8, 0)
 end
@@ -1102,20 +1163,41 @@ function on_query(id, reply)
     if hp <= 10 and (bot.count("golden_apple") > 0 or bot.count("enchanted_golden_apple") > 0) then
       eatRetryTick = tick
       query.eatFood("golden_apple")
-    elseif food <= 16 or (hp < 16 and food < 20) then
+    elseif food <= 16 or (hp < 16 and food < 20) or (reply.onFire and not reply.fireResistant and hp < 19) then
       eatRetryTick = tick
       query.eatFood("")
     end
   end
-  if reply.hostiles and type(reply.hostiles) == "table" and (idle or idleTaskActive) then
+  if reply.onFire and not reply.fireResistant and (not curTask or curTask.kind ~= "tkExtinguish") then
+    idleTaskActive = false
+    bot.extinguish()
+    return
+  end
+  if reply.hostiles and type(reply.hostiles) == "table" then
+    local nearBase = (type(bot.near_structure) == "function") and bot.near_structure()
     for _, h in ipairs(reply.hostiles) do
-      local trig = (h.type == "creeper") and 10.0 or 7.5
-      if h.attackable and (h.distance or 99) <= trig then
-        idleTaskActive = false
-        bot.defend()
-        return
+      if h.attackable and nearBase and (h.distance or 99) <= 14.0 then
+        if not memory.get("base_intrusion_pending") then
+          memory.set("base_intrusion_pending", true)
+          log("base intrusion: " .. tostring(h.type or "mob") .. " spotted near base structures — scheduling lighting/perimeter check")
+        end
+      end
+      if idle or idleTaskActive then
+        local trig = (h.type == "creeper") and 10.0 or 7.5
+        if h.attackable and (h.distance or 99) <= trig then
+          idleTaskActive = false
+          bot.defend()
+          return
+        end
       end
     end
+  end
+  if idle and not me.nonOverworld and memory.get("base_intrusion_pending") and bot.count("torch") > 0 then
+    memory.delete("base_intrusion_pending")
+    idleTaskActive = true
+    idleCurrentChoice = "light_base"
+    bot.light_base(12)
+    return
   end
   if (idle or idleTaskActive) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     sleepRetryTick = tick

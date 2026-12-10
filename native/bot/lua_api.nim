@@ -417,6 +417,54 @@ proc luaBotUpgradeNetherite(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotJoinParty(L: PState): cint {.cdecl.} =
+  ## bot.join_party(leader, [role], [goal], [ore]) -> join a player's RPG party with role (vanguard/scout/quartermaster/buddy) & goal (escort/mine_assist/explore/point_assist).
+  let leader = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let role = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: "buddy"
+  let goal = if L.gettop() >= 3 and L.kind(3) == TSTRING: L.toString(3) else: "escort"
+  let ore = if L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startParty(cur.task, cur.lastView, leader, role, goal, ore, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotLeaveParty(L: PState): cint {.cdecl.} =
+  ## bot.leave_party() -> disband/leave the active RPG party.
+  clearTask(cur.task)
+  L.pushbool(true)
+  1
+
+proc luaBotPartyPoint(L: PState): cint {.cdecl.} =
+  ## bot.party_point(leader, [verb], [item]) -> act on the block `leader` is currently looking at ('dig', 'torch', 'place').
+  let leader = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let verb = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: "dig"
+  let item = if L.gettop() >= 3 and L.kind(3) == TSTRING: L.toString(3) else: "cobblestone"
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  let req = %*{"action": "party_point", "leader": leader, "verb": verb, "item": item}
+  let (ok, _) = dispatchActionJson(cur.task, cur.lastView, $req, recip)
+  L.pushbool(ok)
+  1
+
+proc luaBotExtinguish(L: PState): cint {.cdecl.} =
+  ## bot.extinguish() -> jump into nearby water, pour a carried water bucket, or eat/drink Fire Resistance when on fire.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startExtinguish(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotLightBase(L: PState): cint {.cdecl.} =
+  ## bot.light_base([radius]) -> scan blockLight==0 dark spots around base and place torches (also counts open doors).
+  let r = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startLightBase(cur.task, cur.lastView, r, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotNearStructure(L: PState): cint {.cdecl.} =
+  ## bot.near_structure() -> true when player base structures (chests, planks, beds, doors) are within 4 blocks.
+  L.pushbool(cur.lastView.nearStructure)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -550,6 +598,12 @@ proc registerBotApi*(L: PState) =
   L.setFn("tidy_base", luaBotTidyBase)
   L.setFn("village_road", luaBotVillageRoad)
   L.setFn("upgrade_netherite", luaBotUpgradeNetherite)
+  L.setFn("join_party", luaBotJoinParty)
+  L.setFn("leave_party", luaBotLeaveParty)
+  L.setFn("party_point", luaBotPartyPoint)
+  L.setFn("extinguish", luaBotExtinguish)
+  L.setFn("light_base", luaBotLightBase)
+  L.setFn("near_structure", luaBotNearStructure)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

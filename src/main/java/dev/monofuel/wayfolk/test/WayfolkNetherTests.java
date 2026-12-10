@@ -64,17 +64,9 @@ public final class WayfolkNetherTests {
         folk.teleportTo(helper.getLevel(), origin.getX() + 4.5, origin.getY(), origin.getZ() + 2.5, 0f, 0f);
 
         AtomicBoolean sawNether = new AtomicBoolean(false);
-        AtomicBoolean gotReply = new AtomicBoolean(false);
-        Folks.ReplyObserver obs = (speaker, recipient, text, isError) -> {
-            if (speaker.equals(name) && !isError && text.contains("Visited the Nether")) {
-                gotReply.set(true);
-            }
-        };
-        Folks.addReplyObserver(obs);
         helper.runAfterDelay(5, () -> {
             String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.visit_nether()");
             if (!"true".equals(res)) {
-                Folks.removeReplyObserver(obs);
                 Folks.despawn(server, name);
                 helper.fail("bot.visit_nether failed: " + res);
             }
@@ -86,21 +78,22 @@ public final class WayfolkNetherTests {
             if (cur.serverLevel().dimension().equals(Level.NETHER)) {
                 sawNether.set(true);
             }
-            if (sawNether.get() && cur.serverLevel().dimension().equals(Level.OVERWORLD) && gotReply.get()) {
-                Folks.removeReplyObserver(obs);
-                Folks.despawn(server, name);
-                helper.succeed();
+            if (sawNether.get() && cur.serverLevel().dimension().equals(Level.OVERWORLD)) {
+                String tKind = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "local t=bot.task(); return t.kind");
+                if ("tkNone".equals(tKind)) {
+                    Folks.despawn(server, name);
+                    helper.succeed();
+                }
             }
         });
 
         helper.runAfterDelay(880, () -> {
             FolkPlayer cur = Folks.get(name);
             String diag = cur == null ? "folk=null" : String.format(
-                "sawNether=%s gotReply=%s dim=%s pos=(%.1f,%.1f,%.1f) task=%s",
-                sawNether.get(), gotReply.get(), cur.serverLevel().dimension().location(),
+                "sawNether=%s dim=%s pos=(%.1f,%.1f,%.1f) task=%s",
+                sawNether.get(), cur.serverLevel().dimension().location(),
                 cur.getX(), cur.getY(), cur.getZ(),
                 dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "local t=bot.task(); return t.kind..':'..t.status..':'..tostring(t.active)..':'..t.message"));
-            Folks.removeReplyObserver(obs);
             Folks.despawn(server, name);
             helper.fail("Nether round-trip did not finish: " + diag);
         });

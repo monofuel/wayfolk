@@ -1,0 +1,332 @@
+## Fire extinguishing, lava-flow safety, and base dark-spot lighting reflexes.
+
+import
+  std/[json, math, options, strformat],
+  ./[nav, types]
+
+const
+  SafetyFoods = [
+    "enchanted_golden_apple", "golden_apple", "golden_carrot", "cooked_beef", "cooked_porkchop",
+    "cooked_mutton", "cooked_salmon", "cooked_cod", "cooked_chicken", "baked_potato", "bread"
+  ]
+  ExtinguishTimeoutTicks = 240
+  LightBaseTimeoutTicks = 1200
+
+proc hasSafetyFood(view: ActorView): bool =
+  ## Return true when carrying any safe edible food item.
+  for f in SafetyFoods:
+    if view.findSlot(f) >= 0: return true
+  false
+
+proc startExtinguish*(task: var BotTask, view: ActorView, recipient = "") =
+  ## Start the emergency fire-extinguishing and burn-survival reflex.
+  let initPhase =
+    if (not view.nonOverworld) and view.hasNearWater: exJumpWater
+    else: exPoll
+  task = BotTask(
+    kind: tkExtinguish,
+    status: "extinguishing fire",
+    startedTick: view.tick,
+    deadlineTick: view.tick + ExtinguishTimeoutTicks,
+    extPhase: initPhase,
+    extWaitTicks: 0,
+    extDidEat: false,
+    replyRecipient: recipient
+  )
+
+proc finishExtinguish(task: var BotTask, ok: bool, msg: string) =
+  ## Complete the fire-extinguishing task cleanly.
+  task.finished = true
+  task.ok = ok
+  task.message = msg
+
+proc handleExtinguishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Handle async host replies for fire extinguishing.
+  if kind == "path":
+    applyPathReply(task.nav, reply, view.tick)
+    return
+
+  case task.extPhase
+  of exEatFood:
+    task.extDidEat = true
+    task.extPhase = exPoll
+
+  of exDrinkFireRes:
+    finishExtinguish(task, true, "Drank Fire Resistance to survive fire.")
+
+  of exPourBucket:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool() and doc{"placed"}.getBool():
+      task.extWaterPlaced = some((doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt()))
+      task.extWaitTicks = 0
+      task.extPhase = exScoopBucket
+    else:
+      task.extPhase = exFindWater
+
+  of exScoopBucket:
+    task.extWaterPlaced = none(BlockPos)
+    finishExtinguish(task, true, "Extinguished fire with water bucket and scooped it back up.")
+
+  of exFindWater:
+    task.extWaterTarget = none(BlockPos)
+    var bestD = 1e18
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for row in doc["rows"]:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
+          if d < bestD:
+            bestD = d
+            task.extWaterTarget = some(p)
+    except CatchableError:
+      discard
+    if task.extWaterTarget.isSome:
+      let wp = task.extWaterTarget.get()
+      task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.2)
+      task.status = "running to water to extinguish fire"
+      task.extPhase = exWalkWater
+    else:
+      # No water within 14 blocks; eat if hurt and wait out the burn safely away from lava.
+      if not task.extDidEat and hasSafetyFood(view):
+        task.eatPrefer = if view.health <= 12.0'f32: "golden_apple" else: ""
+        task.extPhase = exEatFood
+      else:
+        finishExtinguish(task, true, "Moved clear of fire and waited for flames to die down.")
+
+  of exPoll:
+    var onFire = false
+    var fireRes = false
+    var hasFireRes = false
+    var hp = view.health.float64
+    var food = 20
+    try:
+      let doc = parseJson(reply)
+      onFire = doc{"onFire"}.getBool(false)
+      fireRes = doc{"fireResistant"}.getBool(false)
+      hasFireRes = doc{"hasFireResPotion"}.getBool(false)
+      hp = doc{"health"}.getFloat(hp)
+      food = doc{"food"}.getInt(20)
+    except CatchableError:
+      discard
+
+    if (not onFire and not view.inFire and not view.inLava) or fireRes:
+      if task.extWaterPlaced.isSome:
+        task.extPhase = exScoopBucket
+      else:
+        finishExtinguish(task, true, "Fire extinguished.")
+      return
+
+    # Keep health up while burning by eating food or an emergency golden apple.
+    if not task.extDidEat and ((hp <= 12.0 and (view.findSlot("golden_apple") >= 0 or view.findSlot("enchanted_golden_apple") >= 0)) or
+        ((hp < 18.0 or food <= 16) and hasSafetyFood(view))):
+      task.eatPrefer = if hp <= 12.0: "golden_apple" else: ""
+      task.status = "eating food to out-heal fire damage"
+      task.extPhase = exEatFood
+      return
+
+    if view.nonOverworld:
+      if hasFireRes:
+        task.status = "drinking Fire Resistance potion"
+        task.extPhase = exDrinkFireRes
+      else:
+        finishExtinguish(task, true, "Escaped fire/lava in the Nether.")
+      return
+
+    if view.hasNearWater:
+      task.status = "jumping into nearby water to extinguish fire"
+      task.extPhase = exJumpWater
+    elif view.findSlot("water_bucket") >= 0 and view.onGround:
+      task.status = "pouring water bucket at feet to extinguish fire"
+      task.extPhase = exPourBucket
+    else:
+      task.extPhase = exFindWater
+
+  else:
+    discard
+
+proc stepExtinguish*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Step the emergency fire-extinguishing reflex by one tick.
+  if task.waitingQueryId != 0: return
+  if view.tick >= task.deadlineTick:
+    finishExtinguish(task, true, "Fire survival reflex finished.")
+    return
+
+  # Always flee out of active lava or fire blocks first.
+  if view.inLava or view.inFire:
+    let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: 1.0
+    let fz = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelZ else: 0.0
+    input.yaw = radToDeg(arctan2(-fx, fz)).float32
+    input.forward = 1.0'f32
+    input.sprint = true
+    input.jump = true
+    return
+
+  case task.extPhase
+  of exPoll:
+    outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
+
+  of exEatFood:
+    let req = if task.eatPrefer != "": %*{"prefer": task.eatPrefer} else: %*{}
+    outQuery = some(BotQueryReq(kind: "eatFood", payload: $req, radius: 0))
+
+  of exDrinkFireRes:
+    outQuery = some(BotQueryReq(kind: "drinkPotion", payload: $(%*{"effect": "fire_resistance"}), radius: 0))
+
+  of exJumpWater:
+    if view.inWater:
+      input.jump = true
+      finishExtinguish(task, true, "Jumped into water and extinguished fire.")
+      return
+    if not view.hasNearWater:
+      task.extPhase = exPoll
+      return
+    let wx = floor(view.x) + view.nearWaterDx + 0.5
+    let wz = floor(view.z) + view.nearWaterDz + 0.5
+    let dx = wx - view.x
+    let dz = wz - view.z
+    let d = hypot(dx, dz)
+    if d > 0.25:
+      input.yaw = radToDeg(arctan2(-dx, dz)).float32
+      input.pitch = 0.0'f32
+      input.forward = 1.0'f32
+      input.sprint = d > 1.2
+      if view.blocked and view.onGround:
+        input.jump = true
+
+  of exPourBucket:
+    input.pitch = 85.0'f32
+    outQuery = some(BotQueryReq(kind: "useWaterBucket", payload: $(%*{"mode": "place"}), radius: 0))
+
+  of exScoopBucket:
+    inc task.extWaitTicks
+    if task.extWaitTicks < 4:
+      return
+    if task.extWaterPlaced.isNone:
+      finishExtinguish(task, true, "Extinguished fire with water bucket.")
+      return
+    let wp = task.extWaterPlaced.get()
+    aimAt(view, wp.x.float64 + 0.5, wp.y.float64 + 0.2, wp.z.float64 + 0.5, input)
+    let req = %*{"mode": "scoop", "x": wp.x, "y": wp.y, "z": wp.z}
+    outQuery = some(BotQueryReq(kind: "useWaterBucket", payload: $req, radius: 0))
+
+  of exFindWater:
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "water", radius: 14))
+
+  of exWalkWater:
+    if view.inWater:
+      input.jump = true
+      finishExtinguish(task, true, "Reached water and extinguished fire.")
+      return
+    if task.extWaterTarget.isNone:
+      finishExtinguish(task, true, "No water reachable.")
+      return
+    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      finishExtinguish(task, view.inWater, if view.inWater: "Extinguished fire in water." else: "Could not reach water.")
+
+proc startLightBase*(task: var BotTask, view: ActorView, radius = 12, recipient = "") =
+  ## Scan nearby base tiles with blockLight == 0 and light dark spots with carried torches.
+  task = BotTask(
+    kind: tkLightBase,
+    status: "auditing dark spots around base",
+    startedTick: view.tick,
+    deadlineTick: view.tick + LightBaseTimeoutTicks,
+    lightPhase: lbScan,
+    lightRadius: clamp(radius, 4, 20),
+    lightIdx: 0,
+    lightPlaced: 0,
+    lightOpenDoors: 0,
+    replyRecipient: recipient
+  )
+
+proc finishLightBase(task: var BotTask, ok: bool, msg: string) =
+  ## Finish base lighting audit cleanly.
+  task.finished = true
+  task.ok = ok
+  task.message = msg
+
+proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Handle async host replies for base dark-spot lighting.
+  if kind == "path":
+    applyPathReply(task.nav, reply, view.tick)
+    return
+
+  case task.lightPhase
+  of lbScan:
+    task.lightSpots.setLen(0)
+    task.lightIdx = 0
+    try:
+      let doc = parseJson(reply)
+      task.lightOpenDoors = doc{"openDoors"}.getInt(0)
+      if doc{"spots"} != nil and doc["spots"].kind == JArray:
+        for row in doc["spots"]:
+          task.lightSpots.add (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+    except CatchableError:
+      discard
+    if task.lightSpots.len == 0:
+      let doorNote = if task.lightOpenDoors > 0: &" ({task.lightOpenDoors} open door(s) spotted)" else: ""
+      finishLightBase(task, true, &"No dark blockLight=0 spots found within {task.lightRadius} blocks{doorNote}.")
+      return
+    if view.countCarried("torch") <= 0:
+      finishLightBase(task, false, &"Found {task.lightSpots.len} dark spot(s) around base, but I have no torches.")
+      return
+    let sp = task.lightSpots[0]
+    task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 3.2)
+    task.status = &"lighting dark spot 1/{task.lightSpots.len}"
+    task.lightPhase = lbWalk
+
+  of lbPlace:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      inc task.lightPlaced
+    inc task.lightIdx
+    if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
+      let doorNote = if task.lightOpenDoors > 0: &"; noticed {task.lightOpenDoors} open door(s)" else: ""
+      finishLightBase(task, task.lightPlaced > 0,
+        &"Placed {task.lightPlaced} torch(es) on dark base tiles{doorNote}.")
+      return
+    let sp = task.lightSpots[task.lightIdx]
+    task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 3.2)
+    task.status = &"lighting dark spot {task.lightIdx + 1}/{task.lightSpots.len}"
+    task.lightPhase = lbWalk
+
+  else:
+    discard
+
+proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Advance the base dark-spot lighting audit by one tick.
+  if task.waitingQueryId != 0: return
+  if view.tick >= task.deadlineTick:
+    finishLightBase(task, task.lightPlaced > 0, &"Lit {task.lightPlaced} dark base spot(s) before timeout.")
+    return
+
+  case task.lightPhase
+  of lbScan:
+    outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: task.lightRadius.int32))
+
+  of lbWalk:
+    if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
+      finishLightBase(task, task.lightPlaced > 0, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+      return
+    let sp = task.lightSpots[task.lightIdx]
+    let d = dist3(view.x, view.y + EyeHeight, view.z, sp.x.float64 + 0.5, sp.y.float64 + 0.5, sp.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.lightPhase = lbPlace
+    elif task.nav.failed:
+      inc task.lightIdx
+      if task.lightIdx >= task.lightSpots.len:
+        finishLightBase(task, task.lightPlaced > 0, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+      else:
+        let nextSp = task.lightSpots[task.lightIdx]
+        task.nav = initNav(nextSp.x.float64 + 0.5, nextSp.y.float64, nextSp.z.float64 + 0.5, 3.2)
+
+  of lbPlace:
+    if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
+      finishLightBase(task, task.lightPlaced > 0, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+      return
+    let sp = task.lightSpots[task.lightIdx]
+    aimAt(view, sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": sp.x, "y": sp.y, "z": sp.z, "item": "torch"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

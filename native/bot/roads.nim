@@ -239,7 +239,7 @@ proc planTidyHoles(task: var BotTask) =
                "potatoes", "beetroots", "sugar_cane", "chest", "trapped_chest", "barrel",
                "furnace", "blast_furnace", "smoker", "crafting_table", "enchanting_table",
                "bookshelf", "obsidian", "nether_portal", "ladder"] or
-          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_fence") or b.endsWith("_slab"):
+          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_fence"):
         return true
     false
 
@@ -248,20 +248,32 @@ proc planTidyHoles(task: var BotTask) =
     for dz in -(r - 1) .. (r - 1):
       let wx = c.x + dx
       let wz = c.z + dz
-      # Determine local surface Y from the 4 cardinal neighbors (handles sloped hillsides too!).
+      # Never overwrite slabs, doors, crops, or structures directly in this column.
+      var colProtected = false
+      for dy in -1 .. 2:
+        let cb = blocks.getOrDefault((wx, c.y + dy, wz))
+        if cb != "" and isProtectedRoadCell(cb) and cb notin ["torch", "wall_torch", "cobblestone", "gravel"]:
+          colProtected = true
+          break
+      if colProtected: continue
+      # Determine local surface Y from cardinal neighbors (handles both flat yards and sloped hillsides).
+      let gyE = colGroundY(wx + 1, wz)
+      let gyW = colGroundY(wx - 1, wz)
+      let gyS = colGroundY(wx, wz + 1)
+      let gyN = colGroundY(wx, wz - 1)
       var nbYs: seq[int]
-      for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-        let gy = colGroundY(wx + ox, wz + oz)
+      for gy in [gyE, gyW, gyS, gyN]:
         if gy > -9000: nbYs.add gy
-      if nbYs.len < 3: continue
-      # Take the minimum of the >=3 solid neighbor heights as the flush fill level so we never build bumps.
+      let oppositePair = (gyE > -9000 and gyW > -9000) or (gyN > -9000 and gyS > -9000)
+      if nbYs.len < 3 and not oppositePair: continue
+      # Take the minimum of the supporting neighbor heights as the flush fill level so we never build bumps.
       var fillY = nbYs[0]
       for gy in nbYs:
         if gy < fillY: fillY = gy
       let atFill = blocks.getOrDefault((wx, fillY, wz))
       let above1 = blocks.getOrDefault((wx, fillY + 1, wz))
       if not isAirOrPlant(atFill) or not isAirOrPlant(above1): continue
-      # Never fill holes inside or right beside protected structures, slabs, farms, stairs, or water.
+      # Never fill holes inside or right beside protected structures, farms, stairs, ladders, or water.
       var nearProtected = false
       for nx in -1 .. 1:
         for nz in -1 .. 1:
@@ -270,26 +282,15 @@ proc planTidyHoles(task: var BotTask) =
             break
         if nearProtected: break
       if nearProtected: continue
-      # Count cardinal neighbors solid at fillY; protect active descending staircase trenches.
+      # Confirm at least 3 solid cardinal walls at >= fillY, OR solid opposite walls (1-wide stray trench).
       var solidCard = 0
-      var openDir = (0, 0)
-      for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-        let nb = blocks.getOrDefault((wx + ox, fillY, wz + oz))
-        if isNaturalGroundBlock(nb):
-          inc solidCard
-        else:
-          openDir = (ox, oz)
-      if solidCard < 3: continue
-      if solidCard == 3:
-        let nx = wx + openDir[0]
-        let nz = wz + openDir[1]
-        let n2x = wx + openDir[0] * 2
-        let n2z = wz + openDir[1] * 2
-        let stepDown1 = isAirOrPlant(blocks.getOrDefault((nx, fillY - 1, nz)))
-        let stepDown2 = isAirOrPlant(blocks.getOrDefault((n2x, fillY - 1, n2z))) or
-                        isAirOrPlant(blocks.getOrDefault((n2x, fillY - 2, n2z)))
-        if stepDown1 and stepDown2:
-          continue
+      let sE = isNaturalGroundBlock(blocks.getOrDefault((wx + 1, fillY, wz))) or gyE >= fillY
+      let sW = isNaturalGroundBlock(blocks.getOrDefault((wx - 1, fillY, wz))) or gyW >= fillY
+      let sS = isNaturalGroundBlock(blocks.getOrDefault((wx, fillY, wz + 1))) or gyS >= fillY
+      let sN = isNaturalGroundBlock(blocks.getOrDefault((wx, fillY, wz - 1))) or gyN >= fillY
+      for s in [sE, sW, sS, sN]:
+        if s: inc solidCard
+      if solidCard < 3 and not ((sE and sW) or (sN and sS)): continue
       task.roadCells.add (wx, fillY, wz)
   task.tidyBlocks.clear()
   task.roadIdx = 0

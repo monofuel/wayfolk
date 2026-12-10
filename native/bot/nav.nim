@@ -138,8 +138,10 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   let dx = tx - view.x
   let dz = tz - view.z
 
-  # Reflexive lava avoidance: flee immediately if touching lava or heading straight into nearby lava.
-  if view.inLava or (view.nearLava and (dx * (-view.lavaRepelX) + dz * (-view.lavaRepelZ) > 0.25)):
+  # Reflexive lava avoidance: flee immediately if touching lava or approaching nearby lava flows
+  # (extra cautious when carrying diamond/netherite gear since lava destroys dropped diamond gear).
+  let lavaDotThresh = if view.carryingValuableGear: 0.05 else: 0.25
+  if view.inLava or (view.nearLava and (dx * (-view.lavaRepelX) + dz * (-view.lavaRepelZ) > lavaDotThresh)):
     let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: -dx
     let fz = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelZ else: -dz
     input.yaw = radToDeg(arctan2(-fx, fz)).float32

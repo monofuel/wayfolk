@@ -34,8 +34,8 @@ type
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
     onGround*, blocked*: bool
-    inWater*, headInWater*, inLava*, nearLava*, iceOverhead*: bool
-    lavaRepelX*, lavaRepelZ*: float64
+    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*: bool
+    lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*: float64
     threatPresent*, threatCreeper*, threatCreeperSwelling*, threatRanged*: bool
     canSleepNow*, hasShieldOffhand*, shieldBlocking*, nonOverworld*: bool
     threatDist*, threatDx*, threatDz*: float32
@@ -94,7 +94,7 @@ type
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
     tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
-    tkEatFood, tkTidyBase, tkUpgradeNetherite
+    tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward
@@ -109,6 +109,16 @@ type
   EndPortalPhase* = enum
     epInspect, epWalkSpawner, epBreakSpawner, epWalkFrame, epFillFrame,
     epThrowEye1, epTrackEye1, epWalkOffset, epThrowEye2, epTrackEye2, epWalkStronghold
+
+  PartyPhase* = enum
+    ptEquipArmor, ptEquipShield, ptPoll, ptEatFood, ptPlaceTorch,
+    ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
+
+  ExtinguishPhase* = enum
+    exPoll, exJumpWater, exPourBucket, exScoopBucket, exFindWater, exWalkWater, exDrinkFireRes, exEatFood
+
+  LightBasePhase* = enum
+    lbScan, lbWalk, lbPlace
 
   HostileEntry* = object
     id*: int
@@ -411,6 +421,28 @@ type
     eatPrefer*: string
     netheriteTarget*: string
     netheriteTablePos*: Option[BlockPos]
+    # RPG Party Mode (docs/party.md)
+    partyPhase*: PartyPhase
+    partyLeader*, partyRole*, partyGoal*, partyOreTarget*: string
+    partyLastPollTick*, partyLastTorchTick*, partyLastOreScanTick*: int64
+    partyBlockLight*, partySkyLight*: int
+    partyIsNight*: bool
+    partyTargetMob*: HostileEntry
+    partyOrePos*: Option[BlockPos]
+    partyTorchesPlaced*, partyOresMined*, partyMobsDefeated*: int
+    # Extinguish / fire safety state
+    extPhase*: ExtinguishPhase
+    extWaterPlaced*: Option[BlockPos]
+    extWaterTarget*: Option[BlockPos]
+    extWaitTicks*: int
+    extDidEat*: bool
+    # Base lighting & security audit state
+    lightPhase*: LightBasePhase
+    lightRadius*: int
+    lightSpots*: seq[BlockPos]
+    lightIdx*: int
+    lightPlaced*: int
+    lightOpenDoors*: int
     # Completion / announcement
     finished*: bool
     ok*: bool
@@ -538,10 +570,11 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
   result.headInWater = gridBlock(0, 1, 0) == "water"
   result.inWater = gridBlock(0, 0, 0) == "water" or result.headInWater
   result.iceOverhead = result.inWater and gridBlock(0, 2, 0) in ["ice", "packed_ice", "frosted_ice"]
+  result.inFire = gridBlock(0, 0, 0) in ["fire", "soul_fire"] or gridBlock(0, 1, 0) in ["fire", "soul_fire"]
   result.inLava = gridBlock(0, 0, 0) == "lava" or gridBlock(0, 1, 0) == "lava" or gridBlock(0, -1, 0) == "lava"
   for dy in -1 .. 1:
-    for dx in -2 .. 2:
-      for dz in -2 .. 2:
+    for dx in -3 .. 3:
+      for dz in -3 .. 3:
         if gridBlock(dx, dy, dz) == "lava":
           # Ignore lava safely capped under solid stone at dy = -1.
           if dy == -1:
@@ -549,8 +582,21 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
             if above notin ["", "air", "cave_air", "void_air", "lava", "water"]:
               continue
           result.nearLava = true
-          result.lavaRepelX -= dx.float64
-          result.lavaRepelZ -= dz.float64
+          let w = 1.0 / max(1.0, hypot(dx.float64, dz.float64))
+          result.lavaRepelX -= dx.float64 * w
+          result.lavaRepelZ -= dz.float64 * w
+  # Locate nearest accessible water block in local 9x5x9 grid for rapid fire extinguishing.
+  var bestWaterD = 1e9
+  for dy in -1 .. 1:
+    for dx in -4 .. 4:
+      for dz in -4 .. 4:
+        if gridBlock(dx, dy, dz) == "water":
+          let d = hypot(dx.float64, dz.float64) + abs(dy.float64) * 0.5
+          if d < bestWaterD:
+            bestWaterD = d
+            result.hasNearWater = true
+            result.nearWaterDx = dx.float64
+            result.nearWaterDz = dz.float64
 
   # Read fast 20 Hz hostile & night/shield snapshot fields.
   let tFlags = world.read[:uint8](slot + FolkThreatFlags)
@@ -611,7 +657,10 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     let itemId = world.read[:int32](slot + FolkInventory + i * 8)
     let count = world.read[:int32](slot + FolkInventory + i * 8 + 4).int
     if count > 0:
-      result.inventory.add InvItem(slot: i, item: short(itemNames, itemId), id: itemId, count: count)
+      let nm = short(itemNames, itemId)
+      if nm.startsWith("diamond_") or nm.startsWith("netherite_"):
+        result.carryingValuableGear = true
+      result.inventory.add InvItem(slot: i, item: nm, id: itemId, count: count)
 
   let dropCount = clamp(world.read[:int32](slot + FolkDropCount).int, 0, MaxDrops)
   for i in 0 ..< dropCount:

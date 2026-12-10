@@ -665,16 +665,34 @@ proc runFolk(folk: Folk, playerCount: int) =
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name,
     folk.entityId, blockNames, itemNames, playerNames)
   let tookDamageNow = folk.lastView.health < folk.lastHealth and folk.lastHealth > 0
+  # Fast 20 Hz fire/lava reflex: suspend current task cleanly to flee lava/fire and extinguish.
+  if folk.task.kind notin [tkExtinguish, tkCombat, tkDeathRecovery, tkNetherScout, tkVisitNether] and
+      not folk.memory{"__remote"}.getBool():
+    let v = folk.lastView
+    if v.inLava or v.inFire:
+      if folk.task.kind != tkNone and not folk.task.finished and not folk.hasSuspendedTask:
+        folk.suspendedTask = folk.task
+        folk.suspendedTask.waitingQueryId = 0
+        folk.suspendedTask.waitingQueryKind = ""
+        if folk.suspendedTask.deadlineTick < int64.high - 600:
+          folk.suspendedTask.deadlineTick += 600
+        folk.hasSuspendedTask = true
+        log(folk.name & ": suspending " & $folk.suspendedTask.kind & " to escape fire/lava")
+      startExtinguish(folk.task, v)
   # Fast 20 Hz hostile-mob reflex: interrupt any active task cleanly (saving it to resume after combat)
   # when a creeper approaches/swells or any attackable hostile closes in.
-  if folk.task.kind notin [tkCombat, tkDeathRecovery] and not folk.memory{"__remote"}.getBool():
+  if folk.task.kind notin [tkCombat, tkDeathRecovery, tkHuntMobs, tkExtinguish] and not folk.memory{"__remote"}.getBool():
     let v = folk.lastView
     let cooled = tickNow - folk.lastCombatEndTick >= 20
-    let urgentThreat =
+    let creeperUrgent =
       (v.threatCreeperSwelling and v.threatDist <= 12.0'f32) or
-      (v.threatCreeper and v.threatDist <= 10.0'f32 and cooled) or
-      (v.threatPresent and v.threatDist <= 6.5'f32 and cooled) or
-      (tookDamageNow and v.threatPresent and v.threatDist <= 14.0'f32)
+      (v.threatCreeper and v.threatDist <= 10.0'f32 and cooled)
+    let urgentThreat =
+      if folk.task.kind == tkParty: creeperUrgent
+      else:
+        creeperUrgent or
+        (v.threatPresent and v.threatDist <= 6.5'f32 and cooled) or
+        (tookDamageNow and v.threatPresent and v.threatDist <= 14.0'f32)
     if urgentThreat:
       if folk.task.kind != tkNone and not folk.task.finished and not folk.hasSuspendedTask:
         folk.suspendedTask = folk.task
@@ -777,11 +795,11 @@ proc runFolk(folk: Folk, playerCount: int) =
     let doneRecip = folk.task.replyRecipient
     if folk.task.kind == tkCombat:
       folk.lastCombatEndTick = tickNow
-    if folk.task.kind == tkCombat and folk.hasSuspendedTask:
+    if folk.task.kind in [tkCombat, tkExtinguish] and folk.hasSuspendedTask:
       folk.task = folk.suspendedTask
       folk.hasSuspendedTask = false
       folks.setStatus(folk.name, folk.task.status)
-      log(folk.name & ": resumed " & $folk.task.kind & " after combat (" & doneMsg & ")")
+      log(folk.name & ": resumed " & $folk.task.kind & " (" & doneMsg & ")")
     else:
       clearTask(folk.task)
       folks.setStatus(folk.name, "idle")

@@ -45,6 +45,7 @@ import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.alchemy.PotionUtils;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
@@ -153,6 +154,7 @@ final class Survival {
         result.addProperty("poisoned",folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
         result.addProperty("fireResistant",folk.hasEffect(MobEffects.FIRE_RESISTANCE));
         result.addProperty("onFire",folk.isOnFire());
+        result.addProperty("inLava",folk.isInLava());
         boolean hasFireRes = false;
         for (int i = 0; i < folk.getInventory().items.size(); i++) {
             ItemStack st = folk.getInventory().items.get(i);
@@ -175,6 +177,8 @@ final class Survival {
         result.addProperty("isSleeping", folk.isSleeping());
         result.addProperty("hasBedSpawn", folk.getRespawnPosition() != null);
         result.addProperty("x",folk.getX()); result.addProperty("y",folk.getY()); result.addProperty("z",folk.getZ());
+        result.addProperty("blockLight", level.getBrightness(LightLayer.BLOCK, folk.blockPosition()));
+        result.addProperty("skyLight", level.getBrightness(LightLayer.SKY, folk.blockPosition()));
         result.addProperty("experience",folk.totalExperience);
         result.addProperty("experienceLevel",folk.experienceLevel);
         JsonObject equipment=new JsonObject();
@@ -202,6 +206,7 @@ final class Survival {
             var target=entity instanceof Mob mob?mob.getTarget():null;
             view.addProperty("target",target==null?0:target.getId());
             view.addProperty("targetingMe",target==folk);
+            view.addProperty("targetingPlayer", target instanceof net.minecraft.world.entity.player.Player && target != folk);
             hostiles.add(view);
         }
         result.add("hostiles",hostiles);
@@ -1004,6 +1009,161 @@ final class Survival {
             result.addProperty("y", folk.blockPosition().getY());
             result.addProperty("z", found.getZ());
             result.addProperty("distance", Math.hypot(found.getX() - folk.getX(), found.getZ() - folk.getZ()));
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Pour a carried water_bucket at feet to extinguish fire in the Overworld, or scoop it back into an empty bucket. */
+    static String useWaterBucket(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            if (level.dimension() == Level.NETHER) {
+                throw new IllegalArgumentException("water evaporates in the Nether");
+            }
+            String mode = "place";
+            int tx = folk.blockPosition().getX();
+            int ty = folk.blockPosition().getY();
+            int tz = folk.blockPosition().getZ();
+            if (payload != null && !payload.isBlank()) {
+                JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
+                if (req.has("mode")) mode = req.get("mode").getAsString();
+                if (req.has("x") && req.has("y") && req.has("z")) {
+                    tx = req.get("x").getAsInt();
+                    ty = req.get("y").getAsInt();
+                    tz = req.get("z").getAsInt();
+                }
+            }
+            var inv = folk.getInventory();
+            BlockPos pos = new BlockPos(tx, ty, tz);
+            if ("scoop".equalsIgnoreCase(mode)) {
+                int slot = -1;
+                for (int i = 0; i < inv.items.size(); i++) {
+                    if (inv.items.get(i).is(Items.BUCKET)) { slot = i; break; }
+                }
+                if (slot < 0) throw new IllegalArgumentException("no empty bucket carried");
+                if (!level.getFluidState(pos).is(net.minecraft.world.level.material.Fluids.WATER)
+                        || !level.getFluidState(pos).isSource()) {
+                    throw new IllegalArgumentException("no water source at target");
+                }
+                if (folk.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > 25.0) {
+                    throw new IllegalArgumentException("water source out of reach");
+                }
+                var state = level.getBlockState(pos);
+                if (state.getBlock() instanceof net.minecraft.world.level.block.BucketPickup pickup) {
+                    ItemStack filled = pickup.pickupBlock(level, pos, state);
+                    if (filled.isEmpty()) throw new IllegalStateException("could not scoop water");
+                    inv.items.get(slot).shrink(1);
+                    if (inv.items.get(slot).isEmpty()) {
+                        inv.items.set(slot, filled);
+                    } else if (!inv.add(filled)) {
+                        folk.drop(filled, false);
+                    }
+                    inv.setChanged();
+                    result.addProperty("ok", true);
+                    result.addProperty("scooped", true);
+                    return result.toString();
+                }
+                throw new IllegalStateException("block is not scoopable");
+            }
+            int slot = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (inv.items.get(i).is(Items.WATER_BUCKET)) { slot = i; break; }
+            }
+            if (slot < 0) throw new IllegalArgumentException("no water_bucket carried");
+            if (folk.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > 25.0) {
+                throw new IllegalArgumentException("target out of reach");
+            }
+            ItemStack st = inv.items.get(slot);
+            if (!(st.getItem() instanceof net.minecraft.world.item.BucketItem bucket)) {
+                throw new IllegalArgumentException("not a bucket");
+            }
+            if (!bucket.emptyContents(folk, level, pos, null)) {
+                throw new IllegalStateException("could not place water at feet");
+            }
+            inv.items.set(slot, new ItemStack(Items.BUCKET));
+            inv.setChanged();
+            folk.clearFire();
+            result.addProperty("ok", true);
+            result.addProperty("placed", true);
+            result.addProperty("x", pos.getX());
+            result.addProperty("y", pos.getY());
+            result.addProperty("z", pos.getZ());
+            result.addProperty("onFire", folk.isOnFire());
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Scan nearby spawnable tiles with blockLight == 0 (plus open doors) for base-security lighting passes. */
+    static String findDarkSpots(FolkPlayer folk, int radius) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            int r = Math.max(4, Math.min(20, radius <= 0 ? 12 : radius));
+            BlockPos center = folk.blockPosition();
+            java.util.List<BlockPos> candidates = new java.util.ArrayList<>();
+            int openDoors = 0;
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    for (int dy = -3; dy <= 4; dy++) {
+                        BlockPos pos = center.offset(dx, dy, dz);
+                        if (!level.hasChunkAt(pos)) continue;
+                        var state = level.getBlockState(pos);
+                        if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                                && state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)
+                                && state.getValue(net.minecraft.world.level.block.DoorBlock.HALF) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER) {
+                            openDoors++;
+                            continue;
+                        }
+                        if (!state.isAir() && !state.is(Blocks.SNOW)) continue;
+                        if (!level.getBlockState(pos.above()).isAir()) continue;
+                        if (level.getBrightness(LightLayer.BLOCK, pos) > 0) continue;
+                        BlockPos floorPos = pos.below();
+                        var floor = level.getBlockState(floorPos);
+                        if (!floor.isFaceSturdy(level, floorPos, Direction.UP)) continue;
+                        if (floor.getBlock() instanceof net.minecraft.world.level.block.SlabBlock
+                                || floor.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock
+                                || floor.getBlock() instanceof net.minecraft.world.level.block.FarmBlock
+                                || floor.getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
+                            continue;
+                        }
+                        if (!level.getFluidState(pos).isEmpty() || !level.getFluidState(floorPos).isEmpty()) continue;
+                        candidates.add(pos);
+                    }
+                }
+            }
+            candidates.sort(Comparator.comparingDouble(p -> folk.distanceToSqr(p.getX() + 0.5, p.getY(), p.getZ() + 0.5)));
+            java.util.List<BlockPos> chosen = new java.util.ArrayList<>();
+            for (BlockPos c : candidates) {
+                boolean tooClose = false;
+                for (BlockPos existing : chosen) {
+                    if (existing.distManhattan(c) < 9) { tooClose = true; break; }
+                }
+                if (!tooClose) {
+                    chosen.add(c);
+                    if (chosen.size() >= 16) break;
+                }
+            }
+            JsonArray spots = new JsonArray();
+            for (BlockPos p : chosen) {
+                JsonObject row = new JsonObject();
+                row.addProperty("x", p.getX());
+                row.addProperty("y", p.getY());
+                row.addProperty("z", p.getZ());
+                spots.add(row);
+            }
+            result.addProperty("ok", true);
+            result.add("spots", spots);
+            result.addProperty("totalDarkTiles", candidates.size());
+            result.addProperty("openDoors", openDoors);
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());

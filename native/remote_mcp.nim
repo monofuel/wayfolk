@@ -31,7 +31,7 @@ const
     "visit_nether", "scout_nether", "barter_piglins", "hunt_blazes", "hunt_endermen",
     "open_end_portal", "breed_animals", "herd_animals", "build_road", "village_road", "tidy_base", "build_farm",
     "base_upkeep", "trade_villager", "go_fishing", "sail_boat", "defend", "eat_food",
-    "upgrade_netherite", "recover_death", "sleep_bed", "goto", "come", "follow", "stop", "mine",
+    "upgrade_netherite", "join_party", "leave_party", "party_point", "extinguish", "light_base", "recover_death", "sleep_bed", "goto", "come", "follow", "stop", "mine",
     "place", "chest_put", "chest_take"
   ]
 

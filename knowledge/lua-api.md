@@ -63,7 +63,7 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.build_farm(x, y, z)` -> `bool`: build a 5x5 irrigated crop farm centered at `(x, y, z)`.
 - `bot.base_upkeep()` -> `bool`: label chests, expand storage, replenish tools.
 
-### Enchanting, Nether, Livestock, and Combat
+### Enchanting, Nether, and Livestock
 
 - `bot.enchant_gear([target], [deliver_to])` -> `bool`: enchant gear/armor/tools using enchanting table, lapis, and XP.
 - `bot.light_portal([x, y, z])` -> `bool`: ignite nearest (or specified) Nether portal frame with `flint_and_steel`.
@@ -73,6 +73,9 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.trade_villager([item], [count])` -> `bool`: trade with a nearby adult villager.
 - `bot.go_fishing([count])` -> `bool`: fish in open water and store catches.
 - `bot.sail_boat(x, z)` -> `bool`: cross water by boat toward `(x, z)`.
+
+### Combat, Endgame, and Party Co-op
+
 - `bot.defend()` -> `bool`: kite/fight nearby hostile mobs, auto-eat food/golden apples, or retreat safely.
 - `bot.eat_food([prefer])` -> `bool`: eat the best carried safe food item (or preferred food such as `"golden_apple"`).
 - `bot.recover_death()` -> `bool`: return to last death site, collect gear, re-equip armor.
@@ -83,6 +86,11 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.hunt_endermen([count])` -> `bool`: hunt nearby Endermen and collect `ender_pearl`.
 - `bot.open_end_portal()` -> `bool`: break Silverfish spawner & fill empty End Portal frames with `ender_eye`, or triangulate the Stronghold via two Eye-of-Ender throws.
 - `bot.upgrade_netherite([item])` -> `bool`: upgrade diamond armor or tool to Netherite at a nearby Smithing Table (preserving enchantments).
+- `bot.join_party(leader, [role], [goal], [ore])` -> `bool`: join `leader`'s RPG party in shoulder formation (`role`: `"vanguard"`/`"scout"`/`"quartermaster"`/`"buddy"`, `goal`: `"escort"`/`"mine_assist"`/`"explore"`/`"point_assist"`).
+- `bot.leave_party()` -> `bool`: leave the active party.
+- `bot.party_point(leader, [verb], [item])` -> `bool`: act on the exact block `leader` is looking at (`"dig"`, `"torch"`, `"place"`).
+- `bot.extinguish()` -> `bool`: escape lava/fire, jump into nearby water or pour/scoop a carried `water_bucket`, and eat food or drink Fire Resistance.
+- `bot.light_base([radius])` -> `bool`: scan nearby spawnable `blockLight == 0` tiles and place carried torches (reporting open doors too).
 
 ## `bot.*` State, Queue, and Action Dispatch
 

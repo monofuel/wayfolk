@@ -20,10 +20,11 @@ Every action below works identically in MCP `run_action`, MCP `queue_action` (wi
 - `build_road`: `{ "action": "build_road", "x1"?: int, "z1"?: int, "x2"?: int, "z2"?: int }` (or `"x"`/`"z"` as destination)
 - `village_road`: `{ "action": "village_road", "x"?: int, "z"?: int }` (auto-locates nearest Overworld village when omitted)
 - `tidy_base`: `{ "action": "tidy_base", "radius"?: int (default 12) }`
+- `light_base`: `{ "action": "light_base", "radius"?: int (default 12) }` (scans `blockLight == 0` dark spots and places torches)
 - `build_farm`: `{ "action": "build_farm", "x"?: int, "y"?: int, "z"?: int }`
 - `base_upkeep`: `{ "action": "base_upkeep" }`
 
-## Survival, Nether, Livestock, and Primitives
+## Nether, Endgame, and Party Co-op
 
 - `enchant_gear`: `{ "action": "enchant_gear", "item"?: string (default "gear"), "deliver_to"?: string }`
 - `light_portal`: `{ "action": "light_portal", "x"?: int, "y"?: int, "z"?: int }` (auto-finds nearest obsidian frame if coordinates omitted)
@@ -34,7 +35,14 @@ Every action below works identically in MCP `run_action`, MCP `queue_action` (wi
 - `hunt_endermen`: `{ "action": "hunt_endermen", "count"?: int (default 12) }`
 - `open_end_portal`: `{ "action": "open_end_portal" }`
 - `upgrade_netherite`: `{ "action": "upgrade_netherite", "item"?: string }`
+- `join_party`: `{ "action": "join_party", "leader": string, "role"?: "vanguard"|"scout"|"quartermaster"|"buddy", "goal"?: "escort"|"mine_assist"|"explore"|"point_assist", "ore"?: string }`
+- `leave_party`: `{ "action": "leave_party" }`
+- `party_point`: `{ "action": "party_point", "leader": string, "verb"?: "dig"|"torch"|"place", "item"?: string }`
+
+## Livestock, Survival, and Primitives
+
 - `eat_food`: `{ "action": "eat_food", "prefer"?: string }`
+- `extinguish`: `{ "action": "extinguish" }` (escape fire/lava, jump into water or pour water bucket, and eat food)
 - `breed_animals`: `{ "action": "breed_animals", "species"?: "cow"|"sheep"|"chicken" }`
 - `herd_animals`: `{ "action": "herd_animals", "x"?: int, "y"?: int, "z"?: int, "species"?: string }`
 - `sail_boat`: `{ "action": "sail_boat", "x"?: number, "z"?: number }`
