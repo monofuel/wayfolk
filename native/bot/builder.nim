@@ -357,12 +357,14 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             if apronBad: break
           if apronBad: continue
 
-          # Check if a road sits 1..5 blocks straight out from the entrance center.
+          # Check if a road sits 1..8 blocks straight out from the entrance center, aligning door + apron cleanly.
           let ec = entranceCenter(rotBp, facing)
           let ed = entranceDir(facing)
+          let perpX = -ed.dz
+          let perpZ = ed.dx
           var roadBonus = 0.0
           var conn: seq[BlockPos]
-          for step in 1 .. 5:
+          for step in 1 .. 8:
             let rx = ox + ec.dx + ed.dx * step
             let rz = oz + ec.dz + ed.dz * step
             var hitRoad = false
@@ -371,9 +373,14 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
                 hitRoad = true
                 break
             if hitRoad:
-              roadBonus = -80.0 + step.float64 * 6.0
+              roadBonus = -85.0 + step.float64 * 5.0
               for s in 1 ..< step:
-                conn.add (ox + ec.dx + ed.dx * s, maxGround, oz + ec.dz + ed.dz * s)
+                let cx = ox + ec.dx + ed.dx * s
+                let cz = oz + ec.dz + ed.dz * s
+                conn.add (cx, maxGround, cz)
+                # Keep doorway apron neatly aligned 2-wide right outside the entrance.
+                if s <= 2:
+                  conn.add (cx + perpX, maxGround, cz + perpZ)
               break
 
           # When no road is directly ahead, prefer facing the entrance toward the player.

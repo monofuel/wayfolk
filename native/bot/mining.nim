@@ -32,6 +32,8 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
     (@["redstone_ore", "deepslate_redstone_ore"], "redstone", true, 2, -54, true)
   of "obsidian":
     (@["obsidian"], "obsidian", true, 3, -54, true)
+  of "ancient_debris", "debris", "netherite":
+    (@["ancient_debris"], "ancient_debris", true, 3, 15, true)
   of "bookshelf", "bookshelves", "book", "books":
     (@["bookshelf"], "book", true, 0, -18, true)
   of "sugar_cane", "sugarcane", "cane":
@@ -91,9 +93,9 @@ proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var A
     let diaSlot = view.findSlot("diamond_pickaxe")
     let needsHighTier = blockName in ["diamond_ore", "deepslate_diamond_ore", "gold_ore",
       "deepslate_gold_ore", "redstone_ore", "deepslate_redstone_ore", "emerald_ore",
-      "deepslate_emerald_ore", "obsidian"]
+      "deepslate_emerald_ore", "obsidian", "ancient_debris"]
     let stoneSlot = view.findSlot("stone_pickaxe")
-    if blockName == "obsidian" and diaSlot >= 0:
+    if blockName in ["obsidian", "ancient_debris"] and diaSlot >= 0:
       diaSlot
     elif not needsHighTier and blockName != "" and stoneSlot >= 0:
       stoneSlot

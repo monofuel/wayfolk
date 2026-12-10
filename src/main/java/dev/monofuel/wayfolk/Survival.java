@@ -912,4 +912,102 @@ final class Survival {
         }
         return result.toString();
     }
+
+    /** Eat carried safe high-saturation food (or golden_apple when requested/low HP) using vanilla finishUsingItem. */
+    static String eatFood(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            boolean preferGoldenApple = false;
+            if (payload != null && !payload.isBlank()) {
+                JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
+                preferGoldenApple = req.has("prefer")
+                    && "golden_apple".equalsIgnoreCase(req.get("prefer").getAsString());
+            }
+            var inv = folk.getInventory();
+            int bestSlot = -1;
+            int bestScore = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack st = inv.items.get(i);
+                if (st.isEmpty() || !st.isEdible()) continue;
+                var props = st.getItem().getFoodProperties();
+                if (props == null) continue;
+                // Skip raw/poisonous foods unless nothing else is safe.
+                if (st.is(Items.ROTTEN_FLESH) || st.is(Items.SPIDER_EYE) || st.is(Items.PUFFERFISH)
+                        || st.is(Items.POISONOUS_POTATO) || st.is(Items.CHORUS_FRUIT)) {
+                    continue;
+                }
+                boolean isGap = st.is(Items.GOLDEN_APPLE) || st.is(Items.ENCHANTED_GOLDEN_APPLE);
+                if (isGap && !preferGoldenApple && folk.getHealth() > 10.0f) continue;
+                int score = props.getNutrition() * 10 + Math.round(props.getSaturationModifier() * 20);
+                if (isGap && preferGoldenApple) score += 1000;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestSlot = i;
+                }
+            }
+            if (bestSlot < 0) throw new IllegalArgumentException("no safe food in inventory");
+            ItemStack food = inv.items.get(bestSlot);
+            boolean canAlways = food.getItem().getFoodProperties().canAlwaysEat();
+            if (!canAlways && !folk.canEat(false)) {
+                result.addProperty("ok", true);
+                result.addProperty("eaten", false);
+                result.addProperty("reason", "already full");
+                result.addProperty("food", folk.getFoodData().getFoodLevel());
+                return result.toString();
+            }
+            String itemName = BuiltInRegistries.ITEM.getKey(food.getItem()).getPath();
+            ItemStack after = food.finishUsingItem(folk.serverLevel(), folk);
+            inv.items.set(bestSlot, after);
+            inv.setChanged();
+            result.addProperty("ok", true);
+            result.addProperty("eaten", true);
+            result.addProperty("item", itemName);
+            result.addProperty("food", folk.getFoodData().getFoodLevel());
+            result.addProperty("saturation", folk.getFoodData().getSaturationLevel());
+            result.addProperty("health", folk.getHealth());
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Locate the nearest Overworld village (checking loaded villagers/bells first, then nearest map structure). */
+    static String locateVillage(FolkPlayer folk) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            if (level.dimension() != Level.OVERWORLD) {
+                throw new IllegalArgumentException("villages only exist in the Overworld");
+            }
+            var villagers = level.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class,
+                folk.getBoundingBox().inflate(96), v -> v.isAlive());
+            if (!villagers.isEmpty()) {
+                villagers.sort(Comparator.comparingDouble(v -> folk.distanceToSqr(v)));
+                var v = villagers.get(0);
+                result.addProperty("ok", true);
+                result.addProperty("source", "loaded_villager");
+                result.addProperty("x", v.blockPosition().getX());
+                result.addProperty("y", v.blockPosition().getY());
+                result.addProperty("z", v.blockPosition().getZ());
+                result.addProperty("distance", Math.sqrt(folk.distanceToSqr(v)));
+                return result.toString();
+            }
+            BlockPos found = level.findNearestMapStructure(
+                net.minecraft.tags.StructureTags.VILLAGE, folk.blockPosition(), 64, false);
+            if (found == null) throw new IllegalArgumentException("no village found within 64 chunks");
+            result.addProperty("ok", true);
+            result.addProperty("source", "structure_map");
+            result.addProperty("x", found.getX());
+            result.addProperty("y", folk.blockPosition().getY());
+            result.addProperty("z", found.getZ());
+            result.addProperty("distance", Math.hypot(found.getX() - folk.getX(), found.getZ() - folk.getZ()));
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
 }

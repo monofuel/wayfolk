@@ -52,10 +52,12 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.craft(item, [count], [deliver_to])` -> `bool`: craft `item` (pulling ingredients from ordinary chests).
 - `bot.smelt(item, [count])` -> `bool`: smelt in a nearby furnace in the background.
 - `bot.tend_crops()` -> `bool`: harvest mature crops, replant, store surplus.
-- `bot.build(kindOrCells, [x, y, z | anchor_player])` -> `bool`: build `"house"`, `"crafting_building"`, `"storage_building"`, `"enchanting_building"`, `"nether_portal"`, `"pasture"`, or a custom cell array `{{dx=0, dy=0, dz=0, item="cobblestone"}, ...}`.
+- `bot.build(kindOrCells, [x, y, z | anchor_player])` -> `bool`: build `"house"`, `"crafting_building"`, `"storage_building"`, `"enchanting_building"`, `"nether_portal"`, `"nether_bunker"`, `"pasture"`, or a custom cell array `{{dx=0, dy=0, dz=0, item="cobblestone"}, ...}`.
 - `bot.build_near(kind, x, y, z)` -> `bool`: pick a clean open site near `(x, y, z)` and build `kind`.
 - `bot.demolish(x1, y1, z1, x2, y2, z2)` -> `bool`: dismantle placed building blocks inside the box (never trees).
-- `bot.build_road(x1, z1, x2, z2)` -> `bool`: build a 2-wide road between `(x1, z1)` and `(x2, z2)`.
+- `bot.build_road(x1, z1, x2, z2)` -> `bool`: build a 2-wide road (with cobble water bridges & torches) between `(x1, z1)` and `(x2, z2)`.
+- `bot.village_road([x], [z])` -> `bool`: locate the nearest Overworld village (or use `x, z`) and build a lit connecting road with bridges.
+- `bot.tidy_base([radius])` -> `bool`: fill stray 1-2 block surface pits around base while protecting buildings, crops, water, and mines.
 - `bot.build_farm(x, y, z)` -> `bool`: build a 5x5 irrigated crop farm centered at `(x, y, z)`.
 - `bot.base_upkeep()` -> `bool`: label chests, expand storage, replenish tools.
 
@@ -69,7 +71,8 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.trade_villager([item], [count])` -> `bool`: trade with a nearby adult villager.
 - `bot.go_fishing([count])` -> `bool`: fish in open water and store catches.
 - `bot.sail_boat(x, z)` -> `bool`: cross water by boat toward `(x, z)`.
-- `bot.defend()` -> `bool`: kite/fight nearby hostile mobs or retreat safely.
+- `bot.defend()` -> `bool`: kite/fight nearby hostile mobs, auto-eat food/golden apples, or retreat safely.
+- `bot.eat_food([prefer])` -> `bool`: eat the best carried safe food item (or preferred food such as `"golden_apple"`).
 - `bot.recover_death()` -> `bool`: return to last death site, collect gear, re-equip armor.
 - `bot.sleep_bed()` -> `bool`: sleep in a nearby Overworld bed (refuses Nether/End).
 - `bot.scout_nether([dirX], [dirZ], [maxSteps])` -> `bool`: scout for Nether Fortresses (`nether_bricks`) while safely sneak-bridging gaps/lava.
@@ -77,6 +80,7 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.hunt_blazes([count])` -> `bool`: drink Fire Resistance if carried, equip shield/bow/armor, hunt Blazes, and collect `blaze_rod`.
 - `bot.hunt_endermen([count])` -> `bool`: hunt nearby Endermen and collect `ender_pearl`.
 - `bot.open_end_portal()` -> `bool`: break Silverfish spawner & fill empty End Portal frames with `ender_eye`, or triangulate the Stronghold via two Eye-of-Ender throws.
+- `bot.upgrade_netherite([item])` -> `bool`: upgrade diamond armor or tool to Netherite at a nearby Smithing Table (preserving enchantments).
 
 ## `bot.*` State, Queue, and Action Dispatch
 

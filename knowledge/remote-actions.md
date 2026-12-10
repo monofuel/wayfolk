@@ -14,10 +14,12 @@ Every action below works identically in MCP `run_action`, MCP `queue_action` (wi
 
 ## Building and Town Actions
 
-- `build_building`: `{ "action": "build_building", "building": "house"|"crafting_building"|"storage_building"|"enchanting_building"|"nether_portal"|"pasture", "x"?: int, "y"?: int, "z"?: int, "player"?: string }`
+- `build_building`: `{ "action": "build_building", "building": "house"|"crafting_building"|"storage_building"|"enchanting_building"|"nether_portal"|"nether_bunker"|"pasture", "x"?: int, "y"?: int, "z"?: int, "player"?: string }`
 - `build_near`: `{ "action": "build_near", "building": string, "x"?: int, "y"?: int, "z"?: int }`
 - `demolish`: `{ "action": "demolish", "x1": int, "y1": int, "z1": int, "x2": int, "y2": int, "z2": int }`
 - `build_road`: `{ "action": "build_road", "x1"?: int, "z1"?: int, "x2"?: int, "z2"?: int }` (or `"x"`/`"z"` as destination)
+- `village_road`: `{ "action": "village_road", "x"?: int, "z"?: int }` (auto-locates nearest Overworld village when omitted)
+- `tidy_base`: `{ "action": "tidy_base", "radius"?: int (default 12) }`
 - `build_farm`: `{ "action": "build_farm", "x"?: int, "y"?: int, "z"?: int }`
 - `base_upkeep`: `{ "action": "base_upkeep" }`
 
@@ -31,6 +33,8 @@ Every action below works identically in MCP `run_action`, MCP `queue_action` (wi
 - `hunt_blazes`: `{ "action": "hunt_blazes", "count"?: int (default 6) }`
 - `hunt_endermen`: `{ "action": "hunt_endermen", "count"?: int (default 12) }`
 - `open_end_portal`: `{ "action": "open_end_portal" }`
+- `upgrade_netherite`: `{ "action": "upgrade_netherite", "item"?: string }`
+- `eat_food`: `{ "action": "eat_food", "prefer"?: string }`
 - `breed_animals`: `{ "action": "breed_animals", "species"?: "cow"|"sheep"|"chicken" }`
 - `herd_animals`: `{ "action": "herd_animals", "x"?: int, "y"?: int, "z"?: int, "species"?: string }`
 - `sail_boat`: `{ "action": "sail_boat", "x"?: number, "z"?: number }`

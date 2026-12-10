@@ -22,6 +22,12 @@ const
   ArmorSuffixes = ["_helmet", "_chestplate", "_leggings", "_boots"]
   GoldArmor = ["golden_boots", "golden_helmet", "golden_leggings", "golden_chestplate"]
   ArrowItems = ["arrow", "spectral_arrow", "tipped_arrow"]
+  SafeFoods = [
+    "enchanted_golden_apple", "golden_apple", "golden_carrot", "cooked_beef", "cooked_porkchop",
+    "cooked_mutton", "cooked_salmon", "cooked_cod", "cooked_chicken", "cooked_rabbit",
+    "baked_potato", "bread", "pumpkin_pie", "apple", "carrot", "melon_slice", "sweet_berries",
+    "glow_berries", "dried_kelp", "cookie", "beetroot", "beetroot_soup", "mushroom_stew", "rabbit_stew"
+  ]
   RetreatHealth = 8.0
   CreeperDangerDist = 9.5
   CreeperSafeDist = 11.5
@@ -53,6 +59,16 @@ proc hasBowAndArrows(view: ActorView): bool =
   if view.findSlot("bow") < 0: return false
   for a in ArrowItems:
     if view.findSlot(a) >= 0: return true
+  false
+
+proc hasGoldenApple(view: ActorView): bool =
+  ## Return true when carrying a golden apple or enchanted golden apple for emergencies.
+  view.findSlot("golden_apple") >= 0 or view.findSlot("enchanted_golden_apple") >= 0
+
+proc hasCarriedFood(view: ActorView): bool =
+  ## Return true when carrying any safe edible food item.
+  for f in SafeFoods:
+    if view.findSlot(f) >= 0: return true
   false
 
 proc chooseSafeRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
@@ -114,6 +130,7 @@ proc startCombat*(task: var BotTask, view: ActorView, recipient = "") =
     combatPhase: initialPhase,
     combatTarget: initTarget,
     combatHealth: view.health.float64,
+    combatFood: 20,
     combatAttackCharge: 1.0,
     combatRetreatTicks: 0,
     combatDefeated: 0,
@@ -157,6 +174,16 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
 
   of cbDrinkMilk:
     task.combatPoisoned = false
+    task.combatPhase = cbPoll
+
+  of cbEatFood:
+    try:
+      let doc = parseJson(reply)
+      if doc.hasKey("food"): task.combatFood = doc["food"].getInt(task.combatFood)
+      if doc.hasKey("health"): task.combatHealth = doc["health"].getFloat(task.combatHealth)
+    except CatchableError:
+      discard
+    task.combatEatPrefer = ""
     task.combatPhase = cbPoll
 
   of cbRaiseShield:
@@ -204,6 +231,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     try:
       let doc = parseJson(reply)
       task.combatHealth = doc{"health"}.getFloat(view.health.float64)
+      task.combatFood = doc{"food"}.getInt(20)
       task.combatAttackCharge = doc{"attackCharge"}.getFloat(1.0)
       task.combatPoisoned = doc{"poisoned"}.getBool(false)
       task.combatShieldCooldown = doc{"shieldCooldown"}.getBool(false)
@@ -252,6 +280,18 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if task.combatPoisoned and view.findSlot("milk_bucket") >= 0:
       task.status = "drinking milk to clear poison"
       task.combatPhase = cbDrinkMilk
+      return
+
+    # Auto-eat emergency golden apple when critically injured, or best safe food when hungry/healing.
+    if task.combatHealth <= 10.0 and hasGoldenApple(view):
+      task.combatEatPrefer = "golden_apple"
+      task.status = "eating golden apple for emergency healing"
+      task.combatPhase = cbEatFood
+      return
+    if (task.combatFood <= 16 or (task.combatHealth < 16.0 and task.combatFood < 20)) and hasCarriedFood(view):
+      task.combatEatPrefer = ""
+      task.status = "eating food to restore hunger and health"
+      task.combatPhase = cbEatFood
       return
 
     # Deflect incoming Ghast fireballs within reach.
@@ -402,6 +442,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of cbDrinkMilk:
     outQuery = some(BotQueryReq(kind: "drinkMilk", payload: "{}", radius: 0))
+
+  of cbEatFood:
+    let req = if task.combatEatPrefer != "": %*{"prefer": task.combatEatPrefer} else: %*{}
+    outQuery = some(BotQueryReq(kind: "eatFood", payload: $req, radius: 0))
 
   of cbRaiseShield:
     aimAt(view, task.combatTarget.x, task.combatTarget.y + 1.0, task.combatTarget.z, input)

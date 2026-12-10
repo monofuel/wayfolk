@@ -8,17 +8,37 @@ import
   ./[nav, types]
 
 const
-  MaxRoadLength = 48
+  MaxRoadLength = 256
+  TorchRoadStride = 10
 
 proc isProtectedRoadCell(name: string): bool =
-  ## Return true when a block belongs to a building, container, crop, or fluid and must not be overwritten.
+  ## Return true when a block belongs to a building, container, crop, or hazard fluid and must not be overwritten.
   name in [
-    "water", "lava", "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace",
+    "lava", "flowing_lava", "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace",
     "smoker", "enchanting_table", "bookshelf", "farmland", "wheat", "carrots", "potatoes",
     "beetroots", "sugar_cane", "obsidian", "nether_portal", "bed"
   ] or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
     name.endsWith("_fence") or name.endsWith("_fence_gate") or name.endsWith("_sign") or
     name.endsWith("_bed") or name.endsWith("_stairs")
+
+proc isNaturalGroundBlock(name: string): bool =
+  ## Return true for ordinary natural surface blocks surrounding a stray surface pit.
+  name in [
+    "grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium",
+    "stone", "cobblestone", "dirt_path", "gravel", "sand", "red_sand", "andesite",
+    "diorite", "granite", "clay", "snow_block"
+  ]
+
+proc isAirOrPlant(name: string): bool =
+  ## Return true for empty air or soft replaceable ground cover.
+  name in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern", "snow"]
+
+proc findFillBlock(view: ActorView): string =
+  ## Prefer natural dirt first when filling stray base holes, falling back to cobblestone.
+  for item in ["dirt", "coarse_dirt", "cobblestone", "cobbled_deepslate"]:
+    if view.countCarried(item) > 0:
+      return item
+  ""
 
 proc isGroundDirt(name: string): bool =
   ## Return true when a block can be tilled into farmland or flattened into dirt_path.
@@ -70,20 +90,79 @@ proc buildRoadCells(x1, z1, x2, z2, yHint: int): seq[BlockPos] =
   addTile(result, cx, cz)
 
 proc startBuildRoad*(task: var BotTask, view: ActorView, x1, z1, x2, z2: int, recipient = "") =
-  ## Start building a connecting road from (x1, z1) to (x2, z2) using cobblestone or dirt_path.
+  ## Start building a connecting road from (x1, z1) to (x2, z2) using cobblestone, bridges, torches, or dirt_path.
   let yHint = floor(view.y).int
   let cells = buildRoadCells(x1, z1, x2, z2, yHint)
+  let budget = max(2800'i64, int64(cells.len * 35))
   task = BotTask(
     kind: tkBuildRoad,
     status: &"planning road from ({x1}, {z1}) to ({x2}, {z2})",
     startedTick: view.tick,
-    deadlineTick: view.tick + 2800,
+    deadlineTick: view.tick + budget,
     roadPhase: rdCheckChests,
     roadIsFarm: false,
+    roadIsVillage: false,
     roadCells: cells,
     roadIdx: 0,
     roadPlaced: 0,
+    roadTorchesPlaced: 0,
     roadCenter: (x2, yHint, z2),
+    replyRecipient: recipient
+  )
+
+proc startVillageRoad*(task: var BotTask, view: ActorView, explicitX = none(int),
+    explicitZ = none(int), recipient = "") =
+  ## Locate the nearest Overworld village (or use explicit coordinates) and build a lit connecting road with bridges.
+  let bx = floor(view.x).int
+  let by = floor(view.y).int
+  let bz = floor(view.z).int
+  if explicitX.isSome and explicitZ.isSome:
+    let vx = explicitX.get()
+    let vz = explicitZ.get()
+    let cells = buildRoadCells(bx, bz, vx, vz, by)
+    let budget = max(4800'i64, int64(cells.len * 40))
+    task = BotTask(
+      kind: tkBuildRoad,
+      status: &"planning village road from ({bx}, {bz}) to ({vx}, {vz})",
+      startedTick: view.tick,
+      deadlineTick: view.tick + budget,
+      roadPhase: rdCheckChests,
+      roadIsFarm: false,
+      roadIsVillage: true,
+      roadCells: cells,
+      roadIdx: 0,
+      roadPlaced: 0,
+      roadTorchesPlaced: 0,
+      roadCenter: (vx, by, vz),
+      replyRecipient: recipient
+    )
+  else:
+    task = BotTask(
+      kind: tkBuildRoad,
+      status: "locating nearest village for road construction",
+      startedTick: view.tick,
+      deadlineTick: view.tick + 12000,
+      roadPhase: rdLocateVillage,
+      roadIsFarm: false,
+      roadIsVillage: true,
+      roadCenter: (bx, by, bz),
+      replyRecipient: recipient
+    )
+
+proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient = "") =
+  ## Scan around the base and neatly fill stray 1-2 block surface pits while preserving buildings, crops, water, and mines.
+  let r = clamp(radius, 4, 14)
+  let center: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
+  task = BotTask(
+    kind: tkTidyBase,
+    status: &"scanning base area around ({center.x}, {center.y}, {center.z}) for stray holes",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 3600,
+    roadPhase: rdTidyScan,
+    tidyCenter: center,
+    tidyRadius: r,
+    tidyTileIdx: 0,
+    tidyFilled: 0,
     replyRecipient: recipient
   )
 
@@ -109,19 +188,109 @@ proc startBuildFarm*(task: var BotTask, view: ActorView, cx, cy, cz: int, recipi
   )
 
 proc finishRoadOrFarm(task: var BotTask) =
-  ## Finish road or farm-plot construction with an honest count of real blocks placed/planted.
+  ## Finish road, village road, base-tidying, or farm-plot construction with an honest summary.
   task.finished = true
+  if task.kind == tkTidyBase:
+    task.ok = true
+    if task.tidyFilled > 0:
+      task.message = &"Tidied the base around ({task.tidyCenter.x}, {task.tidyCenter.y}, {task.tidyCenter.z}) and filled {task.tidyFilled} stray surface hole(s)."
+    else:
+      task.message = &"Checked around ({task.tidyCenter.x}, {task.tidyCenter.y}, {task.tidyCenter.z})—no stray surface holes needed filling."
+    return
   task.ok = task.roadPlaced > 0
   if task.roadIsFarm:
     if task.roadPlaced > 0:
       task.message = &"Built the farm plot at ({task.roadCenter.x}, {task.roadCenter.y}, {task.roadCenter.z}) with {task.roadPlaced} tilled and planted tiles."
     else:
       task.message = "Couldn't build the farm plot—need a hoe and seeds (or open lit grass/dirt ground)."
+  elif task.roadIsVillage:
+    if task.roadPlaced > 0:
+      let torchNote = if task.roadTorchesPlaced > 0: &" and {task.roadTorchesPlaced} roadside torches" else: ""
+      task.message = &"Built the village road toward ({task.roadCenter.x}, {task.roadCenter.z}) ({task.roadPlaced} road/bridge tiles laid{torchNote})."
+    else:
+      task.message = &"Couldn't lay village road tiles toward ({task.roadCenter.x}, {task.roadCenter.z})—need cobblestone or a shovel."
   else:
     if task.roadPlaced > 0:
-      task.message = &"Built a connecting road ({task.roadPlaced} road tiles laid)."
+      let torchNote = if task.roadTorchesPlaced > 0: &" and {task.roadTorchesPlaced} torches" else: ""
+      task.message = &"Built a connecting road ({task.roadPlaced} road tiles laid{torchNote})."
     else:
       task.message = "Couldn't lay road tiles—need cobblestone or a shovel and clear ground."
+
+proc planTidyHoles(task: var BotTask) =
+  ## Detect stray 1-2 block surface pits around tidyCenter while strictly protecting buildings, farms, water, and mines.
+  let c = task.tidyCenter
+  let r = task.tidyRadius
+  let blocks = task.tidyBlocks
+  # Find dominant surface ground Y near the bot's feet (usually c.y - 1).
+  var yCounts = initTable[int, int]()
+  for dx in -r .. r:
+    for dz in -r .. r:
+      for y in countdown(c.y + 2, c.y - 3):
+        let b = blocks.getOrDefault((c.x + dx, y, c.z + dz))
+        if isNaturalGroundBlock(b) and isAirOrPlant(blocks.getOrDefault((c.x + dx, y + 1, c.z + dz))):
+          yCounts[y] = yCounts.getOrDefault(y) + 1
+          break
+  var baseY = c.y - 1
+  var bestCnt = -1
+  for y, cnt in yCounts:
+    if cnt > bestCnt:
+      bestCnt = cnt
+      baseY = y
+
+  proc isProtectedNeighbor(x, z: int): bool =
+    for dy in -1 .. 2:
+      let b = blocks.getOrDefault((x, baseY + dy, z))
+      if b == "": continue
+      if b in ["water", "flowing_water", "lava", "flowing_lava", "farmland", "wheat", "carrots",
+               "potatoes", "beetroots", "sugar_cane", "chest", "trapped_chest", "barrel",
+               "furnace", "blast_furnace", "smoker", "crafting_table", "enchanting_table",
+               "bookshelf", "obsidian", "nether_portal", "ladder"] or
+          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_fence"):
+        return true
+    false
+
+  task.roadCells.setLen(0)
+  for dx in -(r - 1) .. (r - 1):
+    for dz in -(r - 1) .. (r - 1):
+      let wx = c.x + dx
+      let wz = c.z + dz
+      let atBase = blocks.getOrDefault((wx, baseY, wz))
+      let above1 = blocks.getOrDefault((wx, baseY + 1, wz))
+      if not isAirOrPlant(atBase) or not isAirOrPlant(above1): continue
+      # Never fill holes inside or right beside protected structures, farms, stairs, or water.
+      var nearProtected = false
+      for nx in -1 .. 1:
+        for nz in -1 .. 1:
+          if isProtectedNeighbor(wx + nx, wz + nz):
+            nearProtected = true
+            break
+        if nearProtected: break
+      if nearProtected: continue
+      # Require at least 3 solid natural ground neighbors at baseY (1x1 or 2x1 stray pit, not open terrain or long trench).
+      var solidCard = 0
+      var openDir = (0, 0)
+      for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        let nb = blocks.getOrDefault((wx + ox, baseY, wz + oz))
+        if isNaturalGroundBlock(nb):
+          inc solidCard
+        else:
+          openDir = (ox, oz)
+      if solidCard < 3: continue
+      # Protect active descending staircase mines: if a 2-wide opening continues downward with a stair step, leave it open!
+      if solidCard == 3:
+        let nx = wx + openDir[0]
+        let nz = wz + openDir[1]
+        let n2x = wx + openDir[0] * 2
+        let n2z = wz + openDir[1] * 2
+        let stepDown1 = isAirOrPlant(blocks.getOrDefault((nx, baseY - 1, nz)))
+        let stepDown2 = isAirOrPlant(blocks.getOrDefault((n2x, baseY - 1, n2z))) or
+                        isAirOrPlant(blocks.getOrDefault((n2x, baseY - 2, n2z)))
+        if stepDown1 and stepDown2:
+          continue
+      # Also avoid filling shallow 0-depth depressions where baseY - 1 isn't actually lower (wait: atBase is air so baseY IS open!).
+      task.roadCells.add (wx, baseY, wz)
+  task.tidyBlocks.clear()
+  task.roadIdx = 0
 
 proc advanceRoadCell(task: var BotTask) =
   ## Move to the next road/farm cell or finish when done.
@@ -140,6 +309,43 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     return
 
   case task.roadPhase
+  of rdLocateVillage:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if not doc{"ok"}.getBool():
+      task.finished = true
+      task.ok = false
+      task.message = doc{"error"}.getStr("Could not locate a nearby village.")
+      return
+    let vx = doc{"x"}.getInt()
+    let vz = doc{"z"}.getInt()
+    let bx = floor(view.x).int
+    let by = floor(view.y).int
+    let bz = floor(view.z).int
+    task.roadCells = buildRoadCells(bx, bz, vx, vz, by)
+    task.roadCenter = (vx, by, vz)
+    task.roadIdx = 0
+    task.deadlineTick = view.tick + max(4800'i64, int64(task.roadCells.len * 45))
+    task.status = &"located village at ({vx}, {vz}); checking supplies for {task.roadCells.len} road tiles"
+    task.roadPhase = rdCheckChests
+
+  of rdTidyScan:
+    if not reply.startsWith("error:") and reply.len > 0:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len >= 4:
+          try:
+            task.tidyBlocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+          except ValueError:
+            discard
+    inc task.tidyTileIdx
+    if task.tidyTileIdx >= 4:
+      planTidyHoles(task)
+      if task.roadCells.len == 0:
+        finishRoadOrFarm(task)
+      else:
+        task.status = &"found {task.roadCells.len} stray hole(s); checking chests for dirt/cobblestone"
+        task.roadPhase = rdCheckChests
+
   of rdCheckChests:
     task.chests.setLen(0)
     task.withdrawQueue.setLen(0)
@@ -166,7 +372,11 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             task.withdrawQueue.add (task.chests[i].pos, wantItem, take)
             task.chests[i].items[wantItem] = avail - take
             rem -= take
-    if task.roadIsFarm:
+    if task.kind == tkTidyBase:
+      pullWanted("dirt", min(64, task.roadCells.len))
+      if view.countCarried("dirt") + task.withdrawQueue.len == 0:
+        pullWanted("cobblestone", min(64, task.roadCells.len))
+    elif task.roadIsFarm:
       if findCarriedHoe(view) < 0:
         for hoe in ["iron_hoe", "stone_hoe", "wooden_hoe"]:
           pullWanted(hoe, 1)
@@ -179,12 +389,13 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         pullWanted("potato", 16)
       pullWanted("torch", 4)
     else:
-      pullWanted("cobblestone", min(64, task.roadCells.len))
+      let wantCobble = if task.roadIsVillage: min(192, task.roadCells.len) else: min(64, task.roadCells.len)
+      pullWanted("cobblestone", wantCobble)
       if findCarriedShovel(view) < 0:
         for sh in ["iron_shovel", "stone_shovel", "wooden_shovel"]:
           pullWanted(sh, 1)
           if task.withdrawQueue.len > 0: break
-      pullWanted("torch", 8)
+      pullWanted("torch", if task.roadIsVillage: 24 else: 8)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
       task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
@@ -229,9 +440,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               colBlocks[by] = parts[3]
           except ValueError:
             discard
-    # Locate the top solid ground Y in [p.y - 2 .. p.y + 2].
+    # Locate the top solid ground Y near the bot's current elevation [cy - 3 .. cy + 3].
+    let cy = floor(view.y).int
     var groundY = -9999
-    for y in countdown(p.y + 2, p.y - 2):
+    for y in countdown(cy + 3, cy - 3):
       let b = colBlocks.getOrDefault(y)
       if b != "" and b notin ["air", "cave_air", "grass", "tall_grass", "fern", "snow", "torch", "wall_torch"]:
         groundY = y
@@ -246,7 +458,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     task.targetPos = (p.x, groundY, p.z)
     if task.roadIsFarm:
-      if surf == "farmland":
+      if surf == "water":
+        advanceRoadCell(task)
+      elif surf == "farmland":
         if above == "" or above == "air":
           task.roadPhase = rdPlantSeed
         else:
@@ -256,9 +470,19 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       else:
         advanceRoadCell(task)
     else:
-      if surf in ["cobblestone", "dirt_path"]:
+      if surf in ["water", "flowing_water"]:
+        # Bridge across streams and ponds with cobblestone!
+        if view.countCarried("cobblestone") > 0 and (above == "" or above == "air"):
+          task.targetPos = (p.x, groundY - 1, p.z)
+          task.roadPhase = rdPlaceCobble
+        else:
+          advanceRoadCell(task)
+      elif surf in ["cobblestone", "dirt_path"]:
         inc task.roadPlaced
-        advanceRoadCell(task)
+        if task.roadPlaced mod TorchRoadStride == 0 and view.countCarried("torch") > 0 and (above == "" or above == "air"):
+          task.roadPhase = rdPlaceTorch
+        else:
+          advanceRoadCell(task)
       elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and (above == "" or above == "air"):
         task.roadPhase = rdFlattenPath
       elif view.countCarried("cobblestone") > 0 and (above == "" or above == "air"):
@@ -278,10 +502,28 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       inc task.roadPlaced
+      if not task.roadIsFarm and task.roadPhase != rdPlantSeed and
+          task.roadPlaced mod TorchRoadStride == 0 and view.countCarried("torch") > 0:
+        if task.roadPhase == rdPlaceCobble:
+          task.targetPos = (task.targetPos.x, task.targetPos.y + 1, task.targetPos.z)
+        task.roadPhase = rdPlaceTorch
+        return
     else:
       let err = doc{"error"}.getStr()
       if err != "":
         task.status = &"road/farm error: {err}"
+    advanceRoadCell(task)
+
+  of rdPlaceTorch:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      inc task.roadTorchesPlaced
+    advanceRoadCell(task)
+
+  of rdTidyFill:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      inc task.tidyFilled
     advanceRoadCell(task)
 
   else:
@@ -298,6 +540,20 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.jump = true
 
   case task.roadPhase
+  of rdLocateVillage:
+    outQuery = some(BotQueryReq(kind: "locateVillage", payload: "", radius: 0))
+
+  of rdTidyScan:
+    let c = task.tidyCenter
+    let r = task.tidyRadius
+    let q = task.tidyTileIdx
+    let x1 = if (q and 1) == 0: c.x - r else: c.x + 1
+    let x2 = if (q and 1) == 0: c.x else: c.x + r
+    let z1 = if (q and 2) == 0: c.z - r else: c.z + 1
+    let z2 = if (q and 2) == 0: c.z else: c.z + r
+    let box = &"{x1},{c.y - 4},{z1},{x2},{c.y + 3},{z2}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
   of rdCheckChests:
     outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
@@ -329,13 +585,18 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let p = task.roadCells[task.roadIdx]
     let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
     if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
-      task.roadPhase = rdInspectCol
+      if task.kind == tkTidyBase:
+        task.targetPos = p
+        task.roadPhase = rdTidyFill
+      else:
+        task.roadPhase = rdInspectCol
     elif task.nav.failed:
       advanceRoadCell(task)
 
   of rdInspectCol:
     let p = task.roadCells[task.roadIdx]
-    let box = &"{p.x},{p.y - 2},{p.z},{p.x},{p.y + 3},{p.z}"
+    let cy = floor(view.y).int
+    let box = &"{p.x},{cy - 3},{p.z},{p.x},{cy + 4},{p.z}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of rdTillGround:
@@ -365,4 +626,20 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let p = task.targetPos
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 1.0, p.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y + 1, "z": p.z, "item": "cobblestone"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of rdPlaceTorch:
+    let p = task.targetPos
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 1.2, p.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y + 1, "z": p.z, "item": "torch"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of rdTidyFill:
+    let fill = findFillBlock(view)
+    if fill == "":
+      finishRoadOrFarm(task)
+      return
+    let p = task.targetPos
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": fill}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

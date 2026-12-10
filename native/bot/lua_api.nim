@@ -384,6 +384,39 @@ proc luaBotOpenEndPortal(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotEatFood(L: PState): cint {.cdecl.} =
+  ## bot.eat_food([prefer]) -> eat the best carried safe food item (or preferred food like "golden_apple").
+  let pref = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startEatFood(cur.task, cur.lastView, pref, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotTidyBase(L: PState): cint {.cdecl.} =
+  ## bot.tidy_base([radius]) -> fill stray 1-2 block surface pits around base while protecting buildings, crops, water, and mines.
+  let r = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startTidyBase(cur.task, cur.lastView, r, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotVillageRoad(L: PState): cint {.cdecl.} =
+  ## bot.village_road([x], [z]) -> locate nearest village (or use x, z) and build a lit connecting road with cobble water bridges.
+  let vx = if L.gettop() >= 1 and L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+  let vz = if L.gettop() >= 2 and L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startVillageRoad(cur.task, cur.lastView, vx, vz, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotUpgradeNetherite(L: PState): cint {.cdecl.} =
+  ## bot.upgrade_netherite([item]) -> upgrade diamond armor or tool to Netherite at a nearby Smithing Table (preserving enchants).
+  let item = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startUpgradeNetherite(cur.task, cur.lastView, item, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -513,6 +546,10 @@ proc registerBotApi*(L: PState) =
   L.setFn("hunt_blazes", luaBotHuntBlazes)
   L.setFn("hunt_endermen", luaBotHuntEndermen)
   L.setFn("open_end_portal", luaBotOpenEndPortal)
+  L.setFn("eat_food", luaBotEatFood)
+  L.setFn("tidy_base", luaBotTidyBase)
+  L.setFn("village_road", luaBotVillageRoad)
+  L.setFn("upgrade_netherite", luaBotUpgradeNetherite)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

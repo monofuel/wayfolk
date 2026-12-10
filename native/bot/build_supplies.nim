@@ -139,23 +139,28 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       if virtualHave.getOrDefault("iron_ingot") >= 1 and virtualHave.getOrDefault("flint") >= 1:
         task.craftQueue.add ("flint_and_steel", 1)
 
-  # Account for planks needed directly + for crafted wood items (prefer carried logs first).
+  # Reserve 4 extra planks if 3x3 crafting will need a temporary crafting_table.
+  if task.craftQueue.len > 0 and virtualHave.getOrDefault("crafting_table") <= freshNeeded.getOrDefault("crafting_table"):
+    extraPlanksNeeded += 4
+
+  # Account for planks needed directly + for crafted wood items, reserving logs placed directly (e.g. corner pillars).
+  let directLogsNeeded = freshNeeded.getOrDefault(logItem)
   let totalPlanksNeeded = freshNeeded.getOrDefault(planks) + extraPlanksNeeded
   var plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
-  let carriedLogs = virtualHave.getOrDefault(logItem)
-  if plankDeficit > 0 and carriedLogs * 4 < plankDeficit:
-    withdrawFromChests(planks, totalPlanksNeeded - carriedLogs * 4)
+  let spareLogs = max(0, virtualHave.getOrDefault(logItem) - directLogsNeeded)
+  if plankDeficit > 0 and spareLogs * 4 < plankDeficit:
+    withdrawFromChests(planks, totalPlanksNeeded - spareLogs * 4)
     plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
-  if plankDeficit > 0:
-    let logsForPlanks = (plankDeficit + 3) div 4
-    withdrawFromChests(logItem, logsForPlanks)
-    if logsForPlanks > 0:
-      task.craftQueue.insert((planks, logsForPlanks), 0)
+  let logsForPlanks = if plankDeficit > 0: (plankDeficit + 3) div 4 else: 0
+  let totalLogsNeeded = directLogsNeeded + logsForPlanks
+  if totalLogsNeeded > virtualHave.getOrDefault(logItem):
+    withdrawFromChests(logItem, totalLogsNeeded)
+  if logsForPlanks > 0:
+    task.craftQueue.insert((planks, logsForPlanks), 0)
 
-  let totalLogsInQueue = if plankDeficit > 0: (plankDeficit + 3) div 4 else: 0
   let logsAvailable = virtualHave.getOrDefault(logItem)
-  if totalLogsInQueue > logsAvailable:
-    task.logsWanted = clamp(totalLogsInQueue - logsAvailable, 4, 24)
+  if totalLogsNeeded > logsAvailable:
+    task.logsWanted = clamp(totalLogsNeeded - logsAvailable, 4, 24)
     task.startLogs = view.countCarried("*_log")
     task.species = ""
     task.forestPhase = fsScan

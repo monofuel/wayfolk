@@ -91,6 +91,12 @@ public final class Queries {
                     result=Survival.shootBow(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("drinkMilk")) {
                     result=Survival.drinkMilk(folk);
+                } else if (folk != null && q.getKind().equals("eatFood")) {
+                    result=Survival.eatFood(folk, q.getName());
+                } else if (folk != null && q.getKind().equals("locateVillage")) {
+                    result=Survival.locateVillage(folk);
+                } else if (folk != null && q.getKind().equals("smithingUpgrade")) {
+                    result=EnchantingActions.smithingUpgrade(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("drinkPotion")) {
                     result=Survival.drinkPotion(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("tossAtEntity")) {

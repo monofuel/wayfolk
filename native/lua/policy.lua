@@ -4,7 +4,7 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a survival building on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, enchanting_building, nether_portal, or pasture. Optional x, y, z.",
+  build_building = "Construct a survival building on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, enchanting_building, nether_portal, nether_bunker, or pasture. Optional x, y, z.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
   mine_resource = "Safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (digging a safe lit staircase and branch mine down to ore depth if none is exposed on the surface, avoiding lava, water, and player buildings). Set items to [{item, count}, ...] or name + count.",
@@ -28,6 +28,10 @@ local ACTIONS = {
   hunt_blazes = "Drink a Fire Resistance potion if carried, equip shield/bow/armor, hunt nearby Blazes in a Nether Fortress, and collect blaze rods. Optional count.",
   hunt_endermen = "Equip armor/weapon and hunt nearby Endermen to collect Ender Pearls. Optional count.",
   open_end_portal = "In a Stronghold portal room, break the Silverfish spawner and fill empty End Portal frames with Eyes of Ender; outdoors, throw two Eyes of Ender to triangulate the Stronghold.",
+  eat_food = "Eat the best carried safe food item (or optional golden_apple) to restore hunger and health.",
+  tidy_base = "Scan around the base and neatly fill stray 1-2 block surface pits with dirt or cobblestone while protecting buildings, crops, water, and mines. Optional count (radius).",
+  village_road = "Locate the nearest Overworld village (or use optional x, z) and build a lit connecting road with cobblestone bridges across water.",
+  upgrade_netherite = "Upgrade diamond armor or a tool to Netherite at a nearby Smithing Table using a template and netherite ingot (preserving all enchantments). Optional name (item).",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -43,6 +47,7 @@ local ACTIONS = {
 local pending = memory.get("pending_chats") or {}
 local survivalTick = -999
 local sleepRetryTick = -999
+local eatRetryTick = -999
 local lastSpeaker = nil
 local actionInFlight = false
 local deferredDone = nil
@@ -421,6 +426,49 @@ function on_agent_action(turnKey, choice, args)
     actionInFlight = true
     deferredDone = nil
     say("Checking for End Portal frames or triangulating the Stronghold.")
+  elseif choice == "eat_food" then
+    bot.eat_food(args.name or "")
+    actionInFlight = true
+    deferredDone = nil
+    say("Grabbing a quick bite to eat.")
+  elseif choice == "tidy_base" then
+    local radius = args.count or 12
+    if busy then
+      bot.queue({ action = "tidy_base", radius = radius }, "tidy base and fill stray holes")
+      say("I'll tidy up the stray surface holes around base right after this.")
+    else
+      bot.tidy_base(radius)
+      actionInFlight = true
+      deferredDone = nil
+      say("Scanning around base to fill in stray surface pits safely.")
+    end
+  elseif choice == "village_road" then
+    if busy then
+      local payload = { action = "village_road" }
+      if args.x and args.z then payload.x, payload.z = args.x, args.z end
+      bot.queue(payload, "build road to nearest village")
+      say("I'll build the road to the nearest village right after this.")
+    else
+      if args.x and args.z then
+        bot.village_road(args.x, args.z)
+      else
+        bot.village_road()
+      end
+      actionInFlight = true
+      deferredDone = nil
+      say("Locating the nearest village and laying a connecting road.")
+    end
+  elseif choice == "upgrade_netherite" then
+    local target = (args.items and args.items[1] and args.items[1].item) or args.name or ""
+    if busy then
+      bot.queue({ action = "upgrade_netherite", item = target }, "upgrade gear to netherite")
+      say("I'll upgrade that diamond gear to Netherite right after this.")
+    else
+      bot.upgrade_netherite(target)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading to the Smithing Table to upgrade gear to Netherite.")
+    end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then
@@ -508,6 +556,17 @@ function on_query(id, reply)
   if reply.lastDeath and idle then
     bot.recover_death()
     return
+  end
+  if reply.food ~= nil and (tick - eatRetryTick >= 40) then
+    local hp = reply.health or 20
+    local food = reply.food or 20
+    if hp <= 10 and (bot.count("golden_apple") > 0 or bot.count("enchanted_golden_apple") > 0) then
+      eatRetryTick = tick
+      query.eatFood("golden_apple")
+    elseif food <= 16 or (hp < 16 and food < 20) then
+      eatRetryTick = tick
+      query.eatFood("")
+    end
   end
   if reply.hostiles and type(reply.hostiles) == "table" and idle then
     for _, h in ipairs(reply.hostiles) do

@@ -93,7 +93,8 @@ type
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
-    tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal
+    tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
+    tkEatFood, tkTidyBase, tkUpgradeNetherite
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward
@@ -117,7 +118,7 @@ type
     swelling*, ranged*, axeWielder*, targetingMe*, neutral*: bool
 
   CombatPhase* = enum
-    cbEquipArmor, cbEquipShield, cbDrinkMilk, cbPoll, cbRaiseShield, cbLowerShield,
+    cbEquipArmor, cbEquipShield, cbDrinkMilk, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow
 
   SleepPhase* = enum
@@ -145,8 +146,9 @@ type
     btPlaceBoat, btFindBoat, btBoardBoat, btSail, btDismount, btWalkLand
 
   RoadPhase* = enum
-    rdCheckChests, rdWalkChest, rdWithdraw, rdWalkCell, rdInspectCol,
-    rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble
+    rdLocateVillage, rdCheckChests, rdWalkChest, rdWithdraw, rdWalkCell, rdInspectCol,
+    rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
+    rdTidyScan, rdTidyFill
 
   UpkeepPhase* = enum
     ukReadIngredients, ukReadLabels, ukWalkLabel, ukPlaceSign, ukWriteSign,
@@ -323,12 +325,16 @@ type
     livestockTarget*: LivestockEntry
     livestockHandledIds*: seq[int]
     livestockBred*, livestockHerded*, livestockSheared*: int
-    # Roads & farm plots (#15)
+    # Roads, village roads, base tidying, & farm plots (#15, #58, #61)
     roadPhase*: RoadPhase
     roadIsFarm*: bool
+    roadIsVillage*: bool
     roadCells*: seq[BlockPos]
-    roadIdx*, roadPlaced*: int
+    roadIdx*, roadPlaced*, roadTorchesPlaced*: int
     roadCenter*: BlockPos
+    tidyCenter*: BlockPos
+    tidyRadius*, tidyTileIdx*, tidyFilled*: int
+    tidyBlocks*: Table[BlockPos, string]
     # Base upkeep (#8)
     upkeepPhase*: UpkeepPhase
     upkeepLabel*: string
@@ -358,6 +364,8 @@ type
     combatHostiles*: seq[HostileEntry]
     combatTarget*: HostileEntry
     combatHealth*, combatAttackCharge*: float64
+    combatFood*: int
+    combatEatPrefer*: string
     combatRetreatTicks*, combatDefeated*, combatHits*: int
     combatFireballId*: int
     combatFireballDist*: float64
@@ -399,6 +407,10 @@ type
     endRay1X*, endRay1Z*, endRay1Dx*, endRay1Dz*: float64
     endRay2X*, endRay2Z*, endRay2Dx*, endRay2Dz*: float64
     endStrongholdPos*: Option[tuple[x, z: float64]]
+    # Food & Netherite Smithing (#55, #59)
+    eatPrefer*: string
+    netheriteTarget*: string
+    netheriteTablePos*: Option[BlockPos]
     # Completion / announcement
     finished*: bool
     ok*: bool

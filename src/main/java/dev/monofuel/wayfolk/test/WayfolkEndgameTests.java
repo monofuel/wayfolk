@@ -14,12 +14,15 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionUtils;
 import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -357,6 +360,226 @@ public final class WayfolkEndgameTests {
                 server.setDifficulty(prevDiff, true);
                 helper.fail("End Portal activation incomplete: spawnerGone=" + spawnerGone + " portalLit=" + portalLit);
             }
+        });
+    }
+
+    /** #55: Survival auto-eating during combat in Difficulty.NORMAL (golden apple at <=10 HP + cooked_beef for hunger). */
+    @GameTest(template = "empty16", batch = "endgame_auto_eat", timeoutTicks = 300)
+    public static void autoEatInCombat(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 10, 10, Blocks.STONE_BRICKS);
+
+        FolkPlayer folk = spawnAt(helper, "EatCombatFolk", origin.offset(2, 0, 5));
+        if (folk == null) { server.setDifficulty(prevDiff, true); return; }
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 4));
+        folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 1));
+        folk.setHealth(9.0f);
+        folk.getFoodData().setFoodLevel(10);
+
+        Zombie zombie = EntityType.ZOMBIE.create(helper.getLevel());
+        zombie.setPos(origin.getX() + 7.5, origin.getY(), origin.getZ() + 5.5);
+        zombie.setHealth(14.0f);
+        helper.getLevel().addFreshEntity(zombie);
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("EatCombatFolk", "bot.defend()"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            int foodNow = folk.getFoodData().getFoodLevel();
+            int gapLeft = countItem(folk, Items.GOLDEN_APPLE);
+            int beefLeft = countItem(folk, Items.COOKED_BEEF);
+            boolean ateAny = gapLeft < 1 || beefLeft < 4;
+            if (ateAny && foodNow > 10) {
+                if (zombie.isAlive()) zombie.discard();
+                Folks.despawn(server, "EatCombatFolk");
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 260) {
+                if (zombie.isAlive()) zombie.discard();
+                Folks.despawn(server, "EatCombatFolk");
+                server.setDifficulty(prevDiff, true);
+                helper.fail("auto-eat did not trigger in combat: food=" + foodNow
+                    + " gapLeft=" + gapLeft + " beefLeft=" + beefLeft + " hp=" + folk.getHealth());
+            }
+        });
+    }
+
+    /** #56: Ghast-proof cobblestone nether_bunker construction with door & supply chest. */
+    @GameTest(template = "empty16", batch = "endgame_nether_bunker", timeoutTicks = 450)
+    public static void buildNetherBunker(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.NETHERRACK.defaultBlockState(), 2);
+            }
+        }
+        BlockPos site = origin.offset(3, 0, 3);
+        FolkPlayer folk = spawnAt(helper, "BunkerFolk", origin.offset(1, 0, 1));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 32));
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 12));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 4));
+
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build('nether_bunker', %d, %d, %d)",
+                site.getX(), site.getY(), site.getZ());
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua("BunkerFolk", cmd);
+        });
+
+        helper.runAfterDelay(400, () -> {
+            int cobblePlaced = 0;
+            int chestsPlaced = 0;
+            int doorsPlaced = 0;
+            for (int dx = 0; dx < 5; dx++) {
+                for (int dy = 0; dy < 4; dy++) {
+                    for (int dz = 0; dz < 5; dz++) {
+                        var st = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
+                        if (st.is(Blocks.COBBLESTONE)) cobblePlaced++;
+                        if (st.is(Blocks.CHEST)) chestsPlaced++;
+                        if (st.is(Blocks.OAK_DOOR)) doorsPlaced++;
+                    }
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), "BunkerFolk");
+            if (cobblePlaced < 60 || chestsPlaced < 1 || doorsPlaced < 1) {
+                helper.fail("nether_bunker incomplete: cobble=" + cobblePlaced
+                    + " chests=" + chestsPlaced + " doors=" + doorsPlaced);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /** #58: Base tidying fills stray 1x1 surface pits while preserving protected chests and descending mines. */
+    @GameTest(template = "empty16", batch = "endgame_tidy_base", timeoutTicks = 300)
+    public static void tidyBaseFillHoles(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 2);
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+            }
+        }
+        // Two stray 1x1 pits that should be filled flush with the ground.
+        BlockPos pit1 = origin.offset(4, -1, 4);
+        BlockPos pit2 = origin.offset(6, -1, 5);
+        helper.getLevel().setBlock(pit1, Blocks.AIR.defaultBlockState(), 2);
+        helper.getLevel().setBlock(pit2, Blocks.AIR.defaultBlockState(), 2);
+        // Protected chest with an adjacent open pit (must not disturb chest area).
+        BlockPos chestPos = origin.offset(8, 0, 8);
+        helper.getLevel().setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 2);
+
+        FolkPlayer folk = spawnAt(helper, "TidyFolk", origin.offset(5, 0, 6));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.DIRT, 16));
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("TidyFolk", "bot.tidy_base(6)"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            boolean f1 = !helper.getLevel().getBlockState(pit1).isAir();
+            boolean f2 = !helper.getLevel().getBlockState(pit2).isAir();
+            boolean chestSafe = helper.getLevel().getBlockState(chestPos).is(Blocks.CHEST);
+            if (f1 && f2 && chestSafe) {
+                Folks.despawn(helper.getLevel().getServer(), "TidyFolk");
+                helper.succeed();
+            } else if (ticks[0] > 260) {
+                Folks.despawn(helper.getLevel().getServer(), "TidyFolk");
+                helper.fail("tidy_base incomplete: pit1=" + f1 + " pit2=" + f2 + " chestSafe=" + chestSafe);
+            }
+        });
+    }
+
+    /** #59: Netherite smithing upgrade preserves enchantments & consumes template + netherite ingot. */
+    @GameTest(template = "empty16", batch = "endgame_netherite", timeoutTicks = 250)
+    public static void netheriteSmithingUpgrade(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 8, 8, Blocks.STONE_BRICKS);
+        BlockPos tablePos = origin.offset(5, 0, 4);
+        helper.getLevel().setBlock(tablePos, Blocks.SMITHING_TABLE.defaultBlockState(), 3);
+
+        FolkPlayer folk = spawnAt(helper, "SmithFolk", origin.offset(2, 0, 4));
+        if (folk == null) return;
+        ItemStack boots = new ItemStack(Items.DIAMOND_BOOTS);
+        boots.enchant(Enchantments.ALL_DAMAGE_PROTECTION, 4);
+        boots.enchant(Enchantments.UNBREAKING, 3);
+        folk.setItemSlot(EquipmentSlot.FEET, boots);
+        folk.getInventory().add(new ItemStack(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.NETHERITE_INGOT, 1));
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("SmithFolk", "bot.upgrade_netherite()"));
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            ItemStack worn = folk.getItemBySlot(EquipmentSlot.FEET);
+            boolean isNeth = worn.is(Items.NETHERITE_BOOTS);
+            int protLvl = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.ALL_DAMAGE_PROTECTION, worn);
+            int tmplLeft = countItem(folk, Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE);
+            int ingotLeft = countItem(folk, Items.NETHERITE_INGOT);
+            if (isNeth && protLvl == 4 && tmplLeft == 0 && ingotLeft == 0) {
+                Folks.despawn(helper.getLevel().getServer(), "SmithFolk");
+                helper.succeed();
+            } else if (ticks[0] > 210) {
+                Folks.despawn(helper.getLevel().getServer(), "SmithFolk");
+                helper.fail("netherite upgrade failed: worn=" + worn + " prot=" + protLvl
+                    + " tmplLeft=" + tmplLeft + " ingotLeft=" + ingotLeft);
+            }
+        });
+    }
+
+    /** #61: Village road bridges across a 2-block water stream with cobblestone and lights the road with torches. */
+    @GameTest(template = "empty16", batch = "endgame_village_road", timeoutTicks = 400)
+    public static void villageRoadWithWaterBridge(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 2);
+                boolean stream = (dx == 5 || dx == 6);
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz),
+                    (stream ? Blocks.WATER : Blocks.GRASS_BLOCK).defaultBlockState(), 2);
+            }
+        }
+        FolkPlayer folk = spawnAt(helper, "RoadFolk", origin.offset(2, 0, 5));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 8));
+
+        BlockPos dest = origin.offset(9, 0, 5);
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.village_road(%d, %d)", dest.getX(), dest.getZ());
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua("RoadFolk", cmd);
+        });
+
+        helper.runAfterDelay(360, () -> {
+            int bridgeCobble = 0;
+            int torchesPlaced = 0;
+            for (int dx = 2; dx <= 10; dx++) {
+                for (int dz = 4; dz <= 7; dz++) {
+                    if ((dx == 5 || dx == 6) && helper.getLevel().getBlockState(origin.offset(dx, -1, dz)).is(Blocks.COBBLESTONE)) {
+                        bridgeCobble++;
+                    }
+                    if (helper.getLevel().getBlockState(origin.offset(dx, 0, dz)).is(Blocks.TORCH)
+                            || helper.getLevel().getBlockState(origin.offset(dx, 1, dz)).is(Blocks.TORCH)) {
+                        torchesPlaced++;
+                    }
+                }
+            }
+            Folks.despawn(helper.getLevel().getServer(), "RoadFolk");
+            if (bridgeCobble < 2 || torchesPlaced < 1) {
+                helper.fail("village road incomplete: bridgeCobble=" + bridgeCobble + " torches=" + torchesPlaced);
+                return;
+            }
+            helper.succeed();
         });
     }
 }

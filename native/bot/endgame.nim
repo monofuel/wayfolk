@@ -870,3 +870,90 @@ proc stepOpenEndPortal*(task: var BotTask, view: ActorView, input: var ActorInpu
   of epWalkStronghold:
     if stepNav(view, task.nav, input, outQuery):
       task.endPhase = epInspect
+
+# ==============================================================================
+# 5. Netherite Smithing Upgrade (`upgrade_netherite`, #59)
+# ==============================================================================
+
+proc startUpgradeNetherite*(task: var BotTask, view: ActorView, item = "", recipient = "") =
+  ## Locate a nearby Smithing Table and upgrade diamond armor or a tool to Netherite (preserving enchants/NBT).
+  var clean = item.strip().toLowerAscii().replace(' ', '_')
+  clean.removePrefix("minecraft:")
+  task = BotTask(
+    kind: tkUpgradeNetherite,
+    status: "finding a nearby Smithing Table for Netherite upgrade",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 800,
+    netheriteTarget: clean,
+    netheriteTablePos: none(BlockPos),
+    replyRecipient: recipient
+  )
+
+proc handleUpgradeNetheriteReply*(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Process path, findBlocks, or smithingUpgrade replies for Netherite smithing.
+  if kind == "path":
+    applyPathReply(task.nav, reply, view.tick)
+    return
+  if kind == "findBlocks":
+    var best: Option[BlockPos]
+    var bestDist = 1e18
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for row in doc["rows"]:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+          if d < bestDist:
+            bestDist = d
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isNone:
+      task.finished = true
+      task.ok = false
+      task.message = "No Smithing Table found within 24 blocks—craft and place a smithing_table first."
+      return
+    let tp = best.get()
+    task.netheriteTablePos = best
+    task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.2)
+    task.status = &"walking to Smithing Table at ({tp.x}, {tp.y}, {tp.z})"
+  elif kind == "smithingUpgrade":
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    task.finished = true
+    if doc{"ok"}.getBool():
+      let fromItem = doc{"from"}.getStr("diamond_gear")
+      let toItem = doc{"to"}.getStr("netherite_gear")
+      let keptEnch = doc{"enchanted"}.getBool(false)
+      let note = if keptEnch: " (all enchantments preserved)" else: ""
+      task.ok = true
+      task.message = &"Upgraded {fromItem} to {toItem} at the Smithing Table{note}."
+    else:
+      task.ok = false
+      task.message = "Could not upgrade to Netherite: " & doc{"error"}.getStr("missing template, ingot, or diamond gear")
+
+proc stepUpgradeNetherite*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Advance Netherite smithing upgrade by one tick.
+  if task.waitingQueryId != 0: return
+  if view.tick >= task.deadlineTick:
+    task.finished = true
+    task.ok = false
+    task.message = "Timed out upgrading gear to Netherite."
+    return
+  if task.netheriteTablePos.isNone:
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "smithing_table", radius: 24))
+    return
+  let tp = task.netheriteTablePos.get()
+  let d = dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
+  if d > 4.5:
+    if stepNav(view, task.nav, input, outQuery): discard
+    elif task.nav.failed:
+      task.finished = true
+      task.ok = false
+      task.message = "Could not walk within reach of the Smithing Table."
+    return
+  aimAt(view, tp.x.float64 + 0.5, tp.y.float64 + 0.8, tp.z.float64 + 0.5, input)
+  var req = %*{"x": tp.x, "y": tp.y, "z": tp.z}
+  if task.netheriteTarget != "":
+    req["item"] = %task.netheriteTarget
+  outQuery = some(BotQueryReq(kind: "smithingUpgrade", payload: $req, radius: 0))

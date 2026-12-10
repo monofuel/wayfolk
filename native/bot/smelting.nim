@@ -21,6 +21,7 @@ proc normalizeSmeltTarget(raw: string): string =
   of "mutton": result = "cooked_mutton"
   of "potato", "potatoes": result = "baked_potato"
   of "bricks": result = "brick"
+  of "netherite_scrap", "scrap", "ancient_debris": result = "netherite_scrap"
   else: discard
 
 proc pickStockItem(have: Table[string, int], chests: seq[ChestInfo], candidates: openArray[string]): string =
@@ -88,6 +89,7 @@ proc inputForSmelt(output: string, have: Table[string, int], chests: seq[ChestIn
   of "cooked_chicken": "chicken"
   of "baked_potato": "potato"
   of "green_dye": "cactus"
+  of "netherite_scrap": "ancient_debris"
   else: output
 
 proc startSmelting*(task: var BotTask, view: ActorView, item: string, count = 8, recipient = "") =

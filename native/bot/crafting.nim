@@ -169,6 +169,10 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[("blaze_powder", 1), ("ender_pearl", 1)], outputCount: 1, needsTable: false))
   of "golden_apple":
     some(RecipeSpec(ingredients: @[("gold_ingot", 8), ("apple", 1)], outputCount: 1, needsTable: true))
+  of "netherite_ingot":
+    some(RecipeSpec(ingredients: @[("netherite_scrap", 4), ("gold_ingot", 4)], outputCount: 1, needsTable: true))
+  of "smithing_table":
+    some(RecipeSpec(ingredients: @[(planks, 4), ("iron_ingot", 2)], outputCount: 1, needsTable: true))
   else:
     if item == log: none(RecipeSpec) else: none(RecipeSpec)
 

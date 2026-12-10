@@ -112,6 +112,16 @@ proc luaUseHeld(L: PState): cint {.cdecl.} =
   ## Use a held armor or food item.
   L.enqueueInteraction("useHeld", QueryPayload(shape: heldUse, use: L.readHeldUse()))
 
+proc luaEatFood(L: PState): cint {.cdecl.} =
+  ## Eat the best carried safe food item (or optional preferred food such as "golden_apple").
+  let prefer = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let payload = if prefer != "": $(%*{"prefer": prefer}) else: "{}"
+  L.enqueueInteraction("eatFood", QueryPayload(shape: rawJson, text: payload))
+
+proc luaLocateVillage(L: PState): cint {.cdecl.} =
+  ## Locate the nearest Overworld village (checking loaded villagers first, then nearest map structure).
+  L.enqueueInteraction("locateVillage", QueryPayload(shape: noPayload))
+
 proc luaAttackEntity(L: PState): cint {.cdecl.} =
   ## Request a melee attack against a visible nearby hostile.
   let number = L.toNumber(1)
@@ -173,6 +183,8 @@ proc registerQueries*(L: PState) =
   L.setFn("survival", luaSurvival)
   L.setFn("livestock", luaLivestock)
   L.setFn("useHeld", luaUseHeld)
+  L.setFn("eatFood", luaEatFood)
+  L.setFn("locateVillage", luaLocateVillage)
   L.setFn("attackEntity", luaAttackEntity)
   L.setFn("path", luaMinecraftPath)
   L.setglobal("query")

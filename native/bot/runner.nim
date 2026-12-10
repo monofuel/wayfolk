@@ -7,9 +7,9 @@ import
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
-  startBuildRoad, startBuildFarm, startBaseUpkeep, startTrading, startFishing, startSailBoat,
-  startCombat, startDeathRecovery, startSleep, startNetherScout, startBarterPiglins,
-  startHuntMobs, startOpenEndPortal, triangulateRays
+  startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
+  startFishing, startSailBoat, startCombat, startDeathRecovery, startSleep, startNetherScout,
+  startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, triangulateRays
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -100,6 +100,17 @@ proc startDropItem*(task: var BotTask, view: ActorView, item: string, count = 64
     deadlineTick: view.tick + 120,
     targetItem: item,
     targetCount: clamp(count, 1, 64),
+    replyRecipient: recipient
+  )
+
+proc startEatFood*(task: var BotTask, view: ActorView, prefer = "", recipient = "") =
+  ## Eat the best carried safe food item (or optional preferred item such as golden_apple).
+  task = BotTask(
+    kind: tkEatFood,
+    status: if prefer != "": &"eating {prefer}" else: "eating carried food",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 120,
+    eatPrefer: prefer.strip().toLowerAscii(),
     replyRecipient: recipient
   )
 
@@ -299,6 +310,25 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleHuntMobsReply(task, view, kind, reply)
   of tkEndPortal:
     handleOpenEndPortalReply(task, view, kind, reply)
+  of tkEatFood:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    task.finished = true
+    if doc{"ok"}.getBool():
+      if doc{"eaten"}.getBool():
+        let it = doc{"item"}.getStr("food")
+        let fd = doc{"food"}.getInt(20)
+        task.ok = true
+        task.message = &"Ate {it} (hunger now {fd}/20)."
+      else:
+        task.ok = true
+        task.message = "Already full—no need to eat right now."
+    else:
+      task.ok = false
+      task.message = "Couldn't eat: " & doc{"error"}.getStr("no safe food in inventory")
+  of tkTidyBase:
+    handleRoadReply(task, view, kind, reply)
+  of tkUpgradeNetherite:
+    handleUpgradeNetheriteReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -567,6 +597,19 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepHuntMobs(task, view, input, outQuery)
   of tkEndPortal:
     stepOpenEndPortal(task, view, input, outQuery)
+  of tkEatFood:
+    if task.waitingQueryId != 0: return
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = false
+      task.message = "Timed out trying to eat."
+      return
+    let req = if task.eatPrefer != "": %*{"prefer": task.eatPrefer} else: %*{}
+    outQuery = some(BotQueryReq(kind: "eatFood", payload: $req, radius: 0))
+  of tkTidyBase:
+    stepRoadOrFarm(task, view, input, outQuery)
+  of tkUpgradeNetherite:
+    stepUpgradeNetherite(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -729,6 +772,23 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "open_end_portal", "find_stronghold", "end_portal":
       startOpenEndPortal(task, view, recipient)
       return (true, "Checking for End Portal frames or triangulating the Stronghold.")
+    of "eat_food", "eat":
+      let pref = doc{"prefer"}.getStr(doc{"item"}.getStr(doc{"name"}.getStr()))
+      startEatFood(task, view, pref, recipient)
+      return (true, task.status)
+    of "tidy_base", "fill_holes":
+      let r = doc{"radius"}.getInt(doc{"count"}.getInt(12))
+      startTidyBase(task, view, r, recipient)
+      return (true, task.status)
+    of "village_road", "connect_village":
+      let vx = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)
+      let vz = if doc.hasKey("z"): some(doc["z"].getInt()) else: none(int)
+      startVillageRoad(task, view, vx, vz, recipient)
+      return (true, task.status)
+    of "upgrade_netherite", "smith_netherite":
+      let item = doc{"item"}.getStr(doc{"name"}.getStr())
+      startUpgradeNetherite(task, view, item, recipient)
+      return (true, task.status)
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

@@ -209,4 +209,111 @@ final class EnchantingActions {
         if (stack.isEmpty() || !(stack.getItem() instanceof ArmorItem armor)) return -1;
         return armor.getDefense() * 10 + (stack.isEnchanted() ? 50 : 0) + (int) (armor.getToughness() * 5);
     }
+
+    /** Upgrade a diamond armor piece or tool to Netherite at a nearby Smithing Table (consuming template + ingot, preserving NBT/enchants). */
+    static String smithingUpgrade(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            var level = folk.serverLevel();
+            BlockPos tablePos = null;
+            if (payload != null && !payload.isBlank()) {
+                JsonObject req = com.google.gson.JsonParser.parseString(payload).getAsJsonObject();
+                if (req.has("x") && req.has("y") && req.has("z")) {
+                    tablePos = new BlockPos(req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt());
+                }
+            }
+            if (tablePos == null) {
+                BlockPos c = folk.blockPosition();
+                for (int dx = -5; dx <= 5 && tablePos == null; dx++) {
+                    for (int dy = -2; dy <= 2 && tablePos == null; dy++) {
+                        for (int dz = -5; dz <= 5 && tablePos == null; dz++) {
+                            BlockPos p = c.offset(dx, dy, dz);
+                            if (level.getBlockState(p).is(Blocks.SMITHING_TABLE)) tablePos = p;
+                        }
+                    }
+                }
+            }
+            if (tablePos == null || tablePos.distSqr(folk.blockPosition()) > 36.0
+                    || !level.getBlockState(tablePos).is(Blocks.SMITHING_TABLE)) {
+                throw new IllegalArgumentException("need a smithing_table within 6 blocks");
+            }
+            var inv = folk.getInventory();
+            int tmplSlot = -1, ingotSlot = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack st = inv.items.get(i);
+                if (tmplSlot < 0 && st.is(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE)) tmplSlot = i;
+                if (ingotSlot < 0 && st.is(Items.NETHERITE_INGOT)) ingotSlot = i;
+            }
+            if (tmplSlot < 0) throw new IllegalArgumentException("missing netherite_upgrade_smithing_template");
+            if (ingotSlot < 0) throw new IllegalArgumentException("missing netherite_ingot");
+
+            String want = "";
+            if (payload != null && !payload.isBlank()) {
+                JsonObject req = com.google.gson.JsonParser.parseString(payload).getAsJsonObject();
+                if (req.has("item")) want = req.get("item").getAsString().toLowerCase(java.util.Locale.ROOT);
+            }
+            // Check equipped armor slots first, then carried inventory.
+            EquipmentSlot eqHit = null;
+            int invHit = -1;
+            net.minecraft.world.item.Item upgradedItem = null;
+            for (EquipmentSlot eq : new EquipmentSlot[]{EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.HEAD}) {
+                ItemStack st = folk.getItemBySlot(eq);
+                var up = diamondToNetherite(st.getItem());
+                if (up != null && (want.isEmpty() || want.equals(BuiltInRegistries.ITEM.getKey(st.getItem()).getPath()))) {
+                    eqHit = eq;
+                    upgradedItem = up;
+                    break;
+                }
+            }
+            if (eqHit == null) {
+                for (int i = 0; i < inv.items.size(); i++) {
+                    ItemStack st = inv.items.get(i);
+                    var up = diamondToNetherite(st.getItem());
+                    if (up != null && (want.isEmpty() || want.equals(BuiltInRegistries.ITEM.getKey(st.getItem()).getPath()))) {
+                        invHit = i;
+                        upgradedItem = up;
+                        break;
+                    }
+                }
+            }
+            if (upgradedItem == null) throw new IllegalArgumentException("no upgradable diamond armor or tool found");
+
+            ItemStack src = eqHit != null ? folk.getItemBySlot(eqHit) : inv.items.get(invHit);
+            String fromName = BuiltInRegistries.ITEM.getKey(src.getItem()).getPath();
+            String toName = BuiltInRegistries.ITEM.getKey(upgradedItem).getPath();
+            ItemStack out = new ItemStack(upgradedItem, 1);
+            if (src.hasTag()) out.setTag(src.getTag().copy());
+
+            inv.items.get(tmplSlot).shrink(1);
+            inv.items.get(ingotSlot).shrink(1);
+            if (eqHit != null) {
+                folk.setItemSlot(eqHit, out);
+            } else {
+                inv.items.set(invHit, out);
+            }
+            inv.setChanged();
+            folk.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+            result.addProperty("ok", true);
+            result.addProperty("from", fromName);
+            result.addProperty("to", toName);
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    private static net.minecraft.world.item.Item diamondToNetherite(net.minecraft.world.item.Item item) {
+        if (item == Items.DIAMOND_HELMET) return Items.NETHERITE_HELMET;
+        if (item == Items.DIAMOND_CHESTPLATE) return Items.NETHERITE_CHESTPLATE;
+        if (item == Items.DIAMOND_LEGGINGS) return Items.NETHERITE_LEGGINGS;
+        if (item == Items.DIAMOND_BOOTS) return Items.NETHERITE_BOOTS;
+        if (item == Items.DIAMOND_SWORD) return Items.NETHERITE_SWORD;
+        if (item == Items.DIAMOND_PICKAXE) return Items.NETHERITE_PICKAXE;
+        if (item == Items.DIAMOND_AXE) return Items.NETHERITE_AXE;
+        if (item == Items.DIAMOND_SHOVEL) return Items.NETHERITE_SHOVEL;
+        if (item == Items.DIAMOND_HOE) return Items.NETHERITE_HOE;
+        return null;
+    }
 }
