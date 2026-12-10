@@ -62,6 +62,7 @@ local idleLastActivityTick = nil
 local idleGlanceTick = -999
 local idleTriggerNow = false
 local idleLastStock = {}
+local idleCurrentChoice = nil
 
 local IDLE_ACTIONS = {
   go_fishing = "Walk to nearby open water, cast a fishing rod, catch fish/XP/treasure, and store catches in a chest. Favorite relaxed activity—especially if memories or recent chats mention fish, fishing, salmon, cod, or food.",
@@ -83,6 +84,7 @@ local function getIdleCfg()
   if type(cfg.quietDelayTicks) ~= "number" then cfg.quietDelayTicks = 1200 end
   if type(cfg.pauseTicks) ~= "number" then cfg.pauseTicks = 600 end
   if type(cfg.lastRun) ~= "table" then cfg.lastRun = {} end
+  if type(cfg.failedUntil) ~= "table" then cfg.failedUntil = {} end
   if type(cfg.history) ~= "table" then cfg.history = {} end
   if type(cfg.notes) ~= "table" then cfg.notes = {} end
   return cfg
@@ -209,8 +211,10 @@ local function dispatchIdleChoice(choice, args)
   idleLastActivityTick = tick
   if started then
     idleTaskActive = true
+    idleCurrentChoice = choice
     log("idle: started " .. tostring(choice))
   else
+    idleCurrentChoice = nil
     log("idle: skipped " .. tostring(choice) .. ", resting instead")
   end
 end
@@ -297,7 +301,22 @@ local function startIdleDecision(stock)
   )
   local key = "agent:idle:" .. tostring(tick)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
-  if cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, IDLE_ACTIONS, actor) then
+  -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
+  local offered = {}
+  for name, desc in pairs(IDLE_ACTIONS) do
+    local blockedUntil = cfg.failedUntil[name] or 0
+    if tick >= blockedUntil then
+      if name == "go_fishing" and not canFishNow(idleLastStock) then
+        -- wait until a fishing rod or string is available
+      elseif name == "village_road" and not (type(village) == "table" and village.x and village.z) then
+        -- wait until a village coordinate is remembered
+      else
+        offered[name] = desc
+      end
+    end
+  end
+  offered.rest = IDLE_ACTIONS.rest
+  if cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, offered, actor) then
     idleDecisionKey = key
     idleDecisionSentTick = tick
     log("idle: asking LLM to choose an idle activity")
@@ -850,7 +869,14 @@ end
 function on_task_done(kind, ok, message)
   idleLastActivityTick = tick
   if idleTaskActive then
+    local finishedChoice = idleCurrentChoice
     idleTaskActive = false
+    idleCurrentChoice = nil
+    if not ok and finishedChoice then
+      local cfg = getIdleCfg()
+      cfg.failedUntil[finishedChoice] = tick + 6000
+      saveIdleCfg(cfg)
+    end
     if message and message ~= "" then
       log("idle done (" .. tostring(kind) .. "): " .. tostring(message))
       local low = message:lower()
