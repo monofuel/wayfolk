@@ -186,11 +186,16 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.clearIdx >= task.clearCells.len:
       task.buildPhase = bsClearWalk
       return
-    let axe = view.findBestAxe()
-    if axe >= 0 and axe < 9 and view.selectedSlot != axe:
-      input.selectSlot = axe.int8
-    elif axe >= 9:
-      input.swapFrom = axe.int8
+    let stoneTarget = view.hasLook and view.lookBlock in [
+      "cobblestone", "mossy_cobblestone", "stone", "stone_bricks", "bricks", "furnace",
+      "blast_furnace", "smoker", "obsidian", "cobbled_deepslate", "deepslate_bricks",
+      "anvil", "enchanting_table", "iron_bars"
+    ]
+    let tool = if stoneTarget: view.findBestPickaxe() else: view.findBestAxe()
+    if tool >= 0 and tool < 9 and view.selectedSlot != tool:
+      input.selectSlot = tool.int8
+    elif tool >= 9:
+      input.swapFrom = tool.int8
       input.swapTo = 0
     let c = task.clearCells[task.clearIdx]
     aimAt(view, c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5, input)

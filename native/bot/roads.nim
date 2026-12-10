@@ -218,35 +218,28 @@ proc finishRoadOrFarm(task: var BotTask) =
       task.message = "Couldn't lay road tiles—need cobblestone or a shovel and clear ground."
 
 proc planTidyHoles(task: var BotTask) =
-  ## Detect stray 1-2 block surface pits around tidyCenter while strictly protecting buildings, farms, water, and mines.
+  ## Detect stray 1-2 block surface pits around tidyCenter (both flat ground and sloped terraces)
+  ## while strictly protecting buildings, slabs, farms, water, and descending mines.
   let c = task.tidyCenter
   let r = task.tidyRadius
   let blocks = task.tidyBlocks
-  # Find dominant surface ground Y near the bot's feet (usually c.y - 1).
-  var yCounts = initTable[int, int]()
-  for dx in -r .. r:
-    for dz in -r .. r:
-      for y in countdown(c.y + 2, c.y - 3):
-        let b = blocks.getOrDefault((c.x + dx, y, c.z + dz))
-        if isNaturalGroundBlock(b) and isAirOrPlant(blocks.getOrDefault((c.x + dx, y + 1, c.z + dz))):
-          yCounts[y] = yCounts.getOrDefault(y) + 1
-          break
-  var baseY = c.y - 1
-  var bestCnt = -1
-  for y, cnt in yCounts:
-    if cnt > bestCnt:
-      bestCnt = cnt
-      baseY = y
 
-  proc isProtectedNeighbor(x, z: int): bool =
+  proc colGroundY(x, z: int): int =
+    for y in countdown(c.y + 2, c.y - 4):
+      let b = blocks.getOrDefault((x, y, z))
+      if isNaturalGroundBlock(b) and isAirOrPlant(blocks.getOrDefault((x, y + 1, z))):
+        return y
+    -9999
+
+  proc isProtectedNeighbor(x, z, refY: int): bool =
     for dy in -1 .. 2:
-      let b = blocks.getOrDefault((x, baseY + dy, z))
+      let b = blocks.getOrDefault((x, refY + dy, z))
       if b == "": continue
       if b in ["water", "flowing_water", "lava", "flowing_lava", "farmland", "wheat", "carrots",
                "potatoes", "beetroots", "sugar_cane", "chest", "trapped_chest", "barrel",
                "furnace", "blast_furnace", "smoker", "crafting_table", "enchanting_table",
                "bookshelf", "obsidian", "nether_portal", "ladder"] or
-          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_fence"):
+          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_fence") or b.endsWith("_slab"):
         return true
     false
 
@@ -255,41 +248,49 @@ proc planTidyHoles(task: var BotTask) =
     for dz in -(r - 1) .. (r - 1):
       let wx = c.x + dx
       let wz = c.z + dz
-      let atBase = blocks.getOrDefault((wx, baseY, wz))
-      let above1 = blocks.getOrDefault((wx, baseY + 1, wz))
-      if not isAirOrPlant(atBase) or not isAirOrPlant(above1): continue
-      # Never fill holes inside or right beside protected structures, farms, stairs, or water.
+      # Determine local surface Y from the 4 cardinal neighbors (handles sloped hillsides too!).
+      var nbYs: seq[int]
+      for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        let gy = colGroundY(wx + ox, wz + oz)
+        if gy > -9000: nbYs.add gy
+      if nbYs.len < 3: continue
+      # Take the minimum of the >=3 solid neighbor heights as the flush fill level so we never build bumps.
+      var fillY = nbYs[0]
+      for gy in nbYs:
+        if gy < fillY: fillY = gy
+      let atFill = blocks.getOrDefault((wx, fillY, wz))
+      let above1 = blocks.getOrDefault((wx, fillY + 1, wz))
+      if not isAirOrPlant(atFill) or not isAirOrPlant(above1): continue
+      # Never fill holes inside or right beside protected structures, slabs, farms, stairs, or water.
       var nearProtected = false
       for nx in -1 .. 1:
         for nz in -1 .. 1:
-          if isProtectedNeighbor(wx + nx, wz + nz):
+          if isProtectedNeighbor(wx + nx, wz + nz, fillY):
             nearProtected = true
             break
         if nearProtected: break
       if nearProtected: continue
-      # Require at least 3 solid natural ground neighbors at baseY (1x1 or 2x1 stray pit, not open terrain or long trench).
+      # Count cardinal neighbors solid at fillY; protect active descending staircase trenches.
       var solidCard = 0
       var openDir = (0, 0)
       for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-        let nb = blocks.getOrDefault((wx + ox, baseY, wz + oz))
+        let nb = blocks.getOrDefault((wx + ox, fillY, wz + oz))
         if isNaturalGroundBlock(nb):
           inc solidCard
         else:
           openDir = (ox, oz)
       if solidCard < 3: continue
-      # Protect active descending staircase mines: if a 2-wide opening continues downward with a stair step, leave it open!
       if solidCard == 3:
         let nx = wx + openDir[0]
         let nz = wz + openDir[1]
         let n2x = wx + openDir[0] * 2
         let n2z = wz + openDir[1] * 2
-        let stepDown1 = isAirOrPlant(blocks.getOrDefault((nx, baseY - 1, nz)))
-        let stepDown2 = isAirOrPlant(blocks.getOrDefault((n2x, baseY - 1, n2z))) or
-                        isAirOrPlant(blocks.getOrDefault((n2x, baseY - 2, n2z)))
+        let stepDown1 = isAirOrPlant(blocks.getOrDefault((nx, fillY - 1, nz)))
+        let stepDown2 = isAirOrPlant(blocks.getOrDefault((n2x, fillY - 1, n2z))) or
+                        isAirOrPlant(blocks.getOrDefault((n2x, fillY - 2, n2z)))
         if stepDown1 and stepDown2:
           continue
-      # Also avoid filling shallow 0-depth depressions where baseY - 1 isn't actually lower (wait: atBase is air so baseY IS open!).
-      task.roadCells.add (wx, baseY, wz)
+      task.roadCells.add (wx, fillY, wz)
   task.tidyBlocks.clear()
   task.roadIdx = 0
 
