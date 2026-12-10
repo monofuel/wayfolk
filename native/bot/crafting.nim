@@ -151,6 +151,24 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[("diamond", 7)], outputCount: 1, needsTable: true))
   of "diamond_boots":
     some(RecipeSpec(ingredients: @[("diamond", 4)], outputCount: 1, needsTable: true))
+  of "golden_helmet":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 5)], outputCount: 1, needsTable: true))
+  of "golden_chestplate":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 8)], outputCount: 1, needsTable: true))
+  of "golden_leggings":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 7)], outputCount: 1, needsTable: true))
+  of "golden_boots":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 4)], outputCount: 1, needsTable: true))
+  of "bread":
+    some(RecipeSpec(ingredients: @[("wheat", 3)], outputCount: 1, needsTable: true))
+  of "arrow":
+    some(RecipeSpec(ingredients: @[("flint", 1), ("stick", 1), ("feather", 1)], outputCount: 4, needsTable: true))
+  of "blaze_powder":
+    some(RecipeSpec(ingredients: @[("blaze_rod", 1)], outputCount: 2, needsTable: false))
+  of "ender_eye":
+    some(RecipeSpec(ingredients: @[("blaze_powder", 1), ("ender_pearl", 1)], outputCount: 1, needsTable: false))
+  of "golden_apple":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 8), ("apple", 1)], outputCount: 1, needsTable: true))
   else:
     if item == log: none(RecipeSpec) else: none(RecipeSpec)
 
