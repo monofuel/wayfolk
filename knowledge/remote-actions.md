@@ -26,6 +26,11 @@ Every action below works identically in MCP `run_action`, MCP `queue_action` (wi
 - `enchant_gear`: `{ "action": "enchant_gear", "item"?: string (default "gear"), "deliver_to"?: string }`
 - `light_portal`: `{ "action": "light_portal", "x"?: int, "y"?: int, "z"?: int }` (auto-finds nearest obsidian frame if coordinates omitted)
 - `visit_nether`: `{ "action": "visit_nether" }`
+- `scout_nether`: `{ "action": "scout_nether", "dx"?: int (default 1), "dz"?: int (default 0), "count"?: int (default 8) }`
+- `barter_piglins`: `{ "action": "barter_piglins", "count"?: int (default 4) }`
+- `hunt_blazes`: `{ "action": "hunt_blazes", "count"?: int (default 6) }`
+- `hunt_endermen`: `{ "action": "hunt_endermen", "count"?: int (default 12) }`
+- `open_end_portal`: `{ "action": "open_end_portal" }`
 - `breed_animals`: `{ "action": "breed_animals", "species"?: "cow"|"sheep"|"chicken" }`
 - `herd_animals`: `{ "action": "herd_animals", "x"?: int, "y"?: int, "z"?: int, "species"?: string }`
 - `sail_boat`: `{ "action": "sail_boat", "x"?: number, "z"?: number }`

@@ -23,6 +23,11 @@ local ACTIONS = {
   defend = "Defend against nearby hostile mobs (equipping armor/weapons/shield, kiting creepers away from structures, fighting manageable threats, or retreating safely).",
   recover_death = "Return to your last death site (when keepInventory is off) to pick up dropped gear, re-equip armor, and resume work.",
   sleep_bed = "Find a nearby Overworld bed and sleep at dusk or during thunderstorms (or set your bed respawn point in daytime). Never uses beds in the Nether or End.",
+  scout_nether = "Scout the Nether for Nether Fortress bricks while safely sneak-bridging cobblestone over gaps and lava. Optional x (dirX), z (dirZ), count (steps).",
+  barter_piglins = "Equip gold armor, approach a neutral adult Piglin (avoiding Piglin Brutes), toss gold ingots, and collect Ender Pearls, Fire Resistance potions, and barter drops. Optional count.",
+  hunt_blazes = "Drink a Fire Resistance potion if carried, equip shield/bow/armor, hunt nearby Blazes in a Nether Fortress, and collect blaze rods. Optional count.",
+  hunt_endermen = "Equip armor/weapon and hunt nearby Endermen to collect Ender Pearls. Optional count.",
+  open_end_portal = "In a Stronghold portal room, break the Silverfish spawner and fill empty End Portal frames with Eyes of Ender; outdoors, throw two Eyes of Ender to triangulate the Stronghold.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -391,6 +396,31 @@ function on_agent_action(turnKey, choice, args)
     actionInFlight = true
     deferredDone = nil
     say("Heading to a nearby bed to rest.")
+  elseif choice == "scout_nether" then
+    bot.scout_nether(args.x or 1, args.z or 0, args.count or 8)
+    actionInFlight = true
+    deferredDone = nil
+    say("Scouting the Nether and bridging safely ahead.")
+  elseif choice == "barter_piglins" then
+    bot.barter_piglins(args.count or 4)
+    actionInFlight = true
+    deferredDone = nil
+    say("Putting on gold armor and heading to barter with Piglins.")
+  elseif choice == "hunt_blazes" then
+    bot.hunt_blazes(args.count or 6)
+    actionInFlight = true
+    deferredDone = nil
+    say("Gearing up to hunt Blazes for blaze rods.")
+  elseif choice == "hunt_endermen" then
+    bot.hunt_endermen(args.count or 12)
+    actionInFlight = true
+    deferredDone = nil
+    say("Hunting Endermen for ender pearls.")
+  elseif choice == "open_end_portal" then
+    bot.open_end_portal()
+    actionInFlight = true
+    deferredDone = nil
+    say("Checking for End Portal frames or triangulating the Stronghold.")
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then

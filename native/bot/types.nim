@@ -44,6 +44,7 @@ type
     nearStructure*: bool
     structDx*, structDz*: float64
     safeDirMask*: uint8
+    cliffDirMask*: uint8
     selectedSlot*: int
     hasLook*: bool
     look*: BlockPos
@@ -92,7 +93,21 @@ type
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkUseHeld, tkDropItem, tkCraft, tkSmelt, tkCollectFurnace,
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
-    tkCombat, tkDeathRecovery, tkSleep
+    tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal
+
+  NetherScoutPhase* = enum
+    nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward
+
+  BarterPhase* = enum
+    bpEquipGold, bpPoll, bpApproach, bpToss, bpWaitDrop, bpPickup
+
+  HuntPhase* = enum
+    hmEquipArmor, hmEquipShield, hmDrinkFireRes, hmDrinkMilk, hmPoll,
+    hmEngage, hmAttack, hmShootBow, hmSweepDrops
+
+  EndPortalPhase* = enum
+    epInspect, epWalkSpawner, epBreakSpawner, epWalkFrame, epFillFrame,
+    epThrowEye1, epTrackEye1, epWalkOffset, epThrowEye2, epTrackEye2, epWalkStronghold
 
   HostileEntry* = object
     id*: int
@@ -359,6 +374,31 @@ type
     deathPos*: BlockPos
     deathStartInvCount*, deathDroppedCount*, deathRetries*: int
     deathSummary*: string
+    # Endgame progression (Nether bridging/fortress scout, Piglin bartering, Blaze/Enderman hunt, Stronghold/End Portal)
+    scoutPhase*: NetherScoutPhase
+    scoutDirX*, scoutDirZ*, scoutSteps*, scoutMaxSteps*, scoutBridged*: int
+    scoutNextBlock*: BlockPos
+    scoutFortressPos*: Option[BlockPos]
+    barterPhase*: BarterPhase
+    barterPiglinId*: int
+    barterPiglinX*, barterPiglinY*, barterPiglinZ*: float64
+    barterTossed*, barterTarget*, barterWaitTicks*, barterCollected*: int
+    barterStartItems*: Table[string, int]
+    huntPhase*: HuntPhase
+    huntKind*, huntDropItem*: string
+    huntStartDrops*, huntWanted*, huntDefeated*: int
+    huntFireResistant*, huntHasFireRes*, huntPoisoned*: bool
+    huntLastShotTick*: int64
+    endPhase*: EndPortalPhase
+    endFrames*: seq[BlockPos]
+    endSpawners*: seq[BlockPos]
+    endTargetPos*: BlockPos
+    endFilled*: int
+    endEyeId*: int
+    endEyeTick*: int64
+    endRay1X*, endRay1Z*, endRay1Dx*, endRay1Dz*: float64
+    endRay2X*, endRay2Z*, endRay2Dx*, endRay2Dz*: float64
+    endStrongholdPos*: Option[tuple[x, z: float64]]
     # Completion / announcement
     finished*: bool
     ok*: bool
@@ -538,6 +578,7 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
 
   const compassDirs = [(0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1)]
   var safeMask = 0'u8
+  var cliffMask = 0'u8
   for i, d in compassDirs:
     let (dx, dz) = d
     let b0 = gridBlock(dx, 0, dz)
@@ -549,7 +590,10 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     let headClear = (passableBlock(b0) and passableBlock(b1)) or (not passableBlock(b0) and passableBlock(b1) and passableBlock(gridBlock(dx, 2, dz)))
     if noLava and hasFloor and headClear:
       safeMask = safeMask or (1'u8 shl i)
+    if (not noLava) or (passableBlock(g1) and passableBlock(g2)):
+      cliffMask = cliffMask or (1'u8 shl i)
   result.safeDirMask = safeMask
+  result.cliffDirMask = cliffMask
 
   for i in 0 ..< InventorySize:
     let itemId = world.read[:int32](slot + FolkInventory + i * 8)

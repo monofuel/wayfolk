@@ -56,12 +56,12 @@ first in isolated `Difficulty.NORMAL` Forge GameTests while keeping the live
 | 1. Overworld base & tools | Wood, stone, iron, diamond tools/armor, bow, shield, food, storage | Yes | **Done** |
 | 2. Enchanting & gear prep | Enchanting building (15 bookshelves), enchanted diamond armor/tools | Yes | **Done** |
 | 3. Nether Portal | Obsidian frame, flint and steel ignition, safe round-trip entry | Yes | **Done** (`nether_portal`, `light_portal`, `visit_nether`) |
-| 4. Nether & lava hazard safety | Crouch-edge protection, flee/block flowing lava, Nether bridging, portal waypoint return | Yes | **Next** |
-| 5. Ender Pearls & Fire Resistance | Piglin bartering (gold armor + gold ingots) and/or Expert Cleric villager trading | Cleric: Yes; Piglin: No | **Planned** |
-| 6. Nether Fortress & Blaze Rods | Locate `nether_bricks` fortress, drink Fire Resistance, shield/bow Blaze combat, collect 6–8 `blaze_rod` | **No (Normal)** | **Planned** |
+| 4. Nether & lava hazard safety | Crouch-edge protection, flee/block flowing lava, Nether bridging, fortress scouting | Yes | **Done** (`cliffDirMask`, `scout_nether`) |
+| 5. Ender Pearls & Fire Resistance | Primary: Enderman farming (`hunt_endermen`) + Piglin bartering (`barter_piglins`, gold armor + gold ingots for Pearls & Fire Resistance). Peaceful Cleric trading is low priority. | **No (Normal)** | **Done (GameTest-verified)** |
+| 6. Nether Fortress & Blaze Rods | Locate `nether_bricks` fortress, drink Fire Resistance, shield/bow Blaze combat, collect 6–8 `blaze_rod` | **No (Normal)** | **Done (`hunt_blazes`, GameTest-verified)** |
 | 7. Eyes of Ender | Craft 12–16 `ender_eye` from Blaze Powder + Ender Pearls | Yes | **Done** (`craft_item`) |
-| 8. Stronghold discovery | Throw `ender_eye`, track `EyeOfEnder` flight vector from two spots to triangulate `(x, z)`, dig down safely | Yes | **Planned** |
-| 9. Open End Portal | Navigate Stronghold to portal room, break Silverfish spawner, place respawn bed + chest outside, fill empty `end_portal_frame[eye=false]` | Yes (spawner in Normal) | **Planned** |
+| 8. Stronghold discovery | Throw `ender_eye`, track `EyeOfEnder` flight vector from two spots to triangulate `(x, z)` | Yes | **Done (`open_end_portal` + `triangulateRays`)** |
+| 9. Open End Portal | Break Silverfish spawner, fill empty `end_portal_frame[eye=false]` with `ender_eye` until portal activates | Yes (spawner in Normal) | **Done (`open_end_portal`, GameTest-verified)** |
 | 10. Ender Dragon *(deferred)* | End arrival platform bridging, End Crystal destruction, Dragon perch/bow combat | **No (Normal)** | **Deferred** |
 
 ## Implementation Milestones & Verification Plan

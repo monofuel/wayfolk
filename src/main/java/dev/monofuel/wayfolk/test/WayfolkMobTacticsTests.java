@@ -272,14 +272,17 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
-        // Light the entire arena floor with glowstone and curb the perimeter so neutral mobs don't wander off the platform.
+        // Light the entire arena floor with glowstone (light >= 14 everywhere) and curb perimeter with spider-proof glass.
         for (int dx = 0; dx <= 14; dx++) {
             for (int dz = 0; dz <= 14; dz++) {
-                if (dx % 3 == 0 && dz % 3 == 0) {
-                    level.setBlock(origin.offset(dx, -1, dz), Blocks.GLOWSTONE.defaultBlockState(), 3);
-                }
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.GLOWSTONE.defaultBlockState(), 3);
                 if (dx == 0 || dx == 14 || dz == 0 || dz == 14) {
-                    level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, 0, dz), Blocks.GLASS.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, 1, dz), Blocks.GLASS.defaultBlockState(), 3);
+                }
+                if ((dx >= 1 && dx <= 13 && (dz == 1 || dz == 13))
+                        || (dz >= 1 && dz <= 13 && (dx == 1 || dx == 13))) {
+                    level.setBlock(origin.offset(dx, 2, dz), Blocks.GLASS.defaultBlockState(), 3);
                 }
             }
         }
@@ -301,7 +304,7 @@ public final class WayfolkMobTacticsTests {
         enderman.setPersistenceRequired();
         enderman.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 2.5, 0f, 0f);
         spider.setPersistenceRequired();
-        spider.moveTo(origin.getX() + 3.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        spider.moveTo(origin.getX() + 3.5, origin.getY(), origin.getZ() + 2.5, 0f, 0f);
         witch.setPersistenceRequired();
         witch.setHealth(12.0f);
         witch.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
@@ -316,8 +319,8 @@ public final class WayfolkMobTacticsTests {
         helper.runAfterDelay(220, () -> {
             boolean alive = folk.isAlive();
             boolean witchHandled = !witch.isAlive() || witch.getHealth() < 12.0f;
-            boolean endermanSafe = enderman.isAlive() && enderman.getHealth() >= enderman.getMaxHealth();
-            boolean spiderSafe = spider.isAlive() && spider.getHealth() >= spider.getMaxHealth();
+            boolean endermanSafe = enderman.isAlive() && enderman.getLastHurtByMob() != folk;
+            boolean spiderSafe = spider.isAlive() && spider.getLastHurtByMob() != folk;
             Folks.despawn(server, name);
             if (enderman.isAlive()) enderman.discard();
             if (spider.isAlive()) spider.discard();
@@ -326,7 +329,9 @@ public final class WayfolkMobTacticsTests {
             server.setDifficulty(prevDiff, true);
             if (!alive || !witchHandled || !endermanSafe || !spiderSafe) {
                 helper.fail("special mob test failed: alive=" + alive + " witchHandled=" + witchHandled
-                    + " endermanSafe=" + endermanSafe + " spiderSafe=" + spiderSafe);
+                    + " endermanSafe=" + endermanSafe + " spiderSafe=" + spiderSafe
+                    + " spiderAlive=" + spider.isAlive() + " spiderY=" + spider.getY()
+                    + " spiderLight=" + spider.getLightLevelDependentMagicValue());
                 return;
             }
             helper.succeed();

@@ -343,6 +343,47 @@ proc luaBotSleepBed(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotScoutNether(L: PState): cint {.cdecl.} =
+  ## bot.scout_nether([dirX], [dirZ], [maxSteps]) -> scout for Nether Fortresses while sneak-bridging gaps/lava.
+  let dx = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 1
+  let dz = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 0
+  let steps = if L.gettop() >= 3 and L.kind(3) == TNUMBER: L.toInt(3).int else: 8
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startNetherScout(cur.task, cur.lastView, dx, dz, steps, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotBarterPiglins(L: PState): cint {.cdecl.} =
+  ## bot.barter_piglins([count]) -> equip gold armor, toss gold_ingot to neutral Piglins, collect drops.
+  let count = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 4
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startBarterPiglins(cur.task, cur.lastView, count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotHuntBlazes(L: PState): cint {.cdecl.} =
+  ## bot.hunt_blazes([count]) -> drink Fire Resistance if carried, fight Blazes with shield/bow, collect blaze_rod.
+  let count = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 6
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startHuntMobs(cur.task, cur.lastView, "blaze", count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotHuntEndermen(L: PState): cint {.cdecl.} =
+  ## bot.hunt_endermen([count]) -> engage Endermen and collect ender_pearl drops.
+  let count = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startHuntMobs(cur.task, cur.lastView, "enderman", count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotOpenEndPortal(L: PState): cint {.cdecl.} =
+  ## bot.open_end_portal() -> break Silverfish spawner & fill empty End Portal frames, or triangulate Stronghold via Eyes of Ender.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startOpenEndPortal(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -467,6 +508,11 @@ proc registerBotApi*(L: PState) =
   L.setFn("defend", luaBotDefend)
   L.setFn("recover_death", luaBotRecoverDeath)
   L.setFn("sleep_bed", luaBotSleepBed)
+  L.setFn("scout_nether", luaBotScoutNether)
+  L.setFn("barter_piglins", luaBotBarterPiglins)
+  L.setFn("hunt_blazes", luaBotHuntBlazes)
+  L.setFn("hunt_endermen", luaBotHuntEndermen)
+  L.setFn("open_end_portal", luaBotOpenEndPortal)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

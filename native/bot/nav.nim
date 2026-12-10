@@ -41,6 +41,26 @@ proc applyPathReply*(nav: var NavState, rawJson: string, tick: int64) =
   except CatchableError:
     discard
 
+proc isCliffDirection*(view: ActorView, dx, dz: float64): bool =
+  ## Return true when walking along (dx, dz) steps toward a >=2-block cliff drop or lava pit.
+  let norm = hypot(dx, dz)
+  if norm < 0.05 or view.cliffDirMask == 0'u8:
+    return false
+  let ux = dx / norm
+  let uz = dz / norm
+  const compassDirs = [
+    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+  ]
+  var bestIdx = 0
+  var bestDot = -2.0
+  for i, d in compassDirs:
+    let dot = d[0] * ux + d[1] * uz
+    if dot > bestDot:
+      bestDot = dot
+      bestIdx = i
+  (view.cliffDirMask and (1'u8 shl bestIdx)) != 0'u8
+
 proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     outQuery: var Option[BotQueryReq]): bool =
   ## Advance walking toward nav's target. Returns true when within radius.
@@ -138,8 +158,10 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   input.yaw = radToDeg(arctan2(-dx, dz)).float32
   input.pitch = 0.0'f32
   input.forward = 1.0'f32
-  # Sneak (edge-clamp) only when stepping down a steep drop (>2.5 blocks), never blocking normal 1-block jumps.
-  let nearDrop = (nav.waypoints.len > 0 and ty < view.y - 2.5)
+  # Sneak (vanilla edge-clamp) when stepping toward a steep cliff drop (>=2 blocks) or lava drop-off,
+  # never blocking normal 1-block jumps or water swimming.
+  let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
+  let nearDrop = (nav.waypoints.len > 0 and ty < view.y - 2.5) or cliffAhead
   if nearDrop and view.onGround:
     input.sneak = true
     input.sprint = false
@@ -150,9 +172,9 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   if view.inWater:
     input.jump = true
     input.sprint = false
-  elif (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
+  elif not cliffAhead and (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
     input.jump = true
-  elif not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
+  elif not cliffAhead and not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
     input.jump = true
   # Gentle sidestep if wedged on a corner.
   if nav.stuckTicks > 14:

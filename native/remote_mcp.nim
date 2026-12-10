@@ -28,7 +28,8 @@ const
   RemoteActionEnum* = @[
     "harvest_trees", "build_building", "build_near", "demolish", "craft_item",
     "smelt_item", "mine_resource", "tend_crops", "enchant_gear", "light_portal",
-    "visit_nether", "breed_animals", "herd_animals", "build_road", "build_farm",
+    "visit_nether", "scout_nether", "barter_piglins", "hunt_blazes", "hunt_endermen",
+    "open_end_portal", "breed_animals", "herd_animals", "build_road", "build_farm",
     "base_upkeep", "trade_villager", "go_fishing", "sail_boat", "defend",
     "recover_death", "sleep_bed", "goto", "come", "follow", "stop", "mine",
     "place", "chest_put", "chest_take"

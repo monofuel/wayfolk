@@ -18,6 +18,7 @@ import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.CaveSpider;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Pillager;
@@ -29,6 +30,7 @@ import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
 import net.minecraft.world.entity.monster.piglin.PiglinBrute;
+import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArrowItem;
@@ -38,10 +40,14 @@ import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.PotionItem;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TridentItem;
+import net.minecraft.world.item.alchemy.PotionUtils;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EndPortalFrameBlock;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -145,6 +151,19 @@ final class Survival {
         result.addProperty("shieldBlocking",folk.isBlocking());
         result.addProperty("shieldCooldown",folk.getCooldowns().isOnCooldown(Items.SHIELD));
         result.addProperty("poisoned",folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
+        result.addProperty("fireResistant",folk.hasEffect(MobEffects.FIRE_RESISTANCE));
+        result.addProperty("onFire",folk.isOnFire());
+        boolean hasFireRes = false;
+        for (int i = 0; i < folk.getInventory().items.size(); i++) {
+            ItemStack st = folk.getInventory().items.get(i);
+            if (st.getItem() instanceof PotionItem) {
+                for (var eff : PotionUtils.getMobEffects(st)) {
+                    if (eff.getEffect() == MobEffects.FIRE_RESISTANCE) { hasFireRes = true; break; }
+                }
+            }
+            if (hasFireRes) break;
+        }
+        result.addProperty("hasFireResPotion", hasFireRes);
         result.addProperty("wearingGold",PiglinAi.isWearingGold(folk));
         result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
         result.addProperty("dimension",level.dimension().location().toString());
@@ -534,11 +553,15 @@ final class Survival {
         JsonObject result=new JsonObject();
         result.addProperty("ok",false);
         try {
-            int id=JsonParser.parseString(payload).getAsJsonObject().get("id").getAsInt();
-            var entity=folk.serverLevel().getEntity(id);
+            JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
+            int id = req.get("id").getAsInt();
+            boolean provoke = req.has("provoke") && req.get("provoke").getAsBoolean();
+            var entity = folk.serverLevel().getEntity(id);
             if(!(entity instanceof LivingEntity target) || !(target instanceof Enemy) || !target.isAlive())
                 throw new IllegalArgumentException("the target is not a living hostile mob");
-            if(!isAttackable(folk,target)) throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");
+            boolean allowProvoke = provoke && target instanceof EnderMan && !target.hasCustomName();
+            if(!isAttackable(folk,target) && !allowProvoke)
+                throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");
             if(folk.distanceToSqr(target)>9.5 || !folk.hasLineOfSight(target))
                 throw new IllegalArgumentException("the hostile mob is outside melee sight or reach");
             // A vanilla sword sweep can otherwise hit a nearby player or pet.
@@ -616,6 +639,277 @@ final class Survival {
         Folks.clearLastDeath(folk.identityName());
         JsonObject result = new JsonObject();
         result.addProperty("ok", true);
+        return result.toString();
+    }
+
+    /** Drink a carried potion matching the requested effect (e.g. fire_resistance, healing, regeneration). */
+    static String drinkPotion(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            String want = "";
+            if (payload != null && !payload.isBlank()) {
+                JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
+                if (req.has("effect")) want = req.get("effect").getAsString().toLowerCase(java.util.Locale.ROOT);
+            }
+            var inv = folk.getInventory();
+            int slot = -1;
+            String matched = "";
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack st = inv.items.get(i);
+                if (!(st.getItem() instanceof PotionItem)) continue;
+                for (var eff : PotionUtils.getMobEffects(st)) {
+                    var regKey = BuiltInRegistries.MOB_EFFECT.getKey(eff.getEffect());
+                    String name = regKey == null ? "" : regKey.getPath();
+                    boolean match = want.isEmpty()
+                        || name.equals(want)
+                        || (want.equals("healing") && eff.getEffect() == MobEffects.HEAL)
+                        || (want.equals("fire_resistance") && eff.getEffect() == MobEffects.FIRE_RESISTANCE)
+                        || (want.equals("regeneration") && eff.getEffect() == MobEffects.REGENERATION);
+                    if (match) {
+                        slot = i;
+                        matched = name;
+                        break;
+                    }
+                }
+                if (slot >= 0) break;
+            }
+            if (slot < 0) throw new IllegalArgumentException("no matching potion in inventory: " + want);
+            ItemStack potion = inv.items.get(slot);
+            ItemStack after = potion.finishUsingItem(folk.serverLevel(), folk);
+            inv.items.set(slot, after);
+            inv.setChanged();
+            result.addProperty("ok", true);
+            result.addProperty("effect", matched);
+            result.addProperty("fireResistant", folk.hasEffect(MobEffects.FIRE_RESISTANCE));
+            result.addProperty("health", folk.getHealth());
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Toss an item (e.g. gold_ingot) toward a target entity or coordinate using vanilla player drop physics. */
+    static String tossAtEntity(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
+            String itemName = req.get("item").getAsString();
+            int count = req.has("count") ? Math.max(1, Math.min(64, req.get("count").getAsInt())) : 1;
+            double tx = folk.getX(), ty = folk.getY() + 1.0, tz = folk.getZ();
+            if (req.has("id")) {
+                var target = folk.serverLevel().getEntity(req.get("id").getAsInt());
+                if (target == null || !target.isAlive()) throw new IllegalArgumentException("target entity is missing");
+                if (folk.distanceToSqr(target) > 100.0) throw new IllegalArgumentException("target entity too far to toss");
+                tx = target.getX(); ty = target.getY() + target.getBbHeight() * 0.5; tz = target.getZ();
+            } else if (req.has("x") && req.has("z")) {
+                tx = req.get("x").getAsDouble();
+                ty = req.has("y") ? req.get("y").getAsDouble() : folk.getY() + 0.5;
+                tz = req.get("z").getAsDouble();
+            }
+            var inv = folk.getInventory();
+            int slot = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack st = inv.items.get(i);
+                if (!st.isEmpty() && BuiltInRegistries.ITEM.getKey(st.getItem()).getPath().equals(itemName)) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) throw new IllegalArgumentException("not carrying " + itemName);
+            double dx = tx - folk.getX();
+            double dy = ty - folk.getEyeY();
+            double dz = tz - folk.getZ();
+            double horiz = Math.sqrt(dx * dx + dz * dz);
+            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horiz, 1e-4)));
+            folk.setYRot(yaw);
+            folk.setYHeadRot(yaw);
+            folk.setXRot(Math.max(-85f, Math.min(85f, pitch)));
+            ItemStack split = inv.removeItem(slot, count);
+            var dropped = folk.drop(split, true, false);
+            folk.swing(InteractionHand.MAIN_HAND, true);
+            inv.setChanged();
+            result.addProperty("ok", dropped != null);
+            result.addProperty("tossed", split.getCount());
+            result.addProperty("item", itemName);
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Throw a carried Eye of Ender via vanilla useItem and report the spawned EyeOfEnder entity. */
+    static String throwEnderEye(FolkPlayer folk) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            var inv = folk.getInventory();
+            int slot = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (inv.items.get(i).is(Items.ENDER_EYE)) { slot = i; break; }
+            }
+            if (slot < 0) throw new IllegalArgumentException("not carrying ender_eye");
+            if (slot >= 9) {
+                ItemStack tmp = inv.items.get(0);
+                inv.items.set(0, inv.items.get(slot));
+                inv.items.set(slot, tmp);
+                slot = 0;
+            }
+            inv.selected = slot;
+            ItemStack eyeStack = inv.items.get(slot);
+            if (folk.isUsingItem()) folk.stopUsingItem();
+            var useRes = folk.gameMode.useItem(folk, level, eyeStack, InteractionHand.MAIN_HAND);
+            folk.swing(InteractionHand.MAIN_HAND, true);
+            inv.setChanged();
+            var eyes = level.getEntitiesOfClass(EyeOfEnder.class, folk.getBoundingBox().inflate(8), e -> e.isAlive());
+            eyes.sort(Comparator.comparingDouble(e -> folk.distanceToSqr(e)));
+            result.addProperty("ok", true);
+            result.addProperty("result", useRes.toString());
+            result.addProperty("startX", folk.getX());
+            result.addProperty("startY", folk.getEyeY());
+            result.addProperty("startZ", folk.getZ());
+            if (!eyes.isEmpty()) {
+                var e = eyes.get(0);
+                result.addProperty("entityId", e.getId());
+                result.addProperty("x", e.getX());
+                result.addProperty("y", e.getY());
+                result.addProperty("z", e.getZ());
+            }
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Read the current position of a flying EyeOfEnder entity so Nim can compute its real heading vector. */
+    static String trackEnderEye(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            int id = JsonParser.parseString(payload).getAsJsonObject().get("id").getAsInt();
+            var entity = folk.serverLevel().getEntity(id);
+            if (!(entity instanceof EyeOfEnder eye) || !eye.isAlive()) {
+                result.addProperty("ok", true);
+                result.addProperty("alive", false);
+                return result.toString();
+            }
+            result.addProperty("ok", true);
+            result.addProperty("alive", true);
+            result.addProperty("x", eye.getX());
+            result.addProperty("y", eye.getY());
+            result.addProperty("z", eye.getZ());
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Scan loaded blocks near the bot for End Portal frames (filled/empty), Silverfish spawners, and active portal blocks. */
+    static String inspectEndPortal(FolkPlayer folk, int radius) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            int r = Math.max(4, Math.min(24, radius <= 0 ? 16 : radius));
+            ServerLevel level = folk.serverLevel();
+            BlockPos center = folk.blockPosition();
+            JsonArray frames = new JsonArray();
+            JsonArray spawners = new JsonArray();
+            int portalBlocks = 0;
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (!level.hasChunkAt(cursor.set(center.getX() + dx, center.getY(), center.getZ() + dz))) continue;
+                    for (int dy = -6; dy <= 6; dy++) {
+                        int y = center.getY() + dy;
+                        if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()) continue;
+                        var state = level.getBlockState(cursor.set(center.getX() + dx, y, center.getZ() + dz));
+                        if (state.is(Blocks.END_PORTAL_FRAME)) {
+                            JsonObject row = new JsonObject();
+                            row.addProperty("x", cursor.getX());
+                            row.addProperty("y", cursor.getY());
+                            row.addProperty("z", cursor.getZ());
+                            row.addProperty("eye", state.hasProperty(EndPortalFrameBlock.HAS_EYE)
+                                && state.getValue(EndPortalFrameBlock.HAS_EYE));
+                            frames.add(row);
+                        } else if (state.is(Blocks.SPAWNER)) {
+                            JsonObject row = new JsonObject();
+                            row.addProperty("x", cursor.getX());
+                            row.addProperty("y", cursor.getY());
+                            row.addProperty("z", cursor.getZ());
+                            spawners.add(row);
+                        } else if (state.is(Blocks.END_PORTAL)) {
+                            portalBlocks++;
+                        }
+                    }
+                }
+            }
+            result.addProperty("ok", true);
+            result.add("frames", frames);
+            result.add("spawners", spawners);
+            result.addProperty("portalBlocks", portalBlocks);
+            result.addProperty("active", portalBlocks > 0);
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Insert a carried Eye of Ender into an empty End Portal Frame block within normal player reach. */
+    static String fillEndFrame(FolkPlayer folk, BlockPos pos) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            if (pos.distSqr(folk.blockPosition()) > 25.0) {
+                throw new IllegalArgumentException("end portal frame is out of reach");
+            }
+            var state = level.getBlockState(pos);
+            if (!state.is(Blocks.END_PORTAL_FRAME)) {
+                throw new IllegalArgumentException("target block is not an end_portal_frame");
+            }
+            if (state.hasProperty(EndPortalFrameBlock.HAS_EYE) && state.getValue(EndPortalFrameBlock.HAS_EYE)) {
+                result.addProperty("ok", true);
+                result.addProperty("alreadyFilled", true);
+                result.addProperty("hasEye", true);
+                return result.toString();
+            }
+            var inv = folk.getInventory();
+            int slot = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (inv.items.get(i).is(Items.ENDER_EYE)) { slot = i; break; }
+            }
+            if (slot < 0) throw new IllegalArgumentException("not carrying ender_eye");
+            if (slot >= 9) {
+                ItemStack tmp = inv.items.get(0);
+                inv.items.set(0, inv.items.get(slot));
+                inv.items.set(slot, tmp);
+                slot = 0;
+            }
+            inv.selected = slot;
+            if (folk.isUsingItem()) folk.stopUsingItem();
+            BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+            var useRes = folk.gameMode.useItemOn(folk, level, inv.items.get(slot), InteractionHand.MAIN_HAND, hit);
+            folk.swing(InteractionHand.MAIN_HAND, true);
+            inv.setChanged();
+            var after = level.getBlockState(pos);
+            boolean hasEye = after.is(Blocks.END_PORTAL_FRAME)
+                && after.hasProperty(EndPortalFrameBlock.HAS_EYE)
+                && after.getValue(EndPortalFrameBlock.HAS_EYE);
+            result.addProperty("ok", true);
+            result.addProperty("result", useRes.toString());
+            result.addProperty("hasEye", hasEye);
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
         return result.toString();
     }
 }

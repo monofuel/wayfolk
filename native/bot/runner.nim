@@ -3,12 +3,13 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, endgame, farming, fishing, forestry, job_store, livestock, mining, nav, nether, roads, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startBuildFarm, startBaseUpkeep, startTrading, startFishing, startSailBoat,
-  startCombat, startDeathRecovery, startSleep
+  startCombat, startDeathRecovery, startSleep, startNetherScout, startBarterPiglins,
+  startHuntMobs, startOpenEndPortal, triangulateRays
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -290,6 +291,14 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleDeathReply(task, view, kind, reply)
   of tkSleep:
     handleSleepReply(task, view, kind, reply)
+  of tkNetherScout:
+    handleNetherScoutReply(task, view, kind, reply)
+  of tkBarterPiglins:
+    handleBarterPiglinsReply(task, view, kind, reply)
+  of tkHuntMobs:
+    handleHuntMobsReply(task, view, kind, reply)
+  of tkEndPortal:
+    handleOpenEndPortalReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -550,6 +559,14 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepDeathRecovery(task, view, input, outQuery)
   of tkSleep:
     stepSleep(task, view, input, outQuery)
+  of tkNetherScout:
+    stepNetherScout(task, view, input, outQuery)
+  of tkBarterPiglins:
+    stepBarterPiglins(task, view, input, outQuery)
+  of tkHuntMobs:
+    stepHuntMobs(task, view, input, outQuery)
+  of tkEndPortal:
+    stepOpenEndPortal(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -691,6 +708,27 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "sleep_bed", "sleep":
       startSleep(task, view, recipient)
       return (true, "Heading to a nearby bed to rest.")
+    of "scout_nether", "bridge_nether", "find_fortress":
+      let dx = doc{"dx"}.getInt(doc{"x"}.getInt(1))
+      let dz = doc{"dz"}.getInt(doc{"z"}.getInt(0))
+      let steps = doc{"count"}.getInt(doc{"steps"}.getInt(8))
+      startNetherScout(task, view, dx, dz, steps, recipient)
+      return (true, "Scouting the Nether for fortress bricks and bridging safely.")
+    of "barter_piglins", "barter":
+      let count = doc{"count"}.getInt(4)
+      startBarterPiglins(task, view, count, recipient)
+      return (true, "Equipping gold armor and heading to barter with Piglins.")
+    of "hunt_blazes", "farm_blazes":
+      let count = doc{"count"}.getInt(6)
+      startHuntMobs(task, view, "blaze", count, recipient)
+      return (true, &"Preparing to hunt Blazes for {count} blaze rods.")
+    of "hunt_endermen", "farm_endermen":
+      let count = doc{"count"}.getInt(12)
+      startHuntMobs(task, view, "enderman", count, recipient)
+      return (true, &"Preparing to hunt Endermen for {count} ender pearls.")
+    of "open_end_portal", "find_stronghold", "end_portal":
+      startOpenEndPortal(task, view, recipient)
+      return (true, "Checking for End Portal frames or triangulating the Stronghold.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)

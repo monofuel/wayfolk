@@ -1,9 +1,9 @@
 ## Unit checks for core A* navigation, survival blueprints, and unified bot action dispatch.
 
 import
-  std/tables,
+  std/[options, tables],
   navigation,
-  bot/[blueprints, runner, types]
+  bot/[blueprints, nav, runner, types]
 
 block routePlanning:
   var terrain = Terrain(low: (-2, 62, -2), high: (6, 67, 4))
@@ -38,3 +38,14 @@ block unifiedActionDispatch:
   doAssert r2.ok and task.kind == tkBuild and task.buildingKind == "storage_building"
   let r3 = dispatchActionJson(task, view, """{"action":"stop"}""")
   doAssert r3.ok and task.kind == tkNone
+
+  # Verify Eye-of-Ender two-ray Stronghold triangulation math.
+  let tri = triangulateRays(0.0, 0.0, 1.0, 1.0, 0.0, 200.0, 1.0, -1.0)
+  doAssert tri.isSome
+  doAssert abs(tri.get().x - 100.0) < 0.01 and abs(tri.get().z - 100.0) < 0.01
+  # Parallel rays must return none.
+  doAssert triangulateRays(0.0, 0.0, 1.0, 0.0, 0.0, 50.0, 1.0, 0.0).isNone
+  # Cliff-direction mask check (bit 6 = +X direction).
+  var cliffView = ActorView(cliffDirMask: 1'u8 shl 6)
+  doAssert isCliffDirection(cliffView, 1.0, 0.0)
+  doAssert not isCliffDirection(cliffView, -1.0, 0.0)

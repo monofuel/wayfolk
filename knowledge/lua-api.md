@@ -72,6 +72,11 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.defend()` -> `bool`: kite/fight nearby hostile mobs or retreat safely.
 - `bot.recover_death()` -> `bool`: return to last death site, collect gear, re-equip armor.
 - `bot.sleep_bed()` -> `bool`: sleep in a nearby Overworld bed (refuses Nether/End).
+- `bot.scout_nether([dirX], [dirZ], [maxSteps])` -> `bool`: scout for Nether Fortresses (`nether_bricks`) while safely sneak-bridging gaps/lava.
+- `bot.barter_piglins([count])` -> `bool`: equip gold armor, toss `gold_ingot` to neutral adult Piglins, and collect barter drops.
+- `bot.hunt_blazes([count])` -> `bool`: drink Fire Resistance if carried, equip shield/bow/armor, hunt Blazes, and collect `blaze_rod`.
+- `bot.hunt_endermen([count])` -> `bool`: hunt nearby Endermen and collect `ender_pearl`.
+- `bot.open_end_portal()` -> `bool`: break Silverfish spawner & fill empty End Portal frames with `ender_eye`, or triangulate the Stronghold via two Eye-of-Ender throws.
 
 ## `bot.*` State, Queue, and Action Dispatch
 
