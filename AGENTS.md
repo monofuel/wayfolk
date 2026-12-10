@@ -38,6 +38,16 @@ paused development or authorize new gameplay orders.
   call and save the fact. A test that only rejects a false "Remembered" reply
   doesn't prove the model can remember anything.
 
+## Chat is for talking to humans, not logging
+
+- Talking (`say` / in-game chat) is strictly for talking to humans, never for
+  logging, debugging, or task telemetry.
+- Use `log(...)` and server logs for task status, block counts, retries,
+  background/idle completions, and scripted dev-API commands.
+- Only speak in chat when replying to a human player's conversation or sharing
+  something a real human teammate would naturally say (never raw status strings
+  like `"Dismantled 24 building blocks and picked up salvaged items."`).
+
 ## Storage: ordinary Minecraft chests
 
 - Wayfolk must not implement a chest-permission system. Do not add, retain,

@@ -52,6 +52,7 @@ local sleepRetryTick = -999
 local eatRetryTick = -999
 local lastSpeaker = nil
 local actionInFlight = false
+local humanRequestedTask = false
 local deferredDone = nil
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
@@ -496,15 +497,16 @@ end
 
 local function speakTaskUpdate(message)
   if not message or message == "" then return end
-  if lastSpeaker and lastSpeaker.name and lastSpeaker.name ~= "" then
+  -- Talking is for talking to humans, not logging: only speak when a human player requested the task.
+  if humanRequestedTask and lastSpeaker and lastSpeaker.name and lastSpeaker.name ~= "" then
     local name = me.displayName or me.name
     local hint = string.format(
-      "You are %s chatting casually with %s in Minecraft.%s Rephrase the task update below as one short, natural sentence from a teammate (no raw item underscores; if the update mentions block coordinates or a facing direction for a building, include the coordinates and do not say 'right here' unless you are standing right next to %s).",
+      "You are %s chatting casually with %s in Minecraft.%s Rephrase the task update below as one short, natural sentence from a teammate (no raw item underscores or robotic counts; if the update mentions block coordinates or a facing direction for a building, include the coordinates and do not say 'right here' unless you are standing right next to %s).",
       name, lastSpeaker.name, personaPromptBlock(), lastSpeaker.name
     )
     reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false)
   else
-    say(message)
+    log("task update: " .. tostring(message))
   end
 end
 
@@ -596,6 +598,9 @@ function on_agent_action(turnKey, choice, args)
   local busy = (not idleTaskActive) and curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkNone"
   if idleTaskActive and choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" then
     idleTaskActive = false
+  end
+  if choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" and choice ~= "set_persona" and choice ~= "choose_name" and choice ~= "set_name" and choice ~= "grant_access" and choice ~= "revoke_access" then
+    humanRequestedTask = true
   end
   idleLastActivityTick = tick
   idleDecisionKey = nil
@@ -1008,6 +1013,7 @@ function on_agent_reply(turnKey, replyObj)
     -- Task finished or hit a missing-material check before the start reply returned;
     -- share the real result naturally instead of a stale "on it" message.
     speakTaskUpdate(earlyDone)
+    humanRequestedTask = false
   elseif replyObj and replyObj.text and replyObj.text ~= "" then
     say(replyObj.text)
   end
@@ -1053,11 +1059,15 @@ function on_task_done(kind, ok, message)
     end
     return
   end
-  if not message or message == "" then return end
+  if not message or message == "" then
+    humanRequestedTask = false
+    return
+  end
   if actionInFlight then
     deferredDone = message
   else
     speakTaskUpdate(message)
+    humanRequestedTask = false
   end
 end
 
