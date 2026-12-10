@@ -365,10 +365,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       var rem = wantCount - view.countCarried(wantItem)
       if rem > 0:
         for i in 0 ..< task.chests.len:
-          if rem <= 0: break
-          let avail = task.chests[i].items.getOrDefault(wantItem)
-          if avail > 0:
-            let take = min(rem, avail)
+          while rem > 0:
+            let avail = task.chests[i].items.getOrDefault(wantItem)
+            if avail <= 0: break
+            let take = min(64, min(rem, avail))
             task.withdrawQueue.add (task.chests[i].pos, wantItem, take)
             task.chests[i].items[wantItem] = avail - take
             rem -= take
@@ -404,6 +404,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     elif task.roadCells.len > 0:
       let p = task.roadCells[0]
       task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.2)
+      task.status = &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
       task.roadPhase = rdWalkCell
     else:
       finishRoadOrFarm(task)
@@ -418,6 +419,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     elif task.roadCells.len > 0:
       let p = task.roadCells[0]
       task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.2)
+      task.status = &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
       task.roadPhase = rdWalkCell
     else:
       finishRoadOrFarm(task)
@@ -487,6 +489,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.roadPhase = rdFlattenPath
       elif view.countCarried("cobblestone") > 0 and (above == "" or above == "air"):
         task.roadPhase = rdPlaceCobble
+      elif view.countCarried("cobblestone") <= 0 and findCarriedShovel(view) < 0:
+        finishRoadOrFarm(task)
       else:
         advanceRoadCell(task)
 
