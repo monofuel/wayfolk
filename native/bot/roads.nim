@@ -12,14 +12,15 @@ const
   TorchRoadStride = 10
 
 proc isProtectedRoadCell(name: string): bool =
-  ## Return true when a block belongs to a building, container, crop, or hazard fluid and must not be overwritten.
+  ## Return true when a block belongs to a building, player slab/path road, container, crop, or hazard fluid.
   name in [
     "lava", "flowing_lava", "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace",
     "smoker", "enchanting_table", "bookshelf", "farmland", "wheat", "carrots", "potatoes",
-    "beetroots", "sugar_cane", "obsidian", "nether_portal", "bed"
+    "beetroots", "sugar_cane", "obsidian", "nether_portal", "bed", "cobblestone", "mossy_cobblestone",
+    "stone_bricks", "bricks", "dirt_path", "gravel", "polished_andesite", "torch", "wall_torch"
   ] or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
-    name.endsWith("_fence") or name.endsWith("_fence_gate") or name.endsWith("_sign") or
-    name.endsWith("_bed") or name.endsWith("_stairs")
+    name.endsWith("_slab") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
+    name.endsWith("_sign") or name.endsWith("_bed") or name.endsWith("_stairs")
 
 proc isNaturalGroundBlock(name: string): bool =
   ## Return true for ordinary natural surface blocks surrounding a stray surface pit.
@@ -433,6 +434,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     let p = task.roadCells[task.roadIdx]
     var colBlocks = initTable[int, string]()
+    var nearDoorOrSlab = false
     if not reply.startsWith("error:"):
       for entry in reply.split(';'):
         let parts = entry.split(',')
@@ -441,8 +443,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let bx = parseInt(parts[0])
             let by = parseInt(parts[1])
             let bz = parseInt(parts[2])
+            let bn = parts[3]
             if bx == p.x and bz == p.z:
-              colBlocks[by] = parts[3]
+              colBlocks[by] = bn
+            elif abs(bx - p.x) <= 1 and abs(bz - p.z) <= 1 and
+                (bn.endsWith("_door") or bn.endsWith("_fence_gate") or bn.endsWith("_slab")):
+              nearDoorOrSlab = true
           except ValueError:
             discard
     # Locate the top solid ground Y near the bot's current elevation [cy - 3 .. cy + 3].
@@ -461,6 +467,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if isProtectedRoadCell(surf) or isProtectedRoadCell(above):
       advanceRoadCell(task)
       return
+    if not task.roadIsFarm and nearDoorOrSlab:
+      advanceRoadCell(task)
+      return
     task.targetPos = (p.x, groundY, p.z)
     if task.roadIsFarm:
       if surf == "water":
@@ -476,22 +485,14 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         advanceRoadCell(task)
     else:
       if surf in ["water", "flowing_water"]:
-        # Bridge across streams and ponds with cobblestone!
+        # Bridge flush across water at groundY (never stacked above ground!).
         if view.countCarried("cobblestone") > 0 and (above == "" or above == "air"):
-          task.targetPos = (p.x, groundY - 1, p.z)
+          task.targetPos = (p.x, groundY, p.z)
           task.roadPhase = rdPlaceCobble
-        else:
-          advanceRoadCell(task)
-      elif surf in ["cobblestone", "dirt_path"]:
-        inc task.roadPlaced
-        if task.roadPlaced mod TorchRoadStride == 0 and view.countCarried("torch") > 0 and (above == "" or above == "air"):
-          task.roadPhase = rdPlaceTorch
         else:
           advanceRoadCell(task)
       elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and (above == "" or above == "air"):
         task.roadPhase = rdFlattenPath
-      elif view.countCarried("cobblestone") > 0 and (above == "" or above == "air"):
-        task.roadPhase = rdPlaceCobble
       elif view.countCarried("cobblestone") <= 0 and findCarriedShovel(view) < 0:
         finishRoadOrFarm(task)
       else:
@@ -509,10 +510,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       inc task.roadPlaced
-      if not task.roadIsFarm and task.roadPhase != rdPlantSeed and
-          task.roadPlaced mod TorchRoadStride == 0 and view.countCarried("torch") > 0:
-        if task.roadPhase == rdPlaceCobble:
-          task.targetPos = (task.targetPos.x, task.targetPos.y + 1, task.targetPos.z)
+      if not task.roadIsFarm and task.roadPhase != rdPlantSeed and view.countCarried("torch") > 0 and
+          (task.roadPlaced mod TorchRoadStride == 0 or (task.roadPhase == rdPlaceCobble and task.roadTorchesPlaced == 0)):
+        # Place roadside torch cleanly on top of the edge tile, never blocking doors.
         task.roadPhase = rdPlaceTorch
         return
     else:
@@ -603,7 +603,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
   of rdInspectCol:
     let p = task.roadCells[task.roadIdx]
     let cy = floor(view.y).int
-    let box = &"{p.x},{cy - 3},{p.z},{p.x},{cy + 4},{p.z}"
+    let box = &"{p.x - 1},{cy - 3},{p.z - 1},{p.x + 1},{cy + 4},{p.z + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of rdTillGround:
@@ -631,8 +631,8 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of rdPlaceCobble:
     let p = task.targetPos
-    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 1.0, p.z.float64 + 0.5, input)
-    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y + 1, "z": p.z, "item": "cobblestone"}
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": "cobblestone"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of rdPlaceTorch:

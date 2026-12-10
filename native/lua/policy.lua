@@ -232,7 +232,6 @@ local IDLE_ACTIONS = {
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
-  village_road = "Extend the connecting road toward the remembered nearest village if cobblestone or a shovel is available.",
   rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
 }
 
