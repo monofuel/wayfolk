@@ -36,6 +36,8 @@ proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string
     (@["ancient_debris"], "ancient_debris", true, 3, 15, true)
   of "bookshelf", "bookshelves", "book", "books":
     (@["bookshelf"], "book", true, 0, -18, true)
+  of "string", "cobweb", "cobwebs":
+    (@["cobweb"], "string", true, 0, 16, true)
   of "sugar_cane", "sugarcane", "cane":
     (@["sugar_cane"], "sugar_cane", false, 0, 64, false)
   of "sand":
@@ -84,9 +86,12 @@ proc parseRegionMap(reply: string): Table[BlockPos, string] =
         discard
 
 proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var ActorInput) =
-  ## Select the best shovel for soft blocks, or conserve iron/diamond pickaxes by using
-  ## a carried stone pickaxe on ordinary stone/deepslate/coal/iron while saving iron+ for rare ores.
-  let slot = if isSoftDigBlock(blockName):
+  ## Select a sword for cobwebs (drops string), best shovel for soft blocks, or conserve iron/diamond
+  ## pickaxes by using a carried stone pickaxe on ordinary stone/deepslate/coal/iron while saving iron+ for rare ores.
+  let slot = if blockName == "cobweb":
+    let sw = view.findBestSword()
+    if sw >= 0: sw else: view.findBestPickaxe()
+  elif isSoftDigBlock(blockName):
     let sh = view.findBestShovel()
     if sh >= 0: sh else: view.findBestPickaxe()
   else:
@@ -675,7 +680,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             hazard = true
             break
           if p != (bx, by, bz) and isShaftBuildingHazard(b) and
-              "bookshelf" notin task.mineBlocks and not (task.mineAscending and by < 50):
+              "bookshelf" notin task.mineBlocks and "cobweb" notin task.mineBlocks and
+              not (task.mineAscending and by < 50):
             hazard = true
             break
     if hazard:

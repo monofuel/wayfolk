@@ -761,3 +761,11 @@ proc findBestShovel*(view: ActorView): int =
     for entry in view.inventory:
       if entry.item == t: return entry.slot
   -1
+
+proc findBestSword*(view: ActorView): int =
+  ## Return slot index of best carried sword (for combat or slicing cobwebs into string), or -1 if none.
+  const tiers = ["netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "golden_sword", "wooden_sword"]
+  for t in tiers:
+    for entry in view.inventory:
+      if entry.item == t: return entry.slot
+  -1
