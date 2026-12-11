@@ -940,7 +940,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Advance resource and underground staircase/branch mining by one game tick.
-  if view.headInWater:
+  if view.inWater:
     input.jump = true
   let carriedNow = view.countCarried(task.mineDropItem)
   if carriedNow > task.mineStartCount:

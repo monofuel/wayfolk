@@ -421,8 +421,10 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   if view.inWater:
     input.jump = true
     input.sprint = false
-    # If blocked against a steep riverbank cliff in water, seek a climbable low bank or swim parallel along the shore.
-    if view.blocked or nav.stuckTicks >= 10:
+    # If blocked against a steep riverbank cliff while swimming over distance, seek a climbable low bank
+    # or swim parallel along the shore. When within 2.5 blocks of a specific target ledge (e.g. climbing
+    # out of a shaft or pond onto shore), keep pushing straight into the target with jump held.
+    if dHoriz > 2.5 and (view.blocked or nav.stuckTicks >= 10):
       if view.hasClimbableShore:
         let sx = floor(view.x) + view.shoreDx + 0.5 - view.x
         let sz = floor(view.z) + view.shoreDz + 0.5 - view.z

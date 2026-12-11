@@ -690,7 +690,7 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
         let b1 = gridBlock(dx, 1, dz)
         let b2 = gridBlock(dx, 2, dz)
         let bm1 = gridBlock(dx, -1, dz)
-        let climbStep0 = (not passableBlock(b0)) and b0 notin ["water", "lava", "ice", "packed_ice", "frosted_ice"] and
+        let climbStep0 = (not passableBlock(b0)) and b0 notin ["water", "lava"] and
           passableBlock(b1) and passableBlock(b2)
         let flatBank = (not passableBlock(bm1)) and bm1 notin ["water", "lava"] and
           passableBlock(b0) and passableBlock(b1)
