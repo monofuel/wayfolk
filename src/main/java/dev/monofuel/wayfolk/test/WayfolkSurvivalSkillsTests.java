@@ -280,4 +280,62 @@ public final class WayfolkSurvivalSkillsTests {
             helper.fail("expected PitFolk to detect inPit and carve stair out to y>=" + surfaceY + " (finalY=" + fy + ")");
         });
     }
+
+    @GameTest(template = "empty16", batch = "skills_door", timeoutTicks = 180)
+    public static void walkThroughClosedWoodenDoor(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx <= 8; dx++) {
+            for (int dz = 0; dz <= 6; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 4; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        // Solid stone dividing wall at dx=4 with a single closed spruce door at (4, 0..1, 3).
+        for (int dz = 0; dz <= 6; dz++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                if (dz == 3 && dy <= 1) continue;
+                helper.getLevel().setBlock(origin.offset(4, dy, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        var lowerDoor = Blocks.SPRUCE_DOOR.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+            .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false)
+            .setValue(net.minecraft.world.level.block.DoorBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER);
+        var upperDoor = lowerDoor.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        helper.getLevel().setBlock(origin.offset(4, 0, 3), lowerDoor, 3);
+        helper.getLevel().setBlock(origin.offset(4, 1, 3), upperDoor, 3);
+
+        String name = "DoorFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 3));
+        if (folk == null) return;
+
+        BlockPos target = origin.offset(7, 0, 3);
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.goto_pos(%d, %d, %d, 1.0)", target.getX(), target.getY(), target.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.goto_pos failed: " + res);
+            }
+        });
+
+        AtomicBoolean crossed = new AtomicBoolean(false);
+        helper.onEachTick(() -> {
+            if (!crossed.get() && folk.getX() >= origin.getX() + 5.5) {
+                crossed.set(true);
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
+            }
+        });
+
+        helper.runAfterDelay(160, () -> {
+            if (crossed.get()) return;
+            double fx = folk.getX();
+            Folks.despawn(helper.getLevel().getServer(), name);
+            helper.fail("expected DoorFolk to open closed wooden door and cross x>=" + (origin.getX() + 5.5) + " (finalX=" + fx + ")");
+        });
+    }
 }
