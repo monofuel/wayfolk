@@ -1353,6 +1353,19 @@ function update()
     return
   end
 
+  -- Never stay stranded underground in a cave or ravine while idle: carve a staircase back up to surface.
+  -- Run this BEFORE surface water escape so a bot trapped in a flooded cave digs up into air
+  -- instead of endlessly swimming into a stone ceiling toward base home.
+  if not me.nonOverworld then
+    local cfg = getIdleCfg()
+    if type(cfg.home) == "table" and cfg.home.y and (me.y or cfg.home.y) < cfg.home.y - 12 then
+      idleTaskActive = true
+      bot.mine_resource("surface", 1)
+      log("safety: stranded underground — digging staircase back to surface")
+      return
+    end
+  end
+
   -- Never stay idling in water: immediately swim back toward base home on dry land.
   if me.inWater and not me.nonOverworld then
     local cfg = getIdleCfg()
@@ -1360,17 +1373,6 @@ function update()
       idleTaskActive = true
       bot.goto_pos(cfg.home.x, cfg.home.y or -999, cfg.home.z, 2.0)
       log("safety: escaping water back toward base home")
-      return
-    end
-  end
-
-  -- Never stay stranded underground in a cave or ravine while idle: carve a staircase back up to surface.
-  if not me.nonOverworld then
-    local cfg = getIdleCfg()
-    if type(cfg.home) == "table" and cfg.home.y and (me.y or cfg.home.y) < cfg.home.y - 12 then
-      idleTaskActive = true
-      bot.mine_resource("surface", 1)
-      log("safety: stranded underground — digging staircase back to surface")
       return
     end
   end

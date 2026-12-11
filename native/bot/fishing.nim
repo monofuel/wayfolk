@@ -147,8 +147,11 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       finishFishing(task, view)
       return
     task.candidates.sort(proc(a, b: BlockPos): int =
-      cmp(dist2(view.x, view.z, a.x.float64 + 0.5, a.z.float64 + 0.5),
-          dist2(view.x, view.z, b.x.float64 + 0.5, b.z.float64 + 0.5)))
+      let sa = dist3(view.x, view.y, view.z, a.x.float64 + 0.5, a.y.float64 + 0.5, a.z.float64 + 0.5) +
+        abs(a.y.float64 - view.y) * 4.0
+      let sb = dist3(view.x, view.y, view.z, b.x.float64 + 0.5, b.y.float64 + 0.5, b.z.float64 + 0.5) +
+        abs(b.y.float64 - view.y) * 4.0
+      cmp(sa, sb))
     task.candidateIdx = 0
     task.fishWaterPos = task.candidates[0]
     task.fishPhase = fiSurveyShore
@@ -164,13 +167,23 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           except ValueError:
             discard
     let w = task.fishWaterPos
+    let maxCandidates = min(32, task.candidates.len)
+    # Require open air directly above the water surface (skip frozen ice-roofed or underground aquifer water).
+    let aboveW = blocks.getOrDefault((w.x, w.y + 1, w.z))
+    if aboveW notin ["", "air", "cave_air"]:
+      inc task.candidateIdx
+      if task.candidateIdx < maxCandidates:
+        task.fishWaterPos = task.candidates[task.candidateIdx]
+      else:
+        finishFishing(task, view)
+      return
     # Skip 1x1 farm irrigation holes when larger open water candidates are available.
     var waterCells = 0
     var nearFarmland = false
     for _, bName in blocks:
       if bName == "water": inc waterCells
       elif bName in ["farmland", "wheat", "carrots", "potatoes", "beetroots"]: nearFarmland = true
-    if nearFarmland and waterCells < 3 and task.candidateIdx + 1 < min(16, task.candidates.len):
+    if nearFarmland and waterCells < 3 and task.candidateIdx + 1 < maxCandidates:
       inc task.candidateIdx
       task.fishWaterPos = task.candidates[task.candidateIdx]
       return
@@ -201,7 +214,7 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.fishPhase = fiWalkShore
     else:
       inc task.candidateIdx
-      if task.candidateIdx < min(12, task.candidates.len):
+      if task.candidateIdx < maxCandidates:
         task.fishWaterPos = task.candidates[task.candidateIdx]
       else:
         finishFishing(task, view)
