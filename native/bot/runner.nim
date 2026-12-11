@@ -10,7 +10,7 @@ export types, blueprints, job_store, startCollectFurnace, startEnchanting, start
   startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
   startFishing, startSailBoat, startCombat, startDeathRecovery, startSleep, startNetherScout,
   startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, startParty,
-  startExtinguish, startLightBase, triangulateRays
+  startExtinguish, startLightBase, startEscapePit, triangulateRays
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -336,6 +336,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleExtinguishReply(task, view, kind, reply)
   of tkLightBase:
     handleLightBaseReply(task, view, kind, reply)
+  of tkEscapePit:
+    discard
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -641,6 +643,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepExtinguish(task, view, input, outQuery)
   of tkLightBase:
     stepLightBase(task, view, input, outQuery)
+  of tkEscapePit:
+    stepEscapePit(task, view, input)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -836,6 +840,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "light_base", "torch_base", "audit_base_lighting":
       let r = doc{"radius"}.getInt(doc{"count"}.getInt(12))
       startLightBase(task, view, r, recipient)
+      return (true, task.status)
+    of "escape_pit":
+      startEscapePit(task, view, recipient)
       return (true, task.status)
     of "party_point":
       let leader = doc{"leader"}.getStr(doc{"player"}.getStr())

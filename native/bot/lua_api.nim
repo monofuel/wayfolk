@@ -465,6 +465,13 @@ proc luaBotNearStructure(L: PState): cint {.cdecl.} =
   L.pushbool(cur.lastView.nearStructure)
   1
 
+proc luaBotEscapePit(L: PState): cint {.cdecl.} =
+  ## bot.escape_pit() -> carve a 1-block natural stair step out of a >=2-block pit and climb onto the ledge.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startEscapePit(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
   ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
   let item = L.toString(1)
@@ -604,6 +611,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("extinguish", luaBotExtinguish)
   L.setFn("light_base", luaBotLightBase)
   L.setFn("near_structure", luaBotNearStructure)
+  L.setFn("escape_pit", luaBotEscapePit)
   L.setFn("drop_item", luaBotDropItem)
   L.setFn("chest_put", luaBotChestPut)
   L.setFn("chest_take", luaBotChestTake)

@@ -697,6 +697,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   elseif me.headInWater then phys[#phys + 1] = "UNDERWATER (drowning risk)"
   elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
   if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
+  if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
   local physLine = string.format(" Physical status: health=%.0f/20%s.",
     me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on dry land")
   local hint = string.format(
@@ -1342,6 +1343,14 @@ function update()
   if idleTaskActive then
     idleTaskActive = false
     idleLastActivityTick = tick
+  end
+
+  -- Never stay trapped inside a 2+ block hole/pit: automatically carve a natural stair step out.
+  if me.inPit and not me.nonOverworld then
+    idleTaskActive = true
+    bot.escape_pit()
+    log("safety: trapped in pit — carving stair step out")
+    return
   end
 
   -- Never stay idling in water: immediately swim back toward base home on dry land.

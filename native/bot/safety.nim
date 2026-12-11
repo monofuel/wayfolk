@@ -330,3 +330,69 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": sp.x, "y": sp.y, "z": sp.z, "item": "torch"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+proc startEscapePit*(task: var BotTask, view: ActorView, recipient = "") =
+  ## Carve a 1-block natural stair step out of a >=2-block-deep pit and hop up onto the ledge.
+  task = BotTask(
+    kind: tkEscapePit,
+    status: "climbing out of a pit",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 260,
+    targetPos: (floor(view.x).int + view.pitEscapeDx, floor(view.y).int + 1, floor(view.z).int + view.pitEscapeDz),
+    chopTicks: 0,
+    replyRecipient: recipient
+  )
+
+proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
+  ## Advance pit escape by one tick: mine natural blocking step blocks (dy=1, dy=2), then jump onto the ledge.
+  if view.tick >= task.deadlineTick:
+    task.finished = true
+    task.ok = not view.inPit
+    task.message = if not view.inPit: "Climbed out of the pit." else: "Could not climb out of this pit."
+    return
+  if not view.inPit:
+    # Step forward slightly onto the cleared ledge before finishing.
+    let dx = (task.targetPos.x.float64 + 0.5) - view.x
+    let dz = (task.targetPos.z.float64 + 0.5) - view.z
+    if hypot(dx, dz) > 0.45 and task.pickupTicks < 18:
+      inc task.pickupTicks
+      input.yaw = radToDeg(arctan2(-dx, dz)).float32
+      input.forward = 1.0'f32
+      if view.onGround: input.jump = true
+      return
+    task.finished = true
+    task.ok = true
+    task.message = "Climbed out of the pit."
+    return
+
+  if task.targetPos == (0, 0, 0) or (view.pitEscapeDx == 0 and view.pitEscapeDz == 0):
+    task.finished = true
+    task.ok = false
+    task.message = "No natural pit wall to carve a step."
+    return
+
+  let fx = floor(view.x).int
+  let fy = floor(view.y).int
+  let fz = floor(view.z).int
+  # Alternate targeting dy=1 and dy=2 on the escape wall so both body and headroom clear cleanly.
+  let targetY = if (task.chopTicks div 25) mod 2 == 0: fy + 1 else: fy + 2
+  let tx = fx + view.pitEscapeDx
+  let tz = fz + view.pitEscapeDz
+  task.targetPos = (tx, fy + 1, tz)
+  aimAt(view, tx.float64 + 0.5, targetY.float64 + 0.5, tz.float64 + 0.5, input)
+  let softBlock = view.hasLook and view.lookBlock in ["dirt", "grass_block", "coarse_dirt", "podzol", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
+  var toolSlot = -1
+  if softBlock:
+    for sh in ["netherite_shovel", "diamond_shovel", "iron_shovel", "stone_shovel", "golden_shovel", "wooden_shovel"]:
+      toolSlot = view.findSlot(sh)
+      if toolSlot >= 0: break
+  if toolSlot < 0:
+    toolSlot = view.findBestPickaxe()
+  if toolSlot >= 0 and toolSlot <= 8 and view.selectedSlot != toolSlot:
+    input.selectSlot = toolSlot.int8
+  elif toolSlot >= 9:
+    input.swapFrom = toolSlot.int8
+    input.swapTo = 0
+  inc task.chopTicks
+  if view.hasLook and view.lookBlock != "air":
+    input.mine = true

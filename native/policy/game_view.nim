@@ -177,6 +177,8 @@ proc pushWorld*(L: PState, playerCount: int, tick: int64) =
   L.setfield(-2, "nearLava")
   L.pushbool(cur.lastView.hasClimbableShore)
   L.setfield(-2, "hasClimbableShore")
+  L.pushbool(cur.lastView.inPit)
+  L.setfield(-2, "inPit")
   L.setLook(s, FolkLookHit, FolkLookX, FolkLookY, FolkLookZ, FolkLookBlock)
   if world.read[:uint8](s + FolkLookHit) != 0:
     discard L.getfield(-1, "look")

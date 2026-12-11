@@ -34,8 +34,9 @@ type
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
     onGround*, blocked*: bool
-    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*: bool
+    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*: bool
     lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
+    pitEscapeDx*, pitEscapeDz*: int
     threatPresent*, threatCreeper*, threatCreeperSwelling*, threatRanged*: bool
     canSleepNow*, hasShieldOffhand*, shieldBlocking*, nonOverworld*: bool
     threatDist*, threatDx*, threatDz*: float32
@@ -94,7 +95,7 @@ type
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
     tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
-    tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase
+    tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase, tkEscapePit
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward
@@ -677,6 +678,25 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
       cliffMask = cliffMask or (1'u8 shl i)
   result.safeDirMask = safeMask
   result.cliffDirMask = cliffMask
+
+  # Detect being trapped in a >=2-block natural pit (all 4 cardinals blocked, at least 1 natural wall to stair out).
+  proc naturalPitBlock(b: string): bool =
+    b in ["dirt", "grass_block", "coarse_dirt", "podzol", "gravel", "sand", "red_sand", "clay",
+          "stone", "cobblestone", "andesite", "diorite", "granite", "deepslate", "cobbled_deepslate",
+          "netherrack", "snow_block"]
+
+  if result.onGround and (not result.inWater) and (safeMask and 0b01010101'u8) == 0'u8:
+    for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)]:
+      let b0 = gridBlock(dx, 0, dz)
+      let b1 = gridBlock(dx, 1, dz)
+      let b2 = gridBlock(dx, 2, dz)
+      if (not passableBlock(b0)) and b0 notin ["water", "lava"] and
+          (naturalPitBlock(b1) or passableBlock(b1)) and
+          (naturalPitBlock(b2) or passableBlock(b2)):
+        result.inPit = true
+        result.pitEscapeDx = dx
+        result.pitEscapeDz = dz
+        break
 
   for i in 0 ..< InventorySize:
     let itemId = world.read[:int32](slot + FolkInventory + i * 8)
