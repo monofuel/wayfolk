@@ -26,6 +26,8 @@ let epoch = 0;
 let retryMs = 1000;
 let expiresAt = 0;
 let audioEpoch = -1;
+let audioFormat = "wav";
+let audioSampleRate = 24000;
 let audioCtx = null;
 let playAt = 0;
 let playing = [];
@@ -110,6 +112,29 @@ function playWav(data, forEpoch) {
   });
 }
 
+function playPcm(data, sampleRate, forEpoch) {
+  if (!audioCtx || !token || state !== "paired") return;
+  const count = Math.floor(data.byteLength / 2);
+  if (count <= 0) return;
+  const generation = playbackGeneration;
+  const rate = sampleRate > 0 ? sampleRate : 24000;
+  decodeChain = decodeChain.then(() => {
+    if (forEpoch !== epoch || generation !== playbackGeneration) return;
+    const samples = new Int16Array(data, 0, count);
+    const buffer = audioCtx.createBuffer(1, count, rate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < count; i++) channel[i] = samples[i] / 32768;
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioCtx.destination);
+    playAt = Math.max(playAt, audioCtx.currentTime + 0.03);
+    source.start(playAt);
+    playAt += buffer.duration;
+    playing.push(source);
+    source.onended = () => { playing = playing.filter((s) => s !== source); };
+  });
+}
+
 function send(message) {
   if (!socket || socket.readyState !== WebSocket.OPEN) return false;
   try { socket.send(message); return true; } catch (e) { return false; }
@@ -147,8 +172,13 @@ function applyState(message) {
 function onMessage(event) {
   if (typeof event.data !== "string") {
     const forEpoch = audioEpoch;
+    const fmt = audioFormat;
+    const rate = audioSampleRate;
     audioEpoch = -1;
-    if (forEpoch === epoch) playWav(event.data, forEpoch);
+    if (forEpoch === epoch) {
+      if (fmt === "pcm") playPcm(event.data, rate, forEpoch);
+      else playWav(event.data, forEpoch);
+    }
     return;
   }
   const message = JSON.parse(event.data);
@@ -164,8 +194,11 @@ function onMessage(event) {
   } else if (message.type === "reply") {
     log("bot", message.bot + ": " + message.text);
     status("");
-  } else if (message.type === "audio") audioEpoch = message.epoch;
-  else if (message.type === "status") {
+  } else if (message.type === "audio") {
+    audioEpoch = message.epoch;
+    audioFormat = message.format || "wav";
+    audioSampleRate = message.sampleRate || 24000;
+  } else if (message.type === "status") {
     if (message.status === "transcribing") status("Transcribing…", true);
     else status(message.status, !!message.status);
   } else if (message.type === "error") {

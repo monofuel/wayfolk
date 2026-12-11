@@ -62,6 +62,14 @@ proc reply(bot, player, text: string) {.raises: [WayfolkVoiceError].} =
   ## Show and speak a bot's private reply to a paired player.
   guard: queueReply(bot, player, text)
 
+proc speakChunk(bot, player, text: string) {.raises: [WayfolkVoiceError].} =
+  ## Queue an incremental spoken clause while a bot's reply is still streaming.
+  guard: queueSpeechChunk(bot, player, text)
+
+proc showReply(bot, player, text: string) {.raises: [WayfolkVoiceError].} =
+  ## Show a bot's finished reply text without re-speaking already streamed audio.
+  guard: service.displayReply(bot, player, text)
+
 proc notice(session, text: string) {.raises: [WayfolkVoiceError].} =
   ## Show a short notice in one browser session.
   guard: showNotice(session, text)
@@ -98,6 +106,8 @@ exportProcs:
   unpair
   takeTurn
   reply
+  speakChunk
+  showReply
   notice
   closeSession
   nextNotice

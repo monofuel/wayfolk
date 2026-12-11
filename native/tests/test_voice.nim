@@ -32,6 +32,7 @@ var
   asrBodies: seq[string]
   ttsInputs: seq[string]
   speechDelayMs, asrDelayMs: int
+  servePcmMode: bool
   fake: Server
   fakeThread: Thread[int]
   curl*: Curly
@@ -65,12 +66,18 @@ proc fakeSpeech(request: Request) {.gcsafe.} =
       request.respond(200, headers, $(%*{"choices": [{"message": {"content": " " & text & " "}}]}))
     elif request.path == "/v1/audio/speech":
       var delay: int
+      var pcmMode: bool
       withLock fakeLock:
         ttsInputs.add parseJson(request.body)["input"].getStr
         delay = speechDelayMs
+        pcmMode = servePcmMode
       if delay > 0: sleep(delay)
-      headers["Content-Type"] = "audio/wav"
-      request.respond(200, headers, FakeWav)
+      if pcmMode:
+        headers["Content-Type"] = "audio/pcm;rate=24000;encoding=signed-int;bits=16"
+        request.respond(200, headers, "\x01\x02".repeat(4800))
+      else:
+        headers["Content-Type"] = "audio/wav"
+        request.respond(200, headers, FakeWav)
     else: request.respond(404)
 
 proc serveFake(port: int) {.thread.} =
@@ -335,6 +342,39 @@ proc main() =
   queueReply("Treebot", Owner, "This private reply has no matching browser either.")
   doAssert ws1.quiet(500).len == 0 and ws2.quiet(100).len == 0, "replies must not cross players or bots"
 
+  # Repeated short replies hit the bounded in-memory TTS cache without calling /audio/speech again.
+  var ttsCallsBeforeCache: int
+  withLock fakeLock: ttsCallsBeforeCache = ttsInputs.len
+  queueReply("Wayfarer", Owner, "On my way to you now.")
+  doAssert ws1.expectType("reply")["text"].getStr == "On my way to you now."
+  let cachedHdr = ws1.expectType("audio", 5000)
+  let cachedAudio = ws1.readFrame(5000)
+  doAssert cachedAudio.opcode == 2 and cachedAudio.data == FakeWav and cachedHdr["format"].getStr == "wav"
+  withLock fakeLock:
+    doAssert ttsInputs.len == ttsCallsBeforeCache, "cached short reply should skip TTS request"
+
+  # Streaming PCM mode delivers 24 kHz PCM chunks immediately, and queueSpeechChunk + showReply avoids double speech.
+  withLock fakeLock: servePcmMode = true
+  var pcmCallsBefore: int
+  withLock fakeLock: pcmCallsBefore = ttsInputs.len
+  queueSpeechChunk("Wayfarer", Owner, "Heading over now.")
+  var pcmBytes = 0
+  var pcmChunks = 0
+  while pcmBytes < 9600:
+    let ph = ws1.expectType("audio", 5000)
+    doAssert ph["format"].getStr == "pcm" and ph["sampleRate"].getInt == 24000
+    let pf = ws1.readFrame(5000)
+    doAssert pf.opcode == 2 and pf.data.len > 0 and pf.data.len mod 2 == 0
+    pcmBytes += pf.data.len
+    inc pcmChunks
+  doAssert pcmBytes == 9600 and pcmChunks >= 2, "PCM stream should flush in aligned chunks"
+  displayReply("Wayfarer", Owner, "Heading over now.")
+  doAssert ws1.expectType("reply")["text"].getStr == "Heading over now."
+  doAssert ws1.quiet(250).len == 0, "showReply must not re-speak already streamed audio"
+  withLock fakeLock:
+    doAssert ttsInputs.len == pcmCallsBefore + 1
+    servePcmMode = false
+
   # Speaking interrupts pending speech without queuing another turn.
   withLock fakeLock: speechDelayMs = SlowSpeechMs
   queueReply("Treebot", Friend, "First I will fetch the logs. Then I will build the wall.")
@@ -510,9 +550,13 @@ proc main() =
   stopService()
   doAssert parseJson(readFile(dir / "sessions.json"))["sessions"].len == 0, "no paired sessions remain"
   doAssert speakableText("I am at y=55 near (-14, 83, 8) with 20/20 HP and stone_bricks") ==
-    "I am at Y level 55 near minus 14, 83, 8 with 20 out of 20 health and stone bricks"
+    "I am at Y level fifty five near minus fourteen, eighty three, eight with twenty out of twenty health and stone bricks"
   doAssert speakableText("Fixed blockLight==0 at x=-2, z=10") ==
-    "Fixed light level 0 at X minus 2, Z 10"
+    "Fixed light level zero at X minus two, Z ten"
+  doAssert speakableText("It's 66.9℉ outside, 100% clear, 20.5°C inside.") ==
+    "It's sixty six point nine degrees fahrenheit outside, one hundred percent clear, twenty point five degrees celsius inside."
+  doAssert speakableText("Found 1200 blocks at y=-64 and 18.5/20 HP.") ==
+    "Found one thousand two hundred blocks at Y level minus sixty four and eighteen point five out of twenty health."
 
 when isMainModule:
   main()

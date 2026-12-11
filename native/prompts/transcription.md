@@ -1,1 +1,1 @@
-Transcribe the spoken audio in English.
+Perform ASR in English.

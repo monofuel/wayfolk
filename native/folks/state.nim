@@ -57,6 +57,11 @@ type
     generation*: int
     recipient*: string
     historyRecorded*: bool
+    alreadySpoken*: bool
+
+  SpeechChunk* = object
+    folk*, recipient*, text*: string
+    generation*: int
 
   StorageTurn* = object
     folk*, key*: string

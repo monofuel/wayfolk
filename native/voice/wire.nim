@@ -47,6 +47,7 @@ type
     `type`*: string
     epoch*: int
     format*: string
+    sampleRate*: Option[int]
 
   BrowserReply* = object
     `type`*, bot*, text*: string

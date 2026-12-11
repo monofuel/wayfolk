@@ -557,6 +557,14 @@ public final class Folks {
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingLogs() > 0) {
             DevLog.info("lua: " + dev.monofuel.wayfolk.nim.Wayfolk.takeLog());
         }
+        while (dev.monofuel.wayfolk.nim.Wayfolk.pendingSpeechChunks() > 0) {
+            String chunkJson = dev.monofuel.wayfolk.nim.Wayfolk.takeSpeechChunk();
+            if (!chunkJson.isEmpty()) {
+                JsonObject chunk = JsonParser.parseString(chunkJson).getAsJsonObject();
+                Voice.speakChunk(chunk.get("speaker").getAsString(),
+                    chunk.get("recipient").getAsString(), chunk.get("text").getAsString());
+            }
+        }
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
                 clearThinking(server, reply.getSpeaker(), reply.getRecipient());
@@ -598,7 +606,7 @@ public final class Folks {
                             playCue(target, CueKind.REPLY_READY);
                         } catch (IllegalArgumentException ignored) {}
                     }
-                    Voice.reply(reply.getSpeaker(), reply.getRecipient(), reply.getText());
+                    Voice.reply(reply.getSpeaker(), reply.getRecipient(), reply.getText(), !reply.getAlreadySpoken());
                     DevLog.info("private reply from " + reply.getSpeaker() + " to " + reply.getRecipient()
                         + (delivered ? " delivered" : " not delivered: recipient offline"));
                 }

@@ -21,6 +21,10 @@ type
     trace*: string
     isError*: bool
     recipient*: string
+    alreadySpoken*: bool
+
+  SpeechChunkWire = object
+    speaker, recipient, text: string
 
   Query* = ref object
     id*: int
@@ -382,6 +386,17 @@ proc takeLog(): string {.raises: [WayfolkError].} =
   guard:
     result = policy.takeLog()
 
+proc pendingSpeechChunks(): int =
+  ## Count streamed spoken clauses waiting for the voice service.
+  folks.pendingSpeechChunks()
+
+proc takeSpeechChunk(): string {.raises: [WayfolkError].} =
+  ## Take the next streamed spoken clause as JSON, or empty if retired.
+  guard:
+    let c = folks.takeSpeechChunk()
+    if c.folk.len > 0 and c.recipient.len > 0 and c.text.len > 0:
+      result = toJson(SpeechChunkWire(speaker: c.folk, recipient: c.recipient, text: c.text))
+
 proc pendingReplies(): int =
   ## Count completed conversation replies available to the host.
   folks.pendingReplies()
@@ -390,7 +405,8 @@ proc takeReply(): Reply {.raises: [WayfolkError].} =
   ## Return the next model reply with its private recipient and diagnostic metadata.
   guard:
     let r = folks.takeReply()
-    result = Reply(speaker: r.folk, text: r.text, trace: r.trace, isError: r.isError,recipient:r.recipient)
+    result = Reply(speaker: r.folk, text: r.text, trace: r.trace, isError: r.isError,
+      recipient: r.recipient, alreadySpoken: r.alreadySpoken)
 
 exportConsts:
   SnapshotSchema
@@ -494,6 +510,7 @@ exportRefObject Reply:
     trace
     isError
     recipient
+    alreadySpoken
 
 exportProcs:
   checkError
@@ -540,6 +557,8 @@ exportProcs:
   pendingQueries
   takeQuery
   queryResult
+  pendingSpeechChunks
+  takeSpeechChunk
   pendingReplies
   takeReply
   requestCheckpoint

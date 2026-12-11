@@ -9,7 +9,7 @@ import
 when defined(wayfolkFixtures):
   import std/json
 
-export FolkReply, OfferedActions, StorageTurn, ChatState, newHook, dumpHook, parseHook
+export FolkReply, SpeechChunk, OfferedActions, StorageTurn, ChatState, newHook, dumpHook, parseHook
 
 const
   DefaultReasoning = ""
@@ -19,6 +19,7 @@ const
 var
   jobs: Channel[Job]
   results: Channel[FolkReply]
+  speechChunks: Channel[SpeechChunk]
   storageTurns: Channel[StorageTurn]
   worker: Thread[WorkerConfig]
   running: bool
@@ -154,8 +155,23 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
         toolEvidence: ToolExchangeMessages
         selectedAction: Option[GameAction]
         memoryWriteAttempted: bool
+        alreadySpoken: bool
+      let streamVoice = job.recipient != "" and job.storageKey == "" and not job.captureAction
+      let folkName = job.folk
+      let recipientId = job.recipient
+      let jobGen = job.generation
+      let onSpeechChunk: proc(chunk: string) {.closure, gcsafe.} =
+        if streamVoice:
+          proc(chunk: string) {.closure, gcsafe.} =
+            if chunk.strip.len > 0:
+              {.cast(gcsafe).}:
+                speechChunks.send(SpeechChunk(folk: folkName, recipient: recipientId,
+                  text: chunk, generation: jobGen))
+        else:
+          nil
       try:
-        let text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction, memoryWriteAttempted)
+        let text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction,
+          memoryWriteAttempted, alreadySpoken, onSpeechChunk)
         if job.storageKey != "":
           let reply = if job.captureAction and text == "": default(SavedAgentReply) else: agentReply(text)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:reply,
@@ -164,7 +180,8 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
         else:
           let reply = cleanReply(text)
           if reply.len > 0:
-            publishReply(FolkReply(folk: job.folk, text: reply, trace:trace, generation: job.generation, recipient:job.recipient))
+            publishReply(FolkReply(folk: job.folk, text: reply, trace: trace, generation: job.generation,
+              recipient: job.recipient, alreadySpoken: alreadySpoken))
       except CatchableError as e:
         if job.storageKey != "":
           let detail = if e of ModelIdleError:
@@ -198,6 +215,7 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
   let timeout = requestTimeout(if model.routedModel:RoutedTimeoutSeconds else:30)
   jobs.open()
   results.open()
+  speechChunks.open()
   storageTurns.open()
   chattools.start()
   gate.reset()
@@ -216,9 +234,11 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
     chattools.shutdown()
     jobs.close()
     results.close()
+    speechChunks.close()
     storageTurns.close()
     jobs = default(Channel[Job])
     results = default(Channel[FolkReply])
+    speechChunks = default(Channel[SpeechChunk])
     storageTurns = default(Channel[StorageTurn])
     raise
   running = true
@@ -273,13 +293,17 @@ proc shutdown*() =
     discard
   while results.tryRecv().dataAvailable:
     discard
+  while speechChunks.tryRecv().dataAvailable:
+    discard
   while storageTurns.tryRecv().dataAvailable:
     discard
   jobs.close()
   results.close()
+  speechChunks.close()
   storageTurns.close()
   jobs = default(Channel[Job])
   results = default(Channel[FolkReply])
+  speechChunks = default(Channel[SpeechChunk])
   storageTurns = default(Channel[StorageTurn])
   withLock stateLock:
     folks = default(OrderedTable[string, seq[string]])
@@ -407,6 +431,18 @@ proc pollStorageTurns*(): seq[StorageTurn] =
     let item = storageTurns.tryRecv()
     if not item.dataAvailable: break
     if item.msg.generation == generation: result.add item.msg
+
+proc pendingSpeechChunks*(): int =
+  ## Count incremental spoken clauses waiting for the voice service.
+  if not running:
+    return 0
+  speechChunks.peek()
+
+proc takeSpeechChunk*(): SpeechChunk =
+  ## Return the next streamed spoken clause, discarding retired generations.
+  result = speechChunks.recv()
+  if result.generation != generation:
+    result = SpeechChunk()
 
 proc pendingReplies*(): int =
   ## Cheap enough to call every tick.

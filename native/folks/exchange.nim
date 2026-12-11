@@ -18,6 +18,8 @@ const
   MaxToolRounds = 6
   MaxToolCalls = 8
   MaxToolFormatRetries = 2
+  MinStreamSentenceLen = 8
+  MinStreamClauseLen = 28
 
 proc cleanReply*(text: string): string =
   ## Join reply lines and bound the length, ending an overlong reply at its
@@ -92,10 +94,48 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): Func
     "Carry out the player's requested gameplay action immediately. " & descriptions.join(". "),
     properties, ["action"])
 
+proc flushSpeechClauses*(buf: var string, streamed: var string,
+    onChunk: proc(chunk: string) {.closure, gcsafe.}) =
+  ## Emit completed spoken sentences or long clauses while tokens are still streaming.
+  if onChunk == nil or '<' in buf: return
+  while true:
+    var cut = -1
+    for i in 0 ..< buf.len - 1:
+      let c = buf[i]
+      let next = buf[i + 1]
+      if next notin {' ', '\n', '\r'}: continue
+      if c in {'.', '!', '?'}:
+        if buf[0 .. i].strip.len >= MinStreamSentenceLen:
+          cut = i + 1
+          break
+      elif c in {',', ';', ':'}:
+        if buf[0 .. i].strip.len >= MinStreamClauseLen:
+          cut = i + 1
+          break
+    if cut < 0: break
+    let piece = cleanReply(buf[0 ..< cut])
+    buf = buf[cut .. ^1].strip(leading = true, trailing = false)
+    if piece.len > 0:
+      if streamed.len > 0: streamed.add ' '
+      streamed.add piece
+      onChunk(piece)
+
+proc finishStreamedSpeech(finalLine, streamed: string,
+    onChunk: proc(chunk: string) {.closure, gcsafe.}): bool =
+  ## Flush any unspoken tail of a streamed reply and report whether audio is complete.
+  if onChunk == nil or streamed.len == 0: return false
+  if not finalLine.startsWith(streamed): return false
+  let tail = finalLine[streamed.len .. ^1].strip()
+  if tail.len > 0: onChunk(tail)
+  true
+
 proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     replyInput: proc(job: Job): seq[ConversationItem] {.gcsafe.}, trace: var string, toolEvidence: var ToolExchangeMessages,
-    selectedAction: var Option[GameAction], memoryWriteAttempted: var bool): string =
+    selectedAction: var Option[GameAction], memoryWriteAttempted: var bool,
+    alreadySpoken: var bool,
+    onSpeechChunk: proc(chunk: string) {.closure, gcsafe.} = nil): string =
   ## Request a chat reply and retain its complete context and raw response.
+  alreadySpoken = false
   let
     companion = job.agentActions.available and not job.captureAction
     agentActions = job.agentActions.descriptions
@@ -160,9 +200,18 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     writeChatDump(path,transcript)
     var rawResponse,responseMetadata: string
     var output: seq[ResponseOutput]
+    var roundStreamBuf, roundStreamed: string
+    let canStreamVoice = onSpeechChunk != nil and
+      (companion or (not job.requireObservation and job.allowQuestions and selfOutputIndex < 0))
     let roundStarted=getMonoTime().ticks
     try:
-      let reply = api.streamResponse(body, cfg.timeout)
+      let onDelta: TextDeltaCallback = if canStreamVoice:
+          proc(delta: string) {.closure, gcsafe.} =
+            roundStreamBuf.add delta
+            flushSpeechClauses(roundStreamBuf, roundStreamed, onSpeechChunk)
+        else:
+          nil
+      let reply = api.streamResponse(body, cfg.timeout, onDelta)
       output = reply.output
       let response = reply.wire
       rawResponse=response.body
@@ -232,6 +281,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         let line = if text.strip.len==0 and gameReply!="": gameReply
           elif text.strip.len==0: "I didn't get a reply back from my model—try asking again."
           else: cleanReply(text)
+        alreadySpoken = finishStreamedSpeech(line, roundStreamed, onSpeechChunk)
         toolEvidence.entries = evidence
         result = line
         writeChatDump(path, transcript & "\n## Chat text\n\n" & line & "\n")
@@ -281,7 +331,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           transcript.add "\n## Question budget\n\nThe reply contained only questions; request a statement before delivering it.\n"
           continue
         result="Fair enough."
-      writeChatDump(path,transcript & "\n## Chat text\n\n" & cleanReply(result) & "\n")
+      let finalLine = cleanReply(result)
+      alreadySpoken = finishStreamedSpeech(finalLine, roundStreamed, onSpeechChunk)
+      writeChatDump(path,transcript & "\n## Chat text\n\n" & finalLine & "\n")
       if job.captureAction: toolEvidence.entries = evidence
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
@@ -290,6 +342,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         call_id: some(call.callId), arguments: some(call.arguments))
       body.input.get().add wire
       evidence.add wire
+    var allGameActions = toolCalls.len > 0
+    var allActionsOk = true
     for call in toolCalls:
       inc calls
       let toolStarted=getMonoTime().ticks
@@ -300,11 +354,14 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       try:
         if calls>MaxToolCalls:
           observation = failedRead("chat tool call limit reached", none(bool))
+          allGameActions = false
         elif not tools.anyIt(it.name == call.name):
           observation = failedRead("this tool was not offered", none(bool))
+          allGameActions = false
         elif call.name=="game_action" and agentActions.len > 0:
           if gameActionsCount >= 4:
             observation = failedRead("too many game actions in one turn (max 4)", none(bool))
+            allActionsOk = false
           else:
             inc gameActionsCount
             gameActionSubmitted = true
@@ -314,24 +371,31 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
               return
             let receipt = chattools.perform(job.folk, action, job.generation, job.recipient, job.storageKey)
+            if not receipt.ok: allActionsOk = false
             let rep = cleanReply(receipt.policy_reply.get(""))
             if rep != "":
               gameReply = if gameReply == "": rep else: gameReply & " " & rep
             actionReply = some(receipt)
         elif job.memoryOnly and call.name notin ["recall_memory","remember_fact","forget_fact"]:
+          allGameActions = false
           observation = failedRead("world tools are unavailable here; only memory tools exist", none(bool))
         elif job.referenceOnly and call.name!=LookupToolName:
+          allGameActions = false
           observation = failedRead("only the bundled Minecraft reference is available here", none(bool))
         elif call.name==LookupToolName:
+          allGameActions = false
           reference = some(lookupArguments(call.arguments))
         elif call.name in ["recall_memory","remember_fact","forget_fact"]:
+          allGameActions = false
           if call.name != "recall_memory": memoryWriteAttempted = true
           memoryReply = some(memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
             job.recipient!="",call.name,call.arguments,job.message,job.speakerAt))
         else:
+          allGameActions = false
           observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
             recipient=job.recipient)
       except CatchableError as error:
+        allActionsOk = false
         observation = failedRead(error.msg)
       let encoded =
         if reference.isSome: toJson(reference.get())
@@ -355,5 +419,13 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         if usable: worldAnswered=true
       let display = if reference.isSome or memoryReply.isSome or actionReply.isSome: encoded else: parseJson(encoded).pretty
       transcript.add "\n### Tool result: " & call.name & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & display & "\n```\n"
+    if companion and not job.captureAction and allGameActions and allActionsOk:
+      let direct = cleanReply(text)
+      if direct.len > 0 and "<tool_call>" notin direct and "<function=" notin direct:
+        alreadySpoken = finishStreamedSpeech(direct, roundStreamed, onSpeechChunk)
+        toolEvidence.entries = evidence
+        result = direct
+        writeChatDump(path, transcript & "\n## Chat text (single-round action)\n\n" & direct & "\n")
+        return
     body.tool_choice = some(%"auto")
     writeChatDump(path,transcript)

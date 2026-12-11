@@ -57,6 +57,11 @@ type
     turn: int
     audio: string
 
+  TtsCacheEntry = object
+    format: string
+    sampleRate: int
+    data: string
+
 
 const
   PairingSeconds = 300
@@ -67,8 +72,12 @@ const
   MinTurnBytes = SampleRate * 2 div 4
   MaxTurnBytes = SampleRate * 2 * 30
   MaxQueuedTurns = 64
-  MaxQueuedSpeech = 8
+  MaxQueuedSpeech = 24
   MaxTimingRecords = 32
+  MaxTtsCacheEntries = 64
+  MaxCachedSpeechLen = 80
+  MaxCachedAudioBytes = 256_000
+  CachedPcmFrameBytes = StreamChunkBytes * 4
   WorkerCount = 3
   WriteRetryMs = 2_000
 
@@ -78,6 +87,7 @@ var
   sessions: OrderedTable[string, Session]
   tokens: Table[string, string]
   sockets: Table[WebSocket, string]
+  ttsCache: OrderedTable[string, TtsCacheEntry]
   turns: seq[tuple[turn: VoiceTurn, timing: int]]
   notices: seq[VoiceNotice]
   ## Finished timing records kept for developer inspection.
@@ -409,6 +419,39 @@ proc sentences*(text: string): seq[string] =
       current = ""
   if current.strip.len > 0: result.add current.strip
 
+proc lookupTtsCache(key: string): Option[TtsCacheEntry] =
+  ## Fetch a cached short TTS clip and refresh its LRU position; caller holds stateLock.
+  if not ttsCache.hasKey(key): return none(TtsCacheEntry)
+  let entry = ttsCache[key]
+  ttsCache.del(key)
+  ttsCache[key] = entry
+  some(entry)
+
+proc storeTtsCache(key: string, entry: TtsCacheEntry) =
+  ## Save a short TTS clip in the bounded LRU cache; caller holds stateLock.
+  if ttsCache.hasKey(key): ttsCache.del(key)
+  elif ttsCache.len >= MaxTtsCacheEntries:
+    var oldest = ""
+    for k in ttsCache.keys:
+      oldest = k
+      break
+    if oldest != "": ttsCache.del(oldest)
+  ttsCache[key] = entry
+
+proc sendAudioChunk(id: string, epoch: int, format: string, sampleRate: int,
+    data: string, timing: var int): bool =
+  ## Send one audio frame if the session is still live on the same speech epoch.
+  withLock stateLock:
+    if stopping or not sessions.hasKey(id) or sessions[id].epoch != epoch:
+      return false
+    let sr = if sampleRate > 0: some(sampleRate) else: none(int)
+    sendSession(id, toJson(BrowserAudio(`type`: "audio", epoch: epoch, format: format, sampleRate: sr)))
+    sendSession(id, data, BinaryMessage)
+    if timing >= 0:
+      closeTiming(id, timing, "spoken", getMonoTime().ticks)
+      timing = -1
+    return true
+
 proc speakSession(id: string) =
   ## Synthesize this session's queued replies in order until it is empty or interrupted.
   while true:
@@ -427,12 +470,50 @@ proc speakSession(id: string) =
       epoch = sessions[id].epoch
     for sentence in sentences(text):
       # Check before every call so an interruption or shutdown waits for at
-      # most the call already in flight.
+      # most the chunk already in flight.
       var live: bool
       withLock stateLock: live = not stopping and sessions.hasKey(id) and sessions[id].epoch == epoch
       if not live: break
-      var audio: string
-      try: audio = synthesize(speechConfig, sentence, speechApi)
+      let spoken = speakableText(sentence)
+      if spoken.len == 0: continue
+      let cacheKey = speechConfig.voice & "\x00" & spoken
+      var cached: Option[TtsCacheEntry]
+      withLock stateLock: cached = lookupTtsCache(cacheKey)
+      if cached.isSome:
+        let entry = cached.get()
+        if entry.format == "pcm":
+          var offset = 0
+          var ok = true
+          while offset < entry.data.len:
+            let stop = min(entry.data.len, offset + CachedPcmFrameBytes)
+            if not sendAudioChunk(id, epoch, entry.format, entry.sampleRate,
+                entry.data[offset ..< stop], timing):
+              ok = false
+              break
+            offset = stop
+          if not ok: break
+        else:
+          if not sendAudioChunk(id, epoch, entry.format, entry.sampleRate, entry.data, timing):
+            break
+        continue
+
+      let wantCache = spoken.len <= MaxCachedSpeechLen
+      var cacheFmt = ""
+      var cacheRate = 0
+      var cacheBuf = ""
+      var completed = true
+      try:
+        synthesizeStream(speechConfig, spoken, proc(format: string, sampleRate: int, chunk: string): bool {.closure, gcsafe.} =
+          {.cast(gcsafe).}:
+            if not sendAudioChunk(id, epoch, format, sampleRate, chunk, timing):
+              completed = false
+              return false
+          if wantCache and cacheBuf.len + chunk.len <= MaxCachedAudioBytes:
+            cacheFmt = format
+            cacheRate = sampleRate
+            cacheBuf.add chunk
+          true
+        , speechApi)
       except CatchableError as error:
         stderr.writeLine("Wayfolk voice synthesis failed: " & error.msg)
         withLock stateLock:
@@ -441,12 +522,11 @@ proc speakSession(id: string) =
             sendSession(id, errorFrame("I couldn't speak that reply."))
         timing = -1
         break
-      withLock stateLock:
-        if not sessions.hasKey(id) or sessions[id].epoch != epoch: break
-        sendSession(id, toJson(BrowserAudio(`type`: "audio", epoch: epoch, format: "wav")))
-        sendSession(id, audio, BinaryMessage)
-        if timing >= 0: closeTiming(id, timing, "spoken", getMonoTime().ticks)
-        timing = -1
+      if not completed: break
+      if wantCache and cacheBuf.len > 0 and cacheFmt != "":
+        withLock stateLock:
+          if not stopping:
+            storeTtsCache(cacheKey, TtsCacheEntry(format: cacheFmt, sampleRate: cacheRate, data: cacheBuf))
     if timing >= 0:
       withLock stateLock:
         if sessions.hasKey(id): closeTiming(id, timing, "speech interrupted")
@@ -584,6 +664,7 @@ proc stopService*() =
       sessions.clear()
       tokens.clear()
       sockets.clear()
+      ttsCache.clear()
       turns.setLen(0)
       timingRecords.setLen(0)
       notices.setLen(0)
@@ -736,6 +817,40 @@ proc takeTimings*(): seq[string] =
   withLock stateLock:
     for record in timingRecords: result.add toJson(record)
     timingRecords.setLen(0)
+
+proc queueSpeechChunk*(bot, playerUuid, text: string) =
+  ## Queue an incremental spoken clause for TTS while the bot's reply is still streaming.
+  if text.strip.len == 0: return
+  withLock stateLock:
+    if stopping: return
+    for id, session in sessions.mpairs:
+      if session.bot != bot or session.playerUuid != playerUuid or not session.paired: continue
+      var timing = -1
+      for open in session.timing.open.mitems:
+        if open.takenAt > 0 and open.replyAt == 0:
+          open.replyAt = getMonoTime().ticks
+          timing = open.id
+          break
+      var connected = false
+      for owner in sockets.values:
+        if owner == id: connected = true
+      if not connected or session.speech.len >= MaxQueuedSpeech:
+        if timing >= 0: closeTiming(id, timing, if connected: "text only: speech queue full" else: "text only: browser disconnected")
+        continue
+      session.speech.add copyString(text)
+      session.speechTimings.add timing
+      if not session.speaking and jobs.trySend(Job(kind: jkSpeak, session: id)):
+        session.speaking = true
+
+proc displayReply*(bot, playerUuid, text: string) =
+  ## Show a bot's completed reply text in paired browsers without re-speaking
+  ## audio that was already streamed incrementally.
+  if text.strip.len == 0: return
+  withLock stateLock:
+    if stopping: return
+    for id, session in sessions.mpairs:
+      if session.bot != bot or session.playerUuid != playerUuid or not session.paired: continue
+      sendSession(id, toJson(BrowserReply(`type`: "reply", bot: session.botName, text: text)))
 
 proc queueReply*(bot, playerUuid, text: string) =
   ## Show and speak a bot's private reply in that player's paired sessions.

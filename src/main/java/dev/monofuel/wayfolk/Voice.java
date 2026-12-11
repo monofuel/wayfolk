@@ -87,9 +87,23 @@ public final class Voice {
 
     /** Shows and speaks a private bot reply in the recipient's paired browsers. */
     public static void reply(String bot, String recipient, String text) {
+        reply(bot, recipient, text, true);
+    }
+
+    /** Shows a private bot reply, speaking it unless audio was already streamed incrementally. */
+    public static void reply(String bot, String recipient, String text, boolean speak) {
         if (!running) return;
-        try { WayfolkVoice.reply(bot, recipient, text); }
-        catch (RuntimeException e) { DevLog.info("voice reply failed: " + e.getMessage()); }
+        try {
+            if (speak) WayfolkVoice.reply(bot, recipient, text);
+            else WayfolkVoice.showReply(bot, recipient, text);
+        } catch (RuntimeException e) { DevLog.info("voice reply failed: " + e.getMessage()); }
+    }
+
+    /** Queues an incremental spoken clause while the LLM reply is still streaming. */
+    public static void speakChunk(String bot, String recipient, String text) {
+        if (!running || text == null || text.isBlank()) return;
+        try { WayfolkVoice.speakChunk(bot, recipient, text); }
+        catch (RuntimeException e) { DevLog.info("voice speakChunk failed: " + e.getMessage()); }
     }
 
     /**
