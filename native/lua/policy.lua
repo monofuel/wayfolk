@@ -704,14 +704,21 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
   local physLine = string.format(" Physical status: health=%.0f/20%s.",
     me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on dry land")
+  local speakerLine = ""
+  if p then
+    local sdx, sdy, sdz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
+    local sdist = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+    speakerLine = string.format(" %s is at (%.1f, %.1f, %.1f), %.0f blocks away (when %s says 'here' or 'this', they mean their location, not yours).",
+      sender, p.x or 0, p.y or 0, p.z or 0, sdist, sender)
+  end
   local hint = string.format(
-    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s Current task: %s (%s).%s " ..
+    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s).%s " ..
     "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
     "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    physLine, task.kind or "none", task.status or "idle", jobSummary, sender, sender, sender
+    speakerLine, physLine, task.kind or "none", task.status or "idle", jobSummary, sender, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)

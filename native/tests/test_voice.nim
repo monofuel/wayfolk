@@ -557,6 +557,12 @@ proc main() =
     "It's sixty six point nine degrees fahrenheit outside, one hundred percent clear, twenty point five degrees celsius inside."
   doAssert speakableText("Found 1200 blocks at y=-64 and 18.5/20 HP.") ==
     "Found one thousand two hundred blocks at Y level minus sixty four and eighteen point five out of twenty health."
+  doAssert isCoughOrFiller("heh heh")
+  doAssert isCoughOrFiller("Heh.")
+  doAssert isCoughOrFiller("uh")
+  doAssert isCoughOrFiller("[cough]")
+  doAssert not isCoughOrFiller("hello")
+  doAssert not isCoughOrFiller("do we have torches")
 
 when isMainModule:
   main()

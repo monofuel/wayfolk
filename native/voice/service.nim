@@ -304,6 +304,22 @@ proc interrupt(id: string) =
   inc sessions[id].epoch
   dropSpeech(id, "speech interrupted")
 
+proc isCoughOrFiller*(text: string): bool =
+  ## Drop pure cough/throat-clear/laughter interjections from ASR without touching VAD/pause detection.
+  var cleaned = ""
+  for ch in text.toLowerAscii:
+    if ch in {'a'..'z', '0'..'9', ' '}:
+      cleaned.add ch
+    elif ch in {'-', '_', '\'', '.', ',', '!', '?', '[', ']', '(', ')'}:
+      cleaned.add ' '
+  let words = cleaned.splitWhitespace()
+  if words.len == 0 or words.len > 3: return false
+  const fillers = ["heh", "he", "ha", "hah", "haha", "huh", "hm", "hmm", "hmmm",
+    "uh", "um", "umm", "eh", "ah", "ahem", "cough", "coughs", "coughing", "sniff", "sigh", "throat"]
+  for w in words:
+    if w notin fillers: return false
+  true
+
 proc deliverRecognized(id: string, result: Recognized) =
   ## Record one finished recognition and hand every turn that is next in
   ## commit order to the server thread; caller holds the lock.
@@ -322,7 +338,7 @@ proc deliverRecognized(id: string, result: Recognized) =
         if waiting.failed:
           closeTiming(id, timing, "recognition failed")
           sendSession(id, errorFrame("I couldn't hear that clearly; please try again."))
-        elif waiting.text == "":
+        elif waiting.text == "" or isCoughOrFiller(waiting.text):
           closeTiming(id, timing, "nothing recognized")
           sendSession(id, heardFrame(""))
         else: queueTurn(id, waiting.text, timing)

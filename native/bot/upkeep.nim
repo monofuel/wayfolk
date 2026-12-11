@@ -615,7 +615,8 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let p = task.targetChest.get()
     let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-    if (d <= 3.0 and d >= 1.2) or stepNav(view, task.nav, input, outQuery):
+    let hasLos = view.hasLook and view.look == p
+    if (d <= 2.6 and d >= 1.1 and hasLos) or stepNav(view, task.nav, input, outQuery):
       # Place wall sign on the side of the chest facing toward the bot.
       let dx = view.x - (p.x.float64 + 0.5)
       let dz = view.z - (p.z.float64 + 0.5)

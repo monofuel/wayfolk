@@ -39,6 +39,35 @@ proc cleanReply*(text: string): string =
     while cut > 0 and (result[cut].uint8 and 0xC0) == 0x80: dec cut
     result.setLen(cut)
 
+proc stripTrailingNag*(text: string): string =
+  ## Remove unsolicited trailing "Want me to...?" / "Should I...?" prompts when a statement already precedes them.
+  let trimmed = text.strip()
+  if not trimmed.endsWith("?"): return trimmed
+  var sentences: seq[string]
+  var start = 0
+  for i, c in trimmed:
+    if c in {'.', '!', '?'}:
+      let part = trimmed[start .. i].strip()
+      if part.len > 0: sentences.add part
+      start = i + 1
+  if start < trimmed.len:
+    let tail = trimmed[start .. ^1].strip()
+    if tail.len > 0: sentences.add tail
+  if sentences.len < 2: return trimmed
+  let lastLow = sentences[^1].toLowerAscii()
+  const nagPrefixes = [
+    "want me to ", "do you want me to ", "would you like me to ", "would you like ",
+    "should i ", "shall i ", "need me to ", "do you want to ", "want to ",
+    "anything else", "can i help", "is there anything else"
+  ]
+  var isNag = false
+  for p in nagPrefixes:
+    if lastLow.startsWith(p):
+      isNag = true
+      break
+  if not isNag: return trimmed
+  sentences[0 ..< ^1].join(" ")
+
 proc withoutFollowupQuestions(text: string): string =
   ## Retain statements when a casual reply has already used its question budget.
   var start=0
@@ -291,7 +320,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           continue
         let line = if text.strip.len==0 and gameReply!="": gameReply
           elif text.strip.len==0: "I didn't get a reply back from my model—try asking again."
-          else: cleanReply(text)
+          else: stripTrailingNag(cleanReply(text))
         alreadySpoken = finishStreamedSpeech(line, roundStreamed, onSpeechChunk)
         toolEvidence.entries = evidence
         result = line
