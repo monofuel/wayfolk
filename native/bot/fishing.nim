@@ -238,8 +238,12 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if f != nil:
         let isCast = f{"cast"}.getBool(false)
         let isBiting = f{"biting"}.getBool(false)
-        if isBiting:
+        if isBiting and view.tick - task.fishCastTick >= 35:
           task.status = "reeling in a bite"
+          task.fishPhase = fiReel
+          return
+        if isCast and view.tick - task.fishCastTick >= 900:
+          task.status = "recasting fishing line"
           task.fishPhase = fiReel
           return
         if not isCast and view.tick - task.fishCastTick > 10:
