@@ -312,7 +312,7 @@ proc isCoughOrFiller*(text: string): bool =
       cleaned.add ch
     elif ch in {'-', '_', '\'', '.', ',', '!', '?', '[', ']', '(', ')'}:
       cleaned.add ' '
-  let words = cleaned.splitWhitespace()
+  let words = strutils.splitWhitespace(cleaned)
   if words.len == 0 or words.len > 3: return false
   const fillers = ["heh", "he", "ha", "hah", "haha", "huh", "hm", "hmm", "hmmm",
     "uh", "um", "umm", "eh", "ah", "ahem", "cough", "coughs", "coughing", "sniff", "sigh", "throat"]
