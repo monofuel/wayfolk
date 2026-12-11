@@ -318,7 +318,7 @@ local function dispatchIdleChoice(choice, args)
       local dx = ((tick * 3) % 11) - 5
       local dz = ((math.floor(tick / 5) * 3) % 11) - 5
       idleTaskActive = true
-      bot.goto_pos(cfg.home.x + dx, -999, cfg.home.z + dz, 2.0)
+      bot.goto_pos(cfg.home.x + dx, cfg.home.y or -999, cfg.home.z + dz, 2.0)
       log("idle: strolling around base")
       return
     end
@@ -1349,7 +1349,7 @@ function update()
     local cfg = getIdleCfg()
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       idleTaskActive = true
-      bot.goto_pos(cfg.home.x, -999, cfg.home.z, 2.0)
+      bot.goto_pos(cfg.home.x, cfg.home.y or -999, cfg.home.z, 2.0)
       log("safety: escaping water back toward base home")
       return
     end
