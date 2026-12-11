@@ -484,16 +484,32 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of mnScan:
     task.candidates.setLen(0)
     task.candidateIdx = 0
+    let byNow = floor(view.y).int
+    var bestDeepDist = 1e18
+    var bestDeepY = 0
+    var hasDeep = false
     try:
       let doc = parseJson(reply)
       if doc{"rows"} != nil and doc["rows"].kind == JArray:
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p notin task.skippedTrees:
-            task.candidates.add p
+          if p in task.skippedTrees: continue
+          if task.mineUnderground and abs(p.y - byNow) > 8:
+            # Don't waste time pacing on the surface trying to walk through solid rock to deep veins/cobwebs!
+            # Record their depth so our staircase digs straight down to them.
+            if p.y >= -58 and p.y <= 60:
+              let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+              if d < bestDeepDist:
+                bestDeepDist = d
+                bestDeepY = p.y
+                hasDeep = true
+            continue
+          task.candidates.add p
     except CatchableError:
       discard
     if task.candidates.len == 0:
+      if hasDeep:
+        task.mineTargetY = clamp(bestDeepY, -58, 60)
       inc task.mineScanIdx
       if task.mineScanIdx < task.mineBlocks.len:
         return
