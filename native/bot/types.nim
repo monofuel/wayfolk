@@ -183,7 +183,10 @@ type
     rdTidyScan, rdTidyFill
 
   UpkeepPhase* = enum
-    ukReadIngredients, ukReadLabels, ukScanOpenDoors, ukWalkLabel, ukPlaceSign, ukWriteSign,
+    ukReadIngredients, ukReadLabels, ukScanOpenDoors,
+    ukWalkDropoff, ukTakeDropoff, ukWalkSortChest, ukDepositSort,
+    ukWalkWithdrawSign, ukWithdrawSign, ukFindTable, ukWalkTable, ukCraftSign,
+    ukWalkLabel, ukPlaceSign, ukWriteSign,
     ukWalkExpand, ukPlaceChest, ukCraftTool, ukWalkCloseDoor, ukCloseDoor
 
   NetherPhase* = enum
@@ -375,6 +378,11 @@ type
     upkeepOpenDoors*: seq[BlockPos]
     upkeepClosedDoors*: int
     upkeepDoorAimIdx*, upkeepDoorTicks*: int
+    upkeepSortItem*: string
+    upkeepSortCount*: int
+    upkeepSortDest*: Option[BlockPos]
+    upkeepSortedItems*: int
+    upkeepSignChecked*: bool
     # Villager trading (#25)
     tradePhase*: TradePhase
     tradePrevOp*: string

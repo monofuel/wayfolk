@@ -158,13 +158,24 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     tool_choice: (if tools.len > 0: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", ChatPrompt)]))
-  body.input.get().add message("user",
+  let ctxMsg = message("user",
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
     toJson(job.context))
   if job.transcript.legacyText.isSome:
+    body.input.get().add ctxMsg
     body.input.get().add message("user", job.transcript.legacyText.get())
   else:
-    body.input.get().add replyInput(job)
+    let hist = replyInput(job)
+    # Keep prior conversation history immediately after the system prompt so the
+    # prefix stays byte-identical across turns and hits the LLM's KV cache!
+    if hist.len > 1:
+      for i in 0 ..< hist.len - 1:
+        body.input.get().add hist[i]
+      body.input.get().add ctxMsg
+      body.input.get().add hist[^1]
+    else:
+      body.input.get().add ctxMsg
+      body.input.get().add hist
   let reasoning = defaultReasoningForModel(cfg.model, cfg.reasoning)
   if reasoning != "":
     body.reasoning = some(fromJson(toJson(ModelReasoning(effort: reasoning)), JsonNode))

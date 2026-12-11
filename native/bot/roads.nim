@@ -30,6 +30,11 @@ proc isNaturalGroundBlock(name: string): bool =
     "diorite", "granite", "clay", "snow_block"
   ]
 
+proc isTidySupportBlock(name: string): bool =
+  ## Return true for ground, farm, or path blocks that can define the flush rim around a stray hole.
+  isNaturalGroundBlock(name) or name in ["farmland", "stone_bricks", "cobbled_deepslate", "deepslate"] or
+    name.endsWith("_planks") or name.endsWith("_slab")
+
 proc isAirOrPlant(name: string): bool =
   ## Return true for empty air or soft replaceable ground cover.
   name in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern", "snow"]
@@ -227,19 +232,33 @@ proc planTidyHoles(task: var BotTask) =
   proc colGroundY(x, z: int): int =
     for y in countdown(c.y + 2, c.y - 4):
       let b = blocks.getOrDefault((x, y, z))
-      if isNaturalGroundBlock(b) and isAirOrPlant(blocks.getOrDefault((x, y + 1, z))):
+      let above = blocks.getOrDefault((x, y + 1, z))
+      let aboveOk = isAirOrPlant(above) or above in ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
+      if isTidySupportBlock(b) and aboveOk:
         return y
     -9999
 
-  proc isProtectedNeighbor(x, z, refY: int): bool =
+  proc isMineOrEntranceNeighbor(x, z, refY: int): bool =
+    ## Protect intentional descending mine entrances (ladders/stairs), portals, and open doors.
     for dy in -1 .. 2:
+      let b = blocks.getOrDefault((x, refY + dy, z))
+      if b == "": continue
+      if b in ["ladder", "nether_portal", "obsidian"] or
+          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed"):
+        return true
+    false
+
+  proc isProtectedColumn(x, z, refY: int): bool =
+    ## Never fill a column that itself contains water, lava, farmland, crops, containers, or structures.
+    for dy in -2 .. 2:
       let b = blocks.getOrDefault((x, refY + dy, z))
       if b == "": continue
       if b in ["water", "flowing_water", "lava", "flowing_lava", "farmland", "wheat", "carrots",
                "potatoes", "beetroots", "sugar_cane", "chest", "trapped_chest", "barrel",
                "furnace", "blast_furnace", "smoker", "crafting_table", "enchanting_table",
                "bookshelf", "obsidian", "nether_portal", "ladder"] or
-          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_fence"):
+          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or
+          b.endsWith("_fence") or b.endsWith("_slab") or b.endsWith("_sign"):
         return true
     false
 
@@ -256,7 +275,7 @@ proc planTidyHoles(task: var BotTask) =
           colProtected = true
           break
       if colProtected: continue
-      # Determine local surface Y from cardinal neighbors (handles both flat yards and sloped hillsides).
+      # Determine local surface Y from cardinal neighbors (handles both flat yards, farms, and sloped terraces).
       let gyE = colGroundY(wx + 1, wz)
       let gyW = colGroundY(wx - 1, wz)
       let gyS = colGroundY(wx, wz + 1)
@@ -273,21 +292,20 @@ proc planTidyHoles(task: var BotTask) =
       let atFill = blocks.getOrDefault((wx, fillY, wz))
       let above1 = blocks.getOrDefault((wx, fillY + 1, wz))
       if not isAirOrPlant(atFill) or not isAirOrPlant(above1): continue
-      # Never fill holes inside or right beside protected structures, farms, stairs, ladders, or water.
-      var nearProtected = false
-      for nx in -1 .. 1:
-        for nz in -1 .. 1:
-          if isProtectedNeighbor(wx + nx, wz + nz, fillY):
-            nearProtected = true
-            break
-        if nearProtected: break
-      if nearProtected: continue
+      # Protect water/farmland/structures in THIS column, and mine stairs/ladders/doors in immediate neighbors.
+      if isProtectedColumn(wx, wz, fillY): continue
+      var nearMine = false
+      for (nx, nz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        if isMineOrEntranceNeighbor(wx + nx, wz + nz, fillY):
+          nearMine = true
+          break
+      if nearMine: continue
       # Confirm at least 3 solid cardinal walls at >= fillY, OR solid opposite walls (1-wide stray trench).
       var solidCard = 0
-      let sE = isNaturalGroundBlock(blocks.getOrDefault((wx + 1, fillY, wz))) or gyE >= fillY
-      let sW = isNaturalGroundBlock(blocks.getOrDefault((wx - 1, fillY, wz))) or gyW >= fillY
-      let sS = isNaturalGroundBlock(blocks.getOrDefault((wx, fillY, wz + 1))) or gyS >= fillY
-      let sN = isNaturalGroundBlock(blocks.getOrDefault((wx, fillY, wz - 1))) or gyN >= fillY
+      let sE = isTidySupportBlock(blocks.getOrDefault((wx + 1, fillY, wz))) or gyE >= fillY
+      let sW = isTidySupportBlock(blocks.getOrDefault((wx - 1, fillY, wz))) or gyW >= fillY
+      let sS = isTidySupportBlock(blocks.getOrDefault((wx, fillY, wz + 1))) or gyS >= fillY
+      let sN = isTidySupportBlock(blocks.getOrDefault((wx, fillY, wz - 1))) or gyN >= fillY
       for s in [sE, sW, sS, sN]:
         if s: inc solidCard
       if solidCard < 3 and not ((sE and sW) or (sN and sS)): continue

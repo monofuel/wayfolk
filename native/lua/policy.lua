@@ -65,6 +65,7 @@ local idleStockQueryId = nil
 local idleDecisionKey = nil
 local idleDecisionSentTick = -9999
 local idleLastActivityTick = nil
+local idleLastHumanChatTick = -99999
 local idleGlanceTick = -999
 local idleTriggerNow = false
 local idleLastStock = {}
@@ -263,7 +264,7 @@ local function recordRecentChat(sender, text)
   if type(chats) ~= "table" then chats = {} end
   chats[#chats + 1] = { sender = sender, text = text, at = tick }
   while #chats > 8 do table.remove(chats, 1) end
-  memory.set("recent_chats", chats)
+  pcall(memory.set, "recent_chats", chats)
 end
 
 local function summarizeChestStock(reply)
@@ -492,7 +493,8 @@ local function startIdleDecision(stock)
   if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
     offered.rest = IDLE_ACTIONS.rest
   end
-  if cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, offered, actor) then
+  local humanActiveRecently = (tick - idleLastHumanChatTick < 6000) or (players and #players > 0)
+  if not humanActiveRecently and cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, offered, actor) then
     idleDecisionKey = key
     idleDecisionSentTick = tick
     log("idle: asking LLM to choose an idle activity")
@@ -504,7 +506,8 @@ local function startIdleDecision(stock)
 end
 
 local function savePending()
-  memory.set("pending_chats", pending)
+  while #pending > 4 do table.remove(pending, 1) end
+  pcall(memory.set, "pending_chats", pending)
 end
 
 local function speakTaskUpdate(message)
@@ -516,7 +519,7 @@ local function speakTaskUpdate(message)
       "You are %s chatting casually with %s in Minecraft.%s Rephrase the task update below as one short, natural spoken sentence from a teammate (no raw item underscores, robotic counts, or coordinate jargon like 'y=71' unless the player asked for exact coordinates; do not say 'right here' unless you are standing right next to %s).",
       name, lastSpeaker.name, personaPromptBlock(), lastSpeaker.name
     )
-    reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false)
+    reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false, "", nil, lastSpeaker.recipient or "")
   else
     log("task update: " .. tostring(message))
   end
@@ -585,7 +588,7 @@ local function tryQuickVrCommand(sender, text)
   elseif s == "leave party" or s == "dismiss" or s == "go home" or s == "at ease" then
     idleTaskActive = false
     humanRequestedTask = false
-    memory.delete("party")
+    memory.set("party", nil)
     bot.leave_party()
     say("Leaving party—back to base.")
     return true
@@ -646,6 +649,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   end
   lastSpeaker = { id = senderId, name = sender, recipient = recipient or "", actor = actor or "" }
   idleLastActivityTick = tick
+  idleLastHumanChatTick = tick
   idleDecisionKey = nil
   recordRecentChat(sender, text)
   if tryQuickVrCommand(sender, text) then
@@ -777,19 +781,38 @@ function on_agent_action(turnKey, choice, args)
       end
     end
   elseif choice == "craft_item" then
-    local entry = args.items and args.items[1]
-    local item = (entry and entry.item) or args.name or ""
-    local count = (entry and entry.count) or args.count or 1
-    if item == "" then
+    local list = {}
+    if type(args.items) == "table" and #args.items > 0 then
+      for _, e in ipairs(args.items) do
+        if type(e) == "table" and e.item and e.item ~= "" then
+          list[#list + 1] = { item = e.item, count = e.count or args.count or 1 }
+        end
+      end
+    elseif args.name and args.name ~= "" then
+      list[1] = { item = args.name, count = args.count or 1 }
+    end
+    if #list == 0 then
       say("Which item do you want me to craft?")
-    elseif busy then
-      bot.queue({ action = "craft_item", item = item, count = count, deliver_to = speakerName }, "craft " .. tostring(count) .. " " .. item:gsub("_", " "))
-      say("Queued up crafting " .. tostring(count) .. " " .. item:gsub("_", " ") .. " right after I finish this.")
     else
-      bot.craft(item, count, speakerName)
-      actionInFlight = true
-      deferredDone = nil
-      say("On it, going to craft " .. tostring(count) .. " " .. item:gsub("_", " ") .. " and bring it over.")
+      local startedFirst = false
+      local labels = {}
+      for _, entry in ipairs(list) do
+        local label = tostring(entry.count) .. " " .. entry.item:gsub("_", " ")
+        labels[#labels + 1] = label
+        if (not busy) and (not startedFirst) then
+          bot.craft(entry.item, entry.count, speakerName)
+          actionInFlight = true
+          deferredDone = nil
+          startedFirst = true
+        else
+          bot.queue({ action = "craft_item", item = entry.item, count = entry.count, deliver_to = speakerName }, "craft " .. label)
+        end
+      end
+      if startedFirst then
+        say("On it, going to craft " .. table.concat(labels, ", ") .. " and bring it over.")
+      else
+        say("Queued up crafting " .. table.concat(labels, ", ") .. " right after I finish this.")
+      end
     end
   elseif choice == "smelt_item" then
     local entry = args.items and args.items[1]
@@ -1084,7 +1107,7 @@ function on_agent_action(turnKey, choice, args)
     bot.join_party(leader, role, goal, ore)
     say("Right with you, " .. leader .. "—rolling as your " .. role .. " (" .. goal:gsub("_", " ") .. ").")
   elseif choice == "leave_party" then
-    memory.delete("party")
+    memory.set("party", nil)
     bot.leave_party()
     say("Leaving the party—I'll head back to normal base life.")
   elseif choice == "party_point" then
@@ -1308,7 +1331,7 @@ function on_query(id, reply)
     end
   end
   if idle and not me.nonOverworld and memory.get("base_intrusion_pending") and bot.count("torch") > 0 then
-    memory.delete("base_intrusion_pending")
+    memory.set("base_intrusion_pending", nil)
     idleTaskActive = true
     idleCurrentChoice = "light_base"
     bot.light_base(12)
@@ -1410,6 +1433,9 @@ function update()
     if cfg.enabled then
       local queued = bot.queued() or {}
       local waitTicks = idleTriggerNow and 0 or math.max(10, cfg.quietDelayTicks or 1200)
+      if tick - idleLastHumanChatTick < 1200 and not idleTriggerNow then
+        waitTicks = math.max(waitTicks, 1200)
+      end
       if #queued == 0 and (idleTriggerNow or (tick - idleLastActivityTick >= waitTicks)) then
         idleTriggerNow = false
         idleLastActivityTick = tick

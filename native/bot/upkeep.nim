@@ -1,47 +1,129 @@
 ## Efficient autonomous base upkeep skill in Nim (#8).
 ## Performs a batched base inspection across ordinary loaded chests (zero permissions):
-##   1. Expands nearly full chests by crafting/placing an adjacent chest.
-##   2. Labels unlabeled chests by dominant item category with a wall sign (preserving existing signs).
-##   3. Replenishes low pickaxe/axe stock when supplies exist.
-##   4. Chains into crop/sugar-cane tending when mature crops are ready.
+##   1. Empties any chest labeled "Dropoff" by sorting items into matching labeled chests.
+##   2. Auto-crafts/withdraws wooden signs and labels unlabeled chests by dominant item category.
+##   3. Expands nearly full chests by placing an adjacent chest.
+##   4. Replenishes low pickaxe stock when supplies exist.
+##   5. Closes wooden base doors left open nearby.
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
+proc classifyItemCategory*(item: string): string =
+  ## Map one Minecraft item ID to its base storage chest category label.
+  var clean = item.strip().toLowerAscii()
+  clean.removePrefix("minecraft:")
+  if clean.endsWith("_log") or clean.endsWith("_planks") or clean.endsWith("_sapling") or
+      clean.endsWith("_slab") or clean.endsWith("_stairs") or clean.endsWith("_fence") or
+      clean.endsWith("_fence_gate") or clean.endsWith("_door") or clean.endsWith("_sign") or
+      clean in ["stick", "chest", "crafting_table", "barrel", "bamboo", "ladder"]:
+    "Wood"
+  elif clean in ["cobblestone", "stone", "stone_bricks", "deepslate", "cobbled_deepslate", "coal", "charcoal",
+      "raw_iron", "iron_ingot", "iron_nugget", "raw_copper", "copper_ingot", "raw_gold", "gold_ingot",
+      "gold_nugget", "diamond", "emerald", "lapis_lazuli", "redstone", "obsidian", "flint",
+      "dirt", "coarse_dirt", "gravel", "sand", "red_sand", "clay_ball", "andesite", "diorite",
+      "granite", "tuff", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
+    "Ore & Stone"
+  elif clean in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds",
+      "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
+      "cooked_porkchop", "chicken", "cooked_chicken", "cod", "cooked_cod", "salmon",
+      "cooked_salmon", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
+      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh"] or
+      clean.endsWith("_wool"):
+    "Food & Crops"
+  elif clean.endsWith("_pickaxe") or clean.endsWith("_axe") or clean.endsWith("_shovel") or
+      clean.endsWith("_sword") or clean.endsWith("_hoe") or clean.endsWith("_helmet") or
+      clean.endsWith("_chestplate") or clean.endsWith("_leggings") or clean.endsWith("_boots") or
+      clean in ["torch", "bucket", "water_bucket", "lava_bucket", "flint_and_steel", "shears",
+      "fishing_rod", "shield", "bow", "arrow", "lead", "saddle", "name_tag", "compass",
+      "clock", "book", "enchanted_book", "ender_pearl", "blaze_rod", "string"]:
+    "Tools & Gear"
+  else:
+    "Misc"
+
 proc inferChestCategory*(items: Table[string, int]): string =
-  ## Classify an unlabeled chest's dominant contents into a concise sign label, or "" if empty/mixed.
-  var wood, ore, food, tools = 0
+  ## Classify an unlabeled chest's dominant contents into a concise sign label, or "" if empty.
+  var wood, ore, food, tools, misc = 0
   for item, cnt in items:
-    if item.endsWith("_log") or item.endsWith("_planks") or item.endsWith("_sapling") or item in ["stick", "oak_fence", "spruce_fence"]:
-      wood += cnt
-    elif item in ["cobblestone", "stone", "deepslate", "cobbled_deepslate", "coal", "charcoal",
-        "raw_iron", "iron_ingot", "raw_copper", "copper_ingot", "raw_gold", "gold_ingot",
-        "diamond", "lapis_lazuli", "redstone", "obsidian", "flint"]:
-      ore += cnt
-    elif item in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds",
-        "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
-        "cooked_porkchop", "chicken", "cooked_chicken", "cod", "salmon", "egg", "leather"]:
-      food += cnt
-    elif item.endsWith("_pickaxe") or item.endsWith("_axe") or item.endsWith("_shovel") or
-        item.endsWith("_sword") or item.endsWith("_hoe") or item.endsWith("_helmet") or
-        item.endsWith("_chestplate") or item.endsWith("_leggings") or item.endsWith("_boots") or
-        item in ["torch", "bucket", "water_bucket", "flint_and_steel", "shears", "fishing_rod", "shield"]:
-      tools += cnt
+    if cnt <= 0: continue
+    case classifyItemCategory(item)
+    of "Wood": wood += cnt
+    of "Ore & Stone": ore += cnt
+    of "Food & Crops": food += cnt
+    of "Tools & Gear": tools += cnt
+    else: misc += cnt
   let best = max(max(wood, ore), max(food, tools))
-  if best == 0: return ""
-  if best == wood: "Wood"
-  elif best == ore: "Ore & Stone"
-  elif best == food: "Food & Crops"
-  else: "Tools & Gear"
+  if best > 0:
+    if best == wood: "Wood"
+    elif best == ore: "Ore & Stone"
+    elif best == food: "Food & Crops"
+    else: "Tools & Gear"
+  elif misc > 0:
+    "Misc"
+  else:
+    ""
+
+proc isDropoffChest(c: ChestInfo): bool =
+  ## Return true when a chest has a sign label marking it as the player dropoff inbox.
+  for l in c.labels:
+    let low = l.toLowerAscii()
+    if "dropoff" in low or "drop off" in low or "drop-off" in low:
+      return true
+  false
+
+proc hasAdjacentLabel(chests: seq[ChestInfo], pos: BlockPos): bool =
+  ## Return true if this chest or its double-chest partner already has a sign label.
+  for c in chests:
+    if c.labels.len > 0 and c.pos.y == pos.y and (abs(c.pos.x - pos.x) + abs(c.pos.z - pos.z) <= 1):
+      return true
+  false
+
+proc labelMatchesCategory(labels: seq[string], cat: string): bool =
+  ## Return true when any chest sign label matches the target storage category.
+  let catLow = cat.toLowerAscii()
+  for l in labels:
+    let low = l.toLowerAscii()
+    if catLow in low: return true
+    case cat
+    of "Wood":
+      if "wood" in low or "log" in low or "plank" in low: return true
+    of "Ore & Stone":
+      if "ore" in low or "stone" in low or "mineral" in low or "cobble" in low: return true
+    of "Food & Crops":
+      if "food" in low or "crop" in low or "farm" in low or "fish" in low: return true
+    of "Tools & Gear":
+      if "tool" in low or "gear" in low or "armor" in low or "weapon" in low: return true
+    of "Misc":
+      if "misc" in low or "general" in low or "other" in low: return true
+    else: discard
+  false
+
+proc findSortDestination(chests: seq[ChestInfo], srcPos: BlockPos, item: string): Option[BlockPos] =
+  ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
+  let cat = classifyItemCategory(item)
+  var bestScore = -1
+  for c in chests:
+    if c.pos == srcPos or isDropoffChest(c): continue
+    # Skip partner half of the same Dropoff double chest.
+    if c.pos.y == srcPos.y and abs(c.pos.x - srcPos.x) + abs(c.pos.z - srcPos.z) == 1: continue
+    if c.items.len >= 26 and c.items.getOrDefault(item) <= 0: continue
+    var sc = 1
+    if labelMatchesCategory(c.labels, cat): sc = 100
+    elif c.items.getOrDefault(item) > 0: sc = 70
+    elif labelMatchesCategory(c.labels, "Misc"): sc = 40
+    elif c.labels.len == 0: sc = 20
+    if sc > bestScore:
+      bestScore = sc
+      result = some(c.pos)
 
 proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "") =
-  ## Start one batched autonomous base-upkeep pass (storage, labels, tool stock, crops).
+  ## Start one batched autonomous base-upkeep pass (dropoff sorting, labels, storage, tools, doors).
   task = BotTask(
     kind: tkBaseUpkeep,
     status: "inspecting base chests and supplies",
     startedTick: view.tick,
-    deadlineTick: view.tick + 2400,
+    deadlineTick: view.tick + 3600,
     upkeepPhase: ukReadIngredients,
     upkeepDoneNotes: @[],
     woodPrefix: view.findAnyWoodPrefix(),
@@ -52,6 +134,8 @@ proc finishUpkeep(task: var BotTask) =
   ## Complete the upkeep pass with an honest summary of actual changes made.
   task.finished = true
   task.ok = true
+  if task.upkeepSortedItems > 0:
+    task.upkeepDoneNotes.add &"sorted {task.upkeepSortedItems} item(s) from Dropoff"
   if task.upkeepClosedDoors > 0:
     task.upkeepDoneNotes.add &"closed {task.upkeepClosedDoors} open door(s)"
   if task.upkeepDoneNotes.len > 0:
@@ -61,27 +145,133 @@ proc finishUpkeep(task: var BotTask) =
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
-  # 1. Label an unlabeled non-empty chest if we are carrying a wooden sign.
-  var carriedSign = ""
-  for entry in view.inventory:
-    if entry.item.endsWith("_sign") and not entry.item.endsWith("_hanging_sign") and entry.count > 0:
-      carriedSign = entry.item
-      break
-  if carriedSign != "":
-    for i in 0 ..< task.chests.len:
-      if task.chests[i].labels.len > 0: continue
-      let cat = inferChestCategory(task.chests[i].items)
-      if cat == "": continue
-      let p = task.chests[i].pos
-      if p in task.skippedTrees: continue
+  # 1. Empty any chest labeled "Dropoff" by sorting items into matching labeled chests.
+  for i in 0 ..< task.chests.len:
+    if not isDropoffChest(task.chests[i]): continue
+    for item, avail in task.chests[i].items:
+      if avail <= 0: continue
+      let dest = findSortDestination(task.chests, task.chests[i].pos, item)
+      if dest.isNone: continue
+      let srcPos = task.chests[i].pos
+      let take = min(64, avail)
+      task.targetChest = some(srcPos)
+      task.upkeepSortDest = dest
+      task.upkeepSortItem = item
+      task.upkeepSortCount = take
+      task.nav = initNav(srcPos.x.float64 + 0.5, srcPos.y.float64, srcPos.z.float64 + 0.5, 3.0)
+      task.status = &"sorting {take} {item} from Dropoff chest"
+      task.upkeepPhase = ukWalkDropoff
+      return
+
+  # 2. Label unlabeled non-empty chests (auto-withdrawing or crafting wooden signs if needed).
+  var unlabeledIdx = -1
+  var unlabeledCat = ""
+  for i in 0 ..< task.chests.len:
+    let p = task.chests[i].pos
+    if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
+    let cat = inferChestCategory(task.chests[i].items)
+    if cat == "": continue
+    unlabeledIdx = i
+    unlabeledCat = cat
+    break
+
+  if unlabeledIdx >= 0:
+    var carriedSign = ""
+    for entry in view.inventory:
+      if entry.item.endsWith("_sign") and not entry.item.endsWith("_hanging_sign") and entry.count > 0:
+        carriedSign = entry.item
+        break
+    if carriedSign != "":
+      let p = task.chests[unlabeledIdx].pos
       task.skippedTrees.add p
       task.targetChest = some(p)
       task.targetItem = carriedSign
-      task.upkeepLabel = cat
+      task.upkeepLabel = unlabeledCat
       task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
-      task.status = &"labeling chest at {p.x}, {p.y}, {p.z} as {cat}"
+      task.status = &"labeling chest at {p.x}, {p.y}, {p.z} as {unlabeledCat}"
       task.upkeepPhase = ukWalkLabel
       return
+    elif not task.upkeepSignChecked:
+      task.upkeepSignChecked = true
+      task.withdrawQueue.setLen(0)
+      task.craftQueue.setLen(0)
+      # 2a. Check if any chest already stores a wooden sign.
+      for c in task.chests:
+        for item, cnt in c.items:
+          if cnt > 0 and item.endsWith("_sign") and not item.endsWith("_hanging_sign"):
+            task.withdrawQueue.add (c.pos, item, min(cnt, 6))
+            break
+        if task.withdrawQueue.len > 0: break
+      if task.withdrawQueue.len > 0:
+        let w = task.withdrawQueue[0]
+        task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+        task.status = &"fetching {w.item} to label chests"
+        task.upkeepPhase = ukWalkWithdrawSign
+        return
+      # 2b. Otherwise craft 3 wooden signs (6 planks + 1 stick) from carried or chest wood.
+      const woodKinds = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
+      for wood in woodKinds:
+        let planks = wood & "_planks"
+        let logs = wood & "_log"
+        let signItem = wood & "_sign"
+        var havePlanks = view.countCarried(planks)
+        var haveLogs = view.countCarried(logs)
+        var haveSticks = view.countCarried("stick")
+        var chestPlanks = 0
+        var chestLogs = 0
+        var chestSticks = 0
+        for c in task.chests:
+          chestPlanks += c.items.getOrDefault(planks)
+          chestLogs += c.items.getOrDefault(logs)
+          chestSticks += c.items.getOrDefault("stick")
+        let needSticks = if haveSticks + chestSticks >= 1: 0 else: 1
+        let needPlanksTotal = 6 + (if needSticks > 0: 2 else: 0)
+        if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < needPlanksTotal:
+          continue
+        # Pull sticks if needed and in chests.
+        if haveSticks < 1 and chestSticks >= 1:
+          for c in task.chests:
+            if c.items.getOrDefault("stick") > 0:
+              task.withdrawQueue.add (c.pos, "stick", min(4, c.items.getOrDefault("stick")))
+              haveSticks += min(4, c.items.getOrDefault("stick"))
+              break
+        # Pull planks from chests.
+        var remPlanks = max(0, needPlanksTotal - havePlanks)
+        if remPlanks > 0:
+          for c in task.chests:
+            if remPlanks <= 0: break
+            let avail = c.items.getOrDefault(planks)
+            if avail > 0:
+              let take = min(remPlanks, avail)
+              task.withdrawQueue.add (c.pos, planks, take)
+              havePlanks += take
+              remPlanks -= take
+        # Pull logs if planks are still short.
+        let logsNeeded = if remPlanks > 0: (remPlanks + 3) div 4 else: 0
+        var remLogs = max(0, logsNeeded - haveLogs)
+        if remLogs > 0:
+          for c in task.chests:
+            if remLogs <= 0: break
+            let avail = c.items.getOrDefault(logs)
+            if avail > 0:
+              let take = min(remLogs, avail)
+              task.withdrawQueue.add (c.pos, logs, take)
+              remLogs -= take
+        if logsNeeded > 0:
+          task.craftQueue.add (planks, logsNeeded)
+        if haveSticks < 1:
+          task.craftQueue.add ("stick", 1)
+        task.craftQueue.add (signItem, 1)
+        task.tablePos = none(BlockPos)
+        if task.withdrawQueue.len > 0:
+          let w = task.withdrawQueue[0]
+          task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+          task.status = &"fetching {w.item} to craft {signItem}"
+          task.upkeepPhase = ukWalkWithdrawSign
+        else:
+          task.status = &"finding crafting table to make {signItem}"
+          task.upkeepPhase = ukFindTable
+        return
 
   # 2. Expand storage if any chest has >= 20 distinct item types or >= 1000 total items and we carry a chest.
   if view.countCarried("chest") > 0:
@@ -192,6 +382,77 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       discard
     planUpkeepStep(task, view)
 
+  of ukTakeDropoff:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    let moved = doc{"moved"}.getInt(0)
+    if task.targetChest.isSome:
+      let srcPos = task.targetChest.get()
+      for i in 0 ..< task.chests.len:
+        if task.chests[i].pos == srcPos:
+          let cur = task.chests[i].items.getOrDefault(task.upkeepSortItem)
+          if moved > 0 and cur > moved:
+            task.chests[i].items[task.upkeepSortItem] = cur - moved
+          else:
+            task.chests[i].items.del(task.upkeepSortItem)
+          break
+    if doc{"ok"}.getBool() and moved > 0 and task.upkeepSortDest.isSome:
+      let dp = task.upkeepSortDest.get()
+      task.upkeepSortCount = moved
+      task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 3.0)
+      task.status = &"storing {moved} {task.upkeepSortItem} in sorted chest"
+      task.upkeepPhase = ukWalkSortChest
+    else:
+      planUpkeepStep(task, view)
+
+  of ukDepositSort:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    let moved = doc{"moved"}.getInt(0)
+    if doc{"ok"}.getBool() and moved > 0:
+      task.upkeepSortedItems += moved
+      if task.upkeepSortDest.isSome:
+        let dp = task.upkeepSortDest.get()
+        for i in 0 ..< task.chests.len:
+          if task.chests[i].pos == dp:
+            task.chests[i].items[task.upkeepSortItem] = task.chests[i].items.getOrDefault(task.upkeepSortItem) + moved
+            break
+    planUpkeepStep(task, view)
+
+  of ukWithdrawSign:
+    if task.withdrawQueue.len > 0:
+      task.withdrawQueue.delete(0)
+    if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+      task.upkeepPhase = ukWalkWithdrawSign
+    elif task.craftQueue.len > 0:
+      task.upkeepPhase = ukFindTable
+    else:
+      planUpkeepStep(task, view)
+
+  of ukFindTable:
+    var best: Option[BlockPos]
+    var bestD = 1e9
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for b in doc["rows"]:
+          let p: BlockPos = (b{"x"}.getInt(), b{"y"}.getInt(), b{"z"}.getInt())
+          let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+          if d < bestD:
+            bestD = d
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isSome:
+      task.tablePos = best
+      let tp = best.get()
+      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
+      task.status = "walking to crafting table to make chest signs"
+      task.upkeepPhase = ukWalkTable
+    else:
+      task.craftQueue.setLen(0)
+      planUpkeepStep(task, view)
+
   of ukPlaceSign:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
@@ -202,6 +463,12 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
   of ukWriteSign:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
+      if task.targetChest.isSome:
+        let cp = task.targetChest.get()
+        for i in 0 ..< task.chests.len:
+          if task.chests[i].pos == cp:
+            task.chests[i].labels.add task.upkeepLabel
+            break
       task.upkeepDoneNotes.add &"labeled chest '{task.upkeepLabel}'"
       task.placeRetries = 0
       planUpkeepStep(task, view)
@@ -240,6 +507,107 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of ukScanOpenDoors:
     outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: 16))
+
+  of ukWalkDropoff:
+    if task.targetChest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let p = task.targetChest.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.upkeepPhase = ukTakeDropoff
+    elif task.nav.failed:
+      planUpkeepStep(task, view)
+
+  of ukTakeDropoff:
+    if task.targetChest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let p = task.targetChest.get()
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{"action": "transfer", "direction": "withdraw",
+      "x": p.x, "y": p.y, "z": p.z,
+      "item": "minecraft:" & task.upkeepSortItem, "count": task.upkeepSortCount}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of ukWalkSortChest:
+    if task.upkeepSortDest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let p = task.upkeepSortDest.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.upkeepPhase = ukDepositSort
+    elif task.nav.failed:
+      planUpkeepStep(task, view)
+
+  of ukDepositSort:
+    if task.upkeepSortDest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let p = task.upkeepSortDest.get()
+    let cnt = min(task.upkeepSortCount, view.countCarried(task.upkeepSortItem))
+    if cnt <= 0:
+      planUpkeepStep(task, view)
+      return
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{"action": "transfer", "direction": "deposit",
+      "x": p.x, "y": p.y, "z": p.z,
+      "item": "minecraft:" & task.upkeepSortItem, "count": cnt}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of ukWalkWithdrawSign:
+    if task.withdrawQueue.len == 0:
+      if task.craftQueue.len > 0: task.upkeepPhase = ukFindTable
+      else: planUpkeepStep(task, view)
+      return
+    let w = task.withdrawQueue[0]
+    let d = dist3(view.x, view.y + EyeHeight, view.z, w.pos.x.float64 + 0.5, w.pos.y.float64 + 0.5, w.pos.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.upkeepPhase = ukWithdrawSign
+    elif task.nav.failed:
+      task.withdrawQueue.delete(0)
+
+  of ukWithdrawSign:
+    if task.withdrawQueue.len == 0:
+      if task.craftQueue.len > 0: task.upkeepPhase = ukFindTable
+      else: planUpkeepStep(task, view)
+      return
+    let w = task.withdrawQueue[0]
+    aimAt(view, w.pos.x.float64 + 0.5, w.pos.y.float64 + 0.5, w.pos.z.float64 + 0.5, input)
+    let req = %*{"action": "transfer", "direction": "withdraw",
+      "x": w.pos.x, "y": w.pos.y, "z": w.pos.z,
+      "item": "minecraft:" & w.item, "count": w.count}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of ukFindTable:
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 32))
+
+  of ukWalkTable:
+    if task.tablePos.isNone:
+      task.craftQueue.setLen(0)
+      planUpkeepStep(task, view)
+      return
+    let tp = task.tablePos.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
+    if d <= 3.8 or stepNav(view, task.nav, input, outQuery):
+      task.upkeepPhase = ukCraftSign
+    elif task.nav.failed:
+      task.craftQueue.setLen(0)
+      planUpkeepStep(task, view)
+
+  of ukCraftSign:
+    if task.craftQueue.len == 0:
+      planUpkeepStep(task, view)
+      return
+    let step = task.craftQueue[0]
+    let id = itemIds.getOrDefault(step.item, 0)
+    if id > 0:
+      input.craft = true
+      input.craftItem = id
+    dec task.craftQueue[0].count
+    if task.craftQueue[0].count <= 0:
+      task.craftQueue.delete(0)
 
   of ukWalkLabel:
     if task.targetChest.isNone:

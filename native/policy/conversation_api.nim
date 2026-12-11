@@ -82,7 +82,7 @@ proc luaNotifyRequester(L: PState): cint {.cdecl.} =
   raise newException(ValueError, "the request reply route is unavailable")
 
 proc luaReply(L: PState): cint {.cdecl.} =
-  ## Request a conversational reply with optional message and activity context.
+  ## Request a conversational reply with optional message, activity context, and explicit recipient channel.
   if L.toString(1).len > 16_384: raise newException(ValueError, "reply hint exceeds size limit")
   if L.toString(2).len > 4096: raise newException(ValueError, "reply message exceeds size limit")
   try:
@@ -91,8 +91,11 @@ proc luaReply(L: PState): cint {.cdecl.} =
     if access notin ["","remember","forget"]: raise newException(ValueError,"invalid memory access")
     let speakerAt=if L.kind(6)==TTABLE: $L.toJson(6) else: ""
     if speakerAt.len>4096: raise newException(ValueError,"speaker observation exceeds size limit")
+    let recipientOverride=if L.gettop()>=7 and L.kind(7)==TSTRING: L.toString(7) else: ""
+    let recipient=if context.recipient.len>0: context.recipient else: recipientOverride
+    let sender=if context.sender.len>0: context.sender else: recipientOverride
     conversation.reply(cur.name, L.toString(1), L.toString(2), L.kind(3) <= TNIL or L.toBool(3),
-      L.toBool(4),context.recipient,context.actor,access,context.sender,cur.memory{"display_name"}.getStr,speakerAt)
+      L.toBool(4),recipient,context.actor,access,sender,cur.memory{"display_name"}.getStr,speakerAt)
   except CatchableError:
     discard
 
