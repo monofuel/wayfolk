@@ -638,10 +638,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let by = floor(view.y).int
     let bz = floor(view.z).int
     if task.mineAscending:
-      # Stop ascending only once we reach genuine surface elevation (by >= 70) with open sky above!
+      # Stop ascending only once we reach genuine surface elevation (by >= 70) with full open sky above!
       var openSky = by >= 70
       if openSky:
-        for dy in 1..4:
+        for dy in 1..8:
           if not isAirLike(blocks.getOrDefault((bx, by + dy, bz))):
             openSky = false
             break
@@ -1176,7 +1176,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let nx = bx + task.mineDirX
     let ny = if task.mineAscending or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
-    let box = &"{nx - 1},{ny - 1},{nz - 1},{nx + 1},{ny + 3},{nz + 1}"
+    let topY = if task.mineAscending: ny + 8 else: ny + 3
+    let box = &"{nx - 1},{ny - 1},{nz - 1},{nx + 1},{topY},{nz + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnShaftBridge:
