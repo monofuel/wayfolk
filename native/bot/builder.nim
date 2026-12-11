@@ -458,6 +458,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   of bsWithdraw:
     if task.withdrawQueue.len > 0:
+      if task.withdrawQueue[0].count > 64:
+        task.withdrawQueue[0].count -= 64
+        return
       task.withdrawQueue.delete(0)
     if task.withdrawQueue.len > 0:
       let nextW = task.withdrawQueue[0]
@@ -635,15 +638,26 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
     let ed = entranceDir(facing)
     sx = tx.float64 + 0.5 + ed.dx.float64 * 1.8
     sz = tz.float64 + 0.5 + ed.dz.float64 * 1.8
+  elif cell.dy >= 4 and bp.width >= 7 and bp.depth >= 7:
+    # High roof / battlement / parapet torch cells on large buildings: stand inside on the dy=0 floor
+    # (feet at origin.y + 1, eyes at origin.y + 2.62) so dy=4..5 stays within ~3.2-block reach!
+    sx = clamp(tx.float64 + 0.5, origin.x.float64 + 1.5, (origin.x + bp.width).float64 - 1.5)
+    sz = clamp(tz.float64 + 0.5, origin.z.float64 + 1.5, (origin.z + bp.depth).float64 - 1.5)
+    return (sx, float64(origin.y + 1), sz)
   elif cell.dz <= 0: sz = origin.z.float64 - 1.1
   elif cell.dz >= bp.depth - 1: sz = (origin.z + bp.depth).float64 + 1.1
   elif cell.dx <= 0: sx = origin.x.float64 - 1.1
   elif cell.dx >= bp.width - 1: sx = (origin.x + bp.width).float64 + 1.1
   else:
     # Interior cell (floor, furniture, interior roof): stand cleanly inside the room near the cell
-    # so even 7x5x7 enchanting_building roofs stay within 2.8-block reach!
+    # without stepping on top of dy=0..1 cells we are about to place.
     sx = clamp(tx.float64 + 0.5, origin.x.float64 + 1.5, (origin.x + bp.width).float64 - 1.5)
     sz = clamp(tz.float64 + 0.5, origin.z.float64 + 1.5, (origin.z + bp.depth).float64 - 1.5)
+    if cell.dy <= 1 and abs(sx - (tx.float64 + 0.5)) < 1.0 and abs(sz - (tz.float64 + 0.5)) < 1.0:
+      if cell.dx <= bp.width div 2:
+        sx = min((origin.x + bp.width).float64 - 1.5, tx.float64 + 2.0)
+      else:
+        sx = max(origin.x.float64 + 1.5, tx.float64 - 1.0)
     if bp.width <= 5 and bp.depth <= 5:
       let ec = entranceCenter(bp, facing)
       let ed = entranceDir(facing)

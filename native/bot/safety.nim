@@ -133,12 +133,12 @@ proc handleExtinguishReply*(task: var BotTask, view: ActorView, kind, reply: str
         finishExtinguish(task, true, "Escaped fire/lava in the Nether.")
       return
 
-    if view.hasNearWater:
-      task.status = "jumping into nearby water to extinguish fire"
-      task.extPhase = exJumpWater
-    elif view.findSlot("water_bucket") >= 0 and view.onGround:
+    if view.findSlot("water_bucket") >= 0:
       task.status = "pouring water bucket at feet to extinguish fire"
       task.extPhase = exPourBucket
+    elif view.hasNearWater:
+      task.status = "jumping into nearby water to extinguish fire"
+      task.extPhase = exJumpWater
     else:
       task.extPhase = exFindWater
 
@@ -201,7 +201,7 @@ proc stepExtinguish*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of exScoopBucket:
     inc task.extWaitTicks
-    if task.extWaitTicks < 4:
+    if task.extWaitTicks < 4 or (view.inFire and task.extWaitTicks < 12):
       return
     if task.extWaterPlaced.isNone:
       finishExtinguish(task, true, "Extinguished fire with water bucket.")
@@ -333,28 +333,36 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
 
 proc startEscapePit*(task: var BotTask, view: ActorView, recipient = "") =
   ## Carve a 1-block natural stair step out of a >=2-block-deep pit and hop up onto the ledge.
+  let fx = floor(view.x).int
+  let fy = floor(view.y).int
+  let fz = floor(view.z).int
   task = BotTask(
     kind: tkEscapePit,
     status: "climbing out of a pit",
     startedTick: view.tick,
     deadlineTick: view.tick + 260,
-    targetPos: (floor(view.x).int + view.pitEscapeDx, floor(view.y).int + 1, floor(view.z).int + view.pitEscapeDz),
+    targetPos: (fx + view.pitEscapeDx, fy + 1, fz + view.pitEscapeDz),
+    origin: (view.pitEscapeDx, fy, view.pitEscapeDz),
     chopTicks: 0,
     replyRecipient: recipient
   )
 
 proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
-  ## Advance pit escape by one tick: mine natural blocking step blocks (dy=1, dy=2), then jump onto the ledge.
+  ## Advance pit escape by one tick: mine natural blocking step blocks (dy=1, dy=2), then jump onto the surface rim.
   if view.tick >= task.deadlineTick:
     task.finished = true
     task.ok = not view.inPit
     task.message = if not view.inPit: "Climbed out of the pit." else: "Could not climb out of this pit."
     return
   if not view.inPit:
-    # Step forward slightly onto the cleared ledge before finishing.
-    let dx = (task.targetPos.x.float64 + 0.5) - view.x
-    let dz = (task.targetPos.z.float64 + 0.5) - view.z
-    if hypot(dx, dz) > 0.45 and task.pickupTicks < 18:
+    # Step onto the carved ledge and continue one more step in the escape direction so we clear the pit rim.
+    let stepDx = if task.origin.x != 0 or task.origin.z != 0: task.origin.x else: 0
+    let stepDz = if task.origin.x != 0 or task.origin.z != 0: task.origin.z else: 0
+    let goalX = task.targetPos.x.float64 + stepDx.float64 + 0.5
+    let goalZ = task.targetPos.z.float64 + stepDz.float64 + 0.5
+    let dx = goalX - view.x
+    let dz = goalZ - view.z
+    if hypot(dx, dz) > 0.55 and task.pickupTicks < 36:
       inc task.pickupTicks
       input.yaw = radToDeg(arctan2(-dx, dz)).float32
       input.forward = 1.0'f32

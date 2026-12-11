@@ -184,4 +184,84 @@ public final class WayfolkTownUpkeepTests {
             helper.succeed();
         });
     }
+
+    @GameTest(template = "empty32x16", batch = "town_vault", timeoutTicks = 3600)
+    public static void buildStoneStorageHall(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(6, 2, 6));
+        flatFloor(helper, origin, 14, 14);
+        BlockPos tablePos = origin.offset(-2, 0, 4);
+        helper.getLevel().setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+
+        String name = "VaultFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(-2, 0, 2));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.STONE, 64));
+        folk.getInventory().add(new ItemStack(Items.STONE, 64));
+        folk.getInventory().add(new ItemStack(Items.STONE, 64));
+        folk.getInventory().add(new ItemStack(Items.STONE, 64));
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_LOG, 48));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 16));
+        folk.getInventory().add(new ItemStack(Items.FURNACE, 1));
+
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.build('stone_storage_hall', %d, %d, %d)",
+                origin.getX(), origin.getY(), origin.getZ());
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+            if (!"true".equals(res)) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("bot.build('stone_storage_hall') failed: " + res);
+            }
+        });
+
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable checkDone = () -> {
+            if (done.get()) return;
+            int stoneBricks = 0;
+            int chests = 0;
+            int torches = 0;
+            int tables = 0;
+            for (int dx = 0; dx < 9; dx++) {
+                for (int dy = 0; dy < 7; dy++) {
+                    for (int dz = 0; dz < 9; dz++) {
+                        var st = helper.getLevel().getBlockState(origin.offset(dx, dy, dz));
+                        if (st.is(Blocks.STONE_BRICKS)) stoneBricks++;
+                        else if (st.is(Blocks.CHEST)) chests++;
+                        else if (st.is(Blocks.TORCH) || st.is(Blocks.WALL_TORCH)) torches++;
+                        else if (st.is(Blocks.CRAFTING_TABLE)) tables++;
+                    }
+                }
+            }
+            if (stoneBricks >= 180 && chests >= 12 && torches >= 8 && tables >= 1) {
+                done.set(true);
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
+            }
+        };
+
+        helper.onEachTick(() -> {
+            if ((helper.getTick() % 20) == 0) checkDone.run();
+        });
+
+        helper.runAfterDelay(3500, () -> {
+            if (done.get()) return;
+            int stoneBricks = 0, chests = 0, torches = 0, tables = 0;
+            for (int dx = 0; dx < 9; dx++) {
+                for (int dy = 0; dy < 7; dy++) {
+                    for (int dz = 0; dz < 9; dz++) {
+                        var st = helper.getLevel().getBlockState(origin.offset(dx, dy, dz));
+                        if (st.is(Blocks.STONE_BRICKS)) stoneBricks++;
+                        else if (st.is(Blocks.CHEST)) chests++;
+                        else if (st.is(Blocks.TORCH) || st.is(Blocks.WALL_TORCH)) torches++;
+                        else if (st.is(Blocks.CRAFTING_TABLE)) tables++;
+                    }
+                }
+            }
+            String taskInfo = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                "local t = bot.task() or {}; return tostring(t.kind)..':'..tostring(t.status)..':'..tostring(t.message)");
+            Folks.despawn(helper.getLevel().getServer(), name);
+            helper.fail("stone_storage_hall incomplete: stoneBricks=" + stoneBricks
+                + " chests=" + chests + " torches=" + torches + " tables=" + tables + " task=" + taskInfo);
+        });
+    }
 }

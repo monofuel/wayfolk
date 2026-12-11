@@ -237,4 +237,47 @@ public final class WayfolkSurvivalSkillsTests {
             helper.succeed();
         });
     }
+
+    @GameTest(template = "empty16", batch = "skills", timeoutTicks = 260)
+    public static void escapeTwoDeepDirtPit(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(3, 2, 3));
+        // Solid stone foundation + 2-block-thick dirt plateau (surface at y=+2) with a 1x1 pit at center (dx=3, dz=3).
+        for (int dx = 0; dx <= 6; dx++) {
+            for (int dz = 0; dz <= 6; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                boolean isPit = (dx == 3 && dz == 3);
+                for (int dy = 0; dy <= 1; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz),
+                        isPit ? Blocks.AIR.defaultBlockState() : Blocks.DIRT.defaultBlockState(), 3);
+                }
+                for (int dy = 2; dy <= 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+
+        String name = "PitFolk";
+        BlockPos pitBottom = origin.offset(3, 0, 3);
+        FolkPlayer folk = spawnAt(helper, name, pitBottom);
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.IRON_SHOVEL, 1));
+
+        double surfaceY = origin.getY() + 2.0;
+        AtomicBoolean escaped = new AtomicBoolean(false);
+
+        helper.onEachTick(() -> {
+            if (!escaped.get() && folk.getY() >= surfaceY - 0.1) {
+                escaped.set(true);
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
+            }
+        });
+
+        helper.runAfterDelay(240, () -> {
+            if (escaped.get()) return;
+            double fy = folk.getY();
+            Folks.despawn(helper.getLevel().getServer(), name);
+            helper.fail("expected PitFolk to detect inPit and carve stair out to y>=" + surfaceY + " (finalY=" + fy + ")");
+        });
+    }
 }

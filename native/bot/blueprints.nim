@@ -299,35 +299,35 @@ proc stoneStorageHallBlueprint*(wood = "spruce"): Blueprint =
   result.sortBlueprint()
 
 proc fortressKeepBlueprint*(wood = "spruce"): Blueprint =
-  ## Build a 9x7x9 fireproof medieval stone-brick castle keep with cobblestone buttresses,
+  ## Build a 9x6x9 fireproof medieval stone-brick castle keep with cobblestone buttresses,
   ## arrow-slit windows, heavy doorway, crafting/furnace/4 storage chests, and crenellated lit parapet roof.
   let door = wood & "_door"
-  result = Blueprint(name: "fortress_keep", width: 9, height: 7, depth: 9)
+  result = Blueprint(name: "fortress_keep", width: 9, height: 6, depth: 9)
   for dx in 0..8:
     for dz in 0..8:
       let rim = dx == 0 or dx == 8 or dz == 0 or dz == 8
       result.addCell(dx, 0, dz, if rim: "cobblestone" else: "stone_bricks")
-  for dy in 1..4:
+  for dy in 1..3:
     for dx in 0..8:
       for dz in 0..8:
         let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
         if not edge: continue
         if dz == 0 and dx == 4 and dy in 1..2: continue
-        if dy == 3 and (dx == 0 or dx == 8) and dz in [2, 4, 6]: continue
-        if dy == 3 and (dz == 0 or dz == 8) and dx in [2, 6]: continue
+        if dy == 2 and (dx == 0 or dx == 8) and dz in [2, 4, 6]: continue
+        if dy == 2 and (dz == 0 or dz == 8) and dx in [2, 6]: continue
         let pillar = (dx in [0, 8] and dz in [0, 8]) or (dy == 1 and (dx in [0, 8] or dz in [0, 8]))
         result.addCell(dx, dy, dz, if pillar: "cobblestone" else: "stone_bricks")
   for dx in 0..8:
     for dz in 0..8:
-      result.addCell(dx, 5, dz, "stone_bricks")
+      result.addCell(dx, 4, dz, "stone_bricks")
   for dx in 0..8:
     for dz in 0..8:
       let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
       if not edge: continue
       if (dx == 0 or dx == 8) and (dz == 0 or dz == 8):
-        result.addCell(dx, 6, dz, "torch")
+        result.addCell(dx, 5, dz, "torch")
       elif (dx + dz) mod 2 == 0:
-        result.addCell(dx, 6, dz, "stone_bricks")
+        result.addCell(dx, 5, dz, "stone_bricks")
   result.addCell(4, 1, 0, door, "south")
   result.addCell(1, 1, 6, "crafting_table")
   result.addCell(1, 1, 7, "furnace", "east")
