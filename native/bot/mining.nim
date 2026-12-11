@@ -494,7 +494,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
           if p in task.skippedTrees: continue
-          if task.mineUnderground and abs(p.y - byNow) > 8:
+          if task.mineUnderground and abs(p.y - byNow) > 3:
             # Don't waste time pacing on the surface trying to walk through solid rock to deep veins/cobwebs!
             # Record their depth so our staircase digs straight down to them.
             if p.y >= -58 and p.y <= 60:
@@ -1088,9 +1088,30 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.chopTicks = 0
       task.minePhase = mnMine
     elif task.nav.failed:
-      task.skippedTrees.add p
-      inc task.candidateIdx
-      task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
+      if task.mineUnderground and p.y >= -58 and p.y <= 60 and floor(view.y).int <= 64:
+        # Target vein/cobweb is behind solid rock underground: tunnel straight toward it!
+        let bx = floor(view.x).int
+        let by = floor(view.y).int
+        let bz = floor(view.z).int
+        let dx = p.x - bx
+        let dz = p.z - bz
+        if abs(dx) >= abs(dz) and dx != 0:
+          task.mineDirX = (if dx > 0: 1 else: -1)
+          task.mineDirZ = 0
+        elif dz != 0:
+          task.mineDirX = 0
+          task.mineDirZ = (if dz > 0: 1 else: -1)
+        task.mineTargetY = clamp(p.y, -58, 60)
+        if task.mineWaypoints.len == 0:
+          task.mineWaypoints = @[(bx, by, bz)]
+        task.mineTurns = 0
+        task.mineBypassSteps = 0
+        task.minePhase = mnShaftCheck
+        task.status = &"tunneling toward {task.mineDropItem} at {p.x}, {p.y}, {p.z}"
+      else:
+        task.skippedTrees.add p
+        inc task.candidateIdx
+        task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
 
   of mnMine:
     let p = task.targetPos
