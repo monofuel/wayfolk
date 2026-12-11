@@ -74,6 +74,13 @@ type
     waitingPath*: bool
     failed*: bool
     failReason*: string
+    openedDoor*: bool
+    openedDoorPos*: BlockPos
+    openedDoorStartX*, openedDoorStartZ*: float64
+    openedDoorTick*: int64
+    closingDoor*: bool
+    closeAimIdx*: int
+    closingTicks*: int
 
   BlueprintCell* = object
     dx*, dy*, dz*: int

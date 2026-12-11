@@ -322,20 +322,28 @@ public final class WayfolkSurvivalSkillsTests {
             }
         });
 
-        AtomicBoolean crossed = new AtomicBoolean(false);
+        BlockPos doorPos = origin.offset(4, 0, 3);
+        AtomicBoolean crossedAndClosed = new AtomicBoolean(false);
         helper.onEachTick(() -> {
-            if (!crossed.get() && folk.getX() >= origin.getX() + 5.5) {
-                crossed.set(true);
-                Folks.despawn(helper.getLevel().getServer(), name);
-                helper.succeed();
+            if (!crossedAndClosed.get() && folk.getX() >= origin.getX() + 5.5) {
+                var doorState = helper.getLevel().getBlockState(doorPos);
+                if (doorState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                        && !doorState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                    crossedAndClosed.set(true);
+                    Folks.despawn(helper.getLevel().getServer(), name);
+                    helper.succeed();
+                }
             }
         });
 
         helper.runAfterDelay(160, () -> {
-            if (crossed.get()) return;
+            if (crossedAndClosed.get()) return;
             double fx = folk.getX();
+            var doorState = helper.getLevel().getBlockState(doorPos);
+            boolean isOpen = doorState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                && doorState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
             Folks.despawn(helper.getLevel().getServer(), name);
-            helper.fail("expected DoorFolk to open closed wooden door and cross x>=" + (origin.getX() + 5.5) + " (finalX=" + fx + ")");
+            helper.fail("expected DoorFolk to open, cross, and close wooden door (x=" + fx + ", doorOpen=" + isOpen + ")");
         });
     }
 }

@@ -8,6 +8,16 @@ const
   EyeHeight* = 1.62
   RepathInterval = 30
   MaxStuckTicks = 60
+  DoorCloseMinDist = 1.15
+  DoorCloseMaxDist = 3.6
+  DoorCloseExpireTicks = 120
+  DoorCloseAimOffsets = [
+    (0.08, 0.50), (0.92, 0.50), (0.50, 0.08), (0.50, 0.92), (0.50, 0.50)
+  ]
+
+proc isInteractiveDoorOrGate(blockName: string): bool =
+  ## True for wooden doors and fence gates that open and close via right-click.
+  (blockName.endsWith("_door") and blockName != "iron_door") or blockName.endsWith("_fence_gate")
 
 proc aimAt*(view: ActorView, x, y, z: float64, input: var ActorInput) =
   ## Aim the actor's eyes directly at a world coordinate.
@@ -61,9 +71,72 @@ proc isCliffDirection*(view: ActorView, dx, dz: float64): bool =
       bestIdx = i
   (view.cliffDirMask and (1'u8 shl bestIdx)) != 0'u8
 
+proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInput): bool =
+  ## Close a door or fence gate the bot just opened once it has walked cleanly to the other side.
+  ## Returns true while taking a brief tick to aim and close it.
+  if not nav.openedDoor:
+    return false
+  let
+    doorCx = nav.openedDoorPos.x.float64 + 0.5
+    doorCy = nav.openedDoorPos.y.float64 + 0.5
+    doorCz = nav.openedDoorPos.z.float64 + 0.5
+    dDoor = dist2(view.x, view.z, doorCx, doorCz)
+  if view.tick - nav.openedDoorTick > DoorCloseExpireTicks or dDoor > 4.5:
+    nav.openedDoor = false
+    nav.closingDoor = false
+    return false
+
+  let
+    vx0 = nav.openedDoorStartX - doorCx
+    vz0 = nav.openedDoorStartZ - doorCz
+    vx1 = view.x - doorCx
+    vz1 = view.z - doorCz
+    crossed = (vx0 * vx1 + vz0 * vz1) < -0.5
+
+  if not nav.closingDoor:
+    if not crossed or dDoor < DoorCloseMinDist or dDoor > DoorCloseMaxDist:
+      return false
+    nav.closingDoor = true
+    nav.closeAimIdx = 0
+    nav.closingTicks = 0
+
+  inc nav.closingTicks
+  if nav.closingTicks > DoorCloseAimOffsets.len * 2 + 2 or dDoor > DoorCloseMaxDist:
+    nav.openedDoor = false
+    nav.closingDoor = false
+    return false
+
+  input.forward = 0.0'f32
+  input.strafe = 0.0'f32
+  input.jump = false
+  input.sprint = false
+  input.sneak = false
+
+  let lockedOn = view.hasLook and
+    view.look.x == nav.openedDoorPos.x and
+    view.look.z == nav.openedDoorPos.z and
+    abs(view.look.y - nav.openedDoorPos.y) <= 1 and
+    isInteractiveDoorOrGate(view.lookBlock)
+
+  if lockedOn and nav.closingTicks >= 2:
+    let (ox, oz) = DoorCloseAimOffsets[nav.closeAimIdx mod DoorCloseAimOffsets.len]
+    aimAt(view, nav.openedDoorPos.x.float64 + ox, doorCy, nav.openedDoorPos.z.float64 + oz, input)
+    input.use = true
+    nav.openedDoor = false
+    nav.closingDoor = false
+    return true
+
+  if nav.closingTicks >= 2:
+    inc nav.closeAimIdx
+  let (ox, oz) = DoorCloseAimOffsets[nav.closeAimIdx mod DoorCloseAimOffsets.len]
+  aimAt(view, nav.openedDoorPos.x.float64 + ox, doorCy, nav.openedDoorPos.z.float64 + oz, input)
+  true
+
 proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     outQuery: var Option[BotQueryReq]): bool =
   ## Advance walking toward nav's target. Returns true when within radius.
+  if stepCloseOpenedDoor(view, nav, input):
+    return false
   let anyY = nav.targetY <= -900.0
   let dHoriz = dist2(view.x, view.z, nav.targetX, nav.targetZ)
   let dVert = if anyY: 0.0 else: abs(view.y - nav.targetY)
@@ -182,9 +255,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     return false
 
   # Automatically open closed wooden doors and fence gates blocking our path.
-  if view.hasLook and (view.blocked or nav.stuckTicks >= 2) and
-      ((view.lookBlock.endsWith("_door") and view.lookBlock != "iron_door") or
-       view.lookBlock.endsWith("_fence_gate")):
+  if view.hasLook and (view.blocked or nav.stuckTicks >= 2) and isInteractiveDoorOrGate(view.lookBlock):
     let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
       view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
     if dDoor <= 2.6:
@@ -193,6 +264,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       input.sprint = false
       if (view.tick mod 12) == 0:
         input.use = true
+        nav.openedDoor = true
+        nav.openedDoorPos = view.look
+        nav.openedDoorStartX = view.x
+        nav.openedDoorStartZ = view.z
+        nav.openedDoorTick = view.tick
+        nav.closingDoor = false
       return false
 
   # Jump over 1-block rises or horizontal collisions, and swim upward continuously when in water.
