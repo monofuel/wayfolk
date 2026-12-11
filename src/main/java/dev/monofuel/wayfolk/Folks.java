@@ -89,7 +89,7 @@ public final class Folks {
             ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
             if (player != null && !(player instanceof FolkPlayer)) {
                 player.displayClientMessage(
-                    Component.literal(THINKING_SPINNER[0] + " " + display + " is thinking…").withStyle(ChatFormatting.GOLD), true);
+                    Component.literal(THINKING_SPINNER[0] + " Waiting for " + display + "…").withStyle(ChatFormatting.GOLD), true);
             }
         }
     }
@@ -144,8 +144,20 @@ public final class Folks {
                 player.displayClientMessage(Component.empty(), true);
                 continue;
             }
-            player.displayClientMessage(
-                Component.literal(frame + " " + entry.getValue().botName() + " is thinking…").withStyle(ChatFormatting.GOLD), true);
+            long elapsedSec = Math.max(0L, (now - entry.getValue().startedAtMs()) / 1000L);
+            String label;
+            ChatFormatting color;
+            if (elapsedSec >= 15L) {
+                label = frame + " Still waiting for first token (" + elapsedSec + "s — model may be stalled)";
+                color = ChatFormatting.RED;
+            } else if (elapsedSec >= 5L) {
+                label = frame + " Waiting for first token (" + elapsedSec + "s)…";
+                color = ChatFormatting.YELLOW;
+            } else {
+                label = frame + " Waiting for " + entry.getValue().botName() + "…";
+                color = ChatFormatting.GOLD;
+            }
+            player.displayClientMessage(Component.literal(label).withStyle(color), true);
         }
     }
 

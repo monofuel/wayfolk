@@ -13,7 +13,7 @@ export FolkReply, SpeechChunk, OfferedActions, StorageTurn, ChatState, newHook, 
 
 const
   DefaultReasoning = ""
-  HistoryLines = 20
+  HistoryLines = 10
   ChatContextVersion = 3
 
 var
@@ -114,7 +114,7 @@ proc rememberAgentTools*(folk, recipient: string, evidence: ToolExchangeMessages
       let route=folk & ":" & recipient
       var history=toolHistory.getOrDefault(route)
       history.add ToolExchange(priorAt:queuedAt,reply:line,pairs:evidence)
-      if history.len>4: history.delete(0)
+      if history.len>2: history.delete(0)
       toolHistory[route]=history
 
 proc workerLoop(cfg: WorkerConfig) {.thread.} =

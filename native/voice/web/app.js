@@ -44,6 +44,31 @@ function show(name) {
   for (const id of ["waiting", "expired", "paired"]) $(id).hidden = id !== name;
 }
 
+let waitTimer = null;
+let waitStartedAt = 0;
+
+function clearWaitTimer() {
+  if (waitTimer) {
+    clearInterval(waitTimer);
+    waitTimer = null;
+  }
+  waitStartedAt = 0;
+}
+
+function startWaitTimer(botName) {
+  clearWaitTimer();
+  waitStartedAt = Date.now();
+  status("Waiting for " + botName + "…", true);
+  waitTimer = setInterval(() => {
+    const sec = Math.floor((Date.now() - waitStartedAt) / 1000);
+    if (sec >= 15) {
+      status("Still waiting for first token (" + sec + "s — model may be stalled)", true);
+    } else if (sec >= 5) {
+      status("Waiting for first token (" + sec + "s)…", true);
+    }
+  }, 1000);
+}
+
 function status(text, busy = false) {
   $("status").textContent = text || "";
   const sp = $("spinner");
@@ -182,26 +207,31 @@ function onMessage(event) {
     return;
   }
   const message = JSON.parse(event.data);
-  if (message.type === "state") applyState(message);
+  if (message.type === "state") { clearWaitTimer(); applyState(message); }
   else if (message.type === "heard") {
     if (message.text) {
       log("you", "You: " + message.text);
       const botName = ($("bot") && $("bot").textContent) || "AI";
-      status(botName + " is thinking…", true);
+      startWaitTimer(botName);
     } else {
+      clearWaitTimer();
       status("I didn't catch that.");
     }
   } else if (message.type === "reply") {
+    clearWaitTimer();
     log("bot", message.bot + ": " + message.text);
     status("");
   } else if (message.type === "audio") {
+    clearWaitTimer();
     audioEpoch = message.epoch;
     audioFormat = message.format || "wav";
     audioSampleRate = message.sampleRate || 24000;
   } else if (message.type === "status") {
+    clearWaitTimer();
     if (message.status === "transcribing") status("Transcribing…", true);
     else status(message.status, !!message.status);
   } else if (message.type === "error") {
+    clearWaitTimer();
     log("note", message.error);
     status("");
   }

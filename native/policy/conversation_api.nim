@@ -111,6 +111,7 @@ proc readOfferedActions(L: PState, index: cint): conversation.OfferedActions =
       raise newException(ValueError, "action names and descriptions must be strings")
     result.descriptions[L.toString(-2)] = L.toString(-1)
     L.pop()
+  result.descriptions.sort(proc(a, b: (string, string)): int = cmp(a[0], b[0]))
 
 proc luaAgentTurn(L: PState): cint {.cdecl.} =
   ## Enqueue one agent turn bound to the authenticated pending chat.
