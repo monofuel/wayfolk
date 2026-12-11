@@ -1,7 +1,7 @@
 ## Survival walking, aiming, and Minecraft path-following controller.
 
 import
-  std/[json, math, options],
+  std/[json, math, options, strutils],
   ./types
 
 const
@@ -180,6 +180,20 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     input.jump = true
     input.forward = 0.0'f32
     return false
+
+  # Automatically open closed wooden doors and fence gates blocking our path.
+  if view.hasLook and (view.blocked or nav.stuckTicks >= 2) and
+      ((view.lookBlock.endsWith("_door") and view.lookBlock != "iron_door") or
+       view.lookBlock.endsWith("_fence_gate")):
+    let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
+      view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
+    if dDoor <= 2.6:
+      aimAt(view, view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5, input)
+      input.sneak = false
+      input.sprint = false
+      if (view.tick mod 12) == 0:
+        input.use = true
+      return false
 
   # Jump over 1-block rises or horizontal collisions, and swim upward continuously when in water.
   if view.inWater:
