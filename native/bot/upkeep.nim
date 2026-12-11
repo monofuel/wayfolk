@@ -52,10 +52,12 @@ proc finishUpkeep(task: var BotTask) =
   ## Complete the upkeep pass with an honest summary of actual changes made.
   task.finished = true
   task.ok = true
+  if task.upkeepClosedDoors > 0:
+    task.upkeepDoneNotes.add &"closed {task.upkeepClosedDoors} open door(s)"
   if task.upkeepDoneNotes.len > 0:
     task.message = "Base upkeep done: " & task.upkeepDoneNotes.join("; ") & "."
   else:
-    task.message = "Checked base storage, tools, and labels—everything looks in good shape."
+    task.message = "Checked base storage, tools, doors, and labels—everything looks in good shape."
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
@@ -118,6 +120,20 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       task.upkeepPhase = ukCraftTool
       return
 
+  # 4. Close any wooden base doors left open nearby (excluding plate-controlled doors).
+  while task.upkeepOpenDoors.len > 0:
+    let dp = task.upkeepOpenDoors[0]
+    task.upkeepOpenDoors.delete(0)
+    if dp in task.skippedTrees: continue
+    task.skippedTrees.add dp
+    task.targetPos = dp
+    task.upkeepDoorAimIdx = 0
+    task.upkeepDoorTicks = 0
+    task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.2)
+    task.status = &"closing open door at {dp.x}, {dp.y}, {dp.z}"
+    task.upkeepPhase = ukWalkCloseDoor
+    return
+
   finishUpkeep(task)
 
 proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string) =
@@ -159,6 +175,19 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
             if task.chests[i].pos == pos:
               task.chests[i].labels = labels
               break
+    except CatchableError:
+      discard
+    task.upkeepPhase = ukScanOpenDoors
+
+  of ukScanOpenDoors:
+    task.upkeepOpenDoors.setLen(0)
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"openDoorPositions"} != nil and doc["openDoorPositions"].kind == JArray:
+        for entry in doc["openDoorPositions"]:
+          let dp: BlockPos = (entry{"x"}.getInt(), entry{"y"}.getInt(), entry{"z"}.getInt())
+          if dp notin task.skippedTrees:
+            task.upkeepOpenDoors.add dp
     except CatchableError:
       discard
     planUpkeepStep(task, view)
@@ -208,6 +237,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of ukReadLabels:
     outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+
+  of ukScanOpenDoors:
+    outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: 16))
 
   of ukWalkLabel:
     if task.targetChest.isNone:
@@ -289,3 +321,40 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.craftItem = id
       task.upkeepDoneNotes.add &"crafted replacement {task.targetItem}"
     planUpkeepStep(task, view)
+
+  of ukWalkCloseDoor:
+    let dp = task.targetPos
+    let d = dist2(view.x, view.z, dp.x.float64 + 0.5, dp.z.float64 + 0.5)
+    if (d <= 2.6 and d >= 0.9) or stepNav(view, task.nav, input, outQuery):
+      task.upkeepDoorAimIdx = 0
+      task.upkeepDoorTicks = 0
+      task.upkeepPhase = ukCloseDoor
+    elif task.nav.failed:
+      planUpkeepStep(task, view)
+
+  of ukCloseDoor:
+    let dp = task.targetPos
+    if hasAdjacentPressurePlate(view, dp):
+      planUpkeepStep(task, view)
+      return
+    inc task.upkeepDoorTicks
+    if task.upkeepDoorTicks > DoorCloseAimOffsets.len * 2 + 2:
+      planUpkeepStep(task, view)
+      return
+    input.forward = 0.0'f32
+    input.strafe = 0.0'f32
+    input.sneak = false
+    input.sprint = false
+    let lockedOn = view.hasLook and view.look.x == dp.x and view.look.z == dp.z and
+      abs(view.look.y - dp.y) <= 1 and isInteractiveDoorOrGate(view.lookBlock)
+    if lockedOn and task.upkeepDoorTicks >= 2:
+      let (ox, oy, oz) = DoorCloseAimOffsets[task.upkeepDoorAimIdx mod DoorCloseAimOffsets.len]
+      aimAt(view, dp.x.float64 + ox, dp.y.float64 + oy, dp.z.float64 + oz, input)
+      input.use = true
+      inc task.upkeepClosedDoors
+      planUpkeepStep(task, view)
+      return
+    if task.upkeepDoorTicks >= 2:
+      inc task.upkeepDoorAimIdx
+    let (ox, oy, oz) = DoorCloseAimOffsets[task.upkeepDoorAimIdx mod DoorCloseAimOffsets.len]
+    aimAt(view, dp.x.float64 + ox, dp.y.float64 + oy, dp.z.float64 + oz, input)

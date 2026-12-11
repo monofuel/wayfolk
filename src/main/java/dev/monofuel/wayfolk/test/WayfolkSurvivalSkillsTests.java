@@ -346,4 +346,177 @@ public final class WayfolkSurvivalSkillsTests {
             helper.fail("expected DoorFolk to open, cross, and close wooden door (x=" + fx + ", doorOpen=" + isOpen + ")");
         });
     }
+
+    @GameTest(template = "empty16", batch = "skills_door_iron", timeoutTicks = 200)
+    public static void openIronDoorWithButton(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx <= 8; dx++) {
+            for (int dz = 0; dz <= 6; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 4; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        for (int dz = 0; dz <= 6; dz++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                if (dz == 3 && dy <= 1) continue;
+                helper.getLevel().setBlock(origin.offset(4, dy, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        var lowerDoor = Blocks.IRON_DOOR.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+            .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false)
+            .setValue(net.minecraft.world.level.block.DoorBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER);
+        var upperDoor = lowerDoor.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        helper.getLevel().setBlock(origin.offset(4, 0, 3), lowerDoor, 3);
+        helper.getLevel().setBlock(origin.offset(4, 1, 3), upperDoor, 3);
+        var button = Blocks.STONE_BUTTON.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.ButtonBlock.FACING, net.minecraft.core.Direction.WEST)
+            .setValue(net.minecraft.world.level.block.ButtonBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.WALL);
+        helper.getLevel().setBlock(origin.offset(3, 1, 2), button, 3);
+
+        String name = "IronDoorFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 3));
+        if (folk == null) return;
+
+        BlockPos target = origin.offset(7, 0, 3);
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.goto_pos(%d, %d, %d, 1.0)", target.getX(), target.getY(), target.getZ());
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+        });
+
+        AtomicBoolean crossed = new AtomicBoolean(false);
+        helper.onEachTick(() -> {
+            if (!crossed.get() && folk.getX() >= origin.getX() + 5.5) {
+                crossed.set(true);
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
+            }
+        });
+
+        helper.runAfterDelay(180, () -> {
+            if (crossed.get()) return;
+            double fx = folk.getX();
+            Folks.despawn(helper.getLevel().getServer(), name);
+            helper.fail("expected IronDoorFolk to press stone button and cross iron door (finalX=" + fx + ")");
+        });
+    }
+
+    @GameTest(template = "empty16", batch = "skills_door_plate", timeoutTicks = 200)
+    public static void pressurePlateDoorAndFloorTrapdoor(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx <= 9; dx++) {
+            for (int dz = 0; dz <= 6; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 4; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        // Closed floor trapdoor bridge at (2, -1, 3) that must NOT be flipped open underfoot.
+        BlockPos bridgePos = origin.offset(2, -1, 3);
+        var bridge = Blocks.SPRUCE_TRAPDOOR.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.TrapDoorBlock.HALF, net.minecraft.world.level.block.state.properties.Half.TOP)
+            .setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, false);
+        helper.getLevel().setBlock(bridgePos, bridge, 3);
+
+        // Dividing wall at dx=5 with wooden door flanked by oak pressure plates.
+        for (int dz = 0; dz <= 6; dz++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                if (dz == 3 && dy <= 1) continue;
+                helper.getLevel().setBlock(origin.offset(5, dy, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        BlockPos doorPos = origin.offset(5, 0, 3);
+        var lowerDoor = Blocks.SPRUCE_DOOR.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+            .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false)
+            .setValue(net.minecraft.world.level.block.DoorBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER);
+        var upperDoor = lowerDoor.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        helper.getLevel().setBlock(doorPos, lowerDoor, 3);
+        helper.getLevel().setBlock(origin.offset(5, 1, 3), upperDoor, 3);
+        helper.getLevel().setBlock(origin.offset(4, 0, 3), Blocks.OAK_PRESSURE_PLATE.defaultBlockState(), 3);
+        helper.getLevel().setBlock(origin.offset(6, 0, 3), Blocks.OAK_PRESSURE_PLATE.defaultBlockState(), 3);
+
+        String name = "PlateDoorFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 3));
+        if (folk == null) return;
+
+        BlockPos target = origin.offset(8, 0, 3);
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format("return bot.goto_pos(%d, %d, %d, 0.8)", target.getX(), target.getY(), target.getZ());
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+        });
+
+        AtomicBoolean done = new AtomicBoolean(false);
+        helper.runAfterDelay(150, () -> {
+            if (done.get()) return;
+            done.set(true);
+            double fx = folk.getX();
+            var dState = helper.getLevel().getBlockState(doorPos);
+            boolean doorOpen = dState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                && dState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
+            var bState = helper.getLevel().getBlockState(bridgePos);
+            boolean bridgeOpen = bState.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock
+                && bState.getValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN);
+            Folks.despawn(helper.getLevel().getServer(), name);
+            if (fx >= origin.getX() + 6.8 && !doorOpen && !bridgeOpen) {
+                helper.succeed();
+            } else {
+                helper.fail("plate/bridge check failed: x=" + fx + " doorOpen=" + doorOpen + " bridgeOpen=" + bridgeOpen);
+            }
+        });
+    }
+
+    @GameTest(template = "empty16", batch = "skills_door_upkeep", timeoutTicks = 200)
+    public static void baseUpkeepClosesOpenDoor(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = 0; dx <= 8; dx++) {
+            for (int dz = 0; dz <= 6; dz++) {
+                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 4; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        BlockPos doorPos = origin.offset(5, 0, 3);
+        var lowerDoor = Blocks.SPRUCE_DOOR.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+            .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true)
+            .setValue(net.minecraft.world.level.block.DoorBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER);
+        var upperDoor = lowerDoor.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        helper.getLevel().setBlock(doorPos, lowerDoor, 3);
+        helper.getLevel().setBlock(origin.offset(5, 1, 3), upperDoor, 3);
+
+        String name = "UpkeepDoorFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 3));
+        if (folk == null) return;
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.base_upkeep()");
+        });
+
+        AtomicBoolean closed = new AtomicBoolean(false);
+        helper.onEachTick(() -> {
+            if (!closed.get()) {
+                var dState = helper.getLevel().getBlockState(doorPos);
+                if (dState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                        && !dState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                    closed.set(true);
+                    Folks.despawn(helper.getLevel().getServer(), name);
+                    helper.succeed();
+                }
+            }
+        });
+
+        helper.runAfterDelay(180, () -> {
+            if (closed.get()) return;
+            Folks.despawn(helper.getLevel().getServer(), name);
+            helper.fail("expected UpkeepDoorFolk base_upkeep() to close the open spruce door");
+        });
+    }
 }

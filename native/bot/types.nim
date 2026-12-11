@@ -26,6 +26,20 @@ type
     look*: BlockPos
     lookBlock*: string
 
+  RedstoneTrigger* = object
+    pos*: BlockPos
+    isLever*: bool
+
+  OpenedDoor* = object
+    pos*: BlockPos
+    startX*, startZ*: float64
+    openedTick*: int64
+    isTrapdoor*: bool
+    isCeiling*: bool
+    closing*: bool
+    aimIdx*: int
+    closingTicks*: int
+
   ActorView* = object
     tick*: int64
     name*: string
@@ -34,7 +48,7 @@ type
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
     onGround*, blocked*: bool
-    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*: bool
+    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*, onLadder*: bool
     lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
     pitEscapeDx*, pitEscapeDz*: int
     threatPresent*, threatCreeper*, threatCreeperSwelling*, threatRanged*: bool
@@ -46,6 +60,9 @@ type
     structDx*, structDz*: float64
     safeDirMask*: uint8
     cliffDirMask*: uint8
+    nearPressurePlates*: seq[BlockPos]
+    nearRedstoneTriggers*: seq[RedstoneTrigger]
+    ceilingTrapdoor*: Option[BlockPos]
     selectedSlot*: int
     hasLook*: bool
     look*: BlockPos
@@ -74,13 +91,10 @@ type
     waitingPath*: bool
     failed*: bool
     failReason*: string
-    openedDoor*: bool
-    openedDoorPos*: BlockPos
-    openedDoorStartX*, openedDoorStartZ*: float64
-    openedDoorTick*: int64
-    closingDoor*: bool
-    closeAimIdx*: int
-    closingTicks*: int
+    openedDoors*: seq[OpenedDoor]
+    triggerTarget*: Option[RedstoneTrigger]
+    triggerAimIdx*, triggerTicks*: int
+    lastTriggerTick*: int64
 
   BlueprintCell* = object
     dx*, dy*, dz*: int
@@ -169,8 +183,8 @@ type
     rdTidyScan, rdTidyFill
 
   UpkeepPhase* = enum
-    ukReadIngredients, ukReadLabels, ukWalkLabel, ukPlaceSign, ukWriteSign,
-    ukWalkExpand, ukPlaceChest, ukCraftTool
+    ukReadIngredients, ukReadLabels, ukScanOpenDoors, ukWalkLabel, ukPlaceSign, ukWriteSign,
+    ukWalkExpand, ukPlaceChest, ukCraftTool, ukWalkCloseDoor, ukCloseDoor
 
   NetherPhase* = enum
     ntCheckDim, ntFindPortal, ntEnterPortal, ntNetherFindPortal, ntNetherRegion,
@@ -358,6 +372,9 @@ type
     upkeepLabel*: string
     upkeepDoneNotes*: seq[string]
     upkeepCraftedTool*: bool
+    upkeepOpenDoors*: seq[BlockPos]
+    upkeepClosedDoors*: int
+    upkeepDoorAimIdx*, upkeepDoorTicks*: int
     # Villager trading (#25)
     tradePhase*: TradePhase
     tradePrevOp*: string
@@ -625,12 +642,30 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
   result.threatId = world.read[:int32](slot + FolkHostileId)
   result.threatCount = world.read[:uint8](slot + FolkThreatCount).int
 
-  # Scan local 9x5x9 grid for nearby player structures (to kite creepers away) and safe retreat directions.
+  # Scan local 9x5x9 grid for nearby player structures (to kite creepers away),
+  # pressure plates, redstone buttons/levers, and overhead wooden trapdoors.
+  let baseBx = floor(result.x).int
+  let baseBy = floor(result.y).int
+  let baseBz = floor(result.z).int
+  result.onLadder = gridBlock(0, 0, 0) in ["ladder", "vine", "scaffolding"] or
+    gridBlock(0, 1, 0) in ["ladder", "vine", "scaffolding"]
+  for dy in 1 .. 2:
+    let overhead = gridBlock(0, dy, 0)
+    if overhead.endsWith("_trapdoor") and overhead != "iron_trapdoor":
+      result.ceilingTrapdoor = some((baseBx, baseBy + dy, baseBz))
+      break
   var structCount = 0
   for dy in -1 .. 2:
     for dx in -4 .. 4:
       for dz in -4 .. 4:
         let b = gridBlock(dx, dy, dz)
+        if b.endsWith("_pressure_plate"):
+          result.nearPressurePlates.add (baseBx + dx, baseBy + dy, baseBz + dz)
+        elif b.endsWith("_button") or b == "lever":
+          result.nearRedstoneTriggers.add RedstoneTrigger(
+            pos: (baseBx + dx, baseBy + dy, baseBz + dz),
+            isLever: b == "lever"
+          )
         if b in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
                  "crafting_table", "enchanting_table", "bookshelf", "anvil"] or
             b.endsWith("_planks") or b.endsWith("_bed") or b.endsWith("_door") or b.endsWith("_wall_sign"):

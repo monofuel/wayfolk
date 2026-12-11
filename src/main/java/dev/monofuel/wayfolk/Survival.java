@@ -1110,6 +1110,7 @@ final class Survival {
             int r = Math.max(4, Math.min(20, radius <= 0 ? 12 : radius));
             BlockPos center = folk.blockPosition();
             java.util.List<BlockPos> candidates = new java.util.ArrayList<>();
+            java.util.List<BlockPos> openDoorList = new java.util.ArrayList<>();
             int openDoors = 0;
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
@@ -1121,6 +1122,17 @@ final class Survival {
                                 && state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)
                                 && state.getValue(net.minecraft.world.level.block.DoorBlock.HALF) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER) {
                             openDoors++;
+                            if (!state.is(Blocks.IRON_DOOR)) {
+                                boolean nearPlate = false;
+                                for (Direction dir : Direction.Plane.HORIZONTAL) {
+                                    var adj = level.getBlockState(pos.relative(dir));
+                                    if (adj.getBlock() instanceof net.minecraft.world.level.block.BasePressurePlateBlock) {
+                                        nearPlate = true;
+                                        break;
+                                    }
+                                }
+                                if (!nearPlate) openDoorList.add(pos);
+                            }
                             continue;
                         }
                         if (!state.isAir() && !state.is(Blocks.SNOW)) continue;
@@ -1160,10 +1172,21 @@ final class Survival {
                 row.addProperty("z", p.getZ());
                 spots.add(row);
             }
+            openDoorList.sort(Comparator.comparingDouble(p -> folk.distanceToSqr(p.getX() + 0.5, p.getY(), p.getZ() + 0.5)));
+            JsonArray openDoorPositions = new JsonArray();
+            for (int i = 0; i < Math.min(openDoorList.size(), 8); i++) {
+                BlockPos p = openDoorList.get(i);
+                JsonObject row = new JsonObject();
+                row.addProperty("x", p.getX());
+                row.addProperty("y", p.getY());
+                row.addProperty("z", p.getZ());
+                openDoorPositions.add(row);
+            }
             result.addProperty("ok", true);
             result.add("spots", spots);
             result.addProperty("totalDarkTiles", candidates.size());
             result.addProperty("openDoors", openDoors);
+            result.add("openDoorPositions", openDoorPositions);
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());

@@ -11,13 +11,62 @@ const
   DoorCloseMinDist = 1.15
   DoorCloseMaxDist = 3.6
   DoorCloseExpireTicks = 120
-  DoorCloseAimOffsets = [
-    (0.08, 0.50), (0.92, 0.50), (0.50, 0.08), (0.50, 0.92), (0.50, 0.50)
+  MaxTrackedDoors = 2
+  TriggerCooldownTicks = 24
+  DoorCloseAimOffsets* = [
+    (0.08, 0.50, 0.50), (0.92, 0.50, 0.50), (0.50, 0.50, 0.08),
+    (0.50, 0.50, 0.92), (0.50, 0.50, 0.50)
+  ]
+  TrapdoorAimOffsets* = [
+    (0.08, 0.50, 0.50), (0.92, 0.50, 0.50), (0.50, 0.50, 0.08),
+    (0.50, 0.50, 0.92), (0.50, 0.08, 0.50), (0.50, 0.92, 0.50),
+    (0.50, 0.50, 0.50)
+  ]
+  TriggerAimOffsets = [
+    (0.50, 0.50, 0.50), (0.06, 0.50, 0.50), (0.94, 0.50, 0.50),
+    (0.50, 0.50, 0.06), (0.50, 0.50, 0.94), (0.50, 0.06, 0.50),
+    (0.50, 0.94, 0.50)
   ]
 
-proc isInteractiveDoorOrGate(blockName: string): bool =
+proc isInteractiveDoorOrGate*(blockName: string): bool =
   ## True for wooden doors and fence gates that open and close via right-click.
   (blockName.endsWith("_door") and blockName != "iron_door") or blockName.endsWith("_fence_gate")
+
+proc isWoodenTrapdoor*(blockName: string): bool =
+  ## True for wooden trapdoors that open and close via right-click.
+  blockName.endsWith("_trapdoor") and blockName != "iron_trapdoor"
+
+proc isIronPassage*(blockName: string): bool =
+  ## True for iron doors and iron trapdoors that require a redstone trigger.
+  blockName == "iron_door" or blockName == "iron_trapdoor"
+
+proc hasAdjacentPressurePlate*(view: ActorView, pos: BlockPos): bool =
+  ## True when a pressure plate sits directly beside `pos` so manual closing would risk re-opening it.
+  for pp in view.nearPressurePlates:
+    if abs(pp.x - pos.x) <= 1 and abs(pp.z - pos.z) <= 1 and abs(pp.y - pos.y) <= 1:
+      return true
+  false
+
+proc rememberOpenedDoor(view: ActorView, nav: var NavState, pos: BlockPos,
+    isTrapdoor = false, isCeiling = false) =
+  ## Track up to two opened wooden doors, gates, or trapdoors (for double doors) unless plate-controlled.
+  if hasAdjacentPressurePlate(view, pos):
+    return
+  for i in 0 ..< nav.openedDoors.len:
+    if nav.openedDoors[i].pos.x == pos.x and nav.openedDoors[i].pos.z == pos.z and
+        abs(nav.openedDoors[i].pos.y - pos.y) <= 1:
+      nav.openedDoors[i].openedTick = view.tick
+      return
+  if nav.openedDoors.len >= MaxTrackedDoors:
+    nav.openedDoors.delete(0)
+  nav.openedDoors.add OpenedDoor(
+    pos: pos,
+    startX: view.x,
+    startZ: view.z,
+    openedTick: view.tick,
+    isTrapdoor: isTrapdoor,
+    isCeiling: isCeiling
+  )
 
 proc aimAt*(view: ActorView, x, y, z: float64, input: var ActorInput) =
   ## Aim the actor's eyes directly at a world coordinate.
@@ -71,39 +120,93 @@ proc isCliffDirection*(view: ActorView, dx, dz: float64): bool =
       bestIdx = i
   (view.cliffDirMask and (1'u8 shl bestIdx)) != 0'u8
 
+proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInput): bool =
+  ## Aim at and press a nearby button or lever to open a blocking iron door or trapdoor.
+  if nav.triggerTarget.isNone:
+    return false
+  let trig = nav.triggerTarget.get()
+  let d = dist3(view.x, view.y + EyeHeight, view.z,
+    trig.pos.x.float64 + 0.5, trig.pos.y.float64 + 0.5, trig.pos.z.float64 + 0.5)
+  inc nav.triggerTicks
+  if nav.triggerTicks > TriggerAimOffsets.len * 2 + 2 or d > 4.0:
+    nav.triggerTarget = none(RedstoneTrigger)
+    nav.triggerTicks = 0
+    return false
+
+  input.forward = 0.0'f32
+  input.strafe = 0.0'f32
+  input.jump = false
+  input.sprint = false
+  input.sneak = false
+
+  let lockedOn = view.hasLook and view.look == trig.pos and
+    (view.lookBlock.endsWith("_button") or view.lookBlock == "lever")
+  if lockedOn and nav.triggerTicks >= 2:
+    let (ox, oy, oz) = TriggerAimOffsets[nav.triggerAimIdx mod TriggerAimOffsets.len]
+    aimAt(view, trig.pos.x.float64 + ox, trig.pos.y.float64 + oy, trig.pos.z.float64 + oz, input)
+    input.use = true
+    nav.lastTriggerTick = view.tick
+    nav.triggerTarget = none(RedstoneTrigger)
+    nav.triggerTicks = 0
+    return true
+
+  if nav.triggerTicks >= 2:
+    inc nav.triggerAimIdx
+  let (ox, oy, oz) = TriggerAimOffsets[nav.triggerAimIdx mod TriggerAimOffsets.len]
+  aimAt(view, trig.pos.x.float64 + ox, trig.pos.y.float64 + oy, trig.pos.z.float64 + oz, input)
+  true
+
 proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInput): bool =
-  ## Close a door or fence gate the bot just opened once it has walked cleanly to the other side.
-  ## Returns true while taking a brief tick to aim and close it.
-  if not nav.openedDoor:
+  ## Close doors, fence gates, or trapdoors the bot opened once it has cleanly crossed them.
+  ## Supports up to two tracked doors (double doors) and skips plate-controlled doors.
+  if nav.openedDoors.len == 0:
     return false
+
+  var idx = -1
+  var i = 0
+  while i < nav.openedDoors.len:
+    let door = nav.openedDoors[i]
+    let
+      doorCx = door.pos.x.float64 + 0.5
+      doorCz = door.pos.z.float64 + 0.5
+      dDoor = dist2(view.x, view.z, doorCx, doorCz)
+    if view.tick - door.openedTick > DoorCloseExpireTicks or dDoor > 4.5 or
+        hasAdjacentPressurePlate(view, door.pos):
+      nav.openedDoors.delete(i)
+      continue
+    if door.closing:
+      idx = i
+      break
+    let ready = if door.isCeiling:
+        view.y >= door.pos.y.float64 + 0.8 and dDoor <= DoorCloseMaxDist
+      else:
+        let
+          vx0 = door.startX - doorCx
+          vz0 = door.startZ - doorCz
+          vx1 = view.x - doorCx
+          vz1 = view.z - doorCz
+        (vx0 * vx1 + vz0 * vz1) < -0.5 and dDoor >= DoorCloseMinDist and dDoor <= DoorCloseMaxDist
+    if ready and idx < 0:
+      idx = i
+    inc i
+
+  if idx < 0:
+    return false
+
+  var door = nav.openedDoors[idx]
   let
-    doorCx = nav.openedDoorPos.x.float64 + 0.5
-    doorCy = nav.openedDoorPos.y.float64 + 0.5
-    doorCz = nav.openedDoorPos.z.float64 + 0.5
+    doorCx = door.pos.x.float64 + 0.5
+    doorCz = door.pos.z.float64 + 0.5
     dDoor = dist2(view.x, view.z, doorCx, doorCz)
-  if view.tick - nav.openedDoorTick > DoorCloseExpireTicks or dDoor > 4.5:
-    nav.openedDoor = false
-    nav.closingDoor = false
-    return false
+  if not door.closing:
+    door.closing = true
+    door.aimIdx = 0
+    door.closingTicks = 0
 
-  let
-    vx0 = nav.openedDoorStartX - doorCx
-    vz0 = nav.openedDoorStartZ - doorCz
-    vx1 = view.x - doorCx
-    vz1 = view.z - doorCz
-    crossed = (vx0 * vx1 + vz0 * vz1) < -0.5
-
-  if not nav.closingDoor:
-    if not crossed or dDoor < DoorCloseMinDist or dDoor > DoorCloseMaxDist:
-      return false
-    nav.closingDoor = true
-    nav.closeAimIdx = 0
-    nav.closingTicks = 0
-
-  inc nav.closingTicks
-  if nav.closingTicks > DoorCloseAimOffsets.len * 2 + 2 or dDoor > DoorCloseMaxDist:
-    nav.openedDoor = false
-    nav.closingDoor = false
+  inc door.closingTicks
+  let offsetCount = if door.isTrapdoor: TrapdoorAimOffsets.len else: DoorCloseAimOffsets.len
+  if door.closingTicks > offsetCount * 2 + 2 or dDoor > DoorCloseMaxDist:
+    nav.openedDoors.delete(idx)
     return false
 
   input.forward = 0.0'f32
@@ -113,28 +216,37 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
   input.sneak = false
 
   let lockedOn = view.hasLook and
-    view.look.x == nav.openedDoorPos.x and
-    view.look.z == nav.openedDoorPos.z and
-    abs(view.look.y - nav.openedDoorPos.y) <= 1 and
-    isInteractiveDoorOrGate(view.lookBlock)
+    view.look.x == door.pos.x and
+    view.look.z == door.pos.z and
+    abs(view.look.y - door.pos.y) <= 1 and
+    (isInteractiveDoorOrGate(view.lookBlock) or isWoodenTrapdoor(view.lookBlock))
 
-  if lockedOn and nav.closingTicks >= 2:
-    let (ox, oz) = DoorCloseAimOffsets[nav.closeAimIdx mod DoorCloseAimOffsets.len]
-    aimAt(view, nav.openedDoorPos.x.float64 + ox, doorCy, nav.openedDoorPos.z.float64 + oz, input)
+  let (ox, oy, oz) = if door.isTrapdoor:
+      TrapdoorAimOffsets[door.aimIdx mod TrapdoorAimOffsets.len]
+    else:
+      DoorCloseAimOffsets[door.aimIdx mod DoorCloseAimOffsets.len]
+
+  if lockedOn and door.closingTicks >= 2:
+    aimAt(view, door.pos.x.float64 + ox, door.pos.y.float64 + oy, door.pos.z.float64 + oz, input)
     input.use = true
-    nav.openedDoor = false
-    nav.closingDoor = false
+    nav.openedDoors.delete(idx)
     return true
 
-  if nav.closingTicks >= 2:
-    inc nav.closeAimIdx
-  let (ox, oz) = DoorCloseAimOffsets[nav.closeAimIdx mod DoorCloseAimOffsets.len]
-  aimAt(view, nav.openedDoorPos.x.float64 + ox, doorCy, nav.openedDoorPos.z.float64 + oz, input)
+  if door.closingTicks >= 2:
+    inc door.aimIdx
+  let (nx, ny, nz) = if door.isTrapdoor:
+      TrapdoorAimOffsets[door.aimIdx mod TrapdoorAimOffsets.len]
+    else:
+      DoorCloseAimOffsets[door.aimIdx mod DoorCloseAimOffsets.len]
+  aimAt(view, door.pos.x.float64 + nx, door.pos.y.float64 + ny, door.pos.z.float64 + nz, input)
+  nav.openedDoors[idx] = door
   true
 
 proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     outQuery: var Option[BotQueryReq]): bool =
   ## Advance walking toward nav's target. Returns true when within radius.
+  if stepRedstoneTrigger(view, nav, input):
+    return false
   if stepCloseOpenedDoor(view, nav, input):
     return false
   let anyY = nav.targetY <= -900.0
@@ -254,23 +366,56 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     input.forward = 0.0'f32
     return false
 
-  # Automatically open closed wooden doors and fence gates blocking our path.
-  if view.hasLook and (view.blocked or nav.stuckTicks >= 2) and isInteractiveDoorOrGate(view.lookBlock):
-    let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
-      view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
-    if dDoor <= 2.6:
-      aimAt(view, view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5, input)
-      input.sneak = false
-      input.sprint = false
-      if (view.tick mod 12) == 0:
-        input.use = true
-        nav.openedDoor = true
-        nav.openedDoorPos = view.look
-        nav.openedDoorStartX = view.x
-        nav.openedDoorStartZ = view.z
-        nav.openedDoorTick = view.tick
-        nav.closingDoor = false
-      return false
+  # Open an overhead wooden trapdoor blocking ascent up a ladder or vertical shaft.
+  if view.ceilingTrapdoor.isSome and (view.onLadder or nav.targetY > view.y + 1.0) and
+      (view.blocked or nav.stuckTicks >= 3):
+    let tp = view.ceilingTrapdoor.get()
+    aimAt(view, tp.x.float64 + 0.5, tp.y.float64 + 0.12, tp.z.float64 + 0.5, input)
+    input.sneak = false
+    input.sprint = false
+    if view.hasLook and view.look == tp and isWoodenTrapdoor(view.lookBlock) and (view.tick mod 12) == 0:
+      input.use = true
+      rememberOpenedDoor(view, nav, tp, isTrapdoor = true, isCeiling = true)
+    return false
+
+  # Automatically open closed wooden doors, fence gates, and non-floor wooden trapdoors blocking our path.
+  if view.hasLook and (view.blocked or nav.stuckTicks >= 2):
+    let blockingDoorOrGate = isInteractiveDoorOrGate(view.lookBlock)
+    # Never flip closed floor trapdoors underfoot (look.y < floor(view.y)), which are bridges/walkways.
+    let blockingTrapdoor = isWoodenTrapdoor(view.lookBlock) and view.look.y >= floor(view.y).int
+    if blockingDoorOrGate or blockingTrapdoor:
+      let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
+        view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
+      if dDoor <= 2.6:
+        # If a pressure plate sits directly adjacent, let walking onto the plate open it unless genuinely stuck.
+        if not hasAdjacentPressurePlate(view, view.look) or nav.stuckTicks >= 8:
+          aimAt(view, view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5, input)
+          input.sneak = false
+          input.sprint = false
+          if (view.tick mod 12) == 0:
+            input.use = true
+            rememberOpenedDoor(view, nav, view.look, isTrapdoor = blockingTrapdoor)
+          return false
+    elif isIronPassage(view.lookBlock) and view.tick - nav.lastTriggerTick >= TriggerCooldownTicks:
+      let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
+        view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
+      if dDoor <= 2.8:
+        var bestDist = 1e9
+        var bestTrig: Option[RedstoneTrigger]
+        for trig in view.nearRedstoneTriggers:
+          if abs(trig.pos.x - view.look.x) <= 2 and abs(trig.pos.z - view.look.z) <= 2 and
+              abs(trig.pos.y - view.look.y) <= 2:
+            let dt = dist3(view.x, view.y + EyeHeight, view.z,
+              trig.pos.x.float64 + 0.5, trig.pos.y.float64 + 0.5, trig.pos.z.float64 + 0.5)
+            if dt <= 3.8 and dt < bestDist:
+              bestDist = dt
+              bestTrig = some(trig)
+        if bestTrig.isSome:
+          nav.triggerTarget = bestTrig
+          nav.triggerAimIdx = 0
+          nav.triggerTicks = 0
+          discard stepRedstoneTrigger(view, nav, input)
+          return false
 
   # Jump over 1-block rises or horizontal collisions, and swim upward continuously when in water.
   if view.inWater:
