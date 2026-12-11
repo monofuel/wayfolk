@@ -10,7 +10,7 @@
 ## WebSocket frames (Mummy sends them on its own thread) and wake workers.
 
 import
-  std/[locks, monotimes, options, os, tables, times, unicode],
+  std/[locks, monotimes, options, os, strutils, tables, times, unicode],
   curly, jsony, mummy, openai_leap,
   ./[speech, wire],
   service/[browser_http, pairing, session_store, timing]
