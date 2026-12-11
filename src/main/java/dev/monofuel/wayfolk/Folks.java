@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
@@ -51,6 +52,79 @@ public final class Folks {
     private static final Set<UUID> ONBOARDED = new java.util.HashSet<>();
     private static final int ONBOARD_SCAN_TICKS = 20;
     private static final int ONBOARD_RETRY_TICKS = 600;
+    private static final String[] THINKING_SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" };
+    private static final long THINKING_TIMEOUT_MS = 180_000L;
+    private record ThinkingState(String botIdentity, String botName, long startedAtMs) {}
+    private static final Map<UUID, ThinkingState> THINKING = new LinkedHashMap<>();
+
+    /** Show a VR-friendly action-bar spinner to this player while a bot is generating a reply. */
+    public static void markThinking(MinecraftServer server, UUID playerUuid, String botIdentity, String botName) {
+        if (playerUuid == null) return;
+        String display = (botName == null || botName.isBlank()) ? "AI" : botName;
+        THINKING.put(playerUuid, new ThinkingState(botIdentity == null ? "" : botIdentity, display, System.currentTimeMillis()));
+        if (server != null) {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
+            if (player != null && !(player instanceof FolkPlayer)) {
+                player.displayClientMessage(
+                    Component.literal(THINKING_SPINNER[0] + " " + display + " is thinking…").withStyle(ChatFormatting.GOLD), true);
+            }
+        }
+    }
+
+    /** Clear the action-bar spinner once the bot replies (or fails). */
+    public static void clearThinking(MinecraftServer server, String speakerIdentity, String recipientUuid) {
+        if (THINKING.isEmpty()) return;
+        if (recipientUuid != null && !recipientUuid.isBlank()) {
+            try {
+                UUID id = UUID.fromString(recipientUuid);
+                if (THINKING.remove(id) != null && server != null) {
+                    ServerPlayer player = server.getPlayerList().getPlayer(id);
+                    if (player != null && !(player instanceof FolkPlayer)) {
+                        player.displayClientMessage(Component.empty(), true);
+                    }
+                }
+            } catch (IllegalArgumentException ignored) {}
+            return;
+        }
+        var it = THINKING.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            if (speakerIdentity == null || speakerIdentity.isBlank()
+                    || entry.getValue().botIdentity().equalsIgnoreCase(speakerIdentity)
+                    || entry.getValue().botName().equalsIgnoreCase(speakerIdentity)) {
+                UUID id = entry.getKey();
+                it.remove();
+                if (server != null) {
+                    ServerPlayer player = server.getPlayerList().getPlayer(id);
+                    if (player != null && !(player instanceof FolkPlayer)) {
+                        player.displayClientMessage(Component.empty(), true);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void tickThinking(MinecraftServer server) {
+        if (THINKING.isEmpty() || server.getTickCount() % 4 != 0) return;
+        long now = System.currentTimeMillis();
+        String frame = THINKING_SPINNER[(server.getTickCount() / 4) % THINKING_SPINNER.length];
+        var it = THINKING.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            if (player == null || player instanceof FolkPlayer) {
+                it.remove();
+                continue;
+            }
+            if (now - entry.getValue().startedAtMs() > THINKING_TIMEOUT_MS) {
+                it.remove();
+                player.displayClientMessage(Component.empty(), true);
+                continue;
+            }
+            player.displayClientMessage(
+                Component.literal(frame + " " + entry.getValue().botName() + " is thinking…").withStyle(ChatFormatting.GOLD), true);
+        }
+    }
 
     private static Set<String> ownerOnlineOnly() {
         String configured = System.getProperty("wayfolk.ownerOnlineOnly",
@@ -455,12 +529,14 @@ public final class Folks {
         respawnDead(server);
         onboardPlayers(server);
         Bridge.tick(server, FOLKS.values());
+        tickThinking(server);
         Queries.answerPending();
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingLogs() > 0) {
             DevLog.info("lua: " + dev.monofuel.wayfolk.nim.Wayfolk.takeLog());
         }
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
+                clearThinking(server, reply.getSpeaker(), reply.getRecipient());
                 for (ReplyObserver obs : REPLY_OBSERVERS) {
                     obs.onReply(reply.getSpeaker(), reply.getRecipient(), reply.getText(), reply.getIsError());
                 }

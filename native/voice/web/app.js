@@ -42,7 +42,11 @@ function show(name) {
   for (const id of ["waiting", "expired", "paired"]) $(id).hidden = id !== name;
 }
 
-function status(text) { $("status").textContent = text || ""; }
+function status(text, busy = false) {
+  $("status").textContent = text || "";
+  const sp = $("spinner");
+  if (sp) sp.hidden = !busy;
+}
 
 function log(kind, text) {
   // Oldest line first. Follow new lines only when the reader is already at
@@ -150,12 +154,24 @@ function onMessage(event) {
   const message = JSON.parse(event.data);
   if (message.type === "state") applyState(message);
   else if (message.type === "heard") {
-    if (message.text) log("you", "You: " + message.text);
-    status(message.text ? "" : "I didn't catch that.");
-  } else if (message.type === "reply") log("bot", message.bot + ": " + message.text);
-  else if (message.type === "audio") audioEpoch = message.epoch;
-  else if (message.type === "status") status(message.status === "transcribing" ? "Listening…" : message.status);
-  else if (message.type === "error") log("note", message.error);
+    if (message.text) {
+      log("you", "You: " + message.text);
+      const botName = ($("bot") && $("bot").textContent) || "AI";
+      status(botName + " is thinking…", true);
+    } else {
+      status("I didn't catch that.");
+    }
+  } else if (message.type === "reply") {
+    log("bot", message.bot + ": " + message.text);
+    status("");
+  } else if (message.type === "audio") audioEpoch = message.epoch;
+  else if (message.type === "status") {
+    if (message.status === "transcribing") status("Transcribing…", true);
+    else status(message.status, !!message.status);
+  } else if (message.type === "error") {
+    log("note", message.error);
+    status("");
+  }
 }
 
 function connect() {
@@ -380,6 +396,8 @@ $("typed").onsubmit = (event) => {
   // WebSocket delivery is asynchronous: update the local speech epoch before
   // any reply event can run, but only after this input was queued for sending.
   interrupt();
+  const botName = ($("bot") && $("bot").textContent) || "AI";
+  status(botName + " is thinking…", true);
   $("text").value = "";
 };
 

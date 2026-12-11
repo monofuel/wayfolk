@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.voicenim.WayfolkVoice;
 import java.util.UUID;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -129,9 +130,14 @@ public final class Voice {
             } else if (folk == null || !folk.identityName().equals(bot)) {
                 WayfolkVoice.notice(session, "That bot isn't in the world right now.");
             } else {
+                String spoken = turn.get("text").getAsString();
                 DevLog.info("voice: turn from " + playerUuid + " to " + bot);
+                player.sendSystemMessage(
+                    Component.literal("[Voice] <" + player.getGameProfile().getName() + "> " + spoken)
+                        .withStyle(ChatFormatting.AQUA));
+                Folks.markThinking(server, player.getUUID(), bot, folk.getGameProfile().getName());
                 ReloadCoordinator.privateChat(bot, player.getId(), player.getGameProfile().getName(),
-                    turn.get("text").getAsString(), playerUuid);
+                    spoken, playerUuid);
             }
         }
     }

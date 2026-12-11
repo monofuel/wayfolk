@@ -109,6 +109,23 @@ public class Wayfolk {
         try {
             DevLog.info("chat <" + event.getUsername() + "> " + event.getRawText());
             DevMcp.humanChat(event.getPlayer().getId(), event.getUsername(), event.getRawText());
+            var botNames = Folks.names();
+            if (botNames.size() == 1) {
+                String id = botNames.iterator().next();
+                FolkPlayer targetFolk = Folks.get(id);
+                Folks.markThinking(event.getPlayer().server, event.getPlayer().getUUID(), id,
+                    targetFolk != null ? targetFolk.getGameProfile().getName() : id);
+            } else {
+                String low = event.getRawText().toLowerCase(java.util.Locale.ROOT);
+                for (String id : botNames) {
+                    FolkPlayer targetFolk = Folks.get(id);
+                    String disp = targetFolk != null ? targetFolk.getGameProfile().getName() : id;
+                    if (low.contains(id.toLowerCase(java.util.Locale.ROOT)) || low.contains(disp.toLowerCase(java.util.Locale.ROOT))) {
+                        Folks.markThinking(event.getPlayer().server, event.getPlayer().getUUID(), id, disp);
+                        break;
+                    }
+                }
+            }
             ReloadCoordinator.chat(event.getPlayer().getId(), event.getUsername(), event.getRawText(), event.getPlayer().getUUID().toString());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: chat forwarding failed", e);

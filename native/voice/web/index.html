@@ -10,7 +10,11 @@
   button { font: inherit; padding: .4rem .9rem; margin-right: .4rem; border-radius: .3rem; border: 1px solid #555; background: #2d3134; color: inherit; cursor: pointer; }
   button[aria-pressed="true"] { background: #6b2b2b; }
   code { background: #2d3134; padding: .2rem .4rem; border-radius: .2rem; user-select: all; }
-  #status { color: #9aa5ad; min-height: 1.4em; }
+  #statusRow { display: flex; align-items: center; gap: .5rem; min-height: 1.4em; margin: .8rem 0; }
+  #status { color: #9aa5ad; }
+  .spinner { width: .9rem; height: .9rem; border: 2px solid #444b52; border-top-color: #e0b46c; border-radius: 50%; animation: wf-spin .75s linear infinite; flex: none; }
+  @keyframes wf-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-color: #e0b46c; } }
   #log { margin-top: 1rem; display: flex; flex-direction: column; gap: .35rem; max-height: min(24rem, 55vh); overflow-y: auto; overflow-anchor: none; overflow-wrap: anywhere; }
   #log:empty { display: none; }
   .you { color: #9cc7ff; }
@@ -49,7 +53,7 @@
   </div>
   <form id="typed"><input id="text" maxlength="500" placeholder="Or type a message" autocomplete="off"><button type="submit">Send</button></form>
 </section>
-<p id="status"></p>
+<p id="statusRow"><span id="spinner" class="spinner" hidden aria-hidden="true"></span><span id="status"></span></p>
 <div id="log" role="log" aria-label="Conversation" tabindex="0"></div>
 <script src="app.js"></script>
 </body>
