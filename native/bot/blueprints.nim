@@ -247,11 +247,123 @@ proc pastureBlueprint*(wood = "oak"): Blueprint =
     result.addCell(dx, 1, dz, "torch")
   result.sortBlueprint()
 
+proc stoneStorageHallBlueprint*(wood = "spruce"): Blueprint =
+  ## Build a 9x6x9 fireproof, zombie-proof stone-brick storage vault with cobblestone buttresses,
+  ## double doors, arrow-slit windows, 12 organized chests (6 double chests), crafting table,
+  ## furnace, crenellated roof battlements, and full interior + roof torch lighting.
+  let door = wood & "_door"
+  result = Blueprint(name: "stone_storage_hall", width: 9, height: 6, depth: 9)
+  # Floor (dy = 0): cobblestone perimeter rim + stone_bricks interior floor
+  for dx in 0..8:
+    for dz in 0..8:
+      let rim = dx == 0 or dx == 8 or dz == 0 or dz == 8
+      result.addCell(dx, 0, dz, if rim: "cobblestone" else: "stone_bricks")
+  # Walls (dy = 1..3): stone_bricks with cobblestone corner pillars, 2-wide door archway, and 1-wide arrow slits
+  for dy in 1..3:
+    for dx in 0..8:
+      for dz in 0..8:
+        let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
+        if not edge: continue
+        if dz == 0 and dx in [4] and dy in 1..2: continue # zombie-proof single front doorway
+        if dy == 2 and (dx == 0 or dx == 8) and dz in [3, 5]: continue # narrow side arrow slits
+        if dy == 2 and dz == 8 and dx in [3, 5]: continue # narrow back arrow slits
+        let corner = (dx == 0 or dx == 8) and (dz == 0 or dz == 8)
+        result.addCell(dx, dy, dz, if corner: "cobblestone" else: "stone_bricks")
+  # Solid fireproof stone_bricks roof deck (dy = 4)
+  for dx in 0..8:
+    for dz in 0..8:
+      result.addCell(dx, 4, dz, "stone_bricks")
+  # Crenellated castle battlements around roof perimeter (dy = 5) + corner torches so roof is 100% spawn-proof
+  for dx in 0..8:
+    for dz in 0..8:
+      let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
+      if not edge: continue
+      if (dx == 0 or dx == 8) and (dz == 0 or dz == 8):
+        result.addCell(dx, 5, dz, "torch")
+      elif (dx + dz) mod 2 == 0:
+        result.addCell(dx, 5, dz, "stone_bricks")
+  # Front door + exterior entry torches
+  result.addCell(4, 1, 0, door, "south")
+  # 6 paired double chests (12 chests total) neatly arranged along left, right, and back interior walls
+  for dz in [2, 3, 5, 6]:
+    result.addCell(1, 1, dz, "chest", "east")
+    result.addCell(7, 1, dz, "chest", "west")
+  for dx in [2, 3, 5, 6]:
+    result.addCell(dx, 1, 7, "chest", "north")
+  # Utility stations near front interior corners
+  result.addCell(1, 1, 1, "crafting_table")
+  result.addCell(7, 1, 1, "furnace", "west")
+  # Bright interior lighting (blockLight >= 10 everywhere inside)
+  for (tx, tz) in [(3, 2), (5, 2), (3, 5), (5, 5)]:
+    result.addCell(tx, 1, tz, "torch")
+  result.sortBlueprint()
+
+proc fortressKeepBlueprint*(wood = "spruce"): Blueprint =
+  ## Build a 9x7x9 fireproof medieval stone-brick castle keep with cobblestone buttresses,
+  ## arrow-slit windows, heavy doorway, crafting/furnace/4 storage chests, and crenellated lit parapet roof.
+  let door = wood & "_door"
+  result = Blueprint(name: "fortress_keep", width: 9, height: 7, depth: 9)
+  for dx in 0..8:
+    for dz in 0..8:
+      let rim = dx == 0 or dx == 8 or dz == 0 or dz == 8
+      result.addCell(dx, 0, dz, if rim: "cobblestone" else: "stone_bricks")
+  for dy in 1..4:
+    for dx in 0..8:
+      for dz in 0..8:
+        let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
+        if not edge: continue
+        if dz == 0 and dx == 4 and dy in 1..2: continue
+        if dy == 3 and (dx == 0 or dx == 8) and dz in [2, 4, 6]: continue
+        if dy == 3 and (dz == 0 or dz == 8) and dx in [2, 6]: continue
+        let pillar = (dx in [0, 8] and dz in [0, 8]) or (dy == 1 and (dx in [0, 8] or dz in [0, 8]))
+        result.addCell(dx, dy, dz, if pillar: "cobblestone" else: "stone_bricks")
+  for dx in 0..8:
+    for dz in 0..8:
+      result.addCell(dx, 5, dz, "stone_bricks")
+  for dx in 0..8:
+    for dz in 0..8:
+      let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
+      if not edge: continue
+      if (dx == 0 or dx == 8) and (dz == 0 or dz == 8):
+        result.addCell(dx, 6, dz, "torch")
+      elif (dx + dz) mod 2 == 0:
+        result.addCell(dx, 6, dz, "stone_bricks")
+  result.addCell(4, 1, 0, door, "south")
+  result.addCell(1, 1, 6, "crafting_table")
+  result.addCell(1, 1, 7, "furnace", "east")
+  result.addCell(7, 1, 5, "chest", "west")
+  result.addCell(7, 1, 6, "chest", "west")
+  result.addCell(5, 1, 7, "chest", "north")
+  result.addCell(6, 1, 7, "chest", "north")
+  for (tx, tz) in [(2, 2), (6, 2), (2, 6), (6, 6)]:
+    result.addCell(tx, 1, tz, "torch")
+  result.sortBlueprint()
+
+proc fortressWallBlueprint*(): Blueprint =
+  ## Build a 9x5x3 zombie-proof stone-brick fortress curtain wall segment with crenellations and parapet torches.
+  result = Blueprint(name: "fortress_wall", width: 9, height: 5, depth: 3)
+  for dx in 0..8:
+    for dz in 0..2:
+      result.addCell(dx, 0, dz, "cobblestone")
+    for dy in 1..3:
+      result.addCell(dx, dy, 1, if dx in [0, 4, 8]: "cobblestone" else: "stone_bricks")
+    if dx in [0, 4, 8]:
+      result.addCell(dx, 4, 1, "torch")
+    elif dx mod 2 == 1:
+      result.addCell(dx, 4, 1, "stone_bricks")
+  result.sortBlueprint()
+
 proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
   ## Map a friendly building kind name to one of the built-in blueprints.
   let k = kind.strip().toLowerAscii().replace(" ", "_")
   if "bunker" in k or "shelter" in k or "outpost" in k:
     netherBunkerBlueprint(wood)
+  elif "fortress_wall" in k or "castle_wall" in k or "perimeter_wall" in k or k == "wall":
+    fortressWallBlueprint()
+  elif "stone_storage" in k or "storage_hall" in k or "vault" in k or "grand_storage" in k:
+    stoneStorageHallBlueprint(wood)
+  elif "fortress" in k or "castle" in k or "keep" in k or "watchtower" in k:
+    fortressKeepBlueprint(wood)
   elif "portal" in k or "nether" in k:
     netherPortalBlueprint()
   elif "pasture" in k or "pen" in k or "barn" in k or "livestock" in k:

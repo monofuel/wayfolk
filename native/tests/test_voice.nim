@@ -509,6 +509,10 @@ proc main() =
   for ws in [ws3, ws4, ws5]: ws.socket.close()
   stopService()
   doAssert parseJson(readFile(dir / "sessions.json"))["sessions"].len == 0, "no paired sessions remain"
+  doAssert speakableText("I am at y=55 near (-14, 83, 8) with 20/20 HP and stone_bricks") ==
+    "I am at Y level 55 near minus 14, 83, 8 with 20 out of 20 health and stone bricks"
+  doAssert speakableText("Fixed blockLight==0 at x=-2, z=10") ==
+    "Fixed light level 0 at X minus 2, Z 10"
 
 when isMainModule:
   main()

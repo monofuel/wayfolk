@@ -99,6 +99,12 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       withdrawFromChests("cobblestone", deficit * 8)
       if virtualHave.getOrDefault("cobblestone") >= deficit * 8:
         task.craftQueue.add ("furnace", deficit)
+    elif item == "stone_bricks":
+      let batches = (deficit + 3) div 4
+      withdrawFromChests("stone", batches * 4)
+      let craftable = min(batches, virtualHave.getOrDefault("stone") div 4)
+      if craftable > 0:
+        task.craftQueue.add ("stone_bricks", craftable)
     elif item == "bookshelf":
       withdrawFromChests("book", deficit * 3)
       var booksNeed = deficit * 3 - virtualHave.getOrDefault("book")

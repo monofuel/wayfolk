@@ -83,12 +83,67 @@ proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): strin
     while cut > 0 and (result[cut].uint8 and 0xC0) == 0x80: dec cut
     result.setLen(cut)
 
+proc speakableText*(text: string): string =
+  ## Normalize technical Minecraft notation into natural spoken text for TTS (e.g. y=55 -> Y level 55).
+  var s = text.replace("**", "").replace("`", "").strip()
+  if s.len == 0: return s
+
+  # Replace coordinate tuples like (-14, 83, 8) with "minus 14, 83, 8".
+  var i = 0
+  var out1 = newStringOfCap(s.len + 16)
+  while i < s.len:
+    # Handle y=55 / Y=-12 / x=10 / z=-4 style tokens cleanly.
+    if (s[i] in {'x', 'X', 'y', 'Y', 'z', 'Z'}) and i + 1 < s.len and s[i + 1] == '=' and
+        (i == 0 or s[i - 1] notin {'a'..'z', 'A'..'Z', '0'..'9', '_'}):
+      let axis = s[i].toUpperAscii()
+      var j = i + 2
+      var neg = false
+      if j < s.len and s[j] == '-':
+        neg = true
+        inc j
+      var num = ""
+      while j < s.len and s[j] in {'0'..'9', '.'}:
+        num.add s[j]
+        inc j
+      if num.len > 0:
+        if axis == 'Y': out1.add "Y level "
+        else: out1.add axis & " "
+        if neg: out1.add "minus "
+        out1.add num
+        i = j
+        continue
+    # Handle negative numbers like -14 when preceded by space, '(' or ','.
+    if s[i] == '-' and i + 1 < s.len and s[i + 1] in {'0'..'9'} and
+        (i == 0 or s[i - 1] in {' ', '(', ',', ':'}):
+      out1.add "minus "
+      inc i
+      continue
+    # Replace underscores between word letters (e.g. stone_bricks -> stone bricks).
+    if s[i] == '_' and i > 0 and i + 1 < s.len and
+        s[i - 1] in {'a'..'z', 'A'..'Z'} and s[i + 1] in {'a'..'z', 'A'..'Z'}:
+      out1.add ' '
+      inc i
+      continue
+    out1.add s[i]
+    inc i
+
+  result = out1
+    .replace("blockLight==0", "light level 0")
+    .replace("blockLight=0", "light level 0")
+    .replace("HP", "health")
+    .replace("/20", " out of 20")
+    .replace("(", "")
+    .replace(")", "")
+    .replace("  ", " ")
+    .strip()
+
 proc synthesize*(config: SpeechConfig, text: string, api: OpenAiApi = nil): string =
   ## Speak text as a WAV file using the configured speech service.
   let client = if api == nil: openSpeechApi(config) else: api
   defer:
     if api == nil: client.close()
-  let request = SpeechRequest(model: config.model, input: text, voice: config.voice, response_format: "wav")
+  let spoken = speakableText(text)
+  let request = SpeechRequest(model: config.model, input: spoken, voice: config.voice, response_format: "wav")
   let response = client.post("/audio/speech", toJson(request))
   if not response.body.startsWith("RIFF"): raise newException(IOError, "speech synthesis did not return WAV audio")
   response.body
