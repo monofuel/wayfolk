@@ -1364,6 +1364,17 @@ function update()
     end
   end
 
+  -- Never stay stranded underground in a cave or ravine while idle: carve a staircase back up to surface.
+  if not me.nonOverworld then
+    local cfg = getIdleCfg()
+    if type(cfg.home) == "table" and cfg.home.y and (me.y or cfg.home.y) < cfg.home.y - 12 then
+      idleTaskActive = true
+      bot.mine_resource("surface", 1)
+      log("safety: stranded underground — digging staircase back to surface")
+      return
+    end
+  end
+
   -- Expire a stalled LLM idle decision after ~30s so idle never wedges.
   if idleDecisionKey ~= nil and (tick - idleDecisionSentTick >= 600) then
     idleDecisionKey = nil
