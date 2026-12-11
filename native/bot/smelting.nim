@@ -285,8 +285,19 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     try:
       let doc = parseJson(reply)
       if doc{"rows"} != nil and doc["rows"].kind == JArray and doc["rows"].len > 0:
-        let row = doc["rows"][0]
-        task.furnacePos = some((row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt()))
+        var busySet: seq[BlockPos]
+        for j in listActiveAsyncJobs(view.name):
+          if j.kind == "furnace_smelt":
+            busySet.add (j.x, j.y, j.z)
+        var chosen = none(BlockPos)
+        var fallback = none(BlockPos)
+        for row in doc["rows"]:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          if fallback.isNone: fallback = some(p)
+          if p notin busySet:
+            chosen = some(p)
+            break
+        task.furnacePos = if chosen.isSome: chosen else: fallback
     except CatchableError:
       discard
     planSmelt(task, view)
