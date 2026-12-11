@@ -1,6 +1,7 @@
 package dev.monofuel.wayfolk;
 
 import dev.monofuel.wayfolk.nim.Wayfolk;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Collection;
@@ -16,6 +17,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -112,9 +114,18 @@ public final class Bridge {
 
     /** Survival block reach. */
     static final double FOLK_REACH = 4.5;
-    private static final double PLAYER_LOOK_RANGE = 6.0;
+    private static final double PLAYER_LOOK_RANGE = 18.0;
     static final double DROP_RANGE = 16.0;
     private static final int STATS_WINDOW = 1200;
+
+    // Optional Vivecraft VRAPI reflection cache (zero compile-time or runtime dependency on Vivecraft).
+    private static boolean vrApiChecked;
+    private static Object vrApiInstance;
+    private static Method vrIsPlayerMethod;
+    private static Method vrGetPoseMethod;
+    private static Method vrMainHandMethod;
+    private static Method vrPartPosMethod;
+    private static Method vrPartDirMethod;
 
     private static ByteBuffer world;
     private static ByteBuffer actions;
@@ -142,6 +153,52 @@ public final class Bridge {
     static BlockHitResult lookTarget(Player player, double range) {
         HitResult hit = player.pick(range, 1f, false);
         return hit.getType() == HitResult.Type.BLOCK ? (BlockHitResult) hit : null;
+    }
+
+    /**
+     * Resolve the block a human player is pointing at: uses Vivecraft's main-hand VR controller ray
+     * when the player is in VR (via optional reflection), falling back to standard head look otherwise.
+     */
+    static BlockHitResult playerLookTarget(Player player, double range) {
+        if (!vrApiChecked) {
+            vrApiChecked = true;
+            try {
+                Class<?> apiCls = Class.forName("org.vivecraft.api.VRAPI");
+                vrApiInstance = apiCls.getMethod("instance").invoke(null);
+                vrIsPlayerMethod = apiCls.getMethod("isVRPlayer", Player.class);
+                vrGetPoseMethod = apiCls.getMethod("getVRPose", Player.class);
+                Class<?> poseCls = Class.forName("org.vivecraft.api.data.VRPose");
+                vrMainHandMethod = poseCls.getMethod("getMainHand");
+                Class<?> partCls = Class.forName("org.vivecraft.api.data.VRBodyPartData");
+                vrPartPosMethod = partCls.getMethod("getPos");
+                vrPartDirMethod = partCls.getMethod("getDir");
+            } catch (Throwable ignored) {
+                vrApiInstance = null;
+            }
+        }
+        if (vrApiInstance != null) {
+            try {
+                if (Boolean.TRUE.equals(vrIsPlayerMethod.invoke(vrApiInstance, player))) {
+                    Object pose = vrGetPoseMethod.invoke(vrApiInstance, player);
+                    if (pose != null) {
+                        Object hand = vrMainHandMethod.invoke(pose);
+                        if (hand != null) {
+                            Vec3 start = (Vec3) vrPartPosMethod.invoke(hand);
+                            Vec3 dir = (Vec3) vrPartDirMethod.invoke(hand);
+                            if (start != null && dir != null && dir.lengthSqr() > 1e-6) {
+                                Vec3 end = start.add(dir.normalize().scale(range));
+                                BlockHitResult vrHit = player.level().clip(new ClipContext(
+                                    start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+                                if (vrHit.getType() == HitResult.Type.BLOCK) {
+                                    return vrHit;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return lookTarget(player, range);
     }
 
     private static <T> String registryNames(net.minecraft.core.Registry<T> registry) {
@@ -200,7 +257,7 @@ public final class Bridge {
             world.putDouble(p + PLAYER_POS_X, player.getX());
             world.putDouble(p + PLAYER_POS_Y, player.getY());
             world.putDouble(p + PLAYER_POS_Z, player.getZ());
-            var target = lookTarget(player, PLAYER_LOOK_RANGE);
+            var target = playerLookTarget(player, PLAYER_LOOK_RANGE);
             var level = player.serverLevel();
             writeLook(p + PLAYER_LOOK_HIT, p + PLAYER_LOOK_X, p + PLAYER_LOOK_BLOCK, level, target);
             playerCount++;

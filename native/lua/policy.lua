@@ -538,6 +538,106 @@ local function findPendingTurn(turnKey)
   return nil
 end
 
+local function defaultPartyRole()
+  local pid = getPersona().id
+  if pid == "gruff_protector" or pid == "yandere" then return "vanguard"
+  elseif pid == "golden_retriever" or pid == "dandere" or pid == "comic_relief" then return "scout"
+  elseif pid == "gentle_giant" or pid == "kuudere" or pid == "tsundere" then return "quartermaster"
+  else return "buddy" end
+end
+
+-- Fast VR-friendly voice aliases: instant (<50ms) dispatch for short tactical callouts without waiting on the LLM.
+local function tryQuickVrCommand(sender, text)
+  local s = tostring(text or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  if s == "" or #s > 36 then return false end
+  local dn = tostring(me.displayName or me.name or ""):lower()
+  if dn ~= "" then
+    s = s:gsub("^hey%s+", ""):gsub("^ok%s+", ""):gsub("^okay%s+", "")
+    if s:sub(1, #dn + 1) == dn .. " " then
+      s = s:sub(#dn + 2):gsub("^%s+", "")
+    end
+  end
+  s = s:gsub("^please%s+", ""):gsub("%s+please$", "")
+
+  if s == "stop" or s == "stay" or s == "wait" or s == "hold" or s == "hold on" or s == "freeze" then
+    idleTaskActive = false
+    humanRequestedTask = false
+    bot.stop()
+    say("Stopping right here.")
+    return true
+  elseif s == "here" or s == "come" or s == "come here" or s == "to me" or s == "over here" then
+    local p = findPlayer(sender)
+    if p then
+      idleTaskActive = false
+      humanRequestedTask = true
+      bot.goto_pos(p.x, p.y, p.z, 2.0)
+      say("On my way.")
+      return true
+    end
+  elseif s == "follow" or s == "follow me" or s == "with me" or s == "join party" or s == "party up" then
+    local role = defaultPartyRole()
+    idleTaskActive = false
+    humanRequestedTask = true
+    memory.set("party", { leader = sender, role = role, goal = "escort", ore = "" })
+    bot.join_party(sender, role, "escort", "")
+    say("Right behind you as your " .. role .. ".")
+    return true
+  elseif s == "leave party" or s == "dismiss" or s == "go home" or s == "at ease" then
+    idleTaskActive = false
+    humanRequestedTask = false
+    memory.delete("party")
+    bot.leave_party()
+    say("Leaving party—back to base.")
+    return true
+  elseif s == "watch my back" or s == "guard me" or s == "bodyguard" or s == "defend me" or s == "protect me" then
+    idleTaskActive = false
+    humanRequestedTask = true
+    memory.set("party", { leader = sender, role = "vanguard", goal = "escort", ore = "" })
+    bot.join_party(sender, "vanguard", "escort", "")
+    say("Got your back.")
+    return true
+  elseif s == "dig" or s == "dig that" or s == "mine that" or s == "break that" then
+    idleTaskActive = false
+    humanRequestedTask = true
+    if bot.party_point(sender, "dig", "") then
+      local savedParty = memory.get("party")
+      if type(savedParty) == "table" and savedParty.leader then
+        bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
+      end
+      say("Mining that block.")
+    else
+      say("Point at a block and say that again.")
+    end
+    return true
+  elseif s == "torch" or s == "torch that" or s == "torch there" or s == "light that" or s == "light there" then
+    idleTaskActive = false
+    humanRequestedTask = true
+    if bot.party_point(sender, "torch", "") then
+      local savedParty = memory.get("party")
+      if type(savedParty) == "table" and savedParty.leader then
+        bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
+      end
+      say("Placing a torch there.")
+    else
+      say("Point at a block and say that again.")
+    end
+    return true
+  elseif s == "light base" or s == "light up base" or s == "torch base" then
+    idleTaskActive = false
+    humanRequestedTask = true
+    bot.light_base(14)
+    say("Lighting dark spots around base.")
+    return true
+  elseif s == "tidy base" or s == "fill holes" then
+    idleTaskActive = false
+    humanRequestedTask = true
+    bot.tidy_base(16)
+    say("Filling stray holes around base.")
+    return true
+  end
+  return false
+end
+
 function on_chat(senderId, sender, text, key, recipient, actor)
   local auth = ownership.authority()
   if auth == "none" then
@@ -548,6 +648,9 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   idleLastActivityTick = tick
   idleDecisionKey = nil
   recordRecentChat(sender, text)
+  if tryQuickVrCommand(sender, text) then
+    return
+  end
   local intentKey = "intent:" .. key
   local agentKey = "agent:" .. key
   local p = findPlayer(sender)

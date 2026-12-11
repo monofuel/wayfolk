@@ -135,6 +135,7 @@ public final class Voice {
                 player.sendSystemMessage(
                     Component.literal("[Voice] <" + player.getGameProfile().getName() + "> " + spoken)
                         .withStyle(ChatFormatting.AQUA));
+                Folks.playCue(player, Folks.CueKind.VOICE_HEARD);
                 Folks.markThinking(server, player.getUUID(), bot, folk.getGameProfile().getName());
                 ReloadCoordinator.privateChat(bot, player.getId(), player.getGameProfile().getName(),
                     spoken, playerUuid);

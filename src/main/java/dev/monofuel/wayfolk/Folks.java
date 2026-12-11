@@ -20,6 +20,8 @@ import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
@@ -56,6 +58,27 @@ public final class Folks {
     private static final long THINKING_TIMEOUT_MS = 180_000L;
     private record ThinkingState(String botIdentity, String botName, long startedAtMs) {}
     private static final Map<UUID, ThinkingState> THINKING = new LinkedHashMap<>();
+
+    public enum CueKind { VOICE_HEARD, REPLY_READY, ALERT }
+
+    /** Play a subtle non-intrusive audio cue for VR players (voice heard, reply/task ready, or alert). */
+    public static void playCue(ServerPlayer player, CueKind kind) {
+        if (player == null || player instanceof FolkPlayer) return;
+        switch (kind) {
+            case VOICE_HEARD -> player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.22f, 1.45f);
+            case REPLY_READY -> player.playNotifySound(SoundEvents.NOTE_BLOCK_CHIME.value(), SoundSource.PLAYERS, 0.32f, 1.15f);
+            case ALERT -> player.playNotifySound(SoundEvents.NOTE_BLOCK_PLING.value(), SoundSource.PLAYERS, 0.45f, 0.70f);
+        }
+    }
+
+    /** Flash a short one-line bot status/reply on the vanilla action bar (visible directly on the Vivecraft VR HUD). */
+    public static void flashHud(ServerPlayer player, String botName, String text, ChatFormatting color) {
+        if (player == null || player instanceof FolkPlayer || text == null || text.isBlank()) return;
+        String clean = text.replace('\n', ' ').trim();
+        if (clean.length() > 68) clean = clean.substring(0, 65).trim() + "…";
+        String prefix = (botName == null || botName.isBlank()) ? "" : (botName + ": ");
+        player.displayClientMessage(Component.literal(prefix + clean).withStyle(color), true);
+    }
 
     /** Show a VR-friendly action-bar spinner to this player while a bot is generating a reply. */
     public static void markThinking(MinecraftServer server, UUID playerUuid, String botIdentity, String botName) {
@@ -543,17 +566,38 @@ public final class Folks {
                 if (reply.getIsError()) {
                     DevMcp.failure("chat for " + reply.getSpeaker(), reply.getText());
                     DevLog.info("LLM request for " + reply.getSpeaker() + " failed: " + reply.getText());
+                    if (!reply.getRecipient().isEmpty()) {
+                        try {
+                            ServerPlayer target = server.getPlayerList().getPlayer(UUID.fromString(reply.getRecipient()));
+                            playCue(target, CueKind.ALERT);
+                        } catch (IllegalArgumentException ignored) {}
+                    }
                     continue;
                 }
                 FolkPlayer player = FOLKS.get(reply.getSpeaker());
                 if (player == null) {
                     continue;
                 }
+                String display = player.getGameProfile().getName();
                 if (reply.getRecipient().isEmpty()) {
                     DevLog.info("chat <" + reply.getSpeaker() + "> " + reply.getText());
                     broadcastChat(server, player, reply.getText());
+                    for (ServerPlayer human : server.getPlayerList().getPlayers()) {
+                        if (human instanceof FolkPlayer) continue;
+                        if (human.serverLevel() == player.serverLevel() && human.distanceToSqr(player) <= 32.0 * 32.0) {
+                            flashHud(human, display, reply.getText(), ChatFormatting.GREEN);
+                            playCue(human, CueKind.REPLY_READY);
+                        }
+                    }
                 } else {
                     boolean delivered = privateReply(server, player, reply.getRecipient(), reply.getText());
+                    if (delivered) {
+                        try {
+                            ServerPlayer target = server.getPlayerList().getPlayer(UUID.fromString(reply.getRecipient()));
+                            flashHud(target, display, reply.getText(), ChatFormatting.GREEN);
+                            playCue(target, CueKind.REPLY_READY);
+                        } catch (IllegalArgumentException ignored) {}
+                    }
                     Voice.reply(reply.getSpeaker(), reply.getRecipient(), reply.getText());
                     DevLog.info("private reply from " + reply.getSpeaker() + " to " + reply.getRecipient()
                         + (delivered ? " delivered" : " not delivered: recipient offline"));
