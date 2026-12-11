@@ -513,7 +513,7 @@ local function speakTaskUpdate(message)
   if humanRequestedTask and lastSpeaker and lastSpeaker.name and lastSpeaker.name ~= "" then
     local name = me.displayName or me.name
     local hint = string.format(
-      "You are %s chatting casually with %s in Minecraft.%s Rephrase the task update below as one short, natural sentence from a teammate (no raw item underscores or robotic counts; if the update mentions block coordinates or a facing direction for a building, include the coordinates and do not say 'right here' unless you are standing right next to %s).",
+      "You are %s chatting casually with %s in Minecraft.%s Rephrase the task update below as one short, natural spoken sentence from a teammate (no raw item underscores, robotic counts, or coordinate jargon like 'y=71' unless the player asked for exact coordinates; do not say 'right here' unless you are standing right next to %s).",
       name, lastSpeaker.name, personaPromptBlock(), lastSpeaker.name
     )
     reply(hint, "Task update to share with " .. lastSpeaker.name .. ": " .. message, true, false)
@@ -702,10 +702,11 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   local hint = string.format(
     "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s Current task: %s (%s).%s " ..
     "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
+    "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    physLine, task.kind or "none", task.status or "idle", jobSummary, sender, sender
+    physLine, task.kind or "none", task.status or "idle", jobSummary, sender, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
