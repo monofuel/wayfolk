@@ -417,14 +417,23 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.message = "Could not reach that block."
       return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    let toolSlot = view.findBestPickaxe()
+    let softBlock = view.hasLook and view.lookBlock in ["dirt", "grass_block", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
+    var toolSlot = -1
+    if softBlock:
+      for sh in ["netherite_shovel", "diamond_shovel", "iron_shovel", "stone_shovel", "golden_shovel", "wooden_shovel"]:
+        toolSlot = view.findSlot(sh)
+        if toolSlot >= 0: break
+    if toolSlot < 0:
+      toolSlot = view.findBestPickaxe()
     if toolSlot >= 0 and toolSlot < 9 and view.selectedSlot != toolSlot:
       input.selectSlot = toolSlot.int8
     elif toolSlot >= 9:
       input.swapFrom = toolSlot.int8
       input.swapTo = 0
     inc task.chopTicks
-    if view.hasLook and view.look == p and view.lookBlock != "air":
+    let hitTargetOrCover = view.hasLook and view.lookBlock != "air" and
+      (view.look == p or view.lookBlock in ["wall_torch", "torch", "snow", "grass", "tall_grass", "fern", "vine"])
+    if hitTargetOrCover:
       input.mine = true
     elif task.chopTicks > 12:
       task.finished = true
