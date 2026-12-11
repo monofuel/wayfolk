@@ -34,8 +34,8 @@ type
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
     onGround*, blocked*: bool
-    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*: bool
-    lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*: float64
+    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*: bool
+    lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
     threatPresent*, threatCreeper*, threatCreeperSwelling*, threatRanged*: bool
     canSleepNow*, hasShieldOffhand*, shieldBlocking*, nonOverworld*: bool
     threatDist*, threatDx*, threatDz*: float32
@@ -568,8 +568,11 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     short(blockNames, world.read[:int32](slot + FolkGrid + idx * 4))
 
   result.headInWater = gridBlock(0, 1, 0) == "water"
-  result.inWater = gridBlock(0, 0, 0) == "water" or result.headInWater
-  result.iceOverhead = result.inWater and gridBlock(0, 2, 0) in ["ice", "packed_ice", "frosted_ice"]
+  result.inWater = gridBlock(0, 0, 0) == "water" or result.headInWater or
+    ((not result.onGround) and gridBlock(0, -1, 0) == "water")
+  result.iceOverhead = result.inWater and (
+    gridBlock(0, 1, 0) in ["ice", "packed_ice", "frosted_ice", "blue_ice"] or
+    gridBlock(0, 2, 0) in ["ice", "packed_ice", "frosted_ice", "blue_ice"])
   result.inFire = gridBlock(0, 0, 0) in ["fire", "soul_fire"] or gridBlock(0, 1, 0) in ["fire", "soul_fire"]
   result.inLava = gridBlock(0, 0, 0) == "lava" or gridBlock(0, 1, 0) == "lava" or gridBlock(0, -1, 0) == "lava"
   for dy in -1 .. 1:
@@ -633,6 +636,28 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
 
   proc passableBlock(b: string): bool =
     b in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "snow", "torch", "wall_torch", "wheat", "carrots", "potatoes"] or b.endsWith("_door")
+
+  # When in water, scan the local 9x5x9 grid for the nearest 1-block-climbable dry shoreline bank.
+  if result.inWater:
+    var bestShoreD = 1e9
+    for dx in -4 .. 4:
+      for dz in -4 .. 4:
+        if dx == 0 and dz == 0: continue
+        let b0 = gridBlock(dx, 0, dz)
+        let b1 = gridBlock(dx, 1, dz)
+        let b2 = gridBlock(dx, 2, dz)
+        let bm1 = gridBlock(dx, -1, dz)
+        let climbStep0 = (not passableBlock(b0)) and b0 notin ["water", "lava", "ice", "packed_ice", "frosted_ice"] and
+          passableBlock(b1) and passableBlock(b2)
+        let flatBank = (not passableBlock(bm1)) and bm1 notin ["water", "lava"] and
+          passableBlock(b0) and passableBlock(b1)
+        if climbStep0 or flatBank:
+          let d = hypot(dx.float64, dz.float64) + (if flatBank: 0.0 else: 0.5)
+          if d < bestShoreD:
+            bestShoreD = d
+            result.hasClimbableShore = true
+            result.shoreDx = dx.float64
+            result.shoreDz = dz.float64
 
   const compassDirs = [(0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1)]
   var safeMask = 0'u8

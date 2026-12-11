@@ -170,18 +170,47 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   else:
     input.sprint = dHoriz > 4.0 and nav.stuckTicks < 5
 
+  # Emergency under-ice breathing rescue: smash ice directly overhead instead of drowning.
+  if view.iceOverhead:
+    let pick = view.findBestPickaxe()
+    if pick >= 0 and pick <= 8 and view.selectedSlot != pick:
+      input.selectSlot = pick.int8
+    input.pitch = -88.0'f32
+    input.mine = true
+    input.jump = true
+    input.forward = 0.0'f32
+    return false
+
   # Jump over 1-block rises or horizontal collisions, and swim upward continuously when in water.
   if view.inWater:
     input.jump = true
     input.sprint = false
+    # If blocked against a steep riverbank cliff in water, seek a climbable low bank or swim parallel along the shore.
+    if view.blocked or nav.stuckTicks >= 10:
+      if view.hasClimbableShore:
+        let sx = floor(view.x) + view.shoreDx + 0.5 - view.x
+        let sz = floor(view.z) + view.shoreDz + 0.5 - view.z
+        input.yaw = radToDeg(arctan2(-sx, sz)).float32
+        input.forward = 1.0'f32
+        input.strafe = 0.0'f32
+      else:
+        let side = if ((view.tick div 160) mod 2) == 0: 1.0 else: -1.0
+        let norm = max(0.05, hypot(dx, dz))
+        let px = (-dz / norm) * side
+        let pz = (dx / norm) * side
+        input.yaw = radToDeg(arctan2(-px, pz)).float32
+        input.forward = 1.0'f32
+        input.strafe = 0.0'f32
+        nav.waypoints.setLen(0)
   elif not cliffAhead and (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
     input.jump = true
   elif not cliffAhead and not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
     input.jump = true
   # Gentle sidestep if wedged on a corner.
-  if nav.stuckTicks > 14:
+  if (not view.inWater) and nav.stuckTicks > 14:
     input.strafe = if ((view.tick div 10) mod 2) == 0: 0.7'f32 else: -0.7'f32
-  if nav.stuckTicks > MaxStuckTicks:
+  let stuckLimit = if view.inWater: MaxStuckTicks * 3 else: MaxStuckTicks
+  if nav.stuckTicks > stuckLimit:
     if anyY and dHoriz > 25.0:
       nav.stuckTicks = 0
       nav.waypoints.setLen(0)

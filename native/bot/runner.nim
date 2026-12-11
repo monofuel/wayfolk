@@ -349,8 +349,17 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.forward = 1.0'f32
       input.sprint = true
       input.jump = true
+    elif view.iceOverhead:
+      input.pitch = -88.0'f32
+      input.mine = true
+      input.jump = true
     elif view.inWater:
       input.jump = true
+      if view.hasClimbableShore:
+        let sx = floor(view.x) + view.shoreDx + 0.5 - view.x
+        let sz = floor(view.z) + view.shoreDz + 0.5 - view.z
+        input.yaw = radToDeg(arctan2(-sx, sz)).float32
+        input.forward = 1.0'f32
     return
 
   case task.kind

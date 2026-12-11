@@ -690,12 +690,22 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     for _, q in ipairs(queued) do qparts[#qparts + 1] = q.summary end
     jobSummary = jobSummary .. " Queued next: " .. table.concat(qparts, " -> ") .. "."
   end
+  local phys = {}
+  if me.inLava then phys[#phys + 1] = "IN LAVA (EMERGENCY)"
+  elseif me.nearLava then phys[#phys + 1] = "near lava" end
+  if me.iceOverhead then phys[#phys + 1] = "TRAPPED UNDER ICE IN WATER (drowning risk)"
+  elseif me.headInWater then phys[#phys + 1] = "UNDERWATER (drowning risk)"
+  elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
+  if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
+  local physLine = string.format(" Physical status: health=%.0f/20%s.",
+    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on dry land")
   local hint = string.format(
-    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f). Current task: %s (%s).%s " ..
+    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s Current task: %s (%s).%s " ..
+    "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    task.kind or "none", task.status or "idle", jobSummary, sender, sender
+    physLine, task.kind or "none", task.status or "idle", jobSummary, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
@@ -1331,6 +1341,17 @@ function update()
   if idleTaskActive then
     idleTaskActive = false
     idleLastActivityTick = tick
+  end
+
+  -- Never stay idling in water: immediately swim back toward base home on dry land.
+  if me.inWater and not me.nonOverworld then
+    local cfg = getIdleCfg()
+    if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      idleTaskActive = true
+      bot.goto_pos(cfg.home.x, -999, cfg.home.z, 2.0)
+      log("safety: escaping water back toward base home")
+      return
+    end
   end
 
   -- Expire a stalled LLM idle decision after ~30s so idle never wedges.
