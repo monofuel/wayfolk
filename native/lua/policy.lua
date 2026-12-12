@@ -526,15 +526,6 @@ local function canFishNow(stock)
   local str = bot.count("string") + (stock.string or 0)
   local sticks = bot.count("stick") + (stock.stick or 0)
   local logs, planks = totalLogsAndPlanks(stock)
-  local diamonds = bot.count("diamond") + (stock.diamond or 0)
-  local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
-  local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
-  local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
-
-  -- Proactively stockpile diamonds, iron, and coal/fuel when reserves are low!
-  if (diamonds < 28 or ironTotal < 40 or rawIron >= 12 or coalTotal < 16) and ready("stockpile_resources", 9600) then
-    return "stockpile_resources", {}
-  end
   return str >= 2 and (sticks >= 3 or planks >= 2 or logs >= 1)
 end
 
