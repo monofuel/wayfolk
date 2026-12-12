@@ -12,17 +12,33 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   for entry in view.inventory:
     have[entry.item] = have.getOrDefault(entry.item) + entry.count
 
-  # Also see if any ordinary chest holds planks of another wood species so we adapt seamlessly.
+  # Also see if any ordinary chest holds planks or logs of another wood species so we adapt seamlessly.
   let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:")
-  if not isCustomBp and have.getOrDefault(task.woodPrefix & "_planks") == 0:
+  if have.getOrDefault(task.woodPrefix & "_planks") == 0 and have.getOrDefault(task.woodPrefix & "_log") == 0:
+    var adapted = false
     for c in task.chests:
       for item, count in c.items:
-        if item.endsWith("_planks") and count >= 16:
+        if item.endsWith("_planks") and count >= 8:
           let prefix = item[0 ..< item.len - "_planks".len]
           if prefix != task.woodPrefix:
             task.woodPrefix = prefix
-            task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, prefix), task.buildFacing)
+            if not isCustomBp:
+              task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, prefix), task.buildFacing)
+            adapted = true
             break
+      if adapted: break
+    if not adapted:
+      for c in task.chests:
+        for item, count in c.items:
+          if item.endsWith("_log") and count >= 2:
+            let prefix = item[0 ..< item.len - "_log".len]
+            if prefix != task.woodPrefix:
+              task.woodPrefix = prefix
+              if not isCustomBp:
+                task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, prefix), task.buildFacing)
+              adapted = true
+              break
+        if adapted: break
 
   let freshNeeded = materialCounts(task.blueprint)
   var virtualHave = have
@@ -226,8 +242,10 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       if virtualHave.getOrDefault("iron_ingot") >= 1 and virtualHave.getOrDefault("flint") >= 1:
         task.craftQueue.add ("flint_and_steel", 1)
 
-  # Reserve 4 extra planks if 3x3 crafting will need a temporary crafting_table.
-  if task.craftQueue.len > 0 and virtualHave.getOrDefault("crafting_table") <= freshNeeded.getOrDefault("crafting_table"):
+  # Reserve 4 extra planks for a temporary crafting_table only when the blueprint itself already needs wood
+  # (stone/copper builds use existing base crafting tables via bsFindTable instead of chopping trees!).
+  let needsWood = freshNeeded.getOrDefault(planks) > 0 or freshNeeded.getOrDefault(logItem) > 0 or extraPlanksNeeded > 0
+  if needsWood and task.craftQueue.len > 0 and virtualHave.getOrDefault("crafting_table") <= freshNeeded.getOrDefault("crafting_table"):
     extraPlanksNeeded += 4
 
   # Account for planks needed directly + for crafted wood items, reserving logs placed directly (e.g. corner pillars).
