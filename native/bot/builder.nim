@@ -903,7 +903,14 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if dist <= 4.1 and not feetInside and not mustStepOut:
       task.buildPhase = bsPlaceBlock
       return
-    let stand = standingSpotFor(task.origin, task.blueprint, cell, task.buildFacing)
+    var stand = standingSpotFor(task.origin, task.blueprint, cell, task.buildFacing)
+    if feetInside and dist2(stand.x, stand.z, wx, wz) < 1.25:
+      # Never try to step off a block by walking to the exact same XZ; step cleanly to a nearby ledge/edge.
+      let offX = if cell.dx <= task.blueprint.width div 2: max(task.origin.x.float64 + 0.5, wx - 1.8)
+        else: min((task.origin.x + task.blueprint.width).float64 - 0.5, wx + 1.8)
+      let offZ = if cell.dz <= task.blueprint.depth div 2: max(task.origin.z.float64 + 0.5, wz - 1.8)
+        else: min((task.origin.z + task.blueprint.depth).float64 - 0.5, wz + 1.8)
+      stand = (offX, stand.y, offZ)
     let goalX = if task.placeRetries > 0 and not mustStepOut and not feetInside: wx else: stand.x
     let goalZ = if task.placeRetries > 0 and not mustStepOut and not feetInside: wz else: stand.z
     let goalR = if mustStepOut or feetInside: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
