@@ -11,7 +11,7 @@ import
 const
   FishItems = ["cod", "salmon", "tropical_fish", "pufferfish"]
   FishingLoot = ["cod", "salmon", "tropical_fish", "pufferfish", "lily_pad", "bowl", "leather", "saddle", "name_tag", "nautilus_shell", "enchanted_book"]
-  MaxChestRadius = 32.0
+  MaxChestRadius = 48.0
 
 proc countFish(view: ActorView): int =
   ## Count total carried fish items.
@@ -192,7 +192,9 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     for dx in -2 .. 2:
       for dz in -2 .. 2:
         if dx == 0 and dz == 0: continue
-        for dy in -1 .. 1:
+        # Keep shore at water level (ground.y <= w.y, standing at w.y..w.y+1) so reeled fish fly
+        # cleanly into the player instead of bonking into a 2-block bank wall and falling back in.
+        for dy in -1 .. 0:
           let ground: BlockPos = (w.x + dx, w.y + dy, w.z + dz)
           let gb = blocks.getOrDefault(ground)
           if gb == "" or gb in ["air", "cave_air", "water", "lava", "kelp", "seagrass"]: continue
@@ -375,7 +377,7 @@ proc stepFishing*(task: var BotTask, view: ActorView, input: var ActorInput,
       finishFishing(task, view)
 
   of fiFindWater:
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "water", radius: 32))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "water", radius: 48))
 
   of fiSurveyShore:
     let w = task.fishWaterPos
@@ -385,7 +387,8 @@ proc stepFishing*(task: var BotTask, view: ActorView, input: var ActorInput,
   of fiWalkShore:
     let sp = task.fishShorePos
     let d = dist2(view.x, view.z, sp.x.float64 + 0.5, sp.z.float64 + 0.5)
-    if d <= 1.2 or stepNav(view, task.nav, input, outQuery):
+    let dy = abs(view.y - sp.y.float64)
+    if (d <= 1.2 and dy <= 1.2) or stepNav(view, task.nav, input, outQuery):
       task.chopTicks = 0
       task.fishPhase = fiCast
     elif task.nav.failed:

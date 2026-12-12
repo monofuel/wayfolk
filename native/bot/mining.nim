@@ -140,6 +140,20 @@ proc pickBridgeItem(view: ActorView): string =
     if view.countCarried(item) > 0: return item
   ""
 
+proc pickShaftJunk(view: ActorView, dropItem: string): string =
+  ## Pick an expendable excess stone/dirt stack to drop when underground inventory gets tight.
+  for stone in ["cobbled_deepslate", "cobblestone"]:
+    if stone != dropItem and view.countCarried(stone) > 64:
+      return stone
+  for candidate in ["diorite", "granite", "andesite", "tuff", "dirt", "gravel"]:
+    if candidate != dropItem and view.countCarried(candidate) > 0:
+      return candidate
+  if estimatedSlotsUsed(view) >= 34:
+    for emergency in ["snowball", "rotten_flesh", "wheat_seeds", "flint"]:
+      if emergency != dropItem and view.countCarried(emergency) > 0:
+        return emergency
+  ""
+
 proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
     count = 16, recipient = "") =
   ## Start a safe survival surface or underground staircase/branch-mining job.
@@ -486,7 +500,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.candidateIdx = 0
     let byNow = floor(view.y).int
     var bestDeepDist = 1e18
-    var bestDeepY = 0
+    var bestDeepPos: BlockPos = (0, 0, 0)
     var hasDeep = false
     try:
       let doc = parseJson(reply)
@@ -496,12 +510,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           if p in task.skippedTrees: continue
           if task.mineUnderground and abs(p.y - byNow) > 3:
             # Don't waste time pacing on the surface trying to walk through solid rock to deep veins/cobwebs!
-            # Record their depth so our staircase digs straight down to them.
+            # Record their depth and position so our staircase digs straight toward them.
             if p.y >= -58 and p.y <= 60:
               let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
               if d < bestDeepDist:
                 bestDeepDist = d
-                bestDeepY = p.y
+                bestDeepPos = p
                 hasDeep = true
             continue
           task.candidates.add p
@@ -509,7 +523,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       discard
     if task.candidates.len == 0:
       if hasDeep:
-        task.mineTargetY = clamp(bestDeepY, -58, 60)
+        task.mineTargetY = clamp(bestDeepPos.y, -58, 60)
+        task.targetPos = bestDeepPos
       inc task.mineScanIdx
       if task.mineScanIdx < task.mineBlocks.len:
         return
@@ -628,7 +643,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                 break
             if dirBad: break
           if dirBad: continue
-          let score = abs(d - 5.0) + abs(gy - (by - 1)).float64 * 2.0
+          var score = abs(d - 5.0) + abs(gy - (by - 1)).float64 * 2.0
+          if task.targetPos != (0, 0, 0):
+            # Prefer a staircase descending toward the known underground vein/cobweb target.
+            let projX = (ox + ddx * 10).float64 + 0.5
+            let projZ = (oz + ddz * 10).float64 + 0.5
+            score += dist2(projX, projZ, task.targetPos.x.float64 + 0.5, task.targetPos.z.float64 + 0.5) * 0.25
           if score < bestScore:
             bestScore = score
             bestPos = (ox, gy + 1, oz)
@@ -650,7 +670,6 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.ok = false
       task.message = &"Couldn't find a safe dry spot away from buildings and water to start a mine shaft for {task.mineDropItem}."
       return
-    task.targetPos = bestPos
     task.mineDirX = bestDir[0]
     task.mineDirZ = bestDir[1]
     task.mineSteps = 0
@@ -717,8 +736,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             hazard = true
             break
     if hazard:
-      if task.targetPos != (0, 0, 0) and task.targetPos notin task.skippedTrees:
-        # Don't keep oscillating toward a vein behind a lava lake or aquifer — skip it and find another!
+      if task.targetPos != (0, 0, 0) and task.targetPos notin task.skippedTrees and
+          dist3(view.x, view.y, view.z, task.targetPos.x.float64 + 0.5, task.targetPos.y.float64 + 0.5, task.targetPos.z.float64 + 0.5) <= 8.0:
+        # Don't keep oscillating toward a vein immediately behind lava/water — skip it and find another!
         task.skippedTrees.add task.targetPos
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
@@ -841,6 +861,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.minePhase = mnShaftDig
       task.status = if task.mineAscending: &"digging staircase back up to surface (at Y={by})"
         elif descending: &"digging staircase down to Y={task.mineTargetY} (at Y={by}) for {task.mineDropItem}"
+        elif task.targetPos != (0, 0, 0): &"tunneling to {task.mineDropItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z} ({task.mineGained}/{task.targetCount})"
         else: &"branch-mining at Y={by} for {task.mineDropItem} ({task.mineGained}/{task.targetCount})"
     else:
       task.nav = initNav(nx.float64 + 0.5, ny.float64, nz.float64 + 0.5, 0.35)
@@ -904,6 +925,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if task.mineScanIdx < task.mineBlocks.len:
         return
       task.mineScanIdx = 0
+      task.targetPos = (0, 0, 0)
     task.minePhase = mnShaftCheck
 
   of mnFindChestOut:
@@ -1333,13 +1355,21 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       var shouldTurn = false
       if task.mineAscending or curPos.y > task.mineTargetY:
         shouldTurn = (task.mineSteps mod 16 == 0)
-      else:
+      elif task.targetPos == (0, 0, 0):
         var acc = 30
         var seg = 30
         while acc < task.mineSteps:
           seg += 8
           acc += seg
         shouldTurn = (acc == task.mineSteps)
+      elif not task.mineAscending:
+        # Turn immediately onto the perpendicular axis once aligned with targetPos so we never overshoot and oscillate.
+        if curPos.x == task.targetPos.x and task.mineDirX != 0 and curPos.z != task.targetPos.z:
+          task.mineDirX = 0
+          task.mineDirZ = (if task.targetPos.z > curPos.z: 1 else: -1)
+        elif curPos.z == task.targetPos.z and task.mineDirZ != 0 and curPos.x != task.targetPos.x:
+          task.mineDirX = (if task.targetPos.x > curPos.x: 1 else: -1)
+          task.mineDirZ = 0
       if shouldTurn:
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
@@ -1350,11 +1380,11 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           task.mineWaypoints.add curPos
       if task.mineAscending:
         task.minePhase = mnShaftCheck
-      elif estimatedSlotsUsed(view) >= 28:
-        # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
-        task.minePhase = mnShaftDropJunk
       elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 950 else: 450):
         transitionToSurfaceReturn(task, view)
+      elif estimatedSlotsUsed(view) >= 28 and pickShaftJunk(view, task.mineDropItem) != "":
+        # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
+        task.minePhase = mnShaftDropJunk
       elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
         task.minePhase = mnShaftTorch
       elif (curPos.y <= task.mineTargetY + 6 or "cobweb" in task.mineBlocks) and task.mineSteps mod 3 == 0:
@@ -1395,16 +1425,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of mnShaftDropJunk:
-    var junk = ""
-    for stone in ["cobbled_deepslate", "cobblestone"]:
-      if stone != task.mineDropItem and view.countCarried(stone) > 128:
-        junk = stone
-        break
-    if junk == "":
-      for candidate in ["diorite", "granite", "andesite", "tuff", "dirt", "gravel"]:
-        if candidate != task.mineDropItem and view.countCarried(candidate) > 0:
-          junk = candidate
-          break
+    let junk = pickShaftJunk(view, task.mineDropItem)
     if junk == "":
       task.minePhase = mnShaftCheck
       return
@@ -1422,13 +1443,14 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnBranchScan:
     let blockId = task.mineBlocks[min(task.mineScanIdx, task.mineBlocks.len - 1)]
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: 24))
+    let scanRadius = if blockId in ["cobweb", "bookshelf"]: 32 else: 24
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: scanRadius))
 
   of mnReturnSurface:
     if task.mineWaypoints.len == 0:
       if task.mineGained == 0 and task.mineShaftRetries < 2 and view.findPickaxeOfTier(task.mineMinTier) >= 0 and floor(view.y).int >= 62:
         inc task.mineShaftRetries
-        task.skippedTrees.add task.targetPos
+        task.skippedTrees.add (floor(view.x).int, floor(view.y).int, floor(view.z).int)
         # Relocate 14 blocks away on the surface and try a drier shaft entrance!
         let rx = floor(view.x).int + (if task.mineShaftRetries == 1: -14 else: 0)
         let rz = floor(view.z).int + (if task.mineShaftRetries == 1: 0 else: -14)
