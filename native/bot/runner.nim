@@ -276,10 +276,20 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     if task.subHarvest:
       handleForestryReply(task, view, kind, reply)
       if task.finished:
-        # Sub-harvest completed or found no trees; resume build supply check.
+        # Sub-harvest completed or found no trees; avoid infinite bsGatherWood loop on failure.
+        let subOk = task.ok
         task.finished = false
         task.subHarvest = false
-        task.buildPhase = bsCheckChests
+        if subOk:
+          task.buildPhase = bsCheckChests
+        elif task.withdrawQueue.len > 0:
+          let nextW = task.withdrawQueue[0]
+          task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
+          task.buildPhase = bsWalkChest
+        elif task.craftQueue.len > 0:
+          task.buildPhase = bsCraftMissing
+        else:
+          task.buildPhase = bsSurveySite
     else:
       handleBuildReply(task, view, kind, reply)
   of tkDemolish:
@@ -596,9 +606,19 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.subHarvest:
       stepForestry(task, view, input, outQuery)
       if task.finished:
+        let subOk = task.ok
         task.finished = false
         task.subHarvest = false
-        task.buildPhase = bsCheckChests
+        if subOk:
+          task.buildPhase = bsCheckChests
+        elif task.withdrawQueue.len > 0:
+          let nextW = task.withdrawQueue[0]
+          task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
+          task.buildPhase = bsWalkChest
+        elif task.craftQueue.len > 0:
+          task.buildPhase = bsCraftMissing
+        else:
+          task.buildPhase = bsSurveySite
     else:
       stepBuild(task, view, input, outQuery, itemIds)
 

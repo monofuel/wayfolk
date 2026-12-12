@@ -445,7 +445,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
           let pos: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          if dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64) > 48.0:
+          if dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64) > 64.0:
             continue
           var info = ChestInfo(pos: pos)
           if c{"items"} != nil and c["items"].kind == JObject:
