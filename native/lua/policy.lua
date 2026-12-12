@@ -1656,7 +1656,7 @@ function on_task_done(kind, ok, message)
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")
   if type(proj) == "table" and ok then
-    if kind == "tkBuild" and proj.stage == "build" then
+    if kind == "tkBuild" and proj.stage == "build" and tostring(message or ""):find("Finished building", 1, true) then
       local ox, oy, oz, facing = tostring(message or ""):match("at%s+(-?%d+),%s*(-?%d+),%s*(-?%d+)%s+facing%s+(%a+)")
       ox = tonumber(ox) or math.floor(me.x or 0)
       oy = tonumber(oy) or math.floor(me.y or 71)
