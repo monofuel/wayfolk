@@ -130,7 +130,7 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
 
   of slFindBed:
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "*_bed", radius: 24))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "*_bed", radius: 36))
 
   of slWalkBed:
     if task.sleepBedPos.isNone:

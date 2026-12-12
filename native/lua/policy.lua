@@ -399,6 +399,13 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   for _, n in ipairs(cfg.notes or {}) do combined[#combined + 1] = tostring(n):lower() end
   local blob = table.concat(combined, " | ")
 
+  local isNight = me.canSleepNow and not me.nonOverworld
+  if isNight then
+    -- Stay safely inside/near base during Overworld night/storms instead of wandering out into mobs.
+    if ready("base_upkeep", 7200) then return "base_upkeep", {} end
+    return "rest", {}
+  end
+
   local fishable = canFishNow(stock)
   local logs, planks = totalLogsAndPlanks(stock)
 
@@ -475,10 +482,14 @@ local function startIdleDecision(stock)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
   local offeredNonRest = 0
+  local isNight = me.canSleepNow and not me.nonOverworld
+  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
     if tick >= blockedUntil and name ~= "rest" then
-      if name == "go_fishing" and not canFishNow(idleLastStock) then
+      if isNight and nightUnsafe[name] then
+        -- avoid venturing outside the lit compound at night or in thunderstorms
+      elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
       elseif name == "light_base" and bot.count("torch") <= 0 then
         -- wait until carrying torches

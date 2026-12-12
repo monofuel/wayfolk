@@ -389,10 +389,13 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       if dDoor <= 2.6:
         # If a pressure plate sits directly adjacent, let walking onto the plate open it unless genuinely stuck.
         if not hasAdjacentPressurePlate(view, view.look) or nav.stuckTicks >= 8:
-          aimAt(view, view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5, input)
+          # Preserve the already-locked-on ray that hits the door leaf; aiming at block center (+0.5)
+          # can spin 180 degrees away when pressed against a far-edge door leaf inside the door cell.
+          input.yaw = view.yaw
+          input.pitch = view.pitch
           input.sneak = false
           input.sprint = false
-          if (view.tick mod 12) == 0:
+          if (view.tick mod 8) == 0:
             input.use = true
             rememberOpenedDoor(view, nav, view.look, isTrapdoor = blockingTrapdoor)
           return false
