@@ -291,6 +291,13 @@ tasks.register('testVoiceLifecycle', JavaExec) {
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 
+tasks.register('testClientVoice', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.monofuel.wayfolk.ClientVoiceTest'
+    jvmArgs '-XX:-CreateCoredumpOnCrash'
+}
+
 tasks.register('testNativeCore', Exec) {
     commandLine 'bash', '-c', '''
         set -euo pipefail
@@ -303,7 +310,7 @@ tasks.register('testNativeCore', Exec) {
 
 tasks.named('check') {
     dependsOn 'testNativeLifecycle', 'testLuaSafety', 'testNativeTransactions',
-        'testAutopilotIsolation', 'testMcpLifecycle', 'testVoiceLifecycle', 'testNativeCore'
+        'testAutopilotIsolation', 'testMcpLifecycle', 'testVoiceLifecycle', 'testClientVoice', 'testNativeCore'
 }
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {

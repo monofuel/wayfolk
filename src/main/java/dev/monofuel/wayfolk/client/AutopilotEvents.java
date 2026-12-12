@@ -17,6 +17,7 @@ public final class AutopilotEvents {
     static final KeyMapping MONITOR=new KeyMapping("key.wayfolk.autopilot",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_G,"key.categories.wayfolk");
     static final KeyMapping TAKEOVER=new KeyMapping("key.wayfolk.takeover",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_F8,"key.categories.wayfolk");
     static final KeyMapping TALK=new KeyMapping("key.wayfolk.talk",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_V,"key.categories.wayfolk");
+    static final KeyMapping MUTE_VOICE=new KeyMapping("key.wayfolk.mute",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_M,"key.categories.wayfolk");
     private AutopilotEvents() {}
     @SubscribeEvent public static void command(RegisterClientCommandsEvent e) {
         e.getDispatcher().register(literal("autopilot").executes(c->{Autopilot.INSTANCE.open();return 1;}));
@@ -68,6 +69,6 @@ public final class AutopilotEvents {
     }
     @Mod.EventBusSubscriber(modid="wayfolk",value=Dist.CLIENT,bus=Mod.EventBusSubscriber.Bus.MOD)
     public static final class Registration {
-        @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(MONITOR);e.register(TAKEOVER);e.register(TALK); }
+        @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(MONITOR);e.register(TAKEOVER);e.register(TALK);e.register(MUTE_VOICE); }
     }
 }
