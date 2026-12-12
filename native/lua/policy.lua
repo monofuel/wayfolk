@@ -1667,7 +1667,7 @@ function on_task_done(kind, ok, message)
       elseif facing == "east" then sx, sz = ox + 9, oz + 4
       elseif facing == "west" then sx, sz = ox - 1, oz + 4 end
       proj.x, proj.y, proj.z = ox, oy, oz
-      proj.signX, proj.signY, proj.signZ = sx, oy + 1, sz
+      proj.signX, proj.signY, proj.signZ = sx, oy, sz
       proj.stage = "plaque"
       memory.set("passion_project", proj)
       -- Save landmark immediately so it's tourable even before the plaque finishes.
@@ -1675,7 +1675,7 @@ function on_task_done(kind, ok, message)
         name = proj.name or "Landmark",
         kind = proj.kind or "custom",
         x = ox, y = oy, z = oz,
-        sign = { x = sx, y = oy + 1, z = sz },
+        sign = { x = sx, y = oy, z = sz },
         plaque = proj.plaque,
         blurb = proj.blurb,
         at = tick
