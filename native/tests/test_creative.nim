@@ -1,8 +1,10 @@
 ## Unit checks for creative showcase blueprints, ASCII blueprint parser safety, plaques, rails, and dwarven halls.
 
 import
-  std/tables,
-  bot/[blueprints, runner, types]
+  std/[json, options, strutils, tables],
+  jsony,
+  minecraftfacts,
+  bot/[blueprints, runner, types, upkeep]
 
 block creativeBlueprints:
   for kind in ["pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"]:
@@ -56,3 +58,27 @@ block creativeActionDispatch:
   let rAscii = dispatchActionJson(task, view,
     """{"action":"build_ascii","name":"copper_arch","palette":{"S":"stone_bricks","C":"copper_block"},"layers":["S.S","S.S","SCS"]}""")
   doAssert rAscii.ok and task.kind == tkBuild and task.buildingKind == "ascii:copper_arch" and task.blueprint.cells.len == 7
+
+block controlsKnowledgeAndVaultRouting:
+  for q in ["VR controls", "Vivecraft inventory hotbar radial", "flatscreen PC controls", "Wayfolk voice mute HUD"]:
+    let res = parseJson(toJson(lookupMinecraftFact(q)))
+    doAssert res["ok"].getBool and res["known"].getBool, "controls query failed: " & q & " -> " & $res
+    let src = res["facts"][0]["source"].getStr
+    doAssert src.startsWith("knowledge/controls-and-vr.md#"), "unexpected source for " & q & ": " & src
+
+  doAssert isValuableItem("diamond")
+  doAssert isValuableItem("iron_ingot")
+  doAssert isValuableItem("diamond_chestplate")
+  doAssert not isValuableItem("wheat")
+
+  let chests = @[
+    ChestInfo(pos: (10, 71, 0), labels: @["Ore & Stone"]),
+    ChestInfo(pos: (-12, 71, 3), labels: @["Dropoff"]),
+    ChestInfo(pos: (-13, 71, 8), labels: @["Vault Valuables"]),
+  ]
+  let destDiamond = findSortDestination(chests, (-12, 71, 3), "diamond")
+  doAssert destDiamond.isSome and destDiamond.get() == (-13, 71, 8), "diamonds must route to Vault Valuables"
+  let destIron = findSortDestination(chests, (-12, 71, 3), "iron_ingot")
+  doAssert destIron.isSome and destIron.get() == (-13, 71, 8), "iron ingots must route to Vault Valuables"
+  let destCobble = findSortDestination(chests, (-12, 71, 3), "cobblestone")
+  doAssert destCobble.isSome and destCobble.get() == (10, 71, 0), "cobblestone still routes to Ore & Stone"

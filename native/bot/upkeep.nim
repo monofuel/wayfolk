@@ -99,9 +99,26 @@ proc labelMatchesCategory(labels: seq[string], cat: string): bool =
     else: discard
   false
 
-proc findSortDestination(chests: seq[ChestInfo], srcPos: BlockPos, item: string): Option[BlockPos] =
+proc isValuableItem*(item: string): bool =
+  ## Return true when an item belongs in the enclosed Stone Vault rather than outdoor chests.
+  var clean = item.strip().toLowerAscii()
+  clean.removePrefix("minecraft:")
+  clean in ["diamond", "diamond_block", "emerald", "emerald_block", "raw_iron", "iron_ingot", "iron_block",
+    "raw_gold", "gold_ingot", "gold_block", "lapis_lazuli", "redstone", "obsidian", "ancient_debris",
+    "netherite_scrap", "netherite_ingot"] or clean.startsWith("diamond_") or clean.startsWith("netherite_")
+
+proc isVaultChest*(c: ChestInfo): bool =
+  ## Return true when a chest has a sign label marking it as the secure valuables vault.
+  for l in c.labels:
+    let low = l.toLowerAscii()
+    if "vault" in low or "valuab" in low or "diamond" in low:
+      return true
+  false
+
+proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
   let cat = classifyItemCategory(item)
+  let valuable = isValuableItem(item)
   var bestScore = -1
   for c in chests:
     if c.pos == srcPos or isDropoffChest(c): continue
@@ -109,7 +126,8 @@ proc findSortDestination(chests: seq[ChestInfo], srcPos: BlockPos, item: string)
     if c.pos.y == srcPos.y and abs(c.pos.x - srcPos.x) + abs(c.pos.z - srcPos.z) == 1: continue
     if c.items.len >= 26 and c.items.getOrDefault(item) <= 0: continue
     var sc = 1
-    if labelMatchesCategory(c.labels, cat): sc = 100
+    if valuable and isVaultChest(c): sc = 160
+    elif labelMatchesCategory(c.labels, cat): sc = 100
     elif c.items.getOrDefault(item) > 0: sc = 70
     elif labelMatchesCategory(c.labels, "Misc"): sc = 40
     elif c.labels.len == 0: sc = 20

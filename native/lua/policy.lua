@@ -10,6 +10,7 @@ local ACTIONS = {
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
   set_idle_mood = "Change your autonomous idle ambition/chaos dial: set name to 'chill' (chores/fishing only), 'creative' (mixes chores with cool builds & plaques), or 'unhinged' (ambitious monuments, pyramids, rails, and cheeky plaques).",
   start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, dwarven_hall, or lay_rails) and remember it with a plaque for tours. Optional building/name.",
+  stockpile_resources = "Stockpile critical base resources into the enclosed Stone Vault: smelts raw iron, mines iron or diamonds when low (enough for armor and tools), gathers coal/charcoal, or chops wood when stock dips below target thresholds. Optional name (diamond, iron, coal, wood).",
   give_tour = "Lead the player on a guided walking tour stop-by-stop through the landmarks you built, waiting for them to catch up at each stop and explaining each build and its plaque.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
@@ -249,6 +250,7 @@ local IDLE_ACTIONS = {
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
+  stockpile_resources = "Proactively stockpile vital resources into the enclosed Stone Vault when base reserves are low: smelts raw iron, mines iron (target 48+) and diamonds (target 32+ for armor/gear), mines coal/charcoal for torches, or chops wood. Optional name ('diamond', 'iron', 'coal', 'wood').",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, or lay_rails) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
   rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
@@ -524,6 +526,15 @@ local function canFishNow(stock)
   local str = bot.count("string") + (stock.string or 0)
   local sticks = bot.count("stick") + (stock.stick or 0)
   local logs, planks = totalLogsAndPlanks(stock)
+  local diamonds = bot.count("diamond") + (stock.diamond or 0)
+  local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
+  local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
+  local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
+
+  -- Proactively stockpile diamonds, iron, and coal/fuel when reserves are low!
+  if (diamonds < 28 or ironTotal < 40 or rawIron >= 12 or coalTotal < 16) and ready("stockpile_resources", 9600) then
+    return "stockpile_resources", {}
+  end
   return str >= 2 and (sticks >= 3 or planks >= 2 or logs >= 1)
 end
 
@@ -595,6 +606,46 @@ local function dispatchIdleChoice(choice, args)
       started = true
     elseif type(v) == "table" and v.x and v.z then
       bot.village_road(v.x, v.z)
+      started = true
+    end
+  elseif choice == "stockpile_resources" then
+    local stock = idleLastStock or {}
+    local want = tostring(args.name or ""):lower():gsub("%s+", "_")
+    local diamonds = bot.count("diamond") + (stock.diamond or 0)
+    local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
+    local ironIngots = bot.count("iron_ingot") + (stock.iron_ingot or 0)
+    local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
+    local logs, planks = totalLogsAndPlanks(stock)
+    if want == "diamond" or want == "diamonds" then
+      bot.mine_resource("diamond", 6)
+      started = true
+    elseif want == "iron" then
+      if rawIron >= 8 then
+        bot.smelt("iron_ingot", math.min(16, rawIron))
+      else
+        bot.mine_resource("iron", 12)
+      end
+      started = true
+    elseif want == "coal" or want == "charcoal" then
+      bot.mine_resource("coal", 16)
+      started = true
+    elseif want == "wood" or want == "logs" then
+      bot.harvest_trees(12, "", "")
+      started = true
+    elseif rawIron >= 8 and ironIngots < 48 then
+      bot.smelt("iron_ingot", math.min(16, rawIron))
+      started = true
+    elseif (ironIngots + rawIron) < 48 then
+      bot.mine_resource("iron", 12)
+      started = true
+    elseif diamonds < 32 then
+      bot.mine_resource("diamond", 6)
+      started = true
+    elseif coalTotal < 24 then
+      bot.mine_resource("coal", 16)
+      started = true
+    elseif logs < 24 and planks < 48 then
+      bot.harvest_trees(12, "", "")
       started = true
     end
   elseif choice == "start_project" or choice == "advance_project" then
@@ -674,6 +725,15 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
 
   local fishable = canFishNow(stock)
   local logs, planks = totalLogsAndPlanks(stock)
+  local diamonds = bot.count("diamond") + (stock.diamond or 0)
+  local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
+  local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
+  local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
+
+  -- Proactively stockpile diamonds, iron, and coal/fuel when reserves are low!
+  if (diamonds < 28 or ironTotal < 40 or rawIron >= 12 or coalTotal < 16) and ready("stockpile_resources", 9600) then
+    return "stockpile_resources", {}
+  end
 
   -- Creative/unhinged mood: spark a new landmark when surplus stone/copper is plentiful!
   local copperTotal = bot.count("copper_ingot") + (stock.copper_ingot or 0) + (bot.count("copper_block") + (stock.copper_block or 0)) * 9
@@ -725,6 +785,9 @@ local function startIdleDecision(stock)
   local copperTotal = bot.count("copper_ingot") + (idleLastStock.copper_ingot or 0)
   local stoneBricksTotal = bot.count("stone_bricks") + (idleLastStock.stone_bricks or 0)
   local ironTotal = bot.count("iron_ingot") + (idleLastStock.iron_ingot or 0)
+  local rawIronTotal = bot.count("raw_iron") + (idleLastStock.raw_iron or 0)
+  local diamondTotal = bot.count("diamond") + (idleLastStock.diamond or 0)
+  local coalTotal = bot.count("coal") + (idleLastStock.coal or 0) + bot.count("charcoal") + (idleLastStock.charcoal or 0)
   local goldTotal = bot.count("gold_ingot") + (idleLastStock.gold_ingot or 0)
   local redstoneTotal = bot.count("redstone") + (idleLastStock.redstone or 0)
 
@@ -758,12 +821,12 @@ local function startIdleDecision(stock)
 
   local context = string.format(
     "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d, gold=%d, redstone=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, coal=%d, gold=%d, redstone=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
-    "Pick ONE fun, realistic idle activity via game_action that fits your persona, idle mood (when creative or unhinged and supplies allow, mix in start_project / advance_project to build memorable landmarks like a pyramid, monument, hanging_garden, watchtower, or fishing_pier!), " ..
+    "Pick ONE fun, realistic idle activity via game_action that fits your persona, idle mood (when diamonds<32 or iron<48 or coal<24, stockpile_resources keeps our enclosed Stone Vault stocked; when creative or unhinged and supplies allow, mix in start_project / advance_project for landmarks!), " ..
     "memories, and base needs—or pick 'rest' to pause naturally. Avoid repeating the exact same chore back-to-back.",
     me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
-    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, goldTotal, redstoneTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, coalTotal, goldTotal, redstoneTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     projText, lmText, memText, chatText, villageText, histText
   )
   local key = "agent:idle:" .. tostring(tick)
@@ -772,7 +835,7 @@ local function startIdleDecision(stock)
   local offered = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
-  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true }
+  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, stockpile_resources = true }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
     if tick >= blockedUntil and name ~= "rest" then
@@ -1048,10 +1111,11 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s). Idle mood: %s.%s%s " ..
     "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
     "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
+    "If %s asks about Minecraft PC or Vivecraft VR controls (or Wayfolk voice controls), call lookup_minecraft_fact('VR controls') or lookup_minecraft_fact('flatscreen controls') so you give accurate bindings. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary, sender, sender, sender
+    speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary, sender, sender, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
@@ -1594,6 +1658,35 @@ function on_agent_action(turnKey, choice, args)
     actionInFlight = true
     deferredDone = nil
     say("Starting a passion project: " .. spec.name .. ".")
+  elseif choice == "stockpile_resources" then
+    local want = tostring(args.name or ""):lower():gsub("%s+", "_")
+    if want == "diamond" or want == "diamonds" then
+      bot.mine_resource("diamond", args.count or 6)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading underground to stockpile diamonds for the vault.")
+    elseif want == "iron" then
+      bot.mine_resource("iron", args.count or 12)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading out to mine and stockpile iron for the vault.")
+    elseif want == "coal" or want == "charcoal" then
+      bot.mine_resource("coal", args.count or 16)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading out to stockpile coal.")
+    elseif want == "wood" or want == "logs" then
+      bot.harvest_trees(args.count or 12, "", "")
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading out to chop wood for the stockpile.")
+    else
+      -- Default: pick iron or diamonds directly!
+      bot.mine_resource("diamond", args.count or 6)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading underground to stockpile diamonds and ores for the vault.")
+    end
   elseif choice == "give_tour" then
     startGuidedTour(speakerName, (turn and turn.recipient) or "")
   elseif choice == "grant_access" or choice == "revoke_access" then

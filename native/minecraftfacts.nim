@@ -66,7 +66,7 @@ type BundledDoc* = object
 proc terms(text: string): seq[string] =
   ## Normalize distinct topic words without counting prose and edition labels.
   for word in text.toLowerAscii.split(WordSeparators):
-    if word.len < 3 or word in ["about", "and", "are", "can", "could", "does", "edition",
+    if (word.len < 3 and word notin ["vr", "ui", "xp"]) or word in ["about", "and", "are", "can", "could", "does", "edition",
         "for", "from", "how", "into", "java", "minecraft", "not", "the", "their", "them",
         "then", "this", "use", "was", "what", "when", "where", "which", "will", "with", "would", "you", "your"]:
       continue
@@ -201,8 +201,8 @@ proc lookupMinecraftFact*(query: string): MinecraftReference =
 proc lookupTool*(): FunctionTool =
   ## Describe the bundled reference used for general mechanics questions.
   functionTool(LookupToolName,
-    "Read the bundled Minecraft Java 1.20.1 reference for general mechanics and play advice, such as slabs, harvesting trees, mining and portals. Use the active game recipe lookup for inventory recipes. This reference cannot establish world facts or perform an action.",
-    [("query", stringArgument("A specific Minecraft mechanics topic."))],
+    "Read the bundled Minecraft Java 1.20.1 reference for general mechanics, play advice, and controls—including flatscreen PC controls, Vivecraft VR controls, Wayfolk voice controls, slabs, trees, mining, and portals. Use the active game recipe lookup for inventory recipes. This reference cannot establish world facts or perform an action.",
+    [("query", stringArgument("A specific Minecraft mechanics or controls topic."))],
     ["query"])
 
 proc lookupArguments*(arguments: string): MinecraftReference =

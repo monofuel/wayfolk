@@ -418,15 +418,37 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   of smFindChestOut:
     var best: Option[BlockPos]
-    var bestDist = 1e18
+    var bestScore = 1e18
+    let isValuable = task.targetItem in ["iron_ingot", "gold_ingot", "diamond", "emerald", "netherite_scrap"]
     try:
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
           let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
-          if d <= 40.0 and d < bestDist:
-            bestDist = d
+          if d > 64.0: continue
+          var bonus = 0.0
+          var hasLabel = false
+          if c{"labels"} != nil and c["labels"].kind == JArray:
+            for l in c["labels"]:
+              let low = l.getStr().toLowerAscii()
+              if low.len > 0: hasLabel = true
+              if isValuable:
+                if "vault" in low or "valuab" in low or "diamond" in low:
+                  bonus = min(bonus, -120.0)
+                elif "ore" in low or "mineral" in low or "metal" in low:
+                  bonus = min(bonus, -60.0)
+                elif "dropoff" in low or "drop off" in low or "dump" in low:
+                  bonus = max(bonus, 60.0)
+              elif "dropoff" in low or "drop off" in low or "dump" in low:
+                bonus = max(bonus, 40.0)
+              elif "ore" in low or "stone" in low or "building" in low:
+                bonus = min(bonus, -20.0)
+          if isValuable and not hasLabel:
+            bonus += 25.0
+          let sc = d + bonus
+          if sc < bestScore:
+            bestScore = sc
             best = some(p)
     except CatchableError:
       discard
