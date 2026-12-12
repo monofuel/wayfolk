@@ -800,10 +800,13 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       let reservedTables = materialCounts(task.blueprint).getOrDefault("crafting_table")
       if view.countCarried("crafting_table") <= reservedTables:
         let id = itemIds.getOrDefault("crafting_table", 0)
-        if id > 0:
+        if id > 0 and view.countCarried("*_planks") >= 4:
           input.craft = true
           input.craftItem = id
           return
+        # No crafting table reachable and no planks to craft one — skip this 3x3 craft item instead of spinning.
+        task.craftQueue.delete(0)
+        return
       # Place a temporary crafting table next to the bot (keeping any table needed for the blueprint).
       let tp: BlockPos = (floor(view.x).int + 1, floor(view.y).int, floor(view.z).int)
       task.tablePos = some(tp)
