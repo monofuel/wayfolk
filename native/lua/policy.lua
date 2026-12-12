@@ -4,7 +4,13 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a survival building on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall, enchanting_building, nether_portal, nether_bunker, or pasture. Optional x, y, z.",
+  build_building = "Construct a survival building or creative landmark on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall, enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
+  lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
+  dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
+  set_idle_mood = "Change your autonomous idle ambition/chaos dial: set name to 'chill' (chores/fishing only), 'creative' (mixes chores with cool builds & plaques), or 'unhinged' (ambitious monuments, pyramids, rails, and cheeky plaques).",
+  start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, dwarven_hall, or lay_rails) and remember it with a plaque for tours. Optional building/name.",
+  give_tour = "Lead the player on a guided walking tour stop-by-stop through the landmarks you built, waiting for them to catch up at each stop and explaining each build and its plaque.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
   mine_resource = "Safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (digging a safe lit staircase and branch mine down to ore depth if none is exposed on the surface, avoiding lava, water, and player buildings). Set items to [{item, count}, ...] or name + count.",
@@ -70,6 +76,10 @@ local idleGlanceTick = -999
 local idleTriggerNow = false
 local idleLastStock = {}
 local idleCurrentChoice = nil
+
+-- Guided VR tour state (stop-by-stop walking tour waiting for guest at each landmark)
+local tourState = nil
+local findPlayer
 
 -- Bot persona roster & helpers (docs/personas.md)
 local PERSONA_ORDER = {
@@ -239,6 +249,8 @@ local IDLE_ACTIONS = {
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
+  start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, or lay_rails) inspired by surplus materials or base events! Set building/name to the kind.",
+  advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
   rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
 }
 
@@ -246,6 +258,9 @@ local function getIdleCfg()
   local cfg = memory.get("idle")
   if type(cfg) ~= "table" then cfg = {} end
   if cfg.enabled == nil then cfg.enabled = true end
+  if cfg.mood ~= "chill" and cfg.mood ~= "creative" and cfg.mood ~= "unhinged" then
+    cfg.mood = "creative"
+  end
   if type(cfg.quietDelayTicks) ~= "number" or cfg.quietDelayTicks > 600 then cfg.quietDelayTicks = 400 end
   if type(cfg.pauseTicks) ~= "number" then cfg.pauseTicks = 300 end
   if type(cfg.lastRun) ~= "table" then cfg.lastRun = {} end
@@ -258,6 +273,218 @@ end
 local function saveIdleCfg(cfg)
   memory.set("idle", cfg)
 end
+
+-- Creative landmarks, passion projects, and guided VR tour helpers
+local CREATIVE_IDEAS = {
+  pyramid = {
+    name = "The Copper Pyramid",
+    plaque = { "The Copper Pyramid", "Built From Surplus", "Copper & Stone", "- Wayfarer" },
+    blurb = "I built this stepped stone-brick pyramid trimmed with our huge copper surplus so it gleams right across the base."
+  },
+  monument = {
+    name = "Monument to Human Stupidity",
+    plaque = { "Monument to", "Human Stupidity", "Est. Survival", "- Wayfarer" },
+    blurb = "This is my proudest creation: a gleaming copper-capped Monument to Human Stupidity—check the plaque."
+  },
+  hanging_garden = {
+    name = "The Hanging Garden Pavilion",
+    plaque = { "Hanging Gardens", "of Snowhaven", "Mind the Steps", "- Wayfarer" },
+    blurb = "I put together this arched stone pavilion with an elevated fenced garden terrace overhead."
+  },
+  watchtower = {
+    name = "Northgate Watchtower",
+    plaque = { "Base Watchtower", "Keep Eyes Peeled", "For Creepers", "- Wayfarer" },
+    blurb = "A stone-brick and spruce lookout tower with parapet torches so we can spot trouble from afar."
+  },
+  fishing_pier = {
+    name = "The Riverside Fishing Gazebo",
+    plaque = { "Wayfarer's Pier", "Gone Fishing", "No Creepers", "- Wayfarer" },
+    blurb = "A cozy covered timber gazebo for lazy afternoons by the water."
+  }
+}
+
+local function getLandmarks()
+  local list = memory.get("built_landmarks")
+  if type(list) ~= "table" then return {} end
+  return list
+end
+
+local function saveLandmark(entry)
+  local list = getLandmarks()
+  local replaced = false
+  for i, item in ipairs(list) do
+    if type(item) == "table" and item.name == entry.name then
+      list[i] = entry
+      replaced = true
+      break
+    end
+  end
+  if not replaced then
+    list[#list + 1] = entry
+  end
+  while #list > 12 do table.remove(list, 1) end
+  memory.set("built_landmarks", list)
+end
+
+local function splitSignLines(raw)
+  local out = { "", "", "", "" }
+  local idx = 1
+  for part in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
+    if idx <= 4 then
+      out[idx] = part:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 28)
+      idx = idx + 1
+    end
+  end
+  return out
+end
+
+local function startGuidedTour(guestName, recipient)
+  local stops = {}
+  local landmarks = getLandmarks()
+  for _, lm in ipairs(landmarks) do
+    if type(lm) == "table" and lm.x and lm.y and lm.z then
+      stops[#stops + 1] = {
+        name = lm.name or "Landmark",
+        x = lm.x, y = lm.y, z = lm.z,
+        sign = lm.sign,
+        plaque = lm.plaque,
+        blurb = lm.blurb or ("Here's " .. tostring(lm.name or "this build") .. "!")
+      }
+    end
+  end
+  if #stops == 0 then
+    -- Fallback to key base highlights if no creative landmarks have been recorded yet.
+    local cfg = getIdleCfg()
+    local hx = (type(cfg.home) == "table" and cfg.home.x) or math.floor(me.x or 0)
+    local hy = (type(cfg.home) == "table" and cfg.home.y) or math.floor(me.y or 71)
+    local hz = (type(cfg.home) == "table" and cfg.home.z) or math.floor(me.z or 0)
+    stops[1] = {
+      name = "Base Courtyard",
+      x = hx, y = hy, z = hz,
+      blurb = "Here's our main base courtyard—I haven't finished any new passion projects yet, so tell me what wild landmark to build next!"
+    }
+  end
+  idleTaskActive = false
+  humanRequestedTask = false
+  tourState = {
+    active = true,
+    guest = guestName,
+    recipient = recipient or "",
+    stops = stops,
+    idx = 1,
+    phase = "start_stop",
+    phaseTick = tick,
+    lastNudgeTick = tick
+  }
+  local first = stops[1]
+  say("Follow me! I'll show you around—" .. tostring(#stops) .. (#stops == 1 and " stop" or " stops") .. " on the tour, starting with " .. first.name .. ".")
+  return true
+end
+
+local function stopGuidedTour(quiet)
+  if tourState and tourState.active then
+    tourState = nil
+    bot.stop()
+    if not quiet then say("Wrapping up the tour here.") end
+  end
+end
+
+local function stepGuidedTour()
+  if not tourState or not tourState.active then return false end
+  local stop = tourState.stops[tourState.idx]
+  if not stop then
+    say("And that wraps up the tour! Hope you like what I put together.")
+    tourState = nil
+    return false
+  end
+  local tx = (stop.sign and stop.sign.x) or stop.x
+  local ty = (stop.sign and stop.sign.y) or stop.y
+  local tz = (stop.sign and stop.sign.z) or stop.z
+  local guest = findPlayer(tourState.guest)
+  local curTask = bot.task()
+  local busy = curTask and curTask.active and curTask.kind ~= "tkNone"
+
+  if tourState.phase == "start_stop" then
+    bot.goto_pos(tx, ty, tz, 3.0)
+    tourState.phase = "walk"
+    tourState.phaseTick = tick
+    return true
+  elseif tourState.phase == "walk" then
+    local dx = (me.x or 0) - tx
+    local dz = (me.z or 0) - tz
+    local dist = math.sqrt(dx * dx + dz * dz)
+    if dist <= 5.0 or (not busy and tick - tourState.phaseTick >= 20) then
+      if busy then bot.stop() end
+      tourState.phase = "wait_guest"
+      tourState.phaseTick = tick
+      tourState.lastNudgeTick = tick
+    end
+    return true
+  elseif tourState.phase == "wait_guest" then
+    if guest then
+      lookAt(guest.x, (guest.y or me.y) + 1.62, guest.z)
+      local gdx = (guest.x or 0) - (me.x or 0)
+      local gdz = (guest.z or 0) - (me.z or 0)
+      local gdist = math.sqrt(gdx * gdx + gdz * gdz)
+      if gdist <= 9.0 then
+        local plaqueNote = ""
+        if type(stop.plaque) == "table" and stop.plaque[1] and stop.plaque[1] ~= "" then
+          local bits = {}
+          for _, line in ipairs(stop.plaque) do
+            if line and line ~= "" then bits[#bits + 1] = line end
+          end
+          if #bits > 0 then
+            plaqueNote = " The plaque reads: " .. table.concat(bits, " — ") .. "."
+          end
+        end
+        say(stop.name .. ": " .. stop.blurb .. plaqueNote)
+        tourState.phase = "admire"
+        tourState.phaseTick = tick
+      elseif gdist > 14.0 and tick - tourState.lastNudgeTick >= 300 then
+        tourState.lastNudgeTick = tick
+        say("Over this way—I'm waiting by " .. stop.name .. ".")
+      end
+    elseif tick - tourState.phaseTick >= 600 then
+      stopGuidedTour(true)
+      return false
+    end
+    return true
+  elseif tourState.phase == "admire" then
+    lookAt(stop.x + 0.5, (stop.y or me.y) + 2.0, stop.z + 0.5)
+    if tick - tourState.phaseTick >= 150 then
+      tourState.idx = tourState.idx + 1
+      if tourState.idx <= #tourState.stops then
+        say("Next up, follow me over to " .. tourState.stops[tourState.idx].name .. ".")
+        tourState.phase = "start_stop"
+        tourState.phaseTick = tick
+      else
+        say("That's everything on the tour! Let me know what you want me to build next.")
+        tourState = nil
+        return false
+      end
+    end
+    return true
+  end
+  return true
+end
+
+creative = {
+  landmarks = getLandmarks,
+  add_landmark = saveLandmark,
+  get_project = function() return memory.get("passion_project") end,
+  set_project = function(p) memory.set("passion_project", p) end,
+  set_mood = function(m)
+    local cfg = getIdleCfg()
+    if m == "chill" or m == "creative" or m == "unhinged" then
+      cfg.mood = m
+      saveIdleCfg(cfg)
+      return true
+    end
+    return false
+  end,
+  start_tour = startGuidedTour,
+  stop_tour = stopGuidedTour
+}
 
 local function recordRecentChat(sender, text)
   local chats = memory.get("recent_chats")
@@ -370,6 +597,40 @@ local function dispatchIdleChoice(choice, args)
       bot.village_road(v.x, v.z)
       started = true
     end
+  elseif choice == "start_project" or choice == "advance_project" then
+    local proj = memory.get("passion_project")
+    if choice == "start_project" or type(proj) ~= "table" then
+      local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
+      if not CREATIVE_IDEAS[kind] then
+        local built = {}
+        for _, lm in ipairs(getLandmarks()) do built[lm.kind or ""] = true end
+        for _, cand in ipairs({ "pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier" }) do
+          if not built[cand] then kind = cand; break end
+        end
+        if not CREATIVE_IDEAS[kind] then kind = "monument" end
+      end
+      local spec = CREATIVE_IDEAS[kind]
+      proj = {
+        name = spec.name,
+        kind = kind,
+        stage = "build",
+        plaque = spec.plaque,
+        blurb = spec.blurb
+      }
+      memory.set("passion_project", proj)
+    end
+    if proj.stage == "plaque" and proj.signX and proj.signY and proj.signZ then
+      local pl = proj.plaque or { proj.name or "Landmark", "- Wayfarer", "", "" }
+      bot.place_sign(proj.signX, proj.signY, proj.signZ, pl[1] or "", pl[2] or "", pl[3] or "", pl[4] or "")
+      started = true
+    else
+      if args.x and args.y and args.z then
+        bot.build_near(proj.kind, args.x, args.y, args.z)
+      else
+        bot.build(proj.kind)
+      end
+      started = true
+    end
   end
 
   recordIdleChoice(started and choice or "rest")
@@ -406,8 +667,22 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
     return "rest", {}
   end
 
+  local activeProj = memory.get("passion_project")
+  if cfg.mood ~= "chill" and type(activeProj) == "table" and activeProj.kind and ready("advance_project", 1200) then
+    return "advance_project", {}
+  end
+
   local fishable = canFishNow(stock)
   local logs, planks = totalLogsAndPlanks(stock)
+
+  -- Creative/unhinged mood: spark a new landmark when surplus stone/copper is plentiful!
+  local copperTotal = bot.count("copper_ingot") + (stock.copper_ingot or 0) + (bot.count("copper_block") + (stock.copper_block or 0)) * 9
+  local stoneTotal = bot.count("stone_bricks") + (stock.stone_bricks or 0) + bot.count("stone") + (stock.stone or 0) + bot.count("cobblestone") + (stock.cobblestone or 0)
+  if cfg.mood == "unhinged" and type(activeProj) ~= "table" and stoneTotal >= 120 and ready("start_project", 7200) then
+    return "start_project", {}
+  elseif cfg.mood == "creative" and type(activeProj) ~= "table" and (copperTotal >= 180 or stoneTotal >= 300) and ready("start_project", 14400) then
+    return "start_project", {}
+  end
 
   -- Memory-weighted preferences first (e.g. player asked for fish, wood, wool, crops, or village road).
   if fishable and ready("go_fishing", 2400) and (blob:find("fish") or blob:find("salmon") or blob:find("cod") or blob:find("rod")) then
@@ -447,6 +722,20 @@ local function startIdleDecision(stock)
   local rodAvail = canFishNow(idleLastStock) and "yes" or "no"
   local torchTotal = bot.count("torch") + (idleLastStock.torch or 0)
   local cobbleTotal = bot.count("cobblestone") + (idleLastStock.cobblestone or 0)
+  local copperTotal = bot.count("copper_ingot") + (idleLastStock.copper_ingot or 0)
+  local stoneBricksTotal = bot.count("stone_bricks") + (idleLastStock.stone_bricks or 0)
+  local ironTotal = bot.count("iron_ingot") + (idleLastStock.iron_ingot or 0)
+  local goldTotal = bot.count("gold_ingot") + (idleLastStock.gold_ingot or 0)
+  local redstoneTotal = bot.count("redstone") + (idleLastStock.redstone or 0)
+
+  local lmNames = {}
+  for _, lm in ipairs(getLandmarks()) do
+    if type(lm) == "table" and lm.name then lmNames[#lmNames + 1] = lm.name end
+  end
+  local lmText = (#lmNames > 0) and table.concat(lmNames, ", ") or "none yet"
+  local activeProj = memory.get("passion_project")
+  local projText = (type(activeProj) == "table" and activeProj.name)
+    and (tostring(activeProj.name) .. " (" .. tostring(activeProj.stage or "build") .. ")") or "none"
 
   local chatLines = {}
   for i = math.max(1, #recentChats - 5), #recentChats do
@@ -468,14 +757,14 @@ local function startIdleDecision(stock)
     or ""
 
   local context = string.format(
-    "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, torches=%d, bread=%d, fish=%d, fishing_rod_or_string_ready=%s. " ..
-    "Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
-    "Pick ONE fun, realistic idle activity via game_action that fits your persona, memories, recent player interests (e.g. go_fishing if fish was mentioned and fishing_rod_or_string_ready=yes!), " ..
-    "and what the base actually needs—or pick 'rest' to pause naturally. Avoid repeating the exact same chore back-to-back unless memories strongly ask for it. Do not over-gather if stock is already high.",
-    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle,
-    logs, planks, cobbleTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    memText, chatText, villageText, histText
+    "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d, gold=%d, redstone=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
+    "Pick ONE fun, realistic idle activity via game_action that fits your persona, idle mood (when creative or unhinged and supplies allow, mix in start_project / advance_project to build memorable landmarks like a pyramid, monument, hanging_garden, watchtower, or fishing_pier!), " ..
+    "memories, and base needs—or pick 'rest' to pause naturally. Avoid repeating the exact same chore back-to-back.",
+    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
+    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, goldTotal, redstoneTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    projText, lmText, memText, chatText, villageText, histText
   )
   local key = "agent:idle:" .. tostring(tick)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
@@ -483,12 +772,16 @@ local function startIdleDecision(stock)
   local offered = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
-  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true }
+  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
     if tick >= blockedUntil and name ~= "rest" then
       if isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
+      elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table") then
+        -- only pitch a new creative project when mood allows and no project is already active
+      elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
+        -- only advance when an active passion project exists
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
       elseif name == "light_base" and bot.count("torch") <= 0 then
@@ -536,7 +829,7 @@ local function speakTaskUpdate(message)
   end
 end
 
-local function findPlayer(name)
+findPlayer = function(name)
   for _, p in ipairs(players or {}) do
     if p.name == name then return p end
   end
@@ -576,8 +869,25 @@ local function tryQuickVrCommand(sender, text)
   if s == "stop" or s == "stay" or s == "wait" or s == "hold" or s == "hold on" or s == "freeze" then
     idleTaskActive = false
     humanRequestedTask = false
+    tourState = nil
     bot.stop()
     say("Stopping right here.")
+    return true
+  elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "show me what you built" or s == "tour base" then
+    return startGuidedTour(sender, "")
+  elseif (s == "next" or s == "next stop") and tourState and tourState.active then
+    tourState.idx = tourState.idx + 1
+    if tourState.idx <= #tourState.stops then
+      tourState.phase = "start_stop"
+      tourState.phaseTick = tick
+      say("Heading to the next stop: " .. tourState.stops[tourState.idx].name .. ".")
+    else
+      say("That was the last stop on the tour!")
+      tourState = nil
+    end
+    return true
+  elseif (s == "stop tour" or s == "end tour") and tourState and tourState.active then
+    stopGuidedTour(false)
     return true
   elseif s == "here" or s == "come" or s == "come here" or s == "to me" or s == "over here" then
     local p = findPlayer(sender)
@@ -722,14 +1032,26 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     speakerLine = string.format(" %s is at (%.1f, %.1f, %.1f), %.0f blocks away (when %s says 'here' or 'this', they mean their location, not yours).",
       sender, p.x or 0, p.y or 0, p.z or 0, sdist, sender)
   end
+  local lmSummary = ""
+  local lms = getLandmarks()
+  if #lms > 0 then
+    local names = {}
+    for _, lm in ipairs(lms) do
+      if type(lm) == "table" and lm.name then names[#names + 1] = lm.name end
+    end
+    if #names > 0 then
+      lmSummary = " Landmarks you built (can show via give_tour): " .. table.concat(names, ", ") .. "."
+    end
+  end
+  local idleCfg = getIdleCfg()
   local hint = string.format(
-    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s).%s " ..
+    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s). Idle mood: %s.%s%s " ..
     "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
     "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    speakerLine, physLine, task.kind or "none", task.status or "idle", jobSummary, sender, sender, sender
+    speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary, sender, sender, sender
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
@@ -748,7 +1070,10 @@ function on_agent_action(turnKey, choice, args)
   if idleTaskActive and choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" then
     idleTaskActive = false
   end
-  if choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" and choice ~= "set_persona" and choice ~= "choose_name" and choice ~= "set_name" and choice ~= "grant_access" and choice ~= "revoke_access" then
+  if choice ~= "give_tour" and tourState and tourState.active then
+    tourState = nil
+  end
+  if choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" and choice ~= "set_persona" and choice ~= "set_idle_mood" and choice ~= "give_tour" and choice ~= "choose_name" and choice ~= "set_name" and choice ~= "grant_access" and choice ~= "revoke_access" then
     humanRequestedTask = true
   end
   idleLastActivityTick = tick
@@ -1197,6 +1522,80 @@ function on_agent_action(turnKey, choice, args)
     local req = args.name or "random"
     local p = setPersona(req, "player")
     say("Switched persona to " .. p.label .. " (" .. p.id .. ").")
+  elseif choice == "set_idle_mood" then
+    local m = tostring(args.name or "creative"):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if m ~= "chill" and m ~= "creative" and m ~= "unhinged" then
+      if m:find("unhinged") or m:find("wild") or m:find("chaos") then m = "unhinged"
+      elseif m:find("chill") or m:find("calm") or m:find("quiet") then m = "chill"
+      else m = "creative" end
+    end
+    local cfg = getIdleCfg()
+    cfg.mood = m
+    saveIdleCfg(cfg)
+    if m == "unhinged" then
+      say("Idle mood set to unhinged—no promises what monument you'll wake up to.")
+    elseif m == "chill" then
+      say("Idle mood set to chill—sticking to fishing, crops, and quiet chores.")
+    else
+      say("Idle mood set to creative—I'll mix normal base chores with fun landmark builds.")
+    end
+  elseif choice == "place_sign" then
+    local sx = args.x or math.floor(me.x)
+    local sy = args.y or math.floor(me.y)
+    local sz = args.z or math.floor(me.z)
+    local lines = splitSignLines(args.name or args.code or "Wayfarer was here")
+    bot.place_sign(sx, sy, sz, lines[1], lines[2], lines[3], lines[4])
+    actionInFlight = true
+    deferredDone = nil
+    say("Heading over to put up that plaque sign.")
+  elseif choice == "lay_rails" then
+    local x1, y1, z1 = math.floor(me.x), math.floor(me.y), math.floor(me.z)
+    local x2 = args.x or (x1 + 12)
+    local y2 = args.y or y1
+    local z2 = args.z or z1
+    bot.lay_rails(x1, y1, z1, x2, y2, z2)
+    actionInFlight = true
+    deferredDone = nil
+    say("Grabbing rails and redstone torches to lay the minecart line.")
+  elseif choice == "dwarven_hall" then
+    local len = args.count or 12
+    local dir = args.name or "east"
+    if args.x and args.y and args.z then
+      bot.build_dwarven_hall(len, dir, args.x, args.y, args.z)
+    else
+      bot.build_dwarven_hall(len, dir)
+    end
+    actionInFlight = true
+    deferredDone = nil
+    say("Starting on a vaulted dwarven mining hall.")
+  elseif choice == "start_project" then
+    local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
+    if not CREATIVE_IDEAS[kind] then
+      local built = {}
+      for _, lm in ipairs(getLandmarks()) do built[lm.kind or ""] = true end
+      for _, cand in ipairs({ "pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier" }) do
+        if not built[cand] then kind = cand; break end
+      end
+      if not CREATIVE_IDEAS[kind] then kind = "monument" end
+    end
+    local spec = CREATIVE_IDEAS[kind]
+    memory.set("passion_project", {
+      name = spec.name,
+      kind = kind,
+      stage = "build",
+      plaque = spec.plaque,
+      blurb = spec.blurb
+    })
+    if args.x and args.y and args.z then
+      bot.build_near(kind, args.x, args.y, args.z)
+    else
+      bot.build(kind, speakerName)
+    end
+    actionInFlight = true
+    deferredDone = nil
+    say("Starting a passion project: " .. spec.name .. ".")
+  elseif choice == "give_tour" then
+    startGuidedTour(speakerName, (turn and turn.recipient) or "")
   elseif choice == "grant_access" or choice == "revoke_access" then
     local target = args.name or ""
     if target == "" then
@@ -1254,6 +1653,49 @@ end
 
 function on_task_done(kind, ok, message)
   idleLastActivityTick = tick
+  -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
+  local proj = memory.get("passion_project")
+  if type(proj) == "table" and ok then
+    if kind == "tkBuild" and proj.stage == "build" then
+      local ox, oy, oz, facing = tostring(message or ""):match("at%s+(-?%d+),%s*(-?%d+),%s*(-?%d+)%s+facing%s+(%a+)")
+      ox = tonumber(ox) or math.floor(me.x or 0)
+      oy = tonumber(oy) or math.floor(me.y or 71)
+      oz = tonumber(oz) or math.floor(me.z or 0)
+      facing = facing or "north"
+      local sx, sz = ox + 4, oz - 1
+      if facing == "south" then sx, sz = ox + 4, oz + 9
+      elseif facing == "east" then sx, sz = ox + 9, oz + 4
+      elseif facing == "west" then sx, sz = ox - 1, oz + 4 end
+      proj.x, proj.y, proj.z = ox, oy, oz
+      proj.signX, proj.signY, proj.signZ = sx, oy + 1, sz
+      proj.stage = "plaque"
+      memory.set("passion_project", proj)
+      -- Save landmark immediately so it's tourable even before the plaque finishes.
+      saveLandmark({
+        name = proj.name or "Landmark",
+        kind = proj.kind or "custom",
+        x = ox, y = oy, z = oz,
+        sign = { x = sx, y = oy + 1, z = sz },
+        plaque = proj.plaque,
+        blurb = proj.blurb,
+        at = tick
+      })
+    elseif kind == "tkPlaceSign" and proj.stage == "plaque" then
+      saveLandmark({
+        name = proj.name or "Landmark",
+        kind = proj.kind or "custom",
+        x = proj.x or math.floor(me.x or 0),
+        y = proj.y or math.floor(me.y or 71),
+        z = proj.z or math.floor(me.z or 0),
+        sign = { x = proj.signX, y = proj.signY, z = proj.signZ },
+        plaque = proj.plaque,
+        blurb = proj.blurb,
+        at = tick
+      })
+      memory.set("passion_project", nil)
+      log("creative: finished passion project landmark " .. tostring(proj.name))
+    end
+  end
   if idleTaskActive then
     local finishedChoice = idleCurrentChoice
     idleTaskActive = false
@@ -1371,6 +1813,13 @@ function update()
   if tick - survivalTick >= 40 then
     survivalTick = tick
     query.survival()
+  end
+
+  -- Step active Guided VR Tour (leads guest stop-by-stop and waits for them at each landmark).
+  if tourState and tourState.active then
+    if stepGuidedTour() then
+      return
+    end
   end
 
   local curTask = bot.task()

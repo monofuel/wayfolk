@@ -353,16 +353,273 @@ proc fortressWallBlueprint*(): Blueprint =
       result.addCell(dx, 4, 1, "stone_bricks")
   result.sortBlueprint()
 
+proc pyramidBlueprint*(): Blueprint =
+  ## Build a 9x6x9 stepped stone-brick pyramid trimmed with copper blocks, an open sanctum archway, and beacon torches.
+  result = Blueprint(name: "pyramid", width: 9, height: 6, depth: 9)
+  # Floor (dy = 0): cobblestone foundation with copper centerpiece & corners
+  for dx in 0..8:
+    for dz in 0..8:
+      let copperInlay = (dx in [0, 8] and dz in [0, 8]) or (dx == 4 and dz == 4)
+      result.addCell(dx, 0, dz, if copperInlay: "copper_block" else: "cobblestone")
+  # Tier 1 outer stepped wall (dy = 1, 9x9 ring) with wide front doorway
+  for dx in 0..8:
+    for dz in 0..8:
+      let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
+      if not edge: continue
+      if dz == 0 and dx in 3..5: continue
+      let corner = (dx in [0, 8]) and (dz in [0, 8])
+      result.addCell(dx, 1, dz, if corner: "copper_block" else: "stone_bricks")
+  # Tier 2 stepped ring (dy = 2, 7x7 ring) with front entry arch + corner pedestal torches
+  for dx in 1..7:
+    for dz in 1..7:
+      let edge = dx == 1 or dx == 7 or dz == 1 or dz == 7
+      if not edge: continue
+      if dz == 1 and dx == 4: continue
+      let corner = (dx in [1, 7]) and (dz in [1, 7])
+      result.addCell(dx, 2, dz, if corner: "copper_block" else: "stone_bricks")
+  for (tx, tz) in [(0, 0), (8, 0), (0, 8), (8, 8)]:
+    result.addCell(tx, 2, tz, "torch")
+  # Tier 3 copper-trimmed ring (dy = 3, 5x5 ring)
+  for dx in 2..6:
+    for dz in 2..6:
+      let edge = dx == 2 or dx == 6 or dz == 2 or dz == 6
+      if not edge: continue
+      let accent = (dx in [2, 6] and dz in [2, 6]) or dx == 4 or dz == 4
+      result.addCell(dx, 3, dz, if accent: "copper_block" else: "stone_bricks")
+  # Tier 4 cap (dy = 4, 3x3 solid cap)
+  for dx in 3..5:
+    for dz in 3..5:
+      let center = dx == 4 and dz == 4
+      result.addCell(dx, 4, dz, if center: "copper_block" else: "stone_bricks")
+  # Tier 5 crowning copper apex + 4 beacon torches on cap corners
+  result.addCell(4, 5, 4, "copper_block")
+  for (tx, tz) in [(3, 3), (5, 3), (3, 5), (5, 5)]:
+    result.addCell(tx, 5, tz, "torch")
+  # Interior chamber torches
+  result.addCell(2, 1, 4, "torch")
+  result.addCell(6, 1, 4, "torch")
+  result.sortBlueprint()
+
+proc monumentBlueprint*(): Blueprint =
+  ## Build a 7x6x7 stepped stone-brick and copper-trimmed obelisk monument with ceremonial plinth torches.
+  result = Blueprint(name: "monument", width: 7, height: 6, depth: 7)
+  # Base plaza (dy = 0, 7x7)
+  for dx in 0..6:
+    for dz in 0..6:
+      let rim = dx == 0 or dx == 6 or dz == 0 or dz == 6
+      result.addCell(dx, 0, dz, if rim: "cobblestone" else: "stone_bricks")
+  # Stepped plinth (dy = 1, 5x5) + 4 outer plaza corner torches
+  for dx in 1..5:
+    for dz in 1..5:
+      let corner = (dx in [1, 5]) and (dz in [1, 5])
+      result.addCell(dx, 1, dz, if corner: "copper_block" else: "stone_bricks")
+  for (tx, tz) in [(0, 0), (6, 0), (0, 6), (6, 6)]:
+    result.addCell(tx, 1, tz, "torch")
+  # Central obelisk shaft (dy = 2..4, 3x3) with copper mid-band at dy = 3
+  for dy in 2..4:
+    for dx in 2..4:
+      for dz in 2..4:
+        let isBand = dy == 3 and (dx == 3 or dz == 3)
+        result.addCell(dx, dy, dz, if isBand: "copper_block" else: "stone_bricks")
+  # Crowning copper monolith apex + corner torches (dy = 5)
+  result.addCell(3, 5, 3, "copper_block")
+  for (tx, tz) in [(2, 2), (4, 2), (2, 4), (4, 4)]:
+    result.addCell(tx, 5, tz, "torch")
+  result.sortBlueprint()
+
+proc hangingGardenBlueprint*(wood = "spruce"): Blueprint =
+  ## Build a 7x6x7 open-arch stone-brick pavilion supporting an elevated fenced garden terrace with planters and torches.
+  let fence = wood & "_fence"
+  let planks = wood & "_planks"
+  let log = wood & "_log"
+  result = Blueprint(name: "hanging_garden", width: 7, height: 6, depth: 7)
+  # Ground patio (dy = 0, 7x7)
+  for dx in 0..6:
+    for dz in 0..6:
+      let rim = dx == 0 or dx == 6 or dz == 0 or dz == 6
+      result.addCell(dx, 0, dz, if rim: "cobblestone" else: "stone_bricks")
+  # 4 corner columns (dy = 1..3) + archway lintels at dy = 3 + courtyard benches at dy = 1
+  for dy in 1..3:
+    for (cx, cz) in [(0, 0), (6, 0), (0, 6), (6, 6)]:
+      result.addCell(cx, dy, cz, if dy == 2: log else: "stone_bricks")
+  for dx in 1..5:
+    result.addCell(dx, 3, 0, "stone_bricks")
+    result.addCell(dx, 3, 6, "stone_bricks")
+  for dz in 1..5:
+    result.addCell(0, 3, dz, "stone_bricks")
+    result.addCell(6, 3, dz, "stone_bricks")
+  for dz in 2..4:
+    result.addCell(1, 1, dz, planks)
+    result.addCell(5, 1, dz, planks)
+  result.addCell(3, 1, 3, "torch")
+  # Elevated garden terrace deck (dy = 4): stone_bricks border + central 3x3 dirt planter bed
+  for dx in 0..6:
+    for dz in 0..6:
+      let planter = dx in 2..4 and dz in 2..4
+      result.addCell(dx, 4, dz, if planter: "dirt" else: "stone_bricks")
+  # Terrace fence balustrade + corner copper finials/torches (dy = 5)
+  for dx in 0..6:
+    for dz in 0..6:
+      let edge = dx == 0 or dx == 6 or dz == 0 or dz == 6
+      if not edge: continue
+      let corner = (dx in [0, 6]) and (dz in [0, 6])
+      result.addCell(dx, 5, dz, if corner: "torch" else: fence)
+  result.sortBlueprint()
+
+proc watchtowerBlueprint*(wood = "spruce"): Blueprint =
+  ## Build a 5x6x5 medieval stone-brick & timber lookout tower with door, parapet deck, and 4 beacon torches.
+  let door = wood & "_door"
+  let log = wood & "_log"
+  result = Blueprint(name: "watchtower", width: 5, height: 6, depth: 5)
+  for dx in 0..4:
+    for dz in 0..4:
+      result.addCell(dx, 0, dz, "cobblestone")
+  for dy in 1..3:
+    for dx in 0..4:
+      for dz in 0..4:
+        let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
+        if not edge: continue
+        if dz == 0 and dx == 2 and dy in 1..2: continue
+        if dy == 2 and ((dx in [0, 4] and dz == 2) or (dz == 4 and dx == 2)): continue
+        let corner = (dx in [0, 4]) and (dz in [0, 4])
+        result.addCell(dx, dy, dz, if corner: log else: "stone_bricks")
+  for dx in 0..4:
+    for dz in 0..4:
+      result.addCell(dx, 4, dz, "stone_bricks")
+  for dx in 0..4:
+    for dz in 0..4:
+      let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
+      if not edge: continue
+      let corner = (dx in [0, 4]) and (dz in [0, 4])
+      if corner:
+        result.addCell(dx, 5, dz, "torch")
+      elif (dx + dz) mod 2 == 0:
+        result.addCell(dx, 5, dz, "stone_bricks")
+  result.addCell(2, 1, 0, door, "south")
+  result.addCell(2, 1, 3, "torch")
+  result.sortBlueprint()
+
+proc fishingPierBlueprint*(wood = "spruce"): Blueprint =
+  ## Build a 7x5x7 covered timber & stone lakeside gazebo/pier with railings, supply chest, and warm torches.
+  let planks = wood & "_planks"
+  let log = wood & "_log"
+  let fence = wood & "_fence"
+  result = Blueprint(name: "fishing_pier", width: 7, height: 5, depth: 7)
+  for dx in 0..6:
+    for dz in 0..6:
+      let corner = (dx in [0, 6]) and (dz in [0, 6])
+      result.addCell(dx, 0, dz, if corner: log else: planks)
+  for dx in 0..6:
+    for dz in 0..6:
+      let edge = dx == 0 or dx == 6 or dz == 0 or dz == 6
+      if not edge: continue
+      let corner = (dx in [0, 6]) and (dz in [0, 6])
+      if corner:
+        for dy in 1..2:
+          result.addCell(dx, dy, dz, log)
+      elif not (dz == 0 and dx in 2..4) and not (dz == 6 and dx in 2..4):
+        result.addCell(dx, 1, dz, fence)
+  for dx in 0..6:
+    for dz in 0..6:
+      result.addCell(dx, 3, dz, planks)
+  for dx in 1..5:
+    for dz in 1..5:
+      result.addCell(dx, 4, dz, "stone_bricks")
+  result.addCell(1, 1, 3, "chest", "east")
+  for (tx, tz) in [(0, 0), (6, 0), (0, 6), (6, 6)]:
+    result.addCell(tx, 4, tz, "torch")
+  result.sortBlueprint()
+
+const
+  AsciiMaxWidth* = 13
+  AsciiMaxDepth* = 13
+  AsciiMaxHeight* = 8
+  AsciiMaxCells* = 450
+  DisallowedBlueprintItems* = [
+    "tnt", "lava", "lava_bucket", "fire", "soul_fire", "bedrock", "barrier",
+    "command_block", "chain_command_block", "repeating_command_block",
+    "structure_block", "structure_void", "jigsaw", "spawner",
+    "end_portal_frame", "end_portal", "nether_portal", "water", "water_bucket"
+  ]
+
+proc sanitizeBlueprintItem*(raw: string): string =
+  ## Normalize a Minecraft block/item id and reject unsafe or malformed names.
+  var s = raw.strip().toLowerAscii()
+  if s.startsWith("minecraft:"):
+    s = s["minecraft:".len .. ^1]
+  if s.len == 0 or s.len > 64:
+    return ""
+  for ch in s:
+    if ch notin {'a'..'z', '0'..'9', '_'}:
+      return ""
+  if s in DisallowedBlueprintItems:
+    return ""
+  s
+
+proc parseAsciiBlueprint*(name: string, palette: Table[char, string],
+    layers: seq[string]): tuple[ok: bool, bp: Blueprint, err: string] =
+  ## Parse a layered 3D ASCII blueprint (layers[0] = dy=0, rows = dz, chars = dx) with strict safety caps.
+  let cleanName = name.strip().toLowerAscii().replace(" ", "_")
+  if cleanName.len == 0:
+    return (false, Blueprint(), "blueprint name cannot be empty")
+  if layers.len == 0 or layers.len > AsciiMaxHeight:
+    return (false, Blueprint(), "layers count must be between 1 and " & $AsciiMaxHeight)
+  var safePalette = initTable[char, string]()
+  for k, v in palette:
+    if k in [' ', '.', '\t', '\r', '\n']:
+      continue
+    let item = sanitizeBlueprintItem(v)
+    if item == "":
+      return (false, Blueprint(), "disallowed or invalid palette item for '" & $k & "': " & v)
+    safePalette[k] = item
+  var bp = Blueprint(name: if cleanName.startsWith("ascii:"): cleanName else: "ascii:" & cleanName)
+  for dy, rawLayer in layers:
+    let rows = rawLayer.replace("\r\n", "\n").replace("\r", "\n").split('\n')
+    var dz = 0
+    for row in rows:
+      if rows.len > 1 and dz == 0 and row.len == 0:
+        continue
+      if dz >= AsciiMaxDepth:
+        return (false, Blueprint(), "blueprint depth exceeds max " & $AsciiMaxDepth)
+      if row.len > AsciiMaxWidth:
+        return (false, Blueprint(), "blueprint width exceeds max " & $AsciiMaxWidth)
+      for dx, ch in row:
+        if ch in [' ', '.']:
+          continue
+        if ch notin safePalette:
+          return (false, Blueprint(), "unknown ASCII symbol '" & $ch & "' at layer " & $dy)
+        if bp.cells.len >= AsciiMaxCells:
+          return (false, Blueprint(), "blueprint exceeds max " & $AsciiMaxCells & " blocks")
+        bp.addCell(dx, dy, dz, safePalette[ch])
+        bp.width = max(bp.width, dx + 1)
+        bp.height = max(bp.height, dy + 1)
+        bp.depth = max(bp.depth, dz + 1)
+      inc dz
+  if bp.cells.len == 0:
+    return (false, Blueprint(), "ASCII blueprint contains no blocks")
+  bp.sortBlueprint()
+  (true, bp, "")
+
 proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
   ## Map a friendly building kind name to one of the built-in blueprints.
   let k = kind.strip().toLowerAscii().replace(" ", "_")
   if "bunker" in k or "shelter" in k or "outpost" in k:
     netherBunkerBlueprint(wood)
+  elif "pyramid" in k or "ziggurat" in k or "temple" in k:
+    pyramidBlueprint()
+  elif "monument" in k or "obelisk" in k or "statue" in k or "shrine" in k:
+    monumentBlueprint()
+  elif "hanging_garden" in k or "garden" in k or "pavilion" in k or "gazebo" in k:
+    hangingGardenBlueprint(wood)
+  elif "fishing_pier" in k or "pier" in k or "dock" in k:
+    fishingPierBlueprint(wood)
+  elif "watchtower" in k or "lookout" in k or k == "tower":
+    watchtowerBlueprint(wood)
   elif "fortress_wall" in k or "castle_wall" in k or "perimeter_wall" in k or k == "wall":
     fortressWallBlueprint()
   elif "stone_storage" in k or "storage_hall" in k or "vault" in k or "grand_storage" in k:
     stoneStorageHallBlueprint(wood)
-  elif "fortress" in k or "castle" in k or "keep" in k or "watchtower" in k:
+  elif "fortress" in k or "castle" in k or "keep" in k:
     fortressKeepBlueprint(wood)
   elif "portal" in k or "nether" in k:
     netherPortalBlueprint()

@@ -116,7 +116,8 @@ type
     tkMineResource, tkTendCrops, tkEnchantGear, tkChestTransfer, tkHarvestTrees, tkBuild, tkDemolish,
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
     tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
-    tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase, tkEscapePit
+    tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase, tkEscapePit,
+    tkPlaceSign, tkLayRails, tkDwarvenHall
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward
@@ -141,6 +142,18 @@ type
 
   LightBasePhase* = enum
     lbScan, lbWalk, lbPlace
+
+  SignPhase* = enum
+    sgCheckChests, sgWalkChest, sgWithdraw, sgFindTable, sgWalkTable, sgCraft,
+    sgWalkSpot, sgPlace, sgWrite
+
+  RailPhase* = enum
+    rlCheckChests, rlWalkChest, rlWithdraw, rlFindTable, rlWalkTable, rlCraft,
+    rlWalkCell, rlInspectCol, rlClearSnow, rlPlaceRail, rlPlacePower
+
+  DwarvenPhase* = enum
+    dwCheckChests, dwWalkChest, dwWithdraw, dwWalkStart, dwScanSlice,
+    dwDigCell, dwPlaceTrim, dwStepForward
 
   HostileEntry* = object
     id*: int
@@ -476,6 +489,21 @@ type
     lightIdx*: int
     lightPlaced*: int
     lightOpenDoors*: int
+    # Creative landmarks: sign plaques, minecart rails, and dwarven mining halls
+    signPhase*: SignPhase
+    signLines*: array[4, string]
+    railPhase*: RailPhase
+    railCells*: seq[BlockPos]
+    railIdx*, railPlaced*, railPoweredPlaced*: int
+    railSurfaceY*: int
+    railPowerPos*: Option[BlockPos]
+    dwarvenPhase*: DwarvenPhase
+    dwarvenStart*: BlockPos
+    dwarvenDirX*, dwarvenDirZ*: int
+    dwarvenLen*, dwarvenStep*: int
+    dwarvenDigQueue*: seq[BlockPos]
+    dwarvenTrimQueue*: seq[tuple[pos: BlockPos, item: string]]
+    dwarvenCarved*, dwarvenTrimPlaced*: int
     # Completion / announcement
     finished*: bool
     ok*: bool

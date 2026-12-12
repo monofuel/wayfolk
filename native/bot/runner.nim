@@ -3,14 +3,15 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, combat, crafting, death_recovery, enchanting, endgame, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, creative, death_recovery, enchanting, endgame, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
   startFishing, startSailBoat, startCombat, startDeathRecovery, startSleep, startNetherScout,
   startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, startParty,
-  startExtinguish, startLightBase, startEscapePit, triangulateRays
+  startExtinguish, startLightBase, startEscapePit, startPlaceSign, startLayRails, startDwarvenHall,
+  triangulateRays
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -338,6 +339,12 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleLightBaseReply(task, view, kind, reply)
   of tkEscapePit:
     discard
+  of tkPlaceSign:
+    handlePlaceSignReply(task, view, kind, reply)
+  of tkLayRails:
+    handleLayRailsReply(task, view, kind, reply)
+  of tkDwarvenHall:
+    handleDwarvenHallReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -646,6 +653,12 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepLightBase(task, view, input, outQuery)
   of tkEscapePit:
     stepEscapePit(task, view, input)
+  of tkPlaceSign:
+    stepPlaceSign(task, view, input, outQuery, itemIds)
+  of tkLayRails:
+    stepLayRails(task, view, input, outQuery, itemIds)
+  of tkDwarvenHall:
+    stepDwarvenHall(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -697,6 +710,58 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       startBuildNear(task, view, kind, doc{"x"}.getInt(floor(view.x).int),
         doc{"y"}.getInt(floor(view.y).int), doc{"z"}.getInt(floor(view.z).int), recipient)
       return (true, &"Heading to build {task.buildingKind}.")
+    of "build_ascii":
+      let name = doc{"name"}.getStr("custom_ascii")
+      var palette = initTable[char, string]()
+      if doc{"palette"} != nil and doc["palette"].kind == JObject:
+        for k, v in doc["palette"].pairs:
+          if k.len == 1 and v.kind == JString:
+            palette[k[0]] = v.getStr()
+      var layers: seq[string]
+      if doc{"layers"} != nil and doc["layers"].kind == JArray:
+        for layer in doc["layers"]:
+          if layer.kind == JString: layers.add layer.getStr()
+      let parsed = parseAsciiBlueprint(name, palette, layers)
+      if not parsed.ok:
+        return (false, "Invalid ASCII blueprint: " & parsed.err)
+      let ox = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)
+      let oy = if doc.hasKey("y"): some(doc["y"].getInt()) else: none(int)
+      let oz = if doc.hasKey("z"): some(doc["z"].getInt()) else: none(int)
+      let anchor = doc{"anchor_player"}.getStr(doc{"player"}.getStr())
+      startBuilding(task, view, parsed.bp.name, ox, oy, oz, recipient, some(parsed.bp), anchor)
+      return (true, &"Starting custom build {parsed.bp.name} ({parsed.bp.cells.len} blocks).")
+    of "place_sign", "place_plaque":
+      let pos: BlockPos = (doc{"x"}.getInt(floor(view.x).int),
+        doc{"y"}.getInt(floor(view.y).int), doc{"z"}.getInt(floor(view.z).int))
+      var lines: array[4, string]
+      if doc{"lines"} != nil and doc["lines"].kind == JArray:
+        for i in 0 ..< min(4, doc["lines"].len):
+          lines[i] = doc["lines"][i].getStr()
+      else:
+        lines[0] = doc{"line1"}.getStr(doc{"text"}.getStr())
+        lines[1] = doc{"line2"}.getStr()
+        lines[2] = doc{"line3"}.getStr()
+        lines[3] = doc{"line4"}.getStr()
+      startPlaceSign(task, view, pos, lines, recipient)
+      return (true, task.status)
+    of "lay_rails", "build_rails", "minecart_track":
+      let x1 = doc{"x1"}.getInt(floor(view.x).int)
+      let y1 = doc{"y1"}.getInt(floor(view.y).int)
+      let z1 = doc{"z1"}.getInt(floor(view.z).int)
+      let x2 = doc{"x2"}.getInt(doc{"x"}.getInt(x1 + 12))
+      let y2 = doc{"y2"}.getInt(doc{"y"}.getInt(y1))
+      let z2 = doc{"z2"}.getInt(doc{"z"}.getInt(z1))
+      startLayRails(task, view, x1, y1, z1, x2, y2, z2, recipient)
+      return (true, task.status)
+    of "dwarven_hall", "build_dwarven_hall":
+      let length = doc{"length"}.getInt(doc{"count"}.getInt(12))
+      let dir = doc{"dir"}.getStr(doc{"direction"}.getStr("east"))
+      let sp = if doc.hasKey("x") and doc.hasKey("y") and doc.hasKey("z"):
+        some((doc["x"].getInt(), doc["y"].getInt(), doc["z"].getInt()))
+      else:
+        none(BlockPos)
+      startDwarvenHall(task, view, length, sp, dir, recipient)
+      return (true, task.status)
     of "demolish":
       let lo: BlockPos = (doc{"x1"}.getInt(), doc{"y1"}.getInt(), doc{"z1"}.getInt())
       let hi: BlockPos = (doc{"x2"}.getInt(), doc{"y2"}.getInt(), doc{"z2"}.getInt())

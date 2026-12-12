@@ -13,7 +13,8 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
     have[entry.item] = have.getOrDefault(entry.item) + entry.count
 
   # Also see if any ordinary chest holds planks of another wood species so we adapt seamlessly.
-  if have.getOrDefault(task.woodPrefix & "_planks") == 0:
+  let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:")
+  if not isCustomBp and have.getOrDefault(task.woodPrefix & "_planks") == 0:
     for c in task.chests:
       for item, count in c.items:
         if item.endsWith("_planks") and count >= 16:
@@ -105,6 +106,86 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       let craftable = min(batches, virtualHave.getOrDefault("stone") div 4)
       if craftable > 0:
         task.craftQueue.add ("stone_bricks", craftable)
+        virtualHave["stone"] = virtualHave.getOrDefault("stone") - craftable * 4
+    elif item == "copper_block":
+      withdrawFromChests("copper_ingot", deficit * 9)
+      let craftable = min(deficit, virtualHave.getOrDefault("copper_ingot") div 9)
+      if craftable > 0:
+        task.craftQueue.add ("copper_block", craftable)
+        virtualHave["copper_ingot"] = virtualHave.getOrDefault("copper_ingot") - craftable * 9
+    elif item in ["polished_andesite", "polished_diorite", "polished_granite"]:
+      let baseStone = item["polished_".len .. ^1]
+      let batches = (deficit + 3) div 4
+      withdrawFromChests(baseStone, batches * 4)
+      let craftable = min(batches, virtualHave.getOrDefault(baseStone) div 4)
+      if craftable > 0:
+        task.craftQueue.add (item, craftable)
+        virtualHave[baseStone] = virtualHave.getOrDefault(baseStone) - craftable * 4
+    elif item == "torch":
+      let batches = (deficit + 3) div 4
+      withdrawFromChests("coal", batches)
+      var fuel = virtualHave.getOrDefault("coal")
+      if fuel < batches:
+        withdrawFromChests("charcoal", batches - fuel)
+        fuel += virtualHave.getOrDefault("charcoal")
+      let craftable = min(batches, fuel)
+      if craftable > 0:
+        task.craftQueue.add ("torch", craftable)
+        extraSticksNeeded += craftable
+    elif item.endsWith("_sign"):
+      let batches = (deficit + 2) div 3
+      task.craftQueue.add (item, batches)
+      extraPlanksNeeded += batches * 6
+      extraSticksNeeded += batches
+    elif item == "stone_brick_slab" or item == "cobblestone_slab":
+      let base = if item == "stone_brick_slab": "stone_bricks" else: "cobblestone"
+      let batches = (deficit + 5) div 6
+      withdrawFromChests(base, batches * 3)
+      let craftable = min(batches, virtualHave.getOrDefault(base) div 3)
+      if craftable > 0:
+        task.craftQueue.add (item, craftable)
+        virtualHave[base] = virtualHave.getOrDefault(base) - craftable * 3
+    elif item == "stone_brick_stairs" or item == "cobblestone_stairs":
+      let base = if item == "stone_brick_stairs": "stone_bricks" else: "cobblestone"
+      let batches = (deficit + 3) div 4
+      withdrawFromChests(base, batches * 6)
+      let craftable = min(batches, virtualHave.getOrDefault(base) div 6)
+      if craftable > 0:
+        task.craftQueue.add (item, craftable)
+        virtualHave[base] = virtualHave.getOrDefault(base) - craftable * 6
+    elif item.endsWith("_slab") and item.startsWith(task.woodPrefix & "_"):
+      let batches = (deficit + 5) div 6
+      task.craftQueue.add (item, batches)
+      extraPlanksNeeded += batches * 3
+    elif item.endsWith("_stairs") and item.startsWith(task.woodPrefix & "_"):
+      let batches = (deficit + 3) div 4
+      task.craftQueue.add (item, batches)
+      extraPlanksNeeded += batches * 6
+    elif item == "rail":
+      let batches = (deficit + 15) div 16
+      withdrawFromChests("iron_ingot", batches * 6)
+      let craftable = min(batches, virtualHave.getOrDefault("iron_ingot") div 6)
+      if craftable > 0:
+        task.craftQueue.add ("rail", craftable)
+        virtualHave["iron_ingot"] = virtualHave.getOrDefault("iron_ingot") - craftable * 6
+        extraSticksNeeded += craftable
+    elif item == "powered_rail":
+      let batches = (deficit + 5) div 6
+      withdrawFromChests("gold_ingot", batches * 6)
+      withdrawFromChests("redstone", batches)
+      let craftable = min(batches, min(virtualHave.getOrDefault("gold_ingot") div 6, virtualHave.getOrDefault("redstone")))
+      if craftable > 0:
+        task.craftQueue.add ("powered_rail", craftable)
+        virtualHave["gold_ingot"] = virtualHave.getOrDefault("gold_ingot") - craftable * 6
+        virtualHave["redstone"] = virtualHave.getOrDefault("redstone") - craftable
+        extraSticksNeeded += craftable
+    elif item == "redstone_torch":
+      withdrawFromChests("redstone", deficit)
+      let craftable = min(deficit, virtualHave.getOrDefault("redstone"))
+      if craftable > 0:
+        task.craftQueue.add ("redstone_torch", craftable)
+        virtualHave["redstone"] = virtualHave.getOrDefault("redstone") - craftable
+        extraSticksNeeded += craftable
     elif item == "bookshelf":
       withdrawFromChests("book", deficit * 3)
       var booksNeed = deficit * 3 - virtualHave.getOrDefault("book")

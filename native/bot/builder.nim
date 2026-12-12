@@ -638,9 +638,9 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
     let ed = entranceDir(facing)
     sx = tx.float64 + 0.5 + ed.dx.float64 * 1.8
     sz = tz.float64 + 0.5 + ed.dz.float64 * 1.8
-  elif cell.dy >= 4 and bp.width >= 7 and bp.depth >= 7:
-    # High roof / battlement / parapet torch cells on large buildings: stand inside on the dy=0 floor
-    # (feet at origin.y + 1, eyes at origin.y + 2.62) so dy=4..5 stays within ~3.2-block reach!
+  elif cell.dy >= 4 and bp.width >= 5 and bp.depth >= 5:
+    # High roof / battlement / pyramid apex / monument crown cells: stand inside or on the plinth/floor
+    # (feet at origin.y + 1, eyes at origin.y + 2.62) so dy=4..5 stays within ~3.5-block reach!
     sx = clamp(tx.float64 + 0.5, origin.x.float64 + 1.5, (origin.x + bp.width).float64 - 1.5)
     sz = clamp(tz.float64 + 0.5, origin.z.float64 + 1.5, (origin.z + bp.depth).float64 - 1.5)
     return (sx, float64(origin.y + 1), sz)
@@ -709,7 +709,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if gained >= task.logsWanted:
       task.subHarvest = false
       let wood = view.findAnyWoodPrefix()
-      if wood != task.woodPrefix:
+      let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:")
+      if not isCustomBp and wood != task.woodPrefix:
         task.woodPrefix = wood
         task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, wood), task.buildFacing)
       task.buildPhase = bsCheckChests
@@ -750,9 +751,11 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let step = task.craftQueue[0]
     # Ensure a crafting table is placed nearby if this item needs 3x3 crafting.
-    let needsTable = step.item in ["chest", "furnace", "paper", "bookshelf", "enchanting_table"] or
+    let needsTable = step.item in ["chest", "furnace", "paper", "bookshelf", "enchanting_table",
+        "copper_block", "rail", "powered_rail"] or
       step.item.endsWith("_door") or step.item.endsWith("_fence") or
-      step.item.endsWith("_fence_gate") or step.item.endsWith("_sign") or step.item.endsWith("_boat")
+      step.item.endsWith("_fence_gate") or step.item.endsWith("_sign") or step.item.endsWith("_boat") or
+      step.item.endsWith("_slab") or step.item.endsWith("_stairs")
     if needsTable and task.tablePos.isNone:
       let reservedTables = materialCounts(task.blueprint).getOrDefault("crafting_table")
       if view.countCarried("crafting_table") <= reservedTables:

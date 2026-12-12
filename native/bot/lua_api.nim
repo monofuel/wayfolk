@@ -1,7 +1,7 @@
 ## Flat, readable `bot.*` Lua API exposing Nim primitives and survival skills.
 
 import
-  std/[json, options, strutils],
+  std/[json, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../policy/actors,
   ./[blueprints, runner, types]
@@ -119,6 +119,81 @@ proc luaBotBuildNear(L: PState): cint {.cdecl.} =
   let az = L.toInt(4).int
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startBuildNear(cur.task, cur.lastView, kind, ax, ay, az, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
+  ## bot.build_ascii(name, palette, layers, [x, y, z | anchor_player]) -> build a custom layered ASCII blueprint.
+  if L.kind(1) != TSTRING or L.kind(2) != TTABLE or L.kind(3) != TTABLE:
+    L.pushbool(false)
+    L.pushstring("usage: bot.build_ascii(name, paletteTable, layersArray, [x, y, z | anchor])")
+    return 2
+  let name = L.toString(1)
+  var palette = initTable[char, string]()
+  let palJson = L.toJson(2)
+  if palJson.kind == JObject:
+    for k, v in palJson.pairs:
+      if k.len == 1 and v.kind == JString:
+        palette[k[0]] = v.getStr()
+  var layers: seq[string]
+  let layersJson = L.toJson(3)
+  if layersJson.kind == JArray:
+    for item in layersJson:
+      if item.kind == JString:
+        layers.add item.getStr()
+  let parsed = parseAsciiBlueprint(name, palette, layers)
+  if not parsed.ok:
+    L.pushbool(false)
+    L.pushstring(parsed.err)
+    return 2
+  let ox = if L.gettop() >= 4 and L.kind(4) == TNUMBER: some(L.toInt(4).int) else: none(int)
+  let oy = if L.gettop() >= 5 and L.kind(5) == TNUMBER: some(L.toInt(5).int) else: none(int)
+  let oz = if L.gettop() >= 6 and L.kind(6) == TNUMBER: some(L.toInt(6).int) else: none(int)
+  let anchor = if ox.isNone and L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startBuilding(cur.task, cur.lastView, parsed.bp.name, ox, oy, oz, recip, some(parsed.bp), anchor)
+  L.pushbool(true)
+  L.pushstring("")
+  2
+
+proc luaBotPlaceSign(L: PState): cint {.cdecl.} =
+  ## bot.place_sign(x, y, z, line1, [line2], [line3], [line4]) -> obtain/craft a wooden sign, place it, and write a plaque.
+  const Sig = "bot.place_sign(x, y, z, line1, [line2], [line3], [line4])"
+  let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
+  var lines: array[4, string]
+  for i in 0 .. 3:
+    let argIdx = cint(4 + i)
+    if L.gettop() >= argIdx and L.kind(argIdx) == TSTRING:
+      lines[i] = L.toString(argIdx)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startPlaceSign(cur.task, cur.lastView, pos, lines, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotLayRails(L: PState): cint {.cdecl.} =
+  ## bot.lay_rails(x1, y1, z1, x2, y2, z2) -> pull/craft rails & powered rails and lay a minecart track.
+  const Sig = "bot.lay_rails(x1, y1, z1, x2, y2, z2)"
+  let x1 = L.reqCoordInt(1, Sig, "x1")
+  let y1 = L.reqCoordInt(2, Sig, "y1")
+  let z1 = L.reqCoordInt(3, Sig, "z1")
+  let x2 = L.reqCoordInt(4, Sig, "x2")
+  let y2 = L.reqCoordInt(5, Sig, "y2")
+  let z2 = L.reqCoordInt(6, Sig, "z2")
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startLayRails(cur.task, cur.lastView, x1, y1, z1, x2, y2, z2, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotBuildDwarvenHall(L: PState): cint {.cdecl.} =
+  ## bot.build_dwarven_hall([length], [dir], [x, y, z]) -> carve a vaulted pillared dwarven mining gallery with torches.
+  let length = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
+  let dir = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: "east"
+  let sp = if L.gettop() >= 5 and L.kind(3) == TNUMBER and L.kind(4) == TNUMBER and L.kind(5) == TNUMBER:
+    some((L.toInt(3).int, L.toInt(4).int, L.toInt(5).int))
+  else:
+    none(BlockPos)
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startDwarvenHall(cur.task, cur.lastView, length, sp, dir, recip)
   L.pushbool(true)
   1
 
@@ -571,6 +646,10 @@ proc registerBotApi*(L: PState) =
   L.setFn("harvest_trees", luaBotHarvestTrees)
   L.setFn("build", luaBotBuild)
   L.setFn("build_near", luaBotBuildNear)
+  L.setFn("build_ascii", luaBotBuildAscii)
+  L.setFn("place_sign", luaBotPlaceSign)
+  L.setFn("lay_rails", luaBotLayRails)
+  L.setFn("build_dwarven_hall", luaBotBuildDwarvenHall)
   L.setFn("demolish", luaBotDemolish)
   L.setFn("craft", luaBotCraft)
   L.setFn("smelt", luaBotSmelt)

@@ -147,9 +147,12 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       finishFishing(task, view)
       return
     task.candidates.sort(proc(a, b: BlockPos): int =
-      let sa = dist3(view.x, view.y, view.z, a.x.float64 + 0.5, a.y.float64 + 0.5, a.z.float64 + 0.5) +
+      # Strongly prefer surface water (y >= 60) over deep underground cave aquifers.
+      let aUnder = if a.y < 60: 200.0 else: 0.0
+      let bUnder = if b.y < 60: 200.0 else: 0.0
+      let sa = aUnder + dist3(view.x, view.y, view.z, a.x.float64 + 0.5, a.y.float64 + 0.5, a.z.float64 + 0.5) +
         abs(a.y.float64 - view.y) * 4.0
-      let sb = dist3(view.x, view.y, view.z, b.x.float64 + 0.5, b.y.float64 + 0.5, b.z.float64 + 0.5) +
+      let sb = bUnder + dist3(view.x, view.y, view.z, b.x.float64 + 0.5, b.y.float64 + 0.5, b.z.float64 + 0.5) +
         abs(b.y.float64 - view.y) * 4.0
       cmp(sa, sb))
     task.candidateIdx = 0
@@ -167,7 +170,7 @@ proc handleFishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           except ValueError:
             discard
     let w = task.fishWaterPos
-    let maxCandidates = min(32, task.candidates.len)
+    let maxCandidates = min(96, task.candidates.len)
     # Require open air directly above the water surface (skip frozen ice-roofed or underground aquifer water).
     let aboveW = blocks.getOrDefault((w.x, w.y + 1, w.z))
     if aboveW notin ["", "air", "cave_air"]:
@@ -393,7 +396,7 @@ proc stepFishing*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.fishPhase = fiCast
     elif task.nav.failed:
       inc task.candidateIdx
-      if task.candidateIdx < min(12, task.candidates.len):
+      if task.candidateIdx < min(32, task.candidates.len):
         task.fishWaterPos = task.candidates[task.candidateIdx]
         task.fishPhase = fiSurveyShore
       else:
