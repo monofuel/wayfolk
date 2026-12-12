@@ -260,7 +260,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
     task.buildPhase = bsWalkChest
     task.status = &"fetching {nextW.count} {nextW.item} from chest"
   elif task.craftQueue.len > 0:
-    task.buildPhase = bsCraftMissing
+    task.buildPhase = bsFindTable
     task.status = &"crafting materials for {task.buildingKind}"
   else:
     task.buildPhase = bsSurveySite

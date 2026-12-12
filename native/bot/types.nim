@@ -227,7 +227,7 @@ type
 
   BuildPhase* = enum
     bsApproachAnchor, bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood,
-    bsWalkChest, bsWithdraw, bsCraftMissing, bsClearWalk, bsClearMine,
+    bsWalkChest, bsWithdraw, bsFindTable, bsWalkTable, bsCraftMissing, bsClearWalk, bsClearMine,
     bsPickupDrops, bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsIgnitePortal, bsExitBuilding
 
   CraftPhase* = enum

@@ -467,9 +467,31 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
       task.buildPhase = bsWalkChest
     elif task.craftQueue.len > 0:
-      task.buildPhase = bsCraftMissing
+      task.buildPhase = bsFindTable
     else:
       task.buildPhase = bsSurveySite
+
+  of bsFindTable:
+    var best: Option[BlockPos]
+    var bestD = 1e9
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for b in doc["rows"]:
+          let p: BlockPos = (b{"x"}.getInt(), b{"y"}.getInt(), b{"z"}.getInt())
+          let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+          if d < bestD:
+            bestD = d
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isSome:
+      task.tablePos = best
+      let tp = best.get()
+      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
+      task.buildPhase = bsWalkTable
+    else:
+      task.buildPhase = bsCraftMissing
 
   of bsSurveySite:
     # Identify any solid obstructions inside the blueprint interior (dy >= 1) that need clearing.
@@ -720,7 +742,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of bsWalkChest:
     if task.withdrawQueue.len == 0:
-      task.buildPhase = if task.craftQueue.len > 0: bsCraftMissing else: bsSurveySite
+      task.buildPhase = if task.craftQueue.len > 0: bsFindTable else: bsSurveySite
       return
     if stepNav(view, task.nav, input, outQuery):
       task.buildPhase = bsWithdraw
@@ -730,11 +752,11 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         let nextW = task.withdrawQueue[0]
         task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
       else:
-        task.buildPhase = if task.craftQueue.len > 0: bsCraftMissing else: bsSurveySite
+        task.buildPhase = if task.craftQueue.len > 0: bsFindTable else: bsSurveySite
 
   of bsWithdraw:
     if task.withdrawQueue.len == 0:
-      task.buildPhase = if task.craftQueue.len > 0: bsCraftMissing else: bsSurveySite
+      task.buildPhase = if task.craftQueue.len > 0: bsFindTable else: bsSurveySite
       return
     let w = task.withdrawQueue[0]
     aimAt(view, w.pos.x.float64 + 0.5, w.pos.y.float64 + 0.5, w.pos.z.float64 + 0.5, input)
@@ -744,6 +766,24 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       "item": "minecraft:" & w.item, "count": min(64, w.count)
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of bsFindTable:
+    if task.craftQueue.len == 0:
+      task.buildPhase = bsSurveySite
+      return
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 48))
+
+  of bsWalkTable:
+    if task.tablePos.isNone:
+      task.buildPhase = bsCraftMissing
+      return
+    let tp = task.tablePos.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
+    if d <= 3.8 or stepNav(view, task.nav, input, outQuery):
+      task.buildPhase = bsCraftMissing
+    elif task.nav.failed:
+      task.tablePos = none(BlockPos)
+      task.buildPhase = bsCraftMissing
 
   of bsCraftMissing:
     if task.craftQueue.len == 0:
