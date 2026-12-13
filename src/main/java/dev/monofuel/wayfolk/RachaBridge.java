@@ -21,12 +21,12 @@ public final class RachaBridge {
 
     private static final Pattern WAKE_PREFIX = Pattern.compile(
         "^\\s*[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell)\\s*,?\\s*" +
-        "(?:racha|rocha|rasha|raja|raka|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
+        "(?:racha|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern DIRECT_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:racha|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        "^\\s*[\\p{Punct}\\s]*(?:racha|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 

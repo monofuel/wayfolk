@@ -82,6 +82,8 @@ public final class VoiceClient {
     private volatile int incomingAudioRate = 24000;
 
     // Live playback state
+    private final AtomicInteger queuedPlayChunks = new AtomicInteger(0);
+    private volatile long playbackTailUntilMs = 0L;
     private volatile boolean playingAudio = false;
     private volatile SourceDataLine activeSpeaker = null;
     private volatile int activeSpeakerRate = 0;
@@ -463,6 +465,8 @@ public final class VoiceClient {
         incomingAudioEpoch = -1;
         if (forEpoch != epoch || !isPaired()) return;
         int playGen = playbackGen.get();
+        queuedPlayChunks.incrementAndGet();
+        playingAudio = true;
         playExec.execute(() -> playAudioChunk(playGen, forEpoch, fmt, rate, data));
     }
 
@@ -473,6 +477,8 @@ public final class VoiceClient {
 
     private void stopPlayback(boolean closeLine) {
         playbackGen.incrementAndGet();
+        queuedPlayChunks.set(0);
+        playbackTailUntilMs = 0L;
         playingAudio = false;
         SourceDataLine line = activeSpeaker;
         if (line != null) {
@@ -490,12 +496,13 @@ public final class VoiceClient {
     }
 
     private void playAudioChunk(int expectedPlayGen, int forEpoch, String format, int sampleRate, byte[] data) {
-        if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) return;
         try {
+            if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) return;
             byte[] pcmBytes;
             int rate;
             int channels;
-            if ("pcm".equalsIgnoreCase(format)) {
+            boolean streamingPcm = "pcm".equalsIgnoreCase(format);
+            if (streamingPcm) {
                 pcmBytes = data;
                 rate = sampleRate > 0 ? sampleRate : 24000;
                 channels = 1;
@@ -525,25 +532,47 @@ public final class VoiceClient {
             if (line == null) return;
             playingAudio = true;
             statusText = (botName.isEmpty() ? "Wayfarer" : botName) + " speaking";
+            int frameBytes = Math.max(2, channels * 2);
+            long now = System.currentTimeMillis();
+            if (streamingPcm && now >= playbackTailUntilMs) {
+                // Seed 60ms of silence at utterance start as a jitter cushion so PipeWire/ALSA never underruns.
+                int padBytes = ((rate * 60) / 1000) * frameBytes;
+                line.write(new byte[padBytes], 0, padBytes);
+                playbackTailUntilMs = now + 60L;
+            }
+            int usableLen = pcmBytes.length - (pcmBytes.length % frameBytes);
             int off = 0;
-            int step = 2048;
-            while (off < pcmBytes.length) {
+            int step = Math.max(frameBytes, 4096 - (4096 % frameBytes));
+            while (off < usableLen) {
                 if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) {
                     line.flush();
                     break;
                 }
-                int len = Math.min(step, pcmBytes.length - off);
+                int len = Math.min(step, usableLen - off);
                 line.write(pcmBytes, off, len);
                 off += len;
             }
-            if (expectedPlayGen == playbackGen.get() && forEpoch == epoch && isPaired()) {
+            // Never call line.drain() between streaming PCM chunks: draining empties the
+            // hardware buffer every 100ms and causes severe stuttering.
+            long chunkMs = (usableLen * 1000L) / Math.max(1L, (long) rate * frameBytes);
+            playbackTailUntilMs = Math.max(playbackTailUntilMs, System.currentTimeMillis()) + chunkMs;
+            if (!streamingPcm && expectedPlayGen == playbackGen.get() && forEpoch == epoch && isPaired()) {
                 line.drain();
+                playbackTailUntilMs = System.currentTimeMillis();
             }
         } catch (Exception ignored) {
         } finally {
-            if (expectedPlayGen == playbackGen.get()) {
-                playingAudio = false;
-                if (waitStartedMs == 0L && !transcribing && !vad.inTurn()) statusText = "";
+            int remaining = queuedPlayChunks.updateAndGet(v -> Math.max(0, v - 1));
+            if (remaining == 0 && expectedPlayGen == playbackGen.get()) {
+                long delayMs = Math.max(140L, playbackTailUntilMs - System.currentTimeMillis() + 140L);
+                netExec.schedule(() -> {
+                    if (expectedPlayGen == playbackGen.get()
+                            && queuedPlayChunks.get() == 0
+                            && System.currentTimeMillis() >= playbackTailUntilMs) {
+                        playingAudio = false;
+                        if (waitStartedMs == 0L && !transcribing && !vad.inTurn()) statusText = "";
+                    }
+                }, delayMs, TimeUnit.MILLISECONDS);
             }
         }
     }
@@ -551,6 +580,7 @@ public final class VoiceClient {
     private SourceDataLine ensureSpeakerLine(int rate, int channels) throws Exception {
         if (activeSpeaker != null && activeSpeaker.isOpen()
                 && activeSpeakerRate == rate && activeSpeakerChannels == channels) {
+            if (!activeSpeaker.isRunning()) activeSpeaker.start();
             return activeSpeaker;
         }
         if (activeSpeaker != null) {
@@ -559,7 +589,8 @@ public final class VoiceClient {
         }
         AudioFormat fmt = new AudioFormat(rate, 16, channels, true, false);
         SourceDataLine line = AudioSystem.getSourceDataLine(fmt);
-        line.open(fmt, Math.max(4096, (rate * channels * 2) / 5));
+        // 1-second hardware ring buffer prevents PipeWire/ALSA underruns during streamed TTS.
+        line.open(fmt, Math.max(16384, rate * channels * 2));
         line.start();
         activeSpeaker = line;
         activeSpeakerRate = rate;
