@@ -3,6 +3,7 @@
 #   wf status | wf logs [since] | wf cmd "time set day"
 #   wf chat <player> "follow me" | wf lua <folk> "return me.x"
 #   wf reload native|lua
+#   wf racha-inbox [after] | wf racha-wait [after] [timeout] | wf racha-reply "text" [id]
 set -euo pipefail
 base="http://127.0.0.1:${WAYFOLK_DEV_PORT:-25595}"
 post() { curl -sS -X POST "$base$1" -H 'Content-Type: application/json' -d "$2"; }
@@ -13,6 +14,15 @@ case "${1:-}" in
   chat) post /chat "$(jq -nc --arg f "$2" --arg t "$3" '{from: $f, text: $t}')" ;;
   lua) post /lua "$(jq -nc --arg f "$2" --arg c "$3" '{folk: $f, code: $c}')" ;;
   reload) post "/reload/$2" '{}' ;;
+  racha-inbox) curl -sS "$base/racha/inbox?after=${2:-0}" ;;
+  racha-wait) curl -sS --max-time 65 "$base/racha/wait?after=${2:-0}&timeout=${3:-50}" ;;
+  racha-reply)
+    if [[ -n "${3:-}" ]]; then
+      post /racha/reply "$(jq -nc --arg t "$2" --argjson id "$3" '{text: $t, id: $id, speak: true}')"
+    else
+      post /racha/reply "$(jq -nc --arg t "$2" '{text: $t, speak: true}')"
+    fi
+    ;;
   mcp)
     arguments="${3:-}"
     if [[ -z "$arguments" ]]; then arguments='{}'; fi

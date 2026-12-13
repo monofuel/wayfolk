@@ -14,8 +14,12 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
@@ -33,6 +37,7 @@ public final class DevApi {
     private static final int TIMEOUT_SECONDS = 10;
 
     private static HttpServer http;
+    private static ExecutorService executor;
     private static MinecraftServer server;
     private static volatile JsonObject cachedStatus = new JsonObject();
     private static volatile long statusTime;
@@ -81,14 +86,40 @@ public final class DevApi {
         });
         route("/reload/native", "POST", ex -> result(ReloadCoordinator.request("native")));
         route("/reload/lua", "POST", ex -> result(ReloadCoordinator.request("lua")));
+        route("/racha/inbox", "GET", ex -> RachaBridge.inbox(queryLong(ex, "after", 0)));
+        route("/racha/wait", "GET", ex -> RachaBridge.waitForNext(
+            queryLong(ex, "after", 0), (int) queryLong(ex, "timeout", 45)));
+        route("/racha/reply", "POST", ex -> {
+            JsonObject req = body(ex);
+            String text = field(req, "text");
+            long id = req.has("id") ? req.get("id").getAsLong() : 0;
+            boolean speak = !req.has("speak") || req.get("speak").getAsBoolean();
+            String playerOverride = req.has("player") ? req.get("player").getAsString() : "";
+            String botOverride = req.has("bot") ? req.get("bot").getAsString() : "";
+            return onServer(() -> rachaReply(id, playerOverride, botOverride, text, speak));
+        });
+        executor = Executors.newFixedThreadPool(4, r -> {
+            Thread t = new Thread(r, "wayfolk-dev-api");
+            t.setDaemon(true);
+            return t;
+        });
+        http.setExecutor(executor);
         http.start();
         DevLog.info("dev API on http://127.0.0.1:" + port);
+    }
+
+    public static boolean isRunning() {
+        return http != null;
     }
 
     public static void stop() {
         if (http != null) {
             http.stop(0);
             http = null;
+        }
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
         }
         server = null;
     }
@@ -296,5 +327,58 @@ public final class DevApi {
         DevMcp.humanChat(senderId, from, text);
         ReloadCoordinator.chat(senderId, from, text, profile.getId().toString());
         return result("sent");
+    }
+
+    private static long queryLong(HttpExchange ex, String name, long defaultValue) {
+        String query = ex.getRequestURI().getRawQuery();
+        if (query == null) return defaultValue;
+        for (String part : query.split("&")) {
+            String[] kv = part.split("=", 2);
+            if (kv.length == 2 && kv[0].equals(name)) {
+                try {
+                    return Long.parseLong(URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
+                } catch (NumberFormatException e) {
+                    throw new HttpError(400, name + " must be a number");
+                }
+            }
+        }
+        return defaultValue;
+    }
+
+    private static JsonObject rachaReply(long id, String playerOverride, String botOverride, String text, boolean speak) {
+        RachaBridge.Message msg = RachaBridge.find(id);
+        String playerUuid = !playerOverride.isBlank() ? playerOverride : (msg != null ? msg.playerUuid() : "");
+        String bot = !botOverride.isBlank() ? botOverride : (msg != null ? msg.bot() : "Wayfarer");
+        if (playerUuid.isBlank()) {
+            // Fall back to the first online non-bot player if no voice message has arrived yet.
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                if (!(p instanceof FolkPlayer)) {
+                    playerUuid = p.getUUID().toString();
+                    break;
+                }
+            }
+        }
+        if (playerUuid.isBlank()) {
+            throw new HttpError(400, "no target player UUID (provide 'player' or wait for a Hey Racha voice turn)");
+        }
+        UUID uuid;
+        try {
+            uuid = UUID.fromString(playerUuid);
+        } catch (IllegalArgumentException e) {
+            throw new HttpError(400, "invalid player UUID: " + playerUuid);
+        }
+        Folks.clearThinking(server, bot, playerUuid);
+        ServerPlayer player = server.getPlayerList().getPlayer(uuid);
+        if (player != null && !(player instanceof FolkPlayer)) {
+            player.sendSystemMessage(Component.literal("[Racha] " + text).withStyle(ChatFormatting.LIGHT_PURPLE));
+            Folks.flashHud(player, "Racha", text, ChatFormatting.LIGHT_PURPLE);
+        }
+        Voice.reply(bot, playerUuid, text, speak);
+        DevLog.info("voice: racha reply to " + playerUuid + " (speak=" + speak + ")");
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        out.addProperty("playerUuid", playerUuid);
+        out.addProperty("bot", bot);
+        return out;
     }
 }

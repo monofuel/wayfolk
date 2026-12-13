@@ -145,6 +145,20 @@ public final class Voice {
                 WayfolkVoice.notice(session, "That bot isn't in the world right now.");
             } else {
                 String spoken = turn.get("text").getAsString();
+                if (authority.equals("owner") && DevApi.isRunning()) {
+                    String rachaPrompt = RachaBridge.extractPrompt(spoken);
+                    if (rachaPrompt != null) {
+                        RachaBridge.Message msg = RachaBridge.enqueue(
+                            playerUuid, player.getGameProfile().getName(), bot, rachaPrompt, spoken);
+                        DevLog.info("voice: racha bridge #" + msg.id() + " from " + playerUuid);
+                        player.sendSystemMessage(
+                            Component.literal("[Voice -> Racha] <" + player.getGameProfile().getName() + "> " + spoken)
+                                .withStyle(ChatFormatting.GOLD));
+                        Folks.playCue(player, Folks.CueKind.VOICE_HEARD);
+                        Folks.markThinking(server, player.getUUID(), bot, "Racha");
+                        continue;
+                    }
+                }
                 DevLog.info("voice: turn from " + playerUuid + " to " + bot);
                 player.sendSystemMessage(
                     Component.literal("[Voice] <" + player.getGameProfile().getName() + "> " + spoken)

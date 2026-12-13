@@ -298,6 +298,13 @@ tasks.register('testClientVoice', JavaExec) {
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 
+tasks.register('testRachaBridge', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.monofuel.wayfolk.RachaBridgeTest'
+    jvmArgs '-XX:-CreateCoredumpOnCrash'
+}
+
 tasks.register('testNativeCore', Exec) {
     commandLine 'bash', '-c', '''
         set -euo pipefail
@@ -310,7 +317,7 @@ tasks.register('testNativeCore', Exec) {
 
 tasks.named('check') {
     dependsOn 'testNativeLifecycle', 'testLuaSafety', 'testNativeTransactions',
-        'testAutopilotIsolation', 'testMcpLifecycle', 'testVoiceLifecycle', 'testClientVoice', 'testNativeCore'
+        'testAutopilotIsolation', 'testMcpLifecycle', 'testVoiceLifecycle', 'testClientVoice', 'testRachaBridge', 'testNativeCore'
 }
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {

@@ -1,0 +1,38 @@
+package dev.monofuel.wayfolk;
+
+import com.google.gson.JsonObject;
+
+/** Standalone tests for RachaBridge wake-phrase parsing and long-poll queue. */
+public final class RachaBridgeTest {
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
+    }
+
+    public static void main(String[] args) throws Exception {
+        check("fix the farm".equals(RachaBridge.extractPrompt("Hey Racha, fix the farm")), "standard hey racha");
+        check("check the vault".equals(RachaBridge.extractPrompt("okay azem check the vault")), "backup wake word");
+        check("why is the bot stuck?".equals(RachaBridge.extractPrompt("Hey Rocha, why is the bot stuck?")), "STT variant");
+        check("hey".equals(RachaBridge.extractPrompt("Hey Racha.")), "bare wake phrase");
+        check("how many diamonds?".equals(RachaBridge.extractPrompt("Racha: how many diamonds?")), "direct colon prefix");
+        check(RachaBridge.extractPrompt("Hey Wayfarer, how many diamonds?") == null, "bot chat must not match");
+        check(RachaBridge.extractPrompt("I found a chicken") == null, "normal speech must not match");
+
+        RachaBridge.resetForTest();
+        RachaBridge.Message m1 = RachaBridge.enqueue("uuid-1", "monofuel", "Wayfarer", "test prompt", "Hey Racha, test prompt");
+        check(m1.id() == 1, "first id should be 1");
+        JsonObject box = RachaBridge.inbox(0);
+        check(box.get("lastId").getAsLong() == 1, "lastId should be 1");
+        check(box.getAsJsonArray("messages").size() == 1, "one queued message");
+
+        Thread producer = new Thread(() -> {
+            try { Thread.sleep(80); } catch (InterruptedException ignored) {}
+            RachaBridge.enqueue("uuid-1", "monofuel", "Wayfarer", "second prompt", "Hey Racha second prompt");
+        });
+        producer.start();
+        JsonObject waited = RachaBridge.waitForNext(1, 5);
+        producer.join();
+        check(waited.get("lastId").getAsLong() == 2, "waitForNext should wake with id 2");
+        check(waited.getAsJsonArray("messages").size() == 1, "waitForNext should return only newer message");
+        System.out.println("PASS RachaBridgeTest");
+    }
+}
