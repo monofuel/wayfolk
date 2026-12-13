@@ -149,7 +149,7 @@ type
 
   RailPhase* = enum
     rlCheckChests, rlWalkChest, rlWithdraw, rlFindTable, rlWalkTable, rlCraft,
-    rlWalkCell, rlInspectCol, rlClearSnow, rlPlaceRail, rlPlacePower
+    rlWalkCell, rlInspectCol, rlPlaceBase, rlClearSnow, rlPlaceRail, rlPlacePower
 
   DwarvenPhase* = enum
     dwCheckChests, dwWalkChest, dwWithdraw, dwWalkStart, dwScanSlice,
@@ -223,7 +223,7 @@ type
     enEquipArmor, enWalkPlayer, enDrop
 
   ForestryPhase* = enum
-    fsScan, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
+    fsScan, fsScout, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
 
   BuildPhase* = enum
     bsApproachAnchor, bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood,
@@ -323,6 +323,8 @@ type
     species*: string
     chestHint*: string
     logsWanted*, logsGained*, startLogs*: int
+    forestScoutIdx*: int
+    forestOrigin*: BlockPos
     trunkCells*: seq[BlockPos]
     trunkIdx*: int
     stumpPos*: Option[BlockPos]

@@ -388,6 +388,27 @@ proc advanceRailCell(task: var BotTask, view: ActorView) =
     task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.8)
     task.railPhase = rlWalkCell
 
+proc isSolidRailBase(name: string): bool =
+  ## True when a full solid block can support a rail directly on top.
+  if name in ["", "air", "cave_air", "void_air", "water", "flowing_water", "lava", "flowing_lava",
+      "snow", "grass", "tall_grass", "fern", "rail", "powered_rail", "dirt_path", "farmland",
+      "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace", "torch", "wall_torch",
+      "redstone_torch", "redstone_wall_torch"]:
+    return false
+  if name.endsWith("_slab") or name.endsWith("_stairs") or name.endsWith("_door") or
+      name.endsWith("_trapdoor") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
+      name.endsWith("_sign") or name.endsWith("_wall_sign") or name.endsWith("_carpet") or
+      name.endsWith("_bed") or name.endsWith("_leaves"):
+    return false
+  true
+
+proc findRailSupportBlock(view: ActorView): string =
+  ## Pick a carried full stone/earth block to bridge a rail dip or water gap.
+  for cand in ["cobblestone", "cobbled_deepslate", "stone_bricks", "stone", "dirt", "andesite", "granite", "diorite"]:
+    if view.countCarried(cand) > 0:
+      return cand
+  ""
+
 proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
@@ -520,18 +541,26 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
     let c = task.railCells[task.railIdx]
     # Find the solid surface block closest to c.y (within +-3) with air/snow directly above.
     var foundY = none(int)
+    var needBridgeY = none(int)
     for dy in [0, -1, 1, -2, 2, -3, 3]:
       let gy = c.y + dy
       let ground = blocks.getOrDefault((c.x, gy - 1, c.z))
       let at = blocks.getOrDefault((c.x, gy, c.z))
-      if ground notin ["", "air", "cave_air", "water", "lava", "snow", "grass", "tall_grass", "rail", "powered_rail"] and
-          isReplaceableSurface(at):
+      if isSolidRailBase(ground) and isReplaceableSurface(at):
         foundY = some(gy)
         break
     if foundY.isNone:
-      advanceRailCell(task, view)
-      return
-    let ry = foundY.get()
+      # Check if we can bridge a gap (air/water below c.y with replaceable air at c.y).
+      let atTarget = blocks.getOrDefault((c.x, c.y, c.z))
+      let belowTarget = blocks.getOrDefault((c.x, c.y - 1, c.z))
+      if isReplaceableSurface(atTarget) and
+          belowTarget in ["", "air", "cave_air", "water", "flowing_water", "snow", "grass"] and
+          view.findRailSupportBlock() != "":
+        needBridgeY = some(c.y)
+      else:
+        advanceRailCell(task, view)
+        return
+    let ry = if foundY.isSome: foundY.get() else: needBridgeY.get()
     task.railSurfaceY = ry
     let curBlock = blocks.getOrDefault((c.x, ry, c.z))
     if curBlock in ["rail", "powered_rail"]:
@@ -545,14 +574,24 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
         let sideGround = blocks.getOrDefault((c.x + dx, ry - 1, c.z + dz))
         let sideAt = blocks.getOrDefault((c.x + dx, ry, c.z + dz))
-        if sideGround notin ["", "air", "cave_air", "water", "lava", "snow"] and
+        if isSolidRailBase(sideGround) and
             sideAt in ["", "air", "cave_air", "snow", "grass"]:
           task.railPowerPos = some((c.x + dx, ry, c.z + dz))
           break
     task.targetItem = if wantPowered: "powered_rail" else: "rail"
     if view.countCarried(task.targetItem) <= 0:
       task.targetItem = if view.countCarried("rail") > 0: "rail" else: "powered_rail"
-    task.railPhase = rlPlaceRail
+    if needBridgeY.isSome:
+      task.railPhase = rlPlaceBase
+    else:
+      task.railPhase = rlPlaceRail
+
+  of rlPlaceBase:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      task.railPhase = rlPlaceRail
+    else:
+      advanceRailCell(task, view)
 
   of rlPlaceRail:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -656,6 +695,17 @@ proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
     let c = task.railCells[task.railIdx]
     let box = &"{c.x - 1},{c.y - 4},{c.z - 1},{c.x + 1},{c.y + 3},{c.z + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of rlPlaceBase:
+    let c = task.railCells[task.railIdx]
+    let by = task.railSurfaceY - 1
+    let sup = view.findRailSupportBlock()
+    if sup == "":
+      advanceRailCell(task, view)
+      return
+    aimAt(view, c.x.float64 + 0.5, by.float64 + 0.5, c.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": c.x, "y": by, "z": c.z, "item": sup}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of rlClearSnow:
     task.railPhase = rlPlaceRail

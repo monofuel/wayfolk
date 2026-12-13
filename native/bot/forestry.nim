@@ -75,12 +75,14 @@ proc startForestry*(task: var BotTask, view: ActorView, count: int, species, che
     kind: tkHarvestTrees,
     status: "looking for trees",
     startedTick: view.tick,
-    deadlineTick: view.tick + 2400,
+    deadlineTick: view.tick + 4800,
     forestPhase: fsScan,
     species: cleanSpecies,
     chestHint: chestHint.strip().toLowerAscii(),
     logsWanted: clamp(if count <= 0: 8 else: count, 1, 64),
     startLogs: view.countCarried(if cleanSpecies == "": "*_log" else: cleanSpecies),
+    forestScoutIdx: 0,
+    forestOrigin: (floor(view.x).int, floor(view.y).int, floor(view.z).int),
     replyRecipient: recipient
   )
 
@@ -100,6 +102,15 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
       if gained > 0:
         task.forestPhase = fsFindChest
+      elif task.forestScoutIdx < 4:
+        const offsets = [(0, -56), (-56, 0), (0, 56), (56, 0)]
+        let (ox, oz) = offsets[task.forestScoutIdx]
+        inc task.forestScoutIdx
+        let tx = task.forestOrigin.x + ox
+        let tz = task.forestOrigin.z + oz
+        task.nav = initNav(tx.float64 + 0.5, task.forestOrigin.y.float64, tz.float64 + 0.5, 6.0)
+        task.status = &"scouting farther out for trees ({tx}, {tz})"
+        task.forestPhase = fsScout
       else:
         task.finished = true
         task.ok = false
@@ -156,14 +167,16 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     var bestScore = 1e18
     for c in chests:
       let d = dist3(view.x, view.y, view.z, c.pos.x.float64 + 0.5, c.pos.y.float64, c.pos.z.float64 + 0.5)
-      if d > 40.0: continue
+      if d > 140.0: continue
       var score = d
       for lbl in c.labels:
         let low = lbl.toLowerAscii()
         if task.chestHint != "" and task.chestHint in low:
           score -= 100.0
-        elif task.chestHint == "" and ("wood" in low or "log" in low or "drop" in low):
-          score -= 20.0
+        elif task.chestHint == "" and ("wood" in low or "log" in low):
+          score -= 35.0
+        elif task.chestHint == "" and "drop" in low:
+          score += 20.0
       if score < bestScore:
         bestScore = score
         best = some(c.pos)
@@ -232,7 +245,11 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsFindChest
       return
     task.status = "scanning for nearby trees"
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: pattern, radius: 48))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: pattern, radius: 64))
+
+  of fsScout:
+    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      task.forestPhase = fsScan
 
   of fsInspectTrunk:
     if task.candidateIdx >= task.candidates.len:
