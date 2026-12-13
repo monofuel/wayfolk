@@ -22,17 +22,17 @@ public final class RachaBridge {
 
     private static final Pattern WAKE_PREFIX = Pattern.compile(
         "^(?:[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell|also|and|oh|um|uh|wait|so|well|sorry|please))+" +
-        "[\\p{Punct}\\s]*(?:racha|racho|ratch|ratchet|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
+        "[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|ratchet|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern DIRECT_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratch|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern OPENING_MENTION = Pattern.compile(
-        "^.{0,32}?\\b(?:racha|racho|azem)\\b[\\s,.:;!?-]*(.*)$",
+        "^.{0,32}?\\b(?:racha|racho|ratcha|azem)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 

@@ -15,6 +15,7 @@ public final class RachaBridgeTest {
         check("can you hear me?".equals(RachaBridge.extractPrompt("Hey Rodger, can you hear me?")), "rodger STT variant");
         check("fix voice".equals(RachaBridge.extractPrompt("Hey Roger fix voice")), "roger STT variant");
         check("the voice is still lagging".equals(RachaBridge.extractPrompt("Hey Ratch, the voice is still lagging")), "ratch STT variant");
+        check("not hearing the bot".equals(RachaBridge.extractPrompt("Hey Ratcha, not hearing the bot")), "ratcha STT variant");
         check("why is it lagging".equals(RachaBridge.extractPrompt("Hey Racho, why is it lagging")), "racho STT variant");
         check("the items are glitching".equals(RachaBridge.extractPrompt("Also, Racha, the items are glitching")), "also racha lead-in");
 

@@ -340,6 +340,19 @@ local function splitSignLines(raw)
   return out
 end
 
+local function tourSpeak(recipient, text)
+  if recipient and recipient ~= "" then
+    local name = me.displayName or me.name
+    local hint = string.format(
+      "You are %s giving a fun walking tour of your builds in Minecraft to a friend in VR.%s Say the tour line below naturally in one or two crisp spoken sentences (keep the landmark name and plaque wording intact, no robotic formatting).",
+      name, personaPromptBlock()
+    )
+    reply(hint, "Tour line to speak aloud: " .. text, true, false, "", nil, recipient)
+  else
+    say(text)
+  end
+end
+
 local function startGuidedTour(guestName, recipient)
   local stops = {}
   local landmarks = getLandmarks()
@@ -368,34 +381,38 @@ local function startGuidedTour(guestName, recipient)
   end
   idleTaskActive = false
   humanRequestedTask = false
+  local rec = (recipient and recipient ~= "") and recipient or (lastSpeaker and lastSpeaker.recipient) or ""
   tourState = {
     active = true,
     guest = guestName,
-    recipient = recipient or "",
+    recipient = rec,
     stops = stops,
     idx = 1,
     phase = "start_stop",
     phaseTick = tick,
-    lastNudgeTick = tick
+    lastNudgeTick = tick,
+    walkRetries = 0
   }
   local first = stops[1]
-  say("Follow me! I'll show you around—" .. tostring(#stops) .. (#stops == 1 and " stop" or " stops") .. " on the tour, starting with " .. first.name .. ".")
+  tourSpeak(rec, "Follow me! I'll show you around—" .. tostring(#stops) .. (#stops == 1 and " stop" or " stops") .. " on the tour, starting with " .. first.name .. ".")
   return true
 end
 
 local function stopGuidedTour(quiet)
   if tourState and tourState.active then
+    local rec = tourState.recipient or ""
     tourState = nil
     bot.stop()
-    if not quiet then say("Wrapping up the tour here.") end
+    if not quiet then tourSpeak(rec, "Wrapping up the tour here.") end
   end
 end
 
 local function stepGuidedTour()
   if not tourState or not tourState.active then return false end
+  local rec = tourState.recipient or ""
   local stop = tourState.stops[tourState.idx]
   if not stop then
-    say("And that wraps up the tour! Hope you like what I put together.")
+    tourSpeak(rec, "And that wraps up the tour! Hope you like what I put together.")
     tourState = nil
     return false
   end
@@ -410,16 +427,31 @@ local function stepGuidedTour()
     bot.goto_pos(tx, ty, tz, 3.0)
     tourState.phase = "walk"
     tourState.phaseTick = tick
+    tourState.walkRetries = 0
     return true
   elseif tourState.phase == "walk" then
     local dx = (me.x or 0) - tx
     local dz = (me.z or 0) - tz
     local dist = math.sqrt(dx * dx + dz * dz)
-    if dist <= 5.0 or (not busy and tick - tourState.phaseTick >= 20) then
+    if dist <= 6.0 then
       if busy then bot.stop() end
       tourState.phase = "wait_guest"
       tourState.phaseTick = tick
       tourState.lastNudgeTick = tick
+    elseif not busy and tick - tourState.phaseTick >= 20 then
+      if dist <= 10.0 then
+        tourState.phase = "wait_guest"
+        tourState.phaseTick = tick
+        tourState.lastNudgeTick = tick
+      elseif (tourState.walkRetries or 0) < 1 then
+        tourState.walkRetries = (tourState.walkRetries or 0) + 1
+        bot.goto_pos(tx, ty, tz, 4.0)
+        tourState.phaseTick = tick
+      else
+        tourSpeak(rec, "I got blocked trying to reach " .. stop.name .. "—I'll pause the tour here until I'm free.")
+        tourState = nil
+        return false
+      end
     end
     return true
   elseif tourState.phase == "wait_guest" then
@@ -428,7 +460,7 @@ local function stepGuidedTour()
       local gdx = (guest.x or 0) - (me.x or 0)
       local gdz = (guest.z or 0) - (me.z or 0)
       local gdist = math.sqrt(gdx * gdx + gdz * gdz)
-      if gdist <= 9.0 then
+      if gdist <= 10.0 then
         local plaqueNote = ""
         if type(stop.plaque) == "table" and stop.plaque[1] and stop.plaque[1] ~= "" then
           local bits = {}
@@ -436,15 +468,15 @@ local function stepGuidedTour()
             if line and line ~= "" then bits[#bits + 1] = line end
           end
           if #bits > 0 then
-            plaqueNote = " The plaque reads: " .. table.concat(bits, " — ") .. "."
+            plaqueNote = " The plaque reads: " .. table.concat(bits, ", ") .. "."
           end
         end
-        say(stop.name .. ": " .. stop.blurb .. plaqueNote)
+        tourSpeak(rec, stop.name .. ": " .. stop.blurb .. plaqueNote)
         tourState.phase = "admire"
         tourState.phaseTick = tick
       elseif gdist > 14.0 and tick - tourState.lastNudgeTick >= 300 then
         tourState.lastNudgeTick = tick
-        say("Over this way—I'm waiting by " .. stop.name .. ".")
+        tourSpeak(rec, "Over this way—I'm waiting by " .. stop.name .. ".")
       end
     elseif tick - tourState.phaseTick >= 600 then
       stopGuidedTour(true)
@@ -453,14 +485,14 @@ local function stepGuidedTour()
     return true
   elseif tourState.phase == "admire" then
     lookAt(stop.x + 0.5, (stop.y or me.y) + 2.0, stop.z + 0.5)
-    if tick - tourState.phaseTick >= 150 then
+    if tick - tourState.phaseTick >= 240 then
       tourState.idx = tourState.idx + 1
       if tourState.idx <= #tourState.stops then
-        say("Next up, follow me over to " .. tourState.stops[tourState.idx].name .. ".")
+        tourSpeak(rec, "Next up, follow me over to " .. tourState.stops[tourState.idx].name .. ".")
         tourState.phase = "start_stop"
         tourState.phaseTick = tick
       else
-        say("That's everything on the tour! Let me know what you want me to build next.")
+        tourSpeak(rec, "That's everything on the tour! Let me know what you want me to build next.")
         tourState = nil
         return false
       end
@@ -908,7 +940,7 @@ local function defaultPartyRole()
 end
 
 -- Fast VR-friendly voice aliases: instant (<50ms) dispatch for short tactical callouts without waiting on the LLM.
-local function tryQuickVrCommand(sender, text)
+local function tryQuickVrCommand(sender, text, recipient)
   local s = tostring(text or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
   if s == "" or #s > 36 then return false end
   local dn = tostring(me.displayName or me.name or ""):lower()
@@ -928,15 +960,15 @@ local function tryQuickVrCommand(sender, text)
     say("Stopping right here.")
     return true
   elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "show me what you built" or s == "tour base" then
-    return startGuidedTour(sender, "")
+    return startGuidedTour(sender, recipient or "")
   elseif (s == "next" or s == "next stop") and tourState and tourState.active then
     tourState.idx = tourState.idx + 1
     if tourState.idx <= #tourState.stops then
       tourState.phase = "start_stop"
       tourState.phaseTick = tick
-      say("Heading to the next stop: " .. tourState.stops[tourState.idx].name .. ".")
+      tourSpeak(tourState.recipient or recipient or "", "Heading to the next stop: " .. tourState.stops[tourState.idx].name .. ".")
     else
-      say("That was the last stop on the tour!")
+      tourSpeak(tourState.recipient or recipient or "", "That was the last stop on the tour!")
       tourState = nil
     end
     return true
@@ -1027,7 +1059,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   idleLastHumanChatTick = tick
   idleDecisionKey = nil
   recordRecentChat(sender, text)
-  if tryQuickVrCommand(sender, text) then
+  if tryQuickVrCommand(sender, text, recipient) then
     return
   end
   local intentKey = "intent:" .. key
