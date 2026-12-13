@@ -13,7 +13,7 @@ import java.util.List;
  */
 public final class VoiceVad {
     public static final int TARGET_RATE = 16000;
-    public static final int SILENCE_COMMIT_MS = 900;
+    public static final int SILENCE_COMMIT_MS = 1500;
     public static final int MAX_TURN_MS = 28000;
     public static final int PRE_ROLL_FRAMES = 8;
     public static final int DEFAULT_VOICE_PORT = 25597;

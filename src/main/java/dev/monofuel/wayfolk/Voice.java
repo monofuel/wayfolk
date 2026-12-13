@@ -146,7 +146,7 @@ public final class Voice {
             } else {
                 String spoken = turn.get("text").getAsString();
                 if (authority.equals("owner") && DevApi.isRunning()) {
-                    String rachaPrompt = RachaBridge.extractPrompt(spoken);
+                    String rachaPrompt = RachaBridge.extractPromptForPlayer(playerUuid, spoken);
                     if (rachaPrompt != null) {
                         RachaBridge.Message msg = RachaBridge.enqueue(
                             playerUuid, player.getGameProfile().getName(), bot, rachaPrompt, spoken);

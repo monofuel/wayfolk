@@ -18,20 +18,21 @@ import java.util.regex.Pattern;
 public final class RachaBridge {
     private static final int MAX_MESSAGES = 64;
     private static final int MAX_WAIT_SECONDS = 55;
+    private static final long BARE_WAKE_FOLLOWUP_MS = 12_000L;
 
     private static final Pattern WAKE_PREFIX = Pattern.compile(
         "^(?:[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell|also|and|oh|um|uh|wait|so|well|sorry|please))+" +
-        "[\\p{Punct}\\s]*(?:racha|ratch|ratchet|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
+        "[\\p{Punct}\\s]*(?:racha|racho|ratch|ratchet|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern DIRECT_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:racha|ratch|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratch|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern OPENING_MENTION = Pattern.compile(
-        "^.{0,32}?\\b(?:racha|azem)\\b[\\s,.:;!?-]*(.*)$",
+        "^.{0,32}?\\b(?:racha|racho|azem)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
@@ -60,6 +61,8 @@ public final class RachaBridge {
     private static final Object LOCK = new Object();
     private static final Deque<Message> MESSAGES = new ArrayDeque<>();
     private static long nextId = 0;
+    private static String pendingFollowupPlayer = "";
+    private static long pendingFollowupUntilMs = 0L;
 
     private RachaBridge() {}
 
@@ -103,6 +106,33 @@ public final class RachaBridge {
             return rest.isEmpty() ? trimmed : rest;
         }
 
+        return null;
+    }
+
+    /**
+     * Resolves an owner utterance to a Racha prompt, either via wake phrase or
+     * when it arrives within a short window after a bare "Hey Racha." wake turn.
+     */
+    public static String extractPromptForPlayer(String playerUuid, String spoken) {
+        String direct = extractPrompt(spoken);
+        if (direct != null) {
+            synchronized (LOCK) {
+                if ("hey".equals(direct) && playerUuid != null && !playerUuid.isBlank()) {
+                    pendingFollowupPlayer = playerUuid;
+                    pendingFollowupUntilMs = System.currentTimeMillis() + BARE_WAKE_FOLLOWUP_MS;
+                } else if (playerUuid != null && playerUuid.equals(pendingFollowupPlayer)) {
+                    pendingFollowupUntilMs = 0L;
+                }
+            }
+            return direct;
+        }
+        if (spoken == null || spoken.isBlank() || playerUuid == null || playerUuid.isBlank()) return null;
+        synchronized (LOCK) {
+            if (playerUuid.equals(pendingFollowupPlayer) && System.currentTimeMillis() <= pendingFollowupUntilMs) {
+                pendingFollowupUntilMs = 0L;
+                return spoken.trim();
+            }
+        }
         return null;
     }
 
@@ -175,6 +205,8 @@ public final class RachaBridge {
         synchronized (LOCK) {
             MESSAGES.clear();
             nextId = 0;
+            pendingFollowupPlayer = "";
+            pendingFollowupUntilMs = 0L;
         }
     }
 

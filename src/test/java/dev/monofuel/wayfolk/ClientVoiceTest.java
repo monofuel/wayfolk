@@ -22,9 +22,9 @@ public final class ClientVoiceTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // 1. Tuned VAD constants must match the proven browser pause detection.
+        // 1. Tuned VAD constants (1500 ms silence commit avoids mid-sentence cutoffs in VR).
         check(VoiceVad.TARGET_RATE == 16000, "target rate");
-        check(VoiceVad.SILENCE_COMMIT_MS == 900, "silence commit ms");
+        check(VoiceVad.SILENCE_COMMIT_MS == 1500, "silence commit ms");
         check(VoiceVad.MAX_TURN_MS == 28000, "max turn ms");
         check(VoiceVad.PRE_ROLL_FRAMES == 8, "pre-roll frames");
 
@@ -53,9 +53,9 @@ public final class ClientVoiceTest {
         var r3 = vad.step(speech, false);
         check(r3.action() == VoiceVad.Action.AUDIO, "ongoing speech emits AUDIO");
 
-        // Quiet frames hold for 900 ms (23 x 40 ms = 920 ms) before emitting COMMIT.
+        // Quiet frames hold for 1500 ms (38 x 40 ms = 1520 ms) before emitting COMMIT.
         VoiceVad.StepResult committed = null;
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < 45; i++) {
             var r = vad.step(quiet, false);
             if (r.action() == VoiceVad.Action.COMMIT) {
                 committed = r;
@@ -63,7 +63,7 @@ public final class ClientVoiceTest {
             }
             check(r.action() == VoiceVad.Action.AUDIO, "mid-pause emits AUDIO");
         }
-        check(committed != null, "expected COMMIT after 900 ms silence");
+        check(committed != null, "expected COMMIT after 1500 ms silence");
         check(committed.heldMs() >= VoiceVad.SILENCE_COMMIT_MS, "heldMs=" + committed.heldMs());
         check(!vad.inTurn(), "turn closed after COMMIT");
 

@@ -15,7 +15,13 @@ public final class RachaBridgeTest {
         check("can you hear me?".equals(RachaBridge.extractPrompt("Hey Rodger, can you hear me?")), "rodger STT variant");
         check("fix voice".equals(RachaBridge.extractPrompt("Hey Roger fix voice")), "roger STT variant");
         check("the voice is still lagging".equals(RachaBridge.extractPrompt("Hey Ratch, the voice is still lagging")), "ratch STT variant");
+        check("why is it lagging".equals(RachaBridge.extractPrompt("Hey Racho, why is it lagging")), "racho STT variant");
         check("the items are glitching".equals(RachaBridge.extractPrompt("Also, Racha, the items are glitching")), "also racha lead-in");
+
+        RachaBridge.resetForTest();
+        check("hey".equals(RachaBridge.extractPromptForPlayer("uuid-1", "Hey Roger.")), "bare wake opens follow-up window");
+        check("to pillar up".equals(RachaBridge.extractPromptForPlayer("uuid-1", "to pillar up")), "follow-up routes to Racha");
+        check(RachaBridge.extractPromptForPlayer("uuid-1", "hi wayfarer") == null, "window closes after follow-up");
         check("hey".equals(RachaBridge.extractPrompt("Hey Racha.")), "bare wake phrase");
         check("how many diamonds?".equals(RachaBridge.extractPrompt("Racha: how many diamonds?")), "direct colon prefix");
         check(RachaBridge.extractPrompt("Hey Wayfarer, how many diamonds?") == null, "bot chat must not match");
