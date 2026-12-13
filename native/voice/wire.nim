@@ -48,6 +48,18 @@ type
     epoch*: int
     format*: string
     sampleRate*: Option[int]
+    speaker*: Option[string]
+
+  VoiceRecordingMeta* = object
+    file*: string
+    ts_ms*: int64
+    session*: string
+    turn*: int
+    player_uuid*, player_name*, bot*: string
+    sample_rate*, channels*, bits_per_sample*, bytes*, duration_ms*: int
+    asr_model*, transcript*: string
+    failed*: bool
+    recognition_ms*: int64
 
   BrowserReply* = object
     `type`*, bot*, text*: string

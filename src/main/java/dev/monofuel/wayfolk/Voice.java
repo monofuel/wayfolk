@@ -148,14 +148,23 @@ public final class Voice {
                 if (authority.equals("owner") && DevApi.isRunning()) {
                     String rachaPrompt = RachaBridge.extractPromptForPlayer(playerUuid, spoken);
                     if (rachaPrompt != null) {
+                        boolean listening = RachaBridge.isWatcherConnected();
                         RachaBridge.Message msg = RachaBridge.enqueue(
                             playerUuid, player.getGameProfile().getName(), bot, rachaPrompt, spoken);
-                        DevLog.info("voice: racha bridge #" + msg.id() + " from " + playerUuid);
+                        DevLog.info("voice: racha bridge #" + msg.id() + " from " + playerUuid + " (watcher=" + listening + ")");
                         player.sendSystemMessage(
                             Component.literal("[Voice -> Racha] <" + player.getGameProfile().getName() + "> " + spoken)
                                 .withStyle(ChatFormatting.GOLD));
                         Folks.playCue(player, Folks.CueKind.VOICE_HEARD);
-                        Folks.markThinking(server, player.getUUID(), bot, "Racha");
+                        if (!listening) {
+                            String offline = "Racha isn't actively listening right now, so I saved your message for later.";
+                            player.sendSystemMessage(Component.literal("[Racha] " + offline).withStyle(ChatFormatting.LIGHT_PURPLE));
+                            Folks.flashHud(player, "Racha", offline, ChatFormatting.LIGHT_PURPLE);
+                            Voice.reply(bot + "|Racha", playerUuid, offline, true);
+                        } else {
+                            Folks.markThinking(server, player.getUUID(), bot, "Racha");
+                            WayfolkVoice.notice(session, "status:Waiting for Racha…");
+                        }
                         continue;
                     }
                 }

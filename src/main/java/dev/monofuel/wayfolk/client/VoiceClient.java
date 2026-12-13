@@ -72,6 +72,8 @@ public final class VoiceClient {
     private volatile String activeToken = "";
     private volatile String state = "offline"; // offline, connecting, waiting, pairing, paired, error
     private volatile String botName = "";
+    private volatile String activeSpeakerName = "";
+    private volatile String waitingTargetName = "";
     private volatile String statusText = "";
     private volatile String lastAutoPairCode = "";
     private volatile int epoch = 0;
@@ -82,6 +84,7 @@ public final class VoiceClient {
     private volatile int incomingAudioEpoch = -1;
     private volatile String incomingAudioFormat = "wav";
     private volatile int incomingAudioRate = 24000;
+    private volatile String incomingAudioSpeaker = "";
 
     // Live playback state (rendered through Minecraft's active OpenAL Soft device)
     private final AtomicInteger queuedPlayChunks = new AtomicInteger(0);
@@ -109,6 +112,8 @@ public final class VoiceClient {
     public float micLevel() { return isMicLive() ? micLevel : 0.0f; }
     public String state() { return state; }
     public String botName() { return botName; }
+    public String activeSpeakerName() { return activeSpeakerName.isEmpty() ? botName : activeSpeakerName; }
+    public String waitingTargetName() { return waitingTargetName.isEmpty() ? botName : waitingTargetName; }
     public String statusText() { return statusText; }
     public long waitElapsedMs() { return waitStartedMs > 0 ? Math.max(0L, System.currentTimeMillis() - waitStartedMs) : 0L; }
 
@@ -420,30 +425,48 @@ public final class VoiceClient {
                 String text = msg.has("text") ? msg.get("text").getAsString() : "";
                 if (!text.isBlank()) {
                     waitStartedMs = System.currentTimeMillis();
-                    statusText = "Waiting for " + (botName.isEmpty() ? "Wayfarer" : botName) + "…";
+                    waitingTargetName = botName.isEmpty() ? "Wayfarer" : botName;
+                    statusText = "Waiting for " + waitingTargetName + "…";
                 } else {
                     waitStartedMs = 0L;
+                    waitingTargetName = "";
                     statusText = "";
                 }
             }
             case "reply" -> {
                 transcribing = false;
                 waitStartedMs = 0L;
+                waitingTargetName = "";
+                if (msg.has("bot") && !msg.get("bot").isJsonNull()) {
+                    String sp = msg.get("bot").getAsString();
+                    if (!sp.isBlank()) activeSpeakerName = sp;
+                }
                 if (!playingAudio) statusText = "";
             }
             case "audio" -> {
                 transcribing = false;
                 waitStartedMs = 0L;
+                waitingTargetName = "";
                 incomingAudioEpoch = msg.has("epoch") ? msg.get("epoch").getAsInt() : -1;
                 incomingAudioFormat = msg.has("format") ? msg.get("format").getAsString() : "wav";
                 incomingAudioRate = msg.has("sampleRate") && !msg.get("sampleRate").isJsonNull()
                     ? msg.get("sampleRate").getAsInt() : 24000;
+                incomingAudioSpeaker = msg.has("speaker") && !msg.get("speaker").isJsonNull()
+                    ? msg.get("speaker").getAsString() : "";
+                if (!incomingAudioSpeaker.isBlank()) activeSpeakerName = incomingAudioSpeaker;
+                else if (!botName.isBlank()) activeSpeakerName = botName;
             }
             case "status" -> {
                 String st = msg.has("status") ? msg.get("status").getAsString() : "";
                 if ("transcribing".equals(st)) {
                     transcribing = true;
                     statusText = "Transcribing…";
+                } else if (st.toLowerCase(java.util.Locale.ROOT).startsWith("waiting for ")) {
+                    transcribing = false;
+                    if (waitStartedMs == 0L) waitStartedMs = System.currentTimeMillis();
+                    String who = st.substring("Waiting for ".length()).replace("…", "").replace("...", "").trim();
+                    if (!who.isEmpty()) waitingTargetName = who;
+                    statusText = st;
                 } else {
                     transcribing = false;
                     statusText = st;

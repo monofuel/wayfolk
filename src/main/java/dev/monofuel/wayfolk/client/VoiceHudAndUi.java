@@ -206,24 +206,29 @@ public final class VoiceHudAndUi {
             textColor = 0xffd2f3ff;
         } else if (waitMs > 0) {
             long sec = waitMs / 1000L;
+            String target = voice.waitingTargetName();
+            boolean isRacha = "racha".equalsIgnoreCase(target);
+            String prefix = isRacha ? "RACHA WAITING" : "WAITING";
             if (sec >= 15) {
-                badgeText = "WAITING " + sec + "s (STALLED?)";
+                badgeText = prefix + " " + sec + "s (STALLED?)";
                 accentColor = 0xffff9f43;
             } else if (sec >= 4) {
-                badgeText = "WAITING " + sec + "s...";
-                accentColor = 0xff62d4ff;
+                badgeText = prefix + " " + sec + "s...";
+                accentColor = isRacha ? 0xffc68cff : 0xff62d4ff;
             } else {
-                badgeText = "WAITING...";
-                accentColor = 0xff62d4ff;
+                badgeText = prefix + "...";
+                accentColor = isRacha ? 0xffc68cff : 0xff62d4ff;
             }
             iconColor = 0xffd6e6f2;
-            textColor = 0xffd2f3ff;
+            textColor = isRacha ? 0xffead6ff : 0xffd2f3ff;
         } else if (playing) {
-            String who = voice.botName().isEmpty() ? "WAYFARER" : voice.botName().toUpperCase(java.util.Locale.ROOT);
+            String speaker = voice.activeSpeakerName();
+            boolean isRacha = "racha".equalsIgnoreCase(speaker);
+            String who = speaker.isEmpty() ? "WAYFARER" : speaker.toUpperCase(java.util.Locale.ROOT);
             badgeText = who + " SPEAKING";
-            accentColor = 0xff5ce1e6;
+            accentColor = isRacha ? 0xffc68cff : 0xff5ce1e6;
             iconColor = 0xffd6e6f2;
-            textColor = 0xffd4ffff;
+            textColor = isRacha ? 0xffead6ff : 0xffd4ffff;
         } else {
             badgeText = "MIC";
             accentColor = 0xff7b94a8;

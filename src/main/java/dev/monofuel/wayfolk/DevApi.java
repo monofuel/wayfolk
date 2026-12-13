@@ -373,7 +373,7 @@ public final class DevApi {
             player.sendSystemMessage(Component.literal("[Racha] " + text).withStyle(ChatFormatting.LIGHT_PURPLE));
             Folks.flashHud(player, "Racha", text, ChatFormatting.LIGHT_PURPLE);
         }
-        Voice.reply(bot, playerUuid, text, speak);
+        Voice.reply(bot + "|Racha", playerUuid, text, speak);
         DevLog.info("voice: racha reply to " + playerUuid + " (speak=" + speak + ")");
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);

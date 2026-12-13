@@ -51,7 +51,7 @@ const
     "eighteen", "nineteen"]
   TensWords = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
 
-proc wav(pcm: string): string =
+proc wav*(pcm: string): string =
   ## Wrap mono 16-bit PCM in a minimal RIFF/WAVE header.
   proc le32(v: int): string =
     ## Encode a WAVE header value in little-endian byte order.

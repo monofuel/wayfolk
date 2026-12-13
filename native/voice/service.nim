@@ -34,6 +34,8 @@ type
     turn: string
     turnOpen, speaking: bool
     speech: seq[string]
+    ## Optional speaker display override per queued speech item (empty uses session.botName).
+    speechSpeakers: seq[string]
     ## Timing record ID for each queued speech item, or -1.
     speechTimings: seq[int]
     ## Open per-turn developer timings, oldest first.
@@ -83,7 +85,7 @@ const
 
 var
   pairingSeconds* = PairingSeconds ## Pairing code lifetime; tests shorten it.
-  stateLock, lifecycleLock: Lock
+  stateLock, lifecycleLock, recordLock: Lock
   sessions: OrderedTable[string, Session]
   tokens: Table[string, string]
   sockets: Table[WebSocket, string]
@@ -92,7 +94,7 @@ var
   notices: seq[VoiceNotice]
   ## Finished timing records kept for developer inspection.
   timingRecords: seq[VoiceTiming]
-  directory, listenerError: string
+  directory, recordDir, listenerError: string
   listenerReady, running: bool
   ## Set under the state lock while stopping; workers then skip queued
   ## recognition and speech instead of calling the speech service.
@@ -109,6 +111,60 @@ var
 
 initLock(stateLock)
 initLock(lifecycleLock)
+initLock(recordLock)
+
+proc splitBotSpeaker(spec: string): tuple[bot, speaker: string] =
+  ## Allow `sessionBot|SpeakerName` so a paired session can speak as another speaker (e.g. Racha).
+  let bar = spec.find('|')
+  if bar > 0 and bar < spec.high:
+    (spec[0 ..< bar], spec[bar + 1 .. ^1])
+  else:
+    (spec, "")
+
+proc saveVoiceRecording(sessionId: string, turn: int, playerUuid, playerName, bot, pcm, transcript: string,
+    failed: bool, recognitionMs: int64) =
+  ## Persist one raw 16 kHz mono PCM16 turn as WAV + manifest.jsonl when WAYFOLK_VOICE_RECORD_DIR is set.
+  let dir = recordDir
+  if dir.len == 0 or pcm.len == 0: return
+  try:
+    let nowTime = getTime()
+    let tsMs = nowTime.toUnix() * 1000 + (nowTime.nanosecond div 1_000_000)
+    let stamp = nowTime.utc().format("yyyyMMdd-HHmmss")
+    let shortSid = if sessionId.len >= 6: sessionId[0 ..< 6] else: sessionId
+    let fname = stamp & "-" & shortSid & "-t" & $turn & ".wav"
+    let wavPath = dir / fname
+    let tmpPath = wavPath & ".tmp"
+    let manifestPath = dir / "manifest.jsonl"
+    let durMs = (pcm.len * 1000) div (SampleRate * 2)
+    let meta = VoiceRecordingMeta(
+      file: fname,
+      ts_ms: tsMs,
+      session: shortSid,
+      turn: turn,
+      player_uuid: playerUuid,
+      player_name: playerName,
+      bot: bot,
+      sample_rate: SampleRate,
+      channels: 1,
+      bits_per_sample: 16,
+      bytes: pcm.len,
+      duration_ms: durMs,
+      asr_model: speechConfig.model,
+      transcript: transcript,
+      failed: failed,
+      recognition_ms: recognitionMs
+    )
+    let wavBytes = wav(pcm)
+    let line = toJson(meta) & "\n"
+    withLock recordLock:
+      createDir(dir)
+      writeFile(tmpPath, wavBytes)
+      moveFile(tmpPath, wavPath)
+      let f = open(manifestPath, fmAppend)
+      try: f.write(line)
+      finally: f.close()
+  except CatchableError as e:
+    stderr.writeLine("Wayfolk voice recording write failed: " & e.msg)
 
 proc now(): int64 =
   ## Read the wall clock for durable session expiry.
@@ -210,6 +266,7 @@ proc dropSpeech(id: string, outcome: string) =
   for timing in sessions[id].speechTimings:
     if timing >= 0: closeTiming(id, timing, outcome)
   sessions[id].speech.setLen(0)
+  sessions[id].speechSpeakers.setLen(0)
   sessions[id].speechTimings.setLen(0)
 
 proc sessionFor(token: string): string =
@@ -455,13 +512,14 @@ proc storeTtsCache(key: string, entry: TtsCacheEntry) =
   ttsCache[key] = entry
 
 proc sendAudioChunk(id: string, epoch: int, format: string, sampleRate: int,
-    data: string, timing: var int): bool =
+    data: string, timing: var int, speaker = ""): bool =
   ## Send one audio frame if the session is still live on the same speech epoch.
   withLock stateLock:
     if stopping or not sessions.hasKey(id) or sessions[id].epoch != epoch:
       return false
     let sr = if sampleRate > 0: some(sampleRate) else: none(int)
-    sendSession(id, toJson(BrowserAudio(`type`: "audio", epoch: epoch, format: format, sampleRate: sr)))
+    let sp = if speaker.len > 0: some(speaker) else: none(string)
+    sendSession(id, toJson(BrowserAudio(`type`: "audio", epoch: epoch, format: format, sampleRate: sr, speaker: sp)))
     sendSession(id, data, BinaryMessage)
     if timing >= 0:
       closeTiming(id, timing, "spoken", getMonoTime().ticks)
@@ -472,6 +530,7 @@ proc speakSession(id: string) =
   ## Synthesize this session's queued replies in order until it is empty or interrupted.
   while true:
     var text: string
+    var speaker: string
     var epoch: int
     # Timing record closed by this reply's first audio, or -1.
     var timing = -1
@@ -481,6 +540,8 @@ proc speakSession(id: string) =
         return
       text = sessions[id].speech[0]
       sessions[id].speech.delete(0)
+      speaker = if sessions[id].speechSpeakers.len > 0: sessions[id].speechSpeakers[0] else: ""
+      if sessions[id].speechSpeakers.len > 0: sessions[id].speechSpeakers.delete(0)
       timing = sessions[id].speechTimings[0]
       sessions[id].speechTimings.delete(0)
       epoch = sessions[id].epoch
@@ -503,13 +564,13 @@ proc speakSession(id: string) =
           while offset < entry.data.len:
             let stop = min(entry.data.len, offset + CachedPcmFrameBytes)
             if not sendAudioChunk(id, epoch, entry.format, entry.sampleRate,
-                entry.data[offset ..< stop], timing):
+                entry.data[offset ..< stop], timing, speaker):
               ok = false
               break
             offset = stop
           if not ok: break
         else:
-          if not sendAudioChunk(id, epoch, entry.format, entry.sampleRate, entry.data, timing):
+          if not sendAudioChunk(id, epoch, entry.format, entry.sampleRate, entry.data, timing, speaker):
             break
         continue
 
@@ -521,7 +582,7 @@ proc speakSession(id: string) =
       try:
         synthesizeStream(speechConfig, spoken, proc(format: string, sampleRate: int, chunk: string): bool {.closure, gcsafe.} =
           {.cast(gcsafe).}:
-            if not sendAudioChunk(id, epoch, format, sampleRate, chunk, timing):
+            if not sendAudioChunk(id, epoch, format, sampleRate, chunk, timing, speaker):
               completed = false
               return false
           if wantCache and cacheBuf.len + chunk.len <= MaxCachedAudioBytes:
@@ -557,14 +618,24 @@ proc workerLoop() {.thread.} =
       of jkSpeak: speakSession(job.session)
       of jkTranscribe:
         var skip: bool
-        withLock stateLock: skip = stopping or not sessions.hasKey(job.session)
+        var recPlayerUuid, recPlayerName, recBot: string
+        withLock stateLock:
+          skip = stopping or not sessions.hasKey(job.session)
+          if not skip:
+            recPlayerUuid = copyString(sessions[job.session].playerUuid)
+            recPlayerName = copyString(sessions[job.session].playerName)
+            recBot = copyString(sessions[job.session].bot)
         if skip: continue
         var text: string
         var failed = false
+        let t0 = getMonoTime().ticks
         try: text = transcribe(speechConfig, job.audio, speechApi)
         except CatchableError as error:
           stderr.writeLine("Wayfolk voice recognition failed: " & error.msg)
           failed = true
+        let recMs = (getMonoTime().ticks - t0) div 1_000_000
+        saveVoiceRecording(job.session, job.turn, recPlayerUuid, recPlayerName, recBot,
+          job.audio, text, failed, recMs)
         # Speech interruptions do not discard committed input; only a session
         # that ended (unpair, lost authority, shutdown) drops it.
         withLock stateLock:
@@ -658,6 +729,7 @@ proc stopService*() =
       for session in sessions.mvalues:
         inc session.epoch
         session.speech.setLen(0)
+        session.speechSpeakers.setLen(0)
         session.speechTimings.setLen(0)
         session.timing.open.setLen(0)
         session.turn.setLen(0)
@@ -693,6 +765,7 @@ proc startService*(path, address: string, port: int, config: SpeechConfig) =
     if running: raise newException(ValueError, "voice service already running")
     if port notin 0..65535: raise newException(ValueError, "invalid voice port")
     directory = path
+    recordDir = getEnv("WAYFOLK_VOICE_RECORD_DIR").strip()
     speechConfig = config
     listenerReady = false
     listenerError = ""
@@ -837,10 +910,11 @@ proc takeTimings*(): seq[string] =
 proc queueSpeechChunk*(bot, playerUuid, text: string) =
   ## Queue an incremental spoken clause for TTS while the bot's reply is still streaming.
   if text.strip.len == 0: return
+  let (targetBot, speakerOverride) = splitBotSpeaker(bot)
   withLock stateLock:
     if stopping: return
     for id, session in sessions.mpairs:
-      if session.bot != bot or session.playerUuid != playerUuid or not session.paired: continue
+      if session.bot != targetBot or session.playerUuid != playerUuid or not session.paired: continue
       var timing = -1
       for open in session.timing.open.mitems:
         if open.takenAt > 0 and open.replyAt == 0:
@@ -854,6 +928,7 @@ proc queueSpeechChunk*(bot, playerUuid, text: string) =
         if timing >= 0: closeTiming(id, timing, if connected: "text only: speech queue full" else: "text only: browser disconnected")
         continue
       session.speech.add copyString(text)
+      session.speechSpeakers.add copyString(speakerOverride)
       session.speechTimings.add timing
       if not session.speaking and jobs.trySend(Job(kind: jkSpeak, session: id)):
         session.speaking = true
@@ -862,20 +937,24 @@ proc displayReply*(bot, playerUuid, text: string) =
   ## Show a bot's completed reply text in paired browsers without re-speaking
   ## audio that was already streamed incrementally.
   if text.strip.len == 0: return
+  let (targetBot, speakerOverride) = splitBotSpeaker(bot)
   withLock stateLock:
     if stopping: return
     for id, session in sessions.mpairs:
-      if session.bot != bot or session.playerUuid != playerUuid or not session.paired: continue
-      sendSession(id, toJson(BrowserReply(`type`: "reply", bot: session.botName, text: text)))
+      if session.bot != targetBot or session.playerUuid != playerUuid or not session.paired: continue
+      let displayBot = if speakerOverride.len > 0: speakerOverride else: session.botName
+      sendSession(id, toJson(BrowserReply(`type`: "reply", bot: displayBot, text: text)))
 
 proc queueReply*(bot, playerUuid, text: string) =
   ## Show and speak a bot's private reply in that player's paired sessions.
   if text.strip.len == 0: return
+  let (targetBot, speakerOverride) = splitBotSpeaker(bot)
   withLock stateLock:
     if stopping: return
     for id, session in sessions.mpairs:
-      if session.bot != bot or session.playerUuid != playerUuid or not session.paired: continue
-      sendSession(id, toJson(BrowserReply(`type`: "reply", bot: session.botName, text: text)))
+      if session.bot != targetBot or session.playerUuid != playerUuid or not session.paired: continue
+      let displayBot = if speakerOverride.len > 0: speakerOverride else: session.botName
+      sendSession(id, toJson(BrowserReply(`type`: "reply", bot: displayBot, text: text)))
       # Replies carry no turn ID: the first private message after the server
       # took a turn closes that turn's text stage, whatever the message is.
       var timing = -1
@@ -891,11 +970,16 @@ proc queueReply*(bot, playerUuid, text: string) =
         if timing >= 0: closeTiming(id, timing, if connected: "text only: speech queue full" else: "text only: browser disconnected")
         continue
       session.speech.add copyString(text)
+      session.speechSpeakers.add copyString(speakerOverride)
       session.speechTimings.add timing
       if not session.speaking and jobs.trySend(Job(kind: jkSpeak, session: id)):
         session.speaking = true
 
 proc showNotice*(sessionId, text: string) =
-  ## Show a short service notice in one session's browser.
+  ## Show a short service notice (or `status:<label>` HUD update) in one session's browser/client.
   withLock stateLock:
-    if sessions.hasKey(sessionId): sendSession(sessionId, errorFrame(text))
+    if sessions.hasKey(sessionId):
+      if text.startsWith("status:"):
+        sendSession(sessionId, toJson(BrowserStatus(`type`: "status", status: text[7 .. ^1])))
+      else:
+        sendSession(sessionId, errorFrame(text))

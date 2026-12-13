@@ -7,32 +7,40 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Thread-safe loopback inbox for owner-only "Hey Racha" / "Hey Azem" voice turns.
- * Lets a coding agent watching the local DevApi wake up immediately on a spoken
- * request and stream a spoken reply straight back into the owner's VR headset.
+ * Tracks active /racha/wait watcher presence so the game warns immediately if no
+ * agent is listening, and holds a brief sticky window after bare wake turns.
  */
 public final class RachaBridge {
     private static final int MAX_MESSAGES = 64;
     private static final int MAX_WAIT_SECONDS = 55;
     private static final long BARE_WAKE_FOLLOWUP_MS = 12_000L;
+    private static final long WATCHER_GRACE_MS = 15_000L;
+
+    private static final Set<String> FILLER_ONLY_PROMPTS = Set.of(
+        "", "hey", "hi", "um", "uh", "uhm", "so", "well", "like", "wait", "hold on", "just a sec", "one sec"
+    );
 
     private static final Pattern WAKE_PREFIX = Pattern.compile(
         "^(?:[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell|also|and|oh|um|uh|wait|so|well|sorry|please))+" +
-        "[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|ratchet|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
+        "[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|ratchet|rocha|rocher|rasha|raja|radja|raka|" +
+        "rodger|roger|racher|rachel|raucher|russia|azem|azam|azim|" +
+        "r[ao](?:t?ch|sh|dg|g|j)[aeou]r?)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern DIRECT_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|rocha|rodger|roger|raja|azem)\\s*[,:;!?-]+\\s*(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern OPENING_MENTION = Pattern.compile(
-        "^.{0,32}?\\b(?:racha|racho|ratcha|azem)\\b[\\s,.:;!?-]*(.*)$",
+        "^.{0,32}?\\b(?:racha|racho|ratcha|rocha|azem)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
@@ -63,13 +71,25 @@ public final class RachaBridge {
     private static long nextId = 0;
     private static String pendingFollowupPlayer = "";
     private static long pendingFollowupUntilMs = 0L;
+    private static int activeWatchers = 0;
+    private static long lastWatcherSeenMs = 0L;
 
     private RachaBridge() {}
 
+    /** Returns true if a wake prompt is bare or filler-only ("Hey Racha, so..."). */
+    private static boolean isFillerOnly(String text) {
+        if (text == null) return true;
+        String clean = text.toLowerCase(Locale.ROOT)
+            .replaceAll("[\\p{Punct}]+", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+        return FILLER_ONLY_PROMPTS.contains(clean);
+    }
+
     /**
      * Extracts the prompt directed at Racha if spoken text starts with a wake
-     * phrase (e.g. "Hey Racha, ...", "Okay Azem ..."), or returns null if the
-     * utterance is meant for the in-game bot.
+     * phrase (e.g. "Hey Racha, ...", "Okay Azem ...", "Hey Ratcha ..."), or
+     * returns null if the utterance is meant for the in-game bot.
      */
     public static String extractPrompt(String spoken) {
         if (spoken == null) return null;
@@ -111,13 +131,13 @@ public final class RachaBridge {
 
     /**
      * Resolves an owner utterance to a Racha prompt, either via wake phrase or
-     * when it arrives within a short window after a bare "Hey Racha." wake turn.
+     * when it arrives within a short window after a bare/filler-only wake turn.
      */
     public static String extractPromptForPlayer(String playerUuid, String spoken) {
         String direct = extractPrompt(spoken);
         if (direct != null) {
             synchronized (LOCK) {
-                if ("hey".equals(direct) && playerUuid != null && !playerUuid.isBlank()) {
+                if (isFillerOnly(direct) && playerUuid != null && !playerUuid.isBlank()) {
                     pendingFollowupPlayer = playerUuid;
                     pendingFollowupUntilMs = System.currentTimeMillis() + BARE_WAKE_FOLLOWUP_MS;
                 } else if (playerUuid != null && playerUuid.equals(pendingFollowupPlayer)) {
@@ -134,6 +154,14 @@ public final class RachaBridge {
             }
         }
         return null;
+    }
+
+    /** Returns true when a /racha/wait watcher is actively connected (or recently re-arming). */
+    public static boolean isWatcherConnected() {
+        synchronized (LOCK) {
+            return activeWatchers > 0
+                || (lastWatcherSeenMs > 0L && (System.currentTimeMillis() - lastWatcherSeenMs) <= WATCHER_GRACE_MS);
+        }
     }
 
     /** Records an owner voice message and wakes any waiting long-poll callers. */
@@ -167,23 +195,30 @@ public final class RachaBridge {
 
     /**
      * Blocks until at least one message with id > afterId arrives, or until
-     * timeoutSeconds elapses (clamped to 1..55 seconds).
+     * timeoutSeconds elapses (clamped to 1..55 seconds). Marks the watcher live.
      */
     public static JsonObject waitForNext(long afterId, int timeoutSeconds) {
         int clamped = Math.max(1, Math.min(timeoutSeconds, MAX_WAIT_SECONDS));
         long deadline = System.currentTimeMillis() + clamped * 1000L;
         synchronized (LOCK) {
-            while (nextId <= afterId) {
-                long remaining = deadline - System.currentTimeMillis();
-                if (remaining <= 0) break;
-                try {
-                    LOCK.wait(remaining);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
+            activeWatchers++;
+            lastWatcherSeenMs = System.currentTimeMillis();
+            try {
+                while (nextId <= afterId) {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0) break;
+                    try {
+                        LOCK.wait(remaining);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
+                return snapshotLocked(afterId);
+            } finally {
+                activeWatchers = Math.max(0, activeWatchers - 1);
+                lastWatcherSeenMs = System.currentTimeMillis();
             }
-            return snapshotLocked(afterId);
         }
     }
 
@@ -207,6 +242,8 @@ public final class RachaBridge {
             nextId = 0;
             pendingFollowupPlayer = "";
             pendingFollowupUntilMs = 0L;
+            activeWatchers = 0;
+            lastWatcherSeenMs = 0L;
         }
     }
 
@@ -221,6 +258,8 @@ public final class RachaBridge {
         JsonObject out = new JsonObject();
         out.add("messages", arr);
         out.addProperty("lastId", nextId);
+        out.addProperty("watcherConnected", activeWatchers > 0
+            || (lastWatcherSeenMs > 0L && (System.currentTimeMillis() - lastWatcherSeenMs) <= WATCHER_GRACE_MS));
         return out;
     }
 }
