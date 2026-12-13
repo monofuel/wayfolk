@@ -20,13 +20,18 @@ public final class RachaBridge {
     private static final int MAX_WAIT_SECONDS = 55;
 
     private static final Pattern WAKE_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell)\\s*,?\\s*" +
-        "(?:racha|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
+        "^(?:[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell|also|and|oh|um|uh|wait|so|well|sorry|please))+" +
+        "[\\p{Punct}\\s]*(?:racha|ratch|ratchet|rocha|rasha|raja|raka|rodger|roger|racher|rachel|russia|azem|azam|azim)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern DIRECT_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:racha|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        "^\\s*[\\p{Punct}\\s]*(?:racha|ratch|rocha|rodger|roger|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+
+    private static final Pattern OPENING_MENTION = Pattern.compile(
+        "^.{0,32}?\\b(?:racha|azem)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
@@ -90,6 +95,12 @@ public final class RachaBridge {
         if (d.matches()) {
             String rest = d.group(1) == null ? "" : d.group(1).trim();
             return rest.isEmpty() ? "hey" : rest;
+        }
+
+        Matcher o = OPENING_MENTION.matcher(trimmed);
+        if (o.matches()) {
+            String rest = o.group(1) == null ? "" : o.group(1).trim();
+            return rest.isEmpty() ? trimmed : rest;
         }
 
         return null;

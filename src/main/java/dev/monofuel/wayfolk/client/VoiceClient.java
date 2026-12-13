@@ -26,10 +26,12 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
 import javax.sound.sampled.Mixer;
-import javax.sound.sampled.SourceDataLine;
 import javax.sound.sampled.TargetDataLine;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.loading.FMLPaths;
+import org.lwjgl.openal.AL10;
+import org.lwjgl.openal.ALC10;
+import org.lwjgl.system.MemoryUtil;
 
 /**
  * Client-native VR voice bridge: connects directly to the server's existing
@@ -81,13 +83,11 @@ public final class VoiceClient {
     private volatile String incomingAudioFormat = "wav";
     private volatile int incomingAudioRate = 24000;
 
-    // Live playback state
+    // Live playback state (rendered through Minecraft's active OpenAL Soft device)
     private final AtomicInteger queuedPlayChunks = new AtomicInteger(0);
-    private volatile long playbackTailUntilMs = 0L;
     private volatile boolean playingAudio = false;
-    private volatile SourceDataLine activeSpeaker = null;
-    private volatile int activeSpeakerRate = 0;
-    private volatile int activeSpeakerChannels = 0;
+    private long alContextHandle = 0L;
+    private int alSource = 0;
 
     // Live capture & HUD telemetry
     private volatile Thread captureThread = null;
@@ -112,8 +112,9 @@ public final class VoiceClient {
     public String statusText() { return statusText; }
     public long waitElapsedMs() { return waitStartedMs > 0 ? Math.max(0L, System.currentTimeMillis() - waitStartedMs) : 0L; }
 
-    /** Run any queued auto-pairing command on the Minecraft client thread. */
+    /** Run any queued auto-pairing command and maintain OpenAL streaming playback on the client thread. */
     public void tickClient() {
+        pollOpenAlPlayback();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.player.connection == null) return;
         String cmd = pendingCommand.getAndSet(null);
@@ -478,31 +479,115 @@ public final class VoiceClient {
     private void stopPlayback(boolean closeLine) {
         playbackGen.incrementAndGet();
         queuedPlayChunks.set(0);
-        playbackTailUntilMs = 0L;
         playingAudio = false;
-        SourceDataLine line = activeSpeaker;
-        if (line != null) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null) {
+            mc.execute(() -> stopOpenAlOnRenderThread(closeLine));
+        }
+    }
+
+    private void stopOpenAlOnRenderThread(boolean deleteSource) {
+        long ctx = ALC10.alcGetCurrentContext();
+        if (ctx == 0L || ctx != alContextHandle || alSource == 0 || !AL10.alIsSource(alSource)) {
+            if (deleteSource) {
+                alSource = 0;
+                alContextHandle = 0L;
+            }
+            return;
+        }
+        AL10.alSourceStop(alSource);
+        int queued = AL10.alGetSourcei(alSource, AL10.AL_BUFFERS_QUEUED);
+        while (queued-- > 0) {
+            int buf = AL10.alSourceUnqueueBuffers(alSource);
+            if (buf != 0) AL10.alDeleteBuffers(buf);
+        }
+        if (deleteSource) {
+            AL10.alDeleteSources(alSource);
+            alSource = 0;
+            alContextHandle = 0L;
+        }
+    }
+
+    private void pollOpenAlPlayback() {
+        long ctx = ALC10.alcGetCurrentContext();
+        if (ctx == 0L || ctx != alContextHandle || alSource == 0 || !AL10.alIsSource(alSource)) {
+            if (queuedPlayChunks.get() == 0) {
+                playingAudio = false;
+            }
+            return;
+        }
+        int processed = AL10.alGetSourcei(alSource, AL10.AL_BUFFERS_PROCESSED);
+        while (processed-- > 0) {
+            int buf = AL10.alSourceUnqueueBuffers(alSource);
+            if (buf != 0) AL10.alDeleteBuffers(buf);
+        }
+        int alState = AL10.alGetSourcei(alSource, AL10.AL_SOURCE_STATE);
+        int queued = AL10.alGetSourcei(alSource, AL10.AL_BUFFERS_QUEUED);
+        if (alState != AL10.AL_PLAYING && queued > 0) {
+            AL10.alSourcePlay(alSource);
+            alState = AL10.AL_PLAYING;
+        }
+        boolean active = (alState == AL10.AL_PLAYING) || queued > 0 || queuedPlayChunks.get() > 0;
+        playingAudio = active;
+        if (!active && waitStartedMs == 0L && !transcribing && !vad.inTurn()) {
+            statusText = "";
+        }
+    }
+
+    private void queueOpenAlOnRenderThread(int expectedPlayGen, int forEpoch, byte[] pcmBytes, int rate, int channels) {
+        try {
+            if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) return;
+            long ctx = ALC10.alcGetCurrentContext();
+            if (ctx == 0L) return;
+            if (ctx != alContextHandle || alSource == 0 || !AL10.alIsSource(alSource)) {
+                alSource = AL10.alGenSources();
+                AL10.alSourcei(alSource, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
+                AL10.alSource3f(alSource, AL10.AL_POSITION, 0.0f, 0.0f, 0.0f);
+                AL10.alSource3f(alSource, AL10.AL_VELOCITY, 0.0f, 0.0f, 0.0f);
+                AL10.alSourcef(alSource, AL10.AL_GAIN, 1.0f);
+                AL10.alSourcef(alSource, AL10.AL_ROLLOFF_FACTOR, 0.0f);
+                alContextHandle = ctx;
+            }
+            // Reclaim any finished buffers before appending the next PCM chunk.
+            int processed = AL10.alGetSourcei(alSource, AL10.AL_BUFFERS_PROCESSED);
+            while (processed-- > 0) {
+                int doneBuf = AL10.alSourceUnqueueBuffers(alSource);
+                if (doneBuf != 0) AL10.alDeleteBuffers(doneBuf);
+            }
+
+            int frameBytes = Math.max(2, channels * 2);
+            int usableLen = pcmBytes.length - (pcmBytes.length % frameBytes);
+            if (usableLen <= 0) return;
+
+            int alFmt = (channels == 2) ? AL10.AL_FORMAT_STEREO16 : AL10.AL_FORMAT_MONO16;
+            ByteBuffer direct = MemoryUtil.memAlloc(usableLen);
             try {
-                line.flush();
-                if (closeLine) {
-                    line.stop();
-                    line.close();
-                    activeSpeaker = null;
-                    activeSpeakerRate = 0;
-                    activeSpeakerChannels = 0;
-                }
-            } catch (Exception ignored) {}
+                direct.put(pcmBytes, 0, usableLen).flip();
+                int buf = AL10.alGenBuffers();
+                AL10.alBufferData(buf, alFmt, direct, rate);
+                AL10.alSourceQueueBuffers(alSource, buf);
+            } finally {
+                MemoryUtil.memFree(direct);
+            }
+            playingAudio = true;
+            statusText = (botName.isEmpty() ? "Wayfarer" : botName) + " speaking";
+            if (AL10.alGetSourcei(alSource, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+                AL10.alSourcePlay(alSource);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            queuedPlayChunks.updateAndGet(v -> Math.max(0, v - 1));
         }
     }
 
     private void playAudioChunk(int expectedPlayGen, int forEpoch, String format, int sampleRate, byte[] data) {
+        boolean handedOff = false;
         try {
             if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) return;
             byte[] pcmBytes;
             int rate;
             int channels;
-            boolean streamingPcm = "pcm".equalsIgnoreCase(format);
-            if (streamingPcm) {
+            if ("pcm".equalsIgnoreCase(format)) {
                 pcmBytes = data;
                 rate = sampleRate > 0 ? sampleRate : 24000;
                 channels = 1;
@@ -528,74 +613,20 @@ public final class VoiceClient {
             }
             if (pcmBytes.length == 0 || expectedPlayGen != playbackGen.get() || forEpoch != epoch) return;
 
-            SourceDataLine line = ensureSpeakerLine(rate, channels);
-            if (line == null) return;
-            playingAudio = true;
-            statusText = (botName.isEmpty() ? "Wayfarer" : botName) + " speaking";
-            int frameBytes = Math.max(2, channels * 2);
-            long now = System.currentTimeMillis();
-            if (streamingPcm && now >= playbackTailUntilMs) {
-                // Seed 60ms of silence at utterance start as a jitter cushion so PipeWire/ALSA never underruns.
-                int padBytes = ((rate * 60) / 1000) * frameBytes;
-                line.write(new byte[padBytes], 0, padBytes);
-                playbackTailUntilMs = now + 60L;
-            }
-            int usableLen = pcmBytes.length - (pcmBytes.length % frameBytes);
-            int off = 0;
-            int step = Math.max(frameBytes, 4096 - (4096 % frameBytes));
-            while (off < usableLen) {
-                if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) {
-                    line.flush();
-                    break;
-                }
-                int len = Math.min(step, usableLen - off);
-                line.write(pcmBytes, off, len);
-                off += len;
-            }
-            // Never call line.drain() between streaming PCM chunks: draining empties the
-            // hardware buffer every 100ms and causes severe stuttering.
-            long chunkMs = (usableLen * 1000L) / Math.max(1L, (long) rate * frameBytes);
-            playbackTailUntilMs = Math.max(playbackTailUntilMs, System.currentTimeMillis()) + chunkMs;
-            if (!streamingPcm && expectedPlayGen == playbackGen.get() && forEpoch == epoch && isPaired()) {
-                line.drain();
-                playbackTailUntilMs = System.currentTimeMillis();
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null) {
+                final byte[] outPcm = pcmBytes;
+                final int outRate = rate;
+                final int outCh = channels;
+                handedOff = true;
+                mc.execute(() -> queueOpenAlOnRenderThread(expectedPlayGen, forEpoch, outPcm, outRate, outCh));
             }
         } catch (Exception ignored) {
         } finally {
-            int remaining = queuedPlayChunks.updateAndGet(v -> Math.max(0, v - 1));
-            if (remaining == 0 && expectedPlayGen == playbackGen.get()) {
-                long delayMs = Math.max(140L, playbackTailUntilMs - System.currentTimeMillis() + 140L);
-                netExec.schedule(() -> {
-                    if (expectedPlayGen == playbackGen.get()
-                            && queuedPlayChunks.get() == 0
-                            && System.currentTimeMillis() >= playbackTailUntilMs) {
-                        playingAudio = false;
-                        if (waitStartedMs == 0L && !transcribing && !vad.inTurn()) statusText = "";
-                    }
-                }, delayMs, TimeUnit.MILLISECONDS);
+            if (!handedOff) {
+                queuedPlayChunks.updateAndGet(v -> Math.max(0, v - 1));
             }
         }
-    }
-
-    private SourceDataLine ensureSpeakerLine(int rate, int channels) throws Exception {
-        if (activeSpeaker != null && activeSpeaker.isOpen()
-                && activeSpeakerRate == rate && activeSpeakerChannels == channels) {
-            if (!activeSpeaker.isRunning()) activeSpeaker.start();
-            return activeSpeaker;
-        }
-        if (activeSpeaker != null) {
-            try { activeSpeaker.stop(); activeSpeaker.close(); } catch (Exception ignored) {}
-            activeSpeaker = null;
-        }
-        AudioFormat fmt = new AudioFormat(rate, 16, channels, true, false);
-        SourceDataLine line = AudioSystem.getSourceDataLine(fmt);
-        // 1-second hardware ring buffer prevents PipeWire/ALSA underruns during streamed TTS.
-        line.open(fmt, Math.max(16384, rate * channels * 2));
-        line.start();
-        activeSpeaker = line;
-        activeSpeakerRate = rate;
-        activeSpeakerChannels = channels;
-        return line;
     }
 
     private synchronized void startCapture() {

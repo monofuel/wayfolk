@@ -1,5 +1,6 @@
 package dev.monofuel.wayfolk.client;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.lang.ref.WeakReference;
 import net.minecraft.ChatFormatting;
@@ -166,9 +167,9 @@ public final class VoiceHudAndUi {
         if (!voice.isAvailable()) return;
 
         GuiGraphics g = event.getGuiGraphics();
-        int screenHeight = mc.getWindow().getGuiScaledHeight();
+        // Top-left keeps the voice pill clear of Vivecraft wrist/held items and the chat panel.
         int x = 10;
-        int y = screenHeight - 36;
+        int y = 8;
 
         boolean muted = voice.isMuted();
         boolean paired = voice.isPaired();
@@ -236,7 +237,13 @@ public final class VoiceHudAndUi {
         int pillWidth = 24 + barsWidth + textWidth + 10;
         int pillHeight = 24;
 
-        // Subtle VRChat-style bottom-left pill background + left state stripe
+        // Push above HUD depth and disable depth test so 2D overlays/items never Z-fight the pill.
+        g.pose().pushPose();
+        g.pose().translate(0.0f, 0.0f, 200.0f);
+        RenderSystem.disableDepthTest();
+        RenderSystem.enableBlend();
+
+        // Subtle VRChat-style pill background + left state stripe
         g.fill(x, y, x + pillWidth, y + pillHeight, 0xc8101a22);
         g.fill(x, y, x + 2, y + pillHeight, accentColor);
 
@@ -251,6 +258,9 @@ public final class VoiceHudAndUi {
         }
 
         g.drawString(mc.font, badgeText, textX, y + 8, textColor, false);
+        g.flush();
+        RenderSystem.enableDepthTest();
+        g.pose().popPose();
     }
 
     private static void drawMicIcon(GuiGraphics g, int x, int y, int color, boolean muted) {
