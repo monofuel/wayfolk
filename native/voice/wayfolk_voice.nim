@@ -30,16 +30,20 @@ proc takeError(): string =
 
 proc start(path, address: string, port: int) {.raises: [WayfolkVoiceError].} =
   ## Start the listener. The speech service comes from WAYFOLK_VOICE_BASE_URL,
-  ## WAYFOLK_VOICE_MODEL and WAYFOLK_VOICE_TTS_VOICE; WAYFOLK_VOICE_ORIGINS
+  ## WAYFOLK_VOICE_MODEL (or separate WAYFOLK_VOICE_STT_MODEL / WAYFOLK_VOICE_TTS_MODEL),
+  ## WAYFOLK_VOICE_TTS_VOICE and optional WAYFOLK_VOICE_API_KEY; WAYFOLK_VOICE_ORIGINS
   ## lists the exact comma-separated browser origins of the HTTPS ingress.
   guard:
     var origins: seq[string]
     for origin in getEnv("WAYFOLK_VOICE_ORIGINS").split(','):
       if origin.strip != "": origins.add origin.strip
+    let defaultModel = getEnv("WAYFOLK_VOICE_MODEL", DefaultModel)
     startService(path, address, port, SpeechConfig(
       baseUrl: getEnv("WAYFOLK_VOICE_BASE_URL", DefaultBaseUrl),
-      model: getEnv("WAYFOLK_VOICE_MODEL", DefaultModel),
+      model: getEnv("WAYFOLK_VOICE_STT_MODEL", defaultModel),
+      ttsModel: getEnv("WAYFOLK_VOICE_TTS_MODEL", defaultModel),
       voice: getEnv("WAYFOLK_VOICE_TTS_VOICE", DefaultVoice),
+      apiKey: getEnv("WAYFOLK_VOICE_API_KEY", ""),
       origins: origins))
 
 proc stop() {.raises: [WayfolkVoiceError].} =
@@ -94,8 +98,10 @@ proc transcribeAudio(pcmBase64: string): string {.raises: [WayfolkVoiceError].} 
     let pcm=decode(pcmBase64)
     if pcm.len<8000 or pcm.len>960000 or pcm.len mod 2!=0:
       raise newException(ValueError,"voice needs 0.25–30 seconds of mono PCM16 at 16 kHz")
+    let defaultModel = getEnv("WAYFOLK_VOICE_MODEL", DefaultModel)
     result=transcribe(SpeechConfig(baseUrl:getEnv("WAYFOLK_VOICE_BASE_URL",DefaultBaseUrl),
-      model:getEnv("WAYFOLK_VOICE_MODEL",DefaultModel)),pcm)
+      model:getEnv("WAYFOLK_VOICE_STT_MODEL",defaultModel),
+      apiKey:getEnv("WAYFOLK_VOICE_API_KEY","")),pcm)
 
 exportProcs:
   checkError

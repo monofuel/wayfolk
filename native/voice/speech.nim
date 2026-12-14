@@ -6,7 +6,7 @@ import
 
 type
   SpeechConfig* = object
-    baseUrl*, model*, voice*: string
+    baseUrl*, model*, ttsModel*, voice*, apiKey*: string
     ## Exact browser origins (scheme://host[:port]) allowed to create, end
     ## or open sessions. Empty allows only loopback same-origin pages.
     origins*: seq[string]
@@ -63,9 +63,15 @@ proc wav*(pcm: string): string =
   "RIFF" & le32(36 + pcm.len) & "WAVEfmt " & le32(16) & le16(1) & le16(1) & le32(SampleRate) &
     le32(SampleRate * 2) & le16(2) & le16(16) & "data" & le32(pcm.len) & pcm
 
+proc resolvedApiKey(config: SpeechConfig): string =
+  if config.apiKey.len > 0: config.apiKey else: "unused"
+
+proc resolvedTtsModel(config: SpeechConfig): string =
+  if config.ttsModel.len > 0: config.ttsModel else: config.model
+
 proc openSpeechApi*(config: SpeechConfig, capacity = 1): OpenAiApi =
-  ## Reuse the configured local service without inheriting cloud credentials.
-  newOpenAiApi(baseUrl = config.baseUrl, apiKey = "unused", maxInFlight = capacity,
+  ## Reuse the configured speech service, using an explicit API key only when set.
+  newOpenAiApi(baseUrl = config.baseUrl, apiKey = resolvedApiKey(config), maxInFlight = capacity,
     curlTimeout = SpeechTimeout)
 
 proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): string =
@@ -261,7 +267,7 @@ proc synthesize*(config: SpeechConfig, text: string, api: OpenAiApi = nil): stri
   defer:
     if api == nil: client.close()
   let spoken = speakableText(text)
-  let request = SpeechRequest(model: config.model, input: spoken, voice: config.voice,
+  let request = SpeechRequest(model: resolvedTtsModel(config), input: spoken, voice: config.voice,
     response_format: "wav", stream: false)
   let response = client.post("/audio/speech", toJson(request))
   if not response.body.startsWith("RIFF"): raise newException(IOError, "speech synthesis did not return WAV audio")
@@ -274,7 +280,7 @@ proc synthesizeStream*(config: SpeechConfig, text: string,
   ## back to WAV if the endpoint returns WAV). Stops early when `onChunk` returns false.
   let spoken = speakableText(text)
   if spoken.len == 0: return
-  let conn = openModelConnection(config.baseUrl, "unused")
+  let conn = openModelConnection(config.baseUrl, resolvedApiKey(config))
   defer: conn.close()
   var isWav = false
   var decided = false
@@ -282,7 +288,7 @@ proc synthesizeStream*(config: SpeechConfig, text: string,
   var pending = ""
   var aborted = false
 
-  conn.streamAudioSpeech(config.model, spoken,
+  conn.streamAudioSpeech(resolvedTtsModel(config), spoken,
     proc(contentType, buf: string): bool {.closure, gcsafe.} =
       if not decided:
         decided = true
