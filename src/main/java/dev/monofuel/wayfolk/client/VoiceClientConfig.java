@@ -16,6 +16,7 @@ public final class VoiceClientConfig {
     public boolean muted = false;
     public String micName = "";
     public String voiceUrl = "";
+    public int chatLingerSeconds = 30;
     public Map<String, String> tokens = new LinkedHashMap<>();
 
     public static VoiceClientConfig load(Path file) {
@@ -25,6 +26,9 @@ public final class VoiceClientConfig {
                 if (parsed != null) {
                     if (parsed.micName == null) parsed.micName = "";
                     if (parsed.voiceUrl == null) parsed.voiceUrl = "";
+                    if (parsed.chatLingerSeconds < 10 || parsed.chatLingerSeconds > 120) {
+                        parsed.chatLingerSeconds = 30;
+                    }
                     if (parsed.tokens == null) parsed.tokens = new LinkedHashMap<>();
                     return parsed;
                 }

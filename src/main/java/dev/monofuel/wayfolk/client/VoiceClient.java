@@ -227,6 +227,17 @@ public final class VoiceClient {
         return activeBaseUrl;
     }
 
+    public int chatLingerSeconds() {
+        return config.chatLingerSeconds;
+    }
+
+    public void setChatLingerSeconds(int seconds) {
+        int clamped = Math.max(10, Math.min(120, seconds));
+        if (config.chatLingerSeconds == clamped) return;
+        config.chatLingerSeconds = clamped;
+        config.save(configPath);
+    }
+
     public void setVoiceUrlOverride(String url) {
         config.voiceUrl = url == null ? "" : url.trim();
         config.save(configPath);
