@@ -144,37 +144,8 @@ proc findLeader(view: ActorView, leaderName: string): Option[PlayerInfo] =
   none(PlayerInfo)
 
 proc choosePartyRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
-  ## Pick the safest retreat yaw aligned with (wantX, wantZ) using the local 8-way terrain grid.
-  var dx = wantX
-  var dz = wantZ
-  if view.nearLava:
-    dx += view.lavaRepelX * 2.5
-    dz += view.lavaRepelZ * 2.5
-  if abs(dx) + abs(dz) < 0.05:
-    dx = 1.0
-    dz = 0.0
-  let norm = hypot(dx, dz)
-  dx /= norm
-  dz /= norm
-
-  const compassDirs = [
-    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
-    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
-  ]
-  if view.safeDirMask != 0'u8:
-    var bestDot = 0.15
-    var bestX = dx
-    var bestZ = dz
-    for i, d in compassDirs:
-      if (view.safeDirMask and (1'u8 shl i)) == 0'u8: continue
-      let score = d[0] * dx + d[1] * dz
-      if score > bestDot:
-        bestDot = score
-        bestX = d[0]
-        bestZ = d[1]
-    if bestDot > 0.15:
-      return radToDeg(arctan2(-bestX, bestZ)).float32
-  radToDeg(arctan2(-dx, dz)).float32
+  ## Pick the safest retreat yaw aligned with (wantX, wantZ), strictly staying inside safeDirMask on bridges/ledges.
+  chooseSafeDirectionYaw(view, wantX, wantZ)
 
 proc partyCreeperEscapeVec(view: ActorView, cx, cz: float64, leaderOpt: Option[PlayerInfo]): tuple[x, z: float64] =
   ## Compute an escape direction away from a creeper AND away from both the party leader and structures.
@@ -436,10 +407,11 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyOnFire = doc{"onFire"}.getBool(false)
       task.partyHasTotemOffhand = doc{"hasTotemOffhand"}.getBool(false)
       task.partyHasLoyaltyTrident = doc{"hasLoyaltyTrident"}.getBool(false)
+      task.partyTridentInFlight = doc{"tridentInFlight"}.getBool(false)
       task.partyBlinded = doc{"blinded"}.getBool(false)
       task.partyFreezing = doc{"freezing"}.getBool(false)
-      task.partyHasBow = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident)
-      task.partyUnarmed = not isPartyArmed(view, task.partyHasLoyaltyTrident)
+      task.partyHasBow = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) or task.partyTridentInFlight
+      task.partyUnarmed = (not isPartyArmed(view, task.partyHasLoyaltyTrident)) and (not task.partyTridentInFlight)
       task.partyShieldCooldown = doc{"shieldCooldown"}.getBool(false)
       task.partyShieldRaised = doc{"shieldBlocking"}.getBool(false) or doc{"usingItem"}.getBool(false)
       task.partyBlockLight = doc{"blockLight"}.getInt(15)
@@ -572,9 +544,10 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       #     or kite away from leader & structures when swelling or too close!
       if bestMob.kind == "creeper":
         let warnPrefix = if creeperNearLeader: &"WARNING: creeper near {task.partyLeader}! " else: ""
+        let readyPartyRanged = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident)
         let canSafeBow = task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and
           not bestMob.swelling and bestMob.distance >= 5.0
-        if canSafeBow and view.tick - task.partyLastShotTick >= 16:
+        if canSafeBow and readyPartyRanged and view.tick - task.partyLastShotTick >= 16:
           task.status = warnPrefix & "shooting creeper from safe distance"
           task.partyPhase = ptShootBow
           return
@@ -607,7 +580,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         elif bestMob.kind == "ravager": 4.5
         elif bestMob.kind == "drowned" and bestMob.ranged: 5.0
         else: 7.0
-      if task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and bestMob.kind != "enderman" and
+      if hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) and bestMob.visible and not bestMob.bowBlockedByAlly and bestMob.kind != "enderman" and
           (bestMob.kind == "ghast" or bestMob.distance >= bowRange) and
           view.tick - task.partyLastShotTick >= 18:
         task.status = &"shooting {bestMob.kind} to protect {task.partyLeader}"
@@ -713,6 +686,7 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.sprint = true
     if view.blocked and view.onGround:
       input.jump = true
+    applyLedgeGuard(view, input)
     return
 
   # 20 Hz Totem swap & Cobweb/Powder-Snow escape in party mode.
@@ -819,6 +793,7 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.sprint = true
     if view.blocked and view.onGround:
       input.jump = true
+    applyLedgeGuard(view, input)
 
     # Re-poll promptly once bow shot cooldown is ready at safe range, or after ~18 ticks of kiting.
     let bowReady = task.partyHasBow and liveDist >= 7.2 and (view.tick - task.partyLastShotTick >= 16)
@@ -852,6 +827,7 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.sprint = true
     if view.blocked and view.onGround:
       input.jump = true
+    applyLedgeGuard(view, input)
     if task.partyRetreatTicks >= 24:
       task.partyRetreatTicks = 0
       task.partyPhase = ptPoll
@@ -971,15 +947,26 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     if directApproach:
       aimAt(view, m.x, partyAimY(m), m.z, input)
       input.forward = 1.0'f32
-      input.sprint = (d > 3.5 or shieldlessRangedDodge) and not view.shieldBlocking
+      input.sprint = (d > 3.5 or shieldlessRangedDodge) and not view.shieldBlocking and not task.partyBlinded
       if shieldlessRangedDodge:
-        input.strafe = if ((view.tick div 10) mod 2) == 0: 0.7'f32 else: -0.7'f32
+        let pref = if ((view.tick div 10) mod 2) == 0: 1.0 else: -1.0
+        if isStrafeDirSafe(view, input.yaw, pref):
+          input.strafe = (0.7 * pref).float32
+        elif isStrafeDirSafe(view, input.yaw, -pref):
+          input.strafe = (-0.7 * pref).float32
       elif m.kind == "evoker" and d > 4.5:
-        input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
+        let pref = if ((view.tick div 10) mod 2) == 0: 1.0 else: -1.0
+        if isStrafeDirSafe(view, input.yaw, pref):
+          input.strafe = (0.4 * pref).float32
       elif m.bowBlockedByAlly:
-        input.strafe = if ((view.tick div 14) mod 2) == 0: 0.7'f32 else: -0.7'f32
+        let pref = if ((view.tick div 14) mod 2) == 0: 1.0 else: -1.0
+        if isStrafeDirSafe(view, input.yaw, pref):
+          input.strafe = (0.7 * pref).float32
+        elif isStrafeDirSafe(view, input.yaw, -pref):
+          input.strafe = (-0.7 * pref).float32
       if (view.blocked and view.onGround) or view.inWater:
         input.jump = true
+    applyLedgeGuard(view, input)
 
     let pollInterval = if m.flying: 4 else: 8
     if not task.nav.waitingPath and view.tick - task.partyLastPollTick >= pollInterval:
@@ -1015,10 +1002,22 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
           elif m.baby or m.kind == "cave_spider": 2.45
           else: 2.15
         if d < idealMin:
-          input.forward = -0.85'f32
-          input.strafe = if (task.partyHits mod 2) == 0: 0.45'f32 else: -0.45'f32
+          let strafePref = if (task.partyHits mod 2) == 0: 1.0 else: -1.0
+          if isBackpedalDirSafe(view, input.yaw):
+            input.forward = -0.85'f32
+            if isStrafeDirSafe(view, input.yaw, strafePref):
+              input.strafe = (0.45 * strafePref).float32
+            elif isStrafeDirSafe(view, input.yaw, -strafePref):
+              input.strafe = (-0.45 * strafePref).float32
+          else:
+            input.forward = 0.0'f32
+            if isStrafeDirSafe(view, input.yaw, strafePref):
+              input.strafe = (0.7 * strafePref).float32
+            elif isStrafeDirSafe(view, input.yaw, -strafePref):
+              input.strafe = (-0.7 * strafePref).float32
         elif d > 2.65:
           input.forward = 0.65'f32
+        applyLedgeGuard(view, input)
       if view.tick - task.partyLastPollTick >= 5 or (ticksSince >= needTicks and view.tick - task.partyLastPollTick >= 2):
         task.partyPhase = ptPoll
       return

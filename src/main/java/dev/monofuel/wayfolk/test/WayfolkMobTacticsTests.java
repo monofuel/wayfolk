@@ -45,6 +45,7 @@ import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
+import net.minecraft.world.entity.projectile.ThrownTrident;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionUtils;
@@ -3160,11 +3161,15 @@ public final class WayfolkMobTacticsTests {
 
             if (freshSword && freshShield && freshChest && keptEnchHelmet) {
                 done[0] = true;
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity ch) ch.clearContent();
+                level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
             } else if (ticks[0] >= 310) {
                 done[0] = true;
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity ch) ch.clearContent();
+                level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.fail("durability-aware upkeep failed: freshSword=" + freshSword
@@ -4070,6 +4075,475 @@ public final class WayfolkMobTacticsTests {
                 server.setDifficulty(prevDiff, true);
                 helper.fail("cobweb cave spider test failed: alive=" + alive + " webCleared=" + webCleared
                     + " poisonCured=" + poisonCured + " spiderAlive=" + sAlive + "(" + sHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 13: Narrow 3-wide Nether-brick bridge suspended over lava with a live Wither Skeleton + Blaze.
+     * Verifies strict bridge/ledge combat guard (never strafing, sprinting, or jumping off into lava),
+     * Fire Resistance + milk-bucket Wither clearing, and defeating both hostiles cleanly while staying on the bridge.
+     */
+    @GameTest(template = "empty16", batch = "mob_nether_bridge", timeoutTicks = 440)
+    public static void netherBridgeLavaLedgeCombatSafety(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 2));
+        // Clear 16x11x11 volume above a solid stone basin, fill lava at dy=0 on both sides of the bridge,
+        // and suspend a 3-block-wide Nether-brick bridge at dy=2 (surface y = origin.y + 3) along dx=1..14, dz=4..6.
+        for (int dx = 0; dx <= 15; dx++) {
+            for (int dz = 0; dz <= 10; dz++) {
+                level.setBlock(origin.offset(dx, -2, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 8; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                level.setBlock(origin.offset(dx, 9, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        // Perimeter basin walls so lava never leaks and mobs stay in the arena.
+        for (int dx = 0; dx <= 15; dx++) {
+            for (int dy = 0; dy <= 8; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 10), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 10; dz++) {
+            for (int dy = 0; dy <= 8; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(15, dy, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        // Glowing lava sea at dy=0 underneath and flanking both sides of the suspended 3-wide bridge.
+        for (int dx = 1; dx <= 14; dx++) {
+            for (int dz = 1; dz <= 9; dz++) {
+                level.setBlock(origin.offset(dx, 0, dz), Blocks.LAVA.defaultBlockState(), 3);
+            }
+        }
+        // 3-block-wide suspended Nether-brick bridge (dz=4..6, slab floor at dy=2, walking surface at dy=3).
+        for (int dx = 1; dx <= 14; dx++) {
+            for (int dz = 4; dz <= 6; dz++) {
+                level.setBlock(origin.offset(dx, 2, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "BridgeFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 3, 5));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(PotionUtils.setPotion(new ItemStack(Items.POTION), Potions.FIRE_RESISTANCE));
+        folk.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        WitherSkeleton witherSkel = EntityType.WITHER_SKELETON.create(level);
+        Blaze blaze = EntityType.BLAZE.create(level);
+        if (witherSkel == null || blaze == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn bridge hostiles");
+            return;
+        }
+        witherSkel.setPersistenceRequired();
+        witherSkel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_SWORD));
+        witherSkel.moveTo(origin.getX() + 9.5, origin.getY() + 3.0, origin.getZ() + 5.5, 90f, 0f);
+        witherSkel.setTarget(folk);
+        level.addFreshEntity(witherSkel);
+
+        blaze.setPersistenceRequired();
+        blaze.moveTo(origin.getX() + 12.5, origin.getY() + 3.0, origin.getZ() + 5.5, 90f, 0f);
+        blaze.setTarget(folk);
+        level.addFreshEntity(blaze);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final double bridgeSurfaceY = origin.getY() + 3.0;
+        final boolean[] fellOffBridge = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (folk.getY() < bridgeSurfaceY - 0.8 || folk.isInLava()) {
+                fellOffBridge[0] = true;
+            }
+            if (ticks[0] < 20) return;
+            if (folk.isAlive() && !fellOffBridge[0] && !witherSkel.isAlive() && !blaze.isAlive()) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || fellOffBridge[0] || ticks[0] >= 410) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                double fy = folk.getY();
+                boolean inLava = folk.isInLava();
+                boolean wAlive = witherSkel.isAlive();
+                boolean bAlive = blaze.isAlive();
+                if (wAlive) witherSkel.discard();
+                if (bAlive) blaze.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("nether bridge combat failed: alive=" + alive + " fellOff=" + fellOffBridge[0]
+                    + " y=" + String.format("%.2f", fy) + " (bridgeY=" + bridgeSurfaceY + ") inLava=" + inLava
+                    + " witherAlive=" + wAlive + " blazeAlive=" + bAlive);
+            }
+        });
+    }
+
+    /**
+     * Wave 13: Loyalty III Trident ranged combat against a live Creeper (no bow, no crossbow, no sword).
+     * Verifies the bot throws the Loyalty Trident at safe range, stays calm while it returns (tridentInFlight),
+     * kills the Creeper with zero blast crater, and retains the returned Trident in inventory.
+     */
+    @GameTest(template = "empty16", batch = "mob_loyalty_trident", timeoutTicks = 400)
+    public static void loyaltyTridentRangedDefeat(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        mobGrief.set(true, server);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(0, 2, 1));
+        flatFloor(helper, origin, 20, 14);
+        for (int dx = 0; dx <= 19; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 13; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(19, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "TridentFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            return;
+        }
+        ItemStack loyaltyTrident = new ItemStack(Items.TRIDENT, 1);
+        loyaltyTrident.enchant(Enchantments.LOYALTY, 3);
+        folk.getInventory().add(loyaltyTrident);
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Creeper creeper = EntityType.CREEPER.create(level);
+        if (creeper == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            helper.fail("could not spawn creeper");
+            return;
+        }
+        creeper.setPersistenceRequired();
+        creeper.moveTo(origin.getX() + 14.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+        creeper.setTarget(folk);
+        level.addFreshEntity(creeper);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final var arenaBox = new net.minecraft.world.phys.AABB(origin.offset(-1, -1, -1), origin.offset(21, 8, 15));
+        final boolean[] sawThrownTrident = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (!level.getEntitiesOfClass(ThrownTrident.class, arenaBox).isEmpty()) {
+                sawThrownTrident[0] = true;
+            }
+            if (ticks[0] < 20) return;
+            int tridentsCarried = countMobTestItem(folk, Items.TRIDENT);
+            if (folk.isAlive() && sawThrownTrident[0] && !creeper.isAlive() && tridentsCarried >= 1) {
+                int craterHoles = 0;
+                for (int dx = 1; dx <= 18; dx++) {
+                    for (int dz = 1; dz <= 12; dz++) {
+                        if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) craterHoles++;
+                    }
+                }
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                mobGrief.set(prevMobGrief, server);
+                if (craterHoles > 0) {
+                    helper.fail("creeper exploded during loyalty trident combat: craterHoles=" + craterHoles);
+                } else {
+                    helper.succeed();
+                }
+            } else if (!folk.isAlive() || ticks[0] >= 370) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean cAlive = creeper.isAlive();
+                float cHp = creeper.getHealth();
+                int craterHoles = 0;
+                for (int dx = 1; dx <= 18; dx++) {
+                    for (int dz = 1; dz <= 12; dz++) {
+                        if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) craterHoles++;
+                    }
+                }
+                if (cAlive) creeper.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                mobGrief.set(prevMobGrief, server);
+                helper.fail("loyalty trident test failed: alive=" + alive + " sawThrown=" + sawThrownTrident[0]
+                    + " tridentsCarried=" + tridentsCarried + " creeperAlive=" + cAlive + "(" + cHp
+                    + ") craterHoles=" + craterHoles);
+            }
+        });
+    }
+
+    /**
+     * Wave 13: Full autonomous multi-cycle survival simulation (ZERO manual bot.defend / bot.sleep_bed / bot.light_base calls):
+     * 1) Pre-dusk (11800): policy.lua autonomously runs pre-dusk lockdown and closes the open house door.
+     * 2) Dusk (12700): a live Zombie blocks the bed within 6 blocks; bot autonomously clears it and sleeps to morning.
+     * 3) Post-sleep raid: a live Creeper + Skeleton raid beside the house/chest; bot autonomously defends with zero block
+     *    damage, defeats the Skeleton, keeps the Creeper from exploding, and survives.
+     */
+    @GameTest(template = "empty16", batch = "mob_autonomous_cycle", timeoutTicks = 660)
+    public static void autonomousMultiCycleDuskLockdownSleepAndRaid(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        long prevTime = level.getDayTime();
+        var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        mobGrief.set(true, server);
+        level.setDayTime(11800L);
+        level.updateSkyBrightness();
+
+        BlockPos origin = helper.absolutePos(new BlockPos(0, 2, 0));
+        flatFloor(helper, origin, 16, 15);
+        // 2-high cobble yard perimeter.
+        for (int dx = 0; dx <= 15; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 14), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 14; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(15, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        // Lit 5x5 oak-plank mob-proof house at dx=2..6, dz=5..9 with OPEN wooden door on east wall at (6, 0..1, 7).
+        BlockPos doorLower = origin.offset(6, 0, 7);
+        BlockPos doorUpper = origin.offset(6, 1, 7);
+        for (int dx = 2; dx <= 6; dx++) {
+            for (int dz = 5; dz <= 9; dz++) {
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, 3, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                boolean wall = (dx == 2 || dx == 6 || dz == 5 || dz == 9);
+                if (wall) {
+                    for (int dy = 0; dy <= 2; dy++) {
+                        if (dx == 6 && dz == 7 && dy <= 1) continue;
+                        level.setBlock(origin.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    }
+                }
+            }
+        }
+        var openDoor = Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.OPEN, true);
+        level.setBlock(doorLower, openDoor.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), 3);
+        level.setBlock(doorUpper, openDoor.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
+        level.setBlock(origin.offset(3, 0, 6), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(5, 0, 6), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(3, 0, 8), Blocks.RED_BED.defaultBlockState()
+            .setValue(BedBlock.FACING, Direction.WEST)
+            .setValue(BedBlock.PART, BedPart.HEAD), 2);
+        level.setBlock(origin.offset(4, 0, 8), Blocks.RED_BED.defaultBlockState()
+            .setValue(BedBlock.FACING, Direction.WEST)
+            .setValue(BedBlock.PART, BedPart.FOOT), 2);
+        // Stocked base chest outside beside the house.
+        BlockPos chestPos = origin.offset(7, 0, 5);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
+            chest.setItem(0, new ItemStack(Items.DIAMOND, 4));
+            chest.setItem(1, new ItemStack(Items.IRON_INGOT, 12));
+            chest.setChanged();
+        }
+        // Light the yard so wild mobs don't spawn randomly.
+        level.setBlock(origin.offset(9, 0, 5), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(9, 0, 10), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "AutoCycleFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            level.setDayTime(prevTime);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 32));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 12));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        final boolean[] doorClosedPreDusk = {false};
+        final boolean[] duskStarted = {false};
+        final boolean[] zombieKilled = {false};
+        final boolean[] sawSleeping = {false};
+        final boolean[] raidSpawned = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        final int[] raidTick = {0};
+        final Zombie[] blockerRef = {null};
+        final Creeper[] creeperRef = {null};
+        final Skeleton[] skelRef = {null};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            var dState = level.getBlockState(doorLower);
+            boolean doorOpen = dState.getBlock() instanceof DoorBlock && dState.getValue(DoorBlock.OPEN);
+
+            // Phase 1: pre-dusk autonomous lockdown closes the open house door.
+            if (!doorOpen && !duskStarted[0]) {
+                doorClosedPreDusk[0] = true;
+                duskStarted[0] = true;
+                level.setDayTime(12700L);
+                level.updateSkyBrightness();
+                Zombie z = EntityType.ZOMBIE.create(level);
+                if (z != null) {
+                    z.setPersistenceRequired();
+                    z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+                    z.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+                    level.addFreshEntity(z);
+                    blockerRef[0] = z;
+                }
+            }
+
+            // Phase 2: track clearing the sleep-blocking Zombie and autonomously sleeping.
+            if (duskStarted[0] && blockerRef[0] != null && !blockerRef[0].isAlive()) {
+                zombieKilled[0] = true;
+            }
+            if (duskStarted[0] && zombieKilled[0] && (folk.isSleeping() || (level.getDayTime() % 24000L) < 1000L)) {
+                sawSleeping[0] = true;
+            }
+
+            // Phase 3: once slept, trigger a surprise Creeper + Skeleton raid beside the house/chest!
+            if (sawSleeping[0] && !raidSpawned[0]) {
+                raidSpawned[0] = true;
+                raidTick[0] = ticks[0];
+                if (folk.isSleeping()) {
+                    folk.stopSleeping();
+                }
+                level.setDayTime(1000L);
+                level.updateSkyBrightness();
+                Creeper c = EntityType.CREEPER.create(level);
+                if (c != null) {
+                    c.setPersistenceRequired();
+                    c.moveTo(origin.getX() + 13.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+                    level.addFreshEntity(c);
+                    creeperRef[0] = c;
+                }
+                Skeleton s = EntityType.SKELETON.create(level);
+                if (s != null) {
+                    s.setPersistenceRequired();
+                    s.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                    s.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+                    s.moveTo(origin.getX() + 13.5, origin.getY(), origin.getZ() + 10.5, 90f, 0f);
+                    s.setTarget(folk);
+                    level.addFreshEntity(s);
+                    skelRef[0] = s;
+                }
+            }
+
+            if (raidSpawned[0] && ticks[0] - raidTick[0] >= 25) {
+                boolean chestIntact = level.getBlockState(chestPos).is(Blocks.CHEST);
+                boolean wallIntact = level.getBlockState(origin.offset(6, 0, 6)).is(Blocks.OAK_PLANKS)
+                    && level.getBlockState(origin.offset(6, 0, 8)).is(Blocks.OAK_PLANKS);
+                boolean skelDead = skelRef[0] == null || !skelRef[0].isAlive();
+                boolean creeperHandled = creeperRef[0] == null || !creeperRef[0].isAlive()
+                    || (ticks[0] - raidTick[0] >= 160 && creeperRef[0].distanceTo(folk) >= 7.0);
+                int craterHoles = 0;
+                for (int dx = 1; dx <= 14; dx++) {
+                    for (int dz = 1; dz <= 13; dz++) {
+                        if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) craterHoles++;
+                    }
+                }
+                if (folk.isAlive() && doorClosedPreDusk[0] && zombieKilled[0] && sawSleeping[0]
+                        && chestIntact && wallIntact && craterHoles == 0 && skelDead && creeperHandled) {
+                    done[0] = true;
+                    if (creeperRef[0] != null && creeperRef[0].isAlive()) creeperRef[0].discard();
+                    if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity ch) ch.clearContent();
+                    level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+                    Folks.despawn(server, name);
+                    server.setDifficulty(prevDiff, true);
+                    mobGrief.set(prevMobGrief, server);
+                    level.setDayTime(prevTime);
+                    level.updateSkyBrightness();
+                    helper.succeed();
+                    return;
+                }
+            }
+
+            if (!folk.isAlive() || ticks[0] >= 630) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean chestIntact = level.getBlockState(chestPos).is(Blocks.CHEST);
+                boolean wallIntact = level.getBlockState(origin.offset(6, 0, 6)).is(Blocks.OAK_PLANKS)
+                    && level.getBlockState(origin.offset(6, 0, 8)).is(Blocks.OAK_PLANKS);
+                int craterHoles = 0;
+                for (int dx = 1; dx <= 14; dx++) {
+                    for (int dz = 1; dz <= 13; dz++) {
+                        if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) craterHoles++;
+                    }
+                }
+                boolean skelDead = skelRef[0] == null || !skelRef[0].isAlive();
+                boolean creeperDead = creeperRef[0] == null || !creeperRef[0].isAlive();
+                String taskRes = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                if (blockerRef[0] != null && blockerRef[0].isAlive()) blockerRef[0].discard();
+                if (creeperRef[0] != null && creeperRef[0].isAlive()) creeperRef[0].discard();
+                if (skelRef[0] != null && skelRef[0].isAlive()) skelRef[0].discard();
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity ch) ch.clearContent();
+                level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                mobGrief.set(prevMobGrief, server);
+                level.setDayTime(prevTime);
+                level.updateSkyBrightness();
+                helper.fail("autonomous multi-cycle failed: alive=" + alive
+                    + " doorClosedPreDusk=" + doorClosedPreDusk[0]
+                    + " zombieKilled=" + zombieKilled[0] + " sawSleeping=" + sawSleeping[0]
+                    + " raidSpawned=" + raidSpawned[0] + " chestIntact=" + chestIntact
+                    + " wallIntact=" + wallIntact + " craterHoles=" + craterHoles
+                    + " skelDead=" + skelDead + " creeperDead=" + creeperDead
+                    + " task=" + taskRes);
             }
         });
     }

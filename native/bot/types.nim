@@ -61,6 +61,9 @@ type
     structDx*, structDz*: float64
     safeDirMask*: uint8
     cliffDirMask*: uint8
+    nearDropDirMask*: uint8
+    onNarrowLedge*: bool
+    ledgeCenterX*, ledgeCenterZ*: float64
     nearPressurePlates*: seq[BlockPos]
     nearRedstoneTriggers*: seq[RedstoneTrigger]
     nearIronPassage*: Option[BlockPos]
@@ -141,7 +144,7 @@ type
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
   ExtinguishPhase* = enum
-    exPoll, exJumpWater, exPourBucket, exScoopBucket, exFindWater, exWalkWater, exDrinkFireRes, exEatFood
+    exPoll, exThrowPearl, exJumpWater, exPourBucket, exScoopBucket, exFindWater, exWalkWater, exDrinkFireRes, exEatFood
 
   LightBasePhase* = enum
     lbScan, lbWalk, lbPlace, lbWalkDoor, lbCloseDoor
@@ -166,7 +169,7 @@ type
     swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, neutral*: bool
 
   CombatPhase* = enum
-    cbEquipArmor, cbEquipShield, cbEquipTotem, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
+    cbEquipArmor, cbEquipShield, cbEquipTotem, cbThrowPearl, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
@@ -457,7 +460,8 @@ type
     combatFireballX*, combatFireballY*, combatFireballZ*: float64
     combatPoisoned*, combatWithered*, combatLevitating*, combatHungry*, combatSlowed*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
     combatFireResistant*, combatHasFireResPotion*, combatHasHealingPotion*, combatHasRegenPotion*, combatRegenerating*, combatOnFire*, combatNeedAir*: bool
-    combatHasTotemOffhand*, combatHasLoyaltyTrident*, combatBlinded*, combatFreezing*: bool
+    combatHasTotemOffhand*, combatHasLoyaltyTrident*, combatTridentInFlight*, combatBlinded*, combatFreezing*: bool
+    combatLastPearlTick*: int64
     combatPotionEffect*: string
     combatAirSupply*, combatMaxAirSupply*: int
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
@@ -524,7 +528,7 @@ type
     partyAttackCharge*, partyHealth*: float64
     partyPoisoned*, partyShieldCooldown*, partyShieldRaised*, partyHasBow*, partyUnarmed*: bool
     partyFireResistant*, partyHasFireResPotion*, partyHasHealingPotion*, partyHasRegenPotion*, partyRegenerating*, partyOnFire*: bool
-    partyHasTotemOffhand*, partyHasLoyaltyTrident*, partyBlinded*, partyFreezing*: bool
+    partyHasTotemOffhand*, partyHasLoyaltyTrident*, partyTridentInFlight*, partyBlinded*, partyFreezing*: bool
     partyPotionEffect*: string
     partyLastAttackTick*, partyLastShotTick*, partyCreeperWarnTick*: int64
     partyRetreatTicks*, partyHits*: int
@@ -534,6 +538,7 @@ type
     extWaterTarget*: Option[BlockPos]
     extWaitTicks*: int
     extDidEat*: bool
+    extDidPearl*: bool
     # Base lighting & security audit state
     lightPhase*: LightBasePhase
     lightRadius*: int
@@ -830,6 +835,10 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
   const compassDirs = [(0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1)]
   var safeMask = 0'u8
   var cliffMask = 0'u8
+  var nearDropMask = 0'u8
+  var nearDropCount = 0
+  var centerX = 0.0
+  var centerZ = 0.0
   for i, d in compassDirs:
     let (dx, dz) = d
     let b0 = gridBlock(dx, 0, dz)
@@ -841,10 +850,33 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     let headClear = (passableBlock(b0) and passableBlock(b1)) or (not passableBlock(b0) and passableBlock(b1) and passableBlock(gridBlock(dx, 2, dz)))
     if noLava and hasFloor and headClear:
       safeMask = safeMask or (1'u8 shl i)
-    if (not noLava) or (passableBlock(g1) and passableBlock(g2)):
+    let step1Hazard = (not noLava) or (passableBlock(g1) and passableBlock(g2))
+    if step1Hazard:
       cliffMask = cliffMask or (1'u8 shl i)
+    # Also check step 2 along this direction so a 3-wide bridge over lava/drops is detected from its centerline.
+    let dx2 = dx * 2
+    let dz2 = dz * 2
+    let b0_2 = gridBlock(dx2, 0, dz2)
+    let b1_2 = gridBlock(dx2, 1, dz2)
+    let g1_2 = gridBlock(dx2, -1, dz2)
+    let g2_2 = gridBlock(dx2, -2, dz2)
+    let step2Hazard = b0_2 == "lava" or b1_2 == "lava" or g1_2 == "lava" or g2_2 == "lava" or
+      (passableBlock(g1_2) and passableBlock(g2_2))
+    if step1Hazard or step2Hazard:
+      nearDropMask = nearDropMask or (1'u8 shl i)
+      inc nearDropCount
+      let w = if step1Hazard: 2.0 else: 1.0
+      let dn = max(1.0, hypot(dx.float64, dz.float64))
+      centerX -= (dx.float64 / dn) * w
+      centerZ -= (dz.float64 / dn) * w
   result.safeDirMask = safeMask
   result.cliffDirMask = cliffMask
+  result.nearDropDirMask = nearDropMask
+  let bridgeNS = (nearDropMask and 0b00010001'u8) == 0b00010001'u8
+  let bridgeEW = (nearDropMask and 0b01000100'u8) == 0b01000100'u8
+  result.onNarrowLedge = bridgeNS or bridgeEW or (result.nearLava and cliffMask != 0'u8)
+  result.ledgeCenterX = centerX
+  result.ledgeCenterZ = centerZ
 
   # Detect being trapped in a >=2-block natural pit (all 4 cardinals blocked, at least 1 natural wall to stair out).
   proc naturalPitBlock(b: string): bool =
@@ -936,3 +968,124 @@ proc findBestSword*(view: ActorView): int =
     for entry in view.inventory:
       if entry.item == t: return entry.slot
   -1
+
+const CompassDirVecs* = [
+  (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+  (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+]
+
+proc nearestCompassIdx*(dx, dz: float64): int =
+  ## Map a horizontal direction vector (dx, dz) to the nearest 8-way compass bit index (0..7).
+  var bestIdx = 0
+  var bestDot = -2.0
+  for i, d in CompassDirVecs:
+    let dot = d[0] * dx + d[1] * dz
+    if dot > bestDot:
+      bestDot = dot
+      bestIdx = i
+  bestIdx
+
+proc isStrafeDirSafe*(view: ActorView, yawDeg: float32, strafeSign: float64): bool =
+  ## True when strafing laterally (strafeSign > 0 = left, < 0 = right) stays safely inside walkable ground with 2-block drop/lava clearance.
+  let yr = degToRad(yawDeg.float64)
+  let sx = cos(yr) * strafeSign
+  let sz = sin(yr) * strafeSign
+  let bit = 1'u8 shl nearestCompassIdx(sx, sz)
+  (view.cliffDirMask and bit) == 0'u8 and
+    (view.nearDropDirMask and bit) == 0'u8 and
+    (view.safeDirMask == 0'u8 or (view.safeDirMask and bit) != 0'u8)
+
+proc isBackpedalDirSafe*(view: ActorView, yawDeg: float32): bool =
+  ## True when stepping backward from yawDeg stays on solid non-lava footing (allowing along-bridge backpedal while blocking drop-offs).
+  let yr = degToRad(yawDeg.float64)
+  let bx = sin(yr)
+  let bz = -cos(yr)
+  let bit = 1'u8 shl nearestCompassIdx(bx, bz)
+  (view.cliffDirMask and bit) == 0'u8 and
+    (view.safeDirMask == 0'u8 or (view.safeDirMask and bit) != 0'u8)
+
+proc isForwardDirSafe*(view: ActorView, yawDeg: float32): bool =
+  ## True when walking forward along yawDeg does not step directly into a cliff drop or lava.
+  let yr = degToRad(yawDeg.float64)
+  let fx = -sin(yr)
+  let fz = cos(yr)
+  let bit = 1'u8 shl nearestCompassIdx(fx, fz)
+  (view.cliffDirMask and bit) == 0'u8
+
+proc chooseSafeDirectionYaw*(view: ActorView, wantX, wantZ: float64): float32 =
+  ## Pick the safest walkable compass yaw aligned with (wantX, wantZ), strictly staying within safeDirMask on bridges/ledges.
+  var dx = wantX
+  var dz = wantZ
+  if view.nearLava:
+    dx += view.lavaRepelX * 2.0
+    dz += view.lavaRepelZ * 2.0
+  if abs(dx) + abs(dz) < 0.05:
+    dx = 1.0
+    dz = 0.0
+  let norm = hypot(dx, dz)
+  dx /= norm
+  dz /= norm
+
+  if view.safeDirMask != 0'u8:
+    var bestScore = -1e9
+    var bestX = dx
+    var bestZ = dz
+    for i, d in CompassDirVecs:
+      if (view.safeDirMask and (1'u8 shl i)) == 0'u8: continue
+      var score = d[0] * dx + d[1] * dz
+      # Strongly prefer centerline bridge directions that also have 2-block drop/lava clearance!
+      if (view.nearDropDirMask and (1'u8 shl i)) == 0'u8:
+        score += 0.35
+      if score > bestScore:
+        bestScore = score
+        bestX = d[0]
+        bestZ = d[1]
+    return radToDeg(arctan2(-bestX, bestZ)).float32
+  radToDeg(arctan2(-dx, dz)).float32
+
+proc applyLedgeGuard*(view: ActorView, input: var ActorInput) =
+  ## 20 Hz narrow-bridge & lava-ledge combat guard: forbids unsafe lateral strafing, disables edge jumps/sprints
+  ## on narrow bridges or lava ledges, sneaks near lethal drop edges so Minecraft's crouch-clamp prevents stepping off,
+  ## and steers forward/backpedal motion onto safe footing without throttling normal Overworld sprinting.
+  if view.inWater: return
+  if view.cliffDirMask == 0'u8 and not view.onNarrowLedge: return
+
+  # 1. Never strafe toward a 1-2 block drop-off or lava.
+  if abs(input.strafe) > 0.05'f32:
+    let sign = if input.strafe > 0.0'f32: 1.0 else: -1.0
+    if not isStrafeDirSafe(view, input.yaw, sign):
+      input.strafe = 0.0'f32
+
+  # 2. Immediately adjacent (1 block) to a cliff or lava drop-off: block stepping off, and crouch-clamp on narrow bridges/lava!
+  if view.cliffDirMask != 0'u8:
+    let fwdUnsafe = input.forward > 0.05'f32 and not isForwardDirSafe(view, input.yaw)
+    let backUnsafe = input.forward < -0.05'f32 and not isBackpedalDirSafe(view, input.yaw)
+    if view.onNarrowLedge or view.nearLava or fwdUnsafe or backUnsafe:
+      input.sneak = true
+      input.sprint = false
+      input.jump = false
+    if fwdUnsafe:
+      let yr = degToRad(input.yaw.float64)
+      let wantX = -sin(yr)
+      let wantZ = cos(yr)
+      if view.safeDirMask != 0'u8:
+        let safeYaw = chooseSafeDirectionYaw(view, wantX + view.ledgeCenterX * 0.6, wantZ + view.ledgeCenterZ * 0.6)
+        let syr = degToRad(safeYaw.float64)
+        let align = (-sin(syr)) * wantX + cos(syr) * wantZ
+        if align > -0.15:
+          input.yaw = safeYaw
+        else:
+          input.forward = 0.0'f32
+      else:
+        input.forward = 0.0'f32
+    elif backUnsafe:
+      input.forward = 0.0'f32
+  elif view.onNarrowLedge:
+    # Centerline of a narrow bridge: never jump while backpedaling or strafing, and sneak if backpedaling toward a 2-block drop.
+    if input.forward < -0.05'f32:
+      input.jump = false
+      let yr = degToRad(input.yaw.float64)
+      let bit = 1'u8 shl nearestCompassIdx(sin(yr), -cos(yr))
+      if (view.nearDropDirMask and bit) != 0'u8:
+        input.sneak = true
+        input.sprint = false

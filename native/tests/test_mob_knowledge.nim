@@ -50,6 +50,9 @@ proc main() =
   checkQuery("totem", "knowledge/mobs-and-combat.md#totem", "totem_of_undying")
   checkQuery("crossbow", "knowledge/mobs-and-combat.md#totem", "loyalty")
   checkQuery("cobweb", "knowledge/mobs-and-combat.md#totem", "slice")
+  checkQuery("nether bridge lava ledge", "knowledge/mobs-and-combat.md#narrow-bridges", "sneak=true")
+  checkQuery("loyalty trident in flight", "knowledge/mobs-and-combat.md#narrow-bridges", "tridentinflight")
+  checkQuery("ender pearl escape", "knowledge/mobs-and-combat.md#narrow-bridges", "ender_pearl")
 
   # Verify full bundled docs remain readable directly too.
   let combatDoc = readBundledDoc("mobs-and-combat")
@@ -57,6 +60,6 @@ proc main() =
   let spawnDoc = readBundledDoc("mob-spawning-and-lighting")
   doAssert spawnDoc.isSome and "perimeter_wall" in spawnDoc.get().content
 
-  echo "PASS mob knowledgebase retrieval (19/19 topics + bundled docs)"
+  echo "PASS mob knowledgebase retrieval (22/22 topics + bundled docs)"
 
 main()

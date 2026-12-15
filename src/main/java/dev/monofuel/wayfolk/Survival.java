@@ -45,6 +45,8 @@ import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
+import net.minecraft.world.entity.projectile.ThrownEnderpearl;
+import net.minecraft.world.entity.projectile.ThrownTrident;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArrowItem;
 import net.minecraft.world.item.AxeItem;
@@ -249,6 +251,9 @@ final class Survival {
         result.addProperty("hasHealingPotion", hasHealing);
         result.addProperty("hasRegenPotion", hasRegen);
         result.addProperty("hasLoyaltyTrident", hasLoyaltyTrident);
+        boolean tridentInFlight = !level.getEntitiesOfClass(ThrownTrident.class,
+            folk.getBoundingBox().inflate(36.0), t -> t.isAlive() && folk.equals(t.getOwner())).isEmpty();
+        result.addProperty("tridentInFlight", tridentInFlight);
         result.addProperty("wearingGold",PiglinAi.isWearingGold(folk));
         result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
         result.addProperty("dimension",level.dimension().location().toString());
@@ -606,6 +611,117 @@ final class Survival {
             result.addProperty("fired", true);
             result.addProperty("weapon", weaponKind);
             result.addProperty("distance", dist);
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    /** Throw a carried Ender Pearl toward verified solid non-lava ground for emergency escape (never in the End or at <= 6 HP). */
+    static String throwEnderPearl(FolkPlayer folk, String payload) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            if (level.dimension() == Level.END) {
+                throw new IllegalArgumentException("refusing blind ender pearl escape in the End");
+            }
+            if (folk.getHealth() <= 6.0f) {
+                throw new IllegalArgumentException("health too low to survive ender pearl landing damage");
+            }
+            if (folk.getCooldowns().isOnCooldown(Items.ENDER_PEARL)) {
+                throw new IllegalArgumentException("ender pearl on cooldown");
+            }
+            var inv = folk.getInventory();
+            int slot = -1;
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (inv.items.get(i).is(Items.ENDER_PEARL)) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) throw new IllegalArgumentException("not carrying an ender pearl");
+
+            BlockPos origin = folk.blockPosition();
+            Vec3 eye = folk.getEyePosition();
+            var nearbyHostiles = level.getEntitiesOfClass(LivingEntity.class, folk.getBoundingBox().inflate(12.0),
+                e -> e instanceof Enemy && e.isAlive());
+            BlockPos bestPos = null;
+            double bestScore = -1e9;
+            for (int dx = -10; dx <= 10; dx++) {
+                for (int dz = -10; dz <= 10; dz++) {
+                    double hd = Math.hypot(dx, dz);
+                    if (hd < 4.0 || hd > 10.5) continue;
+                    for (int dy = -2; dy <= 3; dy++) {
+                        BlockPos cand = origin.offset(dx, dy, dz);
+                        BlockPos below = cand.below();
+                        var belowSt = level.getBlockState(below);
+                        if (!belowSt.isSolid() || !belowSt.getFluidState().isEmpty()) continue;
+                        if (!level.getBlockState(cand).getCollisionShape(level, cand).isEmpty()) continue;
+                        if (!level.getBlockState(cand.above()).getCollisionShape(level, cand.above()).isEmpty()) continue;
+                        if (!level.getFluidState(cand).isEmpty() || !level.getFluidState(cand.above()).isEmpty()) continue;
+                        boolean lavaAdj = false;
+                        for (int lx = -1; lx <= 1 && !lavaAdj; lx++) {
+                            for (int lz = -1; lz <= 1 && !lavaAdj; lz++) {
+                                for (int ly = -1; ly <= 1 && !lavaAdj; ly++) {
+                                    if (level.getBlockState(cand.offset(lx, ly, lz)).is(Blocks.LAVA)) {
+                                        lavaAdj = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (lavaAdj) continue;
+                        Vec3 targetPt = new Vec3(cand.getX() + 0.5, cand.getY() + 0.4, cand.getZ() + 0.5);
+                        var hit = level.clip(new net.minecraft.world.level.ClipContext(
+                            eye, targetPt,
+                            net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                            net.minecraft.world.level.ClipContext.Fluid.NONE, folk));
+                        if (hit.getType() != net.minecraft.world.phys.HitResult.Type.MISS
+                                && hit.getLocation().distanceTo(targetPt) > 1.6) {
+                            continue;
+                        }
+                        double minHostile = 14.0;
+                        for (LivingEntity h : nearbyHostiles) {
+                            minHostile = Math.min(minHostile, h.distanceToSqr(targetPt.x, targetPt.y, targetPt.z));
+                        }
+                        double score = Math.sqrt(minHostile) * 2.0 + hd * 0.6 + dy * 0.8;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestPos = cand;
+                        }
+                    }
+                }
+            }
+            if (bestPos == null) throw new IllegalArgumentException("no safe solid landing spot for ender pearl");
+
+            double tdx = (bestPos.getX() + 0.5) - eye.x;
+            double tdz = (bestPos.getZ() + 0.5) - eye.z;
+            double horiz = Math.hypot(tdx, tdz);
+            double tdy = (bestPos.getY() + 0.35) - eye.y + horiz * 0.065;
+            float yaw = (float) Math.toDegrees(Math.atan2(-tdx, tdz));
+            float pitch = (float) Math.toDegrees(-Math.atan2(tdy, Math.max(0.01, horiz)));
+            folk.setYRot(yaw);
+            folk.setYHeadRot(yaw);
+            folk.setXRot(Math.max(-85f, Math.min(85f, pitch)));
+            if (folk.isUsingItem()) folk.stopUsingItem();
+
+            ItemStack stack = inv.getItem(slot);
+            ThrownEnderpearl pearl = new ThrownEnderpearl(level, folk);
+            pearl.setItem(stack.copyWithCount(1));
+            pearl.shootFromRotation(folk, folk.getXRot(), folk.getYRot(), 0.0F, 1.5F, 1.0F);
+            level.addFreshEntity(pearl);
+            folk.getCooldowns().addCooldown(Items.ENDER_PEARL, 20);
+            if (!folk.getAbilities().instabuild) {
+                stack.shrink(1);
+            }
+            folk.swing(InteractionHand.MAIN_HAND, true);
+            inv.setChanged();
+            result.addProperty("ok", true);
+            result.addProperty("thrown", true);
+            result.addProperty("x", bestPos.getX());
+            result.addProperty("y", bestPos.getY());
+            result.addProperty("z", bestPos.getZ());
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());

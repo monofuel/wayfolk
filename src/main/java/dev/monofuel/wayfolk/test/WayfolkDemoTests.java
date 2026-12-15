@@ -315,10 +315,13 @@ public final class WayfolkDemoTests {
                     }
                 }
             }
+            String taskState = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+            BlockPos folkPos = folk.blockPosition();
             Folks.despawn(helper.getLevel().getServer(), name);
             if (planksPlaced < 30 || tablesPlaced < 1 || furnacesPlaced < 1 || chestsPlaced < 1) {
                 helper.fail("crafting_building incomplete: planks=" + planksPlaced
-                    + " tables=" + tablesPlaced + " furnaces=" + furnacesPlaced + " chests=" + chestsPlaced);
+                    + " tables=" + tablesPlaced + " furnaces=" + furnacesPlaced + " chests=" + chestsPlaced
+                    + " pos=" + folkPos + " site=" + site + " task=" + taskState);
                 return;
             }
             helper.succeed();

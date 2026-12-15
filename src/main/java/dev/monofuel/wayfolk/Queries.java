@@ -109,6 +109,8 @@ public final class Queries {
                     result=Survival.tossAtEntity(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("throwEnderEye")) {
                     result=Survival.throwEnderEye(folk);
+                } else if (folk != null && q.getKind().equals("throwEnderPearl")) {
+                    result=Survival.throwEnderPearl(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("trackEnderEye")) {
                     result=Survival.trackEnderEye(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("endPortalState")) {

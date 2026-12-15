@@ -51,6 +51,10 @@ proc handleExtinguishReply*(task: var BotTask, view: ActorView, kind, reply: str
     task.extDidEat = true
     task.extPhase = exPoll
 
+  of exThrowPearl:
+    task.extDidPearl = true
+    task.extPhase = exPoll
+
   of exDrinkFireRes:
     finishExtinguish(task, true, "Drank Fire Resistance to survive fire.")
 
@@ -153,7 +157,13 @@ proc stepExtinguish*(task: var BotTask, view: ActorView, input: var ActorInput,
     finishExtinguish(task, true, "Fire survival reflex finished.")
     return
 
-  # Always flee out of active lava or fire blocks first.
+  # Always flee out of active lava or fire blocks first (or Ender Pearl to safe solid ground if cornered in lava!).
+  if view.inLava and (not task.extDidPearl) and view.health > 6.5'f32 and view.findSlot("ender_pearl") >= 0 and
+      (view.safeDirMask == 0'u8 or view.blocked or view.health <= 13.0'f32):
+    task.status = "throwing Ender Pearl out of lava onto safe ground"
+    task.extPhase = exThrowPearl
+    outQuery = some(BotQueryReq(kind: "throwEnderPearl", payload: "{}", radius: 0))
+    return
   if view.inLava or view.inFire:
     let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: 1.0
     let fz = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelZ else: 0.0
@@ -166,6 +176,9 @@ proc stepExtinguish*(task: var BotTask, view: ActorView, input: var ActorInput,
   case task.extPhase
   of exPoll:
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
+
+  of exThrowPearl:
+    outQuery = some(BotQueryReq(kind: "throwEnderPearl", payload: "{}", radius: 0))
 
   of exEatFood:
     let req = if task.eatPrefer != "": %*{"prefer": task.eatPrefer} else: %*{}
