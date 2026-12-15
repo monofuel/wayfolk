@@ -18,7 +18,7 @@ const
     "cooked_chicken", "cooked_rabbit", "baked_potato", "bread", "golden_carrot", "pumpkin_pie"
   ]
   UpkeepWoodKinds = ["oak", "spruce", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
-  UpkeepIronArmorReserve = 4
+  UpkeepIronArmorReserve = 2
   UpkeepFoodReserve = 4
   UpkeepTorchReserve = 4
   UpkeepArrowReserve = 4
@@ -493,26 +493,44 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         carrySticks >= needAmt
 
     var kitItemsAdded = 0
+    var carryDiamond = view.countCarried("diamond")
 
-    # 5a. Melee weapon (only if not already carrying a healthy stone/iron/diamond/netherite weapon).
+    # 5a. Melee weapon progression: upgrade stone -> iron -> diamond as materials become available
+    # (never downgrading existing enchanted or superior gear).
     let curHealthyWepTier = if task.upkeepHasGearAudit: task.upkeepHealthyWeaponTier else: bestCarriedWeaponTier(view)
-    if curHealthyWepTier < 2:
+    if curHealthyWepTier < 4:
       var gotWeapon = false
-      for readyWep in ["netherite_sword", "diamond_sword", "iron_sword", "stone_sword"]:
-        if pullWithReserve(readyWep, 1, 0) > 0:
+      if curHealthyWepTier < 4 and pullWithReserve("netherite_sword", 1, 0) > 0:
+        gotWeapon = true
+        inc kitItemsAdded
+      elif curHealthyWepTier < 4 and pullWithReserve("diamond_sword", 1, 0) > 0:
+        gotWeapon = true
+        inc kitItemsAdded
+      elif curHealthyWepTier < 4 and carryDiamond + totalInChests("diamond") >= 5 and ensureSticks(1):
+        if carryDiamond < 2:
+          carryDiamond += pullWithReserve("diamond", 2 - carryDiamond, 0)
+        if carryDiamond >= 2:
+          carryDiamond -= 2
+          carrySticks -= 1
+          task.craftQueue.add ("diamond_sword", 1)
           gotWeapon = true
           inc kitItemsAdded
-          break
-      if not gotWeapon:
-        if carryIron + totalInChests("iron_ingot") >= 2 and ensureSticks(1):
-          if carryIron < 2:
-            carryIron += pullWithReserve("iron_ingot", 2 - carryIron, 0)
-          if carryIron >= 2:
-            carryIron -= 2
-            carrySticks -= 1
-            task.craftQueue.add ("iron_sword", 1)
-            gotWeapon = true
-            inc kitItemsAdded
+      elif curHealthyWepTier < 3 and pullWithReserve("iron_sword", 1, 0) > 0:
+        gotWeapon = true
+        inc kitItemsAdded
+      elif curHealthyWepTier < 3 and carryIron + totalInChests("iron_ingot") >= 2 and ensureSticks(1):
+        if carryIron < 2:
+          carryIron += pullWithReserve("iron_ingot", 2 - carryIron, 0)
+        if carryIron >= 2:
+          carryIron -= 2
+          carrySticks -= 1
+          task.craftQueue.add ("iron_sword", 1)
+          gotWeapon = true
+          inc kitItemsAdded
+      elif curHealthyWepTier < 2:
+        if pullWithReserve("stone_sword", 1, 0) > 0:
+          gotWeapon = true
+          inc kitItemsAdded
         elif carryCobble + max(0, totalInChests("cobblestone") - 4) >= 2 and ensureSticks(1):
           if carryCobble < 2:
             carryCobble += pullWithReserve("cobblestone", 2 - carryCobble, 4)
@@ -525,6 +543,19 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       if gotWeapon and task.upkeepWornWeaponSlot >= 0:
         task.upkeepNeedSwapFreshWeapon = true
         task.upkeepNeedEquip = true
+
+    # 5a2. Diamond pickaxe progression when >= 3 diamonds are stocked.
+    if view.countCarried("diamond_pickaxe") == 0 and view.countCarried("netherite_pickaxe") == 0:
+      if pullWithReserve("diamond_pickaxe", 1, 0) > 0:
+        inc kitItemsAdded
+      elif carryDiamond + totalInChests("diamond") >= 3 and ensureSticks(2):
+        if carryDiamond < 3:
+          carryDiamond += pullWithReserve("diamond", 3 - carryDiamond, 0)
+        if carryDiamond >= 3:
+          carryDiamond -= 3
+          carrySticks -= 2
+          task.craftQueue.add ("diamond_pickaxe", 1)
+          inc kitItemsAdded
 
     # 5b. Offhand shield (equip if missing, or replace a nearly-broken unenchanted shield).
     let needShield = (task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand) or
@@ -547,37 +578,55 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepNeedEquip = true
           inc kitItemsAdded
 
-    # 5c. Baseline iron armor for empty/weak/nearly-broken unenchanted slots (strictly preserving ALL enchanted gear!).
+    # 5c. Armor progression: iron armor first, upgrading to diamond when surplus diamonds exist
+    # (strictly preserving ALL enchanted gear!).
     const armorOrder = [
       (1, "chestplate", 8),
       (2, "leggings", 7),
       (0, "helmet", 5),
       (3, "boots", 4)
     ]
-    for (slotIdx, piece, ironCost) in armorOrder:
+    for (slotIdx, piece, cost) in armorOrder:
       if task.upkeepArmorEnchanted[slotIdx]:
         continue
-      if task.upkeepArmorTier[slotIdx] >= 3 and not task.upkeepArmorWorn[slotIdx]:
+      let curTier = task.upkeepArmorTier[slotIdx]
+      let worn = task.upkeepArmorWorn[slotIdx]
+      if curTier >= 4 and not worn:
         continue
       let hasReadyArmor = if task.upkeepHasGearAudit: task.upkeepHasHealthyArmor[slotIdx]
         else: hasCarriedArmorForSlot(view, slotIdx)
-      if hasReadyArmor:
+      if curTier < 3 and hasReadyArmor:
         task.upkeepNeedEquip = true
         inc kitItemsAdded
         continue
       var pulledReady = false
-      for mat in ["netherite_", "diamond_", "iron_"]:
+      for mat in ["netherite_", "diamond_"]:
         if pullWithReserve(mat & piece, 1, 0) > 0:
           task.upkeepNeedEquip = true
           inc kitItemsAdded
           pulledReady = true
           break
       if pulledReady: continue
-      if carryIron + max(0, totalInChests("iron_ingot") - UpkeepIronArmorReserve) >= ironCost:
-        if carryIron < ironCost:
-          carryIron += pullWithReserve("iron_ingot", ironCost - carryIron, UpkeepIronArmorReserve)
-        if carryIron >= ironCost:
-          carryIron -= ironCost
+      if (curTier < 4 or worn) and carryDiamond + totalInChests("diamond") >= cost + 3:
+        if carryDiamond < cost:
+          carryDiamond += pullWithReserve("diamond", cost - carryDiamond, 3)
+        if carryDiamond >= cost:
+          carryDiamond -= cost
+          task.craftQueue.add ("diamond_" & piece, 1)
+          task.upkeepNeedEquip = true
+          inc kitItemsAdded
+          continue
+      if curTier >= 3 and not worn:
+        continue
+      if pullWithReserve("iron_" & piece, 1, 0) > 0:
+        task.upkeepNeedEquip = true
+        inc kitItemsAdded
+        continue
+      if carryIron + max(0, totalInChests("iron_ingot") - UpkeepIronArmorReserve) >= cost:
+        if carryIron < cost:
+          carryIron += pullWithReserve("iron_ingot", cost - carryIron, UpkeepIronArmorReserve)
+        if carryIron >= cost:
+          carryIron -= cost
           task.craftQueue.add ("iron_" & piece, 1)
           task.upkeepNeedEquip = true
           inc kitItemsAdded

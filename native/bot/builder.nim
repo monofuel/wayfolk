@@ -252,10 +252,18 @@ proc isHazardFluid(name: string): bool =
   ## Identify water/lava/crop blocks that shouldn't be built on top of.
   name in ["water", "lava", "flowing_water", "flowing_lava", "ice", "farmland", "wheat", "carrots", "potatoes", "beetroots"]
 
+proc isTreeTrunk(name: string): bool =
+  ## Identify solid natural tree trunks/roots so buildings never clip standing trees.
+  name.endsWith("_log") or name.endsWith("_wood") or name.endsWith("_stem") or
+    name in ["mangrove_roots", "muddy_mangrove_roots"]
+
+proc isSoftFoliage(name: string): bool =
+  ## Identify hanging leaves, vines, or bamboo that can be cleared cleanly on swamp/forest sites.
+  name.endsWith("_leaves") or name in ["vine", "bamboo"]
+
 proc isTreeBlock(name: string): bool =
-  ## Identify natural tree trunks, leaves, roots, and vines so buildings never clip trees.
-  name.endsWith("_log") or name.endsWith("_leaves") or name.endsWith("_wood") or
-    name.endsWith("_stem") or name in ["mangrove_roots", "muddy_mangrove_roots", "vine", "bamboo"]
+  ## Identify natural tree trunks, leaves, roots, and vines so buildings prefer tree-free clearings first.
+  isTreeTrunk(name) or isSoftFoliage(name)
 
 proc isRoadSurface(name: string): bool =
   ## Identify common Minecraft road/path surface blocks.
@@ -304,7 +312,10 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
   var bestRoadConn: seq[BlockPos]
   var foundAny = false
 
-  for maxSlope in [2, 3]:
+  # Pass 1-2: prefer clean open meadows with zero foliage; Pass 3: allow overhanging swamp/forest
+  # leaves & vines (automatically cleared in bsSurveySite) while still strictly protecting all
+  # buildings, crops/farmland, water/lava, roads, and solid tree trunks.
+  for (maxSlope, allowFoliage) in [(2, false), (3, false), (3, true)]:
     if foundAny: break
     for ox in (ax - 13) .. (ax + 13 - baseBp.width):
       for oz in (az - 13) .. (az + 13 - baseBp.depth):
@@ -312,7 +323,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
         var minGround = 99999
         var maxGround = -99999
         var clearPenalty = 0
-        # Reject footprint + 1-block margin touching existing buildings or trees,
+        # Reject footprint + 1-block margin touching existing buildings, crops, or tree trunks,
         # and never build on top of water, crops, or an existing road.
         for dx in -1 .. baseBp.width:
           if blocked: break
@@ -321,9 +332,15 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             for y in (ay - 3) .. (ay + 6):
               let b = blocks.getOrDefault((ox + dx, y, oz + dz))
               if b == "": continue
-              if isBuildingBlock(b) or isTreeBlock(b) or isCropOrFarmBlock(b):
+              if isBuildingBlock(b) or isCropOrFarmBlock(b) or isTreeTrunk(b):
                 blocked = true
                 break
+              if isSoftFoliage(b):
+                if not allowFoliage:
+                  blocked = true
+                  break
+                elif inside:
+                  inc clearPenalty
               if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz)):
                 blocked = true
                 break
@@ -364,7 +381,8 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
               break
             for y in originY .. (originY + 3):
               let b = blocks.getOrDefault((wx, y, wz))
-              if isBuildingBlock(b) or isTreeBlock(b) or isHazardFluid(b) or isCropOrFarmBlock(b):
+              if isBuildingBlock(b) or isTreeTrunk(b) or isHazardFluid(b) or isCropOrFarmBlock(b) or
+                  ((not allowFoliage) and isSoftFoliage(b)):
                 apronBad = true
                 break
             if apronBad: break

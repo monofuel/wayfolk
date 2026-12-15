@@ -263,7 +263,9 @@ local IDLE_ACTIONS = {
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
-  stockpile_resources = "Proactively stockpile vital resources into the enclosed Stone Vault when base reserves are low: smelts raw iron, mines iron (target 48+) and diamonds (target 32+ for armor/gear), mines coal/charcoal for torches, or chops wood. Optional name ('diamond', 'iron', 'coal', 'wood').",
+  stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
+  build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, perimeter_wall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
+  build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, or lay_rails) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
   rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
@@ -663,6 +665,20 @@ local function dispatchIdleChoice(choice, args)
       bot.village_road(v.x, v.z)
       started = true
     end
+  elseif choice == "build_building" then
+    local bkind = tostring(args.building or args.name or "stone_storage_hall"):lower():gsub("%s+", "_")
+    if args.x and args.y and args.z then
+      bot.build_near(bkind, args.x, args.y, args.z)
+    else
+      bot.build(bkind)
+    end
+    started = true
+  elseif choice == "build_farm" then
+    local fx = args.x or math.floor(me.x or 0)
+    local fy = args.y or math.floor(me.y or 64)
+    local fz = args.z or math.floor(me.z or 0)
+    bot.build_farm(fx, fy, fz)
+    started = true
   elseif choice == "stockpile_resources" then
     local stock = idleLastStock or {}
     local want = tostring(args.name or ""):lower():gsub("%s+", "_")
@@ -671,11 +687,12 @@ local function dispatchIdleChoice(choice, args)
     local ironIngots = bot.count("iron_ingot") + (stock.iron_ingot or 0)
     local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
     local logs, planks = totalLogsAndPlanks(stock)
+    local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
     if want == "diamond" or want == "diamonds" then
       bot.mine_resource("diamond", 6)
       started = true
     elseif want == "iron" then
-      if rawIron >= 8 then
+      if rawIron >= 6 then
         bot.smelt("iron_ingot", math.min(16, rawIron))
       else
         bot.mine_resource("iron", 12)
@@ -687,13 +704,18 @@ local function dispatchIdleChoice(choice, args)
     elseif want == "wood" or want == "logs" then
       bot.harvest_trees(12, "", "")
       started = true
-    elseif rawIron >= 8 and ironIngots < 48 then
+    elseif rawIron >= 6 and ironIngots < 32 then
       bot.smelt("iron_ingot", math.min(16, rawIron))
       started = true
-    elseif (ironIngots + rawIron) < 48 then
+    elseif hasIronPick and (ironIngots + rawIron) >= 10 and diamonds < 16 then
+      -- Don't hoard 48 iron forever before ever touching diamonds: once we have an iron pickaxe and
+      -- solid iron reserves, push straight into the Diamond Age!
+      bot.mine_resource("diamond", 6)
+      started = true
+    elseif (ironIngots + rawIron) < 32 then
       bot.mine_resource("iron", 12)
       started = true
-    elseif diamonds < 32 then
+    elseif diamonds < 24 then
       bot.mine_resource("diamond", 6)
       started = true
     elseif coalTotal < 24 then
@@ -785,17 +807,40 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
   local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
 
-  -- Proactive combat readiness at base: if unarmed or missing a shield and supplies exist in chests, kit up via base_upkeep.
-  local hasMelee = (bot.count("netherite_sword") + bot.count("diamond_sword") + bot.count("iron_sword")
-    + bot.count("stone_sword") + bot.count("netherite_axe") + bot.count("diamond_axe") + bot.count("iron_axe")) > 0
+  -- Proactive combat & tech progression at base: upgrade stone -> iron -> diamond sword, shield,
+  -- diamond pickaxe, and armor via base_upkeep as soon as iron/diamonds are available.
+  local hasIronOrBetterWep = (bot.count("netherite_sword") + bot.count("diamond_sword") + bot.count("iron_sword")
+    + bot.count("netherite_axe") + bot.count("diamond_axe")) > 0
+  local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasShield = me.hasShieldOffhand or (bot.count("shield") > 0)
-  local chestReady = ((stock.iron_ingot or 0) >= 3 or (stock.iron_sword or 0) > 0 or (stock.shield or 0) > 0 or (stock.stone_sword or 0) > 0)
-  if ((not hasMelee) or (not hasShield)) and chestReady and ready("base_upkeep", 2400) then
+  local ironIngotTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0)
+  local needsKitUpgrade = ((not hasIronOrBetterWep) and ironIngotTotal >= 2)
+    or ((not hasShield) and ironIngotTotal >= 1)
+    or ((not hasDiamondPick) and diamonds >= 3)
+    or (ironIngotTotal >= 8)
+  if needsKitUpgrade and ready("base_upkeep", 2400) then
     return "base_upkeep", {}
   end
 
-  -- Proactively stockpile diamonds, iron, and coal/fuel when reserves are low!
-  if (diamonds < 28 or ironTotal < 40 or rawIron >= 12 or coalTotal < 16) and ready("stockpile_resources", 9600) then
+  -- Visible base expansion milestones (stone storage hall, perimeter wall, watchtower) when supplies exist.
+  local milestones = memory.get("base_milestones") or {}
+  local cobbleAvail = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
+  if (not milestones.stone_storage_hall) and cobbleAvail >= 96 and ready("build_building", 4800) then
+    return "build_building", { building = "stone_storage_hall" }
+  end
+  if (not milestones.watchtower) and cobbleAvail >= 48 and logs >= 12 and ready("build_building", 4800) then
+    return "build_building", { building = "watchtower" }
+  end
+
+  -- Push real survival tech progression: smelt raw iron -> mine diamonds once iron pickaxe is ready -> stock iron/coal.
+  local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
+  if rawIron >= 6 and ready("smelt_item", 1800) then
+    return "smelt_item", { name = "iron_ingot", count = math.min(16, rawIron) }
+  end
+  if hasIronPick and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
+    return "stockpile_resources", { name = "diamond" }
+  end
+  if (ironTotal < 32 or diamonds < 24 or coalTotal < 16) and ready("stockpile_resources", 4800) then
     return "stockpile_resources", {}
   end
 
@@ -892,16 +937,39 @@ local function startIdleDecision(stock)
     and string.format(" Your persona is %s (%s). Idle preference: %s", activePersona.label, activePersona.voice, activePersona.idleBias)
     or ""
 
+  local milestones = memory.get("base_milestones") or {}
+  local msDone = {}
+  for k, v in pairs(milestones) do if v then msDone[#msDone + 1] = tostring(k) end end
+  table.sort(msDone)
+  local msText = (#msDone > 0) and table.concat(msDone, ", ") or "none yet"
+  local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
+  local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
+  local hasIronOrBetterSword = (bot.count("iron_sword") + bot.count("diamond_sword") + bot.count("netherite_sword")) > 0
+  local nextGoal = "expand base landmarks or gather surplus resources"
+  if rawIronTotal >= 6 then
+    nextGoal = "smelt raw_iron into iron_ingot (smelt_item)"
+  elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) or ironTotal >= 8 then
+    nextGoal = "run base_upkeep to craft & equip iron/diamond sword, diamond pickaxe, and armor"
+  elseif (not milestones.stone_storage_hall) and (cobbleTotal + stoneBricksTotal) >= 96 then
+    nextGoal = "expand base by building a stone_storage_hall (build_building)"
+  elseif hasIronPick and diamondTotal < 16 then
+    nextGoal = "mine diamonds for diamond tools & armor (stockpile_resources name='diamond')"
+  elseif ironTotal < 24 then
+    nextGoal = "mine iron for armor & tools (stockpile_resources name='iron')"
+  elseif not milestones.watchtower and cobbleTotal >= 48 then
+    nextGoal = "build a base watchtower (build_building building='watchtower')"
+  end
+
   local context = string.format(
     "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
-    "Carried tools: %s. " ..
+    "Carried tools: %s. Completed base milestones: %s. NEXT SURVIVAL PROGRESSION PRIORITY: %s. " ..
     "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
-    "Pick ONE fun, realistic idle activity via game_action that fits your persona, idle mood (when diamonds<32 or iron<48 or coal<24, stockpile_resources keeps our enclosed Stone Vault stocked; when creative or unhinged and supplies allow, mix in start_project / advance_project for landmarks!), " ..
-    "memories, and base needs—or pick 'rest' to pause naturally. Do NOT craft duplicate tools you already carry, do NOT craft fishing_rod when string<2, and do NOT smelt charcoal when coal>=48. Avoid repeating the exact same chore back-to-back.",
+    "Actively advance survival progression (iron armor & sword -> stone_storage_hall -> diamonds & diamond tools/armor -> watchtower/enchanting/Nether!) rather than only strolling or doing tiny chores. " ..
+    "Pick ONE concrete idle activity via game_action that advances progression, base expansion, or food/safety. Do NOT craft duplicate tools you already carry, do NOT craft fishing_rod when string<2, and do NOT smelt charcoal when coal>=48. Avoid repeating the exact same chore back-to-back.",
     me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, projText, lmText, memText, chatText, villageText, histText
+    toolsText, msText, nextGoal, projText, lmText, memText, chatText, villageText, histText
   )
   local key = "agent:idle:" .. tostring(tick)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
@@ -909,7 +977,7 @@ local function startIdleDecision(stock)
   local offered = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
-  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, stockpile_resources = true }
+  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
     if tick >= blockedUntil and name ~= "rest" then
@@ -1901,6 +1969,21 @@ function on_task_done(kind, ok, message)
       bot.sleep_bed()
       log("safety: retrying sleep now that nearby monsters are cleared")
       return
+    end
+  end
+  -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
+  if ok and type(message) == "string" then
+    if kind == "tkBuild" and message:find("Finished building", 1, true) then
+      local bname = message:match("Finished building%s+([%w_]+)")
+      if bname and bname ~= "" then
+        local ms = memory.get("base_milestones") or {}
+        ms[bname] = true
+        memory.set("base_milestones", ms)
+      end
+    elseif kind == "tkBuildRoad" and message:find("9x9 farm", 1, true) then
+      local ms = memory.get("base_milestones") or {}
+      ms.farm_9x9 = true
+      memory.set("base_milestones", ms)
     end
   end
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
