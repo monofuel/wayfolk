@@ -610,9 +610,14 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         transitionToSurfaceReturn(task, view)
       elif task.mineUnderground:
         if floor(view.y).int > task.mineTargetY + 4:
-          # No exposed surface ore — dig a safe lit 1x3 staircase down to target ore depth!
-          task.minePhase = mnPickShaft
-          task.status = &"picking a safe mine entrance to dig down to Y={task.mineTargetY} for {task.mineDropItem}"
+          # First look for a player-labeled "Mine" sign nearby before picking/digging a shaft!
+          if not task.mineSignChecked:
+            task.mineSignChecked = true
+            task.minePhase = mnFindMineSign
+            task.status = &"checking for a labeled Mine sign for {task.mineDropItem}"
+          else:
+            task.minePhase = mnPickShaft
+            task.status = &"picking a safe mine entrance to dig down to Y={task.mineTargetY} for {task.mineDropItem}"
         else:
           # Already at ore depth — immediately scan for nearest vein/library to steer straight toward it!
           task.mineWaypoints = @[(floor(view.x).int, floor(view.y).int, floor(view.z).int)]
@@ -662,6 +667,50 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.nav = initNav(target.x.float64 + 0.5, target.y.float64, target.z.float64 + 0.5, 3.2)
       task.status = &"mining {task.mineDropItem}"
       task.minePhase = mnWalk
+
+  of mnFindMineSign:
+    task.candidates.setLen(0)
+    task.candidateIdx = 0
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for row in doc["rows"]:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          if abs(p.y - floor(view.y).int) <= 12:
+            task.candidates.add p
+            if task.candidates.len >= 16: break
+    except CatchableError:
+      discard
+    if task.candidates.len > 0:
+      task.minePhase = mnReadMineSign
+    else:
+      task.minePhase = mnPickShaft
+
+  of mnReadMineSign:
+    var matchedMine = false
+    try:
+      let doc = parseJson(reply)
+      var text = ""
+      for side in ["front", "back"]:
+        if doc{side} != nil and doc[side].kind == JArray:
+          for ln in doc[side]:
+            text.add " " & ln.getStr().toLowerAscii()
+      let clean = text.strip()
+      if ("mine" in clean and "minecart" notin clean) or "quarry" in clean:
+        matchedMine = true
+    except CatchableError:
+      discard
+    if matchedMine and task.candidateIdx < task.candidates.len:
+      let sp = task.candidates[task.candidateIdx]
+      # Walk directly to the signed mineshaft entrance, then run mnPickShaft there to descend its existing stairs!
+      task.mineWaypoints.setLen(0)
+      task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 2.5)
+      task.minePhase = mnWalkShaft
+      task.status = &"heading to signed mine entrance at ({sp.x}, {sp.y}, {sp.z})"
+    else:
+      inc task.candidateIdx
+      if task.candidateIdx >= task.candidates.len:
+        task.minePhase = mnPickShaft
 
   of mnPickShaft:
     let blocks = parseRegionMap(reply)
@@ -1433,6 +1482,17 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     aimAt(view, tx.float64 + 0.5, ty.float64 + 0.1, tz.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": "torch"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of mnFindMineSign:
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "*_sign", radius: 48))
+
+  of mnReadMineSign:
+    if task.candidateIdx >= task.candidates.len:
+      task.minePhase = mnPickShaft
+      return
+    let sp = task.candidates[task.candidateIdx]
+    let req = %*{"x": sp.x, "y": sp.y, "z": sp.z}
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $req, radius: 0))
 
   of mnPickShaft:
     let bx = floor(view.x).int

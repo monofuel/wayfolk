@@ -208,9 +208,10 @@ proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string
     var sc = 1
     if valuable and isVaultChest(c): sc = 160
     elif labelMatchesCategory(c.labels, cat): sc = 100
-    elif c.items.getOrDefault(item) > 0: sc = 70
+    elif c.labels.len == 0 and c.items.getOrDefault(item) > 0: sc = 70
     elif labelMatchesCategory(c.labels, "Misc"): sc = 40
-    elif c.labels.len == 0: sc = 20
+    elif c.labels.len == 0: sc = 25
+    elif c.labels.len > 0: sc = -10  # Never dump items into a chest explicitly labeled for another category!
     if sc > bestScore:
       bestScore = sc
       result = some(c.pos)
@@ -263,17 +264,60 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       task.upkeepPhase = ukWalkDropoff
       return
 
-  # 2. Label unlabeled non-empty chests (auto-withdrawing or crafting wooden signs if needed).
+  # 1b. Also migrate obviously misplaced items out of mismatched labeled chests (e.g. cobble/ores/wheat
+  #     stuck in a "Wood" chest, or copper/coal stuck in "Food & Crops") into matching category/Vault chests.
+  if task.upkeepSortedItems < 256:
+    for i in 0 ..< task.chests.len:
+      let src = task.chests[i]
+      if src.labels.len == 0 or isDropoffChest(src) or isVaultChest(src): continue
+      for item, avail in src.items:
+        if avail <= 0: continue
+        let cat = classifyItemCategory(item)
+        if labelMatchesCategory(src.labels, cat) or labelMatchesCategory(src.labels, "Misc"): continue
+        let dest = findSortDestination(task.chests, src.pos, item)
+        if dest.isNone: continue
+        # Only migrate when the destination is genuinely better (matching label, Vault, or unlabeled).
+        var destMatches = false
+        for dc in task.chests:
+          if dc.pos == dest.get():
+            destMatches = (isValuableItem(item) and isVaultChest(dc)) or labelMatchesCategory(dc.labels, cat) or dc.labels.len == 0
+            break
+        if not destMatches: continue
+        let take = min(64, avail)
+        task.targetChest = some(src.pos)
+        task.upkeepSortDest = dest
+        task.upkeepSortItem = item
+        task.upkeepSortCount = take
+        task.nav = initNav(src.pos.x.float64 + 0.5, src.pos.y.float64, src.pos.z.float64 + 0.5, 3.0)
+        task.status = &"moving misplaced {take} {item} out of labeled chest"
+        task.upkeepPhase = ukWalkDropoff
+        return
+
+  # 2. Label unlabeled chests (designating a "Dropoff" inbox first when >=3 chests exist and none is Dropoff).
+  var hasAnyDropoff = false
+  for c in task.chests:
+    if isDropoffChest(c):
+      hasAnyDropoff = true
+      break
   var unlabeledIdx = -1
   var unlabeledCat = ""
-  for i in 0 ..< task.chests.len:
-    let p = task.chests[i].pos
-    if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
-    let cat = inferChestCategory(task.chests[i].items)
-    if cat == "": continue
-    unlabeledIdx = i
-    unlabeledCat = cat
-    break
+  if not hasAnyDropoff and task.chests.len >= 3:
+    for i in 0 ..< task.chests.len:
+      let p = task.chests[i].pos
+      if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
+      if task.chests[i].items.len == 0:
+        unlabeledIdx = i
+        unlabeledCat = "Dropoff"
+        break
+  if unlabeledIdx < 0:
+    for i in 0 ..< task.chests.len:
+      let p = task.chests[i].pos
+      if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
+      let cat = inferChestCategory(task.chests[i].items)
+      if cat == "": continue
+      unlabeledIdx = i
+      unlabeledCat = cat
+      break
 
   if unlabeledIdx >= 0:
     var carriedSign = ""
@@ -784,6 +828,45 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.status = &"stashing {stashAmt} {stashItem} into base chest"
           task.upkeepPhase = ukWalkSortChest
           return
+
+  # 5h. Auto-bake bread from surplus wheat (keep >=12 wheat reserve in chests for breeding livestock).
+  if not task.upkeepBreadChecked and task.chests.len > 0:
+    task.upkeepBreadChecked = true
+    var totalWheat = view.countCarried("wheat")
+    var totalBread = view.countCarried("bread")
+    for c in task.chests:
+      totalWheat += c.items.getOrDefault("wheat")
+      totalBread += c.items.getOrDefault("bread")
+    if totalWheat >= 24 and totalBread < 16:
+      let loaves = min(8, min((totalWheat - 12) div 3, 16 - totalBread))
+      let needWheat = max(0, loaves * 3 - view.countCarried("wheat"))
+      if loaves > 0:
+        task.withdrawQueue.setLen(0)
+        task.craftQueue.setLen(0)
+        var remW = needWheat
+        for i in 0 ..< task.chests.len:
+          if remW <= 0: break
+          let avail = task.chests[i].items.getOrDefault("wheat")
+          if avail > 0:
+            let take = min(remW, avail)
+            addCoalescedWithdraw(task.withdrawQueue, task.chests[i].pos, "wheat", take)
+            task.chests[i].items["wheat"] = avail - take
+            remW -= take
+        if remW == 0:
+          task.craftQueue.add ("bread", loaves)
+          task.upkeepCraftPurpose = "bread"
+          task.upkeepDoneNotes.add &"baked {loaves} bread from surplus wheat"
+          if task.withdrawQueue.len > 0:
+            let w = task.withdrawQueue[0]
+            task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+            task.status = &"fetching {w.count} wheat to bake bread"
+            task.upkeepPhase = ukWalkWithdrawSign
+            return
+          else:
+            task.tablePos = none(BlockPos)
+            task.status = "finding crafting table to bake bread"
+            task.upkeepPhase = ukFindTable
+            return
 
   # 6. Close any wooden base doors left open nearby (excluding plate-controlled doors).
   while task.upkeepOpenDoors.len > 0:

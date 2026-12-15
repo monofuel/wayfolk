@@ -266,6 +266,7 @@ type
   MinePhase* = enum
     mnCheckChests, mnWalkChest, mnWithdraw, mnFindTable, mnWalkTable, mnCraftPick,
     mnScan, mnInspect, mnWalk, mnMine, mnPickup, mnCaveTorch,
+    mnFindMineSign, mnReadMineSign,
     mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
     mnShaftStep, mnShaftTorch, mnShaftDropJunk, mnBranchScan, mnReturnSurface,
     mnFindChestOut, mnWalkChestOut, mnDepositOut
@@ -317,6 +318,7 @@ type
     mineGained*: int
     mineStartCount*: int
     mineScanIdx*: int
+    mineSignChecked*: bool
     mineMinTier*: int
     mineTargetY*: int
     mineUnderground*: bool
@@ -439,6 +441,7 @@ type
     upkeepStashSkipped*: seq[string]
     upkeepSignChecked*: bool
     upkeepKitChecked*: bool
+    upkeepBreadChecked*: bool
     upkeepArmorTier*: array[4, int]
     upkeepArmorEnchanted*: array[4, bool]
     upkeepArmorWorn*: array[4, bool]

@@ -483,6 +483,8 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     var best: Option[BlockPos]
     var bestScore = 1e18
     let isValuable = task.targetItem in ["iron_ingot", "gold_ingot", "diamond", "emerald", "netherite_scrap"]
+    let isFoodOut = task.targetItem in ["cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
+      "cooked_cod", "cooked_salmon", "baked_potato", "cooked_rabbit", "dried_kelp"]
     try:
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
@@ -496,17 +498,24 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             for l in c["labels"]:
               let low = l.getStr().toLowerAscii()
               if low.len > 0: hasLabel = true
-              if isValuable:
+              if isFoodOut:
+                if "food" in low or "crop" in low or "farm" in low:
+                  bonus = min(bonus, -80.0)
+                elif "wood" in low or "ore" in low or "stone" in low or "vault" in low or "tool" in low:
+                  bonus = max(bonus, 90.0)
+              elif isValuable:
                 if "vault" in low or "valuab" in low or "diamond" in low:
                   bonus = min(bonus, -120.0)
                 elif "ore" in low or "mineral" in low or "metal" in low:
                   bonus = min(bonus, -60.0)
-                elif "dropoff" in low or "drop off" in low or "dump" in low:
-                  bonus = max(bonus, 60.0)
+                elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "dropoff" in low or "drop off" in low or "dump" in low:
+                  bonus = max(bonus, 90.0)
               elif "dropoff" in low or "drop off" in low or "dump" in low:
                 bonus = max(bonus, 40.0)
               elif "ore" in low or "stone" in low or "building" in low:
-                bonus = min(bonus, -20.0)
+                bonus = min(bonus, -35.0)
+              elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "tool" in low:
+                bonus = max(bonus, 90.0)
           if isValuable and not hasLabel:
             bonus += 25.0
           let sc = d + bonus
