@@ -94,6 +94,7 @@ local idleTriggerNow = false
 local idleLastStock = {}
 local idleCurrentChoice = nil
 local returnHomeHops = 0
+local returnHomeRot = 0
 
 -- Guided VR tour state (stop-by-stop walking tour waiting for guest at each landmark)
 local tourState = nil
@@ -2124,21 +2125,30 @@ function on_task_done(kind, ok, message)
       end
     end
     -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or herding) drifted >30 blocks
-    -- from cfg.home, chain bounded 24-block hops back toward base before picking another idle activity.
-    local chainReturn = (kind == "tkGoto" and finishedChoice == "return_home" and ok and returnHomeHops < 6)
-    if (kind ~= "tkGoto" or chainReturn) and (not me.inWater) and (not me.nonOverworld) then
+    -- from cfg.home, chain bounded 24-block hops back toward base (rotating around cliffs if a hop fails).
+    local chainReturn = (kind == "tkGoto" and finishedChoice == "return_home" and returnHomeHops < 6)
+    if kind == "tkGoto" and finishedChoice == "return_home" then
+      if ok then
+        returnHomeRot = 0
+      else
+        returnHomeRot = (returnHomeRot + 1) % 4
+      end
+    end
+    if (kind ~= "tkGoto" or (chainReturn and (ok or returnHomeRot ~= 0))) and (not me.inWater) and (not me.nonOverworld) then
       local cfg = getIdleCfg()
       if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
         local hdx = cfg.home.x - (me.x or cfg.home.x)
         local hdz = cfg.home.z - (me.z or cfg.home.z)
         local hdist = math.sqrt(hdx * hdx + hdz * hdz)
         if hdist > 30.0 then
-          local tx, tz = cfg.home.x, cfg.home.z
-          if hdist > 28.0 then
-            local sc = 24.0 / hdist
-            tx = (me.x or 0) + hdx * sc
-            tz = (me.z or 0) + hdz * sc
-          end
+          local ux, uz = hdx / math.max(hdist, 0.01), hdz / math.max(hdist, 0.01)
+          local rx, rz = ux, uz
+          if returnHomeRot == 1 then rx, rz = -uz, ux
+          elseif returnHomeRot == 2 then rx, rz = uz, -ux
+          elseif returnHomeRot == 3 then rx, rz = -ux, -uz end
+          local stepDist = (returnHomeRot == 0) and math.min(hdist, 24.0) or 18.0
+          local tx = (returnHomeRot == 0 and hdist <= 28.0) and cfg.home.x or ((me.x or 0) + rx * stepDist)
+          local tz = (returnHomeRot == 0 and hdist <= 28.0) and cfg.home.z or ((me.z or 0) + rz * stepDist)
           returnHomeHops = chainReturn and (returnHomeHops + 1) or 1
           idleTaskActive = true
           idleCurrentChoice = "return_home"
@@ -2146,10 +2156,12 @@ function on_task_done(kind, ok, message)
           log("idle: returning toward base home after drifting " .. tostring(math.floor(hdist)) .. " blocks away")
         else
           returnHomeHops = 0
+          returnHomeRot = 0
         end
       end
     elseif not chainReturn then
       returnHomeHops = 0
+      returnHomeRot = 0
     end
     return
   end
