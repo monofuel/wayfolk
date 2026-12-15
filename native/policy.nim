@@ -798,6 +798,10 @@ proc runFolk(folk: Folk, playerCount: int) =
     if folk.task.kind in [tkCombat, tkExtinguish] and folk.hasSuspendedTask:
       folk.task = folk.suspendedTask
       folk.hasSuspendedTask = false
+      if folk.task.kind == tkSalvageDrops:
+        folk.task.pickupTicks = min(folk.task.pickupTicks, 20)
+        folk.task.nav = NavState()
+        folk.task.clearCells.setLen(0)
       folks.setStatus(folk.name, folk.task.status)
       log(folk.name & ": resumed " & $folk.task.kind & " (" & doneMsg & ")")
     else:

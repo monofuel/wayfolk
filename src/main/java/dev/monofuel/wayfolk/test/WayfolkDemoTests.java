@@ -28,6 +28,10 @@ public final class WayfolkDemoTests {
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
         server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        var clearBox = new net.minecraft.world.phys.AABB(pos.offset(-20, -8, -20), pos.offset(20, 8, 20));
+        for (var m : helper.getLevel().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, clearBox)) {
+            m.discard();
+        }
         Folks.despawn(server, name);
         if (!Folks.spawn(server, name)) {
             helper.fail("failed to spawn test folk " + name);

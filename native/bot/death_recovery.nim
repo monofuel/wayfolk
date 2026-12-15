@@ -431,21 +431,34 @@ proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "") =
     replyRecipient: recipient
   )
 
+proc isSalvageStashTreasure(item: string): bool =
+  ## Raw gems, ingots, and ore treasure that should always be safely stashed into a chest during
+  ## post-explosion salvage even if the bot accidentally walked over them while fighting a surviving mob.
+  item in [
+    "diamond", "iron_ingot", "gold_ingot", "emerald", "netherite_ingot", "netherite_scrap",
+    "raw_iron", "raw_gold", "lapis_lazuli", "redstone", "ancient_debris"
+  ]
+
 proc buildSalvageDepositList(task: var BotTask, view: ActorView) =
-  ## Identify every item stack gained during salvage (valuable loot first, keeping a small crater-filler reserve).
+  ## Identify every item stack gained during salvage (valuable loot first, keeping a small crater-filler reserve),
+  ## plus any loose raw treasure/ingots/gems auto-picked up while fighting beside an exploded chest.
   task.salvageItems.setLen(0)
   var valuables: seq[string]
   var others: seq[string]
+  var treasureTotal = 0
   for e in view.inventory:
-    let gained = view.countCarried(e.item) - task.barterStartItems.getOrDefault(e.item)
+    let baseKeep = if isSalvageStashTreasure(e.item): 0 else: task.barterStartItems.getOrDefault(e.item)
+    let gained = view.countCarried(e.item) - baseKeep
     if gained <= 0: continue
     if e.item in valuables or e.item in others: continue
+    if isSalvageStashTreasure(e.item):
+      treasureTotal += gained
     if isSalvageValuable(e.item):
       valuables.add e.item
     else:
       others.add e.item
   task.salvageItems = valuables & others
-  task.salvageCollected = max(task.salvageCollected, max(0, totalCarriedItems(view) - task.deathStartInvCount))
+  task.salvageCollected = max(task.salvageCollected, max(treasureTotal, max(0, totalCarriedItems(view) - task.deathStartInvCount)))
 
 proc finishSalvageSummary(task: var BotTask, msgOverride = "") =
   ## Complete spilled-loot salvage with an honest summary of rescued items, chest storage, and crater repairs.
@@ -838,6 +851,15 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         task.chopTicks = 0
         task.nav.radius = 0
       return
+    # If combat kiting pulled us away from the blast site, walk back to salvageCenter to catch remaining drops.
+    if task.salvageCenter.isSome and task.pickupTicks < 200:
+      let sc = task.salvageCenter.get()
+      let dCenter = dist2(view.x, view.z, sc.x.float64 + 0.5, sc.z.float64 + 0.5)
+      if dCenter > 5.0:
+        if dist2(task.nav.targetX, task.nav.targetZ, sc.x.float64 + 0.5, sc.z.float64 + 0.5) > 2.0 or task.nav.radius == 0:
+          task.nav = initNav(sc.x.float64 + 0.5, sc.y.float64, sc.z.float64 + 0.5, 3.0)
+        if not stepNav(view, task.nav, input, outQuery) and not task.nav.failed:
+          return
     if task.pickupTicks < 8:
       return
     buildSalvageDepositList(task, view)
@@ -973,7 +995,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         elif item in ["dirt", "cobblestone"]: 40
         elif item.endsWith("_planks"): 24
         else: 0
-      let toDrop = view.countCarried(item) - max(reserve, task.barterStartItems.getOrDefault(item))
+      let baseKeep = if isSalvageStashTreasure(item): 0 else: task.barterStartItems.getOrDefault(item)
+      let toDrop = view.countCarried(item) - max(reserve, baseKeep)
       if toDrop <= 0:
         task.salvageItems.delete(0)
         continue

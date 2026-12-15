@@ -24,7 +24,7 @@ Raising **block light to `>= 1`** on every spawnable block completely prevents O
 
 - **Solid enclosure:** Every building needs a solid floor (`dy = 0`), solid exterior walls, a solid roof (`dy = 4`), interior torch lighting, and a **closed wooden door** (run `light_base` to both light dark `light == 0` tiles and close open house doors).
 - **Windows (Baby Zombies & Skeletons):** Baby Zombies (`1×1` hitbox) walk straight through open 1×1 gaps and Skeletons shoot arrows through them. Fill every window with **fences or glass**—never leave bare wall openings.
-- **Spider-proofing:** Spiders (`2×1`) climb vertical walls; enclose roofs cleanly or add a **1-block outward overhang lip** along perimeter walls so climbing spiders are blocked at the lip.
+- **Spider-proofing:** Spiders (`2×1`) climb vertical walls; enclose roofs cleanly or build `perimeter_wall` / `fortress_wall` (a 3-block-tall stone wall with a **1-block outward overhang lip** on top, a lit parapet, and a clear 1×2 wooden doorway) so climbing spiders are blocked at the lip while 1×2 players and bots walk straight through.
 - **Flat roofs & alleys:** Full-block flat roofs at `y + 3`/`y + 4` and narrow alleys between buildings drop to `blockLight == 0` at night—torch roofs (or cap with bottom-half slabs) and place torches at building corners and doorways.
 - **Swamps, rivers & shorelines:** Drowned (including Trident Drowned) spawn in dark water (`blockLight == 0`) and attack from shorelines even in daytime. Keep docks, swamp paths, and shorelines well lit.
 - **Mine entrances & stairs:** Unlit staircase mines act as funnels bringing Zombies, Skeletons, and Creepers straight into the base. Light the top, landing, and walls of every mine shaft and add a door/gate at the base entrance.

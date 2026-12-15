@@ -2,7 +2,7 @@
 ## Custom blueprints from Lua/LLM share the exact same cell list format.
 
 import
-  std/[algorithm, strutils, tables],
+  std/[algorithm, sets, strutils, tables],
   ./types
 
 proc addCell(bp: var Blueprint, dx, dy, dz: int, item: string, facing = "") =
@@ -10,10 +10,26 @@ proc addCell(bp: var Blueprint, dx, dy, dz: int, item: string, facing = "") =
   bp.cells.add BlueprintCell(dx: dx, dy: dy, dz: dz, item: item, facing: facing)
 
 proc sortBlueprint*(bp: var Blueprint) =
-  ## Order cells bottom-to-top, roof outer-ring before interior, and doors last so the entrance stays open.
+  ## Order cells bottom-to-top, supported cells before cantilevered overhangs/lintels/roof interiors, and doors last.
   let w = bp.width
   let h = bp.height
   let d = bp.depth
+  var occupied = initHashSet[tuple[x, y, z: int]]()
+  for c in bp.cells:
+    if not c.item.endsWith("_door") and c.item != "torch":
+      occupied.incl((c.dx, c.dy, c.dz))
+
+  proc hasBelow(c: BlueprintCell): bool =
+    c.dy <= 0 or (c.dx, c.dy - 1, c.dz) in occupied
+
+  proc hasSupportedNeighbor(c: BlueprintCell): bool =
+    for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+      let nx = c.dx + ox
+      let nz = c.dz + oz
+      if (nx, c.dy, nz) in occupied and (c.dy <= 0 or (nx, c.dy - 1, nz) in occupied):
+        return true
+    false
+
   proc layerRank(c: BlueprintCell): int =
     if c.item.endsWith("_door"): 100
     elif c.item == "torch": 99
@@ -21,10 +37,10 @@ proc sortBlueprint*(bp: var Blueprint) =
 
   proc priority(c: BlueprintCell): int =
     if c.item in ["chest", "crafting_table", "furnace"]: return 1
-    if c.dy >= h - 2 and h >= 4:
-      # Roof layers: place outer ring first so interior roof cells always have an adjacent support block.
-      let onEdge = c.dx == 0 or c.dx == w - 1 or c.dz == 0 or c.dz == d - 1
-      return (if onEdge: 0 else: 2)
+    if c.dy >= 1:
+      if hasBelow(c): return 0
+      if hasSupportedNeighbor(c): return 2
+      return 3
     0
 
   proc perimeterOrder(c: BlueprintCell): int =
@@ -415,18 +431,29 @@ proc fortressKeepBlueprint*(wood = "spruce"): Blueprint =
     result.addCell(tx, 1, tz, "torch")
   result.sortBlueprint()
 
-proc fortressWallBlueprint*(): Blueprint =
-  ## Build a 9x5x3 zombie-proof stone-brick fortress curtain wall segment with crenellations and parapet torches.
+proc fortressWallBlueprint*(wood = "oak"): Blueprint =
+  ## Build a 9x5x3 mob-proof perimeter curtain wall: 3-block-tall solid stone wall, 1-block outward
+  ## anti-spider overhang lip on top (dz=0, dy=3), 1x2 gated wooden doorway, and lit crenellated parapet.
+  let door = wood & "_door"
   result = Blueprint(name: "fortress_wall", width: 9, height: 5, depth: 3)
   for dx in 0..8:
+    # Cobblestone ground foundation & threshold (dz=0 exterior, dz=1 wall, dz=2 interior)
     for dz in 0..2:
       result.addCell(dx, 0, dz, "cobblestone")
+    # 3-block-tall solid wall at dz=1 with clear 1x2 doorway at dx=4, dy=1..2 and solid lintel at dy=3
     for dy in 1..3:
-      result.addCell(dx, dy, 1, if dx in [0, 4, 8]: "cobblestone" else: "stone_bricks")
-    if dx in [0, 4, 8]:
+      if dx == 4 and dy in 1..2: continue
+      let pillar = dx in [0, 3, 5, 8]
+      result.addCell(dx, dy, 1, if pillar: "cobblestone" else: "stone_bricks")
+    # 1-block outward anti-spider overhang lip on top of exterior face (dz=0, dy=3)
+    result.addCell(dx, 3, 0, if dx in [0, 4, 8]: "cobblestone" else: "stone_bricks")
+    # Lit parapet at dy=4 (torches + crenellations keep both overhang and ground bright)
+    if dx in [0, 2, 4, 6, 8]:
       result.addCell(dx, 4, 1, "torch")
-    elif dx mod 2 == 1:
+    else:
       result.addCell(dx, 4, 1, "stone_bricks")
+  # Clear 1x2 wooden door at center (dy=1..2) so 1x2 players/bots pass cleanly while mobs are blocked
+  result.addCell(4, 1, 1, door, "south")
   result.sortBlueprint()
 
 proc pyramidBlueprint*(): Blueprint =
@@ -691,8 +718,8 @@ proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
     fishingPierBlueprint(wood)
   elif "watchtower" in k or "lookout" in k or k == "tower":
     watchtowerBlueprint(wood)
-  elif "fortress_wall" in k or "castle_wall" in k or "perimeter_wall" in k or k == "wall":
-    fortressWallBlueprint()
+  elif "fortress_wall" in k or "castle_wall" in k or "perimeter_wall" in k or "mob_proof_wall" in k or "spider_wall" in k or k == "wall":
+    fortressWallBlueprint(wood)
   elif "stone_storage" in k or "storage_hall" in k or "vault" in k or "grand_storage" in k:
     stoneStorageHallBlueprint(wood)
   elif "fortress" in k or "castle" in k or "keep" in k:

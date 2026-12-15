@@ -4,7 +4,7 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and water (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, enlarge, wall off, or add a door to an EXISTING house—that would build a second separate house; instead use run_lua to modify the existing structure in-place, or tell the player and ask before building a separate new large_house. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall, enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and water (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, enlarge, wall off, or add a door to an EXISTING house—that would build a second separate house; instead use run_lua to modify the existing structure in-place, or tell the player and ask before building a separate new large_house. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
   place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
@@ -1851,6 +1851,9 @@ function on_task_done(kind, ok, message)
         bot.defend()
         log("safety: clearing nearby monsters blocking sleep before retrying bed")
         return
+      elseif low:find("couldn't find a bed", 1, true) or low:find("no bed", 1, true) then
+        -- Avoid spamming bed scans every 20s all night when no bed exists near base.
+        sleepRetryTick = tick + 2000
       end
     end
   end
@@ -2032,7 +2035,7 @@ function on_query(id, reply)
         end
       end
       if idle or idleTaskActive then
-        local trig = (h.type == "creeper") and 10.0 or 7.5
+        local trig = (h.type == "creeper" or h.ranged or me.hasValuableDrop) and 12.5 or 7.5
         if h.attackable and (h.visible or h.type == "creeper") and (h.distance or 99) <= trig then
           idleTaskActive = false
           bot.defend()
@@ -2102,7 +2105,8 @@ function update()
     local routineChore = (k ~= "tkCombat" and k ~= "tkExtinguish" and k ~= "tkDeathRecovery"
       and k ~= "tkSalvageDrops" and k ~= "tkParty" and k ~= "tkBuild" and k ~= "tkHuntMobs"
       and k ~= "tkSleep" and k ~= "tkSailBoat")
-    if routineChore and (not me.inLava) and (not me.inWater) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100)
+    local closeThreat = me.threatPresent and (me.threatDist or 99) <= 10.0
+    if routineChore and (not me.inLava) and (not me.inWater) and (not closeThreat) and (tick - salvageCooldownTick >= 100)
         and me.hasValuableDrop and (me.dropCount or 0) >= 3 then
       salvageCooldownTick = tick
       idleTaskActive = true
@@ -2122,8 +2126,12 @@ function update()
 
   -- Emergency spilled-loot salvage: if a creeper blew up a chest/house, a defeated mob dropped valuable gear,
   -- or items are scattered on the ground, immediately sweep them up before 5-minute despawn!
-  local postCombatLoot = (tick - lastCombatKillTick <= 120) and me.hasValuableDrop and (me.dropCount or 0) >= 1
-  if (me.health or 20) > 0 and (not me.inLava) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100)
+  local carryingLooseTreasure = bot.count("diamond") > 0 or bot.count("iron_ingot") > 0
+    or bot.count("gold_ingot") > 0 or bot.count("emerald") > 0 or bot.count("netherite_ingot") > 0
+  local postCombatLoot = (tick - lastCombatKillTick <= 120)
+    and ((me.hasValuableDrop and (me.dropCount or 0) >= 1) or (carryingLooseTreasure and (me.dropCount or 0) >= 1))
+  local closeThreatIdle = me.threatPresent and (me.threatDist or 99) <= 10.0
+  if (me.health or 20) > 0 and (not me.inLava) and (not closeThreatIdle) and (tick - salvageCooldownTick >= 100)
       and (postCombatLoot or (tick - idleLastActivityTick >= 20)) then
     if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
       salvageCooldownTick = tick

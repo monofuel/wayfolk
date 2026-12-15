@@ -773,4 +773,129 @@ public final class WayfolkCombatDeathTests {
             helper.succeed();
         });
     }
+
+    /**
+     * Wave 6: Adversarial disaster combo — a real Creeper explosion destroys a storage chest at night
+     * while a live full-health Zombie is actively attacking right beside the spilled valuables.
+     * Verifies autonomous reflexes: bot fights/clears the surviving Zombie first (never dying while
+     * blindly looting mid-fight), then immediately rescues all scattered valuables into the safe chest!
+     */
+    @GameTest(template = "empty16", batch = "mob_explode_hostile_salvage", timeoutTicks = 560)
+    public static void creeperExplosionWithSurvivingHostileSalvage(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        long prevTime = level.getDayTime();
+        var mobGrief = server.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        mobGrief.set(true, server);
+        level.setDayTime(14000L);
+        level.updateSkyBrightness();
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        BlockPos safeChestPos = origin.offset(2, 0, 6);
+        BlockPos doomedChestPos = origin.offset(8, 0, 6);
+        level.setBlock(safeChestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(origin.offset(2, 0, 5), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(doomedChestPos, Blocks.CHEST.defaultBlockState(), 3);
+        if (level.getBlockEntity(doomedChestPos) instanceof ChestBlockEntity c) {
+            c.setItem(0, new ItemStack(Items.DIAMOND, 8));
+            c.setItem(1, new ItemStack(Items.IRON_INGOT, 16));
+            c.setItem(2, new ItemStack(Items.OAK_PLANKS, 16));
+            c.setItem(3, new ItemStack(Items.COBBLESTONE, 16));
+        }
+
+        String name = "DisasterFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 9));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            level.setDayTime(prevTime);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        final Zombie[] survivor = {null};
+        helper.runAfterDelay(5, () -> {
+            Creeper cr = EntityType.CREEPER.create(level);
+            if (cr != null) {
+                cr.moveTo(doomedChestPos.getX() + 0.5, doomedChestPos.getY(), doomedChestPos.getZ() + 0.5, 0f, 0f);
+                level.addFreshEntity(cr);
+                level.explode(cr, doomedChestPos.getX() + 0.5, doomedChestPos.getY() + 0.5,
+                    doomedChestPos.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.MOB);
+                cr.discard();
+            }
+            // Spawn a live full-health Zombie right beside the spilled valuables attacking the bot!
+            Zombie z = EntityType.ZOMBIE.create(level);
+            if (z != null) {
+                z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+                z.setPersistenceRequired();
+                z.moveTo(origin.getX() + 9.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+                z.setTarget(folk);
+                level.addFreshEntity(z);
+                survivor[0] = z;
+            }
+        });
+
+        helper.runAfterDelay(480, () -> {
+            boolean alive = folk.isAlive();
+            boolean zombieDead = survivor[0] != null && !survivor[0].isAlive();
+            int storedDiamonds = 0;
+            int storedIron = 0;
+            if (level.getBlockEntity(safeChestPos) instanceof ChestBlockEntity safe) {
+                for (int i = 0; i < safe.getContainerSize(); i++) {
+                    ItemStack s = safe.getItem(i);
+                    if (s.is(Items.DIAMOND)) storedDiamonds += s.getCount();
+                    else if (s.is(Items.IRON_INGOT)) storedIron += s.getCount();
+                }
+                safe.clearContent();
+            }
+            AABB arena = new AABB(origin.offset(-1, -3, -1), origin.offset(15, 6, 15));
+            int groundValuables = 0;
+            for (ItemEntity ie : level.getEntitiesOfClass(ItemEntity.class, arena)) {
+                ItemStack s = ie.getItem();
+                if (s.is(Items.DIAMOND) || s.is(Items.IRON_INGOT)) {
+                    groundValuables += s.getCount();
+                }
+            }
+            int carriedDiamonds = 0;
+            int carriedIron = 0;
+            for (int i = 0; i < folk.getInventory().getContainerSize(); i++) {
+                ItemStack s = folk.getInventory().getItem(i);
+                if (s.is(Items.DIAMOND)) carriedDiamonds += s.getCount();
+                else if (s.is(Items.IRON_INGOT)) carriedIron += s.getCount();
+            }
+            level.setBlock(safeChestPos, Blocks.AIR.defaultBlockState(), 3);
+            if (survivor[0] != null && survivor[0].isAlive()) survivor[0].discard();
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            level.setDayTime(prevTime);
+            level.updateSkyBrightness();
+            if (!alive || !zombieDead || groundValuables > 0 || storedDiamonds < 8 || storedIron < 16) {
+                helper.fail("hostile-during-explosion salvage failed: alive=" + alive
+                    + " zombieDead=" + zombieDead
+                    + " groundValuables=" + groundValuables
+                    + " stored=(" + storedDiamonds + "d," + storedIron + "i)"
+                    + " carried=(" + carriedDiamonds + "d," + carriedIron + "i)");
+                return;
+            }
+            helper.succeed();
+        });
+    }
 }
