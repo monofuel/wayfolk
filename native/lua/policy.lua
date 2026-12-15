@@ -2457,10 +2457,15 @@ function update()
   end
 
   -- Never stay idling in water: swim back toward base home in bounded hops (rotating direction if wedged
-  -- against a steep swamp bank so we never faceplant into the exact same shore tile forever).
+  -- against a steep swamp bank or iceberg so we never faceplant into the exact same tile forever).
   if not me.inWater then
-    waterEscapeAttempts = 0
-    waterEscapeLastX, waterEscapeLastZ = nil, nil
+    local curX, curZ = me.x or 0, me.z or 0
+    local movedClear = waterEscapeLastX == nil
+      or ((curX - waterEscapeLastX)^2 + (curZ - waterEscapeLastZ)^2) >= 36.0
+    if movedClear or (tick - waterEscapeCooldownTick >= 400) then
+      waterEscapeAttempts = 0
+      waterEscapeLastX, waterEscapeLastZ = nil, nil
+    end
   elseif (not me.nonOverworld) and (tick - waterEscapeCooldownTick >= 60) then
     waterEscapeCooldownTick = tick
     local curX, curZ = me.x or 0, me.z or 0
