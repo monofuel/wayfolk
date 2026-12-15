@@ -207,8 +207,13 @@ type
     btPlaceBoat, btFindBoat, btBoardBoat, btSail, btDismount, btWalkLand
 
   RoadPhase* = enum
-    rdLocateVillage, rdCheckChests, rdWalkChest, rdWithdraw, rdWalkCell, rdInspectCol,
-    rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
+    rdLocateVillage, rdFarmSurvey, rdCheckChests, rdWalkChest, rdWithdraw,
+    rdFindWater, rdWalkWater, rdScoopWater,
+    rdScanGrass, rdWalkGrass, rdBreakGrass,
+    rdWalkCenter, rdDigCenter, rdPourWater,
+    rdWalkCell, rdInspectCol, rdPlaceDirt, rdTillGround, rdPlantSeed,
+    rdFarmTorchWalk, rdFarmTorchPlace,
+    rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
     rdTidyScan, rdTidyFill
 
   UpkeepPhase* = enum
@@ -400,6 +405,18 @@ type
     roadCells*: seq[BlockPos]
     roadIdx*, roadPlaced*, roadTorchesPlaced*: int
     roadCenter*: BlockPos
+    farmWaterPlaced*: bool
+    farmWaterSource*: BlockPos
+    farmTorchCells*: seq[BlockPos]
+    farmTorchIdx*: int
+    farmGrassCandidates*: seq[BlockPos]
+    farmGrassIdx*, farmGrassTicks*: int
+    farmSurveyQuadrant*: int
+    farmSurveyBlocks*: Table[BlockPos, string]
+    farmAlreadyPlanted*: int
+    farmCenterDigTicks*: int
+    farmGrassDone*: bool
+    farmWaterDone*: bool
     tidyCenter*: BlockPos
     tidyRadius*, tidyTileIdx*, tidyFilled*: int
     tidyBlocks*: Table[BlockPos, string]
@@ -830,7 +847,12 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     b in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "snow", "torch", "wall_torch", "wheat", "carrots", "potatoes"] or b.endsWith("_door")
 
   # When in water, scan the local 9x5x9 grid for the nearest 1-block-climbable dry shoreline bank.
+  # If a solid overhang sits directly over our head, steer out to open-sky water first instead of bonking into the ledge.
   if result.inWater:
+    const nonShoreBlocks = ["water", "flowing_water", "lava", "flowing_lava", "lily_pad", "vine",
+      "seagrass", "tall_seagrass", "kelp", "kelp_plant", "sugar_cane"]
+    let overhangAbove = (not passableBlock(gridBlock(0, 1, 0)) and gridBlock(0, 1, 0) notin ["water", "flowing_water"]) or
+      (not passableBlock(gridBlock(0, 2, 0)) and gridBlock(0, 2, 0) notin ["water", "flowing_water"])
     var bestShoreD = 1e9
     for dx in -4 .. 4:
       for dz in -4 .. 4:
@@ -839,9 +861,18 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
         let b1 = gridBlock(dx, 1, dz)
         let b2 = gridBlock(dx, 2, dz)
         let bm1 = gridBlock(dx, -1, dz)
-        let climbStep0 = (not passableBlock(b0)) and b0 notin ["water", "lava"] and
+        if overhangAbove:
+          if b0 in ["water", "flowing_water", "", "air", "cave_air"] and passableBlock(b1) and passableBlock(b2):
+            let d = hypot(dx.float64, dz.float64)
+            if d < bestShoreD:
+              bestShoreD = d
+              result.hasClimbableShore = true
+              result.shoreDx = dx.float64
+              result.shoreDz = dz.float64
+          continue
+        let climbStep0 = (not passableBlock(b0)) and b0 notin nonShoreBlocks and
           passableBlock(b1) and passableBlock(b2)
-        let flatBank = (not passableBlock(bm1)) and bm1 notin ["water", "lava"] and
+        let flatBank = (not passableBlock(bm1)) and bm1 notin nonShoreBlocks and
           passableBlock(b0) and passableBlock(b1)
         if climbStep0 or flatBank:
           let d = hypot(dx.float64, dz.float64) + (if flatBank: 0.0 else: 0.5)

@@ -479,14 +479,16 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     # or swim parallel along the shore. When within 2.5 blocks of a specific target ledge (e.g. climbing
     # out of a shaft or pond onto shore), keep pushing straight into the target with jump held.
     if dHoriz > 2.5 and (view.blocked or nav.stuckTicks >= 10):
-      if view.hasClimbableShore:
+      # Prefer a nearby climbable bank initially, but if still wedged after 35 ticks (e.g. swamp overhang/corner),
+      # break free by swimming parallel along the shoreline instead of faceplanting forever.
+      if view.hasClimbableShore and nav.stuckTicks < 35:
         let sx = floor(view.x) + view.shoreDx + 0.5 - view.x
         let sz = floor(view.z) + view.shoreDz + 0.5 - view.z
         input.yaw = radToDeg(arctan2(-sx, sz)).float32
         input.forward = 1.0'f32
         input.strafe = 0.0'f32
       else:
-        let side = if ((view.tick div 160) mod 2) == 0: 1.0 else: -1.0
+        let side = if ((view.tick div 120) mod 2) == 0: 1.0 else: -1.0
         let norm = max(0.05, hypot(dx, dz))
         let px = (-dz / norm) * side
         let pz = (dx / norm) * side

@@ -60,7 +60,7 @@ Coordinates `x, y, z` are always passed BEFORE item names. Note: `bot.*` action 
 - `bot.build_road(x1, z1, x2, z2)` -> `bool`: build a 2-wide road (with cobble water bridges & torches) between `(x1, z1)` and `(x2, z2)`.
 - `bot.village_road([x], [z])` -> `bool`: locate the nearest Overworld village (or use `x, z`) and build a lit connecting road with bridges.
 - `bot.tidy_base([radius])` -> `bool`: fill stray 1-2 block surface pits around base while protecting buildings, crops, water, and mines.
-- `bot.build_farm(x, y, z)` -> `bool`: build a 5x5 irrigated crop farm centered at `(x, y, z)`.
+- `bot.build_farm(x, y, z)` -> `bool`: build a proper 9x9 irrigated, lit crop farm (up to 80 hydrated tiles around center water, auto-surveying an open site, digging/watering center, gathering grass seeds if short, and placing perimeter torches) near `(x, y, z)`.
 - `bot.base_upkeep()` -> `bool`: label chests, expand storage, replenish tools.
 
 ### Enchanting, Nether, and Livestock

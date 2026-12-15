@@ -22,7 +22,7 @@ local ACTIONS = {
   breed_animals = "Feed and breed nearby cows, sheep, or chickens (respecting population bounds and preserving named/leashed pets), shear sheep if carrying shears, and store supplies in chests. Optional name (cow, sheep, chicken).",
   herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
   build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
-  build_farm = "Build a 9x9 irrigated survival crop farm plot (up to 80 tilled and planted tiles around water, auto-crafting a hoe if needed). Optional x, y, z.",
+  build_farm = "Build a proper 9x9 irrigated, lit survival crop farm (up to 80 hydrated tiles around center water, auto-surveying an open site, digging/pouring center water with a bucket, gathering wild grass seeds if short, leveling minor dips, and lighting the perimeter with torches; auto-crafts a hoe if needed). Optional x, y, z.",
   base_upkeep = "Run a batched base upkeep pass: sort Dropoff chests, label unlabeled category chests with signs, expand full storage chests, replenish worn pickaxes, assemble/equip a baseline combat kit (sword, offhand shield, iron armor, cooked food, torches) without downgrading superior gear or draining reserves, and close open base doors.",
   trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
   go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
@@ -74,6 +74,8 @@ local lastCombatKillTick = -999
 local sleepRetryPending = false
 local sleepClearRetries = 0
 local waterEscapeCooldownTick = -999
+local waterEscapeAttempts = 0
+local waterEscapeLastX, waterEscapeLastZ = nil, nil
 local partyWarnTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
@@ -1930,6 +1932,28 @@ function on_task_done(kind, ok, message)
         speakTaskUpdate(message)
       end
     end
+    -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or herding) drifted >30 blocks
+    -- from cfg.home, walk back toward base before picking another idle activity instead of wandering into swamps.
+    if kind ~= "tkGoto" and (not me.inWater) and (not me.nonOverworld) then
+      local cfg = getIdleCfg()
+      if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+        local hdx = cfg.home.x - (me.x or cfg.home.x)
+        local hdz = cfg.home.z - (me.z or cfg.home.z)
+        local hdist = math.sqrt(hdx * hdx + hdz * hdz)
+        if hdist > 30.0 then
+          local tx, tz = cfg.home.x, cfg.home.z
+          if hdist > 28.0 then
+            local sc = 24.0 / hdist
+            tx = (me.x or 0) + hdx * sc
+            tz = (me.z or 0) + hdz * sc
+          end
+          idleTaskActive = true
+          idleCurrentChoice = "return_home"
+          bot.goto_pos(tx, -999, tz, 3.0)
+          log("idle: returning toward base home after drifting " .. tostring(math.floor(hdist)) .. " blocks away")
+        end
+      end
+    end
     return
   end
   if kind == "tkSmelt" and (not ok) and type(lastSmeltReq) == "table" and (not lastSmeltReq.bootstrapped) and type(message) == "string" then
@@ -2184,29 +2208,44 @@ function update()
     end
   end
 
-  -- Never stay idling in water: swim back toward base home in bounded hops (and never loop if home itself is wet).
-  if me.inWater and (not me.nonOverworld) and (tick - waterEscapeCooldownTick >= 60) then
+  -- Never stay idling in water: swim back toward base home in bounded hops (rotating direction if wedged
+  -- against a steep swamp bank so we never faceplant into the exact same shore tile forever).
+  if not me.inWater then
+    waterEscapeAttempts = 0
+    waterEscapeLastX, waterEscapeLastZ = nil, nil
+  elseif (not me.nonOverworld) and (tick - waterEscapeCooldownTick >= 60) then
     waterEscapeCooldownTick = tick
+    local curX, curZ = me.x or 0, me.z or 0
+    if waterEscapeLastX ~= nil and ((curX - waterEscapeLastX)^2 + (curZ - waterEscapeLastZ)^2) < 9.0 then
+      waterEscapeAttempts = waterEscapeAttempts + 1
+    else
+      waterEscapeAttempts = 0
+    end
+    waterEscapeLastX, waterEscapeLastZ = curX, curZ
     local cfg = getIdleCfg()
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
-      local dx = cfg.home.x - (me.x or 0)
-      local dz = cfg.home.z - (me.z or 0)
+      local dx = cfg.home.x - curX
+      local dz = cfg.home.z - curZ
       local dist = math.sqrt(dx * dx + dz * dz)
       if dist < 3.0 then
         -- Recorded home is itself underwater (e.g. swamp puddle); clear it and swim 12 blocks toward dry shore.
         cfg.home = nil
         saveIdleCfg(cfg)
         idleTaskActive = true
-        bot.goto_pos((me.x or 0) + 12.0, -999, (me.z or 0), 2.0)
+        bot.goto_pos(curX + 12.0, -999, curZ, 2.0)
         log("safety: home tile was wet — clearing home and swimming toward dry shore")
         return
       end
-      local tx, tz = cfg.home.x, cfg.home.z
-      if dist > 20.0 then
-        local scale = 16.0 / dist
-        tx = (me.x or 0) + dx * scale
-        tz = (me.z or 0) + dz * scale
-      end
+      local ux, uz = dx / math.max(dist, 0.01), dz / math.max(dist, 0.01)
+      local rot = waterEscapeAttempts % 4
+      local rx, rz = ux, uz
+      if rot == 1 then rx, rz = -uz, ux
+      elseif rot == 2 then rx, rz = uz, -ux
+      elseif rot == 3 then rx, rz = -ux, -uz end
+      local hop = math.min(dist, 16.0)
+      if rot ~= 0 then hop = 14.0 end
+      local tx = (rot == 0 and dist <= 20.0) and cfg.home.x or (curX + rx * hop)
+      local tz = (rot == 0 and dist <= 20.0) and cfg.home.z or (curZ + rz * hop)
       idleTaskActive = true
       bot.goto_pos(tx, -999, tz, 2.0)
       log("safety: escaping water back toward base home")

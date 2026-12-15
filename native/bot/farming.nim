@@ -36,7 +36,7 @@ proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = 
     kind: tkTendCrops,
     status: "checking nearby crops",
     startedTick: view.tick,
-    deadlineTick: view.tick + 2400,
+    deadlineTick: view.tick + 4800,
     farmPhase: fmScan,
     mineScanIdx: 0,
     farmHarvested: 0,
@@ -152,7 +152,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if task.farmCropPos.isSome:
       task.skippedTrees.add task.farmCropPos.get()
     inc task.candidateIdx
-    if task.farmHarvested >= 24:
+    if task.farmHarvested >= 80:
       task.farmPhase = fmFindChestOut
     elif task.candidateIdx < task.candidates.len:
       task.farmPhase = fmInspect

@@ -723,12 +723,25 @@ proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
 
   of tkBuildRoad, tkTidyBase:
     task.pickupTicks = 0
-    if task.roadPhase in [rdWalkCell, rdInspectCol, rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch]:
+    if task.roadPhase in [rdWalkCell, rdInspectCol, rdPlaceDirt, rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch]:
       task.roadPhase = rdWalkCell
       if task.roadIdx >= 0 and task.roadIdx < task.roadCells.len:
         let p = task.roadCells[task.roadIdx]
         let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
         task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.4)
+    elif task.roadPhase in [rdWalkCenter, rdDigCenter, rdPourWater]:
+      let c = task.roadCenter
+      task.roadPhase = rdWalkCenter
+      task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.8)
+    elif task.roadPhase in [rdWalkWater, rdScoopWater]:
+      task.roadPhase = rdFindWater
+    elif task.roadPhase in [rdWalkGrass, rdBreakGrass]:
+      task.roadPhase = rdScanGrass
+    elif task.roadPhase in [rdFarmTorchWalk, rdFarmTorchPlace]:
+      if task.farmTorchIdx >= 0 and task.farmTorchIdx < task.farmTorchCells.len:
+        let tp = task.farmTorchCells[task.farmTorchIdx]
+        task.roadPhase = rdFarmTorchWalk
+        task.nav = initNav(tp.x.float64 + 0.5, (tp.y + 1).float64, tp.z.float64 + 0.5, 3.2)
     elif task.roadPhase == rdWithdraw:
       task.roadPhase = rdWalkChest
     elif task.roadPhase == rdTidyFill:
