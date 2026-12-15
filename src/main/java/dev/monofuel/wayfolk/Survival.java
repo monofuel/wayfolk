@@ -199,22 +199,30 @@ final class Survival {
         result.addProperty("poisoned",folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
         result.addProperty("withered",folk.hasEffect(MobEffects.WITHER));
         result.addProperty("levitating",folk.hasEffect(MobEffects.LEVITATION));
+        result.addProperty("regenerating",folk.hasEffect(MobEffects.REGENERATION));
+        result.addProperty("fallDistance",folk.fallDistance);
         result.addProperty("airSupply",folk.getAirSupply());
         result.addProperty("maxAirSupply",folk.getMaxAirSupply());
         result.addProperty("fireResistant",folk.hasEffect(MobEffects.FIRE_RESISTANCE));
         result.addProperty("onFire",folk.isOnFire());
         result.addProperty("inLava",folk.isInLava());
         boolean hasFireRes = false;
+        boolean hasHealing = false;
+        boolean hasRegen = false;
         for (int i = 0; i < folk.getInventory().items.size(); i++) {
             ItemStack st = folk.getInventory().items.get(i);
             if (st.getItem() instanceof PotionItem) {
                 for (var eff : PotionUtils.getMobEffects(st)) {
-                    if (eff.getEffect() == MobEffects.FIRE_RESISTANCE) { hasFireRes = true; break; }
+                    if (eff.getEffect() == MobEffects.FIRE_RESISTANCE) hasFireRes = true;
+                    if (eff.getEffect() == MobEffects.HEAL) hasHealing = true;
+                    if (eff.getEffect() == MobEffects.REGENERATION) hasRegen = true;
                 }
             }
-            if (hasFireRes) break;
+            if (hasFireRes && hasHealing && hasRegen) break;
         }
         result.addProperty("hasFireResPotion", hasFireRes);
+        result.addProperty("hasHealingPotion", hasHealing);
+        result.addProperty("hasRegenPotion", hasRegen);
         result.addProperty("wearingGold",PiglinAi.isWearingGold(folk));
         result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
         result.addProperty("dimension",level.dimension().location().toString());
@@ -813,6 +821,7 @@ final class Survival {
             result.addProperty("ok", true);
             result.addProperty("effect", matched);
             result.addProperty("fireResistant", folk.hasEffect(MobEffects.FIRE_RESISTANCE));
+            result.addProperty("regenerating", folk.hasEffect(MobEffects.REGENERATION));
             result.addProperty("health", folk.getHealth());
         } catch (RuntimeException error) {
             result.addProperty("ok", false);

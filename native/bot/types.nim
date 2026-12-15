@@ -135,7 +135,7 @@ type
     epThrowEye1, epTrackEye1, epWalkOffset, epThrowEye2, epTrackEye2, epWalkStronghold
 
   PartyPhase* = enum
-    ptEquipArmor, ptEquipShield, ptPoll, ptDrinkMilk, ptEatFood, ptRaiseShield, ptLowerShield,
+    ptEquipArmor, ptEquipShield, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
     ptShootBow, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
@@ -165,7 +165,7 @@ type
     swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, neutral*: bool
 
   CombatPhase* = enum
-    cbEquipArmor, cbEquipShield, cbDrinkMilk, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
+    cbEquipArmor, cbEquipShield, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
@@ -455,6 +455,8 @@ type
     combatFireballDist*: float64
     combatFireballX*, combatFireballY*, combatFireballZ*: float64
     combatPoisoned*, combatWithered*, combatLevitating*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
+    combatFireResistant*, combatHasFireResPotion*, combatHasHealingPotion*, combatHasRegenPotion*, combatRegenerating*, combatOnFire*, combatNeedAir*: bool
+    combatPotionEffect*: string
     combatAirSupply*, combatMaxAirSupply*: int
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
     combatLastShotTick*, combatShieldTick*, combatLastAttackTick*: int64
@@ -519,6 +521,8 @@ type
     partyTorchesPlaced*, partyOresMined*, partyMobsDefeated*: int
     partyAttackCharge*, partyHealth*: float64
     partyPoisoned*, partyShieldCooldown*, partyShieldRaised*, partyHasBow*, partyUnarmed*: bool
+    partyFireResistant*, partyHasFireResPotion*, partyHasHealingPotion*, partyHasRegenPotion*, partyRegenerating*, partyOnFire*: bool
+    partyPotionEffect*: string
     partyLastAttackTick*, partyLastShotTick*, partyCreeperWarnTick*: int64
     partyRetreatTicks*, partyHits*: int
     # Extinguish / fire safety state

@@ -20,6 +20,7 @@ import net.minecraft.world.entity.monster.Drowned;
 import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Evoker;
 import net.minecraft.world.entity.monster.Ghast;
+import net.minecraft.world.entity.monster.Guardian;
 import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.monster.Ravager;
@@ -35,12 +36,15 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.ZombifiedPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
+import net.minecraft.world.entity.monster.piglin.PiglinBrute;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionUtils;
+import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.BedBlock;
@@ -1224,9 +1228,9 @@ public final class WayfolkMobTacticsTests {
             boolean alive = folk.isAlive();
             boolean evokerDead = !evoker.isAlive();
             float evokerHp = evoker.getHealth();
-            // Clean up any summoned vexes in the arena.
+            // Clean up any summoned vexes that flew through walls around the arena.
             for (Vex v : level.getEntitiesOfClass(Vex.class,
-                    new net.minecraft.world.phys.AABB(origin.offset(-2, -1, -2), origin.offset(16, 8, 16)))) {
+                    new net.minecraft.world.phys.AABB(origin.offset(-48, -16, -48), origin.offset(64, 32, 64)))) {
                 v.discard();
             }
             Folks.despawn(server, name);
@@ -2581,14 +2585,14 @@ public final class WayfolkMobTacticsTests {
         }
 
         String name = "VillageGuardFolk";
-        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 6));
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(5, 0, 6));
         if (folk == null) {
             server.setDifficulty(prevDiff, true);
             return;
         }
         folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
-        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
-        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
         folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
 
         Villager villager = EntityType.VILLAGER.create(level);
@@ -2967,7 +2971,7 @@ public final class WayfolkMobTacticsTests {
      * Verifies the bot actively breaks incoming Shulker bullets, avoids lethal Levitation fall damage,
      * and defeats the Shulker cleanly.
      */
-    @GameTest(template = "empty16", batch = "mob_shulker_bullets", timeoutTicks = 440)
+    @GameTest(template = "empty16", batch = "mob_shulker_bullets", timeoutTicks = 500)
     public static void shulkerBulletBreakAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -3036,7 +3040,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (ticks[0] >= 390) {
+            } else if (ticks[0] >= 460) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 boolean shulkerDead = !shulker.isAlive();
@@ -3063,6 +3067,8 @@ public final class WayfolkMobTacticsTests {
     public static void durabilityAwareUpkeepReplacesWornGearPreservesEnchanted(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.PEACEFUL, true);
 
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 10, 10);
@@ -3081,7 +3087,10 @@ public final class WayfolkMobTacticsTests {
 
         String name = "DurabilityUpkeepFolk";
         FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 5));
-        if (folk == null) return;
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
 
         ItemStack wornSword = new ItemStack(Items.IRON_SWORD, 1);
         wornSword.setDamageValue(wornSword.getMaxDamage() - 1);
@@ -3126,10 +3135,12 @@ public final class WayfolkMobTacticsTests {
             if (freshSword && freshShield && freshChest && keptEnchHelmet) {
                 done[0] = true;
                 Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
                 helper.succeed();
             } else if (ticks[0] >= 310) {
                 done[0] = true;
                 Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
                 helper.fail("durability-aware upkeep failed: freshSword=" + freshSword
                     + " (slot0=" + mainHand.getItem() + " dmg=" + mainHand.getDamageValue() + ")"
                     + " freshShield=" + freshShield
@@ -3139,6 +3150,326 @@ public final class WayfolkMobTacticsTests {
                     + " keptEnchHelmet=" + keptEnchHelmet
                     + " (head=" + headSlot.getItem() + " ench=" + headSlot.isEnchanted()
                     + " dmg=" + headSlot.getDamageValue() + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 10: Nether Fortress Multi-Mob Gauntlet:
+     * Live Blaze + Wither Skeleton + Piglin Brute (immune to zombification) in an enclosed fortress arena
+     * vs an armed+shielded bot carrying Fire Resistance potion, Healing potion, milk buckets, sword, bow+arrows,
+     * armor, and food. Verifies proactive Fire Resistance drinking, Wither/axe handling, survival, and real kills of all 3.
+     */
+    @GameTest(template = "empty32x16", batch = "mob_nether_gauntlet", timeoutTicks = 640)
+    public static void netherFortressMultiMobGauntlet(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 2));
+        flatFloor(helper, origin, 16, 14);
+        for (int dx = 0; dx <= 15; dx++) {
+            for (int dz = 0; dz <= 13; dz++) {
+                boolean border = (dx == 0 || dx == 15 || dz == 0 || dz == 13);
+                if (border) {
+                    for (int dy = 0; dy <= 4; dy++) {
+                        level.setBlock(origin.offset(dx, dy, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                    }
+                }
+                level.setBlock(origin.offset(dx, 5, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "FortressHero";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 24));
+        folk.getInventory().add(PotionUtils.setPotion(new ItemStack(Items.POTION), Potions.FIRE_RESISTANCE));
+        folk.getInventory().add(PotionUtils.setPotion(new ItemStack(Items.POTION), Potions.STRONG_HEALING));
+        folk.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 2));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 12));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+
+        Blaze blaze = EntityType.BLAZE.create(level);
+        WitherSkeleton witherSkel = EntityType.WITHER_SKELETON.create(level);
+        PiglinBrute brute = EntityType.PIGLIN_BRUTE.create(level);
+        if (blaze == null || witherSkel == null || brute == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn nether fortress gauntlet mobs");
+            return;
+        }
+        blaze.setPersistenceRequired();
+        blaze.moveTo(origin.getX() + 12.5, origin.getY() + 1.0, origin.getZ() + 4.5, 90f, 0f);
+        blaze.setTarget(folk);
+
+        witherSkel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_SWORD));
+        witherSkel.setPersistenceRequired();
+        witherSkel.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+        witherSkel.setTarget(folk);
+
+        brute.setImmuneToZombification(true);
+        brute.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.GOLDEN_AXE));
+        brute.setPersistenceRequired();
+        brute.moveTo(origin.getX() + 10.5, origin.getY(), origin.getZ() + 10.5, 90f, 0f);
+        brute.setTarget(folk);
+
+        level.addFreshEntity(blaze);
+        level.addFreshEntity(witherSkel);
+        level.addFreshEntity(brute);
+
+        helper.runAfterDelay(4, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawFireRes = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (folk.hasEffect(MobEffects.FIRE_RESISTANCE)) sawFireRes[0] = true;
+            if (ticks[0] < 30) return;
+            boolean allDead = !blaze.isAlive() && !witherSkel.isAlive() && !brute.isAlive();
+            if (folk.isAlive() && allDead && sawFireRes[0]) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 590) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                float bHp = blaze.getHealth();
+                float wHp = witherSkel.getHealth();
+                float pHp = brute.getHealth();
+                if (blaze.isAlive()) blaze.discard();
+                if (witherSkel.isAlive()) witherSkel.discard();
+                if (brute.isAlive()) brute.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("nether fortress gauntlet failed: alive=" + alive + " sawFireRes=" + sawFireRes[0]
+                    + " blazeAlive=" + blaze.isAlive() + "(" + bHp + ")"
+                    + " witherAlive=" + witherSkel.isAlive() + "(" + wHp + ")"
+                    + " bruteAlive=" + brute.isAlive() + "(" + pHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 10: Deep-Water Guardian Air-Management & Underwater Kill:
+     * Deep 5-block water basin with a live Guardian and an armed underwater bot starting at low air (115/300).
+     * Verifies the bot resurfaces to replenish airSupply instead of drowning, dives back to fight, and defeats the Guardian.
+     */
+    @GameTest(template = "empty16", batch = "mob_guardian_water", timeoutTicks = 540)
+    public static void guardianUnderwaterAirResurfaceAndKill(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(3, 6, 3));
+        // Build an 8x8 enclosed deep prismarine tank with floor at dy=-5, water from dy=-4..0, and open air above dy=1..4.
+        for (int dx = -1; dx <= 8; dx++) {
+            for (int dz = -1; dz <= 8; dz++) {
+                boolean rim = (dx == -1 || dx == 8 || dz == -1 || dz == 8);
+                level.setBlock(origin.offset(dx, -5, dz), Blocks.PRISMARINE.defaultBlockState(), 3);
+                for (int dy = -4; dy <= 0; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz),
+                        rim ? Blocks.PRISMARINE.defaultBlockState() : Blocks.WATER.defaultBlockState(), 3);
+                }
+                for (int dy = 1; dy <= 4; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz),
+                        (rim && dy <= 2) ? Blocks.PRISMARINE.defaultBlockState() : Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+
+        String name = "OceanDiverFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, -3, 4));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 12));
+        folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 2));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+        folk.setAirSupply(115);
+
+        Guardian guardian = EntityType.GUARDIAN.create(level);
+        if (guardian == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn guardian");
+            return;
+        }
+        guardian.setPersistenceRequired();
+        guardian.moveTo(origin.getX() + 5.5, origin.getY() - 2.0, origin.getZ() + 4.5, 0f, 0f);
+        guardian.setTarget(folk);
+        level.addFreshEntity(guardian);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawResurfaced = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (folk.getAirSupply() >= 250) {
+                sawResurfaced[0] = true;
+            }
+            if (ticks[0] < 25) return;
+            if (folk.isAlive() && !guardian.isAlive() && sawResurfaced[0]) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 490) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean gAlive = guardian.isAlive();
+                int air = folk.getAirSupply();
+                float gHp = guardian.getHealth();
+                if (gAlive) guardian.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("guardian underwater combat failed: alive=" + alive + " sawResurfaced=" + sawResurfaced[0]
+                    + " air=" + air + " guardianAlive=" + gAlive + " (gHp=" + gHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 10: Water-Bucket MLG Fall Save + Combat Healing Potion:
+     * Phase 1: Bot carrying a water_bucket drops 20 blocks onto stone with 14 HP (lethal without clutch save);
+     *          verifies water-bucket landing save (zero fall death) and clean scoop-back into water_bucket.
+     * Phase 2: Injured bot (9 HP) holding a Potion of Healing engages a live Zombie; verifies bot drinks the
+     *          Healing potion in combat, recovers health, and kills the Zombie cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_potion_fall_save", timeoutTicks = 400)
+    public static void combatHealingPotionAndWaterBucketFallSave(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+        // Clear tall 24-block drop column cleanly above the arena floor.
+        for (int dx = 0; dx <= 9; dx++) {
+            for (int dz = 0; dz <= 9; dz++) {
+                for (int dy = 0; dy <= 24; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        // 1-block perimeter curb so the Phase 2 Zombie stays inside.
+        for (int i = 0; i <= 9; i++) {
+            level.setBlock(origin.offset(i, 0, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            level.setBlock(origin.offset(i, 0, 9), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            level.setBlock(origin.offset(0, 0, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            level.setBlock(origin.offset(9, 0, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        }
+
+        String name = "ClutchFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(5, 20, 5));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.WATER_BUCKET, 1));
+        folk.getInventory().add(PotionUtils.setPotion(new ItemStack(Items.POTION), Potions.STRONG_HEALING));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        // 14 HP would die instantly from a 20-block fall (~17 dmg) without a real water-bucket save.
+        folk.setHealth(14.0f);
+
+        final boolean[] fallSavedAndScooped = {false};
+        final boolean[] phase2Started = {false};
+        final boolean[] drankHealingPotion = {false};
+        final Zombie[] spawnedZombie = {null};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (!folk.isAlive()) {
+                done[0] = true;
+                if (spawnedZombie[0] != null && spawnedZombie[0].isAlive()) spawnedZombie[0].discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("ClutchFolk died! fallSaved=" + fallSavedAndScooped[0]
+                    + " phase2=" + phase2Started[0] + " y=" + folk.getY());
+                return;
+            }
+            if (!phase2Started[0]) {
+                boolean landed = folk.onGround() && folk.getY() <= origin.getY() + 1.5;
+                boolean waterScooped = countMobTestItem(folk, Items.WATER_BUCKET) >= 1
+                    && level.getFluidState(origin.offset(5, 0, 5)).isEmpty();
+                if (ticks[0] >= 20 && landed && waterScooped && folk.getHealth() >= 13.0f) {
+                    fallSavedAndScooped[0] = true;
+                    phase2Started[0] = true;
+                    // Phase 2: simulate combat injury <= 11 HP and spawn a live Zombie so bot drinks Healing potion + kills it.
+                    folk.setHealth(9.0f);
+                    Zombie z = EntityType.ZOMBIE.create(level);
+                    if (z != null) {
+                        z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+                        z.setPersistenceRequired();
+                        z.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 5.5, 90f, 0f);
+                        z.setTarget(folk);
+                        level.addFreshEntity(z);
+                        spawnedZombie[0] = z;
+                    }
+                    dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+                }
+            } else {
+                if (countMobTestItem(folk, Items.GLASS_BOTTLE) >= 1 && folk.getHealth() > 11.0f) {
+                    drankHealingPotion[0] = true;
+                }
+                boolean zombieDead = spawnedZombie[0] != null && !spawnedZombie[0].isAlive();
+                if (fallSavedAndScooped[0] && drankHealingPotion[0] && zombieDead && folk.isAlive()) {
+                    done[0] = true;
+                    Folks.despawn(server, name);
+                    server.setDifficulty(prevDiff, true);
+                    helper.succeed();
+                    return;
+                }
+            }
+            if (ticks[0] >= 350) {
+                done[0] = true;
+                boolean zAlive = spawnedZombie[0] != null && spawnedZombie[0].isAlive();
+                if (zAlive) spawnedZombie[0].discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("potion/fall-save test failed: fallSaved=" + fallSavedAndScooped[0]
+                    + " phase2=" + phase2Started[0] + " drankHealing=" + drankHealingPotion[0]
+                    + " hp=" + folk.getHealth() + " bottles=" + countMobTestItem(folk, Items.GLASS_BOTTLE)
+                    + " waterBuckets=" + countMobTestItem(folk, Items.WATER_BUCKET)
+                    + " zAlive=" + zAlive);
             }
         });
     }

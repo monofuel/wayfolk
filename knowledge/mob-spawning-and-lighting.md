@@ -2,8 +2,8 @@
 
 ## Player/bot dimensions & interior clearance
 
-- **Player & bot hitbox:** **1 block wide × 2 blocks tall** (exact height `1.8` blocks).
-- **Doorways:** Always a clear **1×2 vertical opening** fitted with a closed wooden door (`oak_door`, etc.)—never leave 1-block crawl holes or block the upper door tile.
+- **Player & bot hitbox:** **1 block wide × 2 blocks tall** (1x2 footprint, exact height `1.8` blocks).
+- **Doorways:** Always a clear **1×2 (1x2) vertical opening** fitted with a closed wooden door (`oak_door`, etc.)—never leave 1-block crawl holes or block the upper door tile.
 - **Interior headroom:** Build houses, workshops, and storage rooms with **3 blocks of clear interior headroom** (`dy = 1..3`, solid roof at `dy = 4`) so 1×2 players and bots walk, jump, and pathfind freely without bumping ceilings or getting trapped.
 - **Never wall off doorways:** During building or post-explosion breach repair, always preserve doors and the 1-block walk-in clearance on both sides of every doorway.
 

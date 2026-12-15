@@ -590,6 +590,9 @@ public final class WayfolkEndgameTests {
                 boolean stream = (dx == 5 || dx == 6);
                 helper.getLevel().setBlock(origin.offset(dx, -1, dz),
                     (stream ? Blocks.WATER : Blocks.GRASS_BLOCK).defaultBlockState(), 2);
+                for (int dy = 0; dy <= 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 2);
+                }
             }
         }
         FolkPlayer folk = spawnAt(helper, "RoadFolk", origin.offset(2, 0, 5));

@@ -297,6 +297,17 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.combatWithered = false
     task.combatPhase = cbPoll
 
+  of cbDrinkPotion:
+    try:
+      let doc = parseJson(reply)
+      if doc.hasKey("health"): task.combatHealth = doc["health"].getFloat(task.combatHealth)
+      if doc.hasKey("fireResistant"): task.combatFireResistant = doc["fireResistant"].getBool(task.combatFireResistant)
+      if doc.hasKey("regenerating"): task.combatRegenerating = doc["regenerating"].getBool(task.combatRegenerating)
+    except CatchableError:
+      discard
+    task.combatPotionEffect = ""
+    task.combatPhase = cbPoll
+
   of cbEatFood:
     try:
       let doc = parseJson(reply)
@@ -424,8 +435,18 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPoisoned = doc{"poisoned"}.getBool(false)
       task.combatWithered = doc{"withered"}.getBool(false)
       task.combatLevitating = doc{"levitating"}.getBool(false)
+      task.combatFireResistant = doc{"fireResistant"}.getBool(false)
+      task.combatHasFireResPotion = doc{"hasFireResPotion"}.getBool(false)
+      task.combatHasHealingPotion = doc{"hasHealingPotion"}.getBool(false)
+      task.combatHasRegenPotion = doc{"hasRegenPotion"}.getBool(false)
+      task.combatRegenerating = doc{"regenerating"}.getBool(false)
+      task.combatOnFire = doc{"onFire"}.getBool(false)
       task.combatAirSupply = doc{"airSupply"}.getInt(300)
       task.combatMaxAirSupply = doc{"maxAirSupply"}.getInt(300)
+      if task.combatAirSupply < 140:
+        task.combatNeedAir = true
+      elif task.combatAirSupply >= 270 or not view.headInWater:
+        task.combatNeedAir = false
       task.combatShieldCooldown = doc{"shieldCooldown"}.getBool(false)
       task.combatWearingGold = doc{"wearingGold"}.getBool(false)
       task.combatUnderRoof = doc{"underRoof"}.getBool(false)
@@ -516,6 +537,32 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbDrinkMilk
       return
 
+    # Proactively drink Fire Resistance when engaging Blazes/Ghasts/Magma Cubes or burning in the Nether.
+    var hasFireThreat = false
+    for h in task.combatHostiles:
+      if h.kind in ["blaze", "ghast", "magma_cube"]:
+        hasFireThreat = true
+        break
+    if (hasFireThreat or (task.combatOnFire and view.nonOverworld)) and
+        not task.combatFireResistant and task.combatHasFireResPotion:
+      task.combatPotionEffect = "fire_resistance"
+      task.status = "drinking Fire Resistance potion"
+      task.combatPhase = cbDrinkPotion
+      return
+
+    # Drink carried Healing or Regeneration potion when injured (<= 11 HP) in tough combat.
+    if task.combatHealth <= 11.0:
+      if task.combatHasHealingPotion:
+        task.combatPotionEffect = "healing"
+        task.status = "drinking Potion of Healing"
+        task.combatPhase = cbDrinkPotion
+        return
+      elif task.combatHasRegenPotion and not task.combatRegenerating:
+        task.combatPotionEffect = "regeneration"
+        task.status = "drinking Potion of Regeneration"
+        task.combatPhase = cbDrinkPotion
+        return
+
     # Auto-eat emergency golden apple when critically injured or levitating while hurt, or best safe food when hungry/healing.
     if (task.combatHealth <= 10.0 or (task.combatLevitating and task.combatHealth <= 14.0)) and hasGoldenApple(view):
       task.combatEatPrefer = "golden_apple"
@@ -591,8 +638,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         return
 
     # 2. Gear-aware retreat: unarmed, low health, or outnumbered -> shelter behind a closed door or sprint clear!
-    # Do not let summoned Vexes bait a healthy armed bot into fleeing from an Evoker summoner; finish the Evoker first.
-    let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 16.0 and
+    # Do not let summoned Vexes or a multi-mob fortress fight bait a healthy armed bot into fleeing; finish high threats while healthy.
+    let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 12.0 and
       not (target.kind == "evoker" and task.combatHealth > 10.0)
     if task.combatUnarmed or task.combatHealth <= RetreatHealth or outnumberedRetreat:
       if not task.combatShelterChecked:
@@ -640,32 +687,39 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbFindShelter
       return
 
-    # 3. Ghast, Phantom, Ravager, Shulker, Guardian, Trident Drowned, Hoglin, or open-range bow shot
-    #    (never shoot Endermen — they teleport; never fire when a friendly ally is in the line of fire!).
+    # 3. Ghast, Phantom, Ravager, Guardian, Trident Drowned, Hoglin, or open-range bow shot
+    #    (never shoot Endermen — they teleport; only bow Shulkers if elevated/unreachable since closed shells deflect arrows;
+    #     never fire when a friendly ally is in the line of fire!).
     let bowRange =
       if target.kind in ["ghast", "phantom"]: 3.0
       elif target.kind in ["ravager", "guardian", "elder_guardian"]: 4.5
-      elif target.kind == "shulker" or (target.kind == "drowned" and target.ranged): 5.0
+      elif target.kind == "drowned" and target.ranged: 5.0
       elif target.kind == "hoglin": 5.5
       else: 6.5
+    let shulkerMeleePrefer = target.kind == "shulker" and abs(target.y - view.y) <= 2.5
     let bowCooldown = if target.kind in ["ghast", "ravager"]: 16 else: 18
-    if task.combatHasBow and target.visible and not target.bowBlockedByAlly and target.kind != "enderman" and
+    if task.combatHasBow and target.visible and not target.bowBlockedByAlly and
+        target.kind != "enderman" and not shulkerMeleePrefer and
         (target.kind == "ghast" or target.distance >= bowRange):
       if view.tick - task.combatLastShotTick >= bowCooldown:
         task.status = &"shooting {target.kind} with bow"
         task.combatPhase = cbShootBow
         return
 
-    # 4. Axe wielders (Vindicator / Piglin Brute) disable shields; Witch splash potions bypass shields.
-    if (target.axeWielder or target.kind == "witch") and (task.combatShieldRaised or view.shieldBlocking):
+    # 4. Axe wielders (Vindicator / Piglin Brute) disable shields; Witch splash potions bypass shields;
+    #    drop shield against Shulkers when no bullet is in flight so we sprint cleanly to teleported Shulkers.
+    if (target.axeWielder or target.kind == "witch" or (target.kind == "shulker" and task.combatFireballId == 0)) and
+        (task.combatShieldRaised or view.shieldBlocking):
       task.combatPhase = cbLowerShield
       return
 
     # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze/Shulker) and heavy Ravagers:
-    #    raise offhand shield while closing or recharging (never stall on Witches, Evokers, or Guardians underwater).
+    #    raise offhand shield while closing or recharging (never stall on Witches, Evokers, Guardians underwater,
+    #    or Shulkers when no ShulkerBullet is in flight).
     let shieldUseful = (target.ranged or target.kind == "ravager") and
       not target.axeWielder and target.kind != "witch" and target.kind != "evoker" and
-      not (target.kind in ["guardian", "elder_guardian"] and view.inWater)
+      not (target.kind in ["guardian", "elder_guardian"] and view.inWater) and
+      not (target.kind == "shulker" and task.combatFireballId == 0)
     let cooldownReady = (view.tick - task.combatLastAttackTick >= weaponCooldownTicks(view)) and
       task.combatAttackCharge >= 0.9
     if shieldUseful and view.hasShieldOffhand and
@@ -721,7 +775,12 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.sprint = false
     input.jump = false
   if task.waitingQueryId != 0: return
-  if view.inWater and (not wardenStealth or view.headInWater): input.jump = true
+  let divingUnderwaterTarget = view.inWater and not task.combatNeedAir and task.combatAirSupply >= 150 and
+    task.combatPhase in [cbEngage, cbAttack] and
+    task.combatTarget.kind in ["guardian", "elder_guardian", "drowned"] and
+    task.combatTarget.y < view.y - 0.6
+  if view.inWater and (not wardenStealth or view.headInWater) and not divingUnderwaterTarget:
+    input.jump = true
   if view.tick >= task.deadlineTick:
     if task.combatDefeated > 0:
       finishCombat(task, true, &"Cleared {task.combatDefeated} hostile mob(s).")
@@ -769,6 +828,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of cbDrinkMilk:
     outQuery = some(BotQueryReq(kind: "drinkMilk", payload: "{}", radius: 0))
+
+  of cbDrinkPotion:
+    let req = %*{"effect": task.combatPotionEffect}
+    outQuery = some(BotQueryReq(kind: "drinkPotion", payload: $req, radius: 0))
 
   of cbEatFood:
     let req = if task.combatEatPrefer != "": %*{"prefer": task.combatEatPrefer} else: %*{}
@@ -911,7 +974,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.combatPhase = cbLowerShield
       return
     let corneredInTunnel = view.blocked or not hasOpenEscapeDir(view, awayX, awayZ)
-    if view.threatCreeperSwelling and liveDist <= 5.2 and (corneredInTunnel or task.combatRetreatTicks >= 12) and
+    if view.threatCreeperSwelling and liveDist <= 5.2 and
+        (corneredInTunnel or (task.combatRetreatTicks >= 14 and not view.nearStructure)) and
         view.hasShieldOffhand and not task.combatShieldCooldown:
       aimAt(view, cx, cy, cz, input)
       task.combatPhase = cbRaiseShield
@@ -1021,7 +1085,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.combatPhase = cbPoll
       return
 
-    let needNav = (not t.flying) and ((not t.visible) or view.blocked or d > 6.5)
+    let underwater3d = view.inWater and t.inWater and not task.combatNeedAir
+    let needNav = (not t.flying) and (not underwater3d) and ((not t.visible) or view.blocked or d > 6.5)
     var directApproach = not needNav
     if needNav:
       if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
@@ -1045,36 +1110,36 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if directApproach:
       aimAt(view, t.x, targetAimY(t), t.z, input)
       input.forward = 1.0'f32
-      input.sprint = d > 3.5 and not view.shieldBlocking
+      input.sprint = (d > 3.5 or underwater3d) and not view.shieldBlocking
       if t.kind == "evoker" and d > 4.5:
         # Light lateral weave while approaching an Evoker from fang range; sprint straight in when closing for the kill.
         input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
       elif t.bowBlockedByAlly:
         # Flank laterally around the friendly Villager/Golem/ally to open a clean angle or close for safe single-target melee.
         input.strafe = if ((view.tick div 14) mod 2) == 0: 0.7'f32 else: -0.7'f32
-      if (view.blocked and view.onGround) or view.inWater:
+      if (view.blocked and view.onGround) or (view.inWater and not divingUnderwaterTarget):
         input.jump = true
 
     # Underwater breath safety (Guardian / Elder Guardian / Drowned): resurface before drowning!
-    if view.inWater and task.combatAirSupply < 110:
+    if view.inWater and (task.combatNeedAir or task.combatAirSupply < 140):
       input.jump = true
-      input.pitch = -35'f32
+      input.pitch = -45'f32
       input.forward = 0.25'f32
-      if view.tick - task.netherLastPollTick >= 6:
+      if view.tick - task.netherLastPollTick >= 5:
         task.netherLastPollTick = view.tick
         task.combatPhase = cbPoll
       return
 
-    let pollInterval = if t.flying or t.kind in ["evoker", "shulker"]: 3 else: 8
+    let pollInterval = if t.flying or t.kind in ["evoker", "shulker"]: 3 elif view.inWater: 5 else: 8
     if not task.nav.waitingPath and view.tick - task.netherLastPollTick >= pollInterval:
       task.netherLastPollTick = view.tick
       task.combatPhase = cbPoll
 
   of cbAttack:
     let t = task.combatTarget
-    if view.inWater and task.combatAirSupply < 100:
+    if view.inWater and (task.combatNeedAir or task.combatAirSupply < 130):
       input.jump = true
-      input.pitch = -35'f32
+      input.pitch = -45'f32
       input.forward = 0.25'f32
       if view.tick - task.netherLastPollTick >= 5:
         task.netherLastPollTick = view.tick
@@ -1094,12 +1159,13 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       # Keep shield raised against blockable ranged mobs, or use cliff-safe hit-and-move spacing against melee/slimes/hoglins.
       if (t.ranged or t.kind == "ravager") and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
           not (t.kind in ["guardian", "elder_guardian"] and view.inWater) and
+          not (t.kind == "shulker" and task.combatFireballId == 0) and
           view.hasShieldOffhand and not task.combatShieldCooldown and not view.shieldBlocking:
         task.combatPhase = cbRaiseShield
         return
       if not view.inWater:
         let idealMin =
-          if t.kind == "evoker": 0.0
+          if t.kind in ["evoker", "shulker"]: 0.0
           elif t.kind == "witch": 1.2
           elif t.kind == "ravager": 2.95
           elif t.kind in ["slime", "magma_cube"]: (if t.height >= 1.5: 2.85 else: 2.25)

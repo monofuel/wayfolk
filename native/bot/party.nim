@@ -279,6 +279,17 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.partyPoisoned = false
     task.partyPhase = ptPoll
 
+  of ptDrinkPotion:
+    try:
+      let doc = parseJson(reply)
+      if doc.hasKey("health"): task.partyHealth = doc["health"].getFloat(task.partyHealth)
+      if doc.hasKey("fireResistant"): task.partyFireResistant = doc["fireResistant"].getBool(task.partyFireResistant)
+      if doc.hasKey("regenerating"): task.partyRegenerating = doc["regenerating"].getBool(task.partyRegenerating)
+    except CatchableError:
+      discard
+    task.partyPotionEffect = ""
+    task.partyPhase = ptPoll
+
   of ptEatFood:
     task.partyPhase = ptPoll
 
@@ -399,6 +410,12 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyHealth = hp
       task.partyAttackCharge = doc{"attackCharge"}.getFloat(1.0)
       task.partyPoisoned = doc{"poisoned"}.getBool(false)
+      task.partyFireResistant = doc{"fireResistant"}.getBool(false)
+      task.partyHasFireResPotion = doc{"hasFireResPotion"}.getBool(false)
+      task.partyHasHealingPotion = doc{"hasHealingPotion"}.getBool(false)
+      task.partyHasRegenPotion = doc{"hasRegenPotion"}.getBool(false)
+      task.partyRegenerating = doc{"regenerating"}.getBool(false)
+      task.partyOnFire = doc{"onFire"}.getBool(false)
       task.partyShieldCooldown = doc{"shieldCooldown"}.getBool(false)
       task.partyShieldRaised = doc{"shieldBlocking"}.getBool(false) or doc{"usingItem"}.getBool(false)
       task.partyBlockLight = doc{"blockLight"}.getInt(15)
@@ -486,6 +503,25 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.status = "drinking milk to clear poison"
       task.partyPhase = ptDrinkMilk
       return
+
+    # 1b. Drink Fire Resistance vs Blazes/Ghasts/Magma Cubes or Nether fire, and Healing/Regen when <= 11 HP.
+    if ((bestMob.id > 0 and bestMob.kind in ["blaze", "ghast", "magma_cube"]) or
+        (task.partyOnFire and view.nonOverworld)) and not task.partyFireResistant and task.partyHasFireResPotion:
+      task.partyPotionEffect = "fire_resistance"
+      task.status = "drinking Fire Resistance potion"
+      task.partyPhase = ptDrinkPotion
+      return
+    if hp <= 11.0:
+      if task.partyHasHealingPotion:
+        task.partyPotionEffect = "healing"
+        task.status = "drinking Potion of Healing"
+        task.partyPhase = ptDrinkPotion
+        return
+      elif task.partyHasRegenPotion and not task.partyRegenerating:
+        task.partyPotionEffect = "regeneration"
+        task.status = "drinking Potion of Regeneration"
+        task.partyPhase = ptDrinkPotion
+        return
 
     # 2. Auto-eat if hurt, poisoned, or hungry.
     if (hp <= 10.0 and (view.findSlot("golden_apple") >= 0 or view.findSlot("enchanted_golden_apple") >= 0)) or
@@ -661,6 +697,10 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of ptDrinkMilk:
     outQuery = some(BotQueryReq(kind: "drinkMilk", payload: "{}", radius: 0))
+
+  of ptDrinkPotion:
+    let req = %*{"effect": task.partyPotionEffect}
+    outQuery = some(BotQueryReq(kind: "drinkPotion", payload: $req, radius: 0))
 
   of ptEatFood:
     let req = if task.eatPrefer != "": %*{"prefer": task.eatPrefer} else: %*{}

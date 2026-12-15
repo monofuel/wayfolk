@@ -166,8 +166,9 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     var best: Option[BlockPos]
     var bestScore = 1e18
     for c in chests:
+      if abs(c.pos.y.float64 - view.y) > 12.0: continue
       let d = dist3(view.x, view.y, view.z, c.pos.x.float64 + 0.5, c.pos.y.float64, c.pos.z.float64 + 0.5)
-      if d > 140.0: continue
+      if d > 64.0: continue
       var score = d
       for lbl in c.labels:
         let low = lbl.toLowerAscii()

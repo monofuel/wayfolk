@@ -34,7 +34,9 @@ import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.LockCode;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -43,6 +45,7 @@ import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BucketPickup;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.WallSignBlock;
@@ -55,6 +58,7 @@ import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
@@ -193,6 +197,9 @@ public class FolkPlayer extends ServerPlayer {
     }
 
     private int eatCooldown;
+    private BlockPos fallSaveWaterPos;
+    private int fallSaveScoopDelay;
+    private int fallSaveAge;
 
     @Override
     public void die(net.minecraft.world.damagesource.DamageSource source) {
@@ -205,8 +212,106 @@ public class FolkPlayer extends ServerPlayer {
         updateChunkTicket();
         applyActions();
         tickHungerUpkeep();
+        tickWaterBucketFallSave();
         super.tick();
         doTick();
+    }
+
+    /**
+     * 20 Hz Overworld/End water-bucket MLG fall-save reflex: when falling >= 4 blocks while carrying a
+     * water_bucket (e.g. after Shulker Levitation ends or Ravager/Hoglin knockback), places water right
+     * beneath the landing spot to negate lethal fall damage and scoops it cleanly back up once landed.
+     */
+    private void tickWaterBucketFallSave() {
+        ServerLevel level = serverLevel();
+        if (fallSaveWaterPos != null) {
+            fallSaveAge++;
+            if (!isAlive() || level.dimension() == Level.NETHER || fallSaveAge > 80
+                    || distanceToSqr(fallSaveWaterPos.getX() + 0.5, fallSaveWaterPos.getY() + 0.5, fallSaveWaterPos.getZ() + 0.5) > 25.0) {
+                fallSaveWaterPos = null;
+                return;
+            }
+            if ((onGround() || isInWater()) && fallDistance == 0f) {
+                if (fallSaveScoopDelay > 0) {
+                    fallSaveScoopDelay--;
+                    return;
+                }
+                if (level.getFluidState(fallSaveWaterPos).is(Fluids.WATER) && level.getFluidState(fallSaveWaterPos).isSource()) {
+                    BlockState state = level.getBlockState(fallSaveWaterPos);
+                    if (state.getBlock() instanceof BucketPickup pickup) {
+                        Inventory inv = getInventory();
+                        boolean offhandBucket = getOffhandItem().is(Items.BUCKET);
+                        int bucketSlot = -1;
+                        if (!offhandBucket) {
+                            for (int i = 0; i < inv.items.size(); i++) {
+                                if (inv.items.get(i).is(Items.BUCKET)) { bucketSlot = i; break; }
+                            }
+                        }
+                        if (offhandBucket || bucketSlot >= 0) {
+                            ItemStack filled = pickup.pickupBlock(level, fallSaveWaterPos, state);
+                            if (!filled.isEmpty()) {
+                                if (offhandBucket) {
+                                    ItemStack cur = getOffhandItem();
+                                    cur.shrink(1);
+                                    if (cur.isEmpty()) setItemSlot(EquipmentSlot.OFFHAND, filled);
+                                    else if (!inv.add(filled)) drop(filled, false);
+                                } else {
+                                    inv.items.get(bucketSlot).shrink(1);
+                                    if (inv.items.get(bucketSlot).isEmpty()) inv.items.set(bucketSlot, filled);
+                                    else if (!inv.add(filled)) drop(filled, false);
+                                }
+                                swing(InteractionHand.MAIN_HAND, true);
+                                inv.setChanged();
+                            }
+                        }
+                    }
+                }
+                fallSaveWaterPos = null;
+            }
+            return;
+        }
+
+        if (!isAlive() || onGround() || isInWater() || isInLava() || level.dimension() == Level.NETHER) return;
+        if (fallDistance < 4.0f || getDeltaMovement().y >= -0.1) return;
+
+        Inventory inv = getInventory();
+        boolean offhandWater = getOffhandItem().is(Items.WATER_BUCKET);
+        int waterSlot = -1;
+        if (!offhandWater) {
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (inv.items.get(i).is(Items.WATER_BUCKET)) { waterSlot = i; break; }
+            }
+        }
+        if (!offhandWater && waterSlot < 0) return;
+
+        BlockPos base = blockPosition();
+        double triggerDist = Math.max(3.0, Math.abs(getDeltaMovement().y) * 2.5);
+        for (int dy = 0; dy <= 5; dy++) {
+            BlockPos cand = base.below(dy);
+            if (level.getFluidState(cand).is(Fluids.WATER)) return;
+            if (!level.getBlockState(cand).getCollisionShape(level, cand).isEmpty()) {
+                double distToGround = getY() - (cand.getY() + 1.0);
+                if (distToGround <= triggerDist && distToGround >= -0.5) {
+                    BlockPos placePos = cand.above();
+                    if (level.getBlockState(placePos).canBeReplaced(Fluids.WATER)) {
+                        setXRot(88.0f);
+                        if (((BucketItem) Items.WATER_BUCKET).emptyContents(this, level, placePos, null)) {
+                            if (offhandWater) {
+                                setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.BUCKET));
+                            } else {
+                                inv.items.set(waterSlot, new ItemStack(Items.BUCKET));
+                            }
+                            inv.setChanged();
+                            swing(InteractionHand.MAIN_HAND, true);
+                            fallSaveWaterPos = placePos;
+                            fallSaveScoopDelay = 3;
+                            fallSaveAge = 0;
+                        }
+                    }
+                }
+                break;
+            }
+        }
     }
 
     @Override

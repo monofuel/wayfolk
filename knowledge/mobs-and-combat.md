@@ -11,6 +11,10 @@ Practical survival and combat tactics for Minecraft Java Edition 1.20.1, aligned
 - **Food & healing:** Eat safe high-saturation food whenever hunger drops below 17 or health is below 16 (and proactively when poisoned without milk) so natural regeneration stays active. Use a golden apple if critically injured (`<= 10` HP).
 - **Shield cadence:** Hold shield in offhand (`raiseShield`) while closing on blockable ranged mobs and between swings. Shields block frontal `180°` damage only—always face the threat while blocking.
 
+### Potions and water-bucket fall-save survival
+- **Combat potions (`drinkPotion`):** Proactively drink carried **Fire Resistance** when fighting Blazes, Ghasts, or Magma Cubes (or when burning in the Nether). Drink carried **Healing** or **Regeneration** potions when HP drops `<= 11` during tough fights.
+- **Water-bucket MLG fall save:** In the Overworld or End (never the Nether), carrying a `water_bucket` automatically places water right beneath the landing spot during falls `>= 4` blocks (e.g. after Shulker Levitation ends or Ravager/Hoglin knockback) to negate lethal fall damage, then cleanly scoops the water back into the bucket once landed.
+
 ### Underground & cave ambush survival
 - **Auto-torch while mining (`mine_resource`):** Place carried torches every ~6 blocks along dark mine tunnels and shafts so hostiles cannot spawn behind you.
 - **Mid-dig ambush & narrow tunnels:** Hostile ambushes suspend mining cleanly and resume once clear. Against a Creeper in a narrow cave tunnel, peel down an open side/L-turn corridor (away from dead ends and lava) or raise your offhand shield immediately if cornered.
