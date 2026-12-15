@@ -867,10 +867,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.mineBypassSteps = 0
           task.mineTurns = 0
           task.status = &"climbing over deep lava pocket at Y={by}"
-        elif by < 55 and task.mineShaftRetries < 8:
+        elif by < 55 and task.mineShaftRetries < 20:
           # Already underground: bypass horizontally around an aquifer/lava pocket and retry descent.
           inc task.mineShaftRetries
-          task.mineBypassSteps = 10
+          task.mineBypassSteps = 8
           task.mineTurns = 0
           task.status = &"routing horizontally around underground fluids at Y={by}"
         elif by >= 55 and task.mineShaftRetries < 6:
