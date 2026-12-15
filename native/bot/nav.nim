@@ -386,6 +386,33 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     input.forward = 0.0'f32
     return false
 
+  # Slice cobwebs entangling our feet/head immediately with sword or shears instead of crawling at 15% speed.
+  if view.inCobweb and view.cobwebPos.isSome:
+    let sliceSlot =
+      block:
+        let sw = view.findBestSword()
+        if sw >= 0: sw else: view.findSlot("shears")
+    if sliceSlot >= 9:
+      input.swapFrom = sliceSlot.int8
+      input.swapTo = 0'i8
+      input.selectSlot = 0'i8
+      return false
+    elif sliceSlot >= 0 and view.selectedSlot != sliceSlot:
+      input.selectSlot = sliceSlot.int8
+    let cp = view.cobwebPos.get()
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+    input.mine = true
+    input.forward = 0.0'f32
+    return false
+
+  # Break out of freezing powder snow immediately.
+  if view.inPowderSnow and view.powderSnowPos.isSome:
+    let pp = view.powderSnowPos.get()
+    aimAt(view, pp.x.float64 + 0.5, pp.y.float64 + 0.5, pp.z.float64 + 0.5, input)
+    input.mine = true
+    input.jump = true
+    return false
+
   # Open an overhead wooden trapdoor blocking ascent up a ladder or vertical shaft.
   if view.ceilingTrapdoor.isSome and (view.onLadder or nav.targetY > view.y + 1.0) and
       (view.blocked or nav.stuckTicks >= 3):

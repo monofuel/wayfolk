@@ -12,8 +12,8 @@ import
 
 const
   PartyWeapons = [
-    "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
-    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
+    "netherite_sword", "diamond_sword", "trident", "iron_sword", "stone_sword", "wooden_sword",
+    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe"
   ]
   PartyArrowItems = ["arrow", "spectral_arrow", "tipped_arrow"]
   PartySafeFoods = [
@@ -93,16 +93,18 @@ proc partyWeaponCooldownTicks(view: ActorView): int64 =
   elif held == "trident": 19
   else: 6
 
-proc hasPartyBowAndArrows(view: ActorView): bool =
-  ## True when carrying a bow and at least one arrow.
-  if view.findSlot("bow") < 0: return false
-  for a in PartyArrowItems:
-    if view.findSlot(a) >= 0: return true
+proc hasPartyBowAndArrows(view: ActorView, hasLoyaltyTrident = false): bool =
+  ## True when carrying a Bow or Crossbow with arrows, or a Loyalty-enchanted Trident.
+  if view.findSlot("bow") >= 0 or view.findSlot("crossbow") >= 0:
+    for a in PartyArrowItems:
+      if view.findSlot(a) >= 0: return true
+  if hasLoyaltyTrident and view.findSlot("trident") >= 0:
+    return true
   false
 
-proc isPartyArmed(view: ActorView): bool =
-  ## True when carrying a melee weapon or bow with arrows.
-  findPartyWeapon(view) >= 0 or hasPartyBowAndArrows(view)
+proc isPartyArmed(view: ActorView, hasLoyaltyTrident = false): bool =
+  ## True when carrying a melee weapon or ranged weapon (bow/crossbow+arrows or Loyalty trident).
+  findPartyWeapon(view) >= 0 or hasPartyBowAndArrows(view, hasLoyaltyTrident)
 
 proc hasPartyArmor(view: ActorView): bool =
   ## True when carrying unequipped armor in main inventory.
@@ -276,6 +278,19 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyPhase = ptPoll
 
   of ptEquipShield:
+    try:
+      if parseJson(reply){"ok"}.getBool(false):
+        task.partyHasTotemOffhand = false
+    except CatchableError:
+      discard
+    task.partyPhase = ptPoll
+
+  of ptEquipTotem:
+    try:
+      if parseJson(reply){"ok"}.getBool(false):
+        task.partyHasTotemOffhand = true
+    except CatchableError:
+      discard
     task.partyPhase = ptPoll
 
   of ptDrinkMilk:
@@ -419,6 +434,12 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyHasRegenPotion = doc{"hasRegenPotion"}.getBool(false)
       task.partyRegenerating = doc{"regenerating"}.getBool(false)
       task.partyOnFire = doc{"onFire"}.getBool(false)
+      task.partyHasTotemOffhand = doc{"hasTotemOffhand"}.getBool(false)
+      task.partyHasLoyaltyTrident = doc{"hasLoyaltyTrident"}.getBool(false)
+      task.partyBlinded = doc{"blinded"}.getBool(false)
+      task.partyFreezing = doc{"freezing"}.getBool(false)
+      task.partyHasBow = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident)
+      task.partyUnarmed = not isPartyArmed(view, task.partyHasLoyaltyTrident)
       task.partyShieldCooldown = doc{"shieldCooldown"}.getBool(false)
       task.partyShieldRaised = doc{"shieldBlocking"}.getBool(false) or doc{"usingItem"}.getBool(false)
       task.partyBlockLight = doc{"blockLight"}.getInt(15)
@@ -500,6 +521,17 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       return
     elif task.partyTargetMob.kind == "warden":
       task.partyTargetMob = HostileEntry()
+
+    # 0b. Totem of Undying offhand swap when critically injured (<= 8 HP), restoring shield once >= 14 HP.
+    if not task.partyHasTotemOffhand and view.findSlot("totem_of_undying") >= 0 and
+        (hp <= 8.0 or (view.threatCreeperSwelling and view.threatDist <= 5.5'f32)):
+      task.status = "swapping Totem of Undying into offhand"
+      task.partyPhase = ptEquipTotem
+      return
+    if task.partyHasTotemOffhand and hp >= 14.0 and not view.threatCreeperSwelling and view.findSlot("shield") >= 0:
+      task.status = "swapping shield back into offhand"
+      task.partyPhase = ptEquipShield
+      return
 
     # 1. Clear poison/wither with a carried milk bucket immediately.
     if task.partyPoisoned and view.findSlot("milk_bucket") >= 0:
@@ -683,6 +715,34 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.jump = true
     return
 
+  # 20 Hz Totem swap & Cobweb/Powder-Snow escape in party mode.
+  if not wardenStealth and not task.partyHasTotemOffhand and view.health <= 8.0'f32 and
+      view.findSlot("totem_of_undying") >= 0 and task.partyPhase != ptEquipTotem:
+    task.partyPhase = ptEquipTotem
+  if not wardenStealth and view.inCobweb and view.cobwebPos.isSome and task.partyPhase != ptEquipTotem:
+    let sliceSlot =
+      block:
+        let sw = view.findBestSword()
+        if sw >= 0: sw else: view.findSlot("shears")
+    if sliceSlot >= 9:
+      input.swapFrom = sliceSlot.int8
+      input.swapTo = 0'i8
+      input.selectSlot = 0'i8
+      return
+    elif sliceSlot >= 0 and view.selectedSlot != sliceSlot:
+      input.selectSlot = sliceSlot.int8
+    let cp = view.cobwebPos.get()
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+    input.mine = true
+    input.forward = 0.0'f32
+    return
+  if not wardenStealth and view.inPowderSnow and view.powderSnowPos.isSome and task.partyPhase != ptEquipTotem:
+    let pp = view.powderSnowPos.get()
+    aimAt(view, pp.x.float64 + 0.5, pp.y.float64 + 0.5, pp.z.float64 + 0.5, input)
+    input.mine = true
+    input.jump = true
+    return
+
   case task.partyPhase
   of ptEquipArmor:
     let req = %*{
@@ -694,6 +754,9 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of ptEquipShield:
     outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $(%*{"item": "shield"}), radius: 0))
+
+  of ptEquipTotem:
+    outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $(%*{"item": "totem_of_undying"}), radius: 0))
 
   of ptPoll:
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
@@ -720,8 +783,8 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "raiseShield", payload: $(%*{"raise": false}), radius: 0))
 
   of ptShootBow:
-    if not hasPartyBowAndArrows(view) or task.partyTargetMob.bowBlockedByAlly:
-      task.partyHasBow = hasPartyBowAndArrows(view)
+    if not hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) or task.partyTargetMob.bowBlockedByAlly:
+      task.partyHasBow = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident)
       task.partyPhase = if task.partyTargetMob.bowBlockedByAlly and task.partyTargetMob.kind != "creeper": ptEngageMob else: ptPoll
       return
     let m = task.partyTargetMob

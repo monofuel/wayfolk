@@ -48,7 +48,8 @@ type
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
     onGround*, blocked*: bool
-    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*, onLadder*: bool
+    inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*, onLadder*, inCobweb*, inPowderSnow*: bool
+    cobwebPos*, powderSnowPos*: Option[BlockPos]
     lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
     pitEscapeDx*, pitEscapeDz*: int
     threatPresent*, threatCreeper*, threatCreeperSwelling*, threatRanged*: bool
@@ -135,7 +136,7 @@ type
     epThrowEye1, epTrackEye1, epWalkOffset, epThrowEye2, epTrackEye2, epWalkStronghold
 
   PartyPhase* = enum
-    ptEquipArmor, ptEquipShield, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
+    ptEquipArmor, ptEquipShield, ptEquipTotem, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
     ptShootBow, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
@@ -165,7 +166,7 @@ type
     swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, neutral*: bool
 
   CombatPhase* = enum
-    cbEquipArmor, cbEquipShield, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
+    cbEquipArmor, cbEquipShield, cbEquipTotem, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
@@ -456,6 +457,7 @@ type
     combatFireballX*, combatFireballY*, combatFireballZ*: float64
     combatPoisoned*, combatWithered*, combatLevitating*, combatHungry*, combatSlowed*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
     combatFireResistant*, combatHasFireResPotion*, combatHasHealingPotion*, combatHasRegenPotion*, combatRegenerating*, combatOnFire*, combatNeedAir*: bool
+    combatHasTotemOffhand*, combatHasLoyaltyTrident*, combatBlinded*, combatFreezing*: bool
     combatPotionEffect*: string
     combatAirSupply*, combatMaxAirSupply*: int
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
@@ -522,6 +524,7 @@ type
     partyAttackCharge*, partyHealth*: float64
     partyPoisoned*, partyShieldCooldown*, partyShieldRaised*, partyHasBow*, partyUnarmed*: bool
     partyFireResistant*, partyHasFireResPotion*, partyHasHealingPotion*, partyHasRegenPotion*, partyRegenerating*, partyOnFire*: bool
+    partyHasTotemOffhand*, partyHasLoyaltyTrident*, partyBlinded*, partyFreezing*: bool
     partyPotionEffect*: string
     partyLastAttackTick*, partyLastShotTick*, partyCreeperWarnTick*: int64
     partyRetreatTicks*, partyHits*: int
@@ -753,6 +756,18 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
   let baseBz = floor(result.z).int
   result.onLadder = gridBlock(0, 0, 0) in ["ladder", "vine", "scaffolding"] or
     gridBlock(0, 1, 0) in ["ladder", "vine", "scaffolding"]
+  if gridBlock(0, 0, 0) == "cobweb":
+    result.inCobweb = true
+    result.cobwebPos = some((baseBx, baseBy, baseBz))
+  elif gridBlock(0, 1, 0) == "cobweb":
+    result.inCobweb = true
+    result.cobwebPos = some((baseBx, baseBy + 1, baseBz))
+  if gridBlock(0, 0, 0) == "powder_snow":
+    result.inPowderSnow = true
+    result.powderSnowPos = some((baseBx, baseBy, baseBz))
+  elif gridBlock(0, 1, 0) == "powder_snow":
+    result.inPowderSnow = true
+    result.powderSnowPos = some((baseBx, baseBy + 1, baseBz))
   for dy in 1 .. 2:
     let overhead = gridBlock(0, dy, 0)
     if overhead.endsWith("_trapdoor") and overhead != "iron_trapdoor":

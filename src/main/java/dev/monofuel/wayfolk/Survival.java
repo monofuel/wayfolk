@@ -196,12 +196,32 @@ final class Survival {
         result.addProperty("usingItem",folk.isUsingItem());
         result.addProperty("shieldBlocking",folk.isBlocking());
         result.addProperty("shieldCooldown",folk.getCooldowns().isOnCooldown(Items.SHIELD));
+        result.addProperty("hasTotemOffhand",folk.getOffhandItem().is(Items.TOTEM_OF_UNDYING));
         result.addProperty("poisoned",folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
         result.addProperty("withered",folk.hasEffect(MobEffects.WITHER));
         result.addProperty("levitating",folk.hasEffect(MobEffects.LEVITATION));
         result.addProperty("regenerating",folk.hasEffect(MobEffects.REGENERATION));
         result.addProperty("hungry",folk.hasEffect(MobEffects.HUNGER));
         result.addProperty("slowed",folk.hasEffect(MobEffects.MOVEMENT_SLOWDOWN));
+        result.addProperty("blinded",folk.hasEffect(MobEffects.BLINDNESS) || folk.hasEffect(MobEffects.DARKNESS));
+        boolean inCobweb = false;
+        BlockPos feetPos = folk.blockPosition();
+        if (level.getBlockState(feetPos).is(Blocks.COBWEB)) {
+            inCobweb = true;
+            result.addProperty("cobwebX", feetPos.getX());
+            result.addProperty("cobwebY", feetPos.getY());
+            result.addProperty("cobwebZ", feetPos.getZ());
+        } else if (level.getBlockState(feetPos.above()).is(Blocks.COBWEB)) {
+            inCobweb = true;
+            result.addProperty("cobwebX", feetPos.getX());
+            result.addProperty("cobwebY", feetPos.getY() + 1);
+            result.addProperty("cobwebZ", feetPos.getZ());
+        }
+        result.addProperty("inCobweb", inCobweb);
+        boolean freezing = folk.isInPowderSnow || folk.getTicksFrozen() > 20
+            || level.getBlockState(feetPos).is(Blocks.POWDER_SNOW)
+            || level.getBlockState(feetPos.above()).is(Blocks.POWDER_SNOW);
+        result.addProperty("freezing", freezing);
         result.addProperty("fallDistance",folk.fallDistance);
         result.addProperty("airSupply",folk.getAirSupply());
         result.addProperty("maxAirSupply",folk.getMaxAirSupply());
@@ -211,6 +231,7 @@ final class Survival {
         boolean hasFireRes = false;
         boolean hasHealing = false;
         boolean hasRegen = false;
+        boolean hasLoyaltyTrident = false;
         for (int i = 0; i < folk.getInventory().items.size(); i++) {
             ItemStack st = folk.getInventory().items.get(i);
             if (st.getItem() instanceof PotionItem) {
@@ -219,12 +240,15 @@ final class Survival {
                     if (eff.getEffect() == MobEffects.HEAL) hasHealing = true;
                     if (eff.getEffect() == MobEffects.REGENERATION) hasRegen = true;
                 }
+            } else if (st.getItem() instanceof TridentItem
+                    && net.minecraft.world.item.enchantment.EnchantmentHelper.getLoyalty(st) > 0) {
+                hasLoyaltyTrident = true;
             }
-            if (hasFireRes && hasHealing && hasRegen) break;
         }
         result.addProperty("hasFireResPotion", hasFireRes);
         result.addProperty("hasHealingPotion", hasHealing);
         result.addProperty("hasRegenPotion", hasRegen);
+        result.addProperty("hasLoyaltyTrident", hasLoyaltyTrident);
         result.addProperty("wearingGold",PiglinAi.isWearingGold(folk));
         result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
         result.addProperty("dimension",level.dimension().location().toString());
@@ -257,7 +281,7 @@ final class Survival {
         JsonArray hostiles=new JsonArray();
         var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(26, 22, 26),
             entity->entity instanceof Enemy && entity.isAlive()
-                && (entity instanceof Ghast || entity instanceof Warden || folk.distanceToSqr(entity) <= 272.0));
+                && (entity instanceof Ghast || entity instanceof Warden || folk.distanceToSqr(entity) <= 400.0));
         nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
         for(int i=0;i<Math.min(16,nearby.size());i++) {
             var entity=nearby.get(i);
@@ -508,30 +532,52 @@ final class Survival {
             }
             var inv = folk.getInventory();
             int bowSlot = -1;
+            int xbowSlot = -1;
+            int loyaltyTridentSlot = -1;
             for (int i = 0; i < inv.items.size(); i++) {
-                if (inv.items.get(i).getItem() instanceof BowItem) {
+                ItemStack st = inv.items.get(i);
+                if (bowSlot < 0 && st.getItem() instanceof BowItem) {
                     bowSlot = i;
-                    break;
+                } else if (xbowSlot < 0 && st.getItem() instanceof CrossbowItem) {
+                    xbowSlot = i;
+                } else if (loyaltyTridentSlot < 0 && st.getItem() instanceof TridentItem
+                        && net.minecraft.world.item.enchantment.EnchantmentHelper.getLoyalty(st) > 0) {
+                    loyaltyTridentSlot = i;
                 }
             }
-            if (bowSlot < 0) throw new IllegalArgumentException("no bow in inventory");
-            if (bowSlot >= 9) {
-                ItemStack swap = inv.items.get(0);
-                inv.items.set(0, inv.items.get(bowSlot));
-                inv.items.set(bowSlot, swap);
-                bowSlot = 0;
-            }
-            inv.selected = bowSlot;
-            ItemStack bow = inv.getItem(bowSlot);
-            ItemStack ammo = folk.getProjectile(bow);
-            if (ammo.isEmpty()) throw new IllegalArgumentException("no arrows in inventory");
 
-            // Aim with mild vertical arc compensation for arrow gravity.
+            // Pick best available ranged weapon: Bow (+ammo), Crossbow (+ammo or charged), or Loyalty Trident (never over End void/lava).
+            int useSlot = -1;
+            String weaponKind = "";
+            if (bowSlot >= 0 && !folk.getProjectile(inv.getItem(bowSlot)).isEmpty()) {
+                useSlot = bowSlot;
+                weaponKind = "bow";
+            } else if (xbowSlot >= 0 && (CrossbowItem.isCharged(inv.getItem(xbowSlot))
+                    || !folk.getProjectile(inv.getItem(xbowSlot)).isEmpty())) {
+                useSlot = xbowSlot;
+                weaponKind = "crossbow";
+            } else if (loyaltyTridentSlot >= 0 && folk.serverLevel().dimension() != Level.END
+                    && !target.isInLava()) {
+                useSlot = loyaltyTridentSlot;
+                weaponKind = "trident";
+            }
+            if (useSlot < 0) throw new IllegalArgumentException("no bow/crossbow with ammo or Loyalty trident in inventory");
+            if (useSlot >= 9) {
+                ItemStack swap = inv.items.get(0);
+                inv.items.set(0, inv.items.get(useSlot));
+                inv.items.set(useSlot, swap);
+                useSlot = 0;
+            }
+            inv.selected = useSlot;
+            ItemStack weapon = inv.getItem(useSlot);
+
+            // Aim with weapon-appropriate vertical arc compensation for projectile gravity.
             Vec3 eye = folk.getEyePosition();
             double dx = target.getX() - eye.x;
             double dz = target.getZ() - eye.z;
             double horiz = Math.hypot(dx, dz);
-            double dy = (target.getY() + target.getBbHeight() * 0.55) - eye.y + horiz * 0.045;
+            double arcFactor = weaponKind.equals("crossbow") ? 0.030 : (weaponKind.equals("trident") ? 0.055 : 0.045);
+            double dy = (target.getY() + target.getBbHeight() * 0.55) - eye.y + horiz * arcFactor;
             float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
             float pitch = (float) Math.toDegrees(-Math.atan2(dy, Math.max(0.01, horiz)));
             folk.setYRot(yaw);
@@ -539,13 +585,26 @@ final class Survival {
             folk.setXRot(Math.max(-89f, Math.min(89f, pitch)));
             if (folk.isUsingItem()) folk.stopUsingItem();
 
-            // Vanilla full-draw release (20 ticks draw => velocity 1.0, consumes ammo & durability).
-            int chargeTicks = req.has("charge") ? Math.max(8, Math.min(20, req.get("charge").getAsInt())) : 20;
-            ((BowItem) bow.getItem()).releaseUsing(bow, folk.serverLevel(), folk, bow.getUseDuration() - chargeTicks);
+            if (weaponKind.equals("bow")) {
+                int chargeTicks = req.has("charge") ? Math.max(8, Math.min(20, req.get("charge").getAsInt())) : 20;
+                ((BowItem) weapon.getItem()).releaseUsing(weapon, folk.serverLevel(), folk, weapon.getUseDuration() - chargeTicks);
+            } else if (weaponKind.equals("crossbow")) {
+                if (!CrossbowItem.isCharged(weapon)) {
+                    ((CrossbowItem) weapon.getItem()).releaseUsing(weapon, folk.serverLevel(), folk, 0);
+                }
+                if (!CrossbowItem.isCharged(weapon)) {
+                    throw new IllegalArgumentException("no arrows in inventory to load crossbow");
+                }
+                CrossbowItem.performShooting(folk.serverLevel(), folk, InteractionHand.MAIN_HAND, weapon, 3.15F, 1.0F);
+                CrossbowItem.setCharged(weapon, false);
+            } else {
+                ((TridentItem) weapon.getItem()).releaseUsing(weapon, folk.serverLevel(), folk, weapon.getUseDuration() - 20);
+            }
             folk.swing(InteractionHand.MAIN_HAND, true);
             inv.setChanged();
             result.addProperty("ok", true);
             result.addProperty("fired", true);
+            result.addProperty("weapon", weaponKind);
             result.addProperty("distance", dist);
         } catch (RuntimeException error) {
             result.addProperty("ok", false);

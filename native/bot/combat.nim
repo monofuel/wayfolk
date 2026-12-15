@@ -16,8 +16,8 @@ import
 
 const
   Weapons = [
-    "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
-    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
+    "netherite_sword", "diamond_sword", "trident", "iron_sword", "stone_sword", "wooden_sword",
+    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe"
   ]
   ArmorSuffixes = ["_helmet", "_chestplate", "_leggings", "_boots"]
   GoldArmor = ["golden_boots", "golden_helmet", "golden_leggings", "golden_chestplate"]
@@ -75,16 +75,18 @@ proc hasCarriedGoldArmor(view: ActorView): bool =
     if view.findSlot(g) >= 0: return true
   false
 
-proc hasBowAndArrows(view: ActorView): bool =
-  ## Return true when carrying a bow and at least one arrow.
-  if view.findSlot("bow") < 0: return false
-  for a in ArrowItems:
-    if view.findSlot(a) >= 0: return true
+proc hasBowAndArrows(view: ActorView, hasLoyaltyTrident = false): bool =
+  ## Return true when carrying a Bow or Crossbow with arrows, or a Loyalty-enchanted Trident.
+  if view.findSlot("bow") >= 0 or view.findSlot("crossbow") >= 0:
+    for a in ArrowItems:
+      if view.findSlot(a) >= 0: return true
+  if hasLoyaltyTrident and view.findSlot("trident") >= 0:
+    return true
   false
 
-proc isArmedForCombat(view: ActorView): bool =
-  ## Return true when carrying a melee weapon or a bow with arrows.
-  findBestWeaponSlot(view) >= 0 or hasBowAndArrows(view)
+proc isArmedForCombat(view: ActorView, hasLoyaltyTrident = false): bool =
+  ## Return true when carrying a melee weapon or a ranged weapon (bow/crossbow+arrows or Loyalty trident).
+  findBestWeaponSlot(view) >= 0 or hasBowAndArrows(view, hasLoyaltyTrident)
 
 proc hasGoldenApple(view: ActorView): bool =
   ## Return true when carrying a golden apple or enchanted golden apple for emergencies.
@@ -228,8 +230,10 @@ proc hasOpenEscapeDir(view: ActorView, wantX, wantZ: float64): bool =
 proc startCombat*(task: var BotTask, view: ActorView, recipient = "") =
   ## Start active hostile defense, creeper-safe kiting, or gear-aware shelter/tactical retreat.
   let urgentCreeper = view.threatCreeperSwelling or (view.threatCreeper and view.threatDist <= 7.5'f32)
+  let urgentTotem = view.health <= 8.0'f32 and view.findSlot("totem_of_undying") >= 0
   let initialPhase =
-    if urgentCreeper: cbKiteCreeper
+    if urgentTotem: cbEquipTotem
+    elif urgentCreeper: cbKiteCreeper
     elif hasCarriedArmor(view) or (view.findSlot("shield") >= 0 and not view.hasShieldOffhand): cbEquipArmor
     else: cbPoll
   var initTarget = HostileEntry()
@@ -315,6 +319,19 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbPoll
 
   of cbEquipShield:
+    try:
+      if parseJson(reply){"ok"}.getBool(false):
+        task.combatHasTotemOffhand = false
+    except CatchableError:
+      discard
+    task.combatPhase = cbPoll
+
+  of cbEquipTotem:
+    try:
+      if parseJson(reply){"ok"}.getBool(false):
+        task.combatHasTotemOffhand = true
+    except CatchableError:
+      discard
     task.combatPhase = cbPoll
 
   of cbDrinkMilk:
@@ -462,6 +479,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatLevitating = doc{"levitating"}.getBool(false)
       task.combatHungry = doc{"hungry"}.getBool(false)
       task.combatSlowed = doc{"slowed"}.getBool(false)
+      task.combatBlinded = doc{"blinded"}.getBool(false)
+      task.combatFreezing = doc{"freezing"}.getBool(false)
+      task.combatHasTotemOffhand = doc{"hasTotemOffhand"}.getBool(false)
+      task.combatHasLoyaltyTrident = doc{"hasLoyaltyTrident"}.getBool(false)
       task.combatFireResistant = doc{"fireResistant"}.getBool(false)
       task.combatHasFireResPotion = doc{"hasFireResPotion"}.getBool(false)
       task.combatHasHealingPotion = doc{"hasHealingPotion"}.getBool(false)
@@ -511,7 +532,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
           if hType == "enderman" and not atk and dist <= 14.0:
             sawNeutralEnderman = true
           if not atk: continue
-          let maxR = if hType == "ghast": 26.0 else: EngageRadius
+          let maxR = if hType == "ghast": 26.0
+            elif hasBowAndArrows(view, task.combatHasLoyaltyTrident): 19.5
+            else: EngageRadius
           if dist > maxR: continue
           task.combatHostiles.add HostileEntry(
             id: row{"id"}.getInt(),
@@ -550,6 +573,19 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       return
     elif task.combatTarget.kind == "warden":
       task.combatTarget = HostileEntry()
+
+    # Totem of Undying offhand priority: swap Totem into offhand when critically endangered (<= 8 HP or cornered
+    # by a swelling creeper), and restore offhand shield once safely recovered (>= 14 HP).
+    if not task.combatHasTotemOffhand and view.findSlot("totem_of_undying") >= 0 and
+        (task.combatHealth <= 8.0 or (view.threatCreeperSwelling and view.threatDist <= 5.5'f32)):
+      task.status = "swapping Totem of Undying into offhand"
+      task.combatPhase = cbEquipTotem
+      return
+    if task.combatHasTotemOffhand and task.combatHealth >= 14.0 and not view.threatCreeperSwelling and
+        view.findSlot("shield") >= 0:
+      task.status = "swapping shield back into offhand"
+      task.combatPhase = cbEquipShield
+      return
 
     # If a Piglin is nearby and we carry gold armor, equip it immediately so Piglins become neutral.
     if sawHostilePiglin and not task.combatWearingGold and hasCarriedGoldArmor(view):
@@ -639,22 +675,30 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
 
     let target = pickBestTarget(task.combatHostiles, view)
     task.combatTarget = target
-    task.combatHasBow = hasBowAndArrows(view)
-    task.combatUnarmed = not isArmedForCombat(view)
+    task.combatHasBow = hasBowAndArrows(view, task.combatHasLoyaltyTrident)
+    task.combatUnarmed = not isArmedForCombat(view, task.combatHasLoyaltyTrident)
     var closeCount = 0
     for h in task.combatHostiles:
       if h.distance <= 7.5: inc closeCount
 
-    # 1. Creeper-safe policy: NEVER walk into a creeper for melee near structures or while swelling!
+    # 1. Creeper-safe policy: shoot non-swelling creepers cleanly at safe ranged distance (>= 6.0) when carrying
+    #    a Bow/Crossbow/Loyalty Trident; NEVER walk into a creeper for melee near structures or while swelling!
     if target.kind == "creeper":
-      if target.swelling or target.distance <= CreeperDangerDist or view.nearStructure:
+      let canSafeRanged = task.combatHasBow and target.visible and not target.bowBlockedByAlly and
+        not target.swelling and target.distance >= 6.0
+      if canSafeRanged:
+        if view.tick - task.combatLastShotTick >= 16:
+          task.status = "shooting creeper from safe distance"
+          task.combatPhase = cbShootBow
+          return
+        task.combatRetreatTicks = 0
+        task.status = "holding range to finish creeper"
+        task.combatPhase = cbKiteCreeper
+        return
+      elif target.swelling or target.distance <= CreeperDangerDist or view.nearStructure:
         task.combatRetreatTicks = 0
         task.status = "kiting creeper away from structures"
         task.combatPhase = cbKiteCreeper
-        return
-      elif task.combatHasBow and target.visible and not target.bowBlockedByAlly and target.distance >= 7.5:
-        task.status = "shooting creeper from safe distance"
-        task.combatPhase = cbShootBow
         return
       elif target.distance < CreeperSafeDist:
         # Keep kiting until genuinely clear of creeper aggro range so we don't walk right back into it.
@@ -667,10 +711,12 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         return
 
     # 2. Gear-aware retreat: unarmed, low health, or outnumbered -> shelter behind a closed door or sprint clear!
-    # Do not let summoned Vexes, Silverfish/Endermite swarms, or a multi-mob fortress fight bait a healthy armed bot into fleeing.
-    let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 12.0 and
+    # Do not let summoned Vexes, Silverfish/Endermite swarms, or a multi-mob fortress fight bait a healthy armed bot into fleeing,
+    # and stay in the fight when actively protected by an offhand Totem of Undying or post-Totem Regeneration.
+    let totemProtected = task.combatHasTotemOffhand or (task.combatRegenerating and task.combatHealth > 4.0)
+    let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 12.0 and not totemProtected and
       not (target.kind in ["evoker", "silverfish", "endermite"] and task.combatHealth > 10.0)
-    if task.combatUnarmed or task.combatHealth <= RetreatHealth or outnumberedRetreat:
+    if task.combatUnarmed or (task.combatHealth <= RetreatHealth and not totemProtected) or outnumberedRetreat:
       if not task.combatShelterChecked:
         task.combatShelterChecked = true
         task.status = "looking for nearby shelter"
@@ -742,10 +788,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbLowerShield
       return
 
-    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze/Shulker) and heavy Ravagers/Zoglins:
-    #    raise offhand shield while closing or recharging (never stall on Witches, Evokers, Guardians underwater,
-    #    or Shulkers when no ShulkerBullet is in flight).
-    let shieldUseful = (target.ranged or target.kind in ["ravager", "zoglin"]) and
+    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze/Shulker), heavy Ravagers/Zoglins,
+    #    or while Blinded/Darkened: raise offhand shield while closing or recharging.
+    let shieldUseful = (target.ranged or target.kind in ["ravager", "zoglin"] or task.combatBlinded) and
       not target.axeWielder and target.kind != "witch" and target.kind != "evoker" and
       not (target.kind in ["guardian", "elder_guardian"] and view.inWater) and
       not (target.kind == "shulker" and task.combatFireballId == 0)
@@ -831,6 +876,36 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.combatRetreatTicks = 0
     task.combatPhase = cbKiteCreeper
 
+  # 20 Hz Totem of Undying emergency swap: if HP drops <= 8 while carrying a Totem, arm it into offhand immediately!
+  if not wardenStealth and not task.combatHasTotemOffhand and view.health <= 8.0'f32 and
+      view.findSlot("totem_of_undying") >= 0 and task.combatPhase != cbEquipTotem:
+    task.combatPhase = cbEquipTotem
+
+  # 20 Hz Cobweb slicing & Powder-Snow escape: immediately slice entangling cobwebs with sword/shears instead of stalling!
+  if not wardenStealth and view.inCobweb and view.cobwebPos.isSome and task.combatPhase != cbEquipTotem:
+    let sliceSlot =
+      block:
+        let sw = view.findBestSword()
+        if sw >= 0: sw else: view.findSlot("shears")
+    if sliceSlot >= 9:
+      input.swapFrom = sliceSlot.int8
+      input.swapTo = 0'i8
+      input.selectSlot = 0'i8
+      return
+    elif sliceSlot >= 0 and view.selectedSlot != sliceSlot:
+      input.selectSlot = sliceSlot.int8
+    let cp = view.cobwebPos.get()
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+    input.mine = true
+    input.forward = 0.0'f32
+    return
+  if not wardenStealth and view.inPowderSnow and view.powderSnowPos.isSome and task.combatPhase != cbEquipTotem:
+    let pp = view.powderSnowPos.get()
+    aimAt(view, pp.x.float64 + 0.5, pp.y.float64 + 0.5, pp.z.float64 + 0.5, input)
+    input.mine = true
+    input.jump = true
+    return
+
   # Keep best melee weapon selected when not firing a bow or sneaking silently away from a Warden.
   if task.combatPhase notin [cbShootBow, cbSneakWarden] and not wardenStealth:
     let wepSlot = findBestWeaponSlot(view)
@@ -853,6 +928,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of cbEquipShield:
     let req = %*{"item": "shield"}
+    outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $req, radius: 0))
+
+  of cbEquipTotem:
+    let req = %*{"item": "totem_of_undying"}
     outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $req, radius: 0))
 
   of cbDrinkMilk:
@@ -1017,9 +1096,14 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if view.blocked and view.onGround:
       input.jump = true
 
-    if task.combatRetreatTicks >= 22:
+    let rangedReady = hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
+      not view.threatCreeperSwelling and liveDist >= 6.2 and view.tick - task.combatLastShotTick >= 16
+    if rangedReady and task.combatRetreatTicks >= 6:
+      task.combatRetreatTicks = 0
+      task.combatPhase = cbPoll
+    elif task.combatRetreatTicks >= 22:
       if liveDist >= CreeperSafeDist and not view.threatCreeperSwelling and not view.nearStructure:
-        if hasBowAndArrows(view) or hasNonCreeperHostile(task.combatHostiles):
+        if hasBowAndArrows(view, task.combatHasLoyaltyTrident) or hasNonCreeperHostile(task.combatHostiles):
           task.combatRetreatTicks = 0
           task.combatPhase = cbPoll
         elif liveDist >= 15.0 or task.combatCreeperBackoffTicks >= 70:
@@ -1142,7 +1226,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if directApproach:
       aimAt(view, t.x, targetAimY(t), t.z, input)
       input.forward = 1.0'f32
-      input.sprint = (d > 3.5 or underwater3d or shieldlessRangedDodge) and not view.shieldBlocking
+      input.sprint = (d > 3.5 or underwater3d or shieldlessRangedDodge) and not view.shieldBlocking and not task.combatBlinded
       if shieldlessRangedDodge:
         # Weave laterally on safe ground while closing on Skeleton/Stray/Pillager/Drowned without an active shield.
         let pref = if ((view.tick div 10) mod 2) == 0: 1.0 else: -1.0
@@ -1232,8 +1316,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "attackEntity", payload: $req, radius: 0))
 
   of cbShootBow:
-    if not hasBowAndArrows(view) or task.combatTarget.bowBlockedByAlly:
-      if not hasBowAndArrows(view):
+    if not hasBowAndArrows(view, task.combatHasLoyaltyTrident) or task.combatTarget.bowBlockedByAlly:
+      if not hasBowAndArrows(view, task.combatHasLoyaltyTrident):
         task.combatHasBow = false
       task.combatPhase = if task.combatTarget.bowBlockedByAlly: cbEngage else: cbPoll
       return

@@ -15,6 +15,11 @@ Practical survival and combat tactics for Minecraft Java Edition 1.20.1, aligned
 - **Combat potions (`drinkPotion`):** Proactively drink carried **Fire Resistance** when fighting Blazes, Ghasts, or Magma Cubes (or when burning in the Nether). Drink carried **Healing** or **Regeneration** potions when HP drops `<= 11` during tough fights.
 - **Water-bucket MLG fall save:** In the Overworld or End (never the Nether), carrying a `water_bucket` automatically places water right beneath the landing spot during falls `>= 4` blocks (e.g. after Shulker Levitation ends or Ravager/Hoglin knockback) to negate lethal fall damage, then cleanly scoops the water back into the bucket once landed.
 
+### Totem of Undying, Crossbows, Tridents, and Cobweb/Hazard Escape
+- **Totem of Undying offhand priority:** Whenever carrying a `totem_of_undying` and critically endangered (`<= 8` HP, cornered by a swelling Creeper, or falling `>= 4` blocks without a water bucket), immediately swap the Totem into offhand (`equipOffhand`) to cheat death, then swap `shield` back into offhand once safely recovered (`>= 14` HP).
+- **Crossbows & Tridents:** Carried **Crossbows** (with arrows) serve as first-class ranged weapons alongside bows against Creepers, Phantoms, Skeletons, Ravagers, and Ghasts with full friendly-fire line-of-fire checks. **Tridents** deal strong 9-damage melee strikes (19-tick recharge) and are only thrown when enchanted with **Loyalty** (never thrown unenchanted or over End void/lava).
+- **Cobweb slicing, Powder Snow & Blindness/Darkness:** When entangled in a mineshaft **cobweb**, immediately slice the cobweb block with your sword or shears (`mine`) instead of crawling at 15% speed while Cave Spiders swarm you. Break out of freezing **powder snow** immediately, and play defensively (shield raised, no blind sprinting) under **Blindness** or **Darkness**.
+
 ### Underground & cave ambush survival
 - **Auto-torch while mining (`mine_resource`):** Place carried torches every ~6 blocks along dark mine tunnels and shafts so hostiles cannot spawn behind you.
 - **Mid-dig ambush & narrow tunnels:** Hostile ambushes suspend mining cleanly and resume once clear. Against a Creeper in a narrow cave tunnel, peel down an open side/L-turn corridor (away from dead ends and lava) or raise your offhand shield immediately if cornered.

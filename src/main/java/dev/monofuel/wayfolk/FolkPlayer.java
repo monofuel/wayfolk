@@ -271,18 +271,33 @@ public class FolkPlayer extends ServerPlayer {
             return;
         }
 
-        if (!isAlive() || onGround() || isInWater() || isInLava() || level.dimension() == Level.NETHER) return;
+        if (!isAlive() || onGround() || isInWater() || isInLava()) return;
         if (fallDistance < 4.0f || getDeltaMovement().y >= -0.1) return;
 
         Inventory inv = getInventory();
-        boolean offhandWater = getOffhandItem().is(Items.WATER_BUCKET);
+        boolean canPlaceWater = level.dimension() != Level.NETHER;
+        boolean offhandWater = canPlaceWater && getOffhandItem().is(Items.WATER_BUCKET);
         int waterSlot = -1;
-        if (!offhandWater) {
+        if (canPlaceWater && !offhandWater) {
             for (int i = 0; i < inv.items.size(); i++) {
                 if (inv.items.get(i).is(Items.WATER_BUCKET)) { waterSlot = i; break; }
             }
         }
-        if (!offhandWater && waterSlot < 0) return;
+        if (!offhandWater && waterSlot < 0) {
+            // No water bucket available (or in the Nether): if carrying a Totem of Undying, swap it into offhand before impact!
+            if (!getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+                for (int i = 0; i < inv.items.size(); i++) {
+                    if (inv.items.get(i).is(Items.TOTEM_OF_UNDYING)) {
+                        ItemStack prevOff = getOffhandItem().copy();
+                        setItemSlot(EquipmentSlot.OFFHAND, inv.items.get(i).copy());
+                        inv.items.set(i, prevOff);
+                        inv.setChanged();
+                        break;
+                    }
+                }
+            }
+            return;
+        }
 
         BlockPos base = blockPosition();
         double triggerDist = Math.max(3.0, Math.abs(getDeltaMovement().y) * 2.5);

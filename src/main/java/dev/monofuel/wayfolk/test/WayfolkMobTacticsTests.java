@@ -135,6 +135,7 @@ public final class WayfolkMobTacticsTests {
     public static void creeperInterruptsTaskAndProtectsBase(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -223,6 +224,7 @@ public final class WayfolkMobTacticsTests {
     public static void creeperBowEngagementOpenGround(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -274,6 +276,7 @@ public final class WayfolkMobTacticsTests {
     public static void skeletonShieldBlockAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -409,6 +412,7 @@ public final class WayfolkMobTacticsTests {
     public static void slimeAndVindicatorCombat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -521,6 +525,7 @@ public final class WayfolkMobTacticsTests {
     public static void netherPiglinGoldArmorAndBlaze(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -587,6 +592,7 @@ public final class WayfolkMobTacticsTests {
     public static void fullHealthZombieAndBabyZombieRealKill(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -650,6 +656,7 @@ public final class WayfolkMobTacticsTests {
     public static void skeletonBehindWallAStarShieldKill(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -717,6 +724,7 @@ public final class WayfolkMobTacticsTests {
     public static void unarmedShelterRetreatAndCloseDoor(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -799,6 +807,7 @@ public final class WayfolkMobTacticsTests {
     public static void multiMobBaseDefenseCreeperAndZombie(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1023,6 +1032,7 @@ public final class WayfolkMobTacticsTests {
     public static void tridentDrownedShieldAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1103,6 +1113,7 @@ public final class WayfolkMobTacticsTests {
     public static void caveSpiderPoisonMilkAndKill(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1179,6 +1190,7 @@ public final class WayfolkMobTacticsTests {
     public static void evokerPriorityOverVex(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1370,6 +1382,7 @@ public final class WayfolkMobTacticsTests {
     public static void endermanSafeRespectAndProvokedMelee(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1491,6 +1504,7 @@ public final class WayfolkMobTacticsTests {
     public static void largeSlimeSplitSurvivalAndClear(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1573,6 +1587,7 @@ public final class WayfolkMobTacticsTests {
     public static void witherSkeletonMilkAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -1660,6 +1675,7 @@ public final class WayfolkMobTacticsTests {
     public static void ghastFireballDeflectAndBowKill(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -2211,6 +2227,7 @@ public final class WayfolkMobTacticsTests {
     public static void caveMiningAmbushDefendsAndResumes(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -2558,6 +2575,7 @@ public final class WayfolkMobTacticsTests {
     public static void villageDefenseProtectsVillagerWithoutAggroingIronGolem(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -2690,6 +2708,7 @@ public final class WayfolkMobTacticsTests {
     public static void bowFriendlyFireAvoidsAllyInLineOfFire(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -2792,6 +2811,7 @@ public final class WayfolkMobTacticsTests {
     public static void pillagerPatrolAndRavagerDefense(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -2889,6 +2909,7 @@ public final class WayfolkMobTacticsTests {
     public static void wardenSneakAvoidanceWithoutAggro(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -2979,6 +3000,7 @@ public final class WayfolkMobTacticsTests {
     public static void shulkerBulletBreakAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3168,6 +3190,7 @@ public final class WayfolkMobTacticsTests {
     public static void netherFortressMultiMobGauntlet(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3280,6 +3303,7 @@ public final class WayfolkMobTacticsTests {
     public static void guardianUnderwaterAirResurfaceAndKill(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3373,6 +3397,7 @@ public final class WayfolkMobTacticsTests {
     public static void combatHealingPotionAndWaterBucketFallSave(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3487,6 +3512,7 @@ public final class WayfolkMobTacticsTests {
     public static void shieldlessSkeletonStrafeAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3574,6 +3600,7 @@ public final class WayfolkMobTacticsTests {
     public static void silverfishSwarmAndHuskHungerSurvival(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3677,6 +3704,7 @@ public final class WayfolkMobTacticsTests {
     public static void straySlownessAndZoglinKnockbackDefense(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
         Difficulty prevDiff = server.getWorldData().getDifficulty();
         server.setDifficulty(Difficulty.NORMAL, true);
 
@@ -3762,6 +3790,286 @@ public final class WayfolkMobTacticsTests {
                 helper.fail("stray/zoglin defense failed: alive=" + alive
                     + " strayAlive=" + stAlive + "(" + stHp + ")"
                     + " zoglinAlive=" + zAlive + "(" + zHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 12: Totem of Undying Offhand Swap & Lethal-Blow Resurrection:
+     * Low-HP bot (5 HP) holding an offhand shield + inventory Totem of Undying + Diamond Sword faces a live
+     * iron-axe Vindicator. Verifies bot immediately swaps Totem into offhand, survives the lethal axe blow
+     * via real vanilla Totem pop (Regeneration II + Absorption), and defeats the Vindicator cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_totem_swap", timeoutTicks = 420)
+    public static void totemOffhandSwapSavesLethalBlow(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        for (int i = 0; i <= 11; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 11), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(11, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "TotemFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.TOTEM_OF_UNDYING, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+
+        final Vindicator[] vindRef = {null};
+        final boolean[] sawTotemEquipped = {false};
+        final boolean[] lethalBlowDelivered = {false};
+        final boolean[] sawTotemPopped = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        // Wait past ServerPlayer's 60-tick vanilla spawn invulnerability window so the Vindicator's axe blow
+        // delivers real lethal damage that genuinely pops the swapped offhand Totem of Undying.
+        helper.runAfterDelay(62, () -> {
+            if (done[0] || !folk.isAlive()) return;
+            folk.setHealth(5.0f);
+            Vindicator v = EntityType.VINDICATOR.create(level);
+            if (v == null) return;
+            v.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
+            v.setPersistenceRequired();
+            v.moveTo(origin.getX() + 6.5, origin.getY(), origin.getZ() + 6.5, 90f, 0f);
+            v.setTarget(folk);
+            level.addFreshEntity(v);
+            vindRef[0] = v;
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            Vindicator vindicator = vindRef[0];
+            if (vindicator == null) return;
+            if (folk.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+                sawTotemEquipped[0] = true;
+                if (!lethalBlowDelivered[0] && vindicator.isAlive() && ticks[0] >= 65) {
+                    lethalBlowDelivered[0] = true;
+                    vindicator.doHurtTarget(folk);
+                }
+            }
+            if (sawTotemEquipped[0]
+                    && !folk.getOffhandItem().is(Items.TOTEM_OF_UNDYING)
+                    && countMobTestItem(folk, Items.TOTEM_OF_UNDYING) == 0
+                    && folk.hasEffect(MobEffects.REGENERATION)) {
+                sawTotemPopped[0] = true;
+            }
+            if (ticks[0] >= 75 && folk.isAlive() && sawTotemEquipped[0] && sawTotemPopped[0] && !vindicator.isAlive()) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || ticks[0] >= 380) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean vAlive = vindicator.isAlive();
+                float vHp = vindicator.getHealth();
+                if (vAlive) vindicator.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("totem offhand swap test failed: alive=" + alive
+                    + " sawTotemEquipped=" + sawTotemEquipped[0]
+                    + " sawTotemPopped=" + sawTotemPopped[0]
+                    + " vindAlive=" + vAlive + "(" + vHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 12: Crossbow Ranged Combat vs Live Creeper:
+     * Bot carrying a Crossbow + arrows (NO bow, NO sword) faces a live open-ground Creeper.
+     * Verifies bot loads and fires real crossbow bolts at safe range, kills the Creeper, and prevents any crater.
+     */
+    @GameTest(template = "empty32x16", batch = "mob_crossbow_creeper", timeoutTicks = 420)
+    public static void crossbowRangedCombatDefeatsCreeper(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(3, 2, 2));
+        flatFloor(helper, origin, 24, 14);
+        for (int dx = 0; dx <= 23; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 13; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(23, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "CrossbowFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.CROSSBOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 24));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Creeper creeper = EntityType.CREEPER.create(level);
+        if (creeper == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn creeper");
+            return;
+        }
+        creeper.setPersistenceRequired();
+        creeper.moveTo(origin.getX() + 14.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+        creeper.setTarget(folk);
+        level.addFreshEntity(creeper);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 15) return;
+            int craterHoles = 0;
+            for (int dx = 1; dx <= 22; dx++) {
+                for (int dz = 1; dz <= 12; dz++) {
+                    if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) craterHoles++;
+                }
+            }
+            int boltsFired = 24 - countMobTestItem(folk, Items.ARROW);
+            if (folk.isAlive() && !creeper.isAlive() && boltsFired >= 2 && craterHoles == 0) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (craterHoles > 0 || !folk.isAlive() || ticks[0] >= 380) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean cAlive = creeper.isAlive();
+                float cHp = creeper.getHealth();
+                if (cAlive) creeper.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("crossbow creeper test failed: alive=" + alive + " cAlive=" + cAlive
+                    + "(" + cHp + ") boltsFired=" + boltsFired + " craterHoles=" + craterHoles);
+            }
+        });
+    }
+
+    /**
+     * Wave 12: Cobweb-Entangled Cave Spider Slice & Kill:
+     * Bot spawns entangled inside mineshaft cobwebs facing a live Cave Spider with sword + milk bucket.
+     * Verifies the bot slices the cobweb free with its sword, cures poison with milk, and kills the Cave Spider.
+     */
+    @GameTest(template = "empty16", batch = "mob_cobweb_spider", timeoutTicks = 340)
+    public static void cobwebEntangledCaveSpiderSliceAndKill(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        for (int dx = 0; dx <= 11; dx++) {
+            for (int dz = 0; dz <= 11; dz++) {
+                boolean border = (dx == 0 || dx == 11 || dz == 0 || dz == 11);
+                if (border) {
+                    level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, 1, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                }
+                if ((dx >= 1 && dx <= 10 && (dz == 1 || dz == 10))
+                        || (dz >= 1 && dz <= 10 && (dx == 1 || dx == 10))) {
+                    level.setBlock(origin.offset(dx, 2, dz), Blocks.GLASS.defaultBlockState(), 3);
+                }
+            }
+        }
+        BlockPos webPos = origin.offset(3, 0, 6);
+        level.setBlock(webPos, Blocks.COBWEB.defaultBlockState(), 3);
+        level.setBlock(origin.offset(4, 0, 6), Blocks.COBWEB.defaultBlockState(), 3);
+
+        String name = "WebSlicerFolk";
+        FolkPlayer folk = spawnAt(helper, name, webPos);
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        folk.addEffect(new MobEffectInstance(MobEffects.POISON, 200, 0));
+
+        CaveSpider spider = EntityType.CAVE_SPIDER.create(level);
+        if (spider == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn cave spider");
+            return;
+        }
+        spider.setPersistenceRequired();
+        spider.moveTo(origin.getX() + 8.5, origin.getY(), origin.getZ() + 6.5, 90f, 0f);
+        spider.setTarget(folk);
+        level.addFreshEntity(spider);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 20) return;
+            boolean webCleared = level.getBlockState(webPos).isAir();
+            boolean poisonCured = countMobTestItem(folk, Items.BUCKET) >= 1 && !folk.hasEffect(MobEffects.POISON);
+            if (folk.isAlive() && webCleared && poisonCured && !spider.isAlive()) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || ticks[0] >= 300) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean sAlive = spider.isAlive();
+                float sHp = spider.getHealth();
+                if (sAlive) spider.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("cobweb cave spider test failed: alive=" + alive + " webCleared=" + webCleared
+                    + " poisonCured=" + poisonCured + " spiderAlive=" + sAlive + "(" + sHp + ")");
             }
         });
     }
