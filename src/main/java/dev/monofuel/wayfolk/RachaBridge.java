@@ -76,6 +76,29 @@ public final class RachaBridge {
 
     private RachaBridge() {}
 
+    /**
+     * Checks whether a player is authorized to trigger the Hey Racha bridge.
+     * When WAYFOLK_RACHA_ALLOWED_PLAYERS is set (comma-separated UUIDs or names),
+     * only listed players match; "none" or "off" disables interception for all.
+     */
+    public static boolean isAllowedPlayer(String playerUuid, String playerName) {
+        return isAllowedPlayer(System.getenv("WAYFOLK_RACHA_ALLOWED_PLAYERS"), playerUuid, playerName);
+    }
+
+    static boolean isAllowedPlayer(String allowList, String playerUuid, String playerName) {
+        if (allowList == null || allowList.isBlank()) return true;
+        String uuid = playerUuid == null ? "" : playerUuid.trim().toLowerCase(Locale.ROOT);
+        String name = playerName == null ? "" : playerName.trim().toLowerCase(Locale.ROOT);
+        for (String raw : allowList.split(",")) {
+            String token = raw.trim().toLowerCase(Locale.ROOT);
+            if (token.isEmpty() || token.equals("none") || token.equals("off")) continue;
+            if ((!uuid.isEmpty() && token.equals(uuid)) || (!name.isEmpty() && token.equals(name))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Returns true if a wake prompt is bare or filler-only ("Hey Racha, so..."). */
     private static boolean isFillerOnly(String text) {
         if (text == null) return true;

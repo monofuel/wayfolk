@@ -61,6 +61,14 @@ public final class RachaBridgeTest {
         check(waited.get("lastId").getAsLong() == 2, "waitForNext should wake with id 2");
         check(waited.get("watcherConnected").getAsBoolean(), "waitForNext reports watcherConnected");
         check(waited.getAsJsonArray("messages").size() == 1, "waitForNext should return only newer message");
+
+        // Player allowlist checks (lock Hey Racha to specific UUID/name on shared servers).
+        check(RachaBridge.isAllowedPlayer(null, "42608fe9-04b1-4a05-a918-dcf0f792ae1a", "monofuel"), "unset allowlist permits owner");
+        check(RachaBridge.isAllowedPlayer("42608fe9-04b1-4a05-a918-dcf0f792ae1a", "42608fe9-04b1-4a05-a918-dcf0f792ae1a", "monofuel"), "exact UUID matches");
+        check(!RachaBridge.isAllowedPlayer("42608fe9-04b1-4a05-a918-dcf0f792ae1a", "11111111-2222-3333-4444-555555555555", "coworker"), "other player rejected");
+        check(RachaBridge.isAllowedPlayer("monofuel", "11111111-2222-3333-4444-555555555555", "Monofuel"), "case-insensitive name matches");
+        check(!RachaBridge.isAllowedPlayer("none", "42608fe9-04b1-4a05-a918-dcf0f792ae1a", "monofuel"), "none disables bridge");
+
         System.out.println("PASS RachaBridgeTest");
     }
 }

@@ -145,7 +145,8 @@ public final class Voice {
                 WayfolkVoice.notice(session, "That bot isn't in the world right now.");
             } else {
                 String spoken = turn.get("text").getAsString();
-                if (authority.equals("owner") && DevApi.isRunning()) {
+                if (authority.equals("owner") && DevApi.isRunning()
+                        && RachaBridge.isAllowedPlayer(playerUuid, player.getGameProfile().getName())) {
                     String rachaPrompt = RachaBridge.extractPromptForPlayer(playerUuid, spoken);
                     if (rachaPrompt != null) {
                         boolean listening = RachaBridge.isWatcherConnected();
