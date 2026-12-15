@@ -197,21 +197,25 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     of fsReplant:
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
       if gained >= task.logsWanted:
+        if task.subHarvest:
+          task.finished = true
+          task.ok = true
+          return
         task.forestPhase = fsFindChest
       else:
         task.forestPhase = fsScan
     of fsDeposit:
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
-      # Deposit any remaining log species carried.
+      # Deposit any remaining log species carried (bounded to 8 transfers so it never loops).
       var moreLog = ""
       for entry in view.inventory:
         if isNaturalLog(entry.item) and (task.species == "" or entry.item == task.species):
           moreLog = entry.item
           break
-      if moreLog != "" and task.targetChest.isSome:
-        # Only try one deposit per species; avoid looping if chest is full.
+      if moreLog != "" and task.targetChest.isSome and task.placeRetries < 8:
         let doc = (try: parseJson(reply) except CatchableError: newJObject())
         if doc{"moved"}.getInt(0) > 0:
+          inc task.placeRetries
           return
       let p = task.targetChest.get()
       task.finished = true
@@ -243,6 +247,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
   case task.forestPhase
   of fsScan:
     if task.logsGained >= task.logsWanted:
+      if task.subHarvest:
+        task.finished = true
+        task.ok = true
+        return
       task.forestPhase = fsFindChest
       return
     task.status = "scanning for nearby trees"
@@ -355,6 +363,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
         return
     if task.logsGained >= task.logsWanted:
+      if task.subHarvest:
+        task.finished = true
+        task.ok = true
+        return
       task.forestPhase = fsFindChest
     else:
       task.forestPhase = fsScan
