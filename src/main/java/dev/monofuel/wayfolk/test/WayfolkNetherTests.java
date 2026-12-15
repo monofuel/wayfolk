@@ -61,6 +61,8 @@ public final class WayfolkNetherTests {
             return;
         }
         folk.getInventory().clearContent();
+        folk.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET,
+            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GOLDEN_BOOTS));
         folk.teleportTo(helper.getLevel(), origin.getX() + 4.5, origin.getY(), origin.getZ() + 2.5, 0f, 0f);
 
         AtomicBoolean sawNether = new AtomicBoolean(false);

@@ -97,9 +97,9 @@ proc hasCarriedFood(view: ActorView): bool =
   false
 
 proc targetAimY(t: HostileEntry): float64 =
-  ## Aim cleanly at center-mass for both tall mobs and tiny Baby Zombies.
+  ## Aim cleanly at center-mass for tall mobs, tiny Baby Zombies, Cave Spiders (0.5), and Vexes (0.8).
   let h = if t.height > 0.1: t.height else: (if t.baby: 0.98 else: 1.8)
-  t.y + max(0.45, h * 0.55)
+  t.y + max(0.28, h * 0.55)
 
 proc hasNonCreeperHostile(hostiles: seq[HostileEntry]): bool =
   for h in hostiles:
@@ -186,8 +186,8 @@ proc finishCombat(task: var BotTask, ok: bool, msg: string) =
   task.message = msg
 
 proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry =
-  ## Prioritize swelling or dangerously close creepers, creepers near base structures,
-  ## then Witches and nearest non-creeper hostiles before distant open-ground creepers.
+  ## Prioritize swelling/close creepers, creepers near structures, Evokers (before Vexes),
+  ## Witches (burst priority), then nearest non-creeper non-vex hostile before Vexes or distant creepers.
   for h in hostiles:
     if h.kind == "creeper" and (h.swelling or h.distance <= CreeperDangerDist):
       return h
@@ -196,9 +196,15 @@ proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry 
       if h.kind == "creeper" and h.distance <= 13.0:
         return h
   for h in hostiles:
-    if h.kind == "witch" and h.distance <= 12.0:
+    if h.kind == "evoker" and h.distance <= 15.0:
       return h
-  # Prefer engaging non-creeper hostiles when any creeper is safely far in open ground.
+  for h in hostiles:
+    if h.kind == "witch" and h.distance <= 14.0:
+      return h
+  # Prefer engaging non-creeper, non-vex hostiles first when available.
+  for h in hostiles:
+    if h.kind != "creeper" and h.kind != "vex":
+      return h
   for h in hostiles:
     if h.kind != "creeper":
       return h
@@ -275,27 +281,38 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     try:
       let doc = parseJson(reply)
       if doc{"ok"}.getBool() and doc{"found"}.getBool():
-        let dObj = doc["door"]
+        let hasDoor = doc{"hasDoor"}.getBool(doc.hasKey("door"))
         let iObj = doc["inside"]
-        let dp: BlockPos = (dObj{"x"}.getInt(), dObj{"y"}.getInt(), dObj{"z"}.getInt())
         let ip: BlockPos = (iObj{"x"}.getInt(), iObj{"y"}.getInt(), iObj{"z"}.getInt())
-        task.combatShelterDoor = some(dp)
         task.combatShelterInside = some(ip)
-        task.combatShelterDoorOpen = doc{"open"}.getBool(false)
         task.combatRetreatTicks = 0
-        if task.combatShelterDoorOpen:
-          task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.9)
+        if hasDoor and doc{"door"} != nil and doc["door"].kind == JObject:
+          let dObj = doc["door"]
+          let dp: BlockPos = (dObj{"x"}.getInt(), dObj{"y"}.getInt(), dObj{"z"}.getInt())
+          task.combatShelterDoor = some(dp)
+          task.combatShelterDoorOpen = doc{"open"}.getBool(false)
+          if task.combatShelterDoorOpen:
+            task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.9)
+          else:
+            task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.2)
+          task.status = "retreating into nearby shelter"
         else:
-          task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.2)
-        task.status = "retreating into nearby shelter"
+          task.combatShelterDoor = none(BlockPos)
+          task.combatShelterDoorOpen = false
+          task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.9)
+          task.status = "ducking under overhead roof cover"
         task.combatPhase = cbWalkShelter
         found = true
     except CatchableError:
       discard
     if not found:
       task.combatRetreatTicks = 0
-      task.status = if task.combatUnarmed: "retreating (unarmed)" else: &"retreating from {task.combatTarget.kind}"
-      task.combatPhase = cbRetreat
+      if task.combatTarget.kind == "phantom" and not task.combatUnarmed and task.combatHealth > RetreatHealth:
+        task.status = "holding ground against swooping phantom"
+        task.combatPhase = cbPoll
+      else:
+        task.status = if task.combatUnarmed: "retreating (unarmed)" else: &"retreating from {task.combatTarget.kind}"
+        task.combatPhase = cbRetreat
 
   of cbOpenShelterDoor:
     try:
@@ -329,6 +346,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPoisoned = doc{"poisoned"}.getBool(false)
       task.combatShieldCooldown = doc{"shieldCooldown"}.getBool(false)
       task.combatWearingGold = doc{"wearingGold"}.getBool(false)
+      task.combatUnderRoof = doc{"underRoof"}.getBool(false)
       task.combatShieldRaised = doc{"shieldBlocking"}.getBool(false) or doc{"usingItem"}.getBool(false)
       if doc{"nearbyFireballs"} != nil and doc["nearbyFireballs"].kind == JArray and doc["nearbyFireballs"].len > 0:
         let fb = doc["nearbyFireballs"][0]
@@ -355,6 +373,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             height: row{"height"}.getFloat(1.8),
             visible: row{"visible"}.getBool(false),
             baby: row{"baby"}.getBool(false),
+            flying: row{"flying"}.getBool(false),
+            inWater: row{"inWater"}.getBool(false),
             swelling: row{"swelling"}.getBool(false),
             ranged: row{"ranged"}.getBool(false),
             axeWielder: row{"axeWielder"}.getBool(false),
@@ -383,9 +403,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.status = "eating golden apple for emergency healing"
       task.combatPhase = cbEatFood
       return
-    if (task.combatFood <= 16 or (task.combatHealth < 16.0 and task.combatFood < 20)) and hasCarriedFood(view):
+    if (task.combatFood <= 16 or ((task.combatHealth < 16.0 or task.combatPoisoned) and task.combatFood < 20)) and hasCarriedFood(view):
       task.combatEatPrefer = ""
-      task.status = "eating food to restore hunger and health"
+      task.status = if task.combatPoisoned: "eating food to out-heal poison" else: "eating food to restore hunger and health"
       task.combatPhase = cbEatFood
       return
 
@@ -467,23 +487,46 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbRetreat
       return
 
-    # 3. Ghast or open-range bow shot (never shoot Endermen — they teleport away from projectiles).
+    # 2b. Phantom overhead-cover preference: duck under a solid roof/shelter if exposed to the sky!
+    if target.kind == "phantom":
+      if task.combatUnderRoof:
+        # Already safe under a roof! Shoot with bow if visible, strike if it swoops inside, else stay covered.
+        if task.combatHasBow and target.visible and view.tick - task.combatLastShotTick >= 18:
+          task.status = "shooting phantom from under roof cover"
+          task.combatPhase = cbShootBow
+          return
+        if target.distance <= 3.1 and target.visible:
+          task.combatPhase = cbAttack
+          return
+        finishCombat(task, true,
+          if task.combatRetreatTicks > 0: "Ducked under overhead roof cover safe from the phantom." else: "")
+        return
+      elif not task.combatShelterChecked and not task.combatHasBow:
+        task.combatShelterChecked = true
+        task.status = "looking for overhead roof cover from phantom"
+        task.combatPhase = cbFindShelter
+        return
+
+    # 3. Ghast, Phantom, Trident Drowned, or open-range bow shot (never shoot Endermen — they teleport away from projectiles).
+    let bowRange = if target.kind in ["ghast", "phantom"]: 3.0 elif target.kind == "drowned" and target.ranged: 5.0 else: 6.5
     if task.combatHasBow and target.visible and target.kind != "enderman" and
-        (target.kind == "ghast" or target.distance >= 6.5):
+        (target.kind == "ghast" or target.distance >= bowRange):
       if view.tick - task.combatLastShotTick >= 18:
         task.status = &"shooting {target.kind} with bow"
         task.combatPhase = cbShootBow
         return
 
-    # 4. Axe wielders (Vindicator / Piglin Brute) disable shields — lower shield and strike/space instead.
-    if target.axeWielder and (task.combatShieldRaised or view.shieldBlocking):
+    # 4. Axe wielders (Vindicator / Piglin Brute) disable shields; Witch splash potions bypass shields.
+    if (target.axeWielder or target.kind == "witch") and (task.combatShieldRaised or view.shieldBlocking):
       task.combatPhase = cbLowerShield
       return
 
-    # 5. Ranged mobs (Skeleton/Stray/Pillager/Drowned/Blaze/Witch): raise offhand shield while closing or recharging!
+    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze): raise offhand shield while closing or recharging!
+    # Never stall closing on Witches (potions ignore shields) or Evokers (fangs ignore shields).
+    let shieldUseful = target.ranged and not target.axeWielder and target.kind != "witch" and target.kind != "evoker"
     let cooldownReady = (view.tick - task.combatLastAttackTick >= weaponCooldownTicks(view)) and
       task.combatAttackCharge >= 0.9
-    if target.ranged and not target.axeWielder and view.hasShieldOffhand and
+    if shieldUseful and view.hasShieldOffhand and
         not task.combatShieldCooldown and not view.shieldBlocking and
         (target.distance > 2.9 or not target.visible or not cooldownReady):
       task.status = &"blocking {target.kind} with shield"
@@ -491,8 +534,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       return
 
     # 6. Melee engagement (only enter cbAttack when within reach AND with actual line of sight).
+    let meleeReach = if target.kind in ["phantom", "vex", "drowned"]: 3.1 else: 2.9
     task.status = &"engaging {target.kind}"
-    if target.distance <= 2.9 and target.visible:
+    if target.distance <= meleeReach and target.visible:
       task.combatPhase = cbAttack
     else:
       if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 1.5:
@@ -515,8 +559,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     except CatchableError:
       discard
     task.netherLastPollTick = view.tick
-    # Immediately re-raise shield between swings against ranged threats while the weapon recharges!
+    # Immediately re-raise shield between swings against shield-blockable ranged threats while weapon recharges!
     if performed and alive and task.combatTarget.ranged and not task.combatTarget.axeWielder and
+        task.combatTarget.kind != "witch" and task.combatTarget.kind != "evoker" and
         view.hasShieldOffhand and not task.combatShieldCooldown:
       task.combatPhase = cbRaiseShield
     else:
@@ -599,33 +644,45 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "deflectProjectile", payload: $req, radius: 0))
 
   of cbFindShelter:
-    outQuery = some(BotQueryReq(kind: "findShelter", payload: "", radius: 16))
+    let req = if task.combatTarget.kind == "phantom": $(%*{"allowOpenRoof": true}) else: ""
+    outQuery = some(BotQueryReq(kind: "findShelter", payload: req, radius: 16))
 
   of cbWalkShelter:
     inc task.combatRetreatTicks
-    if task.combatShelterDoor.isNone or task.combatShelterInside.isNone:
+    if task.combatShelterInside.isNone:
       task.combatPhase = cbRetreat
       return
-    let dp = task.combatShelterDoor.get()
     let ip = task.combatShelterInside.get()
     let insideDist = dist2(view.x, view.z, ip.x.float64 + 0.5, ip.z.float64 + 0.5)
-    if insideDist <= 1.6 and abs(view.y - ip.y.float64) <= 1.5:
-      task.combatPhase = cbCloseShelterDoor
+    let stopDist = if task.combatShelterDoor.isSome: 1.6 else: 0.75
+    if insideDist <= stopDist and abs(view.y - ip.y.float64) <= 1.5:
+      if task.combatShelterDoor.isSome:
+        task.combatPhase = cbCloseShelterDoor
+      else:
+        finishCombat(task, true, "Ducked under overhead roof cover safe from the phantom.")
       return
-    let doorDist = dist3(view.x, view.y + EyeHeight, view.z, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5)
-    if not task.combatShelterDoorOpen and doorDist <= 3.6:
-      task.combatPhase = cbOpenShelterDoor
-      return
+    if task.combatShelterDoor.isSome:
+      let dp = task.combatShelterDoor.get()
+      let doorDist = dist3(view.x, view.y + EyeHeight, view.z, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5)
+      if not task.combatShelterDoorOpen and doorDist <= 3.6:
+        task.combatPhase = cbOpenShelterDoor
+        return
     if stepNav(view, task.nav, input, outQuery):
       if insideDist <= 1.8:
-        task.combatPhase = cbCloseShelterDoor
+        if task.combatShelterDoor.isSome:
+          task.combatPhase = cbCloseShelterDoor
+        else:
+          finishCombat(task, true, "Ducked under overhead roof cover safe from the phantom.")
       else:
         task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.8)
     elif task.nav.failed or task.combatRetreatTicks > 110:
       task.combatShelterDoor = none(BlockPos)
       task.combatShelterInside = none(BlockPos)
       task.combatRetreatTicks = 0
-      task.combatPhase = cbRetreat
+      if task.combatTarget.kind == "phantom" and not task.combatUnarmed:
+        task.combatPhase = cbPoll
+      else:
+        task.combatPhase = cbRetreat
 
   of cbOpenShelterDoor:
     if task.combatShelterDoor.isNone:
@@ -762,11 +819,23 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if t.kind == "creeper":
       task.combatPhase = cbKiteCreeper
       return
-    if d <= 2.85 and t.visible:
+    let reach = if t.kind in ["phantom", "vex", "drowned"]: 3.05 else: 2.85
+    if d <= reach and t.visible:
       task.combatPhase = cbAttack
       return
 
-    let needNav = (not t.visible) or view.blocked or d > 6.5
+    # Flying Phantom circling high overhead: hold ground, track it, raise shield if carried, and strike on swoop!
+    if t.kind == "phantom" and t.y > view.y + 2.4:
+      aimAt(view, t.x, targetAimY(t), t.z, input)
+      if view.hasShieldOffhand and not task.combatShieldCooldown and not view.shieldBlocking:
+        task.combatPhase = cbRaiseShield
+        return
+      if view.tick - task.netherLastPollTick >= 4:
+        task.netherLastPollTick = view.tick
+        task.combatPhase = cbPoll
+      return
+
+    let needNav = (not t.flying) and ((not t.visible) or view.blocked or d > 6.5)
     var directApproach = not needNav
     if needNav:
       if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
@@ -790,11 +859,15 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if directApproach:
       aimAt(view, t.x, targetAimY(t), t.z, input)
       input.forward = 1.0'f32
-      input.sprint = d > 3.8 and not view.shieldBlocking
-      if view.blocked and view.onGround:
+      input.sprint = d > 3.5 and not view.shieldBlocking
+      if t.kind == "evoker" and d > 4.5:
+        # Light lateral weave while approaching an Evoker from fang range; sprint straight in when closing for the kill.
+        input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
+      if (view.blocked and view.onGround) or view.inWater:
         input.jump = true
 
-    if not task.nav.waitingPath and view.tick - task.netherLastPollTick >= 8:
+    let pollInterval = if t.flying: 4 else: 8
+    if not task.nav.waitingPath and view.tick - task.netherLastPollTick >= pollInterval:
       task.netherLastPollTick = view.tick
       task.combatPhase = cbPoll
 
@@ -802,7 +875,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     let t = task.combatTarget
     aimAt(view, t.x, targetAimY(t), t.z, input)
     let d = dist3(view.x, view.y, view.z, t.x, t.y, t.z)
-    if d > 2.95 or not t.visible:
+    let maxAttackDist = if t.kind in ["phantom", "vex", "drowned"]: 3.15 else: 2.95
+    if d > maxAttackDist or not t.visible:
       task.combatPhase = cbEngage
       return
 
@@ -810,19 +884,23 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     let needTicks = weaponCooldownTicks(view)
     if ticksSince < needTicks or task.combatAttackCharge < 0.9:
       # Wait for full weapon charge instead of spam-clicking weak swings!
-      # Keep shield raised against ranged mobs, or use hit-and-move spacing against melee/baby zombies.
-      if t.ranged and not t.axeWielder and view.hasShieldOffhand and
-          not task.combatShieldCooldown and not view.shieldBlocking:
+      # Keep shield raised against blockable ranged mobs, or use hit-and-move spacing against melee/baby/cave_spider.
+      if t.ranged and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
+          view.hasShieldOffhand and not task.combatShieldCooldown and not view.shieldBlocking:
         task.combatPhase = cbRaiseShield
         return
-      let idealMin = if t.baby: 2.45 else: 2.15
-      if d < idealMin:
-        input.forward = -0.85'f32
-        input.strafe = if (task.combatHits mod 2) == 0: 0.45'f32 else: -0.45'f32
-      elif d > 2.75:
-        input.forward = 0.45'f32
-      # Refresh live attackCharge and moving target coordinates (crucial against fast Baby Zombies).
-      if view.tick - task.netherLastPollTick >= 6 or (ticksSince >= needTicks and view.tick - task.netherLastPollTick >= 2):
+      if not view.inWater:
+        let idealMin =
+          if t.kind in ["witch", "evoker"]: 1.65
+          elif t.baby or t.kind == "cave_spider": 2.45
+          else: 2.15
+        if d < idealMin:
+          input.forward = -0.85'f32
+          input.strafe = if (task.combatHits mod 2) == 0: 0.45'f32 else: -0.45'f32
+        elif d > 2.65:
+          input.forward = 0.65'f32
+      # Refresh live attackCharge and moving target coordinates (crucial against fast Baby Zombies & Cave Spiders).
+      if view.tick - task.netherLastPollTick >= 5 or (ticksSince >= needTicks and view.tick - task.netherLastPollTick >= 2):
         task.netherLastPollTick = view.tick
         task.combatPhase = cbPoll
       return

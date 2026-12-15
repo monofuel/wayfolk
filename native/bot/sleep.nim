@@ -46,7 +46,7 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       # If attackable hostiles are very close, clear them before trying to sleep.
       if doc{"hostiles"} != nil and doc["hostiles"].kind == JArray:
         for row in doc["hostiles"]:
-          if row{"attackable"}.getBool(false) and row{"distance"}.getFloat(99.0) <= 8.5:
+          if row{"attackable"}.getBool(false) and row{"distance"}.getFloat(99.0) <= 9.5:
             finishSleep(task, false, "Can't sleep yet—there are hostile mobs too close to the bed.")
             return
       task.sleepPhase = slFindBed
@@ -76,9 +76,31 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       return
     let bp = bestPos.get()
     task.sleepBedPos = some(bp)
-    task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 1.4)
+    task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 2.0)
     task.sleepPhase = slWalkBed
     task.status = "walking to bed"
+
+  of slCheckDoor:
+    task.sleepDoorPos = none(BlockPos)
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"found"}.getBool() and doc{"hasDoor"}.getBool() and doc{"open"}.getBool(false):
+        let dObj = doc["door"]
+        let dp: BlockPos = (dObj{"x"}.getInt(), dObj{"y"}.getInt(), dObj{"z"}.getInt())
+        if dist3(view.x, view.y + EyeHeight, view.z, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5) <= 4.5:
+          task.sleepDoorPos = some(dp)
+          task.sleepPhase = slCloseDoor
+          task.status = "closing open door before sleeping"
+          return
+    except CatchableError:
+      discard
+    task.sleepPhase = slSleep
+    task.status = "getting into bed"
+
+  of slCloseDoor:
+    task.sleepDoorPos = none(BlockPos)
+    task.sleepPhase = slSleep
+    task.status = "getting into bed"
 
   of slSleep:
     try:
@@ -90,8 +112,8 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.sleepWaitTicks = 0
         task.sleepPhase = slWaitMorning
         task.status = "sleeping through the night"
-      elif doc{"canSleepNow"}.getBool(false):
-        finishSleep(task, false, "Could not rest right now—there may be monsters within 8 blocks of the bed.")
+      elif doc{"monstersNearby"}.getBool(false) or doc{"canSleepNow"}.getBool(false):
+        finishSleep(task, false, "Could not rest right now—monsters are within 8 blocks of the bed.")
       elif doc{"hasBedSpawn"}.getBool(false):
         finishSleep(task, true, "Set my respawn point at the bed (it's daytime, so I'll wait until dusk to sleep).")
       else:
@@ -138,14 +160,29 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let bp = task.sleepBedPos.get()
     let d = dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5)
-    if d <= 1.8:
-      task.sleepPhase = slSleep
-      task.status = "getting into bed"
+    if d <= 2.4:
+      task.sleepPhase = slCheckDoor
+      task.status = "checking shelter door before sleeping"
       return
     if stepNav(view, task.nav, input, outQuery):
-      task.sleepPhase = slSleep
+      task.sleepPhase = slCheckDoor
     elif task.nav.failed:
-      finishSleep(task, false, "Could not reach the bed.")
+      if d <= 3.2:
+        task.sleepPhase = slCheckDoor
+      else:
+        finishSleep(task, false, "Could not reach the bed.")
+
+  of slCheckDoor:
+    outQuery = some(BotQueryReq(kind: "findShelter", payload: "", radius: 6))
+
+  of slCloseDoor:
+    if task.sleepDoorPos.isNone:
+      task.sleepPhase = slSleep
+      return
+    let dp = task.sleepDoorPos.get()
+    aimAt(view, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5, input)
+    let req = %*{"action": "closeDoor", "x": dp.x, "y": dp.y, "z": dp.z}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of slSleep:
     let bp = task.sleepBedPos.get()

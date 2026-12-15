@@ -159,7 +159,7 @@ type
     id*: int
     kind*: string
     x*, y*, z*, distance*, height*: float64
-    visible*, baby*: bool
+    visible*, baby*, flying*, inWater*: bool
     swelling*, ranged*, axeWielder*, targetingMe*, neutral*: bool
 
   CombatPhase* = enum
@@ -168,7 +168,7 @@ type
     cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
   SleepPhase* = enum
-    slCheckSurvival, slFindBed, slWalkBed, slSleep, slWaitMorning
+    slCheckSurvival, slFindBed, slWalkBed, slCheckDoor, slCloseDoor, slSleep, slWaitMorning
 
   DeathPhase* = enum
     drInspect, drWalk, drLureCamper, drSweep, drEquipArmor, drClear
@@ -436,11 +436,11 @@ type
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
     combatLastShotTick*, combatShieldTick*, combatLastAttackTick*: int64
     combatCreeperBackoffTicks*: int
-    combatShelterChecked*, combatShelterDoorOpen*: bool
+    combatShelterChecked*, combatShelterDoorOpen*, combatUnderRoof*: bool
     combatShelterDoor*, combatShelterInside*: Option[BlockPos]
     # Night-time bed sleeping
     sleepPhase*: SleepPhase
-    sleepBedPos*: Option[BlockPos]
+    sleepBedPos*, sleepDoorPos*: Option[BlockPos]
     sleepWaitTicks*: int
     # Post-death recovery (#26) & spilled-loot salvage (creeper chest explosions)
     deathPhase*: DeathPhase

@@ -71,6 +71,9 @@ local lastFarmReq = nil
 local lastRoadReq = nil
 local salvageCooldownTick = -999
 local lastCombatKillTick = -999
+local sleepRetryPending = false
+local sleepClearRetries = 0
+local waterEscapeCooldownTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
 local idleTaskActive = false
@@ -1824,11 +1827,36 @@ end
 
 function on_task_done(kind, ok, message)
   idleLastActivityTick = tick
+  if kind == "tkSleep" then
+    if ok then
+      sleepRetryPending = false
+      sleepClearRetries = 0
+    else
+      local low = tostring(message or ""):lower()
+      if (low:find("monster", 1, true) or low:find("hostile", 1, true)) and sleepClearRetries < 2 then
+        sleepRetryPending = true
+        sleepClearRetries = sleepClearRetries + 1
+        sleepRetryTick = tick - 360
+        idleTaskActive = false
+        bot.defend()
+        log("safety: clearing nearby monsters blocking sleep before retrying bed")
+        return
+      end
+    end
+  end
   if kind == "tkCombat" then
     lastCombatKillTick = tick
     -- Immediately re-check survival state after combat so pending death runs or spilled-loot salvage resume without delay.
     survivalTick = tick
     query.survival()
+    if sleepRetryPending and ok and (not me.threatPresent) then
+      sleepRetryPending = false
+      sleepRetryTick = tick
+      idleTaskActive = false
+      bot.sleep_bed()
+      log("safety: retrying sleep now that nearby monsters are cleared")
+      return
+    end
   end
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")
@@ -2101,7 +2129,7 @@ function update()
   -- and require an observed home elevation so superflat worlds (Y=-60) never false-trigger.
   if (not me.nonOverworld) and (not humanNearby) then
     local cfg = getIdleCfg()
-    if type(cfg.home) ~= "table" and (tick - botSpawnTick) >= 60 and me.onGround and (me.y or 0) >= 58 then
+    if type(cfg.home) ~= "table" and (tick - botSpawnTick) >= 60 and me.onGround and (not me.inWater) and (me.y or 0) >= 58 then
       cfg.home = { x = math.floor(me.x or 0), y = math.floor(me.y or 64), z = math.floor(me.z or 0) }
       saveIdleCfg(cfg)
     end
@@ -2117,12 +2145,31 @@ function update()
     end
   end
 
-  -- Never stay idling in water: immediately swim back toward base home on dry land.
-  if me.inWater and not me.nonOverworld then
+  -- Never stay idling in water: swim back toward base home in bounded hops (and never loop if home itself is wet).
+  if me.inWater and (not me.nonOverworld) and (tick - waterEscapeCooldownTick >= 60) then
+    waterEscapeCooldownTick = tick
     local cfg = getIdleCfg()
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local dx = cfg.home.x - (me.x or 0)
+      local dz = cfg.home.z - (me.z or 0)
+      local dist = math.sqrt(dx * dx + dz * dz)
+      if dist < 3.0 then
+        -- Recorded home is itself underwater (e.g. swamp puddle); clear it and swim 12 blocks toward dry shore.
+        cfg.home = nil
+        saveIdleCfg(cfg)
+        idleTaskActive = true
+        bot.goto_pos((me.x or 0) + 12.0, -999, (me.z or 0), 2.0)
+        log("safety: home tile was wet — clearing home and swimming toward dry shore")
+        return
+      end
+      local tx, tz = cfg.home.x, cfg.home.z
+      if dist > 20.0 then
+        local scale = 16.0 / dist
+        tx = (me.x or 0) + dx * scale
+        tz = (me.z or 0) + dz * scale
+      end
       idleTaskActive = true
-      bot.goto_pos(cfg.home.x, cfg.home.y or -999, cfg.home.z, 2.0)
+      bot.goto_pos(tx, -999, tz, 2.0)
       log("safety: escaping water back toward base home")
       return
     end

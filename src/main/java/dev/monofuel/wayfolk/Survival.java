@@ -21,10 +21,13 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.entity.monster.Stray;
+import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.piglin.Piglin;
@@ -123,7 +126,9 @@ final class Survival {
         }
         if (target instanceof Mob mob) {
             Item held = mob.getMainHandItem().getItem();
-            return held instanceof BowItem || held instanceof CrossbowItem || held instanceof TridentItem;
+            Item off = mob.getOffhandItem().getItem();
+            return held instanceof BowItem || held instanceof CrossbowItem || held instanceof TridentItem
+                || off instanceof TridentItem;
         }
         return false;
     }
@@ -179,13 +184,14 @@ final class Survival {
         result.addProperty("x",folk.getX()); result.addProperty("y",folk.getY()); result.addProperty("z",folk.getZ());
         result.addProperty("blockLight", level.getBrightness(LightLayer.BLOCK, folk.blockPosition()));
         result.addProperty("skyLight", level.getBrightness(LightLayer.SKY, folk.blockPosition()));
+        result.addProperty("underRoof", isUnderSolidRoof(level, folk.blockPosition()));
         result.addProperty("experience",folk.totalExperience);
         result.addProperty("experienceLevel",folk.experienceLevel);
         JsonObject equipment=new JsonObject();
         for(EquipmentSlot slot:EquipmentSlot.values()) equipment.add(slot.getName(),stack(folk.getItemBySlot(slot)));
         result.add("equipment",equipment);
         JsonArray hostiles=new JsonArray();
-        var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(16),
+        var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(16, 20, 16),
             entity->entity instanceof Enemy && entity.isAlive());
         nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
         for(int i=0;i<Math.min(16,nearby.size());i++) {
@@ -198,6 +204,8 @@ final class Survival {
             view.addProperty("health",entity.getHealth());
             view.addProperty("baby",entity.isBaby());
             view.addProperty("height",entity.getBbHeight());
+            view.addProperty("flying", entity instanceof Phantom || entity instanceof Vex || entity instanceof Blaze || entity instanceof Ghast);
+            view.addProperty("inWater", entity.isInWater());
             view.addProperty("visible",folk.hasLineOfSight(entity));
             view.addProperty("attackable",isAttackable(folk,entity));
             view.addProperty("neutral",isNeutralNow(folk,entity));
@@ -548,6 +556,13 @@ final class Survival {
             result.addProperty("sleeping", folk.isSleeping());
             result.addProperty("hasBedSpawn", folk.getRespawnPosition() != null);
             result.addProperty("canSleepNow", canSleepNow(level));
+            Vec3 bedCenter = Vec3.atBottomCenterOf(usePos);
+            boolean monstersNearby = !level.getEntitiesOfClass(Monster.class,
+                new net.minecraft.world.phys.AABB(
+                    bedCenter.x() - 8.0, bedCenter.y() - 5.0, bedCenter.z() - 8.0,
+                    bedCenter.x() + 8.0, bedCenter.y() + 5.0, bedCenter.z() + 8.0),
+                m -> m.isAlive() && m.isPreventingPlayerRest(folk)).isEmpty();
+            result.addProperty("monstersNearby", monstersNearby);
             result.addProperty("timeOfDay", level.getDayTime() % 24000L);
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
@@ -1198,11 +1213,18 @@ final class Survival {
         return result.toString();
     }
 
-    /** Locate the nearest roofed wooden-door shelter with a hostile-free interior tile for tactical retreat. */
-    static String findShelter(FolkPlayer folk, int radius) {
+    /** Locate the nearest roofed wooden-door shelter (or open roof cover when allowOpenRoof=true) for tactical retreat. */
+    static String findShelter(FolkPlayer folk, int radius, String payload) {
         JsonObject result = new JsonObject();
         result.addProperty("ok", false);
         try {
+            boolean allowOpenRoof = false;
+            if (payload != null && !payload.isEmpty() && payload.trim().startsWith("{")) {
+                try {
+                    JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
+                    allowOpenRoof = req.has("allowOpenRoof") && req.get("allowOpenRoof").getAsBoolean();
+                } catch (RuntimeException ignored) {}
+            }
             ServerLevel level = folk.serverLevel();
             int r = Math.max(4, Math.min(20, radius <= 0 ? 16 : radius));
             BlockPos center = folk.blockPosition();
@@ -1254,26 +1276,66 @@ final class Survival {
                 }
             }
 
+            if (bestDoor == null && allowOpenRoof) {
+                double bestRoofScore = Double.MAX_VALUE;
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dz = -r; dz <= r; dz++) {
+                        for (int dy = -2; dy <= 2; dy++) {
+                            BlockPos pos = center.offset(dx, dy, dz);
+                            if (!isRoofedWalkable(level, pos)) continue;
+                            boolean hostileInside = false;
+                            for (var h : hostiles) {
+                                if (!(h instanceof Phantom)
+                                        && h.distanceToSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5) < 9.0) {
+                                    hostileInside = true;
+                                    break;
+                                }
+                            }
+                            if (hostileInside) continue;
+                            double dist = folk.distanceToSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+                            if (dist < bestRoofScore) {
+                                bestRoofScore = dist;
+                                bestInside = pos;
+                            }
+                        }
+                    }
+                }
+            }
+
             result.addProperty("ok", true);
-            result.addProperty("found", bestDoor != null);
-            if (bestDoor != null && bestInside != null) {
-                JsonObject dObj = new JsonObject();
-                dObj.addProperty("x", bestDoor.getX());
-                dObj.addProperty("y", bestDoor.getY());
-                dObj.addProperty("z", bestDoor.getZ());
-                result.add("door", dObj);
+            result.addProperty("found", bestInside != null);
+            result.addProperty("hasDoor", bestDoor != null);
+            if (bestInside != null) {
+                if (bestDoor != null) {
+                    JsonObject dObj = new JsonObject();
+                    dObj.addProperty("x", bestDoor.getX());
+                    dObj.addProperty("y", bestDoor.getY());
+                    dObj.addProperty("z", bestDoor.getZ());
+                    result.add("door", dObj);
+                    result.addProperty("open", bestOpen);
+                }
                 JsonObject iObj = new JsonObject();
                 iObj.addProperty("x", bestInside.getX());
                 iObj.addProperty("y", bestInside.getY());
                 iObj.addProperty("z", bestInside.getZ());
                 result.add("inside", iObj);
-                result.addProperty("open", bestOpen);
             }
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
         }
         return result.toString();
+    }
+
+    private static boolean isUnderSolidRoof(ServerLevel level, BlockPos pos) {
+        if (!level.hasChunkAt(pos)) return false;
+        for (int up = 2; up <= 5; up++) {
+            BlockPos ceiling = pos.above(up);
+            if (!level.getBlockState(ceiling).getCollisionShape(level, ceiling).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isRoofedWalkable(ServerLevel level, BlockPos pos) {
@@ -1283,13 +1345,6 @@ final class Survival {
         if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) return false;
         if (!level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()) return false;
         if (!level.getFluidState(pos).isEmpty() || !level.getFluidState(below).isEmpty()) return false;
-        // Must have a solid roof overhead within 2..5 blocks so we only shelter inside an actual building.
-        for (int up = 2; up <= 5; up++) {
-            BlockPos ceiling = pos.above(up);
-            if (!level.getBlockState(ceiling).getCollisionShape(level, ceiling).isEmpty()) {
-                return true;
-            }
-        }
-        return false;
+        return isUnderSolidRoof(level, pos);
     }
 }

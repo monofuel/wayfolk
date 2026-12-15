@@ -98,7 +98,7 @@ public final class Queries {
                 } else if (folk != null && q.getKind().equals("findDarkSpots")) {
                     result=Survival.findDarkSpots(folk, (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("findShelter")) {
-                    result=Survival.findShelter(folk, (int) q.getRadius());
+                    result=Survival.findShelter(folk, (int) q.getRadius(), q.getName());
                 } else if (folk != null && q.getKind().equals("locateVillage")) {
                     result=Survival.locateVillage(folk);
                 } else if (folk != null && q.getKind().equals("smithingUpgrade")) {

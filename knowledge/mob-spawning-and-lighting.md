@@ -1,29 +1,43 @@
-# Hostile Mob Spawning & Base Lighting (Java 1.20.1)
+# Hostile Mob Spawning, Base Dimensions & Mob-Proofing (Java 1.20.1)
 
-## Overworld Hostile Spawning Light Rule (1.18+ / 1.20.1)
-In Minecraft Java 1.20.1, ordinary Overworld hostile mobs (Zombies, Skeletons, Creepers, Spiders, Witches, Endermen) can only spawn on solid, opaque full-block tops when **block light level is 0** (and sky light <= 7 at night or underground).
-Raising **block light to >= 1** on every spawnable block completely prevents Overworld hostile spawns on that block—even at midnight!
+## Player/bot dimensions & interior clearance
 
-## Torch Light Reach and Spacing
+- **Player & bot hitbox:** **1 block wide × 2 blocks tall** (exact height `1.8` blocks).
+- **Doorways:** Always a clear **1×2 vertical opening** fitted with a closed wooden door (`oak_door`, etc.)—never leave 1-block crawl holes or block the upper door tile.
+- **Interior headroom:** Build houses, workshops, and storage rooms with **3 blocks of clear interior headroom** (`dy = 1..3`, solid roof at `dy = 4`) so 1×2 players and bots walk, jump, and pathfind freely without bumping ceilings or getting trapped.
+- **Never wall off doorways:** During building or post-explosion breach repair, always preserve doors and the 1-block walk-in clearance on both sides of every doorway.
+
+## Overworld hostile spawning light rule (1.18+ / 1.20.1)
+
+In Minecraft Java 1.20.1, ordinary Overworld hostile mobs (Zombies, Skeletons, Creepers, Spiders, Witches, Endermen) can only spawn on solid, opaque full-block tops when **block light level is 0** (and sky light `<= 7` at night or underground).
+Raising **block light to `>= 1`** on every spawnable block completely prevents Overworld hostile spawns on that block—even at midnight.
+
+### Torch light reach and spacing
 - A **Torch** emits **block light 14** at its own tile (`15` for Lanterns, Glowstone, Jack o'Lanterns, Sea Lanterns).
 - Light decays by **1 per taxicab (Manhattan) step** (`|dx| + |dy| + |dz|`).
-- At ground level around a floor torch: every block within taxicab distance **13** (`|dx| + |dz| <= 13`) has block light >= 1 and is **100% spawn-proof**.
-- **Practical grid spacing:**
-  - Flat open ground: place floor torches in a grid every **10–12 blocks** (or every **8–10 blocks** on uneven hills/terraces so elevation steps never leave a dark `light 0` corner).
-  - Wall torches mounted 2 blocks up lose 2 levels reaching the floor, so space wall torches **<= 8–10 blocks** apart.
+- At ground level around a floor torch, every block within taxicab distance **13** (`|dx| + |dz| <= 13`) has block light `>= 1` and is **100% spawn-proof**.
+- **Practical spacing:**
+  - Flat open ground: place floor torches in a grid every **10–12 blocks** (or every **8–10 blocks** on uneven hills/terraces so elevation steps never leave a `light 0` corner).
+  - Wall torches mounted 2 blocks up lose 2 levels reaching the floor; space them **<= 8–10 blocks** apart.
 
-## Common Dark Spots Around a Base
-- **Flat building roofs:** Full-block plank/cobble roofs at `y + 3` or `y + 4` are dark at night unless lit with roof torches or topped with bottom-half slabs.
-- **Behind buildings and alleys:** Narrow gaps between buildings drop to block light 0 easily—place a torch at every building corner and doorway.
-- **Sloped hillsides, mine entrances, and farm perimeters:** Elevation drops eat extra taxicab light steps; light the top and bottom of stairs, mines, and farm corners.
-- **Spawn-proof blocks (no light needed):** Bottom-half slabs (like recessed slab roads), glass, leaves, carpets, buttons, and scaffolding never allow hostile mob spawns.
+## Mob-proofing base structures & perimeters
 
-## Nether and Special Mob Light Rules
-- **Nether Fortresses & Blazes:** Blazes and Wither Skeletons spawn up to **block light 11** (only light >= 12 stops them).
-- **Slimes (swamps / slime chunks) and Silverfish spawners:** Ignore ordinary light level 1; break Silverfish spawners in Strongholds.
-- **Passive mobs & crops:** Wheat, carrots, potatoes, and beetroots need light >= 9 to grow, so keeping farm edges well-lit boosts both growth and safety.
+- **Solid enclosure:** Every building needs a solid floor (`dy = 0`), solid exterior walls, a solid roof (`dy = 4`), interior torch lighting, and a **closed wooden door** (run `light_base` to both light dark `light == 0` tiles and close open house doors).
+- **Windows (Baby Zombies & Skeletons):** Baby Zombies (`1×1` hitbox) walk straight through open 1×1 gaps and Skeletons shoot arrows through them. Fill every window with **fences or glass**—never leave bare wall openings.
+- **Spider-proofing:** Spiders (`2×1`) climb vertical walls; enclose roofs cleanly or add a **1-block outward overhang lip** along perimeter walls so climbing spiders are blocked at the lip.
+- **Flat roofs & alleys:** Full-block flat roofs at `y + 3`/`y + 4` and narrow alleys between buildings drop to `blockLight == 0` at night—torch roofs (or cap with bottom-half slabs) and place torches at building corners and doorways.
+- **Swamps, rivers & shorelines:** Drowned (including Trident Drowned) spawn in dark water (`blockLight == 0`) and attack from shorelines even in daytime. Keep docks, swamp paths, and shorelines well lit.
+- **Mine entrances & stairs:** Unlit staircase mines act as funnels bringing Zombies, Skeletons, and Creepers straight into the base. Light the top, landing, and walls of every mine shaft and add a door/gate at the base entrance.
+- **Spawn-proof blocks (no light needed):** Bottom-half slabs (e.g. slab roads), glass, leaves, carpets, buttons, and scaffolding never allow hostile spawns.
 
-## Base Intrusion Diagnosis
-If a hostile mob appears inside or right next to the base, there are only two root causes:
-1. **Insufficient lighting (`blockLight == 0`):** A solid surface tile inside the base (often a flat roof, narrow alley behind a building, sloped hillside, or dark doorway corner) dropped to block light 0. Run `light_base` or place torches so every spawnable block has `blockLight >= 1`.
-2. **Perimeter hole or open access:** A missing wall/fence block, an unlit mine shaft opening directly into the base, a 1-block climbable snow/dirt ledge beside a fence, or an open door allowed a mob to walk in from outside. Seal perimeter gaps, close doors, and torch mine entrances.
+## Nether & special mob light rules
+
+- **Nether Fortresses & Blazes:** Blazes and Wither Skeletons spawn up to **block light 11** (only light `>= 12` stops them).
+- **Slimes (swamps / slime chunks) & Silverfish spawners:** Ignore ordinary light level 1; break Silverfish spawners in Strongholds (`open_end_portal`).
+- **Crops & farms:** Wheat, carrots, potatoes, and beetroots require light `>= 9` to grow, so lighting farm perimeters keeps both crops growing at night and creepers off the farmland.
+
+## Base intrusion diagnosis
+
+When a hostile mob appears inside or beside the base, check two root causes:
+1. **Dark tile (`blockLight == 0`):** A roof, alley, sloped hillside, shoreline, or mine entrance dropped to light 0. Run `light_base` to scan and torch dark spots.
+2. **Open access or breach:** An open wooden door, bare window opening, climbable 1-block dirt/snow ledge beside a perimeter fence, or an unpatched creeper wall breach let a mob walk in. Close doors (`light_base`), bar windows, and patch breaches (`salvage_drops` / repair).

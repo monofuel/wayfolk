@@ -20,7 +20,9 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -36,6 +38,7 @@ public final class WayfolkCombatDeathTests {
 
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
+        server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         Folks.despawn(server, name);
         if (!Folks.spawn(server, name)) {
             helper.fail("failed to spawn " + name);
@@ -349,7 +352,8 @@ public final class WayfolkCombatDeathTests {
                 }
             }
             boolean victimDestroyed = !level.getBlockState(victimChestPos).is(Blocks.CHEST);
-            // Clear safeChestPos after inspecting so adjacent GameTest slots (e.g. only-chest replacement) never see it.
+            // Clear safeChestPos inventory before removing block so no spilled items leak into adjacent GameTest slots.
+            if (level.getBlockEntity(safeChestPos) instanceof ChestBlockEntity c) c.clearContent();
             level.setBlock(safeChestPos, Blocks.AIR.defaultBlockState(), 3);
             Folks.despawn(server, name);
             mobGrief.set(prevMobGrief, server);
@@ -613,6 +617,19 @@ public final class WayfolkCombatDeathTests {
                     groundValuables += s.getCount();
                 }
             }
+            // Clean up crafted chests/tables so adjacent GameTest slots never pick them up.
+            for (int dx = -1; dx <= 12; dx++) {
+                for (int dz = -1; dz <= 10; dz++) {
+                    for (int dy = 0; dy <= 2; dy++) {
+                        BlockPos bp = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(bp);
+                        if (st.is(Blocks.CHEST) || st.is(Blocks.CRAFTING_TABLE)) {
+                            if (level.getBlockEntity(bp) instanceof ChestBlockEntity c) c.clearContent();
+                            level.setBlock(bp, Blocks.AIR.defaultBlockState(), 3);
+                        }
+                    }
+                }
+            }
             Folks.despawn(server, name);
             mobGrief.set(prevMobGrief, server);
             if (initialCraterHoles[0] == 0) {
@@ -625,6 +642,134 @@ public final class WayfolkCombatDeathTests {
                     + " groundValuables=" + groundValuables
                     + " stored(diamonds=" + chestDiamonds + ", iron=" + chestIron + ", pick=" + chestPick + ")"
                     + " craterHoles=" + remainingCraterHoles + "/" + initialCraterHoles[0]);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Wave 3: Real creeper explosion blows a hole through a small oak house wall AND destroys a chest
+     * next to it; verifies the bot salvages all valuables into a chest, patches the blown-out wall breach
+     * cleanly, and never walls off the existing doorway.
+     */
+    @GameTest(template = "empty16", batch = "creeper_wall_breach_repair", timeoutTicks = 500)
+    public static void creeperBreachesWallAndBotPatchesBreach(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        mobGrief.set(true, server);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 13, 11);
+
+        // Build a small 5x5 oak-plank house at dx=4..8, dz=3..7 with solid walls (dy=0..2), roof (dy=3),
+        // and a closed wooden door on the west wall at (4, 0..1, 5).
+        for (int dx = 4; dx <= 8; dx++) {
+            for (int dz = 3; dz <= 7; dz++) {
+                boolean wall = (dx == 4 || dx == 8 || dz == 3 || dz == 7);
+                if (wall) {
+                    for (int dy = 0; dy <= 2; dy++) {
+                        level.setBlock(origin.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    }
+                }
+                level.setBlock(origin.offset(dx, 3, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+            }
+        }
+        BlockPos doorPos = origin.offset(4, 0, 5);
+        level.setBlock(doorPos, Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
+            .setValue(DoorBlock.OPEN, false), 2);
+        level.setBlock(doorPos.above(), Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
+            .setValue(DoorBlock.OPEN, false), 2);
+
+        // Surviving backup chest on the west side + victim chest right outside the east wall.
+        BlockPos safeChestPos = origin.offset(2, 0, 5);
+        BlockPos victimChestPos = origin.offset(9, 0, 5);
+        level.setBlock(safeChestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(victimChestPos, Blocks.CHEST.defaultBlockState(), 3);
+        if (level.getBlockEntity(victimChestPos) instanceof ChestBlockEntity chest) {
+            chest.setItem(0, new ItemStack(Items.DIAMOND, 8));
+            chest.setItem(1, new ItemStack(Items.IRON_INGOT, 16));
+            chest.setItem(2, new ItemStack(Items.OAK_PLANKS, 24));
+            chest.setItem(3, new ItemStack(Items.COBBLESTONE, 16));
+            chest.setChanged();
+        }
+
+        String name = "BreachFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(11, 0, 9));
+        if (folk == null) {
+            mobGrief.set(prevMobGrief, server);
+            return;
+        }
+
+        final java.util.List<BlockPos> breachedWallCells = new java.util.ArrayList<>();
+        // Real creeper explosion against the east house wall + victim chest at tick 5.
+        helper.runAfterDelay(5, () -> {
+            Creeper creeper = EntityType.CREEPER.create(level);
+            if (creeper != null) {
+                creeper.moveTo(origin.getX() + 9.0, origin.getY() + 0.5, origin.getZ() + 5.5, 0f, 0f);
+                level.addFreshEntity(creeper);
+                level.explode(creeper, creeper.getX(), creeper.getY(), creeper.getZ(), 2.6f, Level.ExplosionInteraction.MOB);
+                creeper.discard();
+            }
+            for (int dz = 4; dz <= 6; dz++) {
+                for (int dy = 0; dy <= 1; dy++) {
+                    BlockPos wp = origin.offset(8, dy, dz);
+                    if (level.getBlockState(wp).isAir()) {
+                        breachedWallCells.add(wp);
+                    }
+                }
+            }
+        });
+
+        helper.runAfterDelay(440, () -> {
+            int storedDiamonds = 0;
+            int storedIron = 0;
+            if (level.getBlockEntity(safeChestPos) instanceof ChestBlockEntity safe) {
+                for (int i = 0; i < safe.getContainerSize(); i++) {
+                    ItemStack s = safe.getItem(i);
+                    if (s.is(Items.DIAMOND)) storedDiamonds += s.getCount();
+                    else if (s.is(Items.IRON_INGOT)) storedIron += s.getCount();
+                }
+            }
+            AABB arena = new AABB(origin.offset(-1, -2, -1), origin.offset(14, 5, 12));
+            int groundValuables = 0;
+            for (ItemEntity ie : level.getEntitiesOfClass(ItemEntity.class, arena)) {
+                ItemStack s = ie.getItem();
+                if (s.is(Items.DIAMOND) || s.is(Items.IRON_INGOT)) {
+                    groundValuables += s.getCount();
+                }
+            }
+            int remainingBreaches = 0;
+            StringBuilder missingWall = new StringBuilder();
+            for (BlockPos wp : breachedWallCells) {
+                if (level.getBlockState(wp).isAir()) {
+                    remainingBreaches++;
+                    missingWall.append("(").append(wp.getX() - origin.getX()).append(",")
+                        .append(wp.getY() - origin.getY()).append(",")
+                        .append(wp.getZ() - origin.getZ()).append(")");
+                }
+            }
+            boolean doorIntact = level.getBlockState(doorPos).getBlock() instanceof DoorBlock
+                && level.getBlockState(doorPos.west()).isAir();
+            if (level.getBlockEntity(safeChestPos) instanceof ChestBlockEntity c) c.clearContent();
+            level.setBlock(safeChestPos, Blocks.AIR.defaultBlockState(), 3);
+            Folks.despawn(server, name);
+            mobGrief.set(prevMobGrief, server);
+            if (breachedWallCells.isEmpty()) {
+                helper.fail("test setup invalid: creeper explosion did not breach east wall");
+                return;
+            }
+            if (groundValuables > 0 || storedDiamonds < 8 || storedIron < 16 || remainingBreaches > 0 || !doorIntact) {
+                helper.fail("wall breach salvage & repair failed: groundValuables=" + groundValuables
+                    + " stored(diamonds=" + storedDiamonds + ", iron=" + storedIron + ")"
+                    + " remainingBreaches=" + remainingBreaches + "/" + breachedWallCells.size()
+                    + " missing=" + missingWall + " doorIntact=" + doorIntact);
                 return;
             }
             helper.succeed();

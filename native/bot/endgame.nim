@@ -541,6 +541,9 @@ proc handleHuntMobsReply*(task: var BotTask, view: ActorView, kind, reply: strin
             neutral: h{"neutral"}.getBool()
           )
     if not found:
+      if task.huntKind == "enderman" and task.placeRetries < 4:
+        inc task.placeRetries
+        return
       task.finished = true
       task.ok = gained > 0 or task.huntDefeated > 0
       task.message = if gained > 0 or task.huntDefeated > 0:
@@ -548,6 +551,7 @@ proc handleHuntMobsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       else:
         &"No {task.huntKind} nearby to hunt."
       return
+    task.placeRetries = 0
 
     task.combatTarget = best
     if best.kind == "blaze" and hasBowAndArrows(view) and best.visible and best.distance >= 3.5 and best.distance <= 15.0:

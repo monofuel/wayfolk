@@ -19,6 +19,11 @@ const
     "diorite", "granite", "deepslate", "oak_planks", "spruce_planks", "birch_planks",
     "jungle_planks", "acacia_planks", "dark_oak_planks", "mangrove_planks", "cherry_planks"
   ]
+  WallFillers = [
+    "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
+    "dark_oak_planks", "mangrove_planks", "cherry_planks", "cobblestone", "stone_bricks",
+    "cobbled_deepslate", "stone", "dirt", "coarse_dirt"
+  ]
   SalvagePlaceOffsets = [
     (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
     (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
@@ -53,6 +58,23 @@ proc findCarriedCraterFiller(view: ActorView): string =
     if view.countCarried(item) > 0:
       return item
   ""
+
+proc findCarriedWallFiller(view: ActorView): string =
+  ## Prefer planks/cobblestone over dirt when patching a blown-out exterior wall breach.
+  for item in WallFillers:
+    if view.countCarried(item) > 0:
+      return item
+  findCarriedCraterFiller(view)
+
+proc isWallStructureBlock(b: string): bool =
+  ## True for solid building wall/roof blocks (excluding doors, chests, torches, and terrain dirt).
+  if b == "" or b.endsWith("_door") or b in ["air", "cave_air", "void_air", "grass_block", "dirt",
+      "coarse_dirt", "chest", "trapped_chest", "barrel", "crafting_table", "furnace", "torch", "wall_torch"]:
+    return false
+  b.endsWith("_planks") or b.endsWith("_log") or b.endsWith("_wood") or b.endsWith("_fence") or
+    b.endsWith("_bricks") or b.endsWith("_terracotta") or b.endsWith("_concrete") or
+    b in ["cobblestone", "mossy_cobblestone", "cobbled_deepslate", "stone", "bricks",
+          "sandstone", "deepslate", "glass", "glass_pane", "andesite", "diorite", "granite"]
 
 proc isCraterReplaceable(b: string): bool =
   b in ["", "air", "cave_air", "void_air", "water", "flowing_water", "grass", "tall_grass", "fern", "snow"]
@@ -254,9 +276,9 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
     # Phase 1: draw the camper diagonally away from both itself and the loot pile so it chases us clear of deathPos.
     let drawnClear =
       (not view.threatCreeperSwelling) and
-      ((not view.threatPresent and task.deathLureTicks >= 16) or
-       (threatFromDeath >= 5.0 and threatDist >= 3.2 and task.deathLureTicks >= 24) or
-       (task.deathLureTicks >= 50 and threatDist >= 3.0))
+      ((not view.threatPresent and task.deathLureTicks >= 14) or
+       (threatFromDeath >= 4.5 and threatDist >= 3.0 and task.deathLureTicks >= 18) or
+       (task.deathLureTicks >= 40 and threatDist >= 2.8))
 
     if drawnClear:
       # Arc around the opposite flank back to deathPos and sprint-snatch the dropped gear!
@@ -321,7 +343,10 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp in task.clearCells: continue
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
-      let bias = if isSalvageValuable(d.item): 0.0 else: 2.5
+      let bias =
+        if unarmed and (d.item.endsWith("_sword") or d.item.endsWith("_axe") or d.item == "trident"): -3.5
+        elif isSalvageValuable(d.item): 0.0
+        else: 2.5
       if dist + bias < bestScore:
         bestScore = dist + bias
         bestDrop = some(d)
@@ -432,7 +457,7 @@ proc finishSalvageSummary(task: var BotTask, msgOverride = "") =
     let cp = task.targetChest.get()
     let chestWord = if task.salvageCraftedChest: "a newly crafted replacement chest" else: "the chest"
     if task.salvageFilled > 0:
-      task.message = &"Rescued {task.salvageCollected} spilled item(s), stored them safely in {chestWord} at ({cp.x}, {cp.y}, {cp.z}), and patched {task.salvageFilled} blast crater block(s)!"
+      task.message = &"Rescued {task.salvageCollected} spilled item(s), stored them safely in {chestWord} at ({cp.x}, {cp.y}, {cp.z}), and patched {task.salvageFilled} blast crater/wall block(s)!"
     else:
       task.message = &"Rescued {task.salvageCollected} spilled item(s) and stored them safely in {chestWord} at ({cp.x}, {cp.y}, {cp.z})!"
   elif task.salvageCollected > 0:
@@ -580,7 +605,11 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
   of svDeposit:
     if task.salvageItems.len > 0:
       let curItem = task.salvageItems[0]
-      let reserve = if task.salvageCenter.isSome and curItem in ["dirt", "cobblestone"]: 16 else: 0
+      let reserve =
+        if task.salvageCenter.isNone: 0
+        elif curItem in ["dirt", "cobblestone"]: 24
+        elif curItem.endsWith("_planks"): 16
+        else: 0
       let rem = view.countCarried(curItem) - max(reserve, task.barterStartItems.getOrDefault(curItem))
       var moved = 0
       try:
@@ -594,12 +623,16 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
 
   of svScanCrater:
     var existing: Table[BlockPos, string]
+    var doorPositions: seq[BlockPos]
     if not reply.startsWith("error:") and reply.len > 0:
       for entry in reply.split(';'):
         let parts = entry.split(',')
         if parts.len == 4:
           try:
-            existing[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+            let bp: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
+            existing[bp] = parts[3]
+            if "_door" in parts[3]:
+              doorPositions.add bp
           except ValueError:
             discard
     task.salvageCraterCells.setLen(0)
@@ -607,13 +640,16 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
     if task.salvageCenter.isSome:
       let c = task.salvageCenter.get()
       let surfY = task.salvageSurfaceY
-      # Fill missing blast floor blocks bottom-up (surfY-2 then surfY-1), strictly above solid support
+      # Pass 1: Fill missing blast floor blocks bottom-up (surfY-2 then surfY-1), strictly above solid support
       # so we never bridge outward over a cliff or floating platform void edge.
       var queued: Table[BlockPos, bool]
+      var craterSumX = 0
+      var craterSumZ = 0
+      var craterCount = 0
       for y in (surfY - 2) .. (surfY - 1):
-        for dx in -4 .. 4:
-          for dz in -4 .. 4:
-            if dx * dx + dz * dz > 18: continue
+        for dx in -5 .. 5:
+          for dz in -5 .. 5:
+            if dx * dx + dz * dz > 26: continue
             let p: BlockPos = (c.x + dx, y, c.z + dz)
             if task.targetChest.isSome and task.targetChest.get() == p: continue
             let cur = existing.getOrDefault(p)
@@ -635,6 +671,64 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
             if not hasRim: continue
             queued[p] = true
             task.salvageCraterCells.add p
+            craterSumX += p.x
+            craterSumZ += p.z
+            inc craterCount
+
+      # Anchor wall-breach scan on the actual blast crater centroid when available (drops can bounce off-center).
+      let wallCenterX = if craterCount > 0: craterSumX div craterCount else: c.x
+      let wallCenterZ = if craterCount > 0: craterSumZ div craterCount else: c.z
+
+      # Pass 2: Detect and patch blown-out exterior wall breaches at surfY .. surfY+1 between intact wall columns,
+      # while strictly preserving all existing doorways and adjacent door-approach tiles.
+      for y in surfY .. (surfY + 1):
+        for dx in -4 .. 4:
+          for dz in -4 .. 4:
+            if dx * dx + dz * dz > 20: continue
+            let p: BlockPos = (wallCenterX + dx, y, wallCenterZ + dz)
+            if task.targetChest.isSome and task.targetChest.get() == p: continue
+            if task.tablePos.isSome and task.tablePos.get() == p: continue
+            let cur = existing.getOrDefault(p)
+            if not isCraterReplaceable(cur): continue
+            var nearDoor = false
+            for dp in doorPositions:
+              if abs(dp.x - p.x) <= 1 and abs(dp.z - p.z) <= 1 and abs(dp.y - p.y) <= 2:
+                nearDoor = true
+                break
+            if nearDoor: continue
+            let below: BlockPos = (p.x, p.y - 1, p.z)
+            let belowB = existing.getOrDefault(below)
+            let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
+            if not hasSupport: continue
+
+            proc hasWallCol(wx, wz: int): bool =
+              isWallStructureBlock(existing.getOrDefault((wx, surfY, wz))) or
+                isWallStructureBlock(existing.getOrDefault((wx, surfY + 1, wz)))
+
+            proc hasRoofAbove(wx, wz: int): bool =
+              isWallStructureBlock(existing.getOrDefault((wx, surfY + 2, wz))) or
+                isWallStructureBlock(existing.getOrDefault((wx, surfY + 3, wz))) or
+                isWallStructureBlock(existing.getOrDefault((wx, surfY + 4, wz)))
+
+            let adjLeftX = hasWallCol(p.x - 1, p.z) or queued.getOrDefault((p.x - 1, surfY, p.z))
+            let adjRightX = hasWallCol(p.x + 1, p.z) or queued.getOrDefault((p.x + 1, surfY, p.z))
+            let farLeftX = hasWallCol(p.x - 1, p.z) or hasWallCol(p.x - 2, p.z) or hasWallCol(p.x - 3, p.z)
+            let farRightX = hasWallCol(p.x + 1, p.z) or hasWallCol(p.x + 2, p.z) or hasWallCol(p.x + 3, p.z)
+            let notInteriorX = not (hasRoofAbove(p.x, p.z - 1) and hasRoofAbove(p.x, p.z + 1))
+            let xSpan = ((adjLeftX and farRightX) or (farLeftX and adjRightX)) and notInteriorX and
+              not (hasWallCol(p.x, p.z - 1) and hasWallCol(p.x, p.z + 1))
+
+            let adjLeftZ = hasWallCol(p.x, p.z - 1) or queued.getOrDefault((p.x, surfY, p.z - 1))
+            let adjRightZ = hasWallCol(p.x, p.z + 1) or queued.getOrDefault((p.x, surfY, p.z + 1))
+            let farLeftZ = hasWallCol(p.x, p.z - 1) or hasWallCol(p.x, p.z - 2) or hasWallCol(p.x, p.z - 3)
+            let farRightZ = hasWallCol(p.x, p.z + 1) or hasWallCol(p.x, p.z + 2) or hasWallCol(p.x, p.z + 3)
+            let notInteriorZ = not (hasRoofAbove(p.x - 1, p.z) and hasRoofAbove(p.x + 1, p.z))
+            let zSpan = ((adjLeftZ and farRightZ) or (farLeftZ and adjRightZ)) and notInteriorZ and
+              not (hasWallCol(p.x - 1, p.z) and hasWallCol(p.x + 1, p.z))
+            if not (xSpan or zSpan): continue
+            queued[p] = true
+            task.salvageCraterCells.add p
+
       task.salvageCraterCells.sort(proc(a, b: BlockPos): int =
         result = cmp(a.y, b.y)
         if result != 0: return
@@ -642,13 +736,14 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
         let db = dist2(view.x, view.z, b.x.float64 + 0.5, b.z.float64 + 0.5)
         result = cmp(da, db)
       )
-      if task.salvageCraterCells.len > 24:
-        task.salvageCraterCells.setLen(24)
+      if task.salvageCraterCells.len > 40:
+        task.salvageCraterCells.setLen(40)
     if task.salvageCraterCells.len > 0:
       let first = task.salvageCraterCells[0]
-      task.nav = initNav(first.x.float64 + 0.5, first.y.float64 + 1.0, first.z.float64 + 0.5, 3.0)
+      let navY = if first.y >= task.salvageSurfaceY: task.salvageSurfaceY.float64 else: first.y.float64 + 1.0
+      task.nav = initNav(first.x.float64 + 0.5, navY, first.z.float64 + 0.5, 3.0)
       task.placeRetries = 0
-      task.status = &"patching blast crater ({task.salvageCraterCells.len} block(s))"
+      task.status = &"patching blast crater/wall ({task.salvageCraterCells.len} block(s))"
       task.salvagePhase = svWalkCrater
     else:
       finishOrEquipSalvage(task, view)
@@ -672,7 +767,8 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       finishOrEquipSalvage(task, view)
     else:
       let nxt = task.salvageCraterCells[task.salvageCraterIdx]
-      task.nav = initNav(nxt.x.float64 + 0.5, nxt.y.float64 + 1.0, nxt.z.float64 + 0.5, 3.0)
+      let navY = if nxt.y >= task.salvageSurfaceY: task.salvageSurfaceY.float64 else: nxt.y.float64 + 1.0
+      task.nav = initNav(nxt.x.float64 + 0.5, navY, nxt.z.float64 + 0.5, 3.0)
       task.salvagePhase = svWalkCrater
 
   of svEquipArmor:
@@ -867,7 +963,11 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
   of svDeposit:
     while task.salvageItems.len > 0:
       let item = task.salvageItems[0]
-      let reserve = if task.salvageCenter.isSome and item in ["dirt", "cobblestone"]: 16 else: 0
+      let reserve =
+        if task.salvageCenter.isNone: 0
+        elif item in ["dirt", "cobblestone"]: 24
+        elif item.endsWith("_planks"): 16
+        else: 0
       let toDrop = view.countCarried(item) - max(reserve, task.barterStartItems.getOrDefault(item))
       if toDrop <= 0:
         task.salvageItems.delete(0)
@@ -889,7 +989,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       return
     let c = task.salvageCenter.get()
     let sy = task.salvageSurfaceY
-    let box = &"{c.x - 4},{sy - 3},{c.z - 4},{c.x + 4},{sy},{c.z + 4}"
+    let box = &"{c.x - 6},{sy - 3},{c.z - 6},{c.x + 6},{sy + 3},{c.z + 6}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of svWalkCrater:
@@ -907,7 +1007,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       task.salvagePhase = svFillCrater
       return
     if feetInside:
-      # Step out of the crater tile onto an adjacent rim tile before placing into it.
+      # Step out of the crater/wall tile onto an adjacent tile before placing into it.
       let sx = if view.x >= wx: wx + 1.4 else: wx - 1.4
       let sz = if view.z >= wz: wz + 1.4 else: wz - 1.4
       aimAt(view, sx, view.y + EyeHeight, sz, input)
@@ -918,7 +1018,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       if d <= 4.35:
         task.salvagePhase = svFillCrater
       else:
-        task.nav = initNav(wx, cell.y.float64 + 1.0, wz, 2.0)
+        let navY = if cell.y >= task.salvageSurfaceY: task.salvageSurfaceY.float64 else: cell.y.float64 + 1.0
+        task.nav = initNav(wx, navY, wz, 2.0)
     elif task.nav.failed:
       if d <= 4.45:
         task.salvagePhase = svFillCrater
@@ -928,17 +1029,18 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
           finishOrEquipSalvage(task, view)
         else:
           let nxt = task.salvageCraterCells[task.salvageCraterIdx]
-          task.nav = initNav(nxt.x.float64 + 0.5, nxt.y.float64 + 1.0, nxt.z.float64 + 0.5, 3.0)
+          let navY = if nxt.y >= task.salvageSurfaceY: task.salvageSurfaceY.float64 else: nxt.y.float64 + 1.0
+          task.nav = initNav(nxt.x.float64 + 0.5, navY, nxt.z.float64 + 0.5, 3.0)
 
   of svFillCrater:
     if task.salvageCraterIdx >= task.salvageCraterCells.len:
       finishOrEquipSalvage(task, view)
       return
-    let filler = findCarriedCraterFiller(view)
+    let cell = task.salvageCraterCells[task.salvageCraterIdx]
+    let filler = if cell.y >= task.salvageSurfaceY: findCarriedWallFiller(view) else: findCarriedCraterFiller(view)
     if filler == "":
       finishOrEquipSalvage(task, view)
       return
-    let cell = task.salvageCraterCells[task.salvageCraterIdx]
     aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": cell.x, "y": cell.y, "z": cell.z, "item": filler}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
