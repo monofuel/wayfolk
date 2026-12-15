@@ -955,10 +955,21 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       if dist <= 4.35 and not feetInside and not mustStepOut:
         task.buildPhase = bsPlaceBlock
       elif mustStepOut or feetInside:
-        task.nav = initNav(stand.x, stand.y, stand.z, 0.5)
+        inc task.placeRetries
+        if task.placeRetries >= 4:
+          inc task.placeIdx
+          task.placeRetries = 0
+        else:
+          task.nav = initNav(stand.x, stand.y, stand.z, 0.5)
       else:
-        # Still out of reach from stand — walk directly closer to the target cell.
-        task.nav = initNav(wx, stand.y, wz, 2.0)
+        # Still out of reach from stand — increment placeRetries so goalX/goalZ switches cleanly to (wx, wz)
+        # without ping-ponging back to stand, and skip after 3 attempts if permanently out of vertical reach.
+        inc task.placeRetries
+        if task.placeRetries >= 3:
+          inc task.placeIdx
+          task.placeRetries = 0
+        else:
+          task.nav = initNav(wx, stand.y, wz, 1.5)
     elif task.nav.failed:
       if dist <= 4.45 and not feetInside:
         task.buildPhase = bsPlaceBlock
