@@ -2086,6 +2086,12 @@ function on_task_done(kind, ok, message)
       memory.set("passion_project", nil)
       log("creative: finished passion project landmark " .. tostring(proj.name))
     end
+  elseif type(proj) == "table" and (not ok) and kind == "tkBuild" and proj.stage == "build" then
+    local lowMsg = tostring(message or ""):lower()
+    if lowMsg:find("couldn't find a flat, clear spot", 1, true) then
+      memory.set("passion_project", nil)
+      log("creative: cleared unplaceable passion project " .. tostring(proj.kind or proj.name))
+    end
   elseif type(proj) == "table" and (not ok) and kind == "tkPlaceSign" and proj.stage == "plaque" then
     local retries = (proj.plaqueRetries or 0) + 1
     if retries == 1 and proj.x and proj.y and proj.z then
