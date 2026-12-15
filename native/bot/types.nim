@@ -62,6 +62,7 @@ type
     cliffDirMask*: uint8
     nearPressurePlates*: seq[BlockPos]
     nearRedstoneTriggers*: seq[RedstoneTrigger]
+    nearIronPassage*: Option[BlockPos]
     ceilingTrapdoor*: Option[BlockPos]
     selectedSlot*: int
     hasLook*: bool
@@ -159,7 +160,7 @@ type
   HostileEntry* = object
     id*: int
     kind*: string
-    x*, y*, z*, distance*, height*: float64
+    x*, y*, z*, distance*, height*, width*: float64
     visible*, baby*, flying*, inWater*: bool
     swelling*, ranged*, axeWielder*, targetingMe*, neutral*: bool
 
@@ -440,7 +441,8 @@ type
     combatRetreatTicks*, combatDefeated*, combatHits*: int
     combatFireballId*: int
     combatFireballDist*: float64
-    combatPoisoned*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
+    combatFireballX*, combatFireballY*, combatFireballZ*: float64
+    combatPoisoned*, combatWithered*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
     combatLastShotTick*, combatShieldTick*, combatLastAttackTick*: int64
     combatCreeperBackoffTicks*: int
@@ -740,6 +742,7 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
       result.ceilingTrapdoor = some((baseBx, baseBy + dy, baseBz))
       break
   var structCount = 0
+  var bestIronDist = 1e9
   for dy in -1 .. 2:
     for dx in -4 .. 4:
       for dz in -4 .. 4:
@@ -751,6 +754,11 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
             pos: (baseBx + dx, baseBy + dy, baseBz + dz),
             isLever: b == "lever"
           )
+        elif (b == "iron_door" or b == "iron_trapdoor") and dy in 0 .. 1 and abs(dx) <= 2 and abs(dz) <= 2:
+          let dIron = hypot(dx.float64, dz.float64) + (if dy == 0: 0.0 else: 0.25)
+          if dIron < bestIronDist:
+            bestIronDist = dIron
+            result.nearIronPassage = some((baseBx + dx, baseBy + dy, baseBz + dz))
         if b in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
                  "crafting_table", "enchanting_table", "bookshelf", "anvil"] or
             b.endsWith("_planks") or b.endsWith("_bed") or b.endsWith("_door") or b.endsWith("_wall_sign"):

@@ -118,7 +118,12 @@ proc hasPartyFood(view: ActorView): bool =
   false
 
 proc partyAimY(t: HostileEntry): float64 =
-  ## Aim cleanly at center-mass for standard mobs, tiny Baby Zombies, Cave Spiders (0.5), and Vexes (0.8).
+  ## Aim cleanly at torso/center-mass: never stare at Enderman eyes, and aim low for Slimes/Cave Spiders/Babies.
+  if t.kind == "enderman":
+    return t.y + 1.0
+  if t.kind in ["slime", "magma_cube"]:
+    let h = if t.height > 0.1: t.height else: 1.0
+    return t.y + max(0.22, h * 0.45)
   let h = if t.height > 0.1: t.height else: (if t.baby: 0.98 else: 1.8)
   t.y + max(0.28, h * 0.55)
 
@@ -430,6 +435,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               id: row{"id"}.getInt(), kind: kind,
               x: hx, y: hy, z: hz, distance: dBot,
               height: row{"height"}.getFloat(1.8),
+              width: row{"width"}.getFloat(0.6),
               visible: visible,
               baby: row{"baby"}.getBool(false),
               flying: row{"flying"}.getBool(false),

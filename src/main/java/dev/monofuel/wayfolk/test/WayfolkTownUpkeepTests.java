@@ -51,7 +51,7 @@ public final class WayfolkTownUpkeepTests {
             for (int dz = -3; dz <= depth + 2; dz++) {
                 boolean rim = (dx == -3 || dx == width + 2 || dz == -3 || dz == depth + 2);
                 if (rim) {
-                    for (int dy = -1; dy <= 7; dy++) {
+                    for (int dy = -1; dy <= 8; dy++) {
                         BlockPos p = origin.offset(dx, dy, dz);
                         var st = level.getBlockState(p);
                         if (!st.getFluidState().isEmpty()
@@ -65,11 +65,17 @@ public final class WayfolkTownUpkeepTests {
                 for (int dy = 0; dy < 7; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                BlockPos cap = origin.offset(dx, 7, dz);
-                var capSt = level.getBlockState(cap);
-                if (!capSt.getFluidState().isEmpty()
-                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
+                boolean overheadHazard = false;
+                for (int dy = 7; dy <= 10; dy++) {
+                    var st = level.getBlockState(origin.offset(dx, dy, dz));
+                    if (!st.getFluidState().isEmpty()
+                            || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                        overheadHazard = true;
+                        break;
+                    }
+                }
+                if (overheadHazard) {
+                    level.setBlock(origin.offset(dx, 7, dz), Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }

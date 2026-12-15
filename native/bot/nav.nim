@@ -148,6 +148,10 @@ proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInp
     nav.lastTriggerTick = view.tick
     nav.stuckTicks = 0
     nav.waypoints.setLen(0)
+    if view.nearIronPassage.isSome:
+      let ip = view.nearIronPassage.get()
+      nav.waypoints.add PathPoint(x: ip.x.float64 + 0.5, y: view.y, z: ip.z.float64 + 0.5)
+      nav.waypointIdx = 0
     nav.triggerTarget = none(RedstoneTrigger)
     nav.triggerTicks = 0
     return true
@@ -401,15 +405,19 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
             input.use = true
             rememberOpenedDoor(view, nav, view.look, isTrapdoor = blockingTrapdoor)
           return false
-    elif isIronPassage(view.lookBlock) and view.tick - nav.lastTriggerTick >= TriggerCooldownTicks:
+    elif (isIronPassage(view.lookBlock) or (nav.stuckTicks >= 8 and view.nearIronPassage.isSome)) and
+        view.tick - nav.lastTriggerTick >= TriggerCooldownTicks:
+      let doorPos =
+        if isIronPassage(view.lookBlock): view.look
+        else: view.nearIronPassage.get()
       let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
-        view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
-      if dDoor <= 2.8:
+        doorPos.x.float64 + 0.5, doorPos.y.float64 + 0.5, doorPos.z.float64 + 0.5)
+      if dDoor <= 3.0:
         var bestDist = 1e9
         var bestTrig: Option[RedstoneTrigger]
         for trig in view.nearRedstoneTriggers:
-          if abs(trig.pos.x - view.look.x) <= 2 and abs(trig.pos.z - view.look.z) <= 2 and
-              abs(trig.pos.y - view.look.y) <= 2:
+          if abs(trig.pos.x - doorPos.x) <= 2 and abs(trig.pos.z - doorPos.z) <= 2 and
+              abs(trig.pos.y - doorPos.y) <= 2:
             let dt = dist3(view.x, view.y + EyeHeight, view.z,
               trig.pos.x.float64 + 0.5, trig.pos.y.float64 + 0.5, trig.pos.z.float64 + 0.5)
             if dt <= 3.8 and dt < bestDist:

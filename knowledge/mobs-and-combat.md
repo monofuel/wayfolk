@@ -15,7 +15,7 @@ Practical survival and combat tactics for Minecraft Java Edition 1.20.1, aligned
 
 Always sleep at dusk or during thunderstorms in the Overworld to skip night spawns and reset insomnia.
 
-- **Sleep window:** Clear weather from time of day `12541` to `23458`; thunderstorms at any time of day. Clicking a bed in daytime still sets your respawn point.
+- **Sleep window & pre-dusk lockdown:** Pre-dusk (`11500`–`12540`) triggers an automatic once-per-day base lockdown when idle near base—closing open wooden doors and lighting dark spots if carrying torches before nightfall. Clear-weather sleep opens at `12541`–`23458` (and thunderstorms anytime). Clicking a bed in daytime still sets your respawn point.
 - **Monster clearance & door closing:** A bed refuses sleep if any hostile mob is within **8 blocks horizontally and 5 blocks vertically**. Close open shelter doors near the bed, run `defend` to clear blocking monsters, then immediately retry `sleep_bed`.
 - **Insomnia & Phantoms:** Going 3 in-game days (72,000 ticks) without sleeping spawns Phantoms at night under open sky. Sleeping resets insomnia immediately.
 - **Never use beds in the Nether or End:** Beds explode violently outside the Overworld.
@@ -56,16 +56,16 @@ Always sleep at dusk or during thunderstorms in the Overworld to skip night spaw
 - **Vindicators:** Wield iron axes that **disable a raised shield for 5 seconds (100 ticks)**. Lower shield against axe-wielders; use bow or full-charge melee hit-and-move spacing.
 
 ### Endermen and Slimes
-- **Endermen:** Neutral unless stared at (crosshair on eyes) or hit; teleport away from arrows and projectiles (never waste arrows). If provoked or intentionally hunted (`hunt_endermen`), fight melee from under a 2-block-high roof (Endermen are 2.9 blocks tall) or while standing in water.
-- **Slimes:** Large and medium Slimes split on death; avoid getting cornered while clearing splits.
+- **Endermen:** Neutral unless stared at (crosshair on eyes `y+2.55`) or hit; keep gaze down at torso/legs (`y+1.0`) and leave unprovoked Endermen undisturbed. Never shoot Endermen with a bow—they teleport away from projectiles. When provoked, prefer fighting from under a nearby 2-block-high roof (`maxRoofHeight=2`, since Endermen are 2.9 blocks tall) or standing in water, landing full-charge melee swings at torso height.
+- **Slimes & Magma Cubes:** Large and medium Slimes/Magma Cubes split on death into smaller bursts. Account for wide hitboxes on large splits, aim low (`~0.45 × height`) for medium/small splits, and use cliff-safe hit-and-backpedal spacing so splits never corner you.
 
 ## Nether mobs and survival
 
 - **Piglins:** Hostile unless wearing at least one piece of **gold armor** (helmet, chestplate, leggings, or boots). Even in gold armor, opening chests/barrels or mining gold near Piglins provokes them.
 - **Piglin Brutes:** Always hostile regardless of gold armor, wield golden axes (5-second shield disable), and deal heavy melee damage—never shield-camp them.
 - **Zombified Piglins:** Neutral unless provoked; attacking one angers the entire nearby pack.
-- **Blazes & Ghasts:** Drink Fire Resistance before Blaze combat (`hunt_blazes`), raise shield against Blaze fireballs, and bow/melee cleanly. Deflect Ghast fireballs (`deflectProjectile`) or snipe with a bow from cover.
-- **Hoglins, Wither Skeletons, Magma Cubes:** Hoglins deal heavy knockback (stay off lava cliffs). Wither Skeletons inflict Wither (clear with milk) and are nearly 3 blocks tall (blocked by 2-block doorways). Magma Cubes are fire-immune and split like Slimes.
+- **Blazes & Ghasts:** Drink Fire Resistance before Blaze combat (`hunt_blazes`), raise shield against Blaze fireballs, and bow/melee cleanly. Against hovering Ghasts (up to 26 blocks), hold safe footing, deflect incoming fireballs (`deflectProjectile` aimed back at the Ghast within `<= 5.2` blocks), and counter-fire full-draw bow shots.
+- **Hoglins, Wither Skeletons, Magma Cubes:** Hoglins deal heavy knockback—check cliff/lava direction masks before backpedaling (strafe laterally instead of backing off a ledge) and use bow at range (`>= 5.5` blocks) when armed. Wither Skeletons inflict **Wither** (flagged alongside Poison—drink `milk_bucket` immediately or eat food to out-heal) and are nearly 3 blocks tall (blocked by 2-block doorways). Magma Cubes are fire-immune and split like Slimes.
 
 ## Mob-proofing & disaster recovery: death runs and creeper explosions
 

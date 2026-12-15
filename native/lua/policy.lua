@@ -2048,7 +2048,19 @@ function on_query(id, reply)
     bot.light_base(12)
     return
   end
-  if (idle or idleTaskActive) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+  if idle and not me.nonOverworld and me.nearStructure and type(reply.timeOfDay) == "number" then
+    local tod = reply.timeOfDay
+    local day = reply.dayCount or 0
+    if tod >= 11500 and tod < 12541 and memory.get("predusk_lockdown_day") ~= day then
+      memory.set("predusk_lockdown_day", day)
+      idleTaskActive = true
+      idleCurrentChoice = "light_base"
+      bot.light_base(14)
+      log("pre-dusk lockdown: securing open base doors and lighting before nightfall")
+      return
+    end
+  end
+  if (idle or idleTaskActive) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     sleepRetryTick = tick
     idleTaskActive = false
     bot.sleep_bed()

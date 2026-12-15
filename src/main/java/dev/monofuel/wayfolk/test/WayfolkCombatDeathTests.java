@@ -77,12 +77,8 @@ public final class WayfolkCombatDeathTests {
                 for (int dy = 0; dy < 5; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                BlockPos cap = origin.offset(dx, 5, dz);
-                var capSt = level.getBlockState(cap);
-                if (!capSt.getFluidState().isEmpty()
-                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
-                }
+                // Solid ceiling cap at dy=5 blocks underground aquifers, gravel, sand, and falling dripstone.
+                level.setBlock(origin.offset(dx, 5, dz), Blocks.STONE.defaultBlockState(), 3);
             }
         }
     }
@@ -769,7 +765,9 @@ public final class WayfolkCombatDeathTests {
                 helper.fail("wall breach salvage & repair failed: groundValuables=" + groundValuables
                     + " stored(diamonds=" + storedDiamonds + ", iron=" + storedIron + ")"
                     + " remainingBreaches=" + remainingBreaches + "/" + breachedWallCells.size()
-                    + " missing=" + missingWall + " doorIntact=" + doorIntact);
+                    + " missing=" + missingWall + " doorIntact=" + doorIntact
+                    + " door=" + level.getBlockState(doorPos).getBlock()
+                    + " west=" + level.getBlockState(doorPos.west()).getBlock());
                 return;
             }
             helper.succeed();

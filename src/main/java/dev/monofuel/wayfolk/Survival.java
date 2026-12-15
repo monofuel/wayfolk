@@ -157,6 +157,7 @@ final class Survival {
         result.addProperty("shieldBlocking",folk.isBlocking());
         result.addProperty("shieldCooldown",folk.getCooldowns().isOnCooldown(Items.SHIELD));
         result.addProperty("poisoned",folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
+        result.addProperty("withered",folk.hasEffect(MobEffects.WITHER));
         result.addProperty("fireResistant",folk.hasEffect(MobEffects.FIRE_RESISTANCE));
         result.addProperty("onFire",folk.isOnFire());
         result.addProperty("inLava",folk.isInLava());
@@ -176,6 +177,7 @@ final class Survival {
         result.addProperty("dimension",level.dimension().location().toString());
         long timeOfDay = level.getDayTime() % 24000L;
         result.addProperty("timeOfDay", timeOfDay);
+        result.addProperty("dayCount", level.getDayTime() / 24000L);
         result.addProperty("isNight", level.isNight());
         result.addProperty("isThundering", level.isThundering());
         result.addProperty("canSleepNow", canSleepNow(level));
@@ -191,8 +193,9 @@ final class Survival {
         for(EquipmentSlot slot:EquipmentSlot.values()) equipment.add(slot.getName(),stack(folk.getItemBySlot(slot)));
         result.add("equipment",equipment);
         JsonArray hostiles=new JsonArray();
-        var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(16, 20, 16),
-            entity->entity instanceof Enemy && entity.isAlive());
+        var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(26, 22, 26),
+            entity->entity instanceof Enemy && entity.isAlive()
+                && (entity instanceof Ghast || folk.distanceToSqr(entity) <= 272.0));
         nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
         for(int i=0;i<Math.min(16,nearby.size());i++) {
             var entity=nearby.get(i);
@@ -204,6 +207,7 @@ final class Survival {
             view.addProperty("health",entity.getHealth());
             view.addProperty("baby",entity.isBaby());
             view.addProperty("height",entity.getBbHeight());
+            view.addProperty("width",entity.getBbWidth());
             view.addProperty("flying", entity instanceof Phantom || entity instanceof Vex || entity instanceof Blaze || entity instanceof Ghast);
             view.addProperty("inWater", entity.isInWater());
             view.addProperty("visible",folk.hasLineOfSight(entity));
@@ -490,6 +494,7 @@ final class Survival {
             inv.setChanged();
             result.addProperty("ok", true);
             result.addProperty("poisoned", folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
+            result.addProperty("withered", folk.hasEffect(MobEffects.WITHER));
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
@@ -507,9 +512,24 @@ final class Survival {
             if (!(entity instanceof LargeFireball fb) || !fb.isAlive()) {
                 throw new IllegalArgumentException("fireball is gone");
             }
-            if (folk.distanceToSqr(fb) > 25.0) {
+            if (folk.distanceToSqr(fb) > 30.25) {
                 throw new IllegalArgumentException("fireball is out of deflection reach");
             }
+            // Aim back toward the Ghast (if alive) or toward the incoming fireball so vanilla deflection reflects it cleanly.
+            Vec3 eye = folk.getEyePosition();
+            Vec3 aimTarget = fb.getBoundingBox().getCenter();
+            if (fb.getOwner() instanceof LivingEntity owner && owner.isAlive()) {
+                aimTarget = owner.getBoundingBox().getCenter();
+            }
+            double dx = aimTarget.x - eye.x;
+            double dy = aimTarget.y - eye.y;
+            double dz = aimTarget.z - eye.z;
+            double horiz = Math.max(0.01, Math.hypot(dx, dz));
+            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            float pitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
+            folk.setYRot(yaw);
+            folk.setYHeadRot(yaw);
+            folk.setXRot(Math.max(-89f, Math.min(89f, pitch)));
             if (folk.isUsingItem()) folk.stopUsingItem();
             folk.attack(fb);
             folk.swing(InteractionHand.MAIN_HAND, true);
@@ -584,7 +604,8 @@ final class Survival {
             boolean allowProvoke = provoke && target instanceof EnderMan && !target.hasCustomName();
             if(!isAttackable(folk,target) && !allowProvoke)
                 throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");
-            if(folk.distanceToSqr(target)>9.5 || !folk.hasLineOfSight(target))
+            double edgeDist = Math.max(0.0, folk.distanceTo(target) - target.getBbWidth() * 0.5);
+            if(edgeDist>3.15 || !folk.hasLineOfSight(target))
                 throw new IllegalArgumentException("the hostile mob is outside melee sight or reach");
             // A vanilla sword sweep can otherwise hit a nearby player or pet.
             var friendly=folk.serverLevel().getEntitiesOfClass(LivingEntity.class,
@@ -1219,10 +1240,14 @@ final class Survival {
         result.addProperty("ok", false);
         try {
             boolean allowOpenRoof = false;
+            int maxRoofHeight = 5;
             if (payload != null && !payload.isEmpty() && payload.trim().startsWith("{")) {
                 try {
                     JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
                     allowOpenRoof = req.has("allowOpenRoof") && req.get("allowOpenRoof").getAsBoolean();
+                    if (req.has("maxRoofHeight")) {
+                        maxRoofHeight = Math.max(2, Math.min(5, req.get("maxRoofHeight").getAsInt()));
+                    }
                 } catch (RuntimeException ignored) {}
             }
             ServerLevel level = folk.serverLevel();
@@ -1282,10 +1307,10 @@ final class Survival {
                     for (int dz = -r; dz <= r; dz++) {
                         for (int dy = -2; dy <= 2; dy++) {
                             BlockPos pos = center.offset(dx, dy, dz);
-                            if (!isRoofedWalkable(level, pos)) continue;
+                            if (!isRoofedWalkable(level, pos, maxRoofHeight)) continue;
                             boolean hostileInside = false;
                             for (var h : hostiles) {
-                                if (!(h instanceof Phantom)
+                                if (!(h instanceof Phantom) && !(h instanceof EnderMan)
                                         && h.distanceToSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5) < 9.0) {
                                     hostileInside = true;
                                     break;
@@ -1328,8 +1353,13 @@ final class Survival {
     }
 
     private static boolean isUnderSolidRoof(ServerLevel level, BlockPos pos) {
+        return isUnderSolidRoof(level, pos, 5);
+    }
+
+    private static boolean isUnderSolidRoof(ServerLevel level, BlockPos pos, int maxRoofHeight) {
         if (!level.hasChunkAt(pos)) return false;
-        for (int up = 2; up <= 5; up++) {
+        int top = Math.max(2, Math.min(5, maxRoofHeight));
+        for (int up = 2; up <= top; up++) {
             BlockPos ceiling = pos.above(up);
             if (!level.getBlockState(ceiling).getCollisionShape(level, ceiling).isEmpty()) {
                 return true;
@@ -1339,12 +1369,16 @@ final class Survival {
     }
 
     private static boolean isRoofedWalkable(ServerLevel level, BlockPos pos) {
+        return isRoofedWalkable(level, pos, 5);
+    }
+
+    private static boolean isRoofedWalkable(ServerLevel level, BlockPos pos, int maxRoofHeight) {
         if (!level.hasChunkAt(pos)) return false;
         BlockPos below = pos.below();
         if (!level.getBlockState(below).isFaceSturdy(level, below, Direction.UP)) return false;
         if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) return false;
         if (!level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()) return false;
         if (!level.getFluidState(pos).isEmpty() || !level.getFluidState(below).isEmpty()) return false;
-        return isUnderSolidRoof(level, pos);
+        return isUnderSolidRoof(level, pos, maxRoofHeight);
     }
 }

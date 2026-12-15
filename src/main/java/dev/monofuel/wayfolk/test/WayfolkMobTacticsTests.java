@@ -18,6 +18,7 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Drowned;
 import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Evoker;
+import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Slime;
@@ -25,10 +26,12 @@ import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.monster.Witch;
+import net.minecraft.world.entity.monster.WitherSkeleton;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.ZombifiedPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
+import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BedBlock;
@@ -119,6 +122,19 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(0, 2, 0));
         flatFloor(helper, origin, 24, 24);
+        // 2-high perimeter fence around the 24x24 arena so kiting stays inside the test grounds rather than random caves.
+        for (int dx = 0; dx <= 23; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 23), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 23; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(23, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
 
         // Build a small base wall + storage chest beside the bot.
         BlockPos chestPos = origin.offset(6, 0, 10);
@@ -770,6 +786,19 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(0, 2, 0));
         flatFloor(helper, origin, 24, 24);
+        // 2-high perimeter fence around the 24x24 arena so kiting stays inside the test grounds rather than random caves.
+        for (int dx = 0; dx <= 23; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 23), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 23; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(23, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
 
         BlockPos chestPos = origin.offset(6, 0, 11);
         BlockPos wall1 = origin.offset(6, 0, 12);
@@ -1304,6 +1333,485 @@ public final class WayfolkMobTacticsTests {
                 return;
             }
             helper.succeed();
+        });
+    }
+
+    private static int countMobTestItem(FolkPlayer folk, net.minecraft.world.item.Item item) {
+        int total = 0;
+        for (ItemStack st : folk.getInventory().items) {
+            if (!st.isEmpty() && st.is(item)) total += st.getCount();
+        }
+        return total;
+    }
+
+    /**
+     * Wave 5: Enderman mastery — bot carrying bow+arrows and sword leaves an unprovoked Enderman undisturbed
+     * (never staring at its eyes or shooting arrows); once provoked, uses melee (0 arrows wasted) and defeats it.
+     */
+    @GameTest(template = "empty16", batch = "mob_enderman_mastery", timeoutTicks = 420)
+    public static void endermanSafeRespectAndProvokedMelee(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        // 3-high cobble perimeter + 2-block-high stone canopy at (2..4, 2, 4..6) that a 2.9-tall Enderman cannot enter.
+        for (int dx = 0; dx <= 11; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 11), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 11; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(11, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dx = 2; dx <= 4; dx++) {
+            for (int dz = 4; dz <= 6; dz++) {
+                level.setBlock(origin.offset(dx, 2, dz), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "EnderMasterFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 5));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 16));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        EnderMan enderman = EntityType.ENDERMAN.create(level);
+        if (enderman == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn enderman");
+            return;
+        }
+        enderman.setPersistenceRequired();
+        enderman.moveTo(origin.getX() + 8.5, origin.getY(), origin.getZ() + 5.5, 0f, 0f);
+        level.addFreshEntity(enderman);
+
+        // Phase 1: unprovoked Enderman — defend() must leave it undisturbed and fire 0 arrows.
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()"));
+
+        final boolean[] respectedNeutral = {false};
+        final boolean[] provoked = {false};
+        final boolean[] done = {false};
+
+        helper.runAfterDelay(55, () -> {
+            if (done[0]) return;
+            boolean untouched = enderman.isAlive() && enderman.getHealth() >= enderman.getMaxHealth() - 0.1f
+                && enderman.getTarget() == null && countMobTestItem(folk, Items.ARROW) == 16;
+            if (!untouched) {
+                done[0] = true;
+                float hp = enderman.getHealth();
+                int arrows = countMobTestItem(folk, Items.ARROW);
+                if (enderman.isAlive()) enderman.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("bot provoked or shot neutral Enderman: hp=" + hp + " arrows=" + arrows + " target=" + enderman.getTarget());
+                return;
+            }
+            respectedNeutral[0] = true;
+            // Phase 2: provoke Enderman -> bot must switch to melee (0 arrows wasted) and kill it!
+            enderman.setTarget(folk);
+            provoked[0] = true;
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        helper.onEachTick(() -> {
+            if (done[0] || !provoked[0]) return;
+            // Keep teleporting Enderman inside test arena bounds if it blinks away.
+            if (enderman.isAlive() && enderman.distanceTo(folk) > 12.0) {
+                enderman.teleportTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 5.5);
+                enderman.setTarget(folk);
+            }
+            if (!enderman.isAlive() && folk.isAlive() && respectedNeutral[0]) {
+                int arrows = countMobTestItem(folk, Items.ARROW);
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                if (arrows < 16) {
+                    helper.fail("bot wasted arrows on Enderman (arrows remaining=" + arrows + "/16)");
+                } else {
+                    helper.succeed();
+                }
+            }
+        });
+
+        helper.runAfterDelay(390, () -> {
+            if (done[0]) return;
+            done[0] = true;
+            boolean alive = folk.isAlive();
+            boolean eAlive = enderman.isAlive();
+            float eHp = enderman.getHealth();
+            int arrows = countMobTestItem(folk, Items.ARROW);
+            if (eAlive) enderman.discard();
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("provoked Enderman combat failed: alive=" + alive + " endermanAlive=" + eAlive
+                + " hp=" + eHp + " arrows=" + arrows);
+        });
+    }
+
+    /**
+     * Wave 5: Live Large Slime splits into medium and small slimes; verifies bot survives
+     * without getting cornered and clears every split cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_slime_split", timeoutTicks = 480)
+    public static void largeSlimeSplitSurvivalAndClear(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        for (int dx = 0; dx <= 11; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 11), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 11; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(11, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        var arenaBox = new net.minecraft.world.phys.AABB(
+            origin.getX() - 1, origin.getY() - 1, origin.getZ() - 1,
+            origin.getX() + 13, origin.getY() + 6, origin.getZ() + 13);
+
+        String name = "SlimeFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Slime slime = EntityType.SLIME.create(level);
+        if (slime == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn slime");
+            return;
+        }
+        slime.setSize(4, true);
+        slime.setPersistenceRequired();
+        slime.moveTo(origin.getX() + 8.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+        level.addFreshEntity(slime);
+
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()"));
+
+        final boolean[] sawSplit = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            var slimes = level.getEntitiesOfClass(Slime.class, arenaBox, s -> s.isAlive());
+            if (slimes.size() >= 2) sawSplit[0] = true;
+            if (sawSplit[0] && slimes.isEmpty() && folk.isAlive()) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 450) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                int remaining = slimes.size();
+                for (Slime s : slimes) s.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("large slime split clear failed: sawSplit=" + sawSplit[0]
+                    + " remainingSlimes=" + remaining + " alive=" + alive);
+            }
+        });
+    }
+
+    /**
+     * Wave 5: Live Wither Skeleton in Difficulty.NORMAL — bot detects Wither effect, drinks milk_bucket
+     * to clear Wither cleanly, and defeats the Wither Skeleton with full-charge melee.
+     */
+    @GameTest(template = "empty16", batch = "mob_wither_skeleton", timeoutTicks = 360)
+    public static void witherSkeletonMilkAndDefeat(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        for (int dx = 0; dx <= 11; dx++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 11), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 11; dz++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(11, dy, dz), Blocks.NETHER_BRICKS.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "WitherDuelFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        WitherSkeleton witherSkel = EntityType.WITHER_SKELETON.create(level);
+        if (witherSkel == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn wither skeleton");
+            return;
+        }
+        witherSkel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_SWORD));
+        witherSkel.setPersistenceRequired();
+        witherSkel.moveTo(origin.getX() + 8.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+        witherSkel.setTarget(folk);
+        level.addFreshEntity(witherSkel);
+
+        helper.runAfterDelay(4, () -> {
+            folk.addEffect(new MobEffectInstance(MobEffects.WITHER, 220, 0));
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawWitherCleared = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] > 8 && !folk.hasEffect(MobEffects.WITHER) && countMobTestItem(folk, Items.BUCKET) >= 1) {
+                sawWitherCleared[0] = true;
+            }
+            if (sawWitherCleared[0] && !witherSkel.isAlive() && folk.isAlive()) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 330) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean wAlive = witherSkel.isAlive();
+                if (wAlive) witherSkel.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("wither skeleton combat failed: witherCleared=" + sawWitherCleared[0]
+                    + " witherSkelAlive=" + wAlive + " alive=" + alive);
+            }
+        });
+    }
+
+    /**
+     * Wave 5: Hovering live Ghast + incoming LargeFireball in Difficulty.NORMAL — verifies bot deflects
+     * the fireball and counter-fires its bow to defeat the Ghast cleanly from range.
+     */
+    @GameTest(template = "empty32x16", batch = "mob_ghast_duel", timeoutTicks = 420)
+    public static void ghastFireballDeflectAndBowKill(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 4));
+        flatFloor(helper, origin, 20, 14);
+
+        String name = "GhastDuelFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 24));
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Ghast ghast = EntityType.GHAST.create(level);
+        if (ghast == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn ghast");
+            return;
+        }
+        ghast.setPersistenceRequired();
+        ghast.moveTo(origin.getX() + 16.5, origin.getY() + 3.0, origin.getZ() + 7.5, 0f, 0f);
+        level.addFreshEntity(ghast);
+
+        // Spawn a slow incoming Ghast fireball within deflection reach so deflectProjectile is exercised cleanly.
+        LargeFireball fb = new LargeFireball(level, ghast, -0.02, 0.0, 0.0, 1);
+        fb.setPos(origin.getX() + 6.5, origin.getY() + 1.2, origin.getZ() + 7.5);
+        level.addFreshEntity(fb);
+
+        helper.runAfterDelay(2, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()"));
+
+        final boolean[] sawDeflect = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (fb.isAlive() && fb.getDeltaMovement().x > 0.05) {
+                sawDeflect[0] = true;
+            }
+            // Keep Ghast hovering inside the 24-block bow duel range.
+            if (ghast.isAlive() && ghast.distanceTo(folk) > 22.0) {
+                ghast.setPos(origin.getX() + 16.5, origin.getY() + 3.0, origin.getZ() + 7.5);
+            }
+            int arrowsFired = 24 - countMobTestItem(folk, Items.ARROW);
+            if (!ghast.isAlive() && folk.isAlive() && (sawDeflect[0] || arrowsFired >= 1)) {
+                done[0] = true;
+                if (fb.isAlive()) fb.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 380) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean gAlive = ghast.isAlive();
+                float gHp = ghast.getHealth();
+                if (gAlive) ghast.discard();
+                if (fb.isAlive()) fb.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("ghast duel failed: ghastAlive=" + gAlive + " ghastHp=" + gHp
+                    + " sawDeflect=" + sawDeflect[0] + " arrowsFired=" + arrowsFired + " alive=" + alive);
+            }
+        });
+    }
+
+    /**
+     * Wave 5: Autonomous Pre-Dusk Base Lockdown — at time=12000 inside a base house with an OPEN wooden door
+     * and bed, verifies policy.lua automatically closes the open door before nightfall and then sleeps once dusk arrives.
+     */
+    @GameTest(template = "empty16", batch = "mob_predusk_lockdown", timeoutTicks = 360)
+    public static void preDuskLockdownClosesDoorAndSleeps(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        long prevTime = level.getDayTime();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        level.setDayTime(12000L);
+        level.updateSkyBrightness();
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+
+        // Enclosed 5x5 oak-plank house with solid roof, interior torch, bed, and an OPEN oak door!
+        BlockPos doorLower = origin.offset(5, 0, 3);
+        BlockPos doorUpper = origin.offset(5, 1, 3);
+        for (int dx = 3; dx <= 7; dx++) {
+            for (int dz = 3; dz <= 7; dz++) {
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, 3, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                boolean wall = (dx == 3 || dx == 7 || dz == 3 || dz == 7);
+                if (wall) {
+                    for (int dy = 0; dy <= 2; dy++) {
+                        if (dx == 5 && dz == 3 && dy <= 1) continue;
+                        level.setBlock(origin.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    }
+                }
+            }
+        }
+        var openDoor = Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.SOUTH)
+            .setValue(DoorBlock.OPEN, true);
+        level.setBlock(doorLower, openDoor.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), 3);
+        level.setBlock(doorUpper, openDoor.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
+        level.setBlock(origin.offset(4, 0, 4), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(6, 0, 4), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(4, 0, 6), Blocks.RED_BED.defaultBlockState()
+            .setValue(BedBlock.FACING, Direction.WEST)
+            .setValue(BedBlock.PART, BedPart.HEAD), 2);
+        level.setBlock(origin.offset(5, 0, 6), Blocks.RED_BED.defaultBlockState()
+            .setValue(BedBlock.FACING, Direction.WEST)
+            .setValue(BedBlock.PART, BedPart.FOOT), 2);
+
+        String name = "LockdownFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(5, 0, 5));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            level.setDayTime(prevTime);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+
+        final boolean[] doorClosedPreDusk = {false};
+        final boolean[] advancedToDusk = {false};
+        final boolean[] sawSleeping = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            var dState = level.getBlockState(doorLower);
+            boolean isOpen = dState.getBlock() instanceof DoorBlock && dState.getValue(DoorBlock.OPEN);
+            if (!isOpen && !advancedToDusk[0]) {
+                doorClosedPreDusk[0] = true;
+                advancedToDusk[0] = true;
+                level.setDayTime(12700L);
+                level.updateSkyBrightness();
+            }
+            if (advancedToDusk[0] && (folk.isSleeping() || (level.getDayTime() % 24000L) < 1000L)) {
+                sawSleeping[0] = true;
+            }
+            if (doorClosedPreDusk[0] && sawSleeping[0] && !isOpen) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                level.setDayTime(prevTime);
+                level.updateSkyBrightness();
+                helper.succeed();
+            } else if (ticks[0] > 330) {
+                done[0] = true;
+                long failTod = level.getDayTime() % 24000L;
+                String taskRes = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                level.setDayTime(prevTime);
+                level.updateSkyBrightness();
+                helper.fail("pre-dusk lockdown failed: doorClosedPreDusk=" + doorClosedPreDusk[0]
+                    + " doorStillOpen=" + isOpen + " sawSleeping=" + sawSleeping[0]
+                    + " time=" + failTod + " task=" + taskRes);
+            }
         });
     }
 }

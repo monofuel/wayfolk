@@ -353,7 +353,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
         bestScore = dist + bias
         bestDrop = some(d)
 
-    if bestDrop.isSome and task.pickupTicks < 140:
+    if bestDrop.isSome and task.pickupTicks < 220:
       let d = bestDrop.get()
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp != task.targetPos:
@@ -367,7 +367,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
           input.jump = true
         inc task.chopTicks
-        if task.chopTicks > 35:
+        if task.chopTicks > 45:
           task.clearCells.add dp
           task.chopTicks = 0
           task.nav.radius = 0
@@ -378,7 +378,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
         task.nav.radius = 0
-      elif task.nav.failed or task.chopTicks > 40:
+      elif task.nav.failed or task.chopTicks > 60:
         task.clearCells.add dp
         task.chopTicks = 0
         task.nav.radius = 0
@@ -608,8 +608,8 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       let curItem = task.salvageItems[0]
       let reserve =
         if task.salvageCenter.isNone: 0
-        elif curItem in ["dirt", "cobblestone"]: 24
-        elif curItem.endsWith("_planks"): 16
+        elif curItem in ["dirt", "cobblestone"]: 40
+        elif curItem.endsWith("_planks"): 24
         else: 0
       let rem = view.countCarried(curItem) - max(reserve, task.barterStartItems.getOrDefault(curItem))
       var moved = 0
@@ -683,9 +683,9 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       # Pass 2: Detect and patch blown-out exterior wall breaches at surfY .. surfY+1 between intact wall columns,
       # while strictly preserving all existing doorways and adjacent door-approach tiles.
       for y in surfY .. (surfY + 1):
-        for dx in -4 .. 4:
-          for dz in -4 .. 4:
-            if dx * dx + dz * dz > 20: continue
+        for dx in -5 .. 5:
+          for dz in -5 .. 5:
+            if dx * dx + dz * dz > 32: continue
             let p: BlockPos = (wallCenterX + dx, y, wallCenterZ + dz)
             if task.targetChest.isSome and task.targetChest.get() == p: continue
             if task.tablePos.isSome and task.tablePos.get() == p: continue
@@ -737,8 +737,8 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
         let db = dist2(view.x, view.z, b.x.float64 + 0.5, b.z.float64 + 0.5)
         result = cmp(da, db)
       )
-      if task.salvageCraterCells.len > 40:
-        task.salvageCraterCells.setLen(40)
+      if task.salvageCraterCells.len > 56:
+        task.salvageCraterCells.setLen(56)
     if task.salvageCraterCells.len > 0:
       let first = task.salvageCraterCells[0]
       let navY = if first.y >= task.salvageSurfaceY: task.salvageSurfaceY.float64 else: first.y.float64 + 1.0
@@ -792,7 +792,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
   of svSweep:
     inc task.pickupTicks
     var bestDrop: Option[DropInfo]
-    var bestD = 15.0
+    var bestD = 18.0
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
@@ -800,7 +800,10 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       if task.salvageCenter.isNone and isSalvageValuable(d.item):
         task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
-      let bias = if isSalvageValuable(d.item): 0.0 else: 2.5
+      let bias =
+        if isSalvageValuable(d.item): 0.0
+        elif d.item.endsWith("_planks") or d.item.endsWith("_log"): 0.5
+        else: 2.0
       if dist + bias < bestD:
         bestD = dist + bias
         bestDrop = some(d)
@@ -855,6 +858,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     let d = dist3(view.x, view.y + EyeHeight, view.z,
       cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      buildSalvageDepositList(task, view)
       task.salvagePhase = svDeposit
     elif task.nav.failed:
       if view.countCarried("chest") > 0:
@@ -990,7 +994,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       return
     let c = task.salvageCenter.get()
     let sy = task.salvageSurfaceY
-    let box = &"{c.x - 6},{sy - 3},{c.z - 6},{c.x + 6},{sy + 3},{c.z + 6}"
+    let box = &"{c.x - 7},{sy - 3},{c.z - 7},{c.x + 7},{sy + 3},{c.z + 7}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of svWalkCrater:
