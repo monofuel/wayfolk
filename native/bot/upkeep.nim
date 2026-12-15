@@ -613,9 +613,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           pulledReady = true
           break
       if pulledReady: continue
-      if (curTier < 4 or worn) and carryDiamond + totalInChests("diamond") >= cost + 3:
+      let diamReserve = if willHaveDiamondPick and (curHealthyWepTier >= 4 or
+          view.countCarried("diamond_sword") > 0 or view.countCarried("netherite_sword") > 0): 2 else: 3
+      if (curTier < 4 or worn) and carryDiamond + totalInChests("diamond") >= cost + diamReserve:
         if carryDiamond < cost:
-          carryDiamond += pullWithReserve("diamond", cost - carryDiamond, 3)
+          carryDiamond += pullWithReserve("diamond", cost - carryDiamond, diamReserve)
         if carryDiamond >= cost:
           carryDiamond -= cost
           task.craftQueue.add ("diamond_" & piece, 1)
@@ -734,6 +736,9 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     for e in view.inventory:
       if e.count > 0:
         counts[e.item] = counts.getOrDefault(e.item) + e.count
+    let bestSwordTier = bestCarriedWeaponTier(view)
+    let hasIronPlusPick = view.countCarried("iron_pickaxe") > 0 or view.countCarried("diamond_pickaxe") > 0 or
+      view.countCarried("netherite_pickaxe") > 0
     var stashItem = ""
     var stashAmt = 0
     for item, total in counts:
@@ -743,6 +748,20 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_door") or
           item.endsWith("_sign"):
         excess = total
+      elif item == "wooden_pickaxe" and hasIronPlusPick:
+        excess = total
+      elif item in ["wooden_sword", "golden_sword", "stone_sword"] and bestSwordTier >= 3:
+        excess = total
+      elif item == "iron_sword" and bestSwordTier >= 4:
+        excess = total
+      elif (item.endsWith("_helmet") or item.endsWith("_chestplate") or item.endsWith("_leggings") or item.endsWith("_boots")) and
+          upkeepArmorTier(item) > 0 and upkeepArmorTier(item) <= 3:
+        let slotIdx = if item.endsWith("_helmet"): 0
+          elif item.endsWith("_chestplate"): 1
+          elif item.endsWith("_leggings"): 2
+          else: 3
+        if task.upkeepArmorTier[slotIdx] >= upkeepArmorTier(item) and not task.upkeepArmorWorn[slotIdx]:
+          excess = total
       elif item == "cobblestone" and total > 64:
         excess = total - 64
       elif item == "wheat_seeds" and total > 16:
