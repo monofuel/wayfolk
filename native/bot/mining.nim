@@ -671,6 +671,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             hasSolid = true
             break
         if not hasSolid: continue
+        if abs((gy + 1) - by) > 2: continue
         let surf = blocks.getOrDefault((ox, gy, oz))
         if isUnsafeFluid(surf) or isBuildingBlock(surf) or
            surf in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "sugar_cane", "dirt_path", "ice", "bedrock"]:
@@ -1340,8 +1341,21 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnWalkShaft:
-    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+    if stepNav(view, task.nav, input, outQuery):
       task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
+    elif task.nav.failed:
+      if task.mineWaypoints.len > 0:
+        # Couldn't reach the chosen mine entrance (e.g. riverbank cliff) — mark it skipped and search elsewhere!
+        task.skippedTrees.add task.mineWaypoints[0]
+        task.mineWaypoints.setLen(0)
+      if view.inWater and task.mineShaftRetries < 6:
+        const offsets = [(18, 0), (0, -22), (18, 18), (-36, 0), (0, 26), (24, -24)]
+        let (ox, oz) = offsets[task.mineShaftRetries mod 6]
+        inc task.mineShaftRetries
+        task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 2.5)
+        task.status = &"climbing out of water to find dry mine ground ({task.mineShaftRetries}/6)"
+      else:
+        task.minePhase = mnPickShaft
 
   of mnShaftCheck:
     let needTier = if task.mineAscending: 0 else: task.mineMinTier
@@ -1620,6 +1634,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if not view.onGround and view.vy < 0.05:
       input.jump = true
     if stepNav(view, task.nav, input, outQuery):
+      task.chopTicks = 0
       discard task.mineWaypoints.pop()
       if task.mineWaypoints.len > 0:
         let wp = task.mineWaypoints[^1]
@@ -1627,10 +1642,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       else:
         task.minePhase = mnReturnSurface
     elif task.nav.failed:
-      if floor(view.y).int < 60 and task.mineWaypoints.len <= 1 and view.findPickaxeOfTier(0) >= 0:
-        # Only dig an ascending escape staircase if we exhausted waypoints AND have a pickaxe.
+      inc task.chopTicks
+      if floor(view.y).int < 60 and (task.mineWaypoints.len <= 1 or task.chopTicks >= 3) and view.findPickaxeOfTier(0) >= 0:
+        # Don't waste minutes failing dozens of blocked return waypoints one by one: carve a clean staircase up!
         task.mineAscending = true
         task.mineTurns = 0
+        task.chopTicks = 0
         task.mineWaypoints.setLen(0)
         task.minePhase = mnShaftCheck
         task.status = &"digging staircase back up to surface (at Y={floor(view.y).int})"

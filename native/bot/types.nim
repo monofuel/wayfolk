@@ -92,6 +92,9 @@ type
     waypointIdx*: int
     repathAt*: int64
     stuckTicks*: int
+    bestDist*: float64
+    noProgressTicks*: int
+    lastTargetX*, lastTargetZ*: float64
     lastX*, lastZ*: float64
     waitingPath*: bool
     failed*: bool
@@ -432,6 +435,8 @@ type
     upkeepSortCount*: int
     upkeepSortDest*: Option[BlockPos]
     upkeepSortedItems*: int
+    upkeepStashedItems*: int
+    upkeepStashSkipped*: seq[string]
     upkeepSignChecked*: bool
     upkeepKitChecked*: bool
     upkeepArmorTier*: array[4, int]

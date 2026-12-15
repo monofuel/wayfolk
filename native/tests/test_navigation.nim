@@ -58,3 +58,15 @@ block unifiedActionDispatch:
   var stairQ: Option[BotQueryReq]
   discard stepNav(stairView, stairNav, stairIn, stairQ)
   doAssert not stairIn.sneak and stairIn.forward > 0.5'f32, "stair descent must not edge-clamp sneak"
+
+  # Swimming sideways back-and-forth below a sheer cliff target must NOT loop forever even when
+  # lateral drift > 0.8 blocks resets stuckTicks.
+  var cliffWaterNav = initNav(29.5, 67.0, -8.5, 1.0)
+  for t in 1..180:
+    let wobbleX = 29.0 + (if (t div 20) mod 2 == 0: 0.0 else: 1.5)
+    let wView = ActorView(tick: t.int64, x: wobbleX, y: 62.5, z: -12.2, inWater: true, blocked: true)
+    var wIn = neutralInput(0, 0)
+    var wQ: Option[BotQueryReq]
+    discard stepNav(wView, cliffWaterNav, wIn, wQ)
+    if cliffWaterNav.failed: break
+  doAssert cliffWaterNav.failed, "water-cliff oscillation must fail cleanly via noProgressTicks"

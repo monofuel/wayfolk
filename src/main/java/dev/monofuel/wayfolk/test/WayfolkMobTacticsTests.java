@@ -1853,6 +1853,9 @@ public final class WayfolkMobTacticsTests {
         helper.onEachTick(() -> {
             if (done[0]) return;
             ticks[0]++;
+            if (ticks[0] == 2) {
+                dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "memory.set('predusk_lockdown_day', nil)");
+            }
             var dState = level.getBlockState(doorLower);
             boolean isOpen = dState.getBlock() instanceof DoorBlock && dState.getValue(DoorBlock.OPEN);
             if (!isOpen && !advancedToDusk[0]) {
@@ -4485,6 +4488,9 @@ public final class WayfolkMobTacticsTests {
         helper.onEachTick(() -> {
             if (done[0]) return;
             ticks[0]++;
+            if (ticks[0] == 2) {
+                dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "memory.set('predusk_lockdown_day', nil)");
+            }
             var dState = level.getBlockState(doorLower);
             boolean doorOpen = dState.getBlock() instanceof DoorBlock && dState.getValue(DoorBlock.OPEN);
 

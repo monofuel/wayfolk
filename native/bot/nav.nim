@@ -80,7 +80,8 @@ proc aimAt*(view: ActorView, x, y, z: float64, input: var ActorInput) =
 
 proc initNav*(x, y, z: float64, radius = 1.5): NavState =
   ## Initialize a fresh navigation state toward a target position.
-  NavState(targetX: x, targetY: y, targetZ: z, radius: max(radius, 0.4), repathAt: 0)
+  NavState(targetX: x, targetY: y, targetZ: z, radius: max(radius, 0.4), repathAt: 0,
+    bestDist: 1e18, lastTargetX: x, lastTargetZ: z)
 
 proc applyPathReply*(nav: var NavState, rawJson: string, tick: int64) =
   ## Parse a Minecraft Queries.walkingPath reply into waypoints.
@@ -297,7 +298,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "path", payload: $req, radius: 0))
 
   # Track real horizontal progress (requiring >= 0.8 blocks from anchor so strafe-bouncing
-  # against a fence/ledge never resets stuckTicks and traps the bot forever).
+  # against a fence/ledge never resets stuckTicks and traps the bot forever), plus overall
+  # goal-closing progress so swimming parallel back and forth along a cliff never loops forever.
   if nav.lastX == 0.0 and nav.lastZ == 0.0:
     nav.lastX = view.x
     nav.lastZ = view.z
@@ -307,6 +309,17 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     nav.stuckTicks = 0
     nav.lastX = view.x
     nav.lastZ = view.z
+  if abs(nav.targetX - nav.lastTargetX) + abs(nav.targetZ - nav.lastTargetZ) > 0.5:
+    nav.lastTargetX = nav.targetX
+    nav.lastTargetZ = nav.targetZ
+    nav.bestDist = 1e18
+    nav.noProgressTicks = 0
+  let dGoal = if anyY: dHoriz else: dist3(view.x, view.y, view.z, nav.targetX, nav.targetY, nav.targetZ)
+  if nav.bestDist <= 0.0 or dGoal < nav.bestDist - 0.45:
+    nav.bestDist = dGoal
+    nav.noProgressTicks = 0
+  else:
+    inc nav.noProgressTicks
 
   # Advance waypoint index as we pass each node.
   while nav.waypointIdx < nav.waypoints.len:
@@ -505,9 +518,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   if (not view.inWater) and nav.stuckTicks > 14:
     input.strafe = if ((view.tick div 10) mod 2) == 0: 0.7'f32 else: -0.7'f32
   let stuckLimit = if view.inWater: MaxStuckTicks * 3 else: MaxStuckTicks
-  if nav.stuckTicks > stuckLimit:
+  let noProgLimit = if view.inWater: 160 else: 400
+  if nav.stuckTicks > stuckLimit or nav.noProgressTicks > noProgLimit:
     if anyY and dHoriz > 25.0:
       nav.stuckTicks = 0
+      nav.noProgressTicks = 0
+      nav.bestDist = dGoal
       nav.waypoints.setLen(0)
       nav.repathAt = 0
     else:

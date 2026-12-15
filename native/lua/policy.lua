@@ -966,6 +966,8 @@ local function startIdleDecision(stock)
   local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasIronOrBetterSword = (bot.count("iron_sword") + bot.count("diamond_sword") + bot.count("netherite_sword")) > 0
+  local urgentGearUpgrade = ((not hasDiamondPick) and diamondTotal >= 3)
+    or ((not hasIronOrBetterSword) and ironTotal >= 2)
   local nextGoal = "expand base landmarks or gather surplus resources"
   if rawIronTotal >= 6 then
     nextGoal = "smelt raw_iron into iron_ingot (smelt_item)"
@@ -999,7 +1001,12 @@ local function startIdleDecision(stock)
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
   local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true }
-  local idleCooldowns = { base_upkeep = 3600, light_base = 3600, craft_item = 1200, tidy_base = 3600 }
+  local idleCooldowns = {
+    base_upkeep = urgentGearUpgrade and 400 or 3600,
+    light_base = 3600,
+    craft_item = 1200,
+    tidy_base = 3600
+  }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
     local cd = idleCooldowns[name] or 0
@@ -1983,8 +1990,15 @@ function on_task_done(kind, ok, message)
         -- No bed exists near base: back off for the rest of this night (cleared automatically at dawn)
         -- instead of interrupting idle tasks every 2 minutes all night.
         sleepRetryTick = tick + 12000
+      elseif low:find("could not reach the bed", 1, true) then
+        -- Away from base or temporarily obstructed: back off 2 minutes instead of spamming every 20s.
+        sleepRetryTick = tick + 2400
       end
     end
+  end
+  if kind == "tkSalvageDrops" then
+    -- Always cool down after a salvage sweep ends (longer if nothing reachable was salvaged) to prevent loops.
+    salvageCooldownTick = (not ok or message == nil or message == "") and (tick + 600) or (tick + 200)
   end
   if kind == "tkCombat" then
     lastCombatKillTick = tick
@@ -2295,6 +2309,10 @@ function update()
     end
     -- Priority spilled-loot salvage: interrupt routine chores promptly if valuable chest drops are on the ground.
     local k = curTask.kind
+    if k == "tkSalvageDrops" then
+      -- Keep cooldown refreshed while sweeping so resuming a suspended chore never immediately re-triggers on unreachable drops.
+      salvageCooldownTick = tick + 200
+    end
     local routineChore = (k ~= "tkCombat" and k ~= "tkExtinguish" and k ~= "tkDeathRecovery"
       and k ~= "tkSalvageDrops" and k ~= "tkParty" and k ~= "tkBuild" and k ~= "tkHuntMobs"
       and k ~= "tkSleep" and k ~= "tkSailBoat" and k ~= "tkFishing" and k ~= "tkMineResource" and k ~= "tkDwarvenHall"

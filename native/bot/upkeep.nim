@@ -234,6 +234,8 @@ proc finishUpkeep(task: var BotTask) =
   task.ok = true
   if task.upkeepSortedItems > 0:
     task.upkeepDoneNotes.add &"sorted {task.upkeepSortedItems} item(s) from Dropoff"
+  if task.upkeepStashedItems > 0:
+    task.upkeepDoneNotes.add &"stashed {task.upkeepStashedItems} excess item(s) into base chests"
   if task.upkeepClosedDoors > 0:
     task.upkeepDoneNotes.add &"closed {task.upkeepClosedDoors} open door(s)"
   if task.upkeepDoneNotes.len > 0:
@@ -495,7 +497,20 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     var kitItemsAdded = 0
     var carryDiamond = view.countCarried("diamond")
 
-    # 5a. Melee weapon progression: upgrade stone -> iron -> diamond as materials become available
+    # 5a. Diamond pickaxe progression FIRST when >= 3 diamonds are stocked (unlocks obsidian + fast deep mining).
+    if view.countCarried("diamond_pickaxe") == 0 and view.countCarried("netherite_pickaxe") == 0:
+      if pullWithReserve("diamond_pickaxe", 1, 0) > 0:
+        inc kitItemsAdded
+      elif carryDiamond + totalInChests("diamond") >= 3 and ensureSticks(2):
+        if carryDiamond < 3:
+          carryDiamond += pullWithReserve("diamond", 3 - carryDiamond, 0)
+        if carryDiamond >= 3:
+          carryDiamond -= 3
+          carrySticks -= 2
+          task.craftQueue.add ("diamond_pickaxe", 1)
+          inc kitItemsAdded
+
+    # 5a2. Melee weapon progression: upgrade stone -> iron -> diamond as materials become available
     # (never downgrading existing enchanted or superior gear).
     let curHealthyWepTier = if task.upkeepHasGearAudit: task.upkeepHealthyWeaponTier else: bestCarriedWeaponTier(view)
     if curHealthyWepTier < 4:
@@ -506,7 +521,9 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       elif curHealthyWepTier < 4 and pullWithReserve("diamond_sword", 1, 0) > 0:
         gotWeapon = true
         inc kitItemsAdded
-      elif curHealthyWepTier < 4 and carryDiamond + totalInChests("diamond") >= 5 and ensureSticks(1):
+      elif curHealthyWepTier < 4 and carryDiamond + totalInChests("diamond") >= 2 and
+          (view.countCarried("diamond_pickaxe") > 0 or view.countCarried("netherite_pickaxe") > 0 or
+           carryDiamond + totalInChests("diamond") >= 5) and ensureSticks(1):
         if carryDiamond < 2:
           carryDiamond += pullWithReserve("diamond", 2 - carryDiamond, 0)
         if carryDiamond >= 2:
@@ -543,19 +560,6 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       if gotWeapon and task.upkeepWornWeaponSlot >= 0:
         task.upkeepNeedSwapFreshWeapon = true
         task.upkeepNeedEquip = true
-
-    # 5a2. Diamond pickaxe progression when >= 3 diamonds are stocked.
-    if view.countCarried("diamond_pickaxe") == 0 and view.countCarried("netherite_pickaxe") == 0:
-      if pullWithReserve("diamond_pickaxe", 1, 0) > 0:
-        inc kitItemsAdded
-      elif carryDiamond + totalInChests("diamond") >= 3 and ensureSticks(2):
-        if carryDiamond < 3:
-          carryDiamond += pullWithReserve("diamond", 3 - carryDiamond, 0)
-        if carryDiamond >= 3:
-          carryDiamond -= 3
-          carrySticks -= 2
-          task.craftQueue.add ("diamond_pickaxe", 1)
-          inc kitItemsAdded
 
     # 5b. Offhand shield (equip if missing, or replace a nearly-broken unenchanted shield).
     let needShield = (task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand) or
@@ -713,6 +717,53 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         task.upkeepPhase = ukEquipGear
         return
 
+  # 5g. Inventory declutter: when carrying >= 16 slots, stash non-kit mining/building clutter into sorted base chests
+  #     so the bot always keeps free inventory slots for mining, harvesting, and explosion salvage.
+  if view.inventory.len >= 16 and task.chests.len > 0:
+    const clutterAll = [
+      "calcite", "amethyst_block", "amethyst_shard", "smooth_basalt", "tuff", "diorite", "granite", "andesite",
+      "clay_ball", "gravel", "sand", "red_sand", "dirt", "coarse_dirt", "cobbled_deepslate", "deepslate",
+      "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "redstone_torch",
+      "raw_iron_block", "raw_copper", "copper_ingot", "lapis_lazuli", "redstone", "sugar_cane",
+      "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
+      "moss_block", "lily_pad", "vine", "clay", "snowball", "stone"
+    ]
+    var counts = initTable[string, int]()
+    for e in view.inventory:
+      if e.count > 0:
+        counts[e.item] = counts.getOrDefault(e.item) + e.count
+    var stashItem = ""
+    var stashAmt = 0
+    for item, total in counts:
+      if item in task.upkeepStashSkipped or total <= 0: continue
+      var excess = 0
+      if item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
+          item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_door") or
+          item.endsWith("_sign"):
+        excess = total
+      elif item == "cobblestone" and total > 64:
+        excess = total - 64
+      elif item == "wheat_seeds" and total > 16:
+        excess = total - 16
+      elif item.endsWith("_planks") and total > 32:
+        excess = total - 32
+      elif item.endsWith("_log") and total > 16:
+        excess = total - 16
+      if excess > 0:
+        let dest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2), item)
+        if dest.isSome:
+          stashItem = item
+          stashAmt = min(64, excess)
+          task.targetChest = none(BlockPos)
+          task.upkeepSortDest = dest
+          task.upkeepSortItem = stashItem
+          task.upkeepSortCount = stashAmt
+          let dp = dest.get()
+          task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 3.0)
+          task.status = &"stashing {stashAmt} {stashItem} into base chest"
+          task.upkeepPhase = ukWalkSortChest
+          return
+
   # 6. Close any wooden base doors left open nearby (excluding plate-controlled doors).
   while task.upkeepOpenDoors.len > 0:
     let dp = task.upkeepOpenDoors[0]
@@ -869,13 +920,19 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     let moved = doc{"moved"}.getInt(0)
     if doc{"ok"}.getBool() and moved > 0:
-      task.upkeepSortedItems += moved
+      if task.targetChest.isSome:
+        task.upkeepSortedItems += moved
+      else:
+        task.upkeepStashedItems += moved
       if task.upkeepSortDest.isSome:
         let dp = task.upkeepSortDest.get()
         for i in 0 ..< task.chests.len:
           if task.chests[i].pos == dp:
             task.chests[i].items[task.upkeepSortItem] = task.chests[i].items.getOrDefault(task.upkeepSortItem) + moved
             break
+    elif task.targetChest.isNone and task.upkeepSortItem != "":
+      # Destination chest was full or rejected the stash — skip this item for the rest of this pass.
+      task.upkeepStashSkipped.add task.upkeepSortItem
     planUpkeepStep(task, view)
 
   of ukWithdrawSign:
@@ -1036,6 +1093,8 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.upkeepPhase = ukDepositSort
     elif task.nav.failed:
+      if task.targetChest.isNone and task.upkeepSortItem != "":
+        task.upkeepStashSkipped.add task.upkeepSortItem
       planUpkeepStep(task, view)
 
   of ukDepositSort:
