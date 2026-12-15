@@ -913,28 +913,48 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         let b = blocks.getOrDefault(p)
         if not isAirLike(b) and not isWaterFluid(b) and p notin task.clearCells:
           task.clearCells.add p
-    # Only mine opportunistic ore directly adjacent to the carved step — NEVER mine the
-    # staircase floor block we just stepped off (bx, by - 1, bz) or ore above our pickaxe tier!
+    # Mine connected reachable ore clusters adjacent to the carved step (bounded BFS up to 12 blocks),
+    # NEVER mining the staircase floor block we just stepped off (bx, by - 1, bz) or ore above our pickaxe tier!
     let hasTier1 = view.findPickaxeOfTier(1) >= 0
     let hasTier2 = view.findPickaxeOfTier(2) >= 0
+    template isCollectibleOre(b: string): bool =
+      (b in task.mineBlocks and b notin ["stone", "deepslate"]) or
+        (b in ["coal_ore", "deepslate_coal_ore"]) or
+        (hasTier1 and b in ["iron_ore", "deepslate_iron_ore", "lapis_ore", "deepslate_lapis_ore"]) or
+        (hasTier2 and b in ["diamond_ore", "deepslate_diamond_ore", "redstone_ore", "deepslate_redstone_ore"])
     if not task.mineAscending:
-      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0)]:
+      var veinQueue: seq[BlockPos]
+      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0), (0,-1,0)]:
         let p: BlockPos = (nx + dx, ny + dy, nz + dz)
         if p == (bx, by - 1, bz) or (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
           continue
         let b = blocks.getOrDefault(p)
-        let bonusOre = (b in ["coal_ore", "deepslate_coal_ore"]) or
-          (hasTier1 and b in ["iron_ore", "deepslate_iron_ore", "lapis_ore", "deepslate_lapis_ore"]) or
-          (hasTier2 and b in ["diamond_ore", "deepslate_diamond_ore", "redstone_ore", "deepslate_redstone_ore"])
-        if (b in task.mineBlocks or bonusOre) and p notin task.clearCells:
-          var oreSafe = true
-          for ox in -1..1:
-            for oy in -1..1:
-              for oz in -1..1:
-                if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
-                  oreSafe = false
-          if oreSafe:
-            task.clearCells.add p
+        if (b in task.mineBlocks or isCollectibleOre(b)) and p notin task.clearCells and p notin veinQueue:
+          veinQueue.add p
+      var qIdx = 0
+      var extraAdded = 0
+      while qIdx < veinQueue.len and extraAdded < 12:
+        let p = veinQueue[qIdx]
+        inc qIdx
+        if p in task.clearCells or p == (bx, by - 1, bz): continue
+        if dist3(view.x, view.y + EyeHeight, view.z,
+            p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5) > 4.1:
+          continue
+        var oreSafe = true
+        for ox in -1..1:
+          for oy in -1..1:
+            for oz in -1..1:
+              if isUnsafeFluid(blocks.getOrDefault((p.x + ox, p.y + oy, p.z + oz))):
+                oreSafe = false
+        if not oreSafe: continue
+        task.clearCells.add p
+        inc extraAdded
+        if isCollectibleOre(blocks.getOrDefault(p)):
+          for (ndx, ndy, ndz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (0,1,0), (0,-1,0)]:
+            let np: BlockPos = (p.x + ndx, p.y + ndy, p.z + ndz)
+            if np != (bx, by - 1, bz) and np notin task.clearCells and np notin veinQueue and
+                isCollectibleOre(blocks.getOrDefault(np)):
+              veinQueue.add np
 
     task.mineNextPos = (nx, ny, nz)
     if task.clearCells.len > 0:
@@ -1370,7 +1390,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let ny = if task.mineAscending or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
     let topY = if task.mineAscending: ny + 8 else: ny + 3
-    let box = &"{nx - 1},{ny - 1},{nz - 1},{nx + 1},{topY},{nz + 1}"
+    let box = &"{nx - 2},{ny - 1},{nz - 2},{nx + 2},{topY},{nz + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnShaftBridge:
@@ -1552,6 +1572,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnReturnSurface:
     if task.mineWaypoints.len == 0:
+      if floor(view.y).int < 56 and view.findPickaxeOfTier(0) >= 0:
+        task.mineAscending = true
+        task.mineTurns = 0
+        task.minePhase = mnShaftCheck
+        task.status = &"digging staircase back up to surface (at Y={floor(view.y).int})"
+        return
       if task.mineGained == 0 and task.mineShaftRetries < 2 and view.findPickaxeOfTier(task.mineMinTier) >= 0 and floor(view.y).int >= 62:
         inc task.mineShaftRetries
         task.skippedTrees.add (floor(view.x).int, floor(view.y).int, floor(view.z).int)

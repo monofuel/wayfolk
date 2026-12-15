@@ -2018,7 +2018,8 @@ function update()
   -- instead of endlessly swimming into a stone ceiling toward base home.
   if not me.nonOverworld then
     local cfg = getIdleCfg()
-    if type(cfg.home) == "table" and cfg.home.y and (me.y or cfg.home.y) < cfg.home.y - 12 then
+    local surfY = (type(cfg.home) == "table" and cfg.home.y) or 62
+    if (me.y or surfY) < surfY - 12 then
       idleTaskActive = true
       bot.mine_resource("surface", 1)
       log("safety: stranded underground — digging staircase back to surface")
