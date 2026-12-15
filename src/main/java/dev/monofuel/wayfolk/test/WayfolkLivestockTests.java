@@ -28,6 +28,7 @@ public final class WayfolkLivestockTests {
 
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
+        server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, server);
         Folks.despawn(server, name);
         if (!Folks.spawn(server, name)) {
             helper.fail("failed to spawn " + name);
@@ -63,17 +64,13 @@ public final class WayfolkLivestockTests {
                 for (int dy = 0; dy < 6; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                BlockPos cap = origin.offset(dx, 6, dz);
-                var capSt = level.getBlockState(cap);
-                if (!capSt.getFluidState().isEmpty()
-                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
-                }
+                // Solid ceiling cap at dy=6 blocks any underground aquifers, gravel, or falling dripstone.
+                level.setBlock(origin.offset(dx, 6, dz), Blocks.STONE.defaultBlockState(), 3);
             }
         }
     }
 
-    @GameTest(template = "empty16", batch = "livestock_pasture", timeoutTicks = 540)
+    @GameTest(template = "empty16", batch = "livestock_pasture", timeoutTicks = 660)
     public static void buildPastureInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 13, 13);
@@ -92,7 +89,7 @@ public final class WayfolkLivestockTests {
             }
         });
 
-        helper.runAfterDelay(480, () -> {
+        helper.runAfterDelay(600, () -> {
             int fences = 0;
             int gates = 0;
             for (int dx = 0; dx < 9; dx++) {

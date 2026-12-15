@@ -4,11 +4,16 @@ import dev.monofuel.wayfolk.FolkPlayer;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -281,6 +286,114 @@ public final class WayfolkTownUpkeepTests {
             Folks.despawn(helper.getLevel().getServer(), name);
             helper.fail("stone_storage_hall incomplete: stoneBricks=" + stoneBricks
                 + " chests=" + chests + " torches=" + torches + " tables=" + tables + " task=" + taskInfo);
+        });
+    }
+
+    private static int countCarried(FolkPlayer folk, Item item) {
+        int total = 0;
+        for (int i = 0; i < folk.getInventory().items.size(); i++) {
+            ItemStack st = folk.getInventory().items.get(i);
+            if (st.is(item)) total += st.getCount();
+        }
+        return total;
+    }
+
+    private static int countInChest(ChestBlockEntity chest, Item item) {
+        int total = 0;
+        for (int i = 0; i < chest.getContainerSize(); i++) {
+            ItemStack st = chest.getItem(i);
+            if (st.is(item)) total += st.getCount();
+        }
+        return total;
+    }
+
+    /**
+     * Proactive Combat Readiness (Wave 4): unarmed bot beside a base chest with iron ingots, planks, sticks,
+     * cooked beef, torches, and a crafting table runs base_upkeep and equips a baseline combat kit (iron sword,
+     * offhand shield, iron armor for empty slots, carried food & torches) while preserving a superior pre-equipped
+     * enchanted diamond helmet and keeping chest reserves intact.
+     */
+    @GameTest(template = "empty16", batch = "town_combat_kit", timeoutTicks = 350)
+    public static void combatReadinessEquipsBaselineKitFromBaseChest(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+
+        BlockPos chestPos = origin.offset(5, 0, 4);
+        BlockPos signPos = origin.offset(4, 0, 4);
+        BlockPos tablePos = origin.offset(5, 0, 6);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(signPos, Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.WEST), 3);
+        if (level.getBlockEntity(signPos) instanceof SignBlockEntity sign) {
+            var text = sign.getFrontText().setMessage(0, net.minecraft.network.chat.Component.literal("Supplies"));
+            sign.setText(text, true);
+            sign.setChanged();
+        }
+        level.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+        if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
+            c.setItem(0, new ItemStack(Items.IRON_INGOT, 30));
+            c.setItem(1, new ItemStack(Items.OAK_PLANKS, 16));
+            c.setItem(2, new ItemStack(Items.STICK, 8));
+            c.setItem(3, new ItemStack(Items.COOKED_BEEF, 20));
+            c.setItem(4, new ItemStack(Items.TORCH, 20));
+            c.setChanged();
+        }
+
+        String name = "KitFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 4));
+        if (folk == null) return;
+        folk.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+        folk.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+        folk.setItemSlot(EquipmentSlot.LEGS, ItemStack.EMPTY);
+        folk.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
+        // Superior pre-equipped enchanted diamond helmet must NEVER be downgraded!
+        ItemStack superHelm = new ItemStack(Items.DIAMOND_HELMET);
+        superHelm.enchant(Enchantments.ALL_DAMAGE_PROTECTION, 2);
+        folk.setItemSlot(EquipmentSlot.HEAD, superHelm);
+
+        helper.runAfterDelay(5, () -> {
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.base_upkeep()");
+            if (!"true".equals(res)) {
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                Folks.despawn(server, name);
+                helper.fail("bot.base_upkeep failed: " + res);
+            }
+        });
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            boolean hasSword = countCarried(folk, Items.IRON_SWORD) >= 1;
+            boolean hasShield = folk.getOffhandItem().is(Items.SHIELD);
+            boolean hasChest = folk.getItemBySlot(EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE);
+            boolean hasLegs = folk.getItemBySlot(EquipmentSlot.LEGS).is(Items.IRON_LEGGINGS);
+            boolean hasBoots = folk.getItemBySlot(EquipmentSlot.FEET).is(Items.IRON_BOOTS);
+            ItemStack head = folk.getItemBySlot(EquipmentSlot.HEAD);
+            boolean keptDiamondHelm = head.is(Items.DIAMOND_HELMET) && head.isEnchanted();
+            int carriedFood = countCarried(folk, Items.COOKED_BEEF);
+            int carriedTorches = countCarried(folk, Items.TORCH);
+            int chestIron = (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) ? countInChest(c, Items.IRON_INGOT) : 0;
+            int chestFood = (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) ? countInChest(c, Items.COOKED_BEEF) : 0;
+            int chestTorches = (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) ? countInChest(c, Items.TORCH) : 0;
+
+            if (hasSword && hasShield && hasChest && hasLegs && hasBoots && keptDiamondHelm
+                    && carriedFood >= 8 && carriedTorches >= 8
+                    && chestIron >= 4 && chestFood >= 4 && chestTorches >= 4) {
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                Folks.despawn(server, name);
+                helper.succeed();
+            } else if (ticks[0] > 320) {
+                String taskInfo = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                    "local t = bot.task() or {}; return tostring(t.kind)..':'..tostring(t.status)..':'..tostring(t.message)");
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                Folks.despawn(server, name);
+                helper.fail("combat readiness kit incomplete: sword=" + hasSword + " shield=" + hasShield
+                    + " chest=" + hasChest + " legs=" + hasLegs + " boots=" + hasBoots
+                    + " keptDiamondHelm=" + keptDiamondHelm + " food=" + carriedFood + " torches=" + carriedTorches
+                    + " chestReserves=(iron=" + chestIron + ",food=" + chestFood + ",torches=" + chestTorches + ")"
+                    + " task=" + taskInfo);
+            }
         });
     }
 }

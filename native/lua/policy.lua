@@ -23,7 +23,7 @@ local ACTIONS = {
   herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
   build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
   build_farm = "Build a 9x9 irrigated survival crop farm plot (up to 80 tilled and planted tiles around water, auto-crafting a hoe if needed). Optional x, y, z.",
-  base_upkeep = "Run a batched base upkeep pass: label unlabeled category chests with signs (preserving existing player signs), expand full storage chests, and replenish low tool stock.",
+  base_upkeep = "Run a batched base upkeep pass: sort Dropoff chests, label unlabeled category chests with signs, expand full storage chests, replenish worn pickaxes, assemble/equip a baseline combat kit (sword, offhand shield, iron armor, cooked food, torches) without downgrading superior gear or draining reserves, and close open base doors.",
   trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
   go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
   sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
@@ -74,6 +74,7 @@ local lastCombatKillTick = -999
 local sleepRetryPending = false
 local sleepClearRetries = 0
 local waterEscapeCooldownTick = -999
+local partyWarnTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
 local idleTaskActive = false
@@ -254,7 +255,7 @@ local IDLE_ACTIONS = {
   go_fishing = "Walk to nearby open water, cast a fishing rod, catch fish/XP/treasure, and store catches in a chest. Favorite relaxed activity—especially if memories or recent chats mention fish, fishing, salmon, cod, or food.",
   tend_crops = "Harvest mature wheat, carrots, potatoes, or beetroots, replant immediately, and store surplus in chests.",
   breed_animals = "Feed and breed nearby cows, sheep, or chickens (up to population cap) and shear sheep for wool.",
-  base_upkeep = "Label unlabeled category chests, expand full storage chests, and replenish worn basic tools.",
+  base_upkeep = "Sort Dropoff chests, label unlabeled chests, expand full storage, replenish basic tools, equip a baseline combat kit (sword, shield, iron armor, food, torches) without downgrading better gear, and close open base doors.",
   tidy_base = "Fill stray surface pits and narrow trenches around base while protecting buildings, slabs, crops, and water.",
   light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
@@ -762,6 +763,15 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
   local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
   local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
+
+  -- Proactive combat readiness at base: if unarmed or missing a shield and supplies exist in chests, kit up via base_upkeep.
+  local hasMelee = (bot.count("netherite_sword") + bot.count("diamond_sword") + bot.count("iron_sword")
+    + bot.count("stone_sword") + bot.count("netherite_axe") + bot.count("diamond_axe") + bot.count("iron_axe")) > 0
+  local hasShield = me.hasShieldOffhand or (bot.count("shield") > 0)
+  local chestReady = ((stock.iron_ingot or 0) >= 3 or (stock.iron_sword or 0) > 0 or (stock.shield or 0) > 0 or (stock.stone_sword or 0) > 0)
+  if ((not hasMelee) or (not hasShield)) and chestReady and ready("base_upkeep", 2400) then
+    return "base_upkeep", {}
+  end
 
   -- Proactively stockpile diamonds, iron, and coal/fuel when reserves are low!
   if (diamonds < 28 or ironTotal < 40 or rawIron >= 12 or coalTotal < 16) and ready("stockpile_resources", 9600) then
@@ -2069,6 +2079,12 @@ function update()
   local curTask = bot.task()
   local active = curTask and curTask.active and curTask.kind ~= "tkNone"
   if active then
+    -- Throttled party creeper callout so co-op players get an audible heads-up without chat spam.
+    if curTask.kind == "tkParty" and type(curTask.status) == "string"
+        and curTask.status:find("WARNING: creeper", 1, true) and (tick - partyWarnTick >= 200) then
+      partyWarnTick = tick
+      say("Heads up—creeper close by, keeping it off you!")
+    end
     -- Priority spilled-loot salvage: interrupt routine chores promptly if valuable chest drops are on the ground.
     local k = curTask.kind
     local routineChore = (k ~= "tkCombat" and k ~= "tkExtinguish" and k ~= "tkDeathRecovery"
@@ -2095,7 +2111,7 @@ function update()
   -- Emergency spilled-loot salvage: if a creeper blew up a chest/house, a defeated mob dropped valuable gear,
   -- or items are scattered on the ground, immediately sweep them up before 5-minute despawn!
   local postCombatLoot = (tick - lastCombatKillTick <= 120) and me.hasValuableDrop and (me.dropCount or 0) >= 1
-  if (not me.inLava) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100)
+  if (me.health or 20) > 0 and (not me.inLava) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100)
       and (postCombatLoot or (tick - idleLastActivityTick >= 20)) then
     if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
       salvageCooldownTick = tick

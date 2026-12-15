@@ -1,9 +1,11 @@
 # Hostile Mobs, Combat, and Night Survival
 
-Practical survival and combat tactics for Minecraft Java Edition 1.20.1, aligned with Wayfolk `bot.*` skills (`defend`, `sleep_bed`, `recover_death`, `salvage_drops`, `light_base`).
+Practical survival and combat tactics for Minecraft Java Edition 1.20.1, aligned with Wayfolk `bot.*` skills (`defend`, `join_party`, `base_upkeep`, `sleep_bed`, `recover_death`, `salvage_drops`, `light_base`).
 
 ## Core combat fundamentals
 
+- **Proactive combat readiness (`base_upkeep`):** When at base without a kit, `base_upkeep` pulls or crafts & equips a baseline kit from base chests (iron/stone sword, offhand shield, iron armor for empty/weak slots, cooked food, and torches) while never downgrading diamond/netherite/enchanted gear or draining chest reserves.
+- **Party co-op defense (`join_party`):** In party mode, protect the leader first—shoot creepers from safe range (`>= 7.0` blocks) with bow+arrows or kite them away from BOTH the party leader and structures (never dragging a creeper into the player) with a throttled creeper warning, using full-charge melee swings, A* obstacle routing, offhand shield cadence, poison milk, and low-HP/unarmed retreat.
 - **Full-charge swings only:** Wait for weapon attack charge `>= 0.9` (13 ticks for swords, 20–25 ticks for axes) before swinging melee. Spam-clicking deals minimal damage and wastes durability.
 - **Gear-aware engagement:** Equip your best armor and offhand shield before fighting. If **unarmed** (no melee weapon or bow+arrows), low on HP (`<= 8`), or surrounded (`>= 3` close hostiles at `< 16` HP), retreat into a nearby roofed shelter and close its door behind you rather than trading punches.
 - **Food & healing:** Eat safe high-saturation food whenever hunger drops below 17 or health is below 16 (and proactively when poisoned without milk) so natural regeneration stays active. Use a golden apple if critically injured (`<= 10` HP).

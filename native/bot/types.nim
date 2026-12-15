@@ -134,7 +134,8 @@ type
     epThrowEye1, epTrackEye1, epWalkOffset, epThrowEye2, epTrackEye2, epWalkStronghold
 
   PartyPhase* = enum
-    ptEquipArmor, ptEquipShield, ptPoll, ptEatFood, ptPlaceTorch,
+    ptEquipArmor, ptEquipShield, ptPoll, ptDrinkMilk, ptEatFood, ptRaiseShield, ptLowerShield,
+    ptShootBow, ptKiteCreeper, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
   ExtinguishPhase* = enum
@@ -201,11 +202,12 @@ type
     rdTidyScan, rdTidyFill
 
   UpkeepPhase* = enum
-    ukReadIngredients, ukReadLabels, ukScanOpenDoors,
+    ukReadIngredients, ukReadLabels, ukScanOpenDoors, ukCheckGear,
     ukWalkDropoff, ukTakeDropoff, ukWalkSortChest, ukDepositSort,
     ukWalkWithdrawSign, ukWithdrawSign, ukFindTable, ukWalkTable, ukCraftSign,
     ukWalkLabel, ukPlaceSign, ukWriteSign,
-    ukWalkExpand, ukPlaceChest, ukCraftTool, ukWalkCloseDoor, ukCloseDoor
+    ukWalkExpand, ukPlaceChest, ukCraftTool, ukEquipGear, ukEquipShieldGear,
+    ukWalkCloseDoor, ukCloseDoor
 
   NetherPhase* = enum
     ntCheckDim, ntFindPortal, ntEnterPortal, ntNetherFindPortal, ntNetherRegion,
@@ -403,6 +405,12 @@ type
     upkeepSortDest*: Option[BlockPos]
     upkeepSortedItems*: int
     upkeepSignChecked*: bool
+    upkeepKitChecked*: bool
+    upkeepArmorTier*: array[4, int]
+    upkeepArmorEnchanted*: array[4, bool]
+    upkeepOffhandItem*: string
+    upkeepNeedEquip*: bool
+    upkeepCraftPurpose*: string
     # Villager trading (#25)
     tradePhase*: TradePhase
     tradePrevOp*: string
@@ -494,6 +502,10 @@ type
     partyTargetMob*: HostileEntry
     partyOrePos*: Option[BlockPos]
     partyTorchesPlaced*, partyOresMined*, partyMobsDefeated*: int
+    partyAttackCharge*, partyHealth*: float64
+    partyPoisoned*, partyShieldCooldown*, partyShieldRaised*, partyHasBow*, partyUnarmed*: bool
+    partyLastAttackTick*, partyLastShotTick*, partyCreeperWarnTick*: int64
+    partyRetreatTicks*, partyHits*: int
     # Extinguish / fire safety state
     extPhase*: ExtinguishPhase
     extWaterPlaced*: Option[BlockPos]

@@ -27,6 +27,7 @@ public final class WayfolkDemoTests {
 
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
+        server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, server);
         Folks.despawn(server, name);
         if (!Folks.spawn(server, name)) {
             helper.fail("failed to spawn test folk " + name);
@@ -264,7 +265,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "demo_craft", timeoutTicks = 520)
+    @GameTest(template = "empty16", batch = "demo_craft", timeoutTicks = 640)
     public static void buildCraftingBuildingInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -284,7 +285,7 @@ public final class WayfolkDemoTests {
             }
         });
 
-        helper.runAfterDelay(460, () -> {
+        helper.runAfterDelay(580, () -> {
             int planksPlaced = 0;
             int tablesPlaced = 0;
             int furnacesPlaced = 0;

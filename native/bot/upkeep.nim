@@ -4,11 +4,73 @@
 ##   2. Auto-crafts/withdraws wooden signs and labels unlabeled chests by dominant item category.
 ##   3. Expands nearly full chests by placing an adjacent chest.
 ##   4. Replenishes low pickaxe stock when supplies exist.
-##   5. Closes wooden base doors left open nearby.
+##   5. Assembles & equips a baseline combat kit (sword, offhand shield, iron armor, food, torches)
+##      without downgrading better/enchanted gear or draining chest reserves.
+##   6. Closes wooden base doors left open nearby.
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[nav, types]
+
+const
+  UpkeepCookedFoods = [
+    "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_salmon", "cooked_cod",
+    "cooked_chicken", "cooked_rabbit", "baked_potato", "bread", "golden_carrot", "pumpkin_pie"
+  ]
+  UpkeepWoodKinds = ["oak", "spruce", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
+  UpkeepIronArmorReserve = 4
+  UpkeepFoodReserve = 4
+  UpkeepTorchReserve = 4
+
+proc upkeepArmorTier(item: string): int =
+  ## Material tier for worn/carried armor (0=none, 1=leather, 2=gold/chain, 3=iron/turtle, 4=diamond, 5=netherite).
+  if item.startsWith("netherite_"): 5
+  elif item.startsWith("diamond_"): 4
+  elif item.startsWith("iron_") or item == "turtle_helmet": 3
+  elif item.startsWith("chainmail_") or item.startsWith("golden_"): 2
+  elif item.startsWith("leather_"): 1
+  else: 0
+
+proc upkeepWeaponTier(item: string): int =
+  ## Combat weapon tier so baseline kit prep never downgrades existing diamond/netherite/iron weapons.
+  case item
+  of "netherite_sword": 5
+  of "diamond_sword", "netherite_axe": 4
+  of "iron_sword", "diamond_axe", "trident": 3
+  of "stone_sword", "iron_axe": 2
+  of "wooden_sword", "golden_sword", "stone_axe": 1
+  else: 0
+
+proc bestCarriedWeaponTier(view: ActorView): int =
+  for e in view.inventory:
+    let t = upkeepWeaponTier(e.item)
+    if t > result: result = t
+
+proc countCarriedCookedFood(view: ActorView): int =
+  for e in view.inventory:
+    if e.item in UpkeepCookedFoods or e.item in ["golden_apple", "enchanted_golden_apple"]:
+      result += e.count
+
+proc hasCarriedArmorForSlot(view: ActorView, slotIdx: int): bool =
+  let suf = case slotIdx
+    of 0: "_helmet"
+    of 1: "_chestplate"
+    of 2: "_leggings"
+    else: "_boots"
+  for e in view.inventory:
+    if e.item.endsWith(suf) and e.count > 0:
+      return true
+  false
+
+proc addCoalescedWithdraw(queue: var seq[tuple[pos: BlockPos, item: string, count: int]],
+    pos: BlockPos, item: string, count: int) =
+  ## Append a chest withdrawal, merging with an existing entry for the same chest and item.
+  if count <= 0: return
+  for i in 0 ..< queue.len:
+    if queue[i].pos == pos and queue[i].item == item:
+      queue[i].count += count
+      return
+  queue.add (pos, item, count)
 
 proc classifyItemCategory*(item: string): string =
   ## Map one Minecraft item ID to its base storage chest category label.
@@ -307,7 +369,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         task.upkeepPhase = ukWalkExpand
         return
 
-  # 3. Replenish pickaxe if none carried and none in chests, using carried cobblestone/iron + sticks.
+  # 4. Replenish pickaxe if none carried and none in chests, using carried cobblestone/iron + sticks.
   var totalPicks = 0
   for entry in view.inventory:
     if entry.item.endsWith("_pickaxe"): totalPicks += entry.count
@@ -328,7 +390,204 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       task.upkeepPhase = ukCraftTool
       return
 
-  # 4. Close any wooden base doors left open nearby (excluding plate-controlled doors).
+  # 5. Proactive combat readiness: assemble & equip a baseline kit from base chests when supplies exist
+  #    (sword, offhand shield, iron armor for empty/weak slots, cooked food, torches) without downgrading
+  #    existing diamond/netherite/enchanted gear or draining chest reserves.
+  if not task.upkeepKitChecked:
+    task.upkeepKitChecked = true
+    task.withdrawQueue.setLen(0)
+    task.craftQueue.setLen(0)
+    task.upkeepNeedEquip = false
+
+    # Snapshot chest inventory counts locally so virtual deductions respect reserves accurately.
+    var stock = newSeq[Table[string, int]](task.chests.len)
+    for i, c in task.chests:
+      stock[i] = c.items
+
+    template totalInChests(itemName: string): int =
+      block:
+        var tot = 0
+        for s in stock:
+          tot += s.getOrDefault(itemName)
+        tot
+
+    template pullWithReserve(itemName: string, wantAmt, reserveAmt: int): int =
+      block:
+        var pulled = 0
+        if wantAmt > 0:
+          let avail = max(0, totalInChests(itemName) - reserveAmt)
+          var rem = min(wantAmt, avail)
+          for ci in 0 ..< task.chests.len:
+            if rem <= 0: break
+            let cur = stock[ci].getOrDefault(itemName)
+            if cur > 0:
+              let take = min(rem, cur)
+              stock[ci][itemName] = cur - take
+              addCoalescedWithdraw(task.withdrawQueue, task.chests[ci].pos, itemName, take)
+              rem -= take
+              pulled += take
+        pulled
+
+    # Pick wood species with most available planks + logs for shield/stick crafting.
+    var bestWood = "oak"
+    var bestWoodUnits = -1
+    for w in UpkeepWoodKinds:
+      let pItem = w & "_planks"
+      let lItem = w & "_log"
+      let units = view.countCarried(pItem) + totalInChests(pItem) + (view.countCarried(lItem) + totalInChests(lItem)) * 4
+      if units > bestWoodUnits:
+        bestWoodUnits = units
+        bestWood = w
+    let plankItem = bestWood & "_planks"
+    let logItem = bestWood & "_log"
+
+    var carryIron = view.countCarried("iron_ingot")
+    var carryCobble = view.countCarried("cobblestone")
+    var carrySticks = view.countCarried("stick")
+    var carryPlanks = view.countCarried(plankItem)
+    var carryLogs = view.countCarried(logItem)
+
+    template ensurePlanks(needAmt: int): bool =
+      block:
+        if carryPlanks < needAmt:
+          let availTotal = carryPlanks + totalInChests(plankItem) + (carryLogs + totalInChests(logItem)) * 4
+          if availTotal >= needAmt:
+            if carryPlanks < needAmt:
+              carryPlanks += pullWithReserve(plankItem, needAmt - carryPlanks, 0)
+            if carryPlanks < needAmt:
+              let logsNeeded = (needAmt - carryPlanks + 3) div 4
+              if carryLogs < logsNeeded:
+                carryLogs += pullWithReserve(logItem, logsNeeded - carryLogs, 0)
+              if carryLogs >= logsNeeded:
+                carryLogs -= logsNeeded
+                task.craftQueue.add (plankItem, logsNeeded)
+                carryPlanks += logsNeeded * 4
+        carryPlanks >= needAmt
+
+    template ensureSticks(needAmt: int): bool =
+      block:
+        if carrySticks < needAmt:
+          carrySticks += pullWithReserve("stick", needAmt - carrySticks, 0)
+        if carrySticks < needAmt and ensurePlanks(2):
+          carryPlanks -= 2
+          task.craftQueue.add ("stick", 1)
+          carrySticks += 4
+        carrySticks >= needAmt
+
+    var kitItemsAdded = 0
+
+    # 5a. Melee weapon (only if not already carrying stone/iron/diamond/netherite sword or iron+ axe).
+    if bestCarriedWeaponTier(view) < 2:
+      var gotWeapon = false
+      for readyWep in ["netherite_sword", "diamond_sword", "iron_sword", "stone_sword"]:
+        if pullWithReserve(readyWep, 1, 0) > 0:
+          gotWeapon = true
+          inc kitItemsAdded
+          break
+      if not gotWeapon:
+        if carryIron + totalInChests("iron_ingot") >= 2 and ensureSticks(1):
+          if carryIron < 2:
+            carryIron += pullWithReserve("iron_ingot", 2 - carryIron, 0)
+          if carryIron >= 2:
+            carryIron -= 2
+            carrySticks -= 1
+            task.craftQueue.add ("iron_sword", 1)
+            inc kitItemsAdded
+        elif carryCobble + max(0, totalInChests("cobblestone") - 4) >= 2 and ensureSticks(1):
+          if carryCobble < 2:
+            carryCobble += pullWithReserve("cobblestone", 2 - carryCobble, 4)
+          if carryCobble >= 2:
+            carryCobble -= 2
+            carrySticks -= 1
+            task.craftQueue.add ("stone_sword", 1)
+            inc kitItemsAdded
+
+    # 5b. Offhand shield.
+    if task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand:
+      if view.countCarried("shield") > 0:
+        task.upkeepNeedEquip = true
+        inc kitItemsAdded
+      elif pullWithReserve("shield", 1, 0) > 0:
+        task.upkeepNeedEquip = true
+        inc kitItemsAdded
+      elif carryIron + totalInChests("iron_ingot") >= 1 and ensurePlanks(6):
+        if carryIron < 1:
+          carryIron += pullWithReserve("iron_ingot", 1 - carryIron, 0)
+        if carryIron >= 1:
+          carryIron -= 1
+          carryPlanks -= 6
+          task.craftQueue.add ("shield", 1)
+          task.upkeepNeedEquip = true
+          inc kitItemsAdded
+
+    # 5c. Baseline iron armor for slots weaker than iron and NOT enchanted (never downgrade superior gear!).
+    const armorOrder = [
+      (1, "chestplate", 8),
+      (2, "leggings", 7),
+      (0, "helmet", 5),
+      (3, "boots", 4)
+    ]
+    for (slotIdx, piece, ironCost) in armorOrder:
+      if task.upkeepArmorTier[slotIdx] >= 3 or task.upkeepArmorEnchanted[slotIdx]:
+        continue
+      if hasCarriedArmorForSlot(view, slotIdx):
+        task.upkeepNeedEquip = true
+        inc kitItemsAdded
+        continue
+      var pulledReady = false
+      for mat in ["netherite_", "diamond_", "iron_"]:
+        if pullWithReserve(mat & piece, 1, 0) > 0:
+          task.upkeepNeedEquip = true
+          inc kitItemsAdded
+          pulledReady = true
+          break
+      if pulledReady: continue
+      if carryIron + max(0, totalInChests("iron_ingot") - UpkeepIronArmorReserve) >= ironCost:
+        if carryIron < ironCost:
+          carryIron += pullWithReserve("iron_ingot", ironCost - carryIron, UpkeepIronArmorReserve)
+        if carryIron >= ironCost:
+          carryIron -= ironCost
+          task.craftQueue.add ("iron_" & piece, 1)
+          task.upkeepNeedEquip = true
+          inc kitItemsAdded
+
+    # 5d. Carried cooked food (top up to 16 if below 8, leaving >= 4 reserve in chests).
+    let curFood = countCarriedCookedFood(view)
+    if curFood < 8:
+      var wantFood = 16 - curFood
+      for foodItem in UpkeepCookedFoods:
+        if wantFood <= 0: break
+        let got = pullWithReserve(foodItem, wantFood, UpkeepFoodReserve)
+        if got > 0:
+          wantFood -= got
+          inc kitItemsAdded
+
+    # 5e. Carried torches (top up to 16 if below 8, leaving >= 4 reserve in chests).
+    let curTorches = view.countCarried("torch")
+    if curTorches < 8:
+      if pullWithReserve("torch", 16 - curTorches, UpkeepTorchReserve) > 0:
+        inc kitItemsAdded
+
+    if kitItemsAdded > 0:
+      task.upkeepCraftPurpose = "combat kit"
+      task.upkeepDoneNotes.add "equipped baseline combat kit"
+      if task.withdrawQueue.len > 0:
+        let w = task.withdrawQueue[0]
+        task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+        task.status = &"fetching {w.item} for combat readiness"
+        task.upkeepPhase = ukWalkWithdrawSign
+        return
+      elif task.craftQueue.len > 0:
+        task.tablePos = none(BlockPos)
+        task.status = "finding crafting table to craft combat kit"
+        task.upkeepPhase = ukFindTable
+        return
+      elif task.upkeepNeedEquip:
+        task.status = "equipping combat gear"
+        task.upkeepPhase = ukEquipGear
+        return
+
+  # 6. Close any wooden base doors left open nearby (excluding plate-controlled doors).
   while task.upkeepOpenDoors.len > 0:
     let dp = task.upkeepOpenDoors[0]
     task.upkeepOpenDoors.delete(0)
@@ -398,6 +657,23 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
             task.upkeepOpenDoors.add dp
     except CatchableError:
       discard
+    task.upkeepPhase = ukCheckGear
+
+  of ukCheckGear:
+    try:
+      let doc = parseJson(reply)
+      if doc{"equipment"} != nil and doc["equipment"].kind == JObject:
+        let eq = doc["equipment"]
+        const slotNames = ["head", "chest", "legs", "feet"]
+        for i, sn in slotNames:
+          if eq.hasKey(sn) and eq[sn].kind == JObject:
+            let nm = eq[sn]{"item"}.getStr("")
+            task.upkeepArmorTier[i] = upkeepArmorTier(nm)
+            task.upkeepArmorEnchanted[i] = eq[sn]{"enchanted"}.getBool(false)
+        if eq.hasKey("offhand") and eq["offhand"].kind == JObject:
+          task.upkeepOffhandItem = eq["offhand"]{"item"}.getStr("")
+    except CatchableError:
+      discard
     planUpkeepStep(task, view)
 
   of ukTakeDropoff:
@@ -436,7 +712,17 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     planUpkeepStep(task, view)
 
   of ukWithdrawSign:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    let moved = doc{"moved"}.getInt(0)
     if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      if moved > 0:
+        for i in 0 ..< task.chests.len:
+          if task.chests[i].pos == w.pos:
+            let cur = task.chests[i].items.getOrDefault(w.item)
+            if cur > moved: task.chests[i].items[w.item] = cur - moved
+            else: task.chests[i].items.del(w.item)
+            break
       task.withdrawQueue.delete(0)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
@@ -444,6 +730,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.upkeepPhase = ukWalkWithdrawSign
     elif task.craftQueue.len > 0:
       task.upkeepPhase = ukFindTable
+    elif task.upkeepNeedEquip:
+      task.upkeepPhase = ukEquipGear
     else:
       planUpkeepStep(task, view)
 
@@ -464,12 +752,30 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if best.isSome:
       task.tablePos = best
       let tp = best.get()
-      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
-      task.status = "walking to crafting table to make chest signs"
+      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 2.8)
+      let purpose = if task.upkeepCraftPurpose != "": task.upkeepCraftPurpose else: "chest signs"
+      task.status = &"walking to crafting table to make {purpose}"
       task.upkeepPhase = ukWalkTable
     else:
       task.craftQueue.setLen(0)
+      if task.upkeepNeedEquip:
+        task.upkeepPhase = ukEquipGear
+      else:
+        planUpkeepStep(task, view)
+
+  of ukEquipGear:
+    if view.findSlot("shield") >= 0 and task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand:
+      task.upkeepPhase = ukEquipShieldGear
+    else:
+      task.upkeepNeedEquip = false
       planUpkeepStep(task, view)
+
+  of ukEquipShieldGear:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      task.upkeepOffhandItem = "shield"
+    task.upkeepNeedEquip = false
+    planUpkeepStep(task, view)
 
   of ukPlaceSign:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -526,6 +832,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ukScanOpenDoors:
     outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: 16))
 
+  of ukCheckGear:
+    outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
+
   of ukWalkDropoff:
     if task.targetChest.isNone:
       planUpkeepStep(task, view)
@@ -577,6 +886,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ukWalkWithdrawSign:
     if task.withdrawQueue.len == 0:
       if task.craftQueue.len > 0: task.upkeepPhase = ukFindTable
+      elif task.upkeepNeedEquip: task.upkeepPhase = ukEquipGear
       else: planUpkeepStep(task, view)
       return
     let w = task.withdrawQueue[0]
@@ -589,6 +899,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ukWithdrawSign:
     if task.withdrawQueue.len == 0:
       if task.craftQueue.len > 0: task.upkeepPhase = ukFindTable
+      elif task.upkeepNeedEquip: task.upkeepPhase = ukEquipGear
       else: planUpkeepStep(task, view)
       return
     let w = task.withdrawQueue[0]
@@ -604,19 +915,24 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ukWalkTable:
     if task.tablePos.isNone:
       task.craftQueue.setLen(0)
-      planUpkeepStep(task, view)
+      if task.upkeepNeedEquip: task.upkeepPhase = ukEquipGear
+      else: planUpkeepStep(task, view)
       return
     let tp = task.tablePos.get()
     let d = dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
-    if d <= 3.8 or stepNav(view, task.nav, input, outQuery):
+    if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
       task.upkeepPhase = ukCraftSign
     elif task.nav.failed:
       task.craftQueue.setLen(0)
-      planUpkeepStep(task, view)
+      if task.upkeepNeedEquip: task.upkeepPhase = ukEquipGear
+      else: planUpkeepStep(task, view)
 
   of ukCraftSign:
     if task.craftQueue.len == 0:
-      planUpkeepStep(task, view)
+      if task.upkeepNeedEquip:
+        task.upkeepPhase = ukEquipGear
+      else:
+        planUpkeepStep(task, view)
       return
     let step = task.craftQueue[0]
     let id = itemIds.getOrDefault(step.item, 0)
@@ -708,6 +1024,17 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.craftItem = id
       task.upkeepDoneNotes.add &"crafted replacement {task.targetItem}"
     planUpkeepStep(task, view)
+
+  of ukEquipGear:
+    let req = %*{
+      "action": "equipArmor",
+      "x": floor(view.x).int, "y": floor(view.y).int, "z": floor(view.z).int,
+      "preferGold": view.nonOverworld
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of ukEquipShieldGear:
+    outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $(%*{"item": "shield"}), radius: 0))
 
   of ukWalkCloseDoor:
     let dp = task.targetPos

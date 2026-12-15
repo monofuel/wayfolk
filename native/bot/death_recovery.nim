@@ -338,8 +338,10 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
 
     var bestDrop: Option[DropInfo]
     var bestScore = 15.0
+    let p = task.deathPos
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
+      if dist2(d.x, d.z, p.x.float64 + 0.5, p.z.float64 + 0.5) > 9.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp in task.clearCells: continue
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
@@ -351,7 +353,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
         bestScore = dist + bias
         bestDrop = some(d)
 
-    if bestDrop.isSome and task.pickupTicks < 220:
+    if bestDrop.isSome and task.pickupTicks < 140:
       let d = bestDrop.get()
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp != task.targetPos:
@@ -365,7 +367,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
           input.jump = true
         inc task.chopTicks
-        if task.chopTicks > 45:
+        if task.chopTicks > 35:
           task.clearCells.add dp
           task.chopTicks = 0
           task.nav.radius = 0
@@ -376,14 +378,13 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
         task.nav.radius = 0
-      elif task.nav.failed or task.chopTicks > 65:
+      elif task.nav.failed or task.chopTicks > 40:
         task.clearCells.add dp
         task.chopTicks = 0
         task.nav.radius = 0
       return
 
     # If we arrived after a flank lure and haven't actually reached deathPos yet, walk directly onto deathPos first!
-    let p = task.deathPos
     let dToDeath = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
     if dToDeath > 2.5 and task.pickupTicks < 180:
       if dist2(task.nav.targetX, task.nav.targetZ, p.x.float64 + 0.5, p.z.float64 + 0.5) > 1.5 or task.nav.radius == 0:
@@ -965,8 +966,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       let item = task.salvageItems[0]
       let reserve =
         if task.salvageCenter.isNone: 0
-        elif item in ["dirt", "cobblestone"]: 24
-        elif item.endsWith("_planks"): 16
+        elif item in ["dirt", "cobblestone"]: 40
+        elif item.endsWith("_planks"): 24
         else: 0
       let toDrop = view.countCarried(item) - max(reserve, task.barterStartItems.getOrDefault(item))
       if toDrop <= 0:

@@ -1,7 +1,7 @@
 ## RPG Party Mode coordinator (docs/party.md).
 ## Keeps the companion anchored to a party leader in non-blocking shoulder formation
-## while executing role-specific co-op behaviors:
-## - vanguard: armor/shield ready, intercepts hostiles threatening leader or self
+## while executing role-specific co-op behaviors with full Wave 1-3 combat standards:
+## - vanguard: armor/shield/bow ready, intercepts hostiles & creepers threatening leader or self
 ## - scout: auto-torches dark blockLight==0 areas, flags & assists with ores
 ## - quartermaster: sweeps nearby drops and carries spare supplies
 ## - buddy: balanced co-op partner (defend, torch dark caves, mine exposed target ores, sweep drops)
@@ -13,8 +13,9 @@ import
 const
   PartyWeapons = [
     "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
-    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe"
+    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
   ]
+  PartyArrowItems = ["arrow", "spectral_arrow", "tipped_arrow"]
   PartySafeFoods = [
     "enchanted_golden_apple", "golden_apple", "golden_carrot", "cooked_beef", "cooked_porkchop",
     "cooked_mutton", "cooked_salmon", "cooked_cod", "cooked_chicken", "baked_potato", "bread"
@@ -23,6 +24,7 @@ const
   PartyLeashDist = 11.0
   PartyFormationMin = 3.2
   PartyFormationMax = 5.2
+  PartyRetreatHealth = 6.0
 
 proc normalizePartyRole*(raw: string): string =
   ## Map friendly role names to canonical party roles (vanguard, scout, quartermaster, buddy).
@@ -70,6 +72,38 @@ proc findPartyWeapon(view: ActorView): int =
     if s >= 0: return s
   -1
 
+proc partyWeaponCooldownTicks(view: ActorView): int64 =
+  ## Full vanilla 1.20.1 attack recharge duration (in ticks) for the held/best carried weapon.
+  var held = ""
+  for e in view.inventory:
+    if e.slot == view.selectedSlot:
+      held = e.item
+      break
+  if held == "":
+    let s = findPartyWeapon(view)
+    if s >= 0:
+      for e in view.inventory:
+        if e.slot == s:
+          held = e.item
+          break
+  if held.endsWith("_sword"): 13
+  elif held in ["wooden_axe", "stone_axe"]: 25
+  elif held == "iron_axe": 23
+  elif held.endsWith("_axe"): 20
+  elif held == "trident": 19
+  else: 6
+
+proc hasPartyBowAndArrows(view: ActorView): bool =
+  ## True when carrying a bow and at least one arrow.
+  if view.findSlot("bow") < 0: return false
+  for a in PartyArrowItems:
+    if view.findSlot(a) >= 0: return true
+  false
+
+proc isPartyArmed(view: ActorView): bool =
+  ## True when carrying a melee weapon or bow with arrows.
+  findPartyWeapon(view) >= 0 or hasPartyBowAndArrows(view)
+
 proc hasPartyArmor(view: ActorView): bool =
   ## True when carrying unequipped armor in main inventory.
   for e in view.inventory:
@@ -83,12 +117,105 @@ proc hasPartyFood(view: ActorView): bool =
     if view.findSlot(f) >= 0: return true
   false
 
+proc partyAimY(t: HostileEntry): float64 =
+  ## Aim cleanly at center-mass for standard mobs, tiny Baby Zombies, Cave Spiders (0.5), and Vexes (0.8).
+  let h = if t.height > 0.1: t.height else: (if t.baby: 0.98 else: 1.8)
+  t.y + max(0.28, h * 0.55)
+
+proc isPartyShieldUseful(t: HostileEntry): bool =
+  ## True when offhand shield blocks this hostile's attacks (never against axe wielders, Witches, or Evokers).
+  t.ranged and not t.axeWielder and t.kind != "witch" and t.kind != "evoker"
+
 proc findLeader(view: ActorView, leaderName: string): Option[PlayerInfo] =
   ## Locate the party leader among nearby players (or fall back to the first player if unspecified).
   for p in view.players:
     if leaderName == "" or p.name.cmpIgnoreCase(leaderName) == 0:
       return some(p)
   none(PlayerInfo)
+
+proc choosePartyRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
+  ## Pick the safest retreat yaw aligned with (wantX, wantZ) using the local 8-way terrain grid.
+  var dx = wantX
+  var dz = wantZ
+  if view.nearLava:
+    dx += view.lavaRepelX * 2.5
+    dz += view.lavaRepelZ * 2.5
+  if abs(dx) + abs(dz) < 0.05:
+    dx = 1.0
+    dz = 0.0
+  let norm = hypot(dx, dz)
+  dx /= norm
+  dz /= norm
+
+  const compassDirs = [
+    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+  ]
+  if view.safeDirMask != 0'u8:
+    var bestDot = 0.15
+    var bestX = dx
+    var bestZ = dz
+    for i, d in compassDirs:
+      if (view.safeDirMask and (1'u8 shl i)) == 0'u8: continue
+      let score = d[0] * dx + d[1] * dz
+      if score > bestDot:
+        bestDot = score
+        bestX = d[0]
+        bestZ = d[1]
+    if bestDot > 0.15:
+      return radToDeg(arctan2(-bestX, bestZ)).float32
+  radToDeg(arctan2(-dx, dz)).float32
+
+proc partyCreeperEscapeVec(view: ActorView, cx, cz: float64, leaderOpt: Option[PlayerInfo]): tuple[x, z: float64] =
+  ## Compute an escape direction away from a creeper AND away from both the party leader and structures.
+  var awayX = view.x - cx
+  var awayZ = view.z - cz
+  if abs(awayX) + abs(awayZ) < 0.05:
+    awayX = 1.0
+    awayZ = 0.0
+  else:
+    let n = hypot(awayX, awayZ)
+    awayX /= n
+    awayZ /= n
+
+  # Never drag a creeper into the party leader!
+  if leaderOpt.isSome:
+    let lp = leaderOpt.get()
+    let lx = view.x - lp.x
+    let lz = view.z - lp.z
+    let ln = hypot(lx, lz)
+    if ln > 0.05 and ln <= 14.0:
+      let ux = lx / ln
+      let uz = lz / ln
+      let align = awayX * ux + awayZ * uz
+      if align < -0.25:
+        # Bot is between creeper and leader: peel perpendicularly so the creeper is lured away from both!
+        let px = -awayZ
+        let pz = awayX
+        let side = if (px * ux + pz * uz) >= 0.0: 1.0 else: -1.0
+        awayX = awayX * 0.4 + px * side * 1.1
+        awayZ = awayZ * 0.4 + pz * side * 1.1
+      else:
+        awayX = awayX * 1.3 + ux * 0.85
+        awayZ = awayZ * 1.3 + uz * 0.85
+
+  # Also steer clear of base structures/chests.
+  if view.nearStructure:
+    let sn = hypot(view.structDx, view.structDz)
+    if sn > 0.05:
+      let sx = -view.structDx / sn
+      let sz = -view.structDz / sn
+      let align = awayX * sx + awayZ * sz
+      if align < -0.35:
+        let px = -awayZ
+        let pz = awayX
+        awayX = awayX * 0.45 + px * 0.9
+        awayZ = awayZ * 0.45 + pz * 0.9
+      else:
+        awayX = awayX * 1.3 + sx * 0.8
+        awayZ = awayZ * 1.3 + sz * 0.8
+
+  (awayX, awayZ)
 
 proc startParty*(task: var BotTask, view: ActorView, leader: string, role = "buddy",
     goal = "escort", oreTarget = "", recipient = "") =
@@ -115,8 +242,15 @@ proc startParty*(task: var BotTask, view: ActorView, leader: string, role = "bud
     partyLastPollTick: view.tick - 100,
     partyLastTorchTick: view.tick - 100,
     partyLastOreScanTick: view.tick - 100,
+    partyLastAttackTick: view.tick - 30,
+    partyLastShotTick: view.tick - 30,
+    partyCreeperWarnTick: view.tick - 300,
     partyBlockLight: 15,
     partySkyLight: 15,
+    partyAttackCharge: 1.0,
+    partyHealth: view.health.float64,
+    partyHasBow: hasPartyBowAndArrows(view),
+    partyUnarmed: not isPartyArmed(view),
     replyRecipient: recipient
   )
 
@@ -133,8 +267,45 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     else:
       task.partyPhase = ptPoll
 
-  of ptEquipShield, ptEatFood:
-    task.partyPhase = ptFollowLeader
+  of ptEquipShield:
+    task.partyPhase = ptPoll
+
+  of ptDrinkMilk:
+    task.partyPoisoned = false
+    task.partyPhase = ptPoll
+
+  of ptEatFood:
+    task.partyPhase = ptPoll
+
+  of ptRaiseShield:
+    try:
+      let doc = parseJson(reply)
+      task.partyShieldRaised = doc{"usingItem"}.getBool(false) or doc{"blocking"}.getBool(false)
+      task.partyShieldCooldown = doc{"cooldown"}.getBool(false)
+    except CatchableError:
+      discard
+    if task.partyTargetMob.kind == "creeper":
+      task.partyPhase = ptKiteCreeper
+    elif task.partyTargetMob.id > 0 and task.partyTargetMob.distance <= 2.9 and task.partyTargetMob.visible:
+      task.partyPhase = ptAttackMob
+    elif task.partyTargetMob.id > 0:
+      task.partyPhase = ptEngageMob
+    else:
+      task.partyPhase = ptPoll
+
+  of ptLowerShield:
+    task.partyShieldRaised = false
+    task.partyPhase = ptPoll
+
+  of ptShootBow:
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool(false) and doc{"fired"}.getBool(false):
+        inc task.partyHits
+    except CatchableError:
+      discard
+    task.partyLastShotTick = view.tick
+    task.partyPhase = ptPoll
 
   of ptPlaceTorch:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -174,15 +345,27 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyPhase = ptFollowLeader
 
   of ptAttackMob:
+    var performed = false
+    var alive = true
     try:
       let doc = parseJson(reply)
-      if doc{"ok"}.getBool() and doc{"performed"}.getBool(false) and not doc{"alive"}.getBool(true):
-        inc task.partyMobsDefeated
-        task.partyTargetMob = HostileEntry()
+      task.partyAttackCharge = doc{"attackCharge"}.getFloat(0.0)
+      if doc{"ok"}.getBool() and doc{"performed"}.getBool(false):
+        performed = true
+        inc task.partyHits
+        task.partyLastAttackTick = view.tick
+        alive = doc{"alive"}.getBool(true)
+        if not alive:
+          inc task.partyMobsDefeated
+          task.partyTargetMob = HostileEntry()
     except CatchableError:
       discard
     task.partyLastPollTick = view.tick
-    task.partyPhase = ptPoll
+    if performed and alive and isPartyShieldUseful(task.partyTargetMob) and
+        view.hasShieldOffhand and not task.partyShieldCooldown:
+      task.partyPhase = ptRaiseShield
+    else:
+      task.partyPhase = ptPoll
 
   of ptPoll:
     task.partyLastPollTick = view.tick
@@ -190,12 +373,20 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     var hp = view.health.float64
     var bestMob = HostileEntry()
     var bestMobScore = 1e18
+    var creeperNearLeader = false
     let leaderOpt = findLeader(view, task.partyLeader)
-    let combatRadius = if task.partyRole == "vanguard": 12.0 else: 9.0
+    let combatRadius = if task.partyRole == "vanguard": 14.0 else: 10.0
+    task.partyHasBow = hasPartyBowAndArrows(view)
+    task.partyUnarmed = not isPartyArmed(view)
     try:
       let doc = parseJson(reply)
       hp = doc{"health"}.getFloat(hp)
       food = doc{"food"}.getInt(20)
+      task.partyHealth = hp
+      task.partyAttackCharge = doc{"attackCharge"}.getFloat(1.0)
+      task.partyPoisoned = doc{"poisoned"}.getBool(false)
+      task.partyShieldCooldown = doc{"shieldCooldown"}.getBool(false)
+      task.partyShieldRaised = doc{"shieldBlocking"}.getBool(false) or doc{"usingItem"}.getBool(false)
       task.partyBlockLight = doc{"blockLight"}.getInt(15)
       task.partySkyLight = doc{"skyLight"}.getInt(15)
       task.partyIsNight = doc{"isNight"}.getBool(false)
@@ -212,44 +403,138 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           else: dBot
           let targetingLeader = row{"targetingPlayer"}.getBool(false) or
             (leaderOpt.isSome and row{"target"}.getInt(0) == leaderOpt.get().id.int)
+          let visible = row{"visible"}.getBool(false)
+          let swelling = row{"swelling"}.getBool(false)
           if dBot > combatRadius and dLeader > combatRadius and not targetingLeader: continue
-          # Never walk directly into a creeper to melee it—keep safe distance.
-          if kind == "creeper": continue
+
           var score = min(dBot, dLeader)
-          if targetingLeader: score -= 6.0
+          if kind == "creeper":
+            if targetingLeader or dLeader <= 10.0 or swelling:
+              creeperNearLeader = true
+            if swelling or dBot <= 8.5 or dLeader <= 8.5:
+              score -= 12.0
+            elif task.partyHasBow and visible and dBot <= 14.5:
+              score -= 5.0
+            elif not targetingLeader and dBot > 9.5 and dLeader > 9.5:
+              # Distant creeper with no bow: keep clear rather than walking into it.
+              continue
+          else:
+            if targetingLeader: score -= 8.0
+            if kind == "evoker": score -= 4.0
+            elif kind == "witch": score -= 3.0
+            elif kind == "vex": score += 3.0
+
           if score < bestMobScore:
             bestMobScore = score
             bestMob = HostileEntry(
               id: row{"id"}.getInt(), kind: kind,
               x: hx, y: hy, z: hz, distance: dBot,
-              visible: row{"visible"}.getBool(false),
-              swelling: row{"swelling"}.getBool(false),
+              height: row{"height"}.getFloat(1.8),
+              visible: visible,
+              baby: row{"baby"}.getBool(false),
+              flying: row{"flying"}.getBool(false),
+              inWater: row{"inWater"}.getBool(false),
+              swelling: swelling,
               ranged: row{"ranged"}.getBool(false),
               axeWielder: row{"axeWielder"}.getBool(false),
-              targetingMe: row{"targetingMe"}.getBool(false)
+              targetingMe: row{"targetingMe"}.getBool(false),
+              neutral: row{"neutral"}.getBool(false)
             )
     except CatchableError:
       discard
 
-    # 1. Auto-eat if hurt or hungry.
+    # 1. Clear poison/wither with a carried milk bucket immediately.
+    if task.partyPoisoned and view.findSlot("milk_bucket") >= 0:
+      task.status = "drinking milk to clear poison"
+      task.partyPhase = ptDrinkMilk
+      return
+
+    # 2. Auto-eat if hurt, poisoned, or hungry.
     if (hp <= 10.0 and (view.findSlot("golden_apple") >= 0 or view.findSlot("enchanted_golden_apple") >= 0)) or
-        ((food <= 16 or (hp < 16.0 and food < 20)) and hasPartyFood(view)):
+        ((food <= 16 or ((hp < 16.0 or task.partyPoisoned) and food < 20)) and hasPartyFood(view)):
       task.eatPrefer = if hp <= 10.0: "golden_apple" else: ""
       task.partyPhase = ptEatFood
       return
 
-    # 2. Defend the party leader (or self) from nearby attackable hostiles.
+    # 3. Defend the party leader (or self) from nearby attackable hostiles including creepers.
     if bestMob.id > 0:
       task.partyTargetMob = bestMob
+      # 3a. Creeper handling: shoot from safe range (>= 7.0) with bow+arrows, or kite away from leader & structures!
+      if bestMob.kind == "creeper":
+        let warnPrefix = if creeperNearLeader: &"WARNING: creeper near {task.partyLeader}! " else: ""
+        if bestMob.swelling or bestMob.distance < 7.0:
+          task.partyRetreatTicks = 0
+          task.status = warnPrefix & &"kiting creeper clear of {task.partyLeader}"
+          task.partyPhase = ptKiteCreeper
+          return
+        elif task.partyHasBow and bestMob.visible and bestMob.distance >= 7.0:
+          if view.tick - task.partyLastShotTick >= 16:
+            task.status = warnPrefix & "shooting creeper from safe distance"
+            task.partyPhase = ptShootBow
+            return
+          else:
+            task.partyRetreatTicks = 0
+            task.status = warnPrefix & "holding range to shoot creeper"
+            task.partyPhase = ptKiteCreeper
+            return
+        else:
+          task.partyRetreatTicks = 0
+          task.status = warnPrefix & &"luring creeper away from {task.partyLeader}"
+          task.partyPhase = ptKiteCreeper
+          return
+
+      # 3b. Gear-aware tactical retreat when unarmed or critically injured.
+      if task.partyUnarmed or hp <= PartyRetreatHealth:
+        task.partyRetreatTicks = 0
+        task.status = if task.partyUnarmed: &"retreating unarmed from {bestMob.kind}"
+          else: &"tactical retreat from {bestMob.kind} (low HP)"
+        task.partyPhase = ptRetreat
+        return
+
+      # 3c. Bow shot on open-range or flying non-Enderman threats when bow+arrows carried.
+      let bowRange = if bestMob.kind in ["ghast", "phantom"]: 3.0
+        elif bestMob.kind == "drowned" and bestMob.ranged: 5.0
+        else: 7.0
+      if task.partyHasBow and bestMob.visible and bestMob.kind != "enderman" and
+          (bestMob.kind == "ghast" or bestMob.distance >= bowRange) and
+          view.tick - task.partyLastShotTick >= 18:
+        task.status = &"shooting {bestMob.kind} to protect {task.partyLeader}"
+        task.partyPhase = ptShootBow
+        return
+
+      # 3d. Lower shield against axe wielders (Vindicators/Piglin Brutes) and Witches.
+      if (bestMob.axeWielder or bestMob.kind == "witch") and (task.partyShieldRaised or view.shieldBlocking):
+        task.partyPhase = ptLowerShield
+        return
+
+      # 3e. Raise offhand shield while closing or recharging against ranged mobs (Skeleton/Stray/Pillager/Trident Drowned).
+      let cooldownReady = (view.tick - task.partyLastAttackTick >= partyWeaponCooldownTicks(view)) and
+        task.partyAttackCharge >= 0.9
+      if isPartyShieldUseful(bestMob) and view.hasShieldOffhand and
+          not task.partyShieldCooldown and not view.shieldBlocking and
+          (bestMob.distance > 2.9 or not bestMob.visible or not cooldownReady):
+        task.status = &"blocking {bestMob.kind} with shield"
+        task.partyPhase = ptRaiseShield
+        return
+
+      # 3f. Engage via A* pathfinding or land full-charge melee strikes.
+      let reach = if bestMob.kind in ["phantom", "vex", "drowned"]: 3.1 else: 2.9
       task.status = &"defending {task.partyLeader} from {bestMob.kind}"
-      if bestMob.distance <= 2.9 and bestMob.visible:
+      if bestMob.distance <= reach and bestMob.visible:
         task.partyPhase = ptAttackMob
       else:
-        task.nav = initNav(bestMob.x, bestMob.y, bestMob.z, 2.2)
+        if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, bestMob.x, bestMob.z) > 1.5:
+          task.nav = initNav(bestMob.x, bestMob.y, bestMob.z, 1.4)
         task.partyPhase = ptEngageMob
       return
 
-    # 3. Auto-torch dark cave/night spots (blockLight == 0 -> Overworld mob spawn threshold).
+    # Lower shield once threats are clear.
+    if task.partyShieldRaised or view.shieldBlocking:
+      task.partyTargetMob = HostileEntry()
+      task.partyPhase = ptLowerShield
+      return
+
+    # 4. Auto-torch dark cave/night spots (blockLight == 0 -> Overworld mob spawn threshold).
     let wantsTorch = task.partyRole in ["scout", "buddy"] or task.partyGoal in ["mine_assist", "explore"]
     let isDarkHere = task.partyBlockLight == 0 and (task.partySkyLight <= 7 or task.partyIsNight)
     if wantsTorch and isDarkHere and view.countCarried("torch") > 0 and view.onGround and
@@ -258,7 +543,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyPhase = ptPlaceTorch
       return
 
-    # 4. Mine exposed target ore within leader leash when in mine_assist mode.
+    # 5. Mine exposed target ore within leader leash when in mine_assist mode.
     if task.partyGoal == "mine_assist" and task.partyOreTarget != "" and
         view.tick - task.partyLastOreScanTick >= 50:
       task.partyPhase = ptScanOre
@@ -276,6 +561,7 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
   if task.waitingQueryId != 0: return
   if view.headInWater or view.inWater:
     input.jump = true
+
   # Emergency lava flee always wins.
   if view.inLava:
     let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: 1.0
@@ -285,11 +571,31 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.sprint = true
     input.jump = true
     return
-  # Emergency creeper backoff so we don't trigger a blast next to our leader.
+
+  # Emergency 20 Hz swelling-creeper reflex: steer clear of creeper, party leader, and structures!
   if view.threatCreeperSwelling and view.threatDist <= 6.5'f32:
-    input.yaw = radToDeg(arctan2(view.threatDx.float64, -view.threatDz.float64)).float32
+    let cx = view.x + view.threatDx.float64
+    let cz = view.z + view.threatDz.float64
+    if view.shieldBlocking and view.threatDist <= 5.0'f32:
+      aimAt(view, cx, view.y + 1.0, cz, input)
+      input.forward = -0.5'f32
+      input.sprint = false
+      return
+    if view.threatDist <= 4.2'f32 and view.blocked and view.hasShieldOffhand and not task.partyShieldCooldown:
+      task.partyTargetMob = HostileEntry(
+        id: view.threatId.int, kind: "creeper", x: cx, y: view.y, z: cz,
+        distance: view.threatDist.float64, height: 1.7, swelling: true
+      )
+      aimAt(view, cx, view.y + 1.0, cz, input)
+      task.partyPhase = ptRaiseShield
+      return
+    let esc = partyCreeperEscapeVec(view, cx, cz, findLeader(view, task.partyLeader))
+    input.yaw = choosePartyRetreatYaw(view, esc.x, esc.z)
+    input.pitch = 0'f32
     input.forward = 1.0'f32
     input.sprint = true
+    if view.blocked and view.onGround:
+      input.jump = true
     return
 
   case task.partyPhase
@@ -307,9 +613,77 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ptPoll:
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
 
+  of ptDrinkMilk:
+    outQuery = some(BotQueryReq(kind: "drinkMilk", payload: "{}", radius: 0))
+
   of ptEatFood:
     let req = if task.eatPrefer != "": %*{"prefer": task.eatPrefer} else: %*{}
     outQuery = some(BotQueryReq(kind: "eatFood", payload: $req, radius: 0))
+
+  of ptRaiseShield:
+    if view.threatCreeper and task.partyTargetMob.kind == "creeper":
+      aimAt(view, view.x + view.threatDx.float64, view.y + 1.0, view.z + view.threatDz.float64, input)
+    elif task.partyTargetMob.id > 0:
+      aimAt(view, task.partyTargetMob.x, partyAimY(task.partyTargetMob), task.partyTargetMob.z, input)
+    outQuery = some(BotQueryReq(kind: "raiseShield", payload: $(%*{"raise": true}), radius: 0))
+
+  of ptLowerShield:
+    outQuery = some(BotQueryReq(kind: "raiseShield", payload: $(%*{"raise": false}), radius: 0))
+
+  of ptShootBow:
+    let m = task.partyTargetMob
+    aimAt(view, m.x, partyAimY(m), m.z, input)
+    outQuery = some(BotQueryReq(kind: "shootBow", payload: $(%*{"id": m.id, "charge": 20}), radius: 0))
+
+  of ptKiteCreeper:
+    inc task.partyRetreatTicks
+    let cx = if view.threatCreeper: view.x + view.threatDx.float64 else: task.partyTargetMob.x
+    let cy = (if view.threatCreeper: view.y else: task.partyTargetMob.y) + 1.0
+    let cz = if view.threatCreeper: view.z + view.threatDz.float64 else: task.partyTargetMob.z
+    let liveDist = if view.threatCreeper: view.threatDist.float64 else: dist2(view.x, view.z, cx, cz)
+
+    if view.shieldBlocking:
+      if view.threatCreeperSwelling and liveDist <= 5.5:
+        aimAt(view, cx, cy, cz, input)
+        input.forward = -0.5'f32
+        input.sprint = false
+        return
+      task.partyPhase = ptLowerShield
+      return
+    if view.threatCreeperSwelling and liveDist <= 4.5 and (view.blocked or task.partyRetreatTicks >= 12) and
+        view.hasShieldOffhand and not task.partyShieldCooldown:
+      aimAt(view, cx, cy, cz, input)
+      task.partyPhase = ptRaiseShield
+      return
+
+    let esc = partyCreeperEscapeVec(view, cx, cz, findLeader(view, task.partyLeader))
+    input.yaw = choosePartyRetreatYaw(view, esc.x, esc.z)
+    input.pitch = 0'f32
+    input.forward = 1.0'f32
+    input.sprint = true
+    if view.blocked and view.onGround:
+      input.jump = true
+
+    # Re-poll promptly once bow shot cooldown is ready at safe range, or after ~18 ticks of kiting.
+    let bowReady = task.partyHasBow and liveDist >= 7.2 and (view.tick - task.partyLastShotTick >= 16)
+    if (bowReady and task.partyRetreatTicks >= 4) or task.partyRetreatTicks >= 18:
+      task.partyRetreatTicks = 0
+      task.partyPhase = ptPoll
+
+  of ptRetreat:
+    inc task.partyRetreatTicks
+    let tx = if view.threatPresent: view.x + view.threatDx.float64 else: task.partyTargetMob.x
+    let tz = if view.threatPresent: view.z + view.threatDz.float64 else: task.partyTargetMob.z
+    let esc = partyCreeperEscapeVec(view, tx, tz, findLeader(view, task.partyLeader))
+    input.yaw = choosePartyRetreatYaw(view, esc.x, esc.z)
+    input.pitch = 0'f32
+    input.forward = 1.0'f32
+    input.sprint = true
+    if view.blocked and view.onGround:
+      input.jump = true
+    if task.partyRetreatTicks >= 24:
+      task.partyRetreatTicks = 0
+      task.partyPhase = ptPoll
 
   of ptPlaceTorch:
     let bx = floor(view.x).int
@@ -384,6 +758,9 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of ptEngageMob:
     let m = task.partyTargetMob
+    if m.kind == "creeper":
+      task.partyPhase = ptKiteCreeper
+      return
     let wep = findPartyWeapon(view)
     if wep >= 0 and wep <= 8 and view.selectedSlot != wep:
       input.selectSlot = wep.int8
@@ -391,17 +768,44 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.swapFrom = wep.int8
       input.swapTo = 0
       return
-    aimAt(view, m.x, m.y + 0.9, m.z, input)
     let d = dist3(view.x, view.y, view.z, m.x, m.y, m.z)
-    if d <= 2.9:
+    let reach = if m.kind in ["phantom", "vex", "drowned"]: 3.05 else: 2.85
+    if d <= reach and m.visible:
       task.partyPhase = ptAttackMob
-    else:
+      return
+
+    # Route cleanly around cave walls, cobble pillars, and doorways with real A* stepNav!
+    let needNav = (not m.flying) and ((not m.visible) or view.blocked or d > 5.5)
+    var directApproach = not needNav
+    if needNav:
+      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, m.x, m.z) > 1.5:
+        task.nav = initNav(m.x, m.y, m.z, 1.4)
+      if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+        directApproach = true
+      else:
+        if view.shieldBlocking:
+          input.sprint = false
+        if m.visible and not view.blocked:
+          let navYaw = input.yaw
+          var aimIn = input
+          aimAt(view, m.x, partyAimY(m), m.z, aimIn)
+          var diff = abs(aimIn.yaw - navYaw)
+          if diff > 180.0'f32: diff = 360.0'f32 - diff
+          if d <= 3.5 or (view.shieldBlocking and diff <= 55.0'f32):
+            input.yaw = aimIn.yaw
+            input.pitch = aimIn.pitch
+    if directApproach:
+      aimAt(view, m.x, partyAimY(m), m.z, input)
       input.forward = 1.0'f32
-      input.sprint = d > 4.0
-      if view.blocked and view.onGround:
+      input.sprint = d > 3.5 and not view.shieldBlocking
+      if m.kind == "evoker" and d > 4.5:
+        input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
+      if (view.blocked and view.onGround) or view.inWater:
         input.jump = true
-      if view.tick - task.partyLastPollTick >= 8:
-        task.partyPhase = ptPoll
+
+    let pollInterval = if m.flying: 4 else: 8
+    if not task.nav.waitingPath and view.tick - task.partyLastPollTick >= pollInterval:
+      task.partyPhase = ptPoll
 
   of ptAttackMob:
     let m = task.partyTargetMob
@@ -412,18 +816,40 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.swapFrom = wep.int8
       input.swapTo = 0
       return
-    aimAt(view, m.x, m.y + 0.9, m.z, input)
+    aimAt(view, m.x, partyAimY(m), m.z, input)
     let d = dist3(view.x, view.y, view.z, m.x, m.y, m.z)
-    if d > 3.1:
+    let maxAttackDist = if m.kind in ["phantom", "vex", "drowned"]: 3.15 else: 2.95
+    if d > maxAttackDist or not m.visible:
       task.partyPhase = ptEngageMob
       return
-    if view.tick - task.partyLastPollTick < 5:
+
+    let ticksSince = view.tick - task.partyLastAttackTick
+    let needTicks = partyWeaponCooldownTicks(view)
+    if ticksSince < needTicks or task.partyAttackCharge < 0.9:
+      # Full-charge melee cadence: raise shield against ranged threats or space cleanly against melee/cave spiders.
+      if isPartyShieldUseful(m) and view.hasShieldOffhand and
+          not task.partyShieldCooldown and not view.shieldBlocking:
+        task.partyPhase = ptRaiseShield
+        return
+      if not view.inWater:
+        let idealMin =
+          if m.kind in ["witch", "evoker"]: 1.65
+          elif m.baby or m.kind == "cave_spider": 2.45
+          else: 2.15
+        if d < idealMin:
+          input.forward = -0.85'f32
+          input.strafe = if (task.partyHits mod 2) == 0: 0.45'f32 else: -0.45'f32
+        elif d > 2.65:
+          input.forward = 0.65'f32
+      if view.tick - task.partyLastPollTick >= 5 or (ticksSince >= needTicks and view.tick - task.partyLastPollTick >= 2):
+        task.partyPhase = ptPoll
       return
+
     outQuery = some(BotQueryReq(kind: "attackEntity", payload: $(%*{"id": m.id}), radius: 0))
 
   of ptFollowLeader:
     # Periodic poll for leader threats, blockLight==0 torching, food, and mine_assist ore scans.
-    let pollInterval = if task.partyRole == "vanguard" or view.threatPresent: 12 else: 24
+    let pollInterval = if task.partyRole == "vanguard" or view.threatPresent: 10 else: 20
     if view.tick - task.partyLastPollTick >= pollInterval:
       task.partyPhase = ptPoll
       return

@@ -35,6 +35,7 @@ public final class WayfolkSurvivalSkillsTests {
 
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
+        server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, server);
         Folks.despawn(server, name);
         if (!Folks.spawn(server, name)) {
             helper.fail("failed to spawn " + name);
@@ -51,11 +52,30 @@ public final class WayfolkSurvivalSkillsTests {
     }
 
     private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
-        for (int dx = -1; dx < width + 1; dx++) {
-            for (int dz = -1; dz < depth + 1; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+        var level = helper.getLevel();
+        for (int dx = -2; dx <= width + 1; dx++) {
+            for (int dz = -2; dz <= depth + 1; dz++) {
+                boolean rim = (dx == -2 || dx == width + 1 || dz == -2 || dz == depth + 1);
+                if (rim) {
+                    for (int dy = -1; dy <= 5; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty()
+                                || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 for (int dy = 0; dy < 5; dy++) {
-                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                BlockPos cap = origin.offset(dx, 5, dz);
+                var capSt = level.getBlockState(cap);
+                if (!capSt.getFluidState().isEmpty()
+                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }
@@ -352,12 +372,31 @@ public final class WayfolkSurvivalSkillsTests {
 
     @GameTest(template = "empty16", batch = "skills_door_iron", timeoutTicks = 200)
     public static void openIronDoorWithButton(GameTestHelper helper) {
+        var level = helper.getLevel();
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
-        for (int dx = 0; dx <= 8; dx++) {
-            for (int dz = 0; dz <= 6; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+        for (int dx = -1; dx <= 9; dx++) {
+            for (int dz = -1; dz <= 7; dz++) {
+                boolean rim = (dx == -1 || dx == 9 || dz == -1 || dz == 7);
+                if (rim) {
+                    for (int dy = -1; dy <= 5; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty()
+                                || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
                 for (int dy = 0; dy <= 4; dy++) {
-                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                BlockPos cap = origin.offset(dx, 5, dz);
+                var capSt = level.getBlockState(cap);
+                if (!capSt.getFluidState().isEmpty()
+                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }

@@ -8,12 +8,16 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Blaze;
+import net.minecraft.world.entity.monster.CaveSpider;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
@@ -25,6 +29,7 @@ import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -86,6 +91,13 @@ public final class WayfolkEndgameTests {
                     level.setBlock(cap, floor.defaultBlockState(), 3);
                 }
             }
+        }
+        // Discard any stray world-gen items (e.g. mineshaft rails/torches/chests) dropped while carving the arena.
+        var box = new net.minecraft.world.phys.AABB(
+            origin.getX() - 4, origin.getY() - 3, origin.getZ() - 4,
+            origin.getX() + w + 5, origin.getY() + 7, origin.getZ() + d + 5);
+        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box)) {
+            item.discard();
         }
     }
 
@@ -862,6 +874,209 @@ public final class WayfolkEndgameTests {
             } else if (ticks[0] > 200) {
                 Folks.despawn(helper.getLevel().getServer(), "BaseLightBot");
                 helper.fail("light_base did not place any torches in dark room (torches=" + torches + ")");
+            }
+        });
+    }
+
+    /**
+     * Party Mode (Wave 4 Vanguard): live Creeper + live Skeleton targeting party leader in Difficulty.NORMAL.
+     * Verifies Vanguard shoots/kites the Creeper with zero detonation near leader/structure, blocks Skeleton arrows
+     * with offhand shield, kills both threats cleanly, and keeps both leader and guard alive.
+     */
+    @GameTest(template = "empty32x16", batch = "party_vanguard_creeper", timeoutTicks = 600)
+    public static void partyVanguardDefendsPlayerFromCreeperAndSkeleton(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var level = helper.getLevel();
+        var prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 4));
+        walledArena(helper, origin, 18, 14, Blocks.STONE_BRICKS);
+
+        // Small base outpost wall & chest right next to the party leader to verify zero creeper blast damage.
+        BlockPos chestPos = origin.offset(1, 0, 6);
+        BlockPos wallPos1 = origin.offset(1, 0, 5);
+        BlockPos wallPos2 = origin.offset(1, 0, 7);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(wallPos1, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+        level.setBlock(wallPos2, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+
+        FolkPlayer leader = spawnAt(helper, "PartyLeader", origin.offset(2, 0, 7));
+        FolkPlayer guard = spawnAt(helper, "VanguardHero", origin.offset(5, 0, 7));
+        if (leader == null || guard == null) {
+            Folks.despawn(server, "PartyLeader");
+            Folks.despawn(server, "VanguardHero");
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        leader.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        leader.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        leader.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        leader.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        guard.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        guard.getInventory().add(new ItemStack(Items.BOW, 1));
+        guard.getInventory().add(new ItemStack(Items.ARROW, 24));
+        guard.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        guard.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        guard.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        guard.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        guard.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        guard.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Creeper creeper = EntityType.CREEPER.create(level);
+        creeper.setPos(origin.getX() + 14.5, origin.getY(), origin.getZ() + 6.5);
+        creeper.setTarget(leader);
+        level.addFreshEntity(creeper);
+
+        Skeleton skeleton = EntityType.SKELETON.create(level);
+        skeleton.setPos(origin.getX() + 13.5, origin.getY(), origin.getZ() + 9.5);
+        skeleton.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        skeleton.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        skeleton.setTarget(leader);
+        level.addFreshEntity(skeleton);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua("PartyLeader", "return bot.stay()");
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua("VanguardHero", "return bot.join_party('PartyLeader', 'vanguard', 'escort')");
+        });
+
+        final int[] ticks = {0};
+        final boolean[] sawShield = {false};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            if (guard.isBlocking() || guard.isUsingItem()) sawShield[0] = true;
+            boolean blocksIntact = level.getBlockState(chestPos).is(Blocks.CHEST)
+                && level.getBlockState(wallPos1).is(Blocks.OAK_PLANKS)
+                && level.getBlockState(wallPos2).is(Blocks.OAK_PLANKS);
+            if (!blocksIntact) {
+                if (creeper.isAlive()) creeper.discard();
+                if (skeleton.isAlive()) skeleton.discard();
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                Folks.despawn(server, "VanguardHero");
+                Folks.despawn(server, "PartyLeader");
+                server.setDifficulty(prevDiff, true);
+                helper.fail("creeper blew up base blocks near party leader!");
+                return;
+            }
+            if (!creeper.isAlive() && !skeleton.isAlive() && guard.isAlive() && leader.isAlive() && sawShield[0]) {
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                Folks.despawn(server, "VanguardHero");
+                Folks.despawn(server, "PartyLeader");
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 560) {
+                String taskRes = dev.monofuel.wayfolk.nim.Wayfolk.evalLua("VanguardHero", "return bot.task()");
+                boolean cAlive = creeper.isAlive();
+                boolean sAlive = skeleton.isAlive();
+                boolean gAlive = guard.isAlive();
+                boolean lAlive = leader.isAlive();
+                if (cAlive) creeper.discard();
+                if (sAlive) skeleton.discard();
+                if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                Folks.despawn(server, "VanguardHero");
+                Folks.despawn(server, "PartyLeader");
+                server.setDifficulty(prevDiff, true);
+                helper.fail("party vanguard defense failed: creeperAlive=" + cAlive + " skelAlive=" + sAlive
+                    + " guardAlive=" + gAlive + " leaderAlive=" + lAlive
+                    + " sawShield=" + sawShield[0] + " task=" + taskRes);
+            }
+        });
+    }
+
+    /**
+     * Party Mode (Wave 4 Cave Combat): live Cave Spider + live Zombie behind a cobblestone cave divider wall.
+     * Verifies A* obstacle routing around the divider, poison clearing via carried milk_bucket, low-hitbox Cave Spider
+     * targeting, and defeating both hostiles while keeping the party alive.
+     */
+    @GameTest(template = "empty16", batch = "party_cave_poison", timeoutTicks = 600)
+    public static void partyCaveCombatObstaclesAndPoison(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var level = helper.getLevel();
+        var prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        walledArena(helper, origin, 12, 10, Blocks.COBBLESTONE);
+        // Solid cave roof so mobs never burn and ambient lighting matches a real cave.
+        for (int dx = -1; dx <= 12; dx++) {
+            for (int dz = -1; dz <= 10; dz++) {
+                level.setBlock(origin.offset(dx, 4, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        // Cobblestone divider wall across dx=6, dz=0..6 (leaving a 3-block cave passage at dz=7..9).
+        for (int dz = 0; dz <= 6; dz++) {
+            for (int dy = 0; dy < 4; dy++) {
+                level.setBlock(origin.offset(6, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        FolkPlayer leader = spawnAt(helper, "CaveLeader", origin.offset(2, 0, 3));
+        FolkPlayer guard = spawnAt(helper, "CaveGuard", origin.offset(3, 0, 3));
+        if (leader == null || guard == null) {
+            Folks.despawn(server, "CaveLeader");
+            Folks.despawn(server, "CaveGuard");
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        leader.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        leader.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        leader.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        leader.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        guard.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        guard.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        guard.getInventory().add(new ItemStack(Items.MILK_BUCKET, 1));
+        guard.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        guard.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        guard.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        guard.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        guard.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        guard.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        CaveSpider spider = EntityType.CAVE_SPIDER.create(level);
+        spider.setPos(origin.getX() + 9.5, origin.getY(), origin.getZ() + 3.5);
+        spider.setTarget(guard);
+        level.addFreshEntity(spider);
+
+        Zombie zombie = EntityType.ZOMBIE.create(level);
+        zombie.setPos(origin.getX() + 9.5, origin.getY(), origin.getZ() + 5.5);
+        zombie.setTarget(leader);
+        level.addFreshEntity(zombie);
+
+        // Apply Cave Spider poison ambush right as combat starts so milk-drinking is exercised deterministically.
+        final boolean[] sawPoisonCleared = {false};
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua("CaveLeader", "return bot.stay()");
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua("CaveGuard", "return bot.join_party('CaveLeader', 'vanguard', 'escort')");
+            guard.addEffect(new MobEffectInstance(MobEffects.POISON, 240, 0));
+        });
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            if (ticks[0] > 10 && !guard.hasEffect(MobEffects.POISON) && countItem(guard, Items.BUCKET) >= 1) {
+                sawPoisonCleared[0] = true;
+            }
+            if (!spider.isAlive() && !zombie.isAlive() && guard.isAlive() && leader.isAlive() && sawPoisonCleared[0]) {
+                Folks.despawn(server, "CaveGuard");
+                Folks.despawn(server, "CaveLeader");
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] > 560) {
+                String taskRes = dev.monofuel.wayfolk.nim.Wayfolk.evalLua("CaveGuard", "return bot.task()");
+                boolean spAlive = spider.isAlive();
+                boolean zAlive = zombie.isAlive();
+                boolean gAlive = guard.isAlive();
+                boolean lAlive = leader.isAlive();
+                if (spAlive) spider.discard();
+                if (zAlive) zombie.discard();
+                Folks.despawn(server, "CaveGuard");
+                Folks.despawn(server, "CaveLeader");
+                server.setDifficulty(prevDiff, true);
+                helper.fail("party cave combat failed: spiderAlive=" + spAlive + " zombieAlive=" + zAlive
+                    + " poisonCleared=" + sawPoisonCleared[0] + " guardAlive=" + gAlive
+                    + " leaderAlive=" + lAlive + " task=" + taskRes);
             }
         });
     }
