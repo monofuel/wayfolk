@@ -168,18 +168,20 @@ block earlySurvivalAndSttPayloads:
   doAssert "1 block wide and" in dimRes["facts"][0]["fact"].getStr
   doAssert "2 blocks tall" in dimRes["facts"][0]["fact"].getStr
 
-  # 7. House & large_house blueprints have 3-block interior headroom (height 6) and a clear 1x2 doorway.
-  let houseBp = resolveBlueprint("house", "oak")
-  doAssert houseBp.height == 6
-  var hasDoor = false
-  var blockedUpperDoorway = false
-  for c in houseBp.cells:
-    if c.dx == 2 and c.dz == 0 and c.dy == 1 and c.item == "oak_door": hasDoor = true
-    if c.dx == 2 and c.dz == 0 and c.dy == 2: blockedUpperDoorway = true
-  doAssert hasDoor and not blockedUpperDoorway
+  # 7. All core base blueprints have 3-block interior headroom (height 6), a door, and a clear 1x2 doorway.
+  for kind in ["house", "large_house", "crafting_building", "storage_building"]:
+    let bp = resolveBlueprint(kind, "oak")
+    doAssert bp.height == 6, "expected 3-block headroom on " & kind
+    doAssert materialCounts(bp).getOrDefault("oak_door") == 1, "expected mob-proof door on " & kind
+    let doorX = bp.width div 2
+    var hasDoor = false
+    var blockedUpperDoorway = false
+    for c in bp.cells:
+      if c.dx == doorX and c.dz == 0 and c.dy == 1 and c.item == "oak_door": hasDoor = true
+      if c.dx == doorX and c.dz == 0 and c.dy == 2: blockedUpperDoorway = true
+    doAssert hasDoor and not blockedUpperDoorway, "doorway check failed on " & kind
   let bigHouseBp = resolveBlueprint("large_house", "oak")
   doAssert bigHouseBp.width == 7 and bigHouseBp.depth == 7 and bigHouseBp.height == 6
-  doAssert materialCounts(bigHouseBp).getOrDefault("oak_door") == 1
   doAssert materialCounts(bigHouseBp).getOrDefault("chest") == 2
 
   # 8. Builder site-picker refuses to crush farmland instead of falling back onto crops.

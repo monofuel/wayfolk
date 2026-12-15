@@ -38,26 +38,29 @@ proc sortBlueprint*(bp: var Blueprint) =
   )
 
 proc houseBlueprint*(wood = "oak"): Blueprint =
-  ## Build a 5x6x5 framed wooden survival cabin with log corner beams, 3-block interior headroom, windows, peaked roof, door, and optional torch.
+  ## Build a 5x6x5 fully enclosed mob-proof wooden survival cabin with log corners, 3-block headroom, fence windows, peaked roof, door, and torches.
   let planks = wood & "_planks"
   let log = wood & "_log"
   let door = wood & "_door"
+  let fence = wood & "_fence"
   result = Blueprint(name: "house", width: 5, height: 6, depth: 5)
   # Floor (dy = 0)
   for dx in 0..4:
     for dz in 0..4:
       result.addCell(dx, 0, dz, planks)
-  # Walls (dy = 1..3) with timber-frame corner logs, front 1x2 doorway at (2, 1..2, 0), and side/back windows
+  # Enclosed walls (dy = 1..3) with timber-frame corner logs, front 1x2 doorway at (2, 1..2, 0), and mob-proof fence windows
   for dy in 1..3:
     for dx in 0..4:
       for dz in 0..4:
         let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
         if not edge: continue
         if dz == 0 and dx == 2 and dy in 1..2: continue # 1x2 doorway
-        if dy == 2 and ((dx == 0 or dx == 4) and dz == 2): continue # side windows
-        if dy == 2 and dz == 4 and dx == 2: continue # back window
         let isCorner = (dx == 0 or dx == 4) and (dz == 0 or dz == 4)
-        result.addCell(dx, dy, dz, if isCorner: log else: planks)
+        let isWindow = dy == 2 and (((dx == 0 or dx == 4) and dz == 2) or (dz == 4 and dx == 2))
+        if isWindow:
+          result.addCell(dx, dy, dz, fence)
+        else:
+          result.addCell(dx, dy, dz, if isCorner: log else: planks)
   # Door at front center (dy = 1; vanilla door occupies dy=1 and dy=2)
   result.addCell(2, 1, 0, door, "south")
   # Roof deck (dy = 4) + peaked ridge cap (dy = 5)
@@ -67,8 +70,9 @@ proc houseBlueprint*(wood = "oak"): Blueprint =
   for dx in 1..3:
     for dz in 1..3:
       result.addCell(dx, 5, dz, planks)
-  # Optional interior floor torch (placed if carried)
-  result.addCell(2, 1, 3, "torch")
+  # Interior floor torches (placed if carried)
+  result.addCell(1, 1, 3, "torch")
+  result.addCell(3, 1, 1, "torch")
   result.sortBlueprint()
 
 proc largeHouseBlueprint*(wood = "oak"): Blueprint =
@@ -119,72 +123,85 @@ proc largeHouseBlueprint*(wood = "oak"): Blueprint =
   result.sortBlueprint()
 
 proc craftingBuildingBlueprint*(wood = "oak"): Blueprint =
-  ## Build a 5x5x5 timber-framed crafting workshop with log pillars, cobble hearth/chimney, peaked roof, and stations.
+  ## Build a 5x6x5 fully enclosed mob-proof crafting workshop with log corners, 3-block headroom, door, fence windows, cobble hearth/chimney, and stations.
   let planks = wood & "_planks"
   let log = wood & "_log"
-  result = Blueprint(name: "crafting_building", width: 5, height: 5, depth: 5)
+  let door = wood & "_door"
+  let fence = wood & "_fence"
+  result = Blueprint(name: "crafting_building", width: 5, height: 6, depth: 5)
   # Floor (dy = 0) with cobblestone hearth directly under the furnace at (3, 0, 3)
   for dx in 0..4:
     for dz in 0..4:
       result.addCell(dx, 0, dz, if dx == 3 and dz == 3: "cobblestone" else: planks)
-  # Timber corner pillars + back wall + low side walls (dy = 1..2)
-  for dy in 1..2:
-    for (dx, dz) in [(0, 0), (4, 0), (0, 4), (4, 4)]:
-      result.addCell(dx, dy, dz, log)
-    for dx in 1..3:
-      result.addCell(dx, dy, 4, planks)
-    if dy == 1:
-      for dz in 1..3:
-        result.addCell(0, dy, dz, planks)
-        result.addCell(4, dy, dz, planks)
-  # Roof deck (dy = 3) + peaked cap (dy = 4) + cobblestone chimney cap over furnace
-  for dx in 0..4:
-    for dz in 0..4:
-      result.addCell(dx, 3, dz, planks)
-  for dx in 1..3:
-    for dz in 1..3:
-      result.addCell(dx, 4, dz, planks)
-  result.addCell(3, 4, 4, "cobblestone")
-  # Stations along back wall (dy = 1) facing north into the room
-  result.addCell(1, 1, 3, "crafting_table")
-  result.addCell(2, 1, 3, "chest", "north")
-  result.addCell(3, 1, 3, "furnace", "north")
-  result.sortBlueprint()
-
-proc storageBuildingBlueprint*(wood = "oak"): Blueprint =
-  ## Build a 5x5x5 covered storage barn with entrance log trim, peaked roof cap, and two paired double chests.
-  let planks = wood & "_planks"
-  let log = wood & "_log"
-  result = Blueprint(name: "storage_building", width: 5, height: 5, depth: 5)
-  # Floor (dy = 0)
-  for dx in 0..4:
-    for dz in 0..4:
-      result.addCell(dx, 0, dz, planks)
-  # Walls (dy = 1..2) with wide 3-block front entrance (dz = 0, dx = 1..3), log base accents, and windows
-  for dy in 1..2:
+  # Enclosed walls (dy = 1..3) with corner logs, 1x2 front door at (2, 1..2, 0), and mob-proof fence windows
+  for dy in 1..3:
     for dx in 0..4:
       for dz in 0..4:
         let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
         if not edge: continue
-        if dz == 0 and dx in 1..3: continue # open 3-wide front entrance
-        if dy == 2 and ((dx == 0 or dx == 4) and dz == 2): continue # side windows
-        if dy == 2 and dz == 4 and dx == 2: continue # back window
-        let frontBaseAccent = dy == 1 and dz == 0 and (dx == 0 or dx == 4)
-        result.addCell(dx, dy, dz, if frontBaseAccent: log else: planks)
-  # Roof deck (dy = 3) + peaked cap (dy = 4)
+        if dz == 0 and dx == 2 and dy in 1..2: continue # 1x2 doorway
+        let isCorner = (dx == 0 or dx == 4) and (dz == 0 or dz == 4)
+        let isWindow = dy == 2 and ((dx == 0 or dx == 4) and dz == 2)
+        if isWindow:
+          result.addCell(dx, dy, dz, fence)
+        else:
+          result.addCell(dx, dy, dz, if isCorner: log else: planks)
+  result.addCell(2, 1, 0, door, "south")
+  # Roof deck (dy = 4) + peaked cap (dy = 5) + cobblestone chimney cap over furnace
   for dx in 0..4:
     for dz in 0..4:
-      result.addCell(dx, 3, dz, planks)
+      result.addCell(dx, 4, dz, planks)
   for dx in 1..3:
     for dz in 1..3:
+      result.addCell(dx, 5, dz, planks)
+  result.addCell(3, 5, 4, "cobblestone")
+  # Stations along back wall (dy = 1) facing north into the room + interior torch
+  result.addCell(1, 1, 3, "crafting_table")
+  result.addCell(2, 1, 3, "chest", "north")
+  result.addCell(3, 1, 3, "furnace", "north")
+  result.addCell(1, 1, 1, "torch")
+  result.sortBlueprint()
+
+proc storageBuildingBlueprint*(wood = "oak"): Blueprint =
+  ## Build a 5x6x5 fully enclosed mob-proof storage house with 3-block headroom, door, fence windows, two paired double chests, and torches.
+  let planks = wood & "_planks"
+  let log = wood & "_log"
+  let door = wood & "_door"
+  let fence = wood & "_fence"
+  result = Blueprint(name: "storage_building", width: 5, height: 6, depth: 5)
+  # Floor (dy = 0)
+  for dx in 0..4:
+    for dz in 0..4:
+      result.addCell(dx, 0, dz, planks)
+  # Enclosed walls (dy = 1..3) with 1x2 front door at (2, 1..2, 0), corner logs, and mob-proof fence windows
+  for dy in 1..3:
+    for dx in 0..4:
+      for dz in 0..4:
+        let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
+        if not edge: continue
+        if dz == 0 and dx == 2 and dy in 1..2: continue # 1x2 doorway
+        let isCorner = (dx == 0 or dx == 4) and (dz == 0 or dz == 4)
+        let isWindow = dy == 2 and (((dx == 0 or dx == 4) and dz == 2) or (dz == 4 and dx == 2))
+        if isWindow:
+          result.addCell(dx, dy, dz, fence)
+        else:
+          result.addCell(dx, dy, dz, if isCorner: log else: planks)
+  result.addCell(2, 1, 0, door, "south")
+  # Roof deck (dy = 4) + peaked cap (dy = 5)
+  for dx in 0..4:
+    for dz in 0..4:
       result.addCell(dx, 4, dz, planks)
+  for dx in 1..3:
+    for dz in 1..3:
+      result.addCell(dx, 5, dz, planks)
   # Two proper paired double chests along left and right interior walls, leaving the center aisle open
   result.addCell(1, 1, 2, "chest", "east")
   result.addCell(1, 1, 3, "chest", "east")
   result.addCell(3, 1, 2, "chest", "west")
   result.addCell(3, 1, 3, "chest", "west")
-  # Optional torch on back center floor (placed only if bot carries a torch)
+  # Interior torches (placed if carried)
   result.addCell(2, 1, 3, "torch")
+  result.addCell(2, 1, 1, "torch")
   result.sortBlueprint()
 
 proc enchantingBuildingBlueprint*(wood = "oak"): Blueprint =

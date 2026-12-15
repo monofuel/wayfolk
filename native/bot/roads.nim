@@ -173,17 +173,17 @@ proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient =
   )
 
 proc startBuildFarm*(task: var BotTask, view: ActorView, cx, cy, cz: int, recipient = "") =
-  ## Start building a 5x5 irrigated survival farm plot centered at (cx, cy, cz).
+  ## Start building a 9x9 irrigated survival farm plot (up to 80 tiles within vanilla 4-block water hydration) centered at (cx, cy, cz).
   var cells: seq[BlockPos]
-  for dx in -2 .. 2:
-    for dz in -2 .. 2:
+  for dx in -4 .. 4:
+    for dz in -4 .. 4:
       if dx == 0 and dz == 0: continue
       cells.add (cx + dx, cy, cz + dz)
   task = BotTask(
     kind: tkBuildRoad,
-    status: &"preparing 5x5 farm plot at {cx}, {cy}, {cz}",
+    status: &"preparing 9x9 farm plot at {cx}, {cy}, {cz}",
     startedTick: view.tick,
-    deadlineTick: view.tick + 2400,
+    deadlineTick: view.tick + 6000,
     roadPhase: rdCheckChests,
     roadIsFarm: true,
     roadCells: cells,
@@ -405,11 +405,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           if task.withdrawQueue.len > 0: break
       let carriedSeeds = view.countCarried("wheat_seeds") + view.countCarried("carrot") +
         view.countCarried("potato") + view.countCarried("beetroot_seeds")
-      if carriedSeeds < 16:
-        pullWanted("wheat_seeds", 24)
-        pullWanted("carrot", 16)
-        pullWanted("potato", 16)
-      pullWanted("torch", 4)
+      if carriedSeeds < 64:
+        pullWanted("wheat_seeds", 64)
+        pullWanted("carrot", 32)
+        pullWanted("potato", 32)
+        pullWanted("beetroot_seeds", 32)
+      pullWanted("torch", 8)
     else:
       let wantCobble = if task.roadIsVillage: min(192, task.roadCells.len) else: min(64, task.roadCells.len)
       pullWanted("cobblestone", wantCobble)

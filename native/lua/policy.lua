@@ -22,7 +22,7 @@ local ACTIONS = {
   breed_animals = "Feed and breed nearby cows, sheep, or chickens (respecting population bounds and preserving named/leashed pets), shear sheep if carrying shears, and store supplies in chests. Optional name (cow, sheep, chicken).",
   herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
   build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
-  build_farm = "Build a 5x5 irrigated survival crop farm plot (tilling farmland with a hoe and planting seeds). Optional x, y, z.",
+  build_farm = "Build a 9x9 irrigated survival crop farm plot (up to 80 tilled and planted tiles around water, auto-crafting a hoe if needed). Optional x, y, z.",
   base_upkeep = "Run a batched base upkeep pass: label unlabeled category chests with signs (preserving existing player signs), expand full storage chests, and replenish low tool stock.",
   trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
   go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
@@ -53,7 +53,7 @@ local ACTIONS = {
   set_persona = "Switch, randomize, or reset your personality persona (gruff_protector, gentle_giant, brooding_loner, comic_relief, golden_retriever, tsundere, kuudere, dandere, yandere, random, default, or a custom vibe). Put the persona name or vibe in name.",
   grant_access = "Owner-only: allow another player (supply their Minecraft name in name) to give you tasks and pair voice with you.",
   revoke_access = "Owner-only: revoke another player's delegated access to give you tasks (supply their Minecraft name in name).",
-  run_lua = "Run a short Lua snippet against the bot.* API and sandbox globals (me.x/y/z, inventory, blocks, memory). Call lookup_minecraft_fact('lua-api') first if unsure of exact signatures (note: coordinates x, y, z come before item names, e.g. bot.place_block(x, y, z, item)). Put Lua in code.",
+  run_lua = "Run a short Lua snippet against the bot.* API and sandbox globals (me.x/y/z, inventory, blocks, memory). Call lookup_minecraft_fact('lua-api') first if unsure of exact signatures (note: coordinates x, y, z come before item names, e.g. bot.place_block(x, y, z, item)). When building/editing rooms, remember players/bots are 1 wide x 2 tall (leave >=1x2 clear doorways and 3-block headroom, and enclose/light with doors for mob-proofing). Put Lua in code.",
   set_lua_policy = "Replace this bot's reflexive policy.lua defining update() and on_* callbacks (call lookup_minecraft_fact('policy callbacks') for exact signatures). Put Lua in code."
 }
 
@@ -1928,7 +1928,7 @@ function on_query(id, reply)
   end
   local curTask = bot.task()
   local idle = not curTask or not curTask.active or curTask.kind == "tkNone"
-  if reply.lastDeath and idle then
+  if reply.lastDeath and (idle or idleTaskActive) then
     idleTaskActive = false
     bot.recover_death()
     return
