@@ -167,10 +167,10 @@ proc planSmelt(task: var BotTask, view: ActorView) =
   task.smeltInput = inputForSmelt(task.targetItem, have, task.chests)
   let totalInputAvail = countStock(have, task.chests, task.smeltInput)
 
-  # Choose best available fuel (coal -> charcoal -> planks -> extra logs).
+  # Choose best available fuel (never burn coal to smelt charcoal: for charcoal prefer charcoal -> planks -> logs).
   var fuelItem = ""
   var fuelPerItem = 8
-  if countStock(have, task.chests, "coal") > 0:
+  if task.targetItem != "charcoal" and countStock(have, task.chests, "coal") > 0:
     fuelItem = "coal"
     fuelPerItem = 8
   elif countStock(have, task.chests, "charcoal") > 0:

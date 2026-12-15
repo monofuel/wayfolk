@@ -624,14 +624,33 @@ local function dispatchIdleChoice(choice, args)
     bot.harvest_trees(math.min(args.count or 6, 12), args.name or "", "")
     started = true
   elseif choice == "smelt_item" then
-    local item = (args.items and args.items[1] and args.items[1].item) or args.name or "charcoal"
+    local stock = idleLastStock or {}
+    local item = tostring((args.items and args.items[1] and args.items[1].item) or args.name or "charcoal"):lower():gsub("^minecraft:", "")
     local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 8, 16)
-    bot.smelt(item, count)
-    started = true
+    local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
+    if item == "charcoal" and coalTotal >= 48 then
+      log("idle: skipped smelting charcoal (already have " .. tostring(coalTotal) .. " coal/charcoal)")
+    else
+      bot.smelt(item, count)
+      started = true
+    end
   elseif choice == "craft_item" then
-    local item = (args.items and args.items[1] and args.items[1].item) or args.name or ""
+    local stock = idleLastStock or {}
+    local item = tostring((args.items and args.items[1] and args.items[1].item) or args.name or ""):lower():gsub("^minecraft:", "")
     local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 1, 16)
-    if item ~= "" then
+    local isUniqueTool = item:find("_pickaxe$") or item:find("_axe$") or item:find("_shovel$")
+      or item:find("_hoe$") or item:find("_sword$") or item == "shield" or item == "bow"
+      or item == "fishing_rod" or item == "bucket"
+    local stringTotal = bot.count("string") + (stock.string or 0)
+    if item == "" then
+      -- nothing requested
+    elseif item == "fishing_rod" and stringTotal < 2 then
+      log("idle: skipped crafting fishing_rod (need 2 string, have " .. tostring(stringTotal) .. ")")
+    elseif item == "bow" and stringTotal < 3 then
+      log("idle: skipped crafting bow (need 3 string, have " .. tostring(stringTotal) .. ")")
+    elseif isUniqueTool and bot.count(item) >= 1 then
+      log("idle: skipped crafting duplicate " .. item .. " (already carrying one)")
+    else
       bot.craft(item, count, "")
       started = true
     end
@@ -835,6 +854,15 @@ local function startIdleDecision(stock)
   local coalTotal = bot.count("coal") + (idleLastStock.coal or 0) + bot.count("charcoal") + (idleLastStock.charcoal or 0)
   local goldTotal = bot.count("gold_ingot") + (idleLastStock.gold_ingot or 0)
   local redstoneTotal = bot.count("redstone") + (idleLastStock.redstone or 0)
+  local stringTotal = bot.count("string") + (idleLastStock.string or 0)
+  local carriedTools = {}
+  for _, tn in ipairs({ "netherite_pickaxe", "diamond_pickaxe", "iron_pickaxe", "stone_pickaxe",
+      "iron_axe", "stone_axe", "iron_shovel", "stone_shovel", "iron_hoe", "stone_hoe",
+      "diamond_sword", "iron_sword", "shield", "bow", "fishing_rod", "bucket", "water_bucket" }) do
+    if bot.count(tn) > 0 then carriedTools[#carriedTools + 1] = tn end
+  end
+  if me.hasShieldOffhand then carriedTools[#carriedTools + 1] = "shield(offhand)" end
+  local toolsText = (#carriedTools > 0) and table.concat(carriedTools, ", ") or "none"
 
   local lmNames = {}
   for _, lm in ipairs(getLandmarks()) do
@@ -866,13 +894,14 @@ local function startIdleDecision(stock)
 
   local context = string.format(
     "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, coal=%d, gold=%d, redstone=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Carried tools: %s. " ..
     "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
     "Pick ONE fun, realistic idle activity via game_action that fits your persona, idle mood (when diamonds<32 or iron<48 or coal<24, stockpile_resources keeps our enclosed Stone Vault stocked; when creative or unhinged and supplies allow, mix in start_project / advance_project for landmarks!), " ..
-    "memories, and base needs—or pick 'rest' to pause naturally. Avoid repeating the exact same chore back-to-back.",
+    "memories, and base needs—or pick 'rest' to pause naturally. Do NOT craft duplicate tools you already carry, do NOT craft fishing_rod when string<2, and do NOT smelt charcoal when coal>=48. Avoid repeating the exact same chore back-to-back.",
     me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
-    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, coalTotal, goldTotal, redstoneTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    projText, lmText, memText, chatText, villageText, histText
+    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    toolsText, projText, lmText, memText, chatText, villageText, histText
   )
   local key = "agent:idle:" .. tostring(tick)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
@@ -1854,8 +1883,9 @@ function on_task_done(kind, ok, message)
         log("safety: clearing nearby monsters blocking sleep before retrying bed")
         return
       elseif low:find("couldn't find a bed", 1, true) or low:find("no bed", 1, true) then
-        -- Avoid spamming bed scans every 20s all night when no bed exists near base.
-        sleepRetryTick = tick + 2000
+        -- No bed exists near base: back off for the rest of this night (cleared automatically at dawn)
+        -- instead of interrupting idle tasks every 2 minutes all night.
+        sleepRetryTick = tick + 12000
       end
     end
   end
@@ -1914,6 +1944,20 @@ function on_task_done(kind, ok, message)
       })
       memory.set("passion_project", nil)
       log("creative: finished passion project landmark " .. tostring(proj.name))
+    end
+  elseif type(proj) == "table" and (not ok) and kind == "tkPlaceSign" and proj.stage == "plaque" then
+    local retries = (proj.plaqueRetries or 0) + 1
+    if retries == 1 and proj.x and proj.y and proj.z then
+      proj.plaqueRetries = retries
+      proj.signX = proj.x + 1
+      proj.signY = proj.y + 1
+      proj.signZ = proj.z + 1
+      memory.set("passion_project", proj)
+      log("creative: retrying plaque for " .. tostring(proj.name) .. " on alternate dry spot")
+    else
+      -- Landmark is already saved in tour_landmarks; clear stuck underwater/unreachable plaque so idle never loops.
+      memory.set("passion_project", nil)
+      log("creative: cleared unreachable plaque for " .. tostring(proj.name) .. " (landmark preserved)")
     end
   end
   if idleTaskActive then
@@ -2087,9 +2131,13 @@ function on_query(id, reply)
       return
     end
   end
+  if not reply.canSleepNow then
+    -- New day / clear weather: reset no-bed backoff so if a bed is placed today, tonight's auto-sleep works immediately.
+    if sleepRetryTick > tick then sleepRetryTick = -999 end
+  end
   local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
-  if (idle or (idleTaskActive and not emergencyTask)) and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+  if idle and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     sleepRetryTick = tick
     idleTaskActive = false
     bot.sleep_bed()
