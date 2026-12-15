@@ -1,0 +1,175 @@
+## Native test verifying native/lua/policy.lua cleanly loads and dispatches all core
+## mob-handling, disaster-recovery, base-defense, and party-escort intents to `bot.*`
+## with zero nil/signature errors.
+
+import
+  std/[os],
+  ../lua53
+
+const HarnessLua = """
+local recorded = {}
+local function rec(name, ...)
+  local args = { ... }
+  recorded[#recorded + 1] = { fn = name, args = args }
+end
+
+tick = 100
+me = {
+  name = "Racha",
+  x = 0, y = 64, z = 0,
+  health = 20,
+  onGround = true,
+  hasShieldOffhand = true,
+  shieldBlocking = false,
+  threatPresent = false,
+  threatCreeper = false,
+  threatCreeperSwelling = false,
+  threatRanged = false,
+  threatCount = 0,
+  canSleepNow = false,
+  nonOverworld = false,
+  nearStructure = true,
+  inFire = false,
+  inWater = false,
+  headInWater = false,
+  inLava = false,
+  nearLava = false,
+  inPit = false,
+  hasValuableDrop = false,
+  dropCount = 0
+}
+players = { { id = 7, name = "Monofuel", x = 3, y = 64, z = 2 } }
+inventory = {}
+blocks = {}
+
+local memStore = {
+  pending_chats = {
+    { key = "turn-test", senderId = 7, sender = "Monofuel", recipient = "Monofuel", actor = "Monofuel" }
+  }
+}
+memory = {
+  get = function(k) return memStore[k] end,
+  set = function(k, v) memStore[k] = v end,
+  append = function(k, v)
+    memStore[k] = memStore[k] or {}
+    memStore[k][#memStore[k] + 1] = v
+  end
+}
+
+chat = {
+  say = function(msg) rec("chat.say", msg) end,
+  reply = function(to, msg) rec("chat.reply", to, msg) end
+}
+say = function(msg) rec("say", msg) end
+whisper = function(to, msg) rec("whisper", to, msg) end
+
+world = {
+  query = function(kind, payload, radius)
+    rec("world.query", kind, payload, radius)
+    return 1
+  end
+}
+
+llm = {
+  decide = function(...) rec("llm.decide", ...) end,
+  reply = function(...) rec("llm.reply", ...) end
+}
+
+bot = {
+  task = function() return { active = false, kind = "tkNone", status = "idle", ok = false, suspended = false } end,
+  queue = function(payload, label) rec("queue", payload, label) end,
+  count = function(item) return 0 end,
+  stop = function() rec("stop") end,
+  defend = function() rec("defend") end,
+  salvage_drops = function() rec("salvage_drops") end,
+  recover_death = function() rec("recover_death") end,
+  base_upkeep = function() rec("base_upkeep") end,
+  light_base = function(radius) rec("light_base", radius) end,
+  sleep_bed = function() rec("sleep_bed") end,
+  build = function(kind, a, b, c) rec("build", kind, a, b, c) end,
+  join_party = function(leader, role, goal, ore) rec("join_party", leader, role, goal, ore) end,
+  eat_food = function(pref) rec("eat_food", pref) end
+}
+
+_TEST_RECORDED = recorded
+_TEST_CLEAR = function()
+  for i = #recorded, 1, -1 do recorded[i] = nil end
+end
+"""
+
+const VerifyLua = """
+local function assertLastCall(expectedFn, checkArgs)
+  local found = nil
+  for i = #_TEST_RECORDED, 1, -1 do
+    if _TEST_RECORDED[i].fn == expectedFn then
+      found = _TEST_RECORDED[i]
+      break
+    end
+  end
+  assert(found ~= nil, "expected bot." .. expectedFn .. " to be called")
+  if checkArgs then
+    checkArgs(found.args)
+  end
+end
+
+local function dispatch(choice, args)
+  _TEST_CLEAR()
+  assert(type(on_agent_action) == "function", "on_agent_action must be defined by policy.lua")
+  on_agent_action("turn-test", choice, args or {})
+end
+
+-- Verify all 10 core mob/survival/base/party actions dispatch cleanly through policy.lua.
+
+dispatch("defend", {})
+assertLastCall("defend")
+
+dispatch("salvage_drops", {})
+assertLastCall("salvage_drops")
+
+dispatch("recover_death", {})
+assertLastCall("recover_death")
+
+dispatch("base_upkeep", {})
+assertLastCall("base_upkeep")
+
+dispatch("light_base", { count = 16 })
+assertLastCall("light_base", function(a) assert(a[1] == 16, "light_base radius expected 16") end)
+
+dispatch("sleep_bed", {})
+assertLastCall("sleep_bed")
+
+dispatch("build_building", { building = "large_house" })
+assertLastCall("build", function(a) assert(a[1] == "large_house", "expected large_house build") end)
+
+dispatch("build_building", { building = "perimeter_wall" })
+assertLastCall("build", function(a) assert(a[1] == "perimeter_wall", "expected perimeter_wall build") end)
+
+dispatch("join_party", { name = "vanguard", destination = "escort" })
+assertLastCall("join_party", function(a)
+  assert(a[1] == "Monofuel", "expected leader Monofuel, got " .. tostring(a[1]))
+  assert(a[2] == "vanguard", "expected role vanguard, got " .. tostring(a[2]))
+  assert(a[3] == "escort", "expected goal escort, got " .. tostring(a[3]))
+end)
+
+dispatch("eat_food", { name = "golden_apple" })
+assertLastCall("eat_food", function(a) assert(a[1] == "golden_apple", "expected golden_apple") end)
+"""
+
+proc main() =
+  var L = newstate()
+  doAssert L != nil
+  defer: L.close()
+  L.openlibs()
+
+  let harnessErr = L.load(HarnessLua, "harness")
+  doAssert harnessErr == "", "harness failed: " & harnessErr
+  let policyPath = currentSourcePath().parentDir().parentDir() / "lua" / "policy.lua"
+  let policySrc = readFile(policyPath)
+  let policyErr = L.load(policySrc, "policy.lua")
+  doAssert policyErr == "", "policy.lua load failed: " & policyErr
+  let verifyErr = L.load(VerifyLua, "verify")
+  doAssert verifyErr == "", "policy dispatch verify failed: " & verifyErr
+
+  echo "PASS policy.lua mob & survival intent dispatch (10/10 core actions)"
+
+main()

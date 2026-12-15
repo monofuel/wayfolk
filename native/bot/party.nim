@@ -123,6 +123,10 @@ proc partyAimY(t: HostileEntry): float64 =
   ## Aim cleanly at torso/center-mass: never stare at Enderman eyes, and aim low for Silverfish/Endermites/Slimes/Cave Spiders/Babies.
   if t.kind == "enderman":
     return t.y + 1.0
+  if t.kind == "wither":
+    return t.y + 1.4
+  if t.kind == "ender_dragon":
+    return t.y + 2.0
   if t.kind in ["silverfish", "endermite"] or (t.height > 0.05 and t.height <= 0.45):
     let h = if t.height > 0.1: t.height else: 0.3
     return t.y + max(0.12, h * 0.5)
@@ -133,8 +137,22 @@ proc partyAimY(t: HostileEntry): float64 =
   t.y + max(0.28, h * 0.55)
 
 proc isPartyShieldUseful(t: HostileEntry): bool =
-  ## True when offhand shield blocks this hostile's attacks (never against axe wielders, Witches, or Evokers).
-  (t.ranged or t.kind in ["ravager", "zoglin"]) and not t.axeWielder and t.kind != "witch" and t.kind != "evoker"
+  ## True when offhand shield blocks this hostile's attacks (never against axe wielders, Witches, Evokers, or armored bosses).
+  (t.ranged or t.kind in ["ravager", "zoglin"]) and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
+    not (t.kind in ["wither", "ender_dragon"] and t.projectileImmune)
+
+proc partyCompanionRank(view: ActorView, leaderName: string, leaderX, leaderZ: float64): tuple[rank, count: int] =
+  ## Deterministic sorted formation rank among nearby non-leader companions around the leader (0 = left, 1 = right, ...).
+  var rank = 0
+  var count = 1
+  for p in view.players:
+    if p.id == view.entityId: continue
+    if leaderName != "" and p.name.cmpIgnoreCase(leaderName) == 0: continue
+    if dist2(p.x, p.z, leaderX, leaderZ) <= 14.0:
+      inc count
+      if p.name.cmpIgnoreCase(view.name) < 0 or (p.name.cmpIgnoreCase(view.name) == 0 and p.id < view.entityId):
+        inc rank
+  (rank, count)
 
 proc findLeader(view: ActorView, leaderName: string): Option[PlayerInfo] =
   ## Locate the party leader among nearby players (or fall back to the first player if unspecified).
@@ -180,7 +198,7 @@ proc partyCreeperEscapeVec(view: ActorView, cx, cz: float64, leaderOpt: Option[P
         awayX = awayX * 1.3 + ux * 0.85
         awayZ = awayZ * 1.3 + uz * 0.85
 
-  # Also steer clear of base structures/chests.
+  # Also steer clear of base structures/chests and nearby party teammates.
   if view.nearStructure:
     let sn = hypot(view.structDx, view.structDz)
     if sn > 0.05:
@@ -195,6 +213,16 @@ proc partyCreeperEscapeVec(view: ActorView, cx, cz: float64, leaderOpt: Option[P
       else:
         awayX = awayX * 1.3 + sx * 0.8
         awayZ = awayZ * 1.3 + sz * 0.8
+
+  for p in view.players:
+    if p.id == view.entityId: continue
+    if leaderOpt.isSome and p.id == leaderOpt.get().id: continue
+    let tx = view.x - p.x
+    let tz = view.z - p.z
+    let tn = hypot(tx, tz)
+    if tn > 0.05 and tn <= 5.5:
+      awayX += (tx / tn) * 0.45
+      awayZ += (tz / tn) * 0.45
 
   (awayX, awayZ)
 
@@ -302,6 +330,17 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.partyShieldRaised = false
     task.partyPhase = ptPoll
 
+  of ptSnipeCrystal:
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool(false) and doc{"fired"}.getBool(false):
+        inc task.partyHits
+    except CatchableError:
+      discard
+    task.partyLastShotTick = view.tick
+    task.partyCrystalTicks = 0
+    task.partyPhase = ptPoll
+
   of ptShootBow:
     var blockedByAlly = false
     try:
@@ -388,6 +427,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     var creeperNearLeader = false
     var sawWarden = false
     var wardenEntry = HostileEntry()
+    var bestCrystal = EndCrystalEntry()
     let leaderOpt = findLeader(view, task.partyLeader)
     let combatRadius = if task.partyRole == "vanguard": 14.0 else: 10.0
     task.partyHasBow = hasPartyBowAndArrows(view)
@@ -465,6 +505,14 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             if kind == "evoker": score -= 4.0
             elif kind == "witch": score -= 3.0
             elif kind == "vex": score += 3.0
+            # Soft multi-bot target de-duplication: if a teammate is already in melee with this mob, bias slightly toward splitting threats.
+            for p in view.players:
+              if p.id == view.entityId: continue
+              if leaderOpt.isSome and p.id == leaderOpt.get().id: continue
+              let dMate = dist2(p.x, p.z, hx, hz)
+              if dMate <= 2.8 and dBot > dMate + 1.0:
+                score += 3.5
+                break
 
           if score < bestMobScore:
             bestMobScore = score
@@ -486,6 +534,18 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               projectileImmune: row{"projectileImmune"}.getBool(false),
               neutral: row{"neutral"}.getBool(false)
             )
+      if doc{"endCrystals"} != nil and doc["endCrystals"].kind == JArray:
+        for row in doc["endCrystals"]:
+          let c = EndCrystalEntry(
+            id: row{"id"}.getInt(),
+            x: row{"x"}.getFloat(),
+            y: row{"y"}.getFloat(),
+            z: row{"z"}.getFloat(),
+            distance: row{"distance"}.getFloat(99.0),
+            visible: row{"visible"}.getBool(false)
+          )
+          if bestCrystal.id == 0 or (c.visible and (not bestCrystal.visible or c.distance < bestCrystal.distance)):
+            bestCrystal = c
     except CatchableError:
       discard
 
@@ -549,6 +609,27 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyPhase = ptEvadeCloud
       return
 
+    # 2c. Destroy nearby End Crystals safely from >= 8 blocks via ranged fire (never melee a crystal!).
+    let urgentCreeper = bestMob.id > 0 and bestMob.kind == "creeper" and (bestMob.swelling or bestMob.distance <= 6.5)
+    if not urgentCreeper and bestCrystal.id > 0:
+      if bestCrystal.distance < 8.0:
+        task.partyTargetCrystal = bestCrystal
+        task.partyCrystalTicks = 0
+        task.status = "backing clear of End Crystal blast radius"
+        task.partyPhase = ptBackoffCrystal
+        return
+      elif task.partyHasBow:
+        task.partyTargetCrystal = bestCrystal
+        if hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) and bestCrystal.visible and
+            view.tick - task.partyLastShotTick >= 16:
+          task.status = "sniping End Crystal from safe range"
+          task.partyPhase = ptSnipeCrystal
+          return
+        task.partyCrystalTicks = 0
+        task.status = "holding safe range on End Crystal"
+        task.partyPhase = ptBackoffCrystal
+        return
+
     # 3. Defend the party leader (or self) from nearby attackable hostiles including creepers.
     if bestMob.id > 0:
       task.partyTargetMob = bestMob
@@ -589,20 +670,21 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
       # 3c. Bow shot on open-range or flying non-Enderman threats when bow+arrows carried and line of fire is clear.
       let bowRange = if bestMob.kind in ["ghast", "phantom"]: 3.0
-        elif bestMob.kind == "wither": 4.0
+        elif bestMob.kind in ["wither", "ender_dragon"]: 4.0
         elif bestMob.kind == "ravager": 4.5
         elif bestMob.kind == "drowned" and bestMob.ranged: 5.0
         else: 7.0
       if hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) and bestMob.visible and not bestMob.bowBlockedByAlly and
           bestMob.kind != "enderman" and not bestMob.projectileImmune and
-          (bestMob.kind == "ghast" or bestMob.distance >= bowRange) and
+          (bestMob.kind == "ghast" or (bestMob.kind in ["wither", "ender_dragon"] and bestMob.flying) or bestMob.distance >= bowRange) and
           view.tick - task.partyLastShotTick >= 18:
         task.status = &"shooting {bestMob.kind} to protect {task.partyLeader}"
         task.partyPhase = ptShootBow
         return
 
-      # 3d. Lower shield against axe wielders (Vindicators/Piglin Brutes) and Witches.
-      if (bestMob.axeWielder or bestMob.kind == "witch") and (task.partyShieldRaised or view.shieldBlocking):
+      # 3d. Lower shield against axe wielders (Vindicators/Piglin Brutes), Witches, and projectile-immune bosses.
+      if (bestMob.axeWielder or bestMob.kind == "witch" or (bestMob.kind in ["wither", "ender_dragon"] and bestMob.projectileImmune)) and
+          (task.partyShieldRaised or view.shieldBlocking):
         task.partyPhase = ptLowerShield
         return
 
@@ -771,13 +853,43 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "raiseShield", payload: $(%*{"raise": false}), radius: 0))
 
   of ptShootBow:
-    if not hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) or task.partyTargetMob.bowBlockedByAlly:
+    if not hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) or task.partyTargetMob.bowBlockedByAlly or task.partyTargetMob.projectileImmune:
       task.partyHasBow = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident)
-      task.partyPhase = if task.partyTargetMob.bowBlockedByAlly and task.partyTargetMob.kind != "creeper": ptEngageMob else: ptPoll
+      task.partyPhase = if (task.partyTargetMob.bowBlockedByAlly or task.partyTargetMob.projectileImmune) and task.partyTargetMob.kind != "creeper": ptEngageMob else: ptPoll
       return
     let m = task.partyTargetMob
     aimAt(view, m.x, partyAimY(m), m.z, input)
     outQuery = some(BotQueryReq(kind: "shootBow", payload: $(%*{"id": m.id, "charge": 20}), radius: 0))
+
+  of ptBackoffCrystal:
+    inc task.partyCrystalTicks
+    let c = task.partyTargetCrystal
+    let d = dist3(view.x, view.y, view.z, c.x, c.y, c.z)
+    if d < 8.6:
+      input.yaw = choosePartyRetreatYaw(view, view.x - c.x, view.z - c.z)
+      input.pitch = 0'f32
+      input.forward = 1.0'f32
+      input.sprint = not view.shieldBlocking
+      if view.blocked and view.onGround:
+        input.jump = true
+    else:
+      aimAt(view, c.x, c.y + 1.0, c.z, input)
+      input.forward = 0.0'f32
+    applyLedgeGuard(view, input)
+    if (d >= 8.5 and c.visible and hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) and
+        view.tick - task.partyLastShotTick >= 16 and task.partyCrystalTicks >= 4) or task.partyCrystalTicks >= 14:
+      task.partyCrystalTicks = 0
+      task.partyPhase = ptPoll
+
+  of ptSnipeCrystal:
+    let c = task.partyTargetCrystal
+    let d = dist3(view.x, view.y, view.z, c.x, c.y, c.z)
+    if d < 7.5 or not hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident):
+      task.partyCrystalTicks = 0
+      task.partyPhase = if d < 7.5: ptBackoffCrystal else: ptPoll
+      return
+    aimAt(view, c.x, c.y + 1.0, c.z, input)
+    outQuery = some(BotQueryReq(kind: "shootBow", payload: $(%*{"id": c.id, "charge": 20}), radius: 0))
 
   of ptEvadeCloud:
     inc task.partyCloudTicks
@@ -1080,18 +1192,51 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     let p = leaderOpt.get()
     let d2 = dist2(view.x, view.z, p.x, p.z)
     let dy = abs(view.y - p.y)
-    if d2 > PartyFormationMax or dy > 2.5:
-      # Approach a trailing shoulder spot ~3.5 blocks from the leader so we never block their crosshair.
-      let vx = view.x - p.x
-      let vz = view.z - p.z
-      let norm = max(0.01, hypot(vx, vz))
-      let goalX = p.x + (vx / norm) * PartyFormationMin
-      let goalZ = p.z + (vz / norm) * PartyFormationMin
+    # Deterministic left/right shoulder formation offset when multiple Wayfolk bots escort the same leader,
+    # keeping companions cleanly separated (~3.0+ blocks apart) so they never crowd or block bow sightlines.
+    let formSlot = partyCompanionRank(view, task.partyLeader, p.x, p.z)
+    let baseAngle =
+      if formSlot.count >= 2:
+        # Distinct flanking shoulders around leader: rank 0 -> left (-60 deg), rank 1 -> right (+60 deg), etc.
+        let side = if (formSlot.rank mod 2) == 0: -1.0 else: 1.0
+        let ring = (formSlot.rank div 2).float64
+        side * (1.05 + ring * 0.65)
+      else:
+        arctan2(view.z - p.z, view.x - p.x)
+    let slotRadius = if formSlot.count >= 2: 3.4 + (formSlot.rank div 2).float64 * 0.9 else: PartyFormationMin
+    var goalX =
+      if formSlot.count >= 2: p.x + cos(baseAngle) * slotRadius
+      else:
+        let vx = view.x - p.x
+        let vz = view.z - p.z
+        let norm = max(0.01, hypot(vx, vz))
+        p.x + (vx / norm) * PartyFormationMin
+    var goalZ =
+      if formSlot.count >= 2: p.z + sin(baseAngle) * slotRadius
+      else:
+        let vx = view.x - p.x
+        let vz = view.z - p.z
+        let norm = max(0.01, hypot(vx, vz))
+        p.z + (vz / norm) * PartyFormationMin
+    # Soft teammate separation push if another companion is standing right on top of us.
+    var mateTooClose = false
+    for mate in view.players:
+      if mate.id == view.entityId or mate.id == p.id: continue
+      let md = dist2(view.x, view.z, mate.x, mate.z)
+      if md < 2.2:
+        mateTooClose = true
+        let mx = view.x - mate.x
+        let mz = view.z - mate.z
+        let mn = max(0.05, hypot(mx, mz))
+        goalX += (mx / mn) * 1.4
+        goalZ += (mz / mn) * 1.4
+    let dGoal = dist2(view.x, view.z, goalX, goalZ)
+    if d2 > PartyFormationMax or dy > 2.5 or (formSlot.count >= 2 and dGoal > 1.8) or mateTooClose:
       let goalY = if task.partySkyLight > 0 and dy <= 4.0: -999.0 else: p.y
       task.nav.targetX = goalX
       task.nav.targetY = goalY
       task.nav.targetZ = goalZ
-      task.nav.radius = 2.0
+      task.nav.radius = if formSlot.count >= 2: 1.2 else: 2.0
       discard stepNav(view, task.nav, input, outQuery)
     else:
       aimAt(view, p.x, p.y + EyeHeight, p.z, input)

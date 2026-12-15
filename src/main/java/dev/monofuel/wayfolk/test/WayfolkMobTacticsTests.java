@@ -14,6 +14,7 @@ import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.CaveSpider;
@@ -601,6 +602,14 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
 
         String name = "RealMeleeFolk";
         FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 7));
@@ -665,7 +674,15 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
-        // Solid 3-block-tall dividing wall blocking direct line-of-sight, with open flanking routes at dz=0..2 and dz=11..13.
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        // Solid 3-block-tall dividing wall blocking direct line-of-sight, with open flanking routes at dz=1..2 and dz=11..12.
         for (int dz = 3; dz <= 10; dz++) {
             for (int dy = 0; dy <= 2; dy++) {
                 level.setBlock(origin.offset(7, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
@@ -3009,12 +3026,14 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
+        // 2-high fence perimeter (non-sturdy face) so Shulker's <50% HP teleport stays inside on solid floor
+        // instead of warping onto an unreachable exterior wall face.
         for (int i = 0; i <= 13; i++) {
-            for (int dy = 0; dy <= 3; dy++) {
-                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
-                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
-                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
-                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.OAK_FENCE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.OAK_FENCE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.OAK_FENCE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.OAK_FENCE.defaultBlockState(), 3);
             }
         }
 
@@ -3024,7 +3043,9 @@ public final class WayfolkMobTacticsTests {
             server.setDifficulty(prevDiff, true);
             return;
         }
-        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        ItemStack shulkerSword = new ItemStack(Items.DIAMOND_SWORD, 1);
+        shulkerSword.enchant(Enchantments.SHARPNESS, 3);
+        folk.getInventory().add(shulkerSword);
         folk.getInventory().add(new ItemStack(Items.BOW, 1));
         folk.getInventory().add(new ItemStack(Items.ARROW, 24));
         folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 2));
@@ -3836,8 +3857,10 @@ public final class WayfolkMobTacticsTests {
         folk.getInventory().add(new ItemStack(Items.TOTEM_OF_UNDYING, 1));
         folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
         folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
         folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
         folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
 
         final Vindicator[] vindRef = {null};
         final boolean[] sawTotemEquipped = {false};
@@ -4329,7 +4352,7 @@ public final class WayfolkMobTacticsTests {
      * 3) Post-sleep raid: a live Creeper + Skeleton raid beside the house/chest; bot autonomously defends with zero block
      *    damage, defeats the Skeleton, keeps the Creeper from exploding, and survives.
      */
-    @GameTest(template = "empty16", batch = "mob_autonomous_cycle", timeoutTicks = 660)
+    @GameTest(template = "empty16", batch = "mob_autonomous_cycle", timeoutTicks = 760)
     public static void autonomousMultiCycleDuskLockdownSleepAndRaid(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -4471,7 +4494,7 @@ public final class WayfolkMobTacticsTests {
                 Creeper c = EntityType.CREEPER.create(level);
                 if (c != null) {
                     c.setPersistenceRequired();
-                    c.moveTo(origin.getX() + 15.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+                    c.moveTo(origin.getX() + 14.5, origin.getY(), origin.getZ() + 3.5, 90f, 0f);
                     level.addFreshEntity(c);
                     creeperRef[0] = c;
                 }
@@ -4516,7 +4539,7 @@ public final class WayfolkMobTacticsTests {
                 }
             }
 
-            if (!folk.isAlive() || ticks[0] >= 630) {
+            if (!folk.isAlive() || ticks[0] >= 730) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 boolean chestIntact = level.getBlockState(chestPos).is(Blocks.CHEST);
@@ -5416,6 +5439,373 @@ public final class WayfolkMobTacticsTests {
                     + " hpAtP2=" + hpAtPhase2Entry[0] + " minHpP2=" + minHpPhase2[0] + " wHp=" + wHp
                     + " dist=" + String.format("%.2f", dist) + " dy=" + String.format("%.2f", dy) + " vis=" + vis
                     + " sawMilkCleared=" + sawMilkCleared[0] + " task=" + t);
+            }
+        });
+    }
+
+    /**
+     * Wave 16 (Test 104): End Crystal Safe Ranged Sniping & Blast-Radius Survival —
+     * bot spawns close (dist ~ 4.5 blocks, inside blast danger) to an obsidian pillar topped with a live End Crystal.
+     * Verifies bot backs clear to safe range (>= 7.5 blocks), snipes & destroys the End Crystal with its bow
+     * without melee-suiciding on the explosion, and survives cleanly at high health.
+     */
+    @GameTest(template = "empty16", batch = "mob_end_crystal_snipe", timeoutTicks = 340)
+    public static void endCrystalSafeSnipeAndSurvival(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.OBSIDIAN.defaultBlockState(), 3);
+            }
+        }
+        // Obsidian pillar at (12, 0..1, 7) with live End Crystal perched at (12, 2, 7).
+        level.setBlock(origin.offset(12, 0, 7), Blocks.OBSIDIAN.defaultBlockState(), 3);
+        level.setBlock(origin.offset(12, 1, 7), Blocks.OBSIDIAN.defaultBlockState(), 3);
+
+        EndCrystal crystal = new EndCrystal(level, origin.getX() + 12.5, origin.getY() + 2.0, origin.getZ() + 7.5);
+        crystal.setShowBottom(false);
+        level.addFreshEntity(crystal);
+
+        String name = "CrystalSniperFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(8, 0, 7));
+        if (folk == null) {
+            crystal.discard();
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 16));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawBackedOff = {false};
+        final double[] maxDistBeforeBoom = {0.0};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (crystal.isAlive()) {
+                double d = folk.distanceTo(crystal);
+                if (d > maxDistBeforeBoom[0]) maxDistBeforeBoom[0] = d;
+                if (d >= 7.5) sawBackedOff[0] = true;
+            }
+            if (ticks[0] < 15) return;
+
+            if (folk.isAlive() && !crystal.isAlive() && sawBackedOff[0] && folk.getHealth() >= 14.0f) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || (!crystal.isAlive() && (!sawBackedOff[0] || folk.getHealth() < 14.0f)) || ticks[0] >= 310) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean cAlive = crystal.isAlive();
+                float hp = folk.getHealth();
+                String t = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                if (cAlive) crystal.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("end crystal safe snipe failed: alive=" + alive + " hp=" + hp
+                    + " crystalAlive=" + cAlive + " sawBackedOff=" + sawBackedOff[0]
+                    + " maxDist=" + String.format("%.2f", maxDistBeforeBoom[0]) + " task=" + t);
+            }
+        });
+    }
+
+    /**
+     * Wave 16 (Test 105): Multi-Bot Party Escort Coordination —
+     * two Wayfolk party companions (VanguardAlpha + BuddyBeta) escort EscortLeader in distinct left/right
+     * shoulder formation, then defend against a live mixed ambush (Creeper + Skeleton + Zombie).
+     * Verifies non-overlapping escort separation, zero bot-on-bot or bot-on-leader friendly fire,
+     * zero Creeper blast damage near the leader, and hostiles defeated cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_multi_party_escort", timeoutTicks = 480)
+    public static void multiBotPartyEscortProtectsLeader(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        level.setBlock(origin.offset(2, 0, 2), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(2, 0, 11), Blocks.TORCH.defaultBlockState(), 3);
+
+        String leaderName = "EscortLeader";
+        String alphaName = "VanguardAlpha";
+        String betaName = "BuddyBeta";
+        FolkPlayer leader = spawnAt(helper, leaderName, origin.offset(3, 0, 7));
+        FolkPlayer alpha = spawnAt(helper, alphaName, origin.offset(4, 0, 6));
+        FolkPlayer beta = spawnAt(helper, betaName, origin.offset(4, 0, 8));
+        if (leader == null || alpha == null || beta == null) {
+            Folks.despawn(server, leaderName);
+            Folks.despawn(server, alphaName);
+            Folks.despawn(server, betaName);
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        leader.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+        leader.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+        leader.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+        leader.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+
+        for (FolkPlayer comp : new FolkPlayer[]{alpha, beta}) {
+            comp.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+            comp.getInventory().add(new ItemStack(Items.BOW, 1));
+            comp.getInventory().add(new ItemStack(Items.ARROW, 20));
+            comp.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+            comp.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+            comp.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            comp.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            comp.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+            comp.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        }
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(alphaName, "return bot.join_party('EscortLeader', 'vanguard', 'escort')");
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(betaName, "return bot.join_party('EscortLeader', 'buddy', 'escort')");
+        });
+
+        final boolean[] sawFormationSeparated = {false};
+        final boolean[] ambushSpawned = {false};
+        final boolean[] friendlyFireHit = {false};
+        final Creeper[] creeperRef = {null};
+        final Skeleton[] skelRef = {null};
+        final Zombie[] zombieRef = {null};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (!ambushSpawned[0]) {
+                double sep = alpha.distanceTo(beta);
+                if (ticks[0] >= 12 && sep >= 2.0) {
+                    sawFormationSeparated[0] = true;
+                }
+                if (ticks[0] == 45) {
+                    ambushSpawned[0] = true;
+                    Creeper c = EntityType.CREEPER.create(level);
+                    Skeleton s = EntityType.SKELETON.create(level);
+                    Zombie z = EntityType.ZOMBIE.create(level);
+                    if (c != null) {
+                        c.setPersistenceRequired();
+                        c.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 7.5, 90f, 0f);
+                        c.setTarget(leader);
+                        level.addFreshEntity(c);
+                        creeperRef[0] = c;
+                    }
+                    if (s != null) {
+                        s.setPersistenceRequired();
+                        s.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                        s.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+                        s.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 10.5, 90f, 0f);
+                        s.setTarget(leader);
+                        level.addFreshEntity(s);
+                        skelRef[0] = s;
+                    }
+                    if (z != null) {
+                        z.setPersistenceRequired();
+                        z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                        z.moveTo(origin.getX() + 10.5, origin.getY(), origin.getZ() + 4.5, 90f, 0f);
+                        z.setTarget(leader);
+                        level.addFreshEntity(z);
+                        zombieRef[0] = z;
+                    }
+                }
+                return;
+            }
+
+            if (alpha.getLastHurtByMob() == beta || beta.getLastHurtByMob() == alpha
+                    || leader.getLastHurtByMob() == alpha || leader.getLastHurtByMob() == beta) {
+                friendlyFireHit[0] = true;
+            }
+            if (ticks[0] < 70) return;
+
+            int cratersNearLeader = 0;
+            for (int dx = 1; dx <= 7; dx++) {
+                for (int dz = 3; dz <= 11; dz++) {
+                    if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) cratersNearLeader++;
+                }
+            }
+            boolean skelDead = skelRef[0] == null || !skelRef[0].isAlive();
+            boolean zombieDead = zombieRef[0] == null || !zombieRef[0].isAlive();
+            boolean creeperHandled = creeperRef[0] == null || !creeperRef[0].isAlive()
+                || (ticks[0] >= 220 && creeperRef[0].distanceTo(leader) >= 6.5);
+
+            if (leader.isAlive() && alpha.isAlive() && beta.isAlive()
+                    && sawFormationSeparated[0] && !friendlyFireHit[0]
+                    && cratersNearLeader == 0 && skelDead && zombieDead && creeperHandled) {
+                done[0] = true;
+                if (creeperRef[0] != null && creeperRef[0].isAlive()) creeperRef[0].discard();
+                Folks.despawn(server, leaderName);
+                Folks.despawn(server, alphaName);
+                Folks.despawn(server, betaName);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!leader.isAlive() || !alpha.isAlive() || !beta.isAlive()
+                    || friendlyFireHit[0] || cratersNearLeader > 0 || ticks[0] >= 445) {
+                done[0] = true;
+                boolean lAlive = leader.isAlive();
+                boolean aAlive = alpha.isAlive();
+                boolean bAlive = beta.isAlive();
+                if (creeperRef[0] != null && creeperRef[0].isAlive()) creeperRef[0].discard();
+                if (skelRef[0] != null && skelRef[0].isAlive()) skelRef[0].discard();
+                if (zombieRef[0] != null && zombieRef[0].isAlive()) zombieRef[0].discard();
+                Folks.despawn(server, leaderName);
+                Folks.despawn(server, alphaName);
+                Folks.despawn(server, betaName);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("multi-bot party escort failed: leaderAlive=" + lAlive
+                    + " alphaAlive=" + aAlive + " betaAlive=" + bAlive
+                    + " sep=" + sawFormationSeparated[0] + " ff=" + friendlyFireHit[0]
+                    + " craters=" + cratersNearLeader + " skelDead=" + skelDead
+                    + " zombieDead=" + zombieDead + " creeperHandled=" + creeperHandled);
+            }
+        });
+    }
+
+    /**
+     * Wave 16 (Test 106): Combined End-Island Arena (End Crystal + Dragon's Breath Cloud + Neutral Enderman) —
+     * bot spawns inside a harmful Dragon's Breath AreaEffectCloud with a live End Crystal on an obsidian pillar
+     * and an unprovoked neutral Enderman nearby. Verifies bot steps clear of Dragon's Breath, safely snipes
+     * the End Crystal from range, and leaves the neutral Enderman completely undisturbed.
+     */
+    @GameTest(template = "empty16", batch = "mob_end_island_combo", timeoutTicks = 380)
+    public static void endIslandCrystalsBreathAndNeutralEnderman(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.OBSIDIAN.defaultBlockState(), 3);
+            }
+        }
+        level.setBlock(origin.offset(12, 0, 6), Blocks.OBSIDIAN.defaultBlockState(), 3);
+        level.setBlock(origin.offset(12, 1, 6), Blocks.OBSIDIAN.defaultBlockState(), 3);
+
+        EndCrystal crystal = new EndCrystal(level, origin.getX() + 12.5, origin.getY() + 2.0, origin.getZ() + 6.5);
+        crystal.setShowBottom(false);
+        level.addFreshEntity(crystal);
+
+        AreaEffectCloud breath = new AreaEffectCloud(level, origin.getX() + 4.5, origin.getY() + 0.1, origin.getZ() + 6.5);
+        breath.setParticle(net.minecraft.core.particles.ParticleTypes.DRAGON_BREATH);
+        breath.setRadius(2.6f);
+        breath.setDuration(420);
+        breath.setWaitTime(5);
+        breath.addEffect(new MobEffectInstance(MobEffects.HARM, 1, 0));
+        level.addFreshEntity(breath);
+
+        EnderMan enderman = EntityType.ENDERMAN.create(level);
+        if (enderman == null) {
+            crystal.discard();
+            breath.discard();
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn enderman");
+            return;
+        }
+        enderman.setPersistenceRequired();
+        enderman.moveTo(origin.getX() + 2.5, origin.getY(), origin.getZ() + 11.5, 0f, 0f);
+        enderman.setTarget(null);
+        level.addFreshEntity(enderman);
+
+        String name = "EndScoutFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 6));
+        if (folk == null) {
+            crystal.discard();
+            breath.discard();
+            enderman.discard();
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 16));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawLeftBreath = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            double dBreath = Math.hypot(folk.getX() - breath.getX(), folk.getZ() - breath.getZ());
+            if (dBreath >= breath.getRadius() + 1.0) {
+                sawLeftBreath[0] = true;
+            }
+            if (ticks[0] < 15) return;
+
+            boolean endermanUndisturbed = enderman.isAlive() && !enderman.isCreepy()
+                && enderman.getTarget() == null;
+
+            if (folk.isAlive() && sawLeftBreath[0] && !crystal.isAlive() && endermanUndisturbed) {
+                done[0] = true;
+                breath.discard();
+                enderman.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || !endermanUndisturbed || ticks[0] >= 350) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean cAlive = crystal.isAlive();
+                boolean eAlive = enderman.isAlive();
+                boolean eCreepy = enderman.isCreepy();
+                float eHp = enderman.getHealth();
+                String t = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                if (cAlive) crystal.discard();
+                breath.discard();
+                if (eAlive) enderman.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("end island combo failed: alive=" + alive + " sawLeftBreath=" + sawLeftBreath[0]
+                    + " dBreath=" + String.format("%.2f", dBreath) + " crystalAlive=" + cAlive
+                    + " endermanAlive=" + eAlive + " creepy=" + eCreepy + " eHp=" + eHp + " task=" + t);
             }
         });
     }

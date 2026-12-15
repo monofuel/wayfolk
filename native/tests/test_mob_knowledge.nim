@@ -56,6 +56,9 @@ proc main() =
   checkQuery("multi-bot co-op friendly fire", "knowledge/mobs-and-combat.md#multi-bot", "folkplayer")
   checkQuery("dragon breath area effect cloud", "knowledge/mobs-and-combat.md#multi-bot", "inharmcloud")
   checkQuery("wither boss armor phase", "knowledge/mobs-and-combat.md#multi-bot", "projectileimmune")
+  checkQuery("end crystal blast range", "knowledge/mobs-and-combat.md#end-crystals", "8.0")
+  checkQuery("ender dragon perched phase", "knowledge/mobs-and-combat.md#end-crystals", "issitting")
+  checkQuery("multi-bot party escort formation", "knowledge/mobs-and-combat.md#end-crystals", "partycompanionrank")
 
   # Verify full bundled docs remain readable directly too.
   let combatDoc = readBundledDoc("mobs-and-combat")
@@ -63,6 +66,6 @@ proc main() =
   let spawnDoc = readBundledDoc("mob-spawning-and-lighting")
   doAssert spawnDoc.isSome and "perimeter_wall" in spawnDoc.get().content
 
-  echo "PASS mob knowledgebase retrieval (25/25 topics + bundled docs)"
+  echo "PASS mob knowledgebase retrieval (28/28 topics + bundled docs)"
 
 main()

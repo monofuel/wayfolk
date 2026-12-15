@@ -104,6 +104,8 @@ proc targetAimY(t: HostileEntry): float64 =
     return t.y + 1.0
   if t.kind == "wither":
     return t.y + 1.4
+  if t.kind == "ender_dragon":
+    return t.y + 2.0
   if t.kind in ["silverfish", "endermite"] or (t.height > 0.05 and t.height <= 0.45):
     let h = if t.height > 0.1: t.height else: 0.3
     return t.y + max(0.12, h * 0.5)
@@ -119,6 +121,8 @@ proc meleeReachFor(t: HostileEntry): float64 =
     return 3.2
   if t.kind == "wither":
     return 3.95
+  if t.kind == "ender_dragon":
+    return 4.2
   if t.kind in ["silverfish", "endermite"]:
     return 3.15
   if t.kind in ["phantom", "vex", "drowned"]:
@@ -210,7 +214,7 @@ proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry 
       return h
   if view.nearStructure:
     for h in hostiles:
-      if h.kind == "creeper" and (h.visible or h.distance <= 5.5) and h.distance <= 13.0:
+      if h.kind == "creeper" and (h.visible or h.distance <= 8.5 or hasBowAndArrows(view)) and h.distance <= 14.0:
         return h
   for h in hostiles:
     if h.targetingVillager and h.kind != "creeper" and h.distance <= 16.0:
@@ -315,6 +319,20 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.combatLastPearlTick = view.tick
     task.combatPhase = cbPoll
 
+  of cbSnipeCrystal:
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool(false) and doc{"fired"}.getBool(false):
+        inc task.combatCrystalsDestroyed
+        inc task.combatHits
+        if doc{"weapon"}.getStr("") == "trident":
+          task.combatTridentInFlight = true
+    except CatchableError:
+      discard
+    task.combatLastShotTick = view.tick
+    task.combatCrystalTicks = 0
+    task.combatPhase = cbPoll
+
   of cbShootBow:
     var blockedByAlly = false
     var firedTrident = false
@@ -396,6 +414,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
 
   of cbPoll:
     task.combatHostiles.setLen(0)
+    task.combatCrystals.setLen(0)
     task.combatFireballId = 0
     task.combatFireballKind = ""
     task.combatFireballDist = 99.0
@@ -471,7 +490,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
           if hType == "enderman" and not atk and dist <= 14.0:
             sawNeutralEnderman = true
           if not atk: continue
-          let maxR = if hType in ["ghast", "wither"]: 26.0
+          let maxR = if hType == "ender_dragon": 38.0
+            elif hType in ["ghast", "wither"]: 26.0
             elif hasBowAndArrows(view, task.combatHasLoyaltyTrident) or task.combatTridentInFlight: 19.5
             else: EngageRadius
           if dist > maxR: continue
@@ -496,6 +516,16 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             bowBlockedByAlly: row{"bowBlockedByAlly"}.getBool(false),
             projectileImmune: row{"projectileImmune"}.getBool(false),
             neutral: row{"neutral"}.getBool(false)
+          )
+      if doc{"endCrystals"} != nil and doc["endCrystals"].kind == JArray:
+        for row in doc["endCrystals"]:
+          task.combatCrystals.add EndCrystalEntry(
+            id: row{"id"}.getInt(),
+            x: row{"x"}.getFloat(),
+            y: row{"y"}.getFloat(),
+            z: row{"z"}.getFloat(),
+            distance: row{"distance"}.getFloat(99.0),
+            visible: row{"visible"}.getBool(false)
           )
     except CatchableError:
       discard
@@ -597,6 +627,37 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbEvadeCloud
       return
 
+    # Prioritize destroying nearby End Crystals safely from >= 8 blocks via ranged fire (NEVER melee-suicide a crystal!).
+    var immediateCreeper = false
+    for h in task.combatHostiles:
+      if h.kind == "creeper" and (h.swelling or h.distance <= 6.5):
+        immediateCreeper = true
+        break
+    if not immediateCreeper and task.combatCrystals.len > 0:
+      var bestCrystal = task.combatCrystals[0]
+      for c in task.combatCrystals:
+        if c.visible and (not bestCrystal.visible or c.distance < bestCrystal.distance):
+          bestCrystal = c
+      let readyCrystalRanged = hasBowAndArrows(view, task.combatHasLoyaltyTrident)
+      task.combatHasBow = readyCrystalRanged or task.combatTridentInFlight
+      if bestCrystal.distance < 8.0:
+        task.combatTargetCrystal = bestCrystal
+        task.combatCrystalTicks = 0
+        task.status = "backing clear of End Crystal blast radius"
+        task.combatPhase = cbBackoffCrystal
+        return
+      elif task.combatHasBow:
+        task.combatTargetCrystal = bestCrystal
+        if readyCrystalRanged and bestCrystal.visible and view.tick - task.combatLastShotTick >= 16:
+          task.status = "sniping End Crystal from safe range"
+          task.combatPhase = cbSnipeCrystal
+          return
+        task.combatCrystalTicks = 0
+        task.status = if bestCrystal.visible: "holding safe range on End Crystal"
+          else: "repositioning for clear End Crystal line of sight"
+        task.combatPhase = cbBackoffCrystal
+        return
+
     if task.combatHostiles.len == 0:
       if task.combatTridentInFlight and view.tick - task.combatLastShotTick < 75:
         # Wait briefly on safe footing so our returning Loyalty Trident lands back in inventory before moving on.
@@ -615,6 +676,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
           task.combatPhase = cbPostEquipArmor
           return
         finishCombat(task, true, &"Cleared {task.combatDefeated} hostile mob(s).")
+      elif task.combatCrystalsDestroyed > 0:
+        finishCombat(task, true, &"Destroyed {task.combatCrystalsDestroyed} End Crystal(s) safely from range.")
       elif task.combatHits > 0:
         finishCombat(task, true, "Drove off the nearby hostile mob.")
       elif task.combatCreeperBackoffTicks > 0:
@@ -646,9 +709,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     # 1. Creeper-safe policy: shoot non-swelling creepers cleanly at safe ranged distance (>= 6.0) when carrying
     #    a Bow/Crossbow/Loyalty Trident; NEVER walk into a creeper for melee near structures or while swelling!
     if target.kind == "creeper":
-      let minCreeperBowDist = if view.nearStructure: 5.2 else: 4.8
       let canSafeRanged = task.combatHasBow and target.visible and not target.bowBlockedByAlly and
-        not target.swelling and target.distance >= minCreeperBowDist
+        not target.swelling and target.distance >= 4.6
       if canSafeRanged:
         if readyRangedNow and view.tick - task.combatLastShotTick >= 16:
           task.status = "shooting creeper from safe distance"
@@ -663,8 +725,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         # Creeper is behind a solid wall/house: if armed with ranged weapon, route out via A* (opening doors!) to a safe firing angle;
         # otherwise do not run endlessly into the interior wall.
         if task.combatHasBow:
-          if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 2.0:
-            task.nav = initNav(target.x, target.y, target.z, 6.5)
+          if task.nav.radius == 0 or task.nav.radius > 2.0 or dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 2.0:
+            task.nav = initNav(target.x, target.y, target.z, 1.5)
           task.status = "routing to clear line of sight on creeper"
           task.combatPhase = cbEngage
           return
@@ -688,8 +750,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
 
     # 2. Gear-aware retreat: unarmed, low health, or outnumbered -> shelter behind a closed door or sprint clear!
     # Do not let summoned Vexes, Silverfish/Endermite swarms, or a multi-mob fortress fight bait a healthy armed bot into fleeing,
-    # and stay in the fight when actively protected by an offhand Totem of Undying or post-Totem Regeneration.
-    let totemProtected = task.combatHasTotemOffhand or (task.combatRegenerating and task.combatHealth > 4.0)
+    # and stay in the fight when actively protected by an offhand Totem of Undying or post-Totem Regeneration+Absorption.
+    let totemProtected = task.combatHasTotemOffhand or task.combatRegenerating
     let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 12.0 and not totemProtected and
       not (target.kind in ["evoker", "silverfish", "endermite"] and task.combatHealth > 10.0)
     if task.combatUnarmed or (task.combatHealth <= RetreatHealth and not totemProtected) or outnumberedRetreat:
@@ -743,16 +805,16 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     #     never fire when a friendly ally is in the line of fire!).
     let bowRange =
       if target.kind in ["ghast", "phantom"] or (target.kind == "shulker" and abs(target.y - view.y) > 1.5): 3.0
-      elif target.kind == "wither": 4.0
+      elif target.kind in ["wither", "ender_dragon"]: 4.0
       elif target.kind in ["ravager", "guardian", "elder_guardian"] or (target.kind == "stray" and task.combatSlowed): 4.5
       elif target.kind == "drowned" and target.ranged: 5.0
       elif target.kind in ["hoglin", "zoglin"]: 5.5
       else: 6.5
     let shulkerMeleePrefer = target.kind == "shulker" and abs(target.y - view.y) <= 1.5
-    let bowCooldown = if target.kind in ["ghast", "ravager", "wither"]: 16 else: 18
+    let bowCooldown = if target.kind in ["ghast", "ravager", "wither", "ender_dragon"]: 16 else: 18
     if readyRangedNow and target.visible and not target.bowBlockedByAlly and
         target.kind != "enderman" and not target.projectileImmune and not shulkerMeleePrefer and
-        (target.kind == "ghast" or (target.kind == "wither" and target.flying) or target.distance >= bowRange):
+        (target.kind == "ghast" or (target.kind in ["wither", "ender_dragon"] and target.flying) or target.distance >= bowRange):
       if view.tick - task.combatLastShotTick >= bowCooldown:
         task.status = &"shooting {target.kind} with bow"
         task.combatPhase = cbShootBow
@@ -767,24 +829,25 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     # 4. Axe wielders (Vindicator / Piglin Brute) disable shields; Witch splash potions bypass shields;
     #    Wither Armor Phase 2 requires full-speed sprint melee to out-DPS Wither regen;
     #    drop shield against Shulkers when no bullet is in flight so we sprint cleanly to teleported Shulkers.
-    if (target.axeWielder or target.kind == "witch" or (target.kind == "wither" and target.projectileImmune) or
+    if (target.axeWielder or target.kind == "witch" or not target.visible or
+        (target.kind in ["wither", "ender_dragon"] and target.projectileImmune) or
         (target.kind == "shulker" and task.combatFireballId == 0)) and
         (task.combatShieldRaised or view.shieldBlocking):
       task.combatPhase = cbLowerShield
       return
 
     # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze/Shulker), heavy Ravagers/Zoglins,
-    #    or while Blinded/Darkened: raise offhand shield while closing or recharging.
+    #    or while Blinded/Darkened: raise offhand shield while visible and closing or recharging.
     let shieldUseful = (target.ranged or target.kind in ["ravager", "zoglin"] or task.combatBlinded) and
       not target.axeWielder and target.kind != "witch" and target.kind != "evoker" and
-      not (target.kind == "wither" and target.projectileImmune) and
+      not (target.kind in ["wither", "ender_dragon"] and target.projectileImmune) and
       not (target.kind in ["guardian", "elder_guardian"] and view.inWater) and
       not (target.kind == "shulker" and task.combatFireballId == 0)
     let cooldownReady = (view.tick - task.combatLastAttackTick >= weaponCooldownTicks(view)) and
       task.combatAttackCharge >= 0.9
-    if shieldUseful and view.hasShieldOffhand and
+    if shieldUseful and target.visible and view.hasShieldOffhand and
         not task.combatShieldCooldown and not view.shieldBlocking and
-        (target.distance > 2.9 or not target.visible or not cooldownReady):
+        (target.distance > 2.9 or not cooldownReady):
       task.status = &"blocking {target.kind} with shield"
       task.combatPhase = cbRaiseShield
       return
@@ -795,8 +858,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if target.distance <= meleeReach and target.visible:
       task.combatPhase = cbAttack
     else:
-      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 1.5:
-        task.nav = initNav(target.x, target.y, target.z, 1.4)
+      let navRad = if target.visible: 1.4 else: 0.5
+      if task.nav.radius == 0 or abs(task.nav.radius - navRad) > 0.2 or
+          dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 1.5:
+        task.nav = initNav(target.x, target.y, target.z, navRad)
       task.combatPhase = cbEngage
 
   of cbAttack:
@@ -895,8 +960,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.jump = true
     return
 
-  # Keep best melee weapon selected when not firing a bow or sneaking silently away from a Warden.
-  if task.combatPhase notin [cbShootBow, cbSneakWarden] and not wardenStealth:
+  # Keep best melee weapon selected when not firing a bow/sniping crystals or sneaking silently away from a Warden.
+  if task.combatPhase notin [cbShootBow, cbSnipeCrystal, cbSneakWarden] and not wardenStealth:
     let wepSlot = findBestWeaponSlot(view)
     if wepSlot >= 9:
       input.swapFrom = wepSlot.int8
@@ -969,6 +1034,78 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if dCloud >= task.combatCloudRadius + 1.85 or task.combatCloudTicks >= 16:
       task.combatInHarmCloud = false
       task.combatPhase = cbPoll
+
+  of cbBackoffCrystal:
+    inc task.combatCrystalTicks
+    let c = task.combatTargetCrystal
+    let d = dist3(view.x, view.y, view.z, c.x, c.y, c.z)
+    var awayX = view.x - c.x
+    var awayZ = view.z - c.z
+    if abs(awayX) + abs(awayZ) < 0.05:
+      awayX = 1.0
+      awayZ = 0.0
+    if task.combatCloudRadius > 0.1:
+      let cx = view.x - task.combatCloudX
+      let cz = view.z - task.combatCloudZ
+      let dc = hypot(cx, cz)
+      if dc < task.combatCloudRadius + 2.5 and dc > 0.05:
+        let an = max(0.05, hypot(awayX, awayZ))
+        let ax = awayX / an
+        let az = awayZ / an
+        let ux = cx / dc
+        let uz = cz / dc
+        if ax * ux + az * uz < -0.2:
+          # Crystal and lingering cloud are on opposite sides: peel perpendicularly around the cloud!
+          let p1x = -az
+          let p1z = ax
+          let p2x = az
+          let p2z = -ax
+          let b1 = 1'u8 shl nearestCompassIdx(p1x, p1z)
+          let b2 = 1'u8 shl nearestCompassIdx(p2x, p2z)
+          let use2 = (view.safeDirMask and b1) == 0'u8 and (view.safeDirMask and b2) != 0'u8
+          awayX = if use2: p2x else: p1x
+          awayZ = if use2: p2z else: p1z
+        else:
+          awayX = ax + ux * 1.2
+          awayZ = az + uz * 1.2
+    if d < 8.6:
+      input.yaw = chooseSafeRetreatYaw(view, awayX, awayZ)
+      input.pitch = 0'f32
+      input.forward = 1.0'f32
+      input.sprint = not view.shieldBlocking
+      if view.blocked and view.onGround:
+        input.jump = true
+    elif not c.visible:
+      # Strafe sideways around an obsidian pillar to open a clean bow sightline while keeping >= 8.5 blocks away.
+      let pref = if ((view.tick div 18) mod 2) == 0: 1.0 else: -1.0
+      let sx = -awayZ * pref
+      let sz = awayX * pref
+      input.yaw = chooseSafeRetreatYaw(view, sx, sz)
+      input.pitch = 0'f32
+      input.forward = 1.0'f32
+      input.sprint = false
+      if view.blocked and view.onGround:
+        input.jump = true
+    else:
+      aimAt(view, c.x, c.y + 1.0, c.z, input)
+      input.forward = 0.0'f32
+    applyLedgeGuard(view, input)
+    let readyShot = d >= 8.5 and c.visible and hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
+      (view.tick - task.combatLastShotTick >= 16)
+    if (readyShot and task.combatCrystalTicks >= 4) or task.combatCrystalTicks >= 14:
+      task.combatCrystalTicks = 0
+      task.combatPhase = cbPoll
+
+  of cbSnipeCrystal:
+    let c = task.combatTargetCrystal
+    let d = dist3(view.x, view.y, view.z, c.x, c.y, c.z)
+    if d < 7.5 or not hasBowAndArrows(view, task.combatHasLoyaltyTrident):
+      task.combatCrystalTicks = 0
+      task.combatPhase = if d < 7.5: cbBackoffCrystal else: cbPoll
+      return
+    aimAt(view, c.x, c.y + 1.0, c.z, input)
+    let req = %*{"id": c.id, "charge": 20}
+    outQuery = some(BotQueryReq(kind: "shootBow", payload: $req, radius: 0))
 
   of cbFindShelter:
     let req =
@@ -1074,7 +1211,11 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
           let p2z = -awayX
           let b1 = 1'u8 shl nearestCompassIdx(p1x, p1z)
           let b2 = 1'u8 shl nearestCompassIdx(p2x, p2z)
-          let use2 = (view.safeDirMask and b1) == 0'u8 and (view.safeDirMask and b2) != 0'u8
+          let ok1 = (view.safeDirMask and b1) != 0'u8
+          let ok2 = (view.safeDirMask and b2) != 0'u8
+          let s1 = p1x * sx + p1z * sz
+          let s2 = p2x * sx + p2z * sz
+          let use2 = ok2 and ((not ok1) or (s2 > s1))
           let px = if use2: p2x else: p1x
           let pz = if use2: p2z else: p1z
           awayX = sx * 0.25 + px * 1.0
@@ -1112,14 +1253,14 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.jump = true
     applyLedgeGuard(view, input)
 
-    let minRangedKite = if view.nearStructure: 5.2 else: 4.8
     let rangedReady = hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
-      not view.threatCreeperSwelling and liveDist >= minRangedKite and view.tick - task.combatLastShotTick >= 16
+      not view.threatCreeperSwelling and liveDist >= 4.6 and view.tick - task.combatLastShotTick >= 16
     let tridentWaitPoll = task.combatTridentInFlight and task.combatRetreatTicks >= 8 and not view.threatCreeperSwelling
-    if (rangedReady and task.combatRetreatTicks >= 6) or tridentWaitPoll:
+    let freshStalePoll = (not view.threatCreeper) and (not view.threatCreeperSwelling) and task.combatRetreatTicks >= 10
+    if (rangedReady and task.combatRetreatTicks >= 4) or tridentWaitPoll or freshStalePoll:
       task.combatRetreatTicks = 0
       task.combatPhase = cbPoll
-    elif task.combatRetreatTicks >= 22:
+    elif task.combatRetreatTicks >= 18:
       if liveDist >= CreeperSafeDist and not view.threatCreeperSwelling and not view.nearStructure:
         if hasBowAndArrows(view, task.combatHasLoyaltyTrident) or task.combatTridentInFlight or hasNonCreeperHostile(task.combatHostiles):
           task.combatRetreatTicks = 0
@@ -1201,12 +1342,13 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       if t.visible or t.swelling or d < 5.5 or not task.combatHasBow:
         task.combatPhase = cbKiteCreeper
         return
-      # Safely routing via A* (opening wooden doors) to gain ranged line-of-sight on a wall-occluded creeper without closing under 6.5 blocks.
-      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 2.0:
-        task.nav = initNav(t.x, t.y, t.z, 6.5)
+      # Safely routing via A* (opening wooden doors) to gain ranged line-of-sight on a wall-occluded creeper;
+      # uses tight nav radius (1.5) so stepNav actually crosses the doorway, while cbEngage/cbPoll stops as soon as visible or d < 5.5.
+      if task.nav.radius == 0 or task.nav.radius > 2.0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 2.0:
+        task.nav = initNav(t.x, t.y, t.z, 1.5)
       if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
         task.combatPhase = cbPoll
-      elif not task.nav.waitingPath and view.tick - task.netherLastPollTick >= 6:
+      elif not task.nav.waitingPath and view.tick - task.netherLastPollTick >= 3:
         task.netherLastPollTick = view.tick
         task.combatPhase = cbPoll
       applyLedgeGuard(view, input)
@@ -1247,14 +1389,16 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     let underwater3d = view.inWater and t.inWater and not task.combatNeedAir
     let shieldlessRangedDodge = t.ranged and t.kind in ["skeleton", "stray", "pillager", "drowned"] and
       not view.shieldBlocking and t.visible and not view.blocked and d > 3.0 and not view.inWater
-    let directChaseBoss = t.kind in ["wither", "shulker"] and t.visible and not view.blocked
+    let directChaseBoss = t.kind in ["wither", "shulker", "ender_dragon"] and t.visible and not view.blocked
     let needNav = (not t.flying) and (not underwater3d) and (not shieldlessRangedDodge) and (not directChaseBoss) and
       ((not t.visible) or view.blocked or d > 6.5)
     var directApproach = not needNav
     if needNav:
       let navY = if t.kind == "wither" and t.y > view.y + 1.0: view.y else: t.y
-      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
-        task.nav = initNav(t.x, navY, t.z, 1.4)
+      let navRad = if t.visible: 1.4 else: 0.5
+      if task.nav.radius == 0 or abs(task.nav.radius - navRad) > 0.2 or
+          dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
+        task.nav = initNav(t.x, navY, t.z, navRad)
       if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
         directApproach = true
       else:
@@ -1309,7 +1453,12 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.combatPhase = cbPoll
       return
 
-    let pollInterval = if t.flying or t.kind in ["evoker", "shulker"]: 3 elif view.inWater: 5 else: 8
+    var hasAnyCreeper = false
+    for h in task.combatHostiles:
+      if h.kind == "creeper":
+        hasAnyCreeper = true
+        break
+    let pollInterval = if t.flying or hasAnyCreeper or t.kind in ["evoker", "shulker"]: 3 elif view.inWater: 5 else: 8
     if not task.nav.waitingPath and view.tick - task.netherLastPollTick >= pollInterval:
       task.netherLastPollTick = view.tick
       task.combatPhase = cbPoll
@@ -1345,7 +1494,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         return
       if not view.inWater:
         let idealMin =
-          if t.kind in ["evoker", "shulker", "wither"]: 0.0
+          if t.kind in ["evoker", "shulker", "wither", "ender_dragon"]: 0.0
           elif t.kind == "witch": 1.2
           elif t.kind == "ravager": 2.95
           elif t.kind in ["slime", "magma_cube"]: (if t.height >= 1.5: 2.85 else: 2.25)

@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -19,6 +20,8 @@ import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
@@ -141,7 +144,7 @@ final class Survival {
     }
 
     /** True when a protected friendly entity sits along, near, or right behind the bow's line of fire toward target. */
-    static boolean hasFriendlyInLineOfFire(FolkPlayer folk, LivingEntity target) {
+    static boolean hasFriendlyInLineOfFire(FolkPlayer folk, Entity target) {
         Vec3 eye = folk.getEyePosition();
         double horiz = Math.hypot(target.getX() - eye.x, target.getZ() - eye.z);
         Vec3 aim = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ());
@@ -306,9 +309,10 @@ final class Survival {
         }
         result.add("inventoryGear", invGear);
         JsonArray hostiles=new JsonArray();
-        var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(26, 22, 26),
+        var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(36, 28, 36),
             entity->entity instanceof Enemy && entity.isAlive()
                 && (entity instanceof Ghast || entity instanceof Warden || entity instanceof WitherBoss
+                    || entity instanceof EnderDragon
                     || folk.distanceToSqr(entity) <= 400.0));
         nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
         for(int i=0;i<Math.min(16,nearby.size());i++) {
@@ -324,10 +328,12 @@ final class Survival {
             view.addProperty("height",entity.getBbHeight());
             view.addProperty("width",entity.getBbWidth());
             boolean witherArmored = entity instanceof WitherBoss wb && wb.isPowered();
-            view.addProperty("projectileImmune", witherArmored);
+            boolean dragonPerched = entity instanceof EnderDragon ed && ed.getPhaseManager().getCurrentPhase().isSitting();
+            view.addProperty("projectileImmune", witherArmored || dragonPerched);
             view.addProperty("flying", entity instanceof Phantom || entity instanceof Vex
                 || entity instanceof Blaze || entity instanceof Ghast
-                || (entity instanceof WitherBoss && !witherArmored));
+                || (entity instanceof WitherBoss && !witherArmored)
+                || (entity instanceof EnderDragon && !dragonPerched));
             view.addProperty("inWater", entity.isInWater());
             view.addProperty("visible",folk.hasLineOfSight(entity));
             view.addProperty("attackable",isAttackable(folk,entity));
@@ -346,6 +352,21 @@ final class Survival {
         }
         result.add("hostiles",hostiles);
         result.addProperty("hostiles_truncated",nearby.size()>16);
+        // Detect nearby End Crystals so combat snipes them safely from >= 8 blocks instead of meleeing their blast.
+        JsonArray endCrystals = new JsonArray();
+        var nearbyCrystals = level.getEntitiesOfClass(EndCrystal.class, folk.getBoundingBox().inflate(42, 42, 42),
+            Entity::isAlive);
+        nearbyCrystals.sort(Comparator.comparingDouble(c -> folk.distanceToSqr(c)));
+        for (int i = 0; i < Math.min(8, nearbyCrystals.size()); i++) {
+            var c = nearbyCrystals.get(i);
+            JsonObject row = new JsonObject();
+            row.addProperty("id", c.getId());
+            row.addProperty("x", c.getX()); row.addProperty("y", c.getY()); row.addProperty("z", c.getZ());
+            row.addProperty("distance", folk.distanceTo(c));
+            row.addProperty("visible", folk.hasLineOfSight(c));
+            endCrystals.add(row);
+        }
+        result.add("endCrystals", endCrystals);
         JsonArray fireballs = new JsonArray();
         var nearbyProj = level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, folk.getBoundingBox().inflate(16),
             e -> e.isAlive() && (e instanceof LargeFireball || e instanceof ShulkerBullet));
@@ -572,20 +593,35 @@ final class Survival {
             JsonObject req = JsonParser.parseString(payload).getAsJsonObject();
             int id = req.get("id").getAsInt();
             var entity = folk.serverLevel().getEntity(id);
-            if (!(entity instanceof LivingEntity target) || !(target instanceof Enemy) || !target.isAlive()) {
-                throw new IllegalArgumentException("target is not a living hostile mob");
-            }
-            if (target instanceof Warden) {
-                throw new IllegalArgumentException("refusing to provoke a Warden; sneak away silently");
-            }
-            if (target instanceof WitherBoss wb && wb.isPowered()) {
-                throw new IllegalArgumentException("Wither Armor is active (projectile immune); switch to melee");
-            }
-            if (!isAttackable(folk, target)) {
-                throw new IllegalArgumentException("target is neutral or custom-named");
+            Entity target = null;
+            boolean isCrystal = entity instanceof EndCrystal && entity.isAlive();
+            if (isCrystal) {
+                target = entity;
+                double cDist = folk.distanceTo(target);
+                if (cDist < 6.5) {
+                    throw new IllegalArgumentException("too close to End Crystal blast radius; back off before shooting");
+                }
+            } else {
+                if (!(entity instanceof LivingEntity living) || !(living instanceof Enemy) || !living.isAlive()) {
+                    throw new IllegalArgumentException("target is not a living hostile mob or End Crystal");
+                }
+                if (living instanceof Warden) {
+                    throw new IllegalArgumentException("refusing to provoke a Warden; sneak away silently");
+                }
+                if (living instanceof WitherBoss wb && wb.isPowered()) {
+                    throw new IllegalArgumentException("Wither Armor is active (projectile immune); switch to melee");
+                }
+                if (living instanceof EnderDragon ed && ed.getPhaseManager().getCurrentPhase().isSitting()) {
+                    throw new IllegalArgumentException("Ender Dragon is perched (projectile immune); switch to melee");
+                }
+                if (!isAttackable(folk, living)) {
+                    throw new IllegalArgumentException("target is neutral or custom-named");
+                }
+                target = living;
             }
             double dist = folk.distanceTo(target);
-            if (dist > 28.0 || !folk.hasLineOfSight(target)) {
+            double maxBowDist = (isCrystal || target instanceof EnderDragon) ? 46.0 : 28.0;
+            if (dist > maxBowDist || !folk.hasLineOfSight(target)) {
                 throw new IllegalArgumentException("target out of bow sight or range");
             }
             if (hasFriendlyInLineOfFire(folk, target)) {

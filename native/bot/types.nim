@@ -140,7 +140,7 @@ type
 
   PartyPhase* = enum
     ptEquipArmor, ptEquipShield, ptEquipTotem, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
-    ptShootBow, ptEvadeCloud, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
+    ptShootBow, ptEvadeCloud, ptBackoffCrystal, ptSnipeCrystal, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
   ExtinguishPhase* = enum
@@ -161,6 +161,11 @@ type
     dwCheckChests, dwWalkChest, dwWithdraw, dwWalkStart, dwScanSlice,
     dwDigCell, dwPlaceTrim, dwStepForward
 
+  EndCrystalEntry* = object
+    id*: int
+    x*, y*, z*, distance*: float64
+    visible*: bool
+
   HostileEntry* = object
     id*: int
     kind*: string
@@ -170,7 +175,7 @@ type
 
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbEquipTotem, cbThrowPearl, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
-    cbDeflect, cbEvadeCloud, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
+    cbDeflect, cbEvadeCloud, cbBackoffCrystal, cbSnipeCrystal, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
   SleepPhase* = enum
@@ -464,6 +469,9 @@ type
     combatInHarmCloud*: bool
     combatCloudX*, combatCloudZ*, combatCloudRadius*: float64
     combatCloudTicks*: int
+    combatCrystals*: seq[EndCrystalEntry]
+    combatTargetCrystal*: EndCrystalEntry
+    combatCrystalsDestroyed*, combatCrystalTicks*: int
     combatLastPearlTick*: int64
     combatPotionEffect*: string
     combatAirSupply*, combatMaxAirSupply*: int
@@ -535,6 +543,8 @@ type
     partyInHarmCloud*: bool
     partyCloudX*, partyCloudZ*, partyCloudRadius*: float64
     partyCloudTicks*: int
+    partyTargetCrystal*: EndCrystalEntry
+    partyCrystalTicks*: int
     partyPotionEffect*: string
     partyLastAttackTick*, partyLastShotTick*, partyCreeperWarnTick*: int64
     partyRetreatTicks*, partyHits*: int

@@ -2106,7 +2106,8 @@ function update()
     local k = curTask.kind
     local routineChore = (k ~= "tkCombat" and k ~= "tkExtinguish" and k ~= "tkDeathRecovery"
       and k ~= "tkSalvageDrops" and k ~= "tkParty" and k ~= "tkBuild" and k ~= "tkHuntMobs"
-      and k ~= "tkSleep" and k ~= "tkSailBoat" and k ~= "tkMineResource" and k ~= "tkDwarvenHall")
+      and k ~= "tkSleep" and k ~= "tkSailBoat" and k ~= "tkMineResource" and k ~= "tkDwarvenHall"
+      and k ~= "tkVisitNether" and k ~= "tkNetherScout" and k ~= "tkBarterPiglins" and k ~= "tkEndPortal")
     local closeThreat = me.threatPresent and (me.threatDist or 99) <= 10.0
     if routineChore and (not me.inLava) and (not me.inWater) and (not closeThreat) and (tick - salvageCooldownTick >= 100)
         and me.hasValuableDrop and (me.dropCount or 0) >= 3 then

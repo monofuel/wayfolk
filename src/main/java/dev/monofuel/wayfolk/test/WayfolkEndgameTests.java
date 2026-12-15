@@ -632,6 +632,9 @@ public final class WayfolkEndgameTests {
     /** Idle autonomy: bot reads fish preference from memory while idle and autonomously walks to water to fish without being commanded. */
     @GameTest(template = "empty16", batch = "endgame_idle_fishing", timeoutTicks = 320)
     public static void idleFishingFromMemory(GameTestHelper helper) {
+        var level = helper.getLevel();
+        level.setDayTime(1000L);
+        level.updateSkyBrightness();
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         for (int dx = 0; dx < 12; dx++) {
             for (int dz = 0; dz < 12; dz++) {
@@ -639,6 +642,9 @@ public final class WayfolkEndgameTests {
                 boolean pond = (dx >= 6 && dx <= 9 && dz >= 4 && dz <= 7);
                 helper.getLevel().setBlock(origin.offset(dx, -1, dz),
                     (pond ? Blocks.WATER : Blocks.GRASS_BLOCK).defaultBlockState(), 2);
+                for (int dy = 0; dy <= 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 2);
+                }
             }
         }
         FolkPlayer folk = spawnAt(helper, "IdleFisher", origin.offset(2, 0, 5));
