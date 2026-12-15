@@ -43,6 +43,10 @@ proc main() =
   checkQuery("iron golem friendly fire", "knowledge/mobs-and-combat.md#evokers", "iron golem")
   checkQuery("ravager", "knowledge/mobs-and-combat.md#evokers", "100 hp")
   checkQuery("combat potions water bucket fall save", "knowledge/mobs-and-combat.md#potions", "water_bucket")
+  checkQuery("silverfish", "knowledge/mobs-and-combat.md#silverfish", "infested-stone")
+  checkQuery("stray", "knowledge/mobs-and-combat.md#skeletons", "slowness")
+  checkQuery("husk", "knowledge/mobs-and-combat.md#zombies", "hunger")
+  checkQuery("zoglin", "knowledge/mobs-and-combat.md#silverfish", "knockback")
 
   # Verify full bundled docs remain readable directly too.
   let combatDoc = readBundledDoc("mobs-and-combat")
@@ -50,6 +54,6 @@ proc main() =
   let spawnDoc = readBundledDoc("mob-spawning-and-lighting")
   doAssert spawnDoc.isSome and "perimeter_wall" in spawnDoc.get().content
 
-  echo "PASS mob knowledgebase retrieval (12/12 topics + bundled docs)"
+  echo "PASS mob knowledgebase retrieval (16/16 topics + bundled docs)"
 
 main()

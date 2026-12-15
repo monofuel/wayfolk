@@ -322,6 +322,13 @@ public final class WayfolkSurvivalSkillsTests {
                 helper.getLevel().setBlock(origin.offset(4, dy, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
             }
         }
+        // Enclose north/south corridor walls so the iron door is the only passage between west and east.
+        for (int dx = 0; dx <= 8; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                helper.getLevel().setBlock(origin.offset(dx, dy, 0), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                helper.getLevel().setBlock(origin.offset(dx, dy, 6), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
         var lowerDoor = Blocks.SPRUCE_DOOR.defaultBlockState()
             .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)
             .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false)
@@ -404,6 +411,13 @@ public final class WayfolkSurvivalSkillsTests {
             for (int dy = 0; dy <= 3; dy++) {
                 if (dz == 3 && dy <= 1) continue;
                 helper.getLevel().setBlock(origin.offset(4, dy, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
+        // Enclose north/south corridor walls so the iron door is the only passage between west and east.
+        for (int dx = 0; dx <= 8; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                helper.getLevel().setBlock(origin.offset(dx, dy, 0), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                helper.getLevel().setBlock(origin.offset(dx, dy, 6), Blocks.STONE_BRICKS.defaultBlockState(), 3);
             }
         }
         var lowerDoor = Blocks.IRON_DOOR.defaultBlockState()

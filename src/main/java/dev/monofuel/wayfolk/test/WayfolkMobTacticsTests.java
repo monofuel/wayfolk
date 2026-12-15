@@ -21,17 +21,21 @@ import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Evoker;
 import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Guardian;
+import net.minecraft.world.entity.monster.Husk;
 import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.monster.Shulker;
+import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Slime;
 import net.minecraft.world.entity.monster.Spider;
+import net.minecraft.world.entity.monster.Stray;
 import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.WitherSkeleton;
+import net.minecraft.world.entity.monster.Zoglin;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.ZombifiedPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
@@ -3470,6 +3474,294 @@ public final class WayfolkMobTacticsTests {
                     + " hp=" + folk.getHealth() + " bottles=" + countMobTestItem(folk, Items.GLASS_BOTTLE)
                     + " waterBuckets=" + countMobTestItem(folk, Items.WATER_BUCKET)
                     + " zAlive=" + zAlive);
+            }
+        });
+    }
+
+    /**
+     * Wave 11: Shieldless Ranged Strafe-Dodging:
+     * Armed bot WITHOUT a shield (or bow) engages a live Skeleton across open ground.
+     * Verifies lateral strafe-weaving while closing distance, survival, and actual Skeleton kill.
+     */
+    @GameTest(template = "empty16", batch = "mob_shieldless_strafe", timeoutTicks = 320)
+    public static void shieldlessSkeletonStrafeAndDefeat(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 2));
+        flatFloor(helper, origin, 14, 12);
+        for (int dx = 0; dx <= 13; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 11), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 11; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "StrafeDuelFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Skeleton skeleton = EntityType.SKELETON.create(level);
+        if (skeleton == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn skeleton");
+            return;
+        }
+        skeleton.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        skeleton.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        skeleton.setPersistenceRequired();
+        skeleton.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 6.5, 90f, 0f);
+        skeleton.setTarget(folk);
+        level.addFreshEntity(skeleton);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawStrafe = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (skeleton.isAlive() && folk.distanceTo(skeleton) > 3.0
+                    && (Math.abs(folk.xxa) > 0.25f || Math.abs(folk.getZ() - (origin.getZ() + 6.5)) >= 0.45)) {
+                sawStrafe[0] = true;
+            }
+            if (ticks[0] >= 20 && folk.isAlive() && !skeleton.isAlive() && sawStrafe[0]) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 280) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean sAlive = skeleton.isAlive();
+                float sHp = skeleton.getHealth();
+                if (sAlive) skeleton.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("shieldless strafe duel failed: alive=" + alive + " sawStrafe=" + sawStrafe[0]
+                    + " skelAlive=" + sAlive + " (sHp=" + sHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 11: Silverfish Swarm & Husk Hunger Survival:
+     * Live 3-Silverfish swarm + live Husk against armed+food bot afflicted with Husk Hunger (food=17).
+     * Verifies proactive hunger recovery eating, low-hitbox Silverfish clearing, Husk kill, and survival.
+     */
+    @GameTest(template = "empty16", batch = "mob_silverfish_husk", timeoutTicks = 360)
+    public static void silverfishSwarmAndHuskHungerSurvival(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 12, 12);
+        for (int i = 0; i <= 11; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 11), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(11, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "SwarmGuardFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        folk.addEffect(new MobEffectInstance(MobEffects.HUNGER, 220, 0));
+        folk.getFoodData().setFoodLevel(17);
+
+        Silverfish sf1 = EntityType.SILVERFISH.create(level);
+        Silverfish sf2 = EntityType.SILVERFISH.create(level);
+        Silverfish sf3 = EntityType.SILVERFISH.create(level);
+        Husk husk = EntityType.HUSK.create(level);
+        if (sf1 == null || sf2 == null || sf3 == null || husk == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn silverfish/husk");
+            return;
+        }
+        sf1.setPersistenceRequired();
+        sf1.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 5.5, 0f, 0f);
+        sf1.setTarget(folk);
+        sf2.setPersistenceRequired();
+        sf2.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+        sf2.setTarget(folk);
+        sf3.setPersistenceRequired();
+        sf3.moveTo(origin.getX() + 8.5, origin.getY(), origin.getZ() + 6.0, 0f, 0f);
+        sf3.setTarget(folk);
+        husk.setPersistenceRequired();
+        husk.moveTo(origin.getX() + 9.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        husk.setTarget(folk);
+
+        level.addFreshEntity(sf1);
+        level.addFreshEntity(sf2);
+        level.addFreshEntity(sf3);
+        level.addFreshEntity(husk);
+
+        helper.runAfterDelay(3, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] ateForHunger = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (countMobTestItem(folk, Items.COOKED_BEEF) < 8 || folk.getFoodData().getFoodLevel() >= 19) {
+                ateForHunger[0] = true;
+            }
+            if (ticks[0] < 20) return;
+            boolean allDead = !sf1.isAlive() && !sf2.isAlive() && !sf3.isAlive() && !husk.isAlive();
+            if (folk.isAlive() && allDead && ateForHunger[0]) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 320) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                int sfLeft = (sf1.isAlive() ? 1 : 0) + (sf2.isAlive() ? 1 : 0) + (sf3.isAlive() ? 1 : 0);
+                boolean hAlive = husk.isAlive();
+                if (sf1.isAlive()) sf1.discard();
+                if (sf2.isAlive()) sf2.discard();
+                if (sf3.isAlive()) sf3.discard();
+                if (hAlive) husk.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("silverfish/husk combat failed: alive=" + alive + " ateForHunger=" + ateForHunger[0]
+                    + " sfLeft=" + sfLeft + " huskAlive=" + hAlive + " food=" + folk.getFoodData().getFoodLevel());
+            }
+        });
+    }
+
+    /**
+     * Wave 11: Stray Slowness & Zoglin Knockback Defense:
+     * Live Stray (Slowness arrows) + live Zoglin (high knockback) vs bow+sword+shield+armor bot.
+     * Verifies shield/bow/cliff-safe knockback combat, survival, and real kills of both threats.
+     */
+    @GameTest(template = "empty32x16", batch = "mob_stray_zoglin", timeoutTicks = 440)
+    public static void straySlownessAndZoglinKnockbackDefense(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 2));
+        flatFloor(helper, origin, 16, 14);
+        for (int dx = 0; dx <= 15; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 13; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(15, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "FrostBrawlerFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 24));
+        folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 2));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 10));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+
+        Stray stray = EntityType.STRAY.create(level);
+        Zoglin zoglin = EntityType.ZOGLIN.create(level);
+        if (stray == null || zoglin == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn stray/zoglin");
+            return;
+        }
+        stray.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        stray.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        stray.setPersistenceRequired();
+        stray.moveTo(origin.getX() + 12.5, origin.getY(), origin.getZ() + 4.5, 90f, 0f);
+        stray.setTarget(folk);
+
+        zoglin.setPersistenceRequired();
+        zoglin.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 9.5, 90f, 0f);
+        zoglin.setTarget(folk);
+
+        level.addFreshEntity(stray);
+        level.addFreshEntity(zoglin);
+
+        helper.runAfterDelay(4, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 25) return;
+            if (folk.isAlive() && !stray.isAlive() && !zoglin.isAlive()) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 400) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean stAlive = stray.isAlive();
+                boolean zAlive = zoglin.isAlive();
+                float stHp = stray.getHealth();
+                float zHp = zoglin.getHealth();
+                if (stAlive) stray.discard();
+                if (zAlive) zoglin.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("stray/zoglin defense failed: alive=" + alive
+                    + " strayAlive=" + stAlive + "(" + stHp + ")"
+                    + " zoglinAlive=" + zAlive + "(" + zHp + ")");
             }
         });
     }

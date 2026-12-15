@@ -37,14 +37,18 @@ Always sleep at dusk or during thunderstorms in the Overworld to skip night spaw
 - **Safe fighting:** Prefer a bow from `>= 7.5` blocks in open ground. If cornered close to a swelling creeper with a shield, **face the creeper directly** while raising the shield and backpedaling to absorb blast damage.
 
 ### Zombies, Husks, and Baby Zombies
-- **Daytime survival:** Zombies burn in direct sunlight unless wearing a helmet, standing under shade, or in water; Husks never burn.
-- **Baby Zombies:** Fast, 1×1 hitbox (can slip through 1×1 gaps!), and hard to hit cleanly—aim lower (`~0.55 × height`) and use hit-and-backpedal spacing (`~2.45` blocks) between full-charge swings.
+- **Daytime survival & Husk hunger:** Zombies burn in direct sunlight unless wearing a helmet, standing under shade, or in water; **Husks** never burn and inflict **Hunger** on hit—proactively eat high-saturation food whenever Husk Hunger drains food below 19 so natural health regeneration never stalls.
+- **Baby Zombies:** Fast, 1×1 hitbox (can slip through 1×1 gaps!), and hard to hit cleanly—aim lower (`~0.55 × height`) and use hit-and-backpedal spacing (`~2.35` blocks) between full-charge swings.
 - **Gear theft:** Zombies with loot pickup enabled can pick up and wear dropped player/bot armor and weapons on death runs. Defeat the zombie, wait for its 20-tick death animation to drop the stolen gear, sweep the drop, and re-equip immediately.
 
 ### Skeletons, Strays, Pillagers, and Trident Drowned (blockable ranged threats)
-- **Shield advance:** Raise offhand shield while closing distance (using A* pathing around walls/obstacles rather than faceplanting), drop briefly to land a full-charge swing, then immediately re-raise shield while the weapon recharges.
-- **Trident Drowned:** Drowned carrying a trident attack from water even in daytime. Flag as ranged threats, raise shield against thrown tridents, shoot with bow from shore (`>= 5` blocks) when possible, and keep jumping/swimming (`inWater`) so you never drown during water combat.
-- **Strays:** Inflict Slowness with arrows; prioritize shield blocking while closing.
+- **Shield advance & shieldless strafe-dodge:** Raise offhand shield while closing distance (using A* pathing around walls/obstacles rather than faceplanting), drop briefly to land a full-charge swing, then immediately re-raise shield while recharging. When **shieldless** (or during axe shield-disable cooldown), **weave/strafe laterally** on safe ground (`safeDirMask`/cliff/lava-aware) while sprinting in instead of running straight into arrows.
+- **Trident Drowned:** Drowned carrying a trident attack from water even in daytime. Flag as ranged threats, raise shield against thrown tridents, shoot with bow from shore (`>= 5` blocks) when possible, and keep swimming/resurfacing so you never drown during water combat.
+- **Strays:** Inflict **Slowness** with arrows; shield-block while closing, strafe-dodge if shieldless, or counter-fire with a bow (`>= 4.5` blocks) whenever slowed.
+
+### Silverfish, Endermites, and Zoglins
+- **Silverfish & Endermites:** Tiny low hitboxes (`height <= 0.4`)—aim very low (`y + ~0.15`), use full-charge lethal sword swings (avoiding weak spam-tap hits that trigger infested-stone Silverfish reinforcements), and keep anti-cornering spacing (`~2.35` blocks) instead of fleeing healthy swarms.
+- **Zoglins:** Hostile to almost everything, heavy upward knockback like Hoglins, and blockable with shields—use bow counter-fire (`>= 5.5` blocks), shield blocking, and cliff/lava-safe spacing (`~2.65` blocks) so knockback never launches you off a ledge.
 
 ### Phantoms (flying night threats)
 - **Overhead cover first:** If caught outdoors without a bow, duck under a solid overhead roof or inside a door shelter (`findShelter` with open-roof fallback)—Phantoms cannot swoop through roofs.

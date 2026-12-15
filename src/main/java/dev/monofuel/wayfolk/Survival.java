@@ -200,6 +200,8 @@ final class Survival {
         result.addProperty("withered",folk.hasEffect(MobEffects.WITHER));
         result.addProperty("levitating",folk.hasEffect(MobEffects.LEVITATION));
         result.addProperty("regenerating",folk.hasEffect(MobEffects.REGENERATION));
+        result.addProperty("hungry",folk.hasEffect(MobEffects.HUNGER));
+        result.addProperty("slowed",folk.hasEffect(MobEffects.MOVEMENT_SLOWDOWN));
         result.addProperty("fallDistance",folk.fallDistance);
         result.addProperty("airSupply",folk.getAirSupply());
         result.addProperty("maxAirSupply",folk.getMaxAirSupply());

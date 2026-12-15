@@ -118,9 +118,12 @@ proc hasPartyFood(view: ActorView): bool =
   false
 
 proc partyAimY(t: HostileEntry): float64 =
-  ## Aim cleanly at torso/center-mass: never stare at Enderman eyes, and aim low for Slimes/Cave Spiders/Babies.
+  ## Aim cleanly at torso/center-mass: never stare at Enderman eyes, and aim low for Silverfish/Endermites/Slimes/Cave Spiders/Babies.
   if t.kind == "enderman":
     return t.y + 1.0
+  if t.kind in ["silverfish", "endermite"] or (t.height > 0.05 and t.height <= 0.45):
+    let h = if t.height > 0.1: t.height else: 0.3
+    return t.y + max(0.12, h * 0.5)
   if t.kind in ["slime", "magma_cube"]:
     let h = if t.height > 0.1: t.height else: 1.0
     return t.y + max(0.22, h * 0.45)
@@ -129,7 +132,7 @@ proc partyAimY(t: HostileEntry): float64 =
 
 proc isPartyShieldUseful(t: HostileEntry): bool =
   ## True when offhand shield blocks this hostile's attacks (never against axe wielders, Witches, or Evokers).
-  t.ranged and not t.axeWielder and t.kind != "witch" and t.kind != "evoker"
+  (t.ranged or t.kind in ["ravager", "zoglin"]) and not t.axeWielder and t.kind != "witch" and t.kind != "evoker"
 
 proc findLeader(view: ActorView, leaderName: string): Option[PlayerInfo] =
   ## Locate the party leader among nearby players (or fall back to the first player if unspecified).
@@ -879,8 +882,11 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.partyPhase = ptAttackMob
       return
 
-    # Route cleanly around cave walls, cobble pillars, and doorways with real A* stepNav!
-    let needNav = (not m.flying) and ((not m.visible) or view.blocked or d > 5.5)
+    # Route cleanly around cave walls, cobble pillars, and doorways with real A* stepNav;
+    # weave laterally when closing shieldless on a visible ranged threat across open ground.
+    let shieldlessRangedDodge = m.ranged and m.kind in ["skeleton", "stray", "pillager", "drowned"] and
+      not view.shieldBlocking and m.visible and not view.blocked and d > 3.0 and not view.inWater
+    let needNav = (not m.flying) and (not shieldlessRangedDodge) and ((not m.visible) or view.blocked or d > 5.5)
     var directApproach = not needNav
     if needNav:
       if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, m.x, m.z) > 1.5:
@@ -902,8 +908,10 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     if directApproach:
       aimAt(view, m.x, partyAimY(m), m.z, input)
       input.forward = 1.0'f32
-      input.sprint = d > 3.5 and not view.shieldBlocking
-      if m.kind == "evoker" and d > 4.5:
+      input.sprint = (d > 3.5 or shieldlessRangedDodge) and not view.shieldBlocking
+      if shieldlessRangedDodge:
+        input.strafe = if ((view.tick div 10) mod 2) == 0: 0.7'f32 else: -0.7'f32
+      elif m.kind == "evoker" and d > 4.5:
         input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
       elif m.bowBlockedByAlly:
         input.strafe = if ((view.tick div 14) mod 2) == 0: 0.7'f32 else: -0.7'f32

@@ -97,9 +97,12 @@ proc hasCarriedFood(view: ActorView): bool =
   false
 
 proc targetAimY(t: HostileEntry): float64 =
-  ## Aim cleanly at torso/center-mass: never stare at Enderman eyes (y+2.55), and aim low for Slimes/Cave Spiders/Babies.
+  ## Aim cleanly at torso/center-mass: never stare at Enderman eyes (y+2.55), and aim low for Silverfish/Endermites/Slimes/Cave Spiders/Babies.
   if t.kind == "enderman":
     return t.y + 1.0
+  if t.kind in ["silverfish", "endermite"] or (t.height > 0.05 and t.height <= 0.45):
+    let h = if t.height > 0.1: t.height else: 0.3
+    return t.y + max(0.12, h * 0.5)
   if t.kind in ["slime", "magma_cube"]:
     let h = if t.height > 0.1: t.height else: 1.0
     return t.y + max(0.22, h * 0.45)
@@ -107,13 +110,35 @@ proc targetAimY(t: HostileEntry): float64 =
   t.y + max(0.28, h * 0.55)
 
 proc meleeReachFor(t: HostileEntry): float64 =
-  ## Vanilla-accurate center-to-center melee reach accounting for wide hitboxes (Large Slimes, Magma Cubes, Hoglins, Shulkers).
+  ## Vanilla-accurate center-to-center melee reach accounting for wide/tiny hitboxes (Large Slimes, Hoglins, Zoglins, Shulkers, Silverfish).
   if t.kind == "shulker":
     return 3.2
+  if t.kind in ["silverfish", "endermite"]:
+    return 3.15
   if t.kind in ["phantom", "vex", "drowned"]:
     return 3.1
   let halfW = if t.width > 0.6: t.width * 0.5 else: 0.3
   min(3.95, 2.7 + halfW)
+
+proc isStrafeSafe(view: ActorView, strafeSign: float64): bool =
+  ## True when strafing laterally (strafeSign > 0 = left, < 0 = right) stays on safe walkable ground away from cliffs/lava.
+  if view.nearLava: return false
+  let yr = degToRad(view.yaw.float64)
+  let sx = cos(yr) * strafeSign
+  let sz = sin(yr) * strafeSign
+  const compassDirs = [
+    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+  ]
+  var bestIdx = 0
+  var bestDot = -2.0
+  for i, d in compassDirs:
+    let dot = d[0] * sx + d[1] * sz
+    if dot > bestDot:
+      bestDot = dot
+      bestIdx = i
+  let bit = 1'u8 shl bestIdx
+  (view.cliffDirMask and bit) == 0'u8 and (view.safeDirMask == 0'u8 or (view.safeDirMask and bit) != 0'u8)
 
 proc isBackpedalSafe(view: ActorView): bool =
   ## True when stepping backward from current yaw won't drop off a cliff or step into lava (crucial vs Hoglins/Slimes).
@@ -435,6 +460,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPoisoned = doc{"poisoned"}.getBool(false)
       task.combatWithered = doc{"withered"}.getBool(false)
       task.combatLevitating = doc{"levitating"}.getBool(false)
+      task.combatHungry = doc{"hungry"}.getBool(false)
+      task.combatSlowed = doc{"slowed"}.getBool(false)
       task.combatFireResistant = doc{"fireResistant"}.getBool(false)
       task.combatHasFireResPotion = doc{"hasFireResPotion"}.getBool(false)
       task.combatHasHealingPotion = doc{"hasHealingPotion"}.getBool(false)
@@ -570,10 +597,12 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         else: "eating golden apple for emergency healing"
       task.combatPhase = cbEatFood
       return
-    if (task.combatFood <= 16 or ((task.combatHealth < 16.0 or task.combatPoisoned or task.combatWithered) and task.combatFood < 20)) and hasCarriedFood(view):
+    if (task.combatFood <= 16 or (task.combatHungry and task.combatFood < 19) or
+        ((task.combatHealth < 16.0 or task.combatPoisoned or task.combatWithered) and task.combatFood < 20)) and hasCarriedFood(view):
       task.combatEatPrefer = ""
       task.status = if task.combatWithered: "eating food to out-heal wither"
         elif task.combatPoisoned: "eating food to out-heal poison"
+        elif task.combatHungry: "eating food to recover from Husk hunger"
         else: "eating food to restore hunger and health"
       task.combatPhase = cbEatFood
       return
@@ -638,9 +667,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         return
 
     # 2. Gear-aware retreat: unarmed, low health, or outnumbered -> shelter behind a closed door or sprint clear!
-    # Do not let summoned Vexes or a multi-mob fortress fight bait a healthy armed bot into fleeing; finish high threats while healthy.
+    # Do not let summoned Vexes, Silverfish/Endermite swarms, or a multi-mob fortress fight bait a healthy armed bot into fleeing.
     let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 12.0 and
-      not (target.kind == "evoker" and task.combatHealth > 10.0)
+      not (target.kind in ["evoker", "silverfish", "endermite"] and task.combatHealth > 10.0)
     if task.combatUnarmed or task.combatHealth <= RetreatHealth or outnumberedRetreat:
       if not task.combatShelterChecked:
         task.combatShelterChecked = true
@@ -687,16 +716,16 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbFindShelter
       return
 
-    # 3. Ghast, Phantom, Ravager, Guardian, Trident Drowned, Hoglin, or open-range bow shot
+    # 3. Ghast, Phantom, Ravager, Guardian, Trident Drowned, Hoglin/Zoglin, slowed Stray, or open-range bow shot
     #    (never shoot Endermen — they teleport; only bow Shulkers if elevated/unreachable since closed shells deflect arrows;
     #     never fire when a friendly ally is in the line of fire!).
     let bowRange =
-      if target.kind in ["ghast", "phantom"]: 3.0
-      elif target.kind in ["ravager", "guardian", "elder_guardian"]: 4.5
+      if target.kind in ["ghast", "phantom"] or (target.kind == "shulker" and abs(target.y - view.y) > 2.0): 3.0
+      elif target.kind in ["ravager", "guardian", "elder_guardian"] or (target.kind == "stray" and task.combatSlowed): 4.5
       elif target.kind == "drowned" and target.ranged: 5.0
-      elif target.kind == "hoglin": 5.5
+      elif target.kind in ["hoglin", "zoglin"]: 5.5
       else: 6.5
-    let shulkerMeleePrefer = target.kind == "shulker" and abs(target.y - view.y) <= 2.5
+    let shulkerMeleePrefer = target.kind == "shulker" and abs(target.y - view.y) <= 2.0
     let bowCooldown = if target.kind in ["ghast", "ravager"]: 16 else: 18
     if task.combatHasBow and target.visible and not target.bowBlockedByAlly and
         target.kind != "enderman" and not shulkerMeleePrefer and
@@ -713,10 +742,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbLowerShield
       return
 
-    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze/Shulker) and heavy Ravagers:
+    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze/Shulker) and heavy Ravagers/Zoglins:
     #    raise offhand shield while closing or recharging (never stall on Witches, Evokers, Guardians underwater,
     #    or Shulkers when no ShulkerBullet is in flight).
-    let shieldUseful = (target.ranged or target.kind == "ravager") and
+    let shieldUseful = (target.ranged or target.kind in ["ravager", "zoglin"]) and
       not target.axeWielder and target.kind != "witch" and target.kind != "evoker" and
       not (target.kind in ["guardian", "elder_guardian"] and view.inWater) and
       not (target.kind == "shulker" and task.combatFireballId == 0)
@@ -1086,7 +1115,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
 
     let underwater3d = view.inWater and t.inWater and not task.combatNeedAir
-    let needNav = (not t.flying) and (not underwater3d) and ((not t.visible) or view.blocked or d > 6.5)
+    let shieldlessRangedDodge = t.ranged and t.kind in ["skeleton", "stray", "pillager", "drowned"] and
+      not view.shieldBlocking and t.visible and not view.blocked and d > 3.0 and not view.inWater
+    let needNav = (not t.flying) and (not underwater3d) and (not shieldlessRangedDodge) and
+      ((not t.visible) or view.blocked or d > 6.5)
     var directApproach = not needNav
     if needNav:
       if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
@@ -1110,8 +1142,15 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if directApproach:
       aimAt(view, t.x, targetAimY(t), t.z, input)
       input.forward = 1.0'f32
-      input.sprint = (d > 3.5 or underwater3d) and not view.shieldBlocking
-      if t.kind == "evoker" and d > 4.5:
+      input.sprint = (d > 3.5 or underwater3d or shieldlessRangedDodge) and not view.shieldBlocking
+      if shieldlessRangedDodge:
+        # Weave laterally on safe ground while closing on Skeleton/Stray/Pillager/Drowned without an active shield.
+        let pref = if ((view.tick div 10) mod 2) == 0: 1.0 else: -1.0
+        if isStrafeSafe(view, pref):
+          input.strafe = (0.75 * pref).float32
+        elif isStrafeSafe(view, -pref):
+          input.strafe = (-0.75 * pref).float32
+      elif t.kind == "evoker" and d > 4.5:
         # Light lateral weave while approaching an Evoker from fang range; sprint straight in when closing for the kill.
         input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
       elif t.bowBlockedByAlly:
@@ -1157,7 +1196,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if ticksSince < needTicks or task.combatAttackCharge < 0.9:
       # Wait for full weapon charge instead of spam-clicking weak swings!
       # Keep shield raised against blockable ranged mobs, or use cliff-safe hit-and-move spacing against melee/slimes/hoglins.
-      if (t.ranged or t.kind == "ravager") and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
+      if (t.ranged or t.kind in ["ravager", "zoglin"]) and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
           not (t.kind in ["guardian", "elder_guardian"] and view.inWater) and
           not (t.kind == "shulker" and task.combatFireballId == 0) and
           view.hasShieldOffhand and not task.combatShieldCooldown and not view.shieldBlocking:
@@ -1169,8 +1208,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
           elif t.kind == "witch": 1.2
           elif t.kind == "ravager": 2.95
           elif t.kind in ["slime", "magma_cube"]: (if t.height >= 1.5: 2.85 else: 2.25)
-          elif t.kind == "hoglin": 2.65
-          elif t.baby or t.kind == "cave_spider": 2.45
+          elif t.kind in ["hoglin", "zoglin"]: 2.65
+          elif t.baby or t.kind in ["cave_spider", "silverfish", "endermite"]: 2.35
           else: 2.15
         if d < idealMin:
           if isBackpedalSafe(view):

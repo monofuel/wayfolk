@@ -454,7 +454,7 @@ type
     combatFireballKind*: string
     combatFireballDist*: float64
     combatFireballX*, combatFireballY*, combatFireballZ*: float64
-    combatPoisoned*, combatWithered*, combatLevitating*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
+    combatPoisoned*, combatWithered*, combatLevitating*, combatHungry*, combatSlowed*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
     combatFireResistant*, combatHasFireResPotion*, combatHasHealingPotion*, combatHasRegenPotion*, combatRegenerating*, combatOnFire*, combatNeedAir*: bool
     combatPotionEffect*: string
     combatAirSupply*, combatMaxAirSupply*: int
