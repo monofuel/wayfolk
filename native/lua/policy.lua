@@ -2366,7 +2366,7 @@ function update()
     if type(cfg.home) == "table" and cfg.home.y and cfg.home.x and cfg.home.z then
       local hdx = (me.x or cfg.home.x) - cfg.home.x
       local hdz = (me.z or cfg.home.z) - cfg.home.z
-      if (hdx * hdx + hdz * hdz <= 200 * 200) and (me.y or cfg.home.y) < cfg.home.y - 14 then
+      if (hdx * hdx + hdz * hdz <= 200 * 200) and (me.y or cfg.home.y) < cfg.home.y - 10 then
         idleTaskActive = true
         bot.mine_resource("surface", 1)
         log("safety: stranded underground alone — digging staircase back to surface")
