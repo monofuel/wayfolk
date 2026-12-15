@@ -129,7 +129,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     var allClusterLogs: seq[BlockPos]
     var sawLeaves = false
     var nearBuilding = false
-    for dy in 0..7:
+    for dy in 0..8:
       for dx in -2..2:
         for dz in -2..2:
           let p: BlockPos = (base.x + dx, base.y + dy, base.z + dz)
@@ -139,7 +139,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
           elif isNaturalLog(b):
             allClusterLogs.add p
             if (task.species == "" or b == task.species) and
-                (dx == 0 and dz == 0 or (abs(dx) + abs(dz) <= 1 and dy <= 4)):
+                ((dx == 0 and dz == 0) or (abs(dx) <= 1 and abs(dz) <= 1 and dy <= 7)):
               trunk.add p
           elif isLeaves(b) and abs(dx) <= 2 and abs(dz) <= 2:
             sawLeaves = true
@@ -265,7 +265,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsScan
       return
     let c = task.candidates[task.candidateIdx]
-    let box = &"{c.x - 2},{c.y - 3},{c.z - 2},{c.x + 2},{c.y + 7},{c.z + 2}"
+    let box = &"{c.x - 2},{c.y - 3},{c.z - 2},{c.x + 2},{c.y + 8},{c.z + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of fsWalk:
@@ -307,12 +307,24 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     while task.trunkIdx < task.trunkCells.len:
       let cell = task.trunkCells[task.trunkIdx]
       let d = dist3(view.x, view.y + EyeHeight, view.z, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5)
-      if d > 4.6:
-        # Skip out-of-reach high canopy logs rather than hanging.
+      let horiz = dist2(view.x, view.z, cell.x.float64 + 0.5, cell.z.float64 + 0.5)
+      if d > 4.4 and horiz > 0.75 and task.chopTicks < 45:
+        # Step right under the trunk so tall swamp-oak upper logs stay within vertical reach instead of leaving floating tree tops.
+        let dx = cell.x.float64 + 0.5 - view.x
+        let dz = cell.z.float64 + 0.5 - view.z
+        input.yaw = radToDeg(arctan2(-dx, dz)).float32
+        input.forward = 0.85'f32
+        if view.blocked and view.onGround: input.jump = true
+        inc task.chopTicks
+        return
+      if d > 5.4:
+        # Skip truly unreachable mega-canopy logs rather than hanging forever.
         inc task.trunkIdx
         task.chopTicks = 0
         continue
       aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
+      if d > 4.2 and view.onGround:
+        input.jump = true
       inc task.chopTicks
       # Check if already broken or air.
       if view.hasLook and view.look == cell and isNaturalLog(view.lookBlock):

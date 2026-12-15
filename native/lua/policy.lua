@@ -63,6 +63,7 @@ local survivalTick = -999
 local sleepRetryTick = -999
 local eatRetryTick = -999
 local lastSpeaker = nil
+local wornEquipment = {}
 local actionInFlight = false
 local humanRequestedTask = false
 local deferredDone = nil
@@ -1288,8 +1289,19 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   if (not me.nonOverworld) and (me.y or refSurfY) < refSurfY - 4 and (me.y or 0) > -55 then
     phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
   end
-  local physLine = string.format(" Physical status: health=%.0f/20%s.",
-    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on surface dry land")
+  local wornList = {}
+  for _, slotKey in ipairs({ "head", "chest", "legs", "feet", "offhand" }) do
+    local nm = wornEquipment[slotKey]
+    if nm and nm ~= "" and nm ~= "air" then
+      wornList[#wornList + 1] = slotKey .. "=" .. nm
+    end
+  end
+  if #wornList == 0 and me.hasShieldOffhand then
+    wornList[#wornList + 1] = "offhand=shield"
+  end
+  local wornLine = (#wornList > 0) and (" Worn/equipped gear: " .. table.concat(wornList, ", ") .. ".") or " Worn/equipped gear: none."
+  local physLine = string.format(" Physical status: health=%.0f/20%s.%s",
+    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)", wornLine)
   local speakerLine = ""
   if p then
     local sdx, sdy, sdz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
@@ -1312,7 +1324,20 @@ function on_chat(senderId, sender, text, key, recipient, actor)
       lmSummary = " Landmarks you built (can show via give_tour): " .. table.concat(names, ", ") .. "."
     end
   end
-  local idleCfg = getIdleCfg()
+  local builtSummary = ""
+  if type(idleCfg.built) == "table" then
+    local bnames = {}
+    for bk, bv in pairs(idleCfg.built) do
+      if bv then
+        bnames[#bnames + 1] = (bk == "farm") and "9x9 irrigated crop farm" or tostring(bk)
+      end
+    end
+    table.sort(bnames)
+    if #bnames > 0 then
+      builtSummary = " Base structures already built at home: " .. table.concat(bnames, ", ") .. "."
+    end
+  end
+  lmSummary = builtSummary .. lmSummary
   local hint = string.format(
     "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s). Idle mood: %s.%s%s " ..
     "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
@@ -2253,10 +2278,12 @@ function on_task_done(kind, ok, message)
     return
   end
   if actionInFlight then
-    deferredDone = message
-  else
+    if humanRequestedTask then deferredDone = message end
+  elseif humanRequestedTask then
     speakTaskUpdate(message)
     humanRequestedTask = false
+  else
+    log("background task done (" .. tostring(kind) .. "): " .. tostring(message))
   end
 end
 
@@ -2281,6 +2308,15 @@ function on_query(id, reply)
       startIdleDecision(summarizeChestStock(reply))
     end
     return
+  end
+  if type(reply.equipment) == "table" then
+    wornEquipment = {}
+    for _, slotKey in ipairs({ "head", "chest", "legs", "feet", "offhand" }) do
+      local st = reply.equipment[slotKey]
+      if type(st) == "table" and type(st.item) == "string" and st.item ~= "" and st.item ~= "air" then
+        wornEquipment[slotKey] = st.item:gsub("^minecraft:", "")
+      end
+    end
   end
   local curTask = bot.task()
   local idle = not curTask or not curTask.active or curTask.kind == "tkNone"

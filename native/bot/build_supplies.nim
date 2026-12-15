@@ -305,7 +305,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
 
   let logsAvailable = virtualHave.getOrDefault(logItem)
   if totalLogsNeeded > logsAvailable:
-    task.logsWanted = clamp(totalLogsNeeded - logsAvailable, 4, 24)
+    task.logsWanted = clamp(totalLogsNeeded - logsAvailable, 4, 64)
     task.startLogs = view.countCarried("*_log")
     task.logsGained = 0
     task.forestScoutIdx = 0

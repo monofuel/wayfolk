@@ -15,9 +15,9 @@ const
     "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
   ]
   CraterFillers = [
-    "dirt", "coarse_dirt", "cobblestone", "cobbled_deepslate", "stone", "andesite",
-    "diorite", "granite", "deepslate", "oak_planks", "spruce_planks", "birch_planks",
-    "jungle_planks", "acacia_planks", "dark_oak_planks", "mangrove_planks", "cherry_planks"
+    "dirt", "coarse_dirt", "cobblestone", "cobbled_deepslate", "stone", "deepslate",
+    "oak_planks", "spruce_planks", "birch_planks", "jungle_planks",
+    "acacia_planks", "dark_oak_planks", "mangrove_planks", "cherry_planks"
   ]
   WallFillers = [
     "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",

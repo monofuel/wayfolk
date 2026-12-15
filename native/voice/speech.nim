@@ -160,6 +160,15 @@ proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): strin
   if transcript.choices.len == 0:
     raise newException(ValueError, "speech recognition returned no choice")
   result = transcript.choices[0].message.content.strip
+  # Drop hallucinated non-ASCII noise transcripts (e.g. a single CJK character on mic silence/breath)
+  # when performing English ASR.
+  var hasAsciiAlnum = false
+  for ch in result:
+    if ch in {'a'..'z', 'A'..'Z', '0'..'9'}:
+      hasAsciiAlnum = true
+      break
+  if not hasAsciiAlnum:
+    return ""
   if result.len > MaxTextLen:
     # Cut at a UTF-8 character boundary.
     var cut = MaxTextLen

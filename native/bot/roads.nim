@@ -826,9 +826,14 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.roadPhase = rdPlantSeed
         else:
           advanceRoadCell(task, view)
-      elif groundY in farmY .. farmY + 1 and isGroundDirt(surf) and isAirOrPlant(above):
+      elif groundY == farmY and isGroundDirt(surf) and isAirOrPlant(above):
         task.targetPos = (p.x, groundY, p.z)
         task.roadPhase = rdTillGround
+      elif groundY == farmY + 1 and isGroundDirt(surf) and isAirOrPlant(above):
+        # Flatten 1-block dirt/grass mounds down to farmY so the entire 9x9 farm is one clean uniform level!
+        task.targetPos = (p.x, groundY, p.z)
+        task.chopTicks = 0
+        task.roadPhase = rdShaveDirt
       elif (colBlocks.getOrDefault(farmY) in ["", "air", "cave_air", "water", "flowing_water"] or
             isAirOrPlant(colBlocks.getOrDefault(farmY))) and
           colBlocks.getOrDefault(farmY - 1) notin ["", "air", "cave_air", "water", "flowing_water", "lava", "flowing_lava"] and
@@ -1125,6 +1130,27 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let cy = if task.roadIsFarm: task.roadCenter.y - 1 else: floor(view.y).int
     let box = &"{p.x - 1},{cy - 3},{p.z - 1},{p.x + 1},{cy + 4},{p.z + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of rdShaveDirt:
+    let p = task.targetPos
+    let sh = findCarriedShovel(view)
+    if sh >= 9:
+      input.swapFrom = sh.int8
+      input.swapTo = 0'i8
+      input.selectSlot = 0'i8
+      return
+    elif sh >= 0 and view.selectedSlot != sh:
+      input.selectSlot = sh.int8
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    input.mine = true
+    inc task.chopTicks
+    let cleared = view.hasLook and (
+      (view.look == p and isAirOrPlant(view.lookBlock)) or
+      (view.look.x == p.x and view.look.z == p.z and view.look.y < p.y)
+    )
+    if cleared or task.chopTicks >= 32:
+      task.targetPos = (p.x, p.y - 1, p.z)
+      task.roadPhase = rdTillGround
 
   of rdPlaceDirt:
     let p = task.targetPos

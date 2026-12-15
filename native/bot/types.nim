@@ -214,7 +214,7 @@ type
     rdFindWater, rdWalkWater, rdScoopWater,
     rdScanGrass, rdWalkGrass, rdBreakGrass,
     rdWalkCenter, rdDigCenter, rdPourWater,
-    rdWalkCell, rdInspectCol, rdPlaceDirt, rdTillGround, rdPlantSeed,
+    rdWalkCell, rdInspectCol, rdShaveDirt, rdPlaceDirt, rdTillGround, rdPlantSeed,
     rdFarmTorchWalk, rdFarmTorchPlace,
     rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
     rdTidyScan, rdTidyFill

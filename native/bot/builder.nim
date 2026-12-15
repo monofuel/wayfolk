@@ -402,30 +402,35 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             if apronBad: break
           if apronBad: continue
 
-          # Check if a road sits 1..8 blocks straight out from the entrance center, aligning door + apron cleanly.
+          # Check if a road sits in a 5-wide cone (perp in -2..2, step in 1..10) out from the entrance,
+          # aligning doors cleanly toward nearby roads instead of facing away from them!
           let ec = entranceCenter(rotBp, facing)
           let ed = entranceDir(facing)
           let perpX = -ed.dz
           let perpZ = ed.dx
           var roadBonus = 0.0
           var conn: seq[BlockPos]
-          for step in 1 .. 8:
-            let rx = ox + ec.dx + ed.dx * step
-            let rz = oz + ec.dz + ed.dz * step
+          for step in 1 .. 10:
             var hitRoad = false
-            for ry in (maxGround - 1) .. (maxGround + 1):
-              if isOpenRoad(blocks, rx, ry, rz):
-                hitRoad = true
-                break
+            var directHit = false
+            for perp in [0, -1, 1, -2, 2]:
+              let rx = ox + ec.dx + ed.dx * step + perpX * perp
+              let rz = oz + ec.dz + ed.dz * step + perpZ * perp
+              for ry in (maxGround - 1) .. (maxGround + 1):
+                if isOpenRoad(blocks, rx, ry, rz):
+                  hitRoad = true
+                  if perp == 0: directHit = true
+                  break
+              if directHit: break
             if hitRoad:
-              roadBonus = -85.0 + step.float64 * 5.0
-              for s in 1 ..< step:
-                let cx = ox + ec.dx + ed.dx * s
-                let cz = oz + ec.dz + ed.dz * s
-                conn.add (cx, maxGround, cz)
-                # Keep doorway apron neatly aligned 2-wide right outside the entrance.
-                if s <= 2:
-                  conn.add (cx + perpX, maxGround, cz + perpZ)
+              roadBonus = (if directHit: -95.0 else: -60.0) + step.float64 * 4.0
+              if directHit:
+                for s in 1 ..< step:
+                  let cx = ox + ec.dx + ed.dx * s
+                  let cz = oz + ec.dz + ed.dz * s
+                  conn.add (cx, maxGround, cz)
+                  if s <= 2:
+                    conn.add (cx + perpX, maxGround, cz + perpZ)
               break
 
           # When no road is directly ahead, prefer facing the entrance toward the player.
@@ -608,6 +613,40 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               dz: rp.z - task.origin.z,
               item: pathItem
             )
+    # Verify we actually carry required structural materials BEFORE placing a single block,
+    # so we never build a half-finished floating shell (like a pier missing corner pillars/roof planks!).
+    let reqMap = materialCounts(task.blueprint)
+    for item, req in reqMap:
+      if item in ["torch", "wall_torch", "furnace", "bookshelf"]: continue
+      var alreadyPlaced = 0
+      for cell in task.blueprint.cells:
+        if cell.item == item:
+          let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+          if existing.getOrDefault(p) == item: inc alreadyPlaced
+      let needNow = req - alreadyPlaced
+      let haveNow = view.countCarried(item)
+      if needNow > 0 and haveNow < needNow:
+        task.finished = true
+        task.ok = false
+        task.message = &"I need {needNow} {item} to finish the {task.buildingKind} (only carrying {haveNow})—not starting a partial build."
+        return
+    # Add a clean exterior entry step outside the doorway when the building floor (dy=0) sits above outside ground.
+    if task.buildingKind != "nether_portal" and task.buildingKind != "pasture":
+      let ec = entranceCenter(task.blueprint, task.buildFacing)
+      let ed = entranceDir(task.buildFacing)
+      let stepPos: BlockPos = (task.origin.x + ec.dx + ed.dx, task.origin.y, task.origin.z + ec.dz + ed.dz)
+      let belowStep = existing.getOrDefault((stepPos.x, stepPos.y - 1, stepPos.z))
+      let atStep = existing.getOrDefault(stepPos)
+      if isReplaceable(atStep) and belowStep != "" and not isReplaceable(belowStep) and
+          not belowStep.endsWith("_slab") and not isHazardFluid(belowStep):
+        var stepMat = ""
+        if view.countCarried("cobblestone") > reqMap.getOrDefault("cobblestone"): stepMat = "cobblestone"
+        elif view.countCarried(task.woodPrefix & "_planks") > reqMap.getOrDefault(task.woodPrefix & "_planks"):
+          stepMat = task.woodPrefix & "_planks"
+        if stepMat != "":
+          task.blueprint.cells.insert(BlueprintCell(
+            dx: stepPos.x - task.origin.x, dy: 0, dz: stepPos.z - task.origin.z, item: stepMat
+          ), 0)
     task.placeIdx = 0
     task.placedCount = 0
     task.placeRetries = 0
@@ -652,13 +691,16 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           except ValueError:
             discard
     var missing: seq[BlueprintCell]
+    var missingStructural = 0
     for cell in task.blueprint.cells:
       if cell.dy < 0: continue
-      if view.countCarried(cell.item) <= 0: continue
       let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
       let b = existing.getOrDefault(p)
       if b == "" or isReplaceable(b):
-        missing.add cell
+        if cell.item notin ["torch", "wall_torch", "furnace", "bookshelf"]:
+          inc missingStructural
+        if view.countCarried(cell.item) > 0:
+          missing.add cell
     if missing.len > 0 and task.buildVerifyPasses < 2:
       inc task.buildVerifyPasses
       task.blueprint.cells = missing
@@ -668,6 +710,12 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsPlaceWalk
       task.status = &"finishing {missing.len} remaining blocks on {task.buildingKind}"
     else:
+      if missingStructural >= 6:
+        # Never mark a seriously incomplete shell as finished or place a landmark plaque in front of it!
+        task.finished = true
+        task.ok = false
+        task.message = &"Stopped building {task.buildingKind}—{missingStructural} structural blocks were still missing."
+        return
       if task.buildingKind == "nether_portal" and view.findSlot("flint_and_steel") >= 0:
         let ec = entranceCenter(task.blueprint, task.buildFacing)
         let ix = (task.origin.x + ec.dx).float64 + 0.5

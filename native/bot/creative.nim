@@ -477,7 +477,7 @@ proc isSolidRailBase(name: string): bool =
 
 proc findRailSupportBlock(view: ActorView): string =
   ## Pick a carried full stone/earth block to bridge a rail dip or water gap.
-  for cand in ["cobblestone", "cobbled_deepslate", "stone_bricks", "stone", "dirt", "andesite", "granite", "diorite"]:
+  for cand in ["cobblestone", "cobbled_deepslate", "stone_bricks", "stone", "dirt"]:
     if view.countCarried(cand) > 0:
       return cand
   ""

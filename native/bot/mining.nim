@@ -1154,11 +1154,13 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                   bonus = min(bonus, -120.0)
                 elif "ore" in low or "mineral" in low or "metal" in low:
                   bonus = min(bonus, -60.0)
-                elif "dropoff" in low or "drop off" in low or "dump" in low:
-                  bonus = max(bonus, 60.0)
+                elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "dropoff" in low or "drop off" in low or "dump" in low:
+                  bonus = max(bonus, 90.0)
               else:
                 if "ore" in low or "stone" in low or "building" in low:
-                  bonus = min(bonus, -25.0)
+                  bonus = min(bonus, -45.0)
+                elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "tool" in low or "gear" in low:
+                  bonus = max(bonus, 90.0)
           if isValuable and not hasLabel:
             bonus += 25.0
           let sc = d + bonus
