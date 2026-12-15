@@ -1,29 +1,110 @@
-## Survival post-death equipment recovery skill in Nim (#26).
-## Reads the real recorded death location and dropped item summary from
-## `Survival.inspect().lastDeath`, respects `keepInventory`, navigates back to
-## the death spot in the same dimension, collects dropped gear with NBT intact,
-## re-equips armor, clears the death marker, and reports honestly what was recovered.
+## Survival post-death equipment recovery (#26) and creeper-explosion chest/crater salvage in Nim.
+## - Death recovery reads `Survival.inspect().lastDeath`, respects `keepInventory`, detects hostiles
+##   camping the dropped items, lures/kites campers clear (especially creepers or when unarmed) before
+##   looping back with A* `stepNav` to snatch & re-equip gear, and preserves `lastDeath` until safe.
+## - Explosion salvage sweeps spilled items before 5-minute despawn, stashes them in a surviving chest
+##   or crafts & places a replacement chest from salvaged/carried wood, and fills the blast crater floor.
 
 import
-  std/[json, math, options, strformat, strutils, tables],
+  std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[nav, types]
+
+const
+  DeathWeapons = [
+    "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
+    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
+  ]
+  CraterFillers = [
+    "dirt", "coarse_dirt", "cobblestone", "cobbled_deepslate", "stone", "andesite",
+    "diorite", "granite", "deepslate", "oak_planks", "spruce_planks", "birch_planks",
+    "jungle_planks", "acacia_planks", "dark_oak_planks", "mangrove_planks", "cherry_planks"
+  ]
+  SalvagePlaceOffsets = [
+    (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
+    (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
+    (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2),
+    (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1),
+    (1, -1, 0), (-1, -1, 0), (0, -1, 1), (0, -1, -1)
+  ]
 
 proc totalCarriedItems(view: ActorView): int =
   ## Sum total item count across all inventory slots.
   for entry in view.inventory:
     result += entry.count
 
+proc findCarriedWeaponSlot(view: ActorView): int =
+  ## Return inventory slot of the best carried melee weapon, or -1 if unarmed.
+  for w in DeathWeapons:
+    let s = view.findSlot(w)
+    if s >= 0: return s
+  -1
+
+proc hasCarriedArmor(view: ActorView): bool =
+  ## Return true when carrying any unequipped armor piece in main inventory.
+  for entry in view.inventory:
+    if entry.item.endsWith("_helmet") or entry.item.endsWith("_chestplate") or
+       entry.item.endsWith("_leggings") or entry.item.endsWith("_boots"):
+      return true
+  false
+
+proc findCarriedCraterFiller(view: ActorView): string =
+  ## Pick the best carried block to patch a blast crater floor.
+  for item in CraterFillers:
+    if view.countCarried(item) > 0:
+      return item
+  ""
+
+proc isCraterReplaceable(b: string): bool =
+  b in ["", "air", "cave_air", "void_air", "water", "flowing_water", "grass", "tall_grass", "fern", "snow"]
+
+proc chooseSafeLureYaw(view: ActorView, wantX, wantZ: float64): float32 =
+  ## Pick a walkable lure/kite heading using `safeDirMask` so we never sprint into lava or cliffs.
+  var dx = wantX
+  var dz = wantZ
+  if view.nearLava:
+    dx += view.lavaRepelX * 2.5
+    dz += view.lavaRepelZ * 2.5
+  if abs(dx) + abs(dz) < 0.05:
+    dx = 1.0
+    dz = 0.0
+  let norm = hypot(dx, dz)
+  dx /= norm
+  dz /= norm
+
+  const compassDirs = [
+    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+  ]
+  if view.safeDirMask != 0'u8:
+    var bestDot = 0.1
+    var bestX = dx
+    var bestZ = dz
+    for i, d in compassDirs:
+      if (view.safeDirMask and (1'u8 shl i)) == 0'u8: continue
+      let score = d[0] * dx + d[1] * dz
+      if score > bestDot:
+        bestDot = score
+        bestX = d[0]
+        bestZ = d[1]
+    if bestDot > 0.1:
+      return radToDeg(arctan2(-bestX, bestZ)).float32
+  radToDeg(arctan2(-dx, dz)).float32
+
 proc startDeathRecovery*(task: var BotTask, view: ActorView, recipient = "") =
-  ## Start checking for a recent death and recovering dropped equipment.
+  ## Start checking for a recent death and recovering dropped equipment safely.
   task = BotTask(
     kind: tkDeathRecovery,
     status: "checking recent death record",
     startedTick: view.tick,
-    deadlineTick: view.tick + 1800,
+    deadlineTick: view.tick + 2200,
     deathPhase: drInspect,
     deathStartInvCount: totalCarriedItems(view),
     deathDroppedCount: 0,
     deathRetries: 0,
+    deathLureTicks: 0,
+    deathLureAttempts: 0,
+    deathSnatchGrace: 0,
+    deathLureSide: 1,
     replyRecipient: recipient
   )
 
@@ -32,6 +113,15 @@ proc finishDeathRecovery(task: var BotTask, ok: bool, msg: string) =
   task.finished = true
   task.ok = ok
   task.message = msg
+
+proc beginCamperLure(task: var BotTask, view: ActorView, reason: string) =
+  ## Switch into tactical lure-away mode to pull a camping hostile clear of `deathPos`.
+  inc task.deathLureAttempts
+  task.deathLureTicks = 0
+  task.deathLureSide = if (task.deathLureAttempts mod 2) == 1: 1 else: -1
+  task.nav.radius = 0
+  task.status = reason
+  task.deathPhase = drLureCamper
 
 proc handleDeathReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async host query reply for post-death equipment recovery.
@@ -65,7 +155,7 @@ proc handleDeathReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.deathSummary = &"Dropped {dropped} item(s) in {deathDim} at ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z}); can't reach that dimension automatically."
         task.deathPhase = drClear
         return
-      task.nav = initNav(dx, dy, dz, 1.5)
+      task.nav = initNav(dx, dy, dz, 1.8)
       task.status = &"returning to death site ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z}) to recover {dropped} item(s)"
       task.deathPhase = drWalk
     except CatchableError:
@@ -88,12 +178,27 @@ proc handleDeathReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
 proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
-  ## Step post-death equipment recovery by one game tick.
+  ## Step post-death equipment recovery by one game tick, handling corpse-camping hostiles safely.
   if task.waitingQueryId != 0: return
   if view.inWater: input.jump = true
   if view.tick >= task.deadlineTick:
-    task.deathSummary = &"Timed out recovering dropped gear from ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z})."
-    task.deathPhase = drClear
+    let gained = max(0, totalCarriedItems(view) - task.deathStartInvCount)
+    if gained > 0:
+      task.deathPhase = drEquipArmor
+    else:
+      task.deathSummary = &"Timed out recovering dropped gear from ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z})."
+      task.deathPhase = drClear
+    return
+
+  # Select any recovered weapon as soon as we pick it up!
+  let wepSlot = findCarriedWeaponSlot(view)
+  if wepSlot >= 0 and wepSlot < 9 and view.selectedSlot != wepSlot:
+    input.selectSlot = wepSlot.int8
+
+  # Emergency 20 Hz creeper protection: never let a swelling creeper detonate on top of our dropped gear!
+  if view.threatCreeperSwelling and task.deathPhase in [drWalk, drSweep]:
+    beginCamperLure(task, view, "luring swelling creeper away from dropped gear")
+    return
 
   case task.deathPhase
   of drInspect:
@@ -101,36 +206,169 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
 
   of drWalk:
     let p = task.deathPos
-    let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-    if d <= 1.8 or stepNav(view, task.nav, input, outQuery):
+    let dToDeath = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+
+    # Check if a live hostile is camping the death spot before we walk unarmed into its melee reach!
+    if view.threatPresent and task.deathLureAttempts < 3 and task.deathSnatchGrace <= 0:
+      let tx = view.x + view.threatDx.float64
+      let tz = view.z + view.threatDz.float64
+      let threatFromDeath = dist2(tx, tz, p.x.float64 + 0.5, p.z.float64 + 0.5)
+      let unarmed = findCarriedWeaponSlot(view) < 0
+      let camperClose =
+        (view.threatCreeper and threatFromDeath <= 8.5 and view.threatDist <= 10.0'f32) or
+        (unarmed and threatFromDeath <= 6.5 and view.threatDist <= 6.5'f32)
+      if camperClose:
+        beginCamperLure(task, view,
+          if view.threatCreeper: "luring camping creeper away from dropped gear"
+          else: "luring corpse-camping hostile away from dropped gear")
+        return
+
+    if task.deathSnatchGrace > 0:
+      dec task.deathSnatchGrace
+
+    if dToDeath <= 2.2 or stepNav(view, task.nav, input, outQuery):
       task.pickupTicks = 0
+      task.chopTicks = 0
+      task.clearCells.setLen(0)
+      task.nav.radius = 0
       task.status = "sweeping dropped equipment"
       task.deathPhase = drSweep
     elif task.nav.failed:
       if task.deathRetries < 2:
         inc task.deathRetries
-        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 2.0)
+        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 2.2)
       else:
         task.deathSummary = &"Could not reach the death site at ({p.x}, {p.y}, {p.z}) to recover dropped gear."
         task.deathPhase = drClear
 
+  of drLureCamper:
+    inc task.deathLureTicks
+    let p = task.deathPos
+    let deathCx = p.x.float64 + 0.5
+    let deathCz = p.z.float64 + 0.5
+    let tx = if view.threatPresent: view.x + view.threatDx.float64 else: deathCx
+    let tz = if view.threatPresent: view.z + view.threatDz.float64 else: deathCz
+    let threatFromDeath = dist2(tx, tz, deathCx, deathCz)
+    let threatDist = if view.threatPresent: view.threatDist.float64 else: 16.0
+
+    # Phase 1: draw the camper diagonally away from both itself and the loot pile so it chases us clear of deathPos.
+    let drawnClear =
+      (not view.threatCreeperSwelling) and
+      ((not view.threatPresent and task.deathLureTicks >= 16) or
+       (threatFromDeath >= 5.0 and threatDist >= 3.2 and task.deathLureTicks >= 24) or
+       (task.deathLureTicks >= 50 and threatDist >= 3.0))
+
+    if drawnClear:
+      # Arc around the opposite flank back to deathPos and sprint-snatch the dropped gear!
+      let vx = deathCx - tx
+      let vz = deathCz - tz
+      let vn = max(0.05, hypot(vx, vz))
+      let side = float64(-task.deathLureSide)
+      let flankX = deathCx + (-vz / vn) * 2.2 * side
+      let flankZ = deathCz + (vx / vn) * 2.2 * side
+      task.deathSnatchGrace = 75
+      task.pickupTicks = 0
+      task.chopTicks = 0
+      task.clearCells.setLen(0)
+      task.nav = initNav(
+        if dist2(view.x, view.z, deathCx, deathCz) > 4.5: flankX else: deathCx,
+        p.y.float64,
+        if dist2(view.x, view.z, deathCx, deathCz) > 4.5: flankZ else: deathCz,
+        1.5
+      )
+      task.status = "looping back around camper to snatch dropped gear"
+      task.deathPhase = drSweep
+      return
+
+    var awayX = view.x - tx
+    var awayZ = view.z - tz
+    let n = hypot(awayX, awayZ)
+    if n > 0.05:
+      awayX /= n
+      awayZ /= n
+    else:
+      awayX = 1.0
+      awayZ = 0.0
+    # Blend a lateral component so we peel off the line to deathPos and stay inside finite arenas/paths.
+    if view.blocked and (task.deathLureTicks mod 6 == 0):
+      task.deathLureSide = -task.deathLureSide
+    let side = float64(task.deathLureSide)
+    let wantX = awayX * 0.78 + (-awayZ * side) * 0.62
+    let wantZ = awayZ * 0.78 + (awayX * side) * 0.62
+    input.yaw = chooseSafeLureYaw(view, wantX, wantZ)
+    input.pitch = 0'f32
+    input.forward = 1.0'f32
+    input.sprint = true
+    if view.blocked and view.onGround:
+      input.jump = true
+
   of drSweep:
     inc task.pickupTicks
-    var bestDrop: Option[DropInfo]
-    var bestD = 12.0
-    for d in view.drops:
-      let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
-      if dist < bestD:
-        bestD = dist
-        bestDrop = some(d)
-    if bestDrop.isSome and task.pickupTicks < 90:
-      let d = bestDrop.get()
-      aimAt(view, d.x, d.y, d.z, input)
-      input.forward = 1.0'f32
-      input.sprint = bestD > 2.5
-      if view.blocked and view.onGround:
-        input.jump = true
+    if task.deathSnatchGrace > 0:
+      dec task.deathSnatchGrace
+
+    # If critically low HP and still unarmed with a hostile in melee reach, pull away instead of dying in a loop!
+    let unarmed = findCarriedWeaponSlot(view) < 0
+    if unarmed and view.health <= 8.0'f32 and view.threatPresent and view.threatDist <= 3.5'f32 and
+        task.deathLureAttempts < 3:
+      beginCamperLure(task, view, "backing off from camper before finishing gear pickup")
       return
+
+    var bestDrop: Option[DropInfo]
+    var bestScore = 15.0
+    for d in view.drops:
+      if abs(d.y - view.y) > 3.5: continue
+      let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+      if dp in task.clearCells: continue
+      let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
+      let bias = if isSalvageValuable(d.item): 0.0 else: 2.5
+      if dist + bias < bestScore:
+        bestScore = dist + bias
+        bestDrop = some(d)
+
+    if bestDrop.isSome and task.pickupTicks < 220:
+      let d = bestDrop.get()
+      let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+      if dp != task.targetPos:
+        task.targetPos = dp
+        task.chopTicks = 0
+      let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
+      if dist <= 2.4 and abs(d.y - view.y) <= 1.2:
+        aimAt(view, d.x, d.y, d.z, input)
+        input.forward = 1.0'f32
+        input.sprint = true
+        if (view.blocked or d.y > view.y + 0.4) and view.onGround:
+          input.jump = true
+        inc task.chopTicks
+        if task.chopTicks > 45:
+          task.clearCells.add dp
+          task.chopTicks = 0
+          task.nav.radius = 0
+        return
+      if dist2(task.nav.targetX, task.nav.targetZ, d.x, d.z) > 1.2 or task.nav.radius == 0:
+        task.nav = initNav(d.x, d.y, d.z, 1.0)
+        task.chopTicks = 0
+      inc task.chopTicks
+      if stepNav(view, task.nav, input, outQuery):
+        task.nav.radius = 0
+      elif task.nav.failed or task.chopTicks > 65:
+        task.clearCells.add dp
+        task.chopTicks = 0
+        task.nav.radius = 0
+      return
+
+    # If we arrived after a flank lure and haven't actually reached deathPos yet, walk directly onto deathPos first!
+    let p = task.deathPos
+    let dToDeath = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+    if dToDeath > 2.5 and task.pickupTicks < 180:
+      if dist2(task.nav.targetX, task.nav.targetZ, p.x.float64 + 0.5, p.z.float64 + 0.5) > 1.5 or task.nav.radius == 0:
+        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 1.5)
+      discard stepNav(view, task.nav, input, outQuery)
+      return
+    if dToDeath > 4.0 and totalCarriedItems(view) <= task.deathStartInvCount:
+      finishDeathRecovery(task, false, "Could not reach death site yet; keeping death marker to retry.")
+      return
+
     if task.pickupTicks < 10:
       return
     task.deathPhase = drEquipArmor
@@ -142,16 +380,9 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
   of drClear:
     outQuery = some(BotQueryReq(kind: "clearLastDeath", payload: "", radius: 0))
 
-const
-  SalvagePlaceOffsets = [
-    (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
-    (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
-    (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2),
-    (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1)
-  ]
-
 proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "") =
-  ## Sweep loose spilled items (e.g. from a creeper-destroyed chest) before 5-minute despawn and store them safely.
+  ## Sweep loose spilled items (e.g. from a creeper-destroyed chest) before 5-minute despawn,
+  ## store them in a surviving or newly crafted chest, and patch the blast crater floor.
   var startInv = initTable[string, int]()
   for e in view.inventory:
     startInv[e.item] = startInv.getOrDefault(e.item) + e.count
@@ -159,26 +390,89 @@ proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "") =
     kind: tkSalvageDrops,
     status: "sweeping up spilled items before they despawn",
     startedTick: view.tick,
-    deadlineTick: view.tick + 1200,
+    deadlineTick: view.tick + 1800,
     salvagePhase: svSweep,
     deathStartInvCount: totalCarriedItems(view),
     barterStartItems: startInv,
+    salvageSurfaceY: floor(view.y).int,
+    salvageCollected: 0,
+    salvageFilled: 0,
+    salvageCraftedChest: false,
+    salvageCenter: none(BlockPos),
+    salvageCraterIdx: 0,
     pickupTicks: 0,
     placeRetries: 0,
     replyRecipient: recipient
   )
 
 proc buildSalvageDepositList(task: var BotTask, view: ActorView) =
-  ## Identify every item stack gained during the salvage sweep so we stash rescued loot cleanly.
+  ## Identify every item stack gained during salvage (valuable loot first, keeping a small crater-filler reserve).
   task.salvageItems.setLen(0)
+  var valuables: seq[string]
+  var others: seq[string]
   for e in view.inventory:
     let gained = view.countCarried(e.item) - task.barterStartItems.getOrDefault(e.item)
-    if gained > 0 and e.item notin task.salvageItems:
-      task.salvageItems.add e.item
-  task.salvageCollected = max(0, totalCarriedItems(view) - task.deathStartInvCount)
+    if gained <= 0: continue
+    if e.item in valuables or e.item in others: continue
+    if isSalvageValuable(e.item):
+      valuables.add e.item
+    else:
+      others.add e.item
+  task.salvageItems = valuables & others
+  task.salvageCollected = max(task.salvageCollected, max(0, totalCarriedItems(view) - task.deathStartInvCount))
+
+proc finishSalvageSummary(task: var BotTask, msgOverride = "") =
+  ## Complete spilled-loot salvage with an honest summary of rescued items, chest storage, and crater repairs.
+  task.finished = true
+  task.ok = task.salvageCollected > 0 or task.salvageFilled > 0 or msgOverride == ""
+  if msgOverride != "":
+    task.message = msgOverride
+    return
+  if task.targetChest.isSome:
+    let cp = task.targetChest.get()
+    let chestWord = if task.salvageCraftedChest: "a newly crafted replacement chest" else: "the chest"
+    if task.salvageFilled > 0:
+      task.message = &"Rescued {task.salvageCollected} spilled item(s), stored them safely in {chestWord} at ({cp.x}, {cp.y}, {cp.z}), and patched {task.salvageFilled} blast crater block(s)!"
+    else:
+      task.message = &"Rescued {task.salvageCollected} spilled item(s) and stored them safely in {chestWord} at ({cp.x}, {cp.y}, {cp.z})!"
+  elif task.salvageCollected > 0:
+    task.message = &"Rescued {task.salvageCollected} spilled item(s) before they could despawn—holding them safely in inventory."
+  else:
+    task.message = ""
+
+proc canCraftReplacementChest(view: ActorView): bool =
+  ## True when we hold enough planks or logs to craft a replacement chest (8 planks, or 12 if also making a table).
+  view.countCarried("*_planks") + view.countCarried("*_log") * 4 >= 8
+
+proc findCarriedLogPlankPair(view: ActorView): tuple[logItem, plankItem: string] =
+  ## Return (logName, plankName) for any carried log stack.
+  for e in view.inventory:
+    if e.item.endsWith("_log") and e.count > 0:
+      let prefix = e.item[0 ..< e.item.len - "_log".len]
+      return (e.item, prefix & "_planks")
+  ("", "")
+
+proc finishOrEquipSalvage(task: var BotTask, view: ActorView, msgOverride = "") =
+  ## Equip salvaged armor before finishing when items are kept in inventory (e.g. rescued from a gear-stealing mob).
+  if msgOverride == "" and task.targetChest.isNone and hasCarriedArmor(view) and task.salvagePhase != svEquipArmor:
+    task.salvagePhase = svEquipArmor
+    task.status = "equipping rescued armor"
+    return
+  finishSalvageSummary(task, msgOverride)
+
+proc maybeBeginCraterRepair(task: var BotTask, view: ActorView) =
+  ## Transition into crater repair if we have a recorded blast center and carried filler blocks.
+  if task.salvageCenter.isSome and findCarriedCraterFiller(view) != "":
+    task.salvageCraterCells.setLen(0)
+    task.salvageCraterIdx = 0
+    task.placeRetries = 0
+    task.status = "scanning blast crater to repair floor"
+    task.salvagePhase = svScanCrater
+  else:
+    finishOrEquipSalvage(task, view)
 
 proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string) =
-  ## Process async query replies for spilled-loot salvage.
+  ## Process async query replies for spilled-loot salvage, replacement chest crafting, and crater repair.
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
@@ -192,8 +486,9 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
           let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if abs(p.y.float64 - view.y) > 8.0: continue
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
-          if d > 36.0: continue
+          if d > 28.0: continue
           var bonus = 0.0
           if c{"labels"} != nil and c["labels"].kind == JArray:
             for l in c["labels"]:
@@ -215,13 +510,55 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       task.placeRetries = 0
       task.salvagePhase = svPlaceChest
       task.status = "placing a replacement chest for rescued items"
+    elif canCraftReplacementChest(view):
+      task.tablePos = none(BlockPos)
+      task.placeRetries = 0
+      task.chopTicks = 0
+      task.salvagePhase = svFindTable
+      task.status = "finding a crafting table to craft a replacement chest"
     else:
-      task.finished = true
-      task.ok = task.salvageCollected > 0
-      task.message = if task.salvageCollected > 0:
-        &"Rescued {task.salvageCollected} spilled item(s) before they could despawn—holding them safely since no chest is nearby."
-      else:
-        "Checked for spilled items—nothing left on the ground."
+      maybeBeginCraterRepair(task, view)
+
+  of svFindTable:
+    var best: Option[BlockPos]
+    var bestD = 1e9
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for b in doc["rows"]:
+          let p: BlockPos = (b{"x"}.getInt(), b{"y"}.getInt(), b{"z"}.getInt())
+          let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+          if d < bestD:
+            bestD = d
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isSome:
+      let tp = best.get()
+      task.tablePos = best
+      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
+      task.salvagePhase = svWalkTable
+    else:
+      task.tablePos = none(BlockPos)
+      task.placeRetries = 0
+      task.chopTicks = 0
+      task.salvagePhase = svCraftChest
+      task.status = "crafting a replacement chest from salvaged wood"
+
+  of svCraftChest:
+    # Handle reply from placing a temporary crafting table when none existed nearby.
+    var ok = false
+    try:
+      ok = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok:
+      task.tablePos = some(task.targetPos)
+      task.placeRetries = 0
+    else:
+      inc task.placeRetries
+      if task.placeRetries >= SalvagePlaceOffsets.len:
+        maybeBeginCraterRepair(task, view)
 
   of svPlaceChest:
     var ok = false
@@ -232,19 +569,19 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
     if ok:
       task.targetChest = some(task.targetPos)
       task.placeRetries = 0
+      buildSalvageDepositList(task, view)
       task.salvagePhase = svDeposit
       task.status = &"storing {task.salvageCollected} rescued item(s) in replacement chest"
     else:
       inc task.placeRetries
       if task.placeRetries >= SalvagePlaceOffsets.len:
-        task.finished = true
-        task.ok = true
-        task.message = &"Rescued {task.salvageCollected} spilled item(s)—holding them safely in inventory."
+        maybeBeginCraterRepair(task, view)
 
   of svDeposit:
     if task.salvageItems.len > 0:
       let curItem = task.salvageItems[0]
-      let rem = view.countCarried(curItem) - task.barterStartItems.getOrDefault(curItem)
+      let reserve = if task.salvageCenter.isSome and curItem in ["dirt", "cobblestone"]: 16 else: 0
+      let rem = view.countCarried(curItem) - max(reserve, task.barterStartItems.getOrDefault(curItem))
       var moved = 0
       try:
         moved = parseJson(reply){"moved"}.getInt(0)
@@ -253,27 +590,105 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       if rem <= 0 or moved <= 0:
         task.salvageItems.delete(0)
     if task.salvageItems.len == 0:
-      let cp = task.targetChest.get()
-      task.finished = true
-      task.ok = true
-      task.message = &"Rescued {task.salvageCollected} spilled item(s) and stored them safely in the chest at ({cp.x}, {cp.y}, {cp.z})!"
+      maybeBeginCraterRepair(task, view)
+
+  of svScanCrater:
+    var existing: Table[BlockPos, string]
+    if not reply.startsWith("error:") and reply.len > 0:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len == 4:
+          try:
+            existing[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+          except ValueError:
+            discard
+    task.salvageCraterCells.setLen(0)
+    task.salvageCraterIdx = 0
+    if task.salvageCenter.isSome:
+      let c = task.salvageCenter.get()
+      let surfY = task.salvageSurfaceY
+      # Fill missing blast floor blocks bottom-up (surfY-2 then surfY-1), strictly above solid support
+      # so we never bridge outward over a cliff or floating platform void edge.
+      var queued: Table[BlockPos, bool]
+      for y in (surfY - 2) .. (surfY - 1):
+        for dx in -4 .. 4:
+          for dz in -4 .. 4:
+            if dx * dx + dz * dz > 18: continue
+            let p: BlockPos = (c.x + dx, y, c.z + dz)
+            if task.targetChest.isSome and task.targetChest.get() == p: continue
+            let cur = existing.getOrDefault(p)
+            if not isCraterReplaceable(cur): continue
+            let below: BlockPos = (p.x, p.y - 1, p.z)
+            let belowB = existing.getOrDefault(below)
+            let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
+            if not hasSupport: continue
+            # Also require at least one solid neighbor on the floor plane (surfY-1) within 3 blocks so we only patch craters.
+            var hasRim = false
+            for ox in -3 .. 3:
+              for oz in -3 .. 3:
+                if ox == 0 and oz == 0: continue
+                let nb = existing.getOrDefault((p.x + ox, surfY - 1, p.z + oz))
+                if nb != "" and not isCraterReplaceable(nb):
+                  hasRim = true
+                  break
+              if hasRim: break
+            if not hasRim: continue
+            queued[p] = true
+            task.salvageCraterCells.add p
+      task.salvageCraterCells.sort(proc(a, b: BlockPos): int =
+        result = cmp(a.y, b.y)
+        if result != 0: return
+        let da = dist2(view.x, view.z, a.x.float64 + 0.5, a.z.float64 + 0.5)
+        let db = dist2(view.x, view.z, b.x.float64 + 0.5, b.z.float64 + 0.5)
+        result = cmp(da, db)
+      )
+      if task.salvageCraterCells.len > 24:
+        task.salvageCraterCells.setLen(24)
+    if task.salvageCraterCells.len > 0:
+      let first = task.salvageCraterCells[0]
+      task.nav = initNav(first.x.float64 + 0.5, first.y.float64 + 1.0, first.z.float64 + 0.5, 3.0)
+      task.placeRetries = 0
+      task.status = &"patching blast crater ({task.salvageCraterCells.len} block(s))"
+      task.salvagePhase = svWalkCrater
+    else:
+      finishOrEquipSalvage(task, view)
+
+  of svFillCrater:
+    var ok = false
+    try:
+      ok = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok:
+      inc task.salvageFilled
+      inc task.salvageCraterIdx
+      task.placeRetries = 0
+    else:
+      inc task.placeRetries
+      if task.placeRetries >= 3:
+        inc task.salvageCraterIdx
+        task.placeRetries = 0
+    if task.salvageCraterIdx >= task.salvageCraterCells.len or findCarriedCraterFiller(view) == "":
+      finishOrEquipSalvage(task, view)
+    else:
+      let nxt = task.salvageCraterCells[task.salvageCraterIdx]
+      task.nav = initNav(nxt.x.float64 + 0.5, nxt.y.float64 + 1.0, nxt.z.float64 + 0.5, 3.0)
+      task.salvagePhase = svWalkCrater
+
+  of svEquipArmor:
+    finishSalvageSummary(task)
 
   else:
     discard
 
 proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput,
-    outQuery: var Option[BotQueryReq]) =
-  ## Step spilled-item salvage by one game tick.
+    outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
+  ## Step spilled-item salvage, replacement chest crafting, and crater floor repair by one game tick.
   if task.waitingQueryId != 0: return
   if view.inWater: input.jump = true
   if view.tick >= task.deadlineTick:
     buildSalvageDepositList(task, view)
-    task.finished = true
-    task.ok = task.salvageCollected > 0
-    task.message = if task.salvageCollected > 0:
-      &"Rescued {task.salvageCollected} spilled item(s) before timing out."
-    else:
-      "Finished checking for spilled items."
+    finishSalvageSummary(task)
     return
 
   case task.salvagePhase
@@ -285,14 +700,21 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp in task.clearCells: continue
+      if task.salvageCenter.isNone and isSalvageValuable(d.item):
+        task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       let bias = if isSalvageValuable(d.item): 0.0 else: 2.5
       if dist + bias < bestD:
         bestD = dist + bias
         bestDrop = some(d)
-    if bestDrop.isSome and task.pickupTicks < 220:
+    if bestDrop.isSome and task.pickupTicks < 240:
       let d = bestDrop.get()
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+      if dp != task.targetPos:
+        task.targetPos = dp
+        task.chopTicks = 0
+      if task.salvageCenter.isNone:
+        task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       if dist <= 2.4 and abs(d.y - view.y) <= 1.2:
         aimAt(view, d.x, d.y, d.z, input)
@@ -300,7 +722,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
           input.jump = true
         inc task.chopTicks
-        if task.chopTicks > 30:
+        if task.chopTicks > 45:
           task.clearCells.add dp
           task.chopTicks = 0
           task.nav.radius = 0
@@ -311,7 +733,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
         task.nav.radius = 0
-      elif task.nav.failed or task.chopTicks > 50:
+      elif task.nav.failed or task.chopTicks > 65:
         task.clearCells.add dp
         task.chopTicks = 0
         task.nav.radius = 0
@@ -320,9 +742,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       return
     buildSalvageDepositList(task, view)
     if task.salvageCollected <= 0:
-      task.finished = true
-      task.ok = true
-      task.message = ""
+      finishSalvageSummary(task, "")
       return
     task.salvagePhase = svFindChest
     task.status = &"finding a safe chest for {task.salvageCollected} rescued item(s)"
@@ -343,20 +763,101 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       if view.countCarried("chest") > 0:
         task.placeRetries = 0
         task.salvagePhase = svPlaceChest
+      elif canCraftReplacementChest(view):
+        task.tablePos = none(BlockPos)
+        task.placeRetries = 0
+        task.chopTicks = 0
+        task.salvagePhase = svFindTable
       else:
-        task.finished = true
-        task.ok = true
-        task.message = &"Rescued {task.salvageCollected} spilled item(s)—holding them safely in inventory."
+        maybeBeginCraterRepair(task, view)
+
+  of svFindTable:
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 14))
+
+  of svWalkTable:
+    if task.tablePos.isNone:
+      task.salvagePhase = svCraftChest
+      return
+    let tp = task.tablePos.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
+    if d <= 3.8 or stepNav(view, task.nav, input, outQuery):
+      task.chopTicks = 0
+      task.salvagePhase = svCraftChest
+    elif task.nav.failed:
+      task.tablePos = none(BlockPos)
+      task.placeRetries = 0
+      task.chopTicks = 0
+      task.salvagePhase = svCraftChest
+
+  of svCraftChest:
+    inc task.chopTicks
+    if view.countCarried("chest") > 0:
+      task.salvageCraftedChest = true
+      task.placeRetries = 0
+      task.salvagePhase = svPlaceChest
+      task.status = "placing newly crafted replacement chest"
+      return
+    if task.chopTicks > 45:
+      maybeBeginCraterRepair(task, view)
+      return
+
+    let haveTable = task.tablePos.isSome or view.countCarried("crafting_table") > 0
+    let needPlanks = if haveTable: 8 else: 12
+    if view.countCarried("*_planks") < needPlanks:
+      let (_, plankItem) = findCarriedLogPlankPair(view)
+      if plankItem != "":
+        let pid = itemIds.getOrDefault(plankItem, 0)
+        if pid > 0:
+          input.craft = true
+          input.craftItem = pid
+          return
+      if view.countCarried("*_planks") < 8 or (not haveTable and view.countCarried("*_planks") < 12):
+        maybeBeginCraterRepair(task, view)
+        return
+
+    if task.tablePos.isNone:
+      if view.countCarried("crafting_table") <= 0:
+        let tid = itemIds.getOrDefault("crafting_table", 0)
+        if tid > 0 and view.countCarried("*_planks") >= 12:
+          input.craft = true
+          input.craftItem = tid
+          return
+        maybeBeginCraterRepair(task, view)
+        return
+      if task.placeRetries >= SalvagePlaceOffsets.len:
+        maybeBeginCraterRepair(task, view)
+        return
+      let off = SalvagePlaceOffsets[task.placeRetries]
+      let px = floor(view.x).int + off[0]
+      let py = task.salvageSurfaceY + off[1]
+      let pz = floor(view.z).int + off[2]
+      task.targetPos = (px, py, pz)
+      aimAt(view, px.float64 + 0.5, py.float64 + 0.5, pz.float64 + 0.5, input)
+      let req = %*{"action": "placeBlock", "x": px, "y": py, "z": pz, "item": "crafting_table"}
+      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+      return
+
+    # Table is placed and within reach; craft the replacement chest!
+    let tp = task.tablePos.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
+    if d > 4.0:
+      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
+      task.salvagePhase = svWalkTable
+      return
+    let cid = itemIds.getOrDefault("chest", 0)
+    if cid > 0 and view.countCarried("*_planks") >= 8:
+      input.craft = true
+      input.craftItem = cid
+      return
+    maybeBeginCraterRepair(task, view)
 
   of svPlaceChest:
     if task.placeRetries >= SalvagePlaceOffsets.len:
-      task.finished = true
-      task.ok = true
-      task.message = &"Rescued {task.salvageCollected} spilled item(s)—holding them safely in inventory."
+      maybeBeginCraterRepair(task, view)
       return
     let off = SalvagePlaceOffsets[task.placeRetries]
     let px = floor(view.x).int + off[0]
-    let py = floor(view.y).int + off[1]
+    let py = task.salvageSurfaceY + off[1]
     let pz = floor(view.z).int + off[2]
     task.targetPos = (px, py, pz)
     aimAt(view, px.float64 + 0.5, py.float64 + 0.5, pz.float64 + 0.5, input)
@@ -366,7 +867,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
   of svDeposit:
     while task.salvageItems.len > 0:
       let item = task.salvageItems[0]
-      let toDrop = view.countCarried(item) - task.barterStartItems.getOrDefault(item)
+      let reserve = if task.salvageCenter.isSome and item in ["dirt", "cobblestone"]: 16 else: 0
+      let toDrop = view.countCarried(item) - max(reserve, task.barterStartItems.getOrDefault(item))
       if toDrop <= 0:
         task.salvageItems.delete(0)
         continue
@@ -379,7 +881,68 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       }
       outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
       return
-    let cp = task.targetChest.get()
-    task.finished = true
-    task.ok = true
-    task.message = &"Rescued {task.salvageCollected} spilled item(s) and stored them safely in the chest at ({cp.x}, {cp.y}, {cp.z})!"
+    maybeBeginCraterRepair(task, view)
+
+  of svScanCrater:
+    if task.salvageCenter.isNone:
+      finishOrEquipSalvage(task, view)
+      return
+    let c = task.salvageCenter.get()
+    let sy = task.salvageSurfaceY
+    let box = &"{c.x - 4},{sy - 3},{c.z - 4},{c.x + 4},{sy},{c.z + 4}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of svWalkCrater:
+    if task.salvageCraterIdx >= task.salvageCraterCells.len or findCarriedCraterFiller(view) == "":
+      finishOrEquipSalvage(task, view)
+      return
+    let cell = task.salvageCraterCells[task.salvageCraterIdx]
+    let wx = cell.x.float64 + 0.5
+    let wy = cell.y.float64 + 0.5
+    let wz = cell.z.float64 + 0.5
+    let d = dist3(view.x, view.y + EyeHeight, view.z, wx, wy, wz)
+    let feetInside = abs(view.x - wx) < 0.72 and abs(view.z - wz) < 0.72 and
+      view.y <= wy + 0.5 and view.y + 1.8 >= wy - 0.5
+    if d <= 4.1 and not feetInside:
+      task.salvagePhase = svFillCrater
+      return
+    if feetInside:
+      # Step out of the crater tile onto an adjacent rim tile before placing into it.
+      let sx = if view.x >= wx: wx + 1.4 else: wx - 1.4
+      let sz = if view.z >= wz: wz + 1.4 else: wz - 1.4
+      aimAt(view, sx, view.y + EyeHeight, sz, input)
+      input.forward = 1.0'f32
+      if view.onGround: input.jump = true
+      return
+    if stepNav(view, task.nav, input, outQuery):
+      if d <= 4.35:
+        task.salvagePhase = svFillCrater
+      else:
+        task.nav = initNav(wx, cell.y.float64 + 1.0, wz, 2.0)
+    elif task.nav.failed:
+      if d <= 4.45:
+        task.salvagePhase = svFillCrater
+      else:
+        inc task.salvageCraterIdx
+        if task.salvageCraterIdx >= task.salvageCraterCells.len:
+          finishOrEquipSalvage(task, view)
+        else:
+          let nxt = task.salvageCraterCells[task.salvageCraterIdx]
+          task.nav = initNav(nxt.x.float64 + 0.5, nxt.y.float64 + 1.0, nxt.z.float64 + 0.5, 3.0)
+
+  of svFillCrater:
+    if task.salvageCraterIdx >= task.salvageCraterCells.len:
+      finishOrEquipSalvage(task, view)
+      return
+    let filler = findCarriedCraterFiller(view)
+    if filler == "":
+      finishOrEquipSalvage(task, view)
+      return
+    let cell = task.salvageCraterCells[task.salvageCraterIdx]
+    aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": cell.x, "y": cell.y, "z": cell.z, "item": filler}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of svEquipArmor:
+    let req = %*{"action": "equipArmor", "x": floor(view.x).int, "y": floor(view.y).int, "z": floor(view.z).int}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

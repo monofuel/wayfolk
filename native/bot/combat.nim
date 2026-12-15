@@ -312,6 +312,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.combatShelterDoorOpen = false
     finishCombat(task, true, "Retreated inside a shelter and closed the door behind me.")
 
+  of cbPostEquipArmor:
+    finishCombat(task, true, &"Cleared {task.combatDefeated} hostile mob(s).")
+
   of cbPoll:
     task.combatHostiles.setLen(0)
     task.combatFireballId = 0
@@ -398,6 +401,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.combatPhase = cbLowerShield
         return
       if task.combatDefeated > 0:
+        if hasCarriedArmor(view):
+          task.status = "equipping recovered armor"
+          task.combatPhase = cbPostEquipArmor
+          return
         finishCombat(task, true, &"Cleared {task.combatDefeated} hostile mob(s).")
       elif task.combatHits > 0:
         finishCombat(task, true, "Drove off the nearby hostile mob.")
@@ -556,7 +563,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.selectSlot = wepSlot.int8
 
   case task.combatPhase
-  of cbEquipArmor:
+  of cbEquipArmor, cbPostEquipArmor:
     let req = %*{
       "action": "equipArmor",
       "x": floor(view.x).int, "y": floor(view.y).int, "z": floor(view.z).int,
@@ -576,7 +583,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "eatFood", payload: $req, radius: 0))
 
   of cbRaiseShield:
-    aimAt(view, task.combatTarget.x, targetAimY(task.combatTarget), task.combatTarget.z, input)
+    if view.threatCreeper and task.combatTarget.kind == "creeper":
+      aimAt(view, view.x + view.threatDx.float64, view.y + 1.0, view.z + view.threatDz.float64, input)
+    else:
+      aimAt(view, task.combatTarget.x, targetAimY(task.combatTarget), task.combatTarget.z, input)
     let req = %*{"raise": true}
     outQuery = some(BotQueryReq(kind: "raiseShield", payload: $req, radius: 0))
 
@@ -671,10 +681,22 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
           awayX = awayX * 1.4 + sx * 0.9
           awayZ = awayZ * 1.4 + sz * 0.9
 
-    # If cornered very close to a swelling creeper and holding a shield, face it and raise shield to survive!
+    # If cornered close to a swelling creeper and holding a shield, face it directly and block the blast!
     let liveDist = if view.threatCreeper: view.threatDist.float64 else: dist2(view.x, view.z, task.combatTarget.x, task.combatTarget.z)
-    if view.threatCreeperSwelling and liveDist <= 3.2 and view.blocked and view.hasShieldOffhand and
-        not task.combatShieldCooldown and not view.shieldBlocking:
+    let cx = if view.threatCreeper: view.x + view.threatDx.float64 else: task.combatTarget.x
+    let cy = (if view.threatCreeper: view.y else: task.combatTarget.y) + 1.0
+    let cz = if view.threatCreeper: view.z + view.threatDz.float64 else: task.combatTarget.z
+    if view.shieldBlocking:
+      if view.threatCreeperSwelling and liveDist <= 5.5:
+        aimAt(view, cx, cy, cz, input)
+        input.forward = -0.5'f32
+        input.sprint = false
+        return
+      task.combatPhase = cbLowerShield
+      return
+    if view.threatCreeperSwelling and liveDist <= 4.5 and (view.blocked or task.combatRetreatTicks >= 12) and
+        view.hasShieldOffhand and not task.combatShieldCooldown:
+      aimAt(view, cx, cy, cz, input)
       task.combatPhase = cbRaiseShield
       return
 

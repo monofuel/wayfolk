@@ -66,16 +66,24 @@ public final class WayfolkEndgameTests {
     }
 
     private static void walledArena(GameTestHelper helper, BlockPos origin, int w, int d, net.minecraft.world.level.block.Block floor) {
+        var level = helper.getLevel();
         for (int dx = -1; dx <= w; dx++) {
             for (int dz = -1; dz <= d; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), floor.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, -1, dz), floor.defaultBlockState(), 3);
                 boolean border = (dx == -1 || dx == w || dz == -1 || dz == d);
                 for (int dy = 0; dy < 5; dy++) {
                     if (border && dy < 2) {
-                        helper.getLevel().setBlock(origin.offset(dx, dy, dz), floor.defaultBlockState(), 3);
+                        level.setBlock(origin.offset(dx, dy, dz), floor.defaultBlockState(), 3);
                     } else {
-                        helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                        level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                     }
+                }
+                // Seal fluids / falling blocks at dy=5 so Y=-58 aquifers never leak into the arena.
+                BlockPos cap = origin.offset(dx, 5, dz);
+                var capSt = level.getBlockState(cap);
+                if (!capSt.getFluidState().isEmpty()
+                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                    level.setBlock(cap, floor.defaultBlockState(), 3);
                 }
             }
         }
@@ -259,10 +267,18 @@ public final class WayfolkEndgameTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         walledArena(helper, origin, 10, 10, Blocks.STONE_BRICKS);
-        // Shade the arena roof so vanilla daylight AI does not randomly teleport the Enderman out of bounds.
-        for (int dx = 0; dx < 10; dx++) {
-            for (int dz = 0; dz < 10; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, 4, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        // Enclose walls to dy=3 and shade the roof at dy=4 so Y=-58 water/lava never flows over the wall and
+        // daylight never triggers random Enderman teleports out of bounds.
+        for (int dx = -1; dx <= 10; dx++) {
+            for (int dz = -1; dz <= 10; dz++) {
+                boolean border = (dx == -1 || dx == 10 || dz == -1 || dz == 10);
+                if (border) {
+                    for (int dy = 2; dy <= 4; dy++) {
+                        helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                    }
+                } else {
+                    helper.getLevel().setBlock(origin.offset(dx, 4, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                }
             }
         }
 
@@ -284,6 +300,15 @@ public final class WayfolkEndgameTests {
         final boolean[] droppedFallback = {false};
         helper.onEachTick(() -> {
             ticks[0]++;
+            // Keep the live Enderman inside the test arena if its random vanilla teleport escapes into an outer cave.
+            if (eman.isAlive()) {
+                double ex = eman.getX(), ey = eman.getY(), ez = eman.getZ();
+                if (ex < origin.getX() || ex > origin.getX() + 10.0
+                        || ez < origin.getZ() || ez > origin.getZ() + 10.0
+                        || Math.abs(ey - origin.getY()) > 3.5) {
+                    eman.teleportTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 5.5);
+                }
+            }
             if (!eman.isAlive() || eman.getHealth() < 12.0f) damagedEnder[0] = true;
             // Vanilla Enderman pearl drop is 50% RNG; if defeated without a natural drop, spawn 1 pearl at its spot.
             if (!eman.isAlive() && !droppedFallback[0] && countItem(folk, Items.ENDER_PEARL) == 0) {

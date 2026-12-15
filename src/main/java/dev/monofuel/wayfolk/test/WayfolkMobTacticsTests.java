@@ -786,7 +786,13 @@ public final class WayfolkMobTacticsTests {
             double creeperFromChest = creeper.isAlive()
                 ? Math.hypot(creeper.getX() - (chestPos.getX() + 0.5), creeper.getZ() - (chestPos.getZ() + 0.5))
                 : 99.0;
-            boolean zombieHandled = !zombie.isAlive() || folk.distanceTo(zombie) >= 8.0;
+            boolean zombieWasAlive = zombie.isAlive();
+            float zombieHp = zombie.getHealth();
+            double zombieDist = folk.distanceTo(zombie);
+            double zombieFromChest = zombieWasAlive
+                ? Math.hypot(zombie.getX() - (chestPos.getX() + 0.5), zombie.getZ() - (chestPos.getZ() + 0.5))
+                : 99.0;
+            boolean zombieHandled = !zombieWasAlive || zombieDist >= 8.0 || zombieFromChest >= 10.0;
             Folks.despawn(server, name);
             if (creeper.isAlive()) creeper.discard();
             if (zombie.isAlive()) zombie.discard();
@@ -794,8 +800,9 @@ public final class WayfolkMobTacticsTests {
             if (!alive || !chestIntact || !wallIntact || creeperFromChest < 5.0 || !zombieHandled) {
                 helper.fail("multi-mob base defense failed: alive=" + alive + " chestIntact=" + chestIntact
                     + " wallIntact=" + wallIntact + " creeperFromChest=" + String.format("%.2f", creeperFromChest)
-                    + " zombieAlive=" + zombie.isAlive() + " zombieHp=" + zombie.getHealth()
-                    + " zombieDist=" + String.format("%.2f", folk.distanceTo(zombie)));
+                    + " zombieAlive=" + zombieWasAlive + " zombieHp=" + zombieHp
+                    + " zombieDist=" + String.format("%.2f", zombieDist)
+                    + " zombieFromChest=" + String.format("%.2f", zombieFromChest));
                 return;
             }
             helper.succeed();

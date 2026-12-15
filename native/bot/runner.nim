@@ -682,7 +682,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   of tkDwarvenHall:
     stepDwarvenHall(task, view, input, outQuery)
   of tkSalvageDrops:
-    stepSalvageDrops(task, view, input, outQuery)
+    stepSalvageDrops(task, view, input, outQuery, itemIds)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).

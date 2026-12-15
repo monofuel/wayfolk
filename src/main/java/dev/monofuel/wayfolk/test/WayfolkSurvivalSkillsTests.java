@@ -402,8 +402,16 @@ public final class WayfolkSurvivalSkillsTests {
         helper.runAfterDelay(180, () -> {
             if (crossed.get()) return;
             double fx = folk.getX();
+            double fz = folk.getZ();
+            var dState = helper.getLevel().getBlockState(origin.offset(4, 0, 3));
+            var bState = helper.getLevel().getBlockState(origin.offset(3, 1, 2));
+            String taskInfo = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                "local t = bot.task(); return (t and (tostring(t.kind)..':'..tostring(t.status)) or 'nil')..' look='..(me.look and me.look.block or 'none')");
             Folks.despawn(helper.getLevel().getServer(), name);
-            helper.fail("expected IronDoorFolk to press stone button and cross iron door (finalX=" + fx + ")");
+            helper.fail("expected IronDoorFolk to press stone button and cross iron door (finalX=" + fx
+                + " finalZ=" + fz + " doorOpen=" + dState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)
+                + " btnPow=" + bState.getValue(net.minecraft.world.level.block.ButtonBlock.POWERED)
+                + " " + taskInfo + ")");
         });
     }
 

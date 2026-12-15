@@ -41,11 +41,30 @@ public final class WayfolkTownUpkeepTests {
     }
 
     private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
-        for (int dx = -2; dx < width + 2; dx++) {
-            for (int dz = -2; dz < depth + 2; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
-                for (int dy = 0; dy < 5; dy++) {
-                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+        var level = helper.getLevel();
+        for (int dx = -3; dx <= width + 2; dx++) {
+            for (int dz = -3; dz <= depth + 2; dz++) {
+                boolean rim = (dx == -3 || dx == width + 2 || dz == -3 || dz == depth + 2);
+                if (rim) {
+                    for (int dy = -1; dy <= 7; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty()
+                                || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                for (int dy = 0; dy < 7; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                BlockPos cap = origin.offset(dx, 7, dz);
+                var capSt = level.getBlockState(cap);
+                if (!capSt.getFluidState().isEmpty()
+                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }

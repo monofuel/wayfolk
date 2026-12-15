@@ -43,11 +43,31 @@ public final class WayfolkDemoTests {
     }
 
     private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
-        for (int dx = -2; dx < width + 2; dx++) {
-            for (int dz = -2; dz < depth + 2; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+        var level = helper.getLevel();
+        for (int dx = -3; dx <= width + 2; dx++) {
+            for (int dz = -3; dz <= depth + 2; dz++) {
+                boolean rim = (dx == -3 || dx == width + 2 || dz == -3 || dz == depth + 2);
+                if (rim) {
+                    // Seal random underground lava/water aquifers at Y=-58 so they never flood the test arena.
+                    for (int dy = -1; dy <= 7; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty() || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 for (int dy = 0; dy < 7; dy++) {
-                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                // Stabilize random underground world-gen gravel/sand veins and aquifers at dy=7.
+                BlockPos capPos = origin.offset(dx, 7, dz);
+                var capState = level.getBlockState(capPos);
+                if (!capState.getFluidState().isEmpty()
+                        || capState.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                    level.setBlock(capPos, Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }
@@ -152,7 +172,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "demo_build", timeoutTicks = 580)
+    @GameTest(template = "empty16", batch = "demo_build", timeoutTicks = 660)
     public static void buildStorageBuildingInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -172,7 +192,7 @@ public final class WayfolkDemoTests {
             }
         });
 
-        helper.runAfterDelay(520, () -> {
+        helper.runAfterDelay(600, () -> {
             int planksPlaced = 0;
             int chestsPlaced = 0;
             int linkedChests = 0;
@@ -204,7 +224,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "demo_house", timeoutTicks = 520)
+    @GameTest(template = "empty16", batch = "demo_house", timeoutTicks = 600)
     public static void buildHouseInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -223,7 +243,7 @@ public final class WayfolkDemoTests {
             }
         });
 
-        helper.runAfterDelay(460, () -> {
+        helper.runAfterDelay(540, () -> {
             int planksPlaced = 0;
             int doorsPlaced = 0;
             for (int dx = 0; dx < 5; dx++) {

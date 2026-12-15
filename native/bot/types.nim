@@ -165,16 +165,17 @@ type
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbDrinkMilk, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
-    cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow
+    cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
   SleepPhase* = enum
     slCheckSurvival, slFindBed, slWalkBed, slSleep, slWaitMorning
 
   DeathPhase* = enum
-    drInspect, drWalk, drSweep, drEquipArmor, drClear
+    drInspect, drWalk, drLureCamper, drSweep, drEquipArmor, drClear
 
   SalvagePhase* = enum
-    svSweep, svFindChest, svWalkChest, svPlaceChest, svDeposit
+    svSweep, svFindChest, svWalkChest, svFindTable, svWalkTable, svCraftChest,
+    svPlaceChest, svDeposit, svScanCrater, svWalkCrater, svFillCrater, svEquipArmor
 
   VillagerEntry* = object
     id*: int
@@ -445,9 +446,15 @@ type
     deathPhase*: DeathPhase
     deathPos*: BlockPos
     deathStartInvCount*, deathDroppedCount*, deathRetries*: int
+    deathLureTicks*, deathLureAttempts*, deathSnatchGrace*: int
+    deathLureSide*: int
     deathSummary*: string
     salvagePhase*: SalvagePhase
-    salvageCollected*: int
+    salvageCollected*, salvageFilled*, salvageSurfaceY*: int
+    salvageCraftedChest*: bool
+    salvageCenter*: Option[BlockPos]
+    salvageCraterCells*: seq[BlockPos]
+    salvageCraterIdx*: int
     salvageItems*: seq[string]
     # Endgame progression (Nether bridging/fortress scout, Piglin bartering, Blaze/Enderman hunt, Stronghold/End Portal)
     scoutPhase*: NetherScoutPhase

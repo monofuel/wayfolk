@@ -70,6 +70,7 @@ local lastSmeltReq = nil
 local lastFarmReq = nil
 local lastRoadReq = nil
 local salvageCooldownTick = -999
+local lastCombatKillTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
 local idleTaskActive = false
@@ -77,6 +78,7 @@ local idleStockQueryId = nil
 local idleDecisionKey = nil
 local idleDecisionSentTick = -9999
 local idleLastActivityTick = nil
+local botSpawnTick = nil
 local idleLastHumanChatTick = -99999
 local idleGlanceTick = -999
 local idleTriggerNow = false
@@ -1822,6 +1824,12 @@ end
 
 function on_task_done(kind, ok, message)
   idleLastActivityTick = tick
+  if kind == "tkCombat" then
+    lastCombatKillTick = tick
+    -- Immediately re-check survival state after combat so pending death runs or spilled-loot salvage resume without delay.
+    survivalTick = tick
+    query.survival()
+  end
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")
   if type(proj) == "table" and ok then
@@ -2011,6 +2019,9 @@ function on_query(id, reply)
 end
 
 function update()
+  if botSpawnTick == nil then
+    botSpawnTick = tick
+  end
   if idleLastActivityTick == nil then
     idleLastActivityTick = tick
   end
@@ -2030,6 +2041,19 @@ function update()
   local curTask = bot.task()
   local active = curTask and curTask.active and curTask.kind ~= "tkNone"
   if active then
+    -- Priority spilled-loot salvage: interrupt routine chores promptly if valuable chest drops are on the ground.
+    local k = curTask.kind
+    local routineChore = (k ~= "tkCombat" and k ~= "tkExtinguish" and k ~= "tkDeathRecovery"
+      and k ~= "tkSalvageDrops" and k ~= "tkParty" and k ~= "tkBuild" and k ~= "tkHuntMobs"
+      and k ~= "tkSleep" and k ~= "tkSailBoat")
+    if routineChore and (not me.inLava) and (not me.inWater) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100)
+        and me.hasValuableDrop and (me.dropCount or 0) >= 3 then
+      salvageCooldownTick = tick
+      idleTaskActive = true
+      bot.salvage_drops()
+      log("safety: interrupting " .. tostring(k) .. " to rescue spilled valuable items before despawn")
+      return
+    end
     if not idleTaskActive then
       idleLastActivityTick = tick
     end
@@ -2040,10 +2064,12 @@ function update()
     idleLastActivityTick = tick
   end
 
-  -- Emergency spilled-loot salvage: if a creeper blew up a chest/house or items are scattered on the ground,
-  -- immediately sweep them up and stash them in a safe chest before 5-minute despawn!
-  if (not me.inLava) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100) and (tick - idleLastActivityTick >= 20) then
-    if (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
+  -- Emergency spilled-loot salvage: if a creeper blew up a chest/house, a defeated mob dropped valuable gear,
+  -- or items are scattered on the ground, immediately sweep them up before 5-minute despawn!
+  local postCombatLoot = (tick - lastCombatKillTick <= 120) and me.hasValuableDrop and (me.dropCount or 0) >= 1
+  if (not me.inLava) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100)
+      and (postCombatLoot or (tick - idleLastActivityTick >= 20)) then
+    if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
       salvageCooldownTick = tick
       idleTaskActive = true
       bot.salvage_drops()
@@ -2075,7 +2101,7 @@ function update()
   -- and require an observed home elevation so superflat worlds (Y=-60) never false-trigger.
   if (not me.nonOverworld) and (not humanNearby) then
     local cfg = getIdleCfg()
-    if type(cfg.home) ~= "table" and tick >= 60 and me.onGround and (me.y or 0) >= 58 then
+    if type(cfg.home) ~= "table" and (tick - botSpawnTick) >= 60 and me.onGround and (me.y or 0) >= 58 then
       cfg.home = { x = math.floor(me.x or 0), y = math.floor(me.y or 64), z = math.floor(me.z or 0) }
       saveIdleCfg(cfg)
     end

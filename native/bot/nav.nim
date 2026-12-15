@@ -146,6 +146,8 @@ proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInp
     aimAt(view, trig.pos.x.float64 + ox, trig.pos.y.float64 + oy, trig.pos.z.float64 + oz, input)
     input.use = true
     nav.lastTriggerTick = view.tick
+    nav.stuckTicks = 0
+    nav.waypoints.setLen(0)
     nav.triggerTarget = none(RedstoneTrigger)
     nav.triggerTicks = 0
     return true
@@ -443,7 +445,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         input.forward = 1.0'f32
         input.strafe = 0.0'f32
         nav.waypoints.setLen(0)
-  elif not cliffAhead and (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
+  elif not cliffAhead and not (view.hasLook and isIronPassage(view.lookBlock)) and
+      (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
     input.jump = true
   elif not cliffAhead and not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
     input.jump = true

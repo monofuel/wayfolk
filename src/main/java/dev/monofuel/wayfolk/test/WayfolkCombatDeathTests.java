@@ -53,11 +53,32 @@ public final class WayfolkCombatDeathTests {
     }
 
     private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
-        for (int dx = -1; dx < width + 1; dx++) {
-            for (int dz = -1; dz < depth + 1; dz++) {
-                helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+        var level = helper.getLevel();
+        for (int dx = -2; dx <= width + 1; dx++) {
+            for (int dz = -2; dz <= depth + 1; dz++) {
+                boolean rim = (dx == -2 || dx == width + 1 || dz == -2 || dz == depth + 1);
+                if (rim) {
+                    for (int dy = -3; dy <= 5; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty()
+                                || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(origin.offset(dx, -3, dz), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 for (int dy = 0; dy < 5; dy++) {
-                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                BlockPos cap = origin.offset(dx, 5, dz);
+                var capSt = level.getBlockState(cap);
+                if (!capSt.getFluidState().isEmpty()
+                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }
@@ -328,6 +349,8 @@ public final class WayfolkCombatDeathTests {
                 }
             }
             boolean victimDestroyed = !level.getBlockState(victimChestPos).is(Blocks.CHEST);
+            // Clear safeChestPos after inspecting so adjacent GameTest slots (e.g. only-chest replacement) never see it.
+            level.setBlock(safeChestPos, Blocks.AIR.defaultBlockState(), 3);
             Folks.despawn(server, name);
             mobGrief.set(prevMobGrief, server);
             if (!victimDestroyed) {
@@ -337,6 +360,271 @@ public final class WayfolkCombatDeathTests {
             if (groundValuables > 0 || chestDiamonds < 8 || chestIron < 16 || chestPick < 1) {
                 helper.fail("creeper chest salvage incomplete: groundValuables=" + groundValuables
                     + " safeChest(diamonds=" + chestDiamonds + ", iron=" + chestIron + ", pick=" + chestPick + ")");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Corpse-camping death recovery: keepInventory=false, bot dies dropping custom-named enchanted
+     * gear + armor; a live full-health Zombie (no setNoAi) camps on the death spot; respawned
+     * unarmed bot returns from 13 blocks away, lures the camper clear without dying in a loop,
+     * and recovers & re-equips its gear.
+     */
+    @GameTest(template = "empty16", batch = "death_recovery_camper", timeoutTicks = 440)
+    public static void deathRecoveryWithMobCampingDrops(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var keepRule = level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY);
+        boolean prevKeep = keepRule.get();
+        keepRule.set(false, server);
+        var spawnRule = level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING);
+        boolean prevSpawn = spawnRule.get();
+        spawnRule.set(false, server);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(0, 2, 0));
+        flatFloor(helper, origin, 20, 16);
+        for (int dx = -1; dx <= 20; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, -1), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 16), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = -1; dz <= 16; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(-1, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(20, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        BlockPos deathSpot = origin.offset(14, 0, 8);
+        BlockPos respawnSpot = origin.offset(1, 0, 8);
+
+        String name = "CamperRecoverFolk";
+        FolkPlayer folk = spawnAt(helper, name, deathSpot);
+        if (folk == null) {
+            keepRule.set(prevKeep, server);
+            spawnRule.set(prevSpawn, server);
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+
+        ItemStack luckyPick = new ItemStack(Items.DIAMOND_PICKAXE, 1);
+        luckyPick.enchant(Enchantments.BLOCK_EFFICIENCY, 3);
+        luckyPick.setHoverName(Component.literal("Lucky Pick"));
+        folk.getInventory().add(luckyPick);
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+
+        // Kill folk at deathSpot so vanilla drops all gear and records lastDeath.
+        helper.runAfterDelay(5, () -> {
+            folk.hurt(folk.damageSources().genericKill(), 1000.0f);
+        });
+
+        final Zombie[] camperRef = {null};
+        helper.runAfterDelay(45, () -> {
+            FolkPlayer respawned = Folks.get(name);
+            if (respawned == null || !respawned.isAlive()) {
+                keepRule.set(prevKeep, server);
+                spawnRule.set(prevSpawn, server);
+                server.setDifficulty(prevDiff, true);
+                Folks.despawn(server, name);
+                helper.fail("CamperRecoverFolk did not respawn cleanly after death");
+                return;
+            }
+            respawned.teleportTo(level, respawnSpot.getX() + 0.5, respawnSpot.getY(), respawnSpot.getZ() + 0.5, 0f, 0f);
+            Zombie camper = EntityType.ZOMBIE.create(level);
+            if (camper != null) {
+                camper.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+                camper.setPersistenceRequired();
+                camper.moveTo(deathSpot.getX() + 0.5, deathSpot.getY(), deathSpot.getZ() + 0.5, 0f, 0f);
+                level.addFreshEntity(camper);
+                camperRef[0] = camper;
+            }
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.recover_death()");
+            if (!"true".equals(res)) {
+                keepRule.set(prevKeep, server);
+                spawnRule.set(prevSpawn, server);
+                server.setDifficulty(prevDiff, true);
+                Folks.despawn(server, name);
+                if (camper != null && camper.isAlive()) camper.discard();
+                helper.fail("bot.recover_death failed: " + res);
+            }
+        });
+
+        helper.runAfterDelay(360, () -> {
+            FolkPlayer respawned = Folks.get(name);
+            boolean alive = respawned != null && respawned.isAlive();
+            boolean gotLuckyPick = false;
+            boolean wearingChestplate = false;
+            if (respawned != null) {
+                for (ItemStack s : respawned.getInventory().items) {
+                    if (s.is(Items.DIAMOND_PICKAXE)
+                            && "Lucky Pick".equals(s.getHoverName().getString())
+                            && EnchantmentHelper.getItemEnchantmentLevel(Enchantments.BLOCK_EFFICIENCY, s) >= 3) {
+                        gotLuckyPick = true;
+                    }
+                }
+                wearingChestplate = respawned.getItemBySlot(EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE);
+            }
+            StringBuilder invDiag = new StringBuilder();
+            if (respawned != null) {
+                for (ItemStack s : respawned.getInventory().items) {
+                    if (!s.isEmpty()) invDiag.append(s.getItem()).append("x").append(s.getCount()).append(",");
+                }
+            }
+            var groundDrops = level.getEntitiesOfClass(ItemEntity.class,
+                new net.minecraft.world.phys.AABB(origin.offset(-2, -2, -2), origin.offset(22, 4, 18)));
+            StringBuilder dropDiag = new StringBuilder();
+            for (ItemEntity ie : groundDrops) {
+                dropDiag.append(ie.getItem().getItem()).append("@")
+                    .append(String.format("(%.1f,%.1f,%.1f)", ie.getX(), ie.getY(), ie.getZ())).append(",");
+            }
+            boolean zAlive = camperRef[0] != null && camperRef[0].isAlive();
+            String zChest = camperRef[0] != null ? String.valueOf(camperRef[0].getItemBySlot(EquipmentSlot.CHEST).getItem()) : "none";
+            Folks.despawn(server, name);
+            if (camperRef[0] != null && camperRef[0].isAlive()) camperRef[0].discard();
+            keepRule.set(prevKeep, server);
+            spawnRule.set(prevSpawn, server);
+            server.setDifficulty(prevDiff, true);
+            if (!alive || !gotLuckyPick || !wearingChestplate) {
+                helper.fail("corpse-camper death recovery failed: alive=" + alive
+                    + " gotLuckyPick=" + gotLuckyPick + " wearingChestplate=" + wearingChestplate
+                    + " inv=[" + invDiag + "] drops=[" + dropDiag + "] zAlive=" + zAlive + " zChest=" + zChest);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Real creeper explosion destroys the ONLY storage chest (zero surviving chests, zero crafting
+     * tables) while the bot is busy on a routine walking chore. Verifies priority salvage interrupts
+     * the chore, sweeps all valuables off the floor, crafts a crafting table + replacement chest from
+     * salvaged wood, stashes the rescued valuables inside it, and fills the blast crater floor.
+     */
+    @GameTest(template = "empty16", batch = "creeper_only_chest_repair", timeoutTicks = 440)
+    public static void creeperBlowsUpOnlyChestCraftsReplacementAndRepairs(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        mobGrief.set(true, server);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 4, 2));
+        for (int dx = -1; dx <= 12; dx++) {
+            for (int dz = -1; dz <= 10; dz++) {
+                level.setBlock(origin.offset(dx, -2, dz), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 4; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                if (dx == -1 || dx == 12 || dz == -1 || dz == 10) {
+                    level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, 1, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                }
+            }
+        }
+
+        // ONLY ONE chest in the whole arena (no surviving chest, no crafting table).
+        BlockPos victimChestPos = origin.offset(8, 0, 5);
+        level.setBlock(victimChestPos, Blocks.CHEST.defaultBlockState(), 3);
+        if (level.getBlockEntity(victimChestPos) instanceof ChestBlockEntity chest) {
+            chest.setItem(0, new ItemStack(Items.DIAMOND, 8));
+            chest.setItem(1, new ItemStack(Items.IRON_INGOT, 16));
+            chest.setItem(2, new ItemStack(Items.IRON_PICKAXE, 1));
+            chest.setItem(3, new ItemStack(Items.OAK_PLANKS, 16));
+            chest.setItem(4, new ItemStack(Items.COBBLESTONE, 16));
+            chest.setChanged();
+        }
+
+        String name = "SoloSalvageFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 5));
+        if (folk == null) {
+            mobGrief.set(prevMobGrief, server);
+            return;
+        }
+
+        // Put the bot on a routine walking task so priority salvage must interrupt it promptly.
+        helper.runAfterDelay(2, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                "return bot.goto_pos(" + (origin.getX() + 2) + ", " + origin.getY() + ", " + (origin.getZ() + 9) + ", 0.5)");
+        });
+
+        final int[] initialCraterHoles = {0};
+        // Real creeper explosion right next to the only chest at tick 5.
+        helper.runAfterDelay(5, () -> {
+            Creeper creeper = EntityType.CREEPER.create(level);
+            if (creeper != null) {
+                creeper.moveTo(victimChestPos.getX() + 0.5, victimChestPos.getY(), victimChestPos.getZ() + 1.1, 0f, 0f);
+                level.addFreshEntity(creeper);
+                level.explode(creeper, creeper.getX(), creeper.getY() + 0.5, creeper.getZ(), 2.5f, Level.ExplosionInteraction.MOB);
+                creeper.discard();
+            }
+            // Strip any lucky dropped chest block item so the bot must genuinely craft its replacement chest from wood.
+            AABB arena = new AABB(origin.offset(-1, -2, -1), origin.offset(13, 5, 11));
+            for (ItemEntity ie : level.getEntitiesOfClass(ItemEntity.class, arena)) {
+                if (ie.getItem().is(Items.CHEST)) ie.discard();
+            }
+            int holes = 0;
+            for (int dx = 0; dx <= 11; dx++) {
+                for (int dz = 0; dz <= 9; dz++) {
+                    if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) holes++;
+                }
+            }
+            initialCraterHoles[0] = holes;
+        });
+
+        helper.runAfterDelay(370, () -> {
+            int chestCount = 0;
+            int chestDiamonds = 0;
+            int chestIron = 0;
+            int chestPick = 0;
+            int remainingCraterHoles = 0;
+            for (int dx = 0; dx <= 11; dx++) {
+                for (int dz = 0; dz <= 9; dz++) {
+                    if (level.getBlockState(origin.offset(dx, -1, dz)).isAir()) {
+                        remainingCraterHoles++;
+                    }
+                    for (int dy = 0; dy <= 2; dy++) {
+                        BlockPos bp = origin.offset(dx, dy, dz);
+                        if (level.getBlockState(bp).is(Blocks.CHEST)) {
+                            chestCount++;
+                            if (level.getBlockEntity(bp) instanceof ChestBlockEntity c) {
+                                for (int i = 0; i < c.getContainerSize(); i++) {
+                                    ItemStack s = c.getItem(i);
+                                    if (s.is(Items.DIAMOND)) chestDiamonds += s.getCount();
+                                    else if (s.is(Items.IRON_INGOT)) chestIron += s.getCount();
+                                    else if (s.is(Items.IRON_PICKAXE)) chestPick += s.getCount();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            AABB arena = new AABB(origin.offset(-1, -2, -1), origin.offset(13, 5, 11));
+            int groundValuables = 0;
+            for (ItemEntity ie : level.getEntitiesOfClass(ItemEntity.class, arena)) {
+                ItemStack s = ie.getItem();
+                if (s.is(Items.DIAMOND) || s.is(Items.IRON_INGOT) || s.is(Items.IRON_PICKAXE)) {
+                    groundValuables += s.getCount();
+                }
+            }
+            Folks.despawn(server, name);
+            mobGrief.set(prevMobGrief, server);
+            if (initialCraterHoles[0] == 0) {
+                helper.fail("test setup invalid: creeper explosion did not create a floor crater");
+                return;
+            }
+            if (chestCount < 1 || groundValuables > 0 || chestDiamonds < 8 || chestIron < 16 || chestPick < 1
+                    || remainingCraterHoles > 0) {
+                helper.fail("only-chest replacement & crater repair incomplete: chests=" + chestCount
+                    + " groundValuables=" + groundValuables
+                    + " stored(diamonds=" + chestDiamonds + ", iron=" + chestIron + ", pick=" + chestPick + ")"
+                    + " craterHoles=" + remainingCraterHoles + "/" + initialCraterHoles[0]);
                 return;
             }
             helper.succeed();
