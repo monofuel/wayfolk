@@ -649,6 +649,8 @@ local function dispatchIdleChoice(choice, args)
     local isUniqueTool = item:find("_pickaxe$") or item:find("_axe$") or item:find("_shovel$")
       or item:find("_hoe$") or item:find("_sword$") or item == "shield" or item == "bow"
       or item == "fishing_rod" or item == "bucket"
+    local isArmorPiece = item:find("_helmet$") or item:find("_chestplate$")
+      or item:find("_leggings$") or item:find("_boots$")
     local stringTotal = bot.count("string") + (stock.string or 0)
     local _, planksTotal = totalLogsAndPlanks(stock)
     if item == "" then
@@ -657,6 +659,8 @@ local function dispatchIdleChoice(choice, args)
       -- Redirect accidental craft_item(building_name) cleanly to build_building.
       bot.build(item)
       started = true
+    elseif isArmorPiece then
+      log("idle: skipped crafting " .. item .. " directly (base_upkeep handles armor upgrades)")
     elseif item == "fishing_rod" and stringTotal < 2 then
       log("idle: skipped crafting fishing_rod (need 2 string, have " .. tostring(stringTotal) .. ")")
     elseif item == "bow" and stringTotal < 3 then
