@@ -96,8 +96,9 @@ proc findCarriedShovel(view: ActorView): int =
     if s >= 0: return s
   -1
 
-proc buildRoadCells(x1, z1, x2, z2, yHint: int): seq[BlockPos] =
-  ## Plan a 2-wide L-shaped connecting road from (x1, z1) to (x2, z2), bounded to MaxRoadLength steps.
+proc buildRoadCells*(x1, z1, x2, z2, yHint: int): seq[BlockPos] =
+  ## Plan a clean 3-wide L-shaped connecting road from (x1, z1) to (x2, z2), bounded to MaxRoadLength steps.
+  ## Uses snake-ordered cross-sections (-1, 0, +1) so the bot walks smoothly along the corridor without zig-zagging.
   var seen = initTable[tuple[x, z: int], bool]()
   proc addTile(res: var seq[BlockPos], x, z: int) =
     if not seen.hasKey((x, z)):
@@ -109,16 +110,33 @@ proc buildRoadCells(x1, z1, x2, z2, yHint: int): seq[BlockPos] =
   var cz = z1
   var steps = 0
   while cx != x2 and steps < MaxRoadLength:
-    addTile(result, cx, cz)
-    addTile(result, cx, cz + 1)
+    if (steps and 1) == 0:
+      addTile(result, cx, cz - 1)
+      addTile(result, cx, cz)
+      addTile(result, cx, cz + 1)
+    else:
+      addTile(result, cx, cz + 1)
+      addTile(result, cx, cz)
+      addTile(result, cx, cz - 1)
     cx += dx
     inc steps
+  # Fill a clean 3x3 corner junction at the L-bend before turning along Z.
+  for ox in -1 .. 1:
+    for oz in -1 .. 1:
+      addTile(result, cx + ox, cz + oz)
   while cz != z2 and steps < MaxRoadLength:
-    addTile(result, cx, cz)
-    addTile(result, cx + 1, cz)
+    if (steps and 1) == 0:
+      addTile(result, cx - 1, cz)
+      addTile(result, cx, cz)
+      addTile(result, cx + 1, cz)
+    else:
+      addTile(result, cx + 1, cz)
+      addTile(result, cx, cz)
+      addTile(result, cx - 1, cz)
     cz += dz
     inc steps
-  addTile(result, cx, cz)
+  for ox in -1 .. 1:
+    addTile(result, cx + ox, cz)
 
 proc startBuildRoad*(task: var BotTask, view: ActorView, x1, z1, x2, z2: int, recipient = "") =
   ## Start building a connecting road from (x1, z1) to (x2, z2) using cobblestone, bridges, torches, or dirt_path.
@@ -862,9 +880,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       inc task.roadPlaced
-      if not task.roadIsFarm and task.roadPhase != rdPlantSeed and view.countCarried("torch") > 0 and
+      let onEdgeLane = (task.roadIdx mod 3) == 2
+      if not task.roadIsFarm and task.roadPhase != rdPlantSeed and onEdgeLane and view.countCarried("torch") > 0 and
           (task.roadPlaced mod TorchRoadStride == 0 or (task.roadPhase == rdPlaceCobble and task.roadTorchesPlaced == 0)):
-        # Place roadside torch cleanly on top of the edge tile, never blocking doors.
+        # Place roadside torch cleanly on top of the outer edge curb, never blocking the center walking lane or doors.
         task.roadPhase = rdPlaceTorch
         return
     else:

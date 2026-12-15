@@ -704,6 +704,9 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
             if not isCraterReplaceable(cur): continue
             let below: BlockPos = (p.x, p.y - 1, p.z)
             let belowB = existing.getOrDefault(below)
+            if belowB.endsWith("_slab") or belowB.endsWith("_stairs") or belowB.endsWith("_fence") or
+                belowB.endsWith("_fence_gate") or belowB in ["dirt_path", "farmland", "rail", "powered_rail"]:
+              continue
             let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
             if not hasSupport: continue
             # Also require at least one solid neighbor on the floor plane (surfY-1) within 3 blocks so we only patch craters.
@@ -727,55 +730,60 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       let wallCenterX = if craterCount > 0: craterSumX div craterCount else: c.x
       let wallCenterZ = if craterCount > 0: craterSumZ div craterCount else: c.z
 
-      # Pass 2: Detect and patch blown-out exterior wall breaches at surfY .. surfY+1 between intact wall columns,
-      # while strictly preserving all existing doorways and adjacent door-approach tiles.
-      for y in surfY .. (surfY + 1):
-        for dx in -5 .. 5:
-          for dz in -5 .. 5:
-            if dx * dx + dz * dz > 32: continue
-            let p: BlockPos = (wallCenterX + dx, y, wallCenterZ + dz)
-            if task.targetChest.isSome and task.targetChest.get() == p: continue
-            if task.tablePos.isSome and task.tablePos.get() == p: continue
-            let cur = existing.getOrDefault(p)
-            if not isCraterReplaceable(cur): continue
-            var nearDoor = false
-            for dp in doorPositions:
-              if abs(dp.x - p.x) <= 1 and abs(dp.z - p.z) <= 1 and abs(dp.y - p.y) <= 2:
-                nearDoor = true
-                break
-            if nearDoor: continue
-            let below: BlockPos = (p.x, p.y - 1, p.z)
-            let belowB = existing.getOrDefault(below)
-            let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
-            if not hasSupport: continue
+      # Pass 2: ONLY detect and patch blown-out exterior wall breaches when an actual blast crater
+      # was observed (`craterCount > 0`)—never brick up open alleys or slab roads between buildings
+      # during routine item pickups! Strictly preserve doorways, slabs, paths, fences, and gates.
+      if craterCount > 0:
+        for y in surfY .. (surfY + 1):
+          for dx in -5 .. 5:
+            for dz in -5 .. 5:
+              if dx * dx + dz * dz > 32: continue
+              let p: BlockPos = (wallCenterX + dx, y, wallCenterZ + dz)
+              if task.targetChest.isSome and task.targetChest.get() == p: continue
+              if task.tablePos.isSome and task.tablePos.get() == p: continue
+              let cur = existing.getOrDefault(p)
+              if not isCraterReplaceable(cur): continue
+              var nearDoor = false
+              for dp in doorPositions:
+                if abs(dp.x - p.x) <= 2 and abs(dp.z - p.z) <= 2 and abs(dp.y - p.y) <= 2:
+                  nearDoor = true
+                  break
+              if nearDoor: continue
+              let below: BlockPos = (p.x, p.y - 1, p.z)
+              let belowB = existing.getOrDefault(below)
+              if belowB.endsWith("_slab") or belowB.endsWith("_stairs") or belowB.endsWith("_fence") or
+                  belowB.endsWith("_fence_gate") or belowB in ["dirt_path", "farmland", "rail", "powered_rail"]:
+                continue
+              let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
+              if not hasSupport: continue
 
-            proc hasWallCol(wx, wz: int): bool =
-              isWallStructureBlock(existing.getOrDefault((wx, surfY, wz))) or
-                isWallStructureBlock(existing.getOrDefault((wx, surfY + 1, wz)))
+              proc hasWallCol(wx, wz: int): bool =
+                isWallStructureBlock(existing.getOrDefault((wx, surfY, wz))) or
+                  isWallStructureBlock(existing.getOrDefault((wx, surfY + 1, wz)))
 
-            proc hasRoofAbove(wx, wz: int): bool =
-              isWallStructureBlock(existing.getOrDefault((wx, surfY + 2, wz))) or
-                isWallStructureBlock(existing.getOrDefault((wx, surfY + 3, wz))) or
-                isWallStructureBlock(existing.getOrDefault((wx, surfY + 4, wz)))
+              proc hasRoofAbove(wx, wz: int): bool =
+                isWallStructureBlock(existing.getOrDefault((wx, surfY + 2, wz))) or
+                  isWallStructureBlock(existing.getOrDefault((wx, surfY + 3, wz))) or
+                  isWallStructureBlock(existing.getOrDefault((wx, surfY + 4, wz)))
 
-            let adjLeftX = hasWallCol(p.x - 1, p.z) or queued.getOrDefault((p.x - 1, surfY, p.z))
-            let adjRightX = hasWallCol(p.x + 1, p.z) or queued.getOrDefault((p.x + 1, surfY, p.z))
-            let farLeftX = hasWallCol(p.x - 1, p.z) or hasWallCol(p.x - 2, p.z) or hasWallCol(p.x - 3, p.z)
-            let farRightX = hasWallCol(p.x + 1, p.z) or hasWallCol(p.x + 2, p.z) or hasWallCol(p.x + 3, p.z)
-            let notInteriorX = not (hasRoofAbove(p.x, p.z - 1) and hasRoofAbove(p.x, p.z + 1))
-            let xSpan = ((adjLeftX and farRightX) or (farLeftX and adjRightX)) and notInteriorX and
-              not (hasWallCol(p.x, p.z - 1) and hasWallCol(p.x, p.z + 1))
+              let adjLeftX = hasWallCol(p.x - 1, p.z) or queued.getOrDefault((p.x - 1, surfY, p.z))
+              let adjRightX = hasWallCol(p.x + 1, p.z) or queued.getOrDefault((p.x + 1, surfY, p.z))
+              let farLeftX = hasWallCol(p.x - 1, p.z) or hasWallCol(p.x - 2, p.z) or hasWallCol(p.x - 3, p.z)
+              let farRightX = hasWallCol(p.x + 1, p.z) or hasWallCol(p.x + 2, p.z) or hasWallCol(p.x + 3, p.z)
+              let notInteriorX = not (hasRoofAbove(p.x, p.z - 1) and hasRoofAbove(p.x, p.z + 1))
+              let xSpan = ((adjLeftX and farRightX) or (farLeftX and adjRightX)) and notInteriorX and
+                not (hasWallCol(p.x, p.z - 1) and hasWallCol(p.x, p.z + 1))
 
-            let adjLeftZ = hasWallCol(p.x, p.z - 1) or queued.getOrDefault((p.x, surfY, p.z - 1))
-            let adjRightZ = hasWallCol(p.x, p.z + 1) or queued.getOrDefault((p.x, surfY, p.z + 1))
-            let farLeftZ = hasWallCol(p.x, p.z - 1) or hasWallCol(p.x, p.z - 2) or hasWallCol(p.x, p.z - 3)
-            let farRightZ = hasWallCol(p.x, p.z + 1) or hasWallCol(p.x, p.z + 2) or hasWallCol(p.x, p.z + 3)
-            let notInteriorZ = not (hasRoofAbove(p.x - 1, p.z) and hasRoofAbove(p.x + 1, p.z))
-            let zSpan = ((adjLeftZ and farRightZ) or (farLeftZ and adjRightZ)) and notInteriorZ and
-              not (hasWallCol(p.x - 1, p.z) and hasWallCol(p.x + 1, p.z))
-            if not (xSpan or zSpan): continue
-            queued[p] = true
-            task.salvageCraterCells.add p
+              let adjLeftZ = hasWallCol(p.x, p.z - 1) or queued.getOrDefault((p.x, surfY, p.z - 1))
+              let adjRightZ = hasWallCol(p.x, p.z + 1) or queued.getOrDefault((p.x, surfY, p.z + 1))
+              let farLeftZ = hasWallCol(p.x, p.z - 1) or hasWallCol(p.x, p.z - 2) or hasWallCol(p.x, p.z - 3)
+              let farRightZ = hasWallCol(p.x, p.z + 1) or hasWallCol(p.x, p.z + 2) or hasWallCol(p.x, p.z + 3)
+              let notInteriorZ = not (hasRoofAbove(p.x - 1, p.z) and hasRoofAbove(p.x + 1, p.z))
+              let zSpan = ((adjLeftZ and farRightZ) or (farLeftZ and adjRightZ)) and notInteriorZ and
+                not (hasWallCol(p.x - 1, p.z) and hasWallCol(p.x + 1, p.z))
+              if not (xSpan or zSpan): continue
+              queued[p] = true
+              task.salvageCraterCells.add p
 
       task.salvageCraterCells.sort(proc(a, b: BlockPos): int =
         result = cmp(a.y, b.y)

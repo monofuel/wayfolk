@@ -728,8 +728,7 @@ public class FolkPlayer extends ServerPlayer {
                         if (editor != null && !editor.equals(getUUID())) throw new IllegalArgumentException("sign is being edited by another player");
                         JsonArray lines = request.getAsJsonArray("lines");
                         if (lines == null || lines.size() != 4) throw new IllegalArgumentException("sign needs four lines");
-                        boolean front = sign.isFacingFrontText(this);
-                        var text = sign.getText(front);
+                        String[] parsed = new String[4];
                         for (int i = 0; i < 4; i++) {
                             if (!lines.get(i).isJsonPrimitive() || !lines.get(i).getAsJsonPrimitive().isString()) {
                                 throw new IllegalArgumentException("sign lines must be strings");
@@ -738,10 +737,26 @@ public class FolkPlayer extends ServerPlayer {
                             if (line.length() > 32 || line.chars().anyMatch(c -> Character.isISOControl(c))) {
                                 throw new IllegalArgumentException("sign line too long or contains control characters");
                             }
-                            text = text.setMessage(i, Component.literal(line));
+                            parsed[i] = line;
                         }
-                        sign.setText(text, front);
+                        boolean isWallSign = state.getBlock() instanceof net.minecraft.world.level.block.WallSignBlock
+                            || state.getBlock() instanceof net.minecraft.world.level.block.WallHangingSignBlock;
+                        boolean front = isWallSign || sign.isFacingFrontText(this);
+                        var frontText = sign.getText(true);
+                        for (int i = 0; i < 4; i++) frontText = frontText.setMessage(i, Component.literal(parsed[i]));
+                        if (isWallSign) {
+                            // Wall signs only expose their front face; always write to front so the sign is never blank.
+                            sign.setText(frontText, true);
+                        } else {
+                            // Standing/hanging signs are readable from both sides; write both front and back.
+                            sign.setText(frontText, true);
+                            var backText = sign.getText(false);
+                            for (int i = 0; i < 4; i++) backText = backText.setMessage(i, Component.literal(parsed[i]));
+                            sign.setText(backText, false);
+                        }
                         sign.setAllowedPlayerEditor(null);
+                        sign.setChanged();
+                        level.sendBlockUpdated(pos, state, state, 3);
                         result.addProperty("front", front);
                     }
                     default -> throw new IllegalArgumentException("unknown world interaction");
@@ -902,8 +917,30 @@ public class FolkPlayer extends ServerPlayer {
             };
             if (want != null) {
                 boolean facesPlayer = blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
-                    || blockItem.getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock;
+                    || blockItem.getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock
+                    || blockItem.getBlock() instanceof net.minecraft.world.level.block.StandingSignBlock;
                 setYRot((facesPlayer ? want.getOpposite() : want).toYRot());
+                setYHeadRot(getYRot());
+            }
+        } else if (blockItem.getBlock() instanceof net.minecraft.world.level.block.StandingSignBlock) {
+            // Orient standing signs outward toward the clearest open cardinal air direction (away from adjacent walls/chests).
+            Direction bestOpen = null;
+            int bestScore = Integer.MIN_VALUE;
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos inFront = pos.relative(d);
+                BlockPos behind = pos.relative(d.getOpposite());
+                int score = 0;
+                if (level.getBlockState(inFront).isAir()) score += 4;
+                if (level.getBlockState(inFront.above()).isAir()) score += 2;
+                if (!level.getBlockState(behind).isAir()) score += 3;
+                if (level.getBlockState(behind).getBlock() instanceof net.minecraft.world.level.block.ChestBlock) score += 2;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestOpen = d;
+                }
+            }
+            if (bestOpen != null) {
+                setYRot(bestOpen.getOpposite().toYRot());
                 setYHeadRot(getYRot());
             }
         }

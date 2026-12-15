@@ -267,11 +267,11 @@ proc isTreeBlock(name: string): bool =
   isTreeTrunk(name) or isSoftFoliage(name)
 
 proc isRoadSurface(name: string): bool =
-  ## Identify common Minecraft road/path surface blocks.
+  ## Identify common Minecraft road/path/boardwalk surface blocks.
   name in ["dirt_path", "gravel", "cobblestone", "mossy_cobblestone", "stone_bricks",
     "cracked_stone_bricks", "mossy_stone_bricks", "coarse_dirt", "polished_andesite",
     "andesite", "cobbled_deepslate", "deepslate_bricks", "bricks", "mud_bricks",
-    "packed_mud", "smooth_stone", "sandstone"] or name.endsWith("_slab")
+    "packed_mud", "smooth_stone", "sandstone"] or name.endsWith("_slab") or name.endsWith("_planks")
 
 proc isOpenRoad(blocks: Table[BlockPos, string], x, y, z: int): bool =
   ## True when (x, y, z) is a road/path surface with 2 blocks of open headroom above it.
@@ -313,10 +313,9 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
   var bestRoadConn: seq[BlockPos]
   var foundAny = false
 
-  # Pass 1-2: prefer clean open meadows with zero foliage; Pass 3: allow overhanging swamp/forest
-  # leaves & vines (automatically cleared in bsSurveySite) while still strictly protecting all
-  # buildings, crops/farmland, water/lava, roads, and solid tree trunks.
-  for (maxSlope, allowFoliage) in [(2, false), (3, false), (3, true)]:
+  # Prefer flat, roomy spots with a 2-block gap from existing buildings (eliminates awkward
+  # 1-block dead-end alleys and floating slope corners), relaxing slope/margin only when needed.
+  for (maxSlope, allowFoliage, margin) in [(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]:
     if foundAny: break
     for ox in (ax - 13) .. (ax + 13 - baseBp.width):
       for oz in (az - 13) .. (az + 13 - baseBp.depth):
@@ -324,15 +323,22 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
         var minGround = 99999
         var maxGround = -99999
         var clearPenalty = 0
-        # Reject footprint + 1-block margin touching existing buildings, crops, or tree trunks,
-        # and never build on top of water, crops, or an existing road.
-        for dx in -1 .. baseBp.width:
+        # Reject footprint + margin touching existing buildings, crops, or tree trunks,
+        # never build on or blocking an existing road/slab, and keep a 3-block clearance
+        # in front of any existing building's doors/gates so no doorway is ever walled off!
+        let checkM = max(margin, 3)
+        for dx in -checkM .. (baseBp.width - 1 + checkM):
           if blocked: break
-          for dz in -1 .. baseBp.depth:
+          for dz in -checkM .. (baseBp.depth - 1 + checkM):
             let inside = dx in 0 ..< baseBp.width and dz in 0 ..< baseBp.depth
+            let inMargin = dx in -margin .. (baseBp.width - 1 + margin) and dz in -margin .. (baseBp.depth - 1 + margin)
             for y in (ay - 3) .. (ay + 6):
               let b = blocks.getOrDefault((ox + dx, y, oz + dz))
               if b == "": continue
+              if b.endsWith("_door") or b.endsWith("_fence_gate"):
+                blocked = true
+                break
+              if not inMargin: continue
               if (isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b):
                 blocked = true
                 break
@@ -342,9 +348,14 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
                   break
                 elif inside:
                   inc clearPenalty
-              if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz)):
+              if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz) or b.endsWith("_slab")):
                 blocked = true
                 break
+              if (not inside) and (b.endsWith("_slab") or isOpenRoad(blocks, ox + dx, y, oz + dz)):
+                # Keep a 1-block road clearance around footprints so buildings/walls never block or sit on half-slab roads!
+                if dx in -1 .. baseBp.width and dz in -1 .. baseBp.depth:
+                  blocked = true
+                  break
         if blocked: continue
 
         for dx in 0 ..< baseBp.width:
@@ -376,7 +387,9 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             let wx = ox + adx
             let wz = oz + adz
             let gy = groundAt(blocks, wx, wz, ay)
-            if abs(gy - maxGround) > 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
+            # Entrance apron must be at least at maxGround (never below it!) so the doorway threshold
+            # (originY + 1 = maxGround + 2) is always reachable in <=1 jump, never 2-3 blocks up a wall!
+            if gy < maxGround or gy > maxGround + 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
                 isCropOrFarmBlock(blocks.getOrDefault((wx, gy, wz))):
               apronBad = true
               break
@@ -585,7 +598,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       if pathItem != "":
         for rp in task.roadConnector:
           let b = existing.getOrDefault(rp)
-          if not isRoadSurface(b):
+          let belowB = existing.getOrDefault((rp.x, rp.y - 1, rp.z))
+          # Never place floating connector blocks on top of half-height slabs or over air!
+          if not isRoadSurface(b) and not b.endsWith("_slab") and not belowB.endsWith("_slab") and
+              belowB != "" and not isReplaceable(belowB):
             task.blueprint.cells.add BlueprintCell(
               dx: rp.x - task.origin.x,
               dy: rp.y - task.origin.y,

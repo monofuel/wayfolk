@@ -40,19 +40,21 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
               break
         if adapted: break
 
-  # Adapt stone_bricks -> cobblestone (or cobbled_deepslate) when chests/inventory hold plenty of
-  # raw cobblestone but lack smelted stone_bricks, so survival stone halls/walls build solid instead of skeletal.
+  # Adapt stone_bricks -> cobblestone when chests/inventory hold plenty of raw cobblestone
+  # but lack smelted stone_bricks, so survival stone halls/walls/towers build solid instead of skeletal.
   if not isCustomBp:
     var wantStoneBricks = 0
+    var wantCobble = 0
     for cell in task.blueprint.cells:
       if cell.item == "stone_bricks": inc wantStoneBricks
+      elif cell.item == "cobblestone": inc wantCobble
     if wantStoneBricks > 0:
-      var availSB = have.getOrDefault("stone_bricks") + have.getOrDefault("stone")
+      var availSB = have.getOrDefault("stone_bricks") + (have.getOrDefault("stone") div 4) * 4
       var availCobble = have.getOrDefault("cobblestone")
       for c in task.chests:
-        availSB += c.items.getOrDefault("stone_bricks") + c.items.getOrDefault("stone")
+        availSB += c.items.getOrDefault("stone_bricks") + (c.items.getOrDefault("stone") div 4) * 4
         availCobble += c.items.getOrDefault("cobblestone")
-      if availSB < wantStoneBricks and availCobble > availSB:
+      if availSB < wantStoneBricks and (availCobble >= wantStoneBricks + wantCobble or availCobble > availSB):
         for i in 0 ..< task.blueprint.cells.len:
           if task.blueprint.cells[i].item == "stone_bricks":
             task.blueprint.cells[i].item = "cobblestone"
@@ -258,6 +260,27 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       withdrawFromChests("flint", 1)
       if virtualHave.getOrDefault("iron_ingot") >= 1 and virtualHave.getOrDefault("flint") >= 1:
         task.craftQueue.add ("flint_and_steel", 1)
+
+  # Verify all mandatory non-harvestable rare and structural masonry materials exist
+  # (inventory + chests + planned crafts) before placing a single block—prevents broken partial
+  # builds like a 2-obsidian Nether portal or a watchtower/wall missing entire stone layers!
+  const mandatoryMaterials = [
+    "obsidian", "enchanting_table", "anvil", "brewing_stand", "beacon",
+    "crying_obsidian", "respawn_anchor", "iron_block", "gold_block", "diamond_block",
+    "cobblestone", "stone_bricks", "cobbled_deepslate", "bricks", "copper_block"
+  ]
+  for item in mandatoryMaterials:
+    let req = freshNeeded.getOrDefault(item)
+    if req > 0:
+      var planned = virtualHave.getOrDefault(item)
+      let batchYield = if item == "stone_bricks": 4 else: 1
+      for step in task.craftQueue:
+        if step.item == item: planned += step.count * batchYield
+      if planned < req:
+        task.finished = true
+        task.ok = false
+        task.message = &"I need {req} {item} to build a {task.buildingKind} (only have {planned})—not starting a partial build."
+        return
 
   # Reserve 4 extra planks for a temporary crafting_table only when the blueprint itself already needs wood
   # (stone/copper builds use existing base crafting tables via bsFindTable instead of chopping trees!).

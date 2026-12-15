@@ -182,6 +182,16 @@ than assuming each click produced exactly one item.
 - **Pick up saplings.** Collect any that drop as the leaves break or decay.
   Replant where appropriate or save them to grow another tree later.
 
+## Rails and minecarts
+
+- **Powered rails cannot curve on turns.** Powered rails (as well as detector and activator rails) only connect in straight lines (North–South or East–West) and straight slopes—they can never bend around a 90-degree corner. Always place a regular `rail` on every corner/turn so the track curves cleanly.
+- **Unpowered powered rails act as brakes.** A dark (unpowered) `powered_rail` stops minecarts dead in their tracks. Only place `powered_rail` on straight sections when you also place a power source (redstone torch or redstone block) beside or beneath it—never put a redstone torch on a track cell itself. One power source powers up to 8 adjacent powered rails in a row, and spacing powered rails every ~8–12 straight blocks keeps a cart moving.
+- **Connect two real destinations.** Every rail line needs solid full blocks underneath every rail, at least 2 blocks of clear headroom along the track (and 3 on slopes), and a genuine start and end destination (base to mine, village, or station)—never lay dead-end rail stubs into walls or cliffs.
+
+## Livestock pens and foxes
+
+- **Foxes jump 1-high fences.** In taiga and snowy taiga biomes, wild foxes pounce straight over 1-block-tall fences and kill chickens and rabbits. Protect chicken coops with a roof or 2-block-tall walls instead of an open 1-high fence pen.
+
 ## Exploration and getting unstuck
 
 Unknown space is not empty space. If you can't see what is around a bend or

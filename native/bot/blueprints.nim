@@ -570,36 +570,52 @@ proc hangingGardenBlueprint*(wood = "spruce"): Blueprint =
   result.sortBlueprint()
 
 proc watchtowerBlueprint*(wood = "spruce"): Blueprint =
-  ## Build a 5x6x5 medieval stone-brick & timber lookout tower with door, parapet deck, and 4 beacon torches.
+  ## Build a 7x6x7 mob-proof, spider-proof stone-brick & timber guard tower:
+  ## solid 5x5 enclosed walls with eye-level fence viewing slits on all 4 sides, 1x2 wooden door,
+  ## 1-block outward anti-spider overhang deck at dy=4, lit crenellated parapet at dy=5, and interior torches.
   let door = wood & "_door"
   let log = wood & "_log"
-  result = Blueprint(name: "watchtower", width: 5, height: 6, depth: 5)
-  for dx in 0..4:
-    for dz in 0..4:
+  let fence = wood & "_fence"
+  result = Blueprint(name: "watchtower", width: 7, height: 6, depth: 7)
+  # Solid 5x5 cobblestone foundation (dx in 1..5, dz in 1..5) + front doorway step at (3, 0, 0).
+  for dx in 1..5:
+    for dz in 1..5:
       result.addCell(dx, 0, dz, "cobblestone")
+  result.addCell(3, 0, 0, "cobblestone")
+  # Enclosed 3-block-tall walls (dy = 1..3) with timber corners, 1x2 front door, and eye-level (dy = 2) fence slits on all 4 sides.
   for dy in 1..3:
-    for dx in 0..4:
-      for dz in 0..4:
-        let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
+    for dx in 1..5:
+      for dz in 1..5:
+        let edge = dx == 1 or dx == 5 or dz == 1 or dz == 5
         if not edge: continue
-        if dz == 0 and dx == 2 and dy in 1..2: continue
-        if dy == 2 and ((dx in [0, 4] and dz == 2) or (dz == 4 and dx == 2)): continue
-        let corner = (dx in [0, 4]) and (dz in [0, 4])
-        result.addCell(dx, dy, dz, if corner: log else: "stone_bricks")
-  for dx in 0..4:
-    for dz in 0..4:
+        if dz == 1 and dx == 3 and dy in 1..2: continue # 1x2 front doorway
+        let corner = (dx in [1, 5]) and (dz in [1, 5])
+        let isEyeSlit = dy == 2 and (
+          (dz == 1 and dx in [2, 4]) or
+          (dz == 5 and dx == 3) or
+          ((dx == 1 or dx == 5) and dz == 3)
+        )
+        if isEyeSlit:
+          result.addCell(dx, dy, dz, fence)
+        else:
+          result.addCell(dx, dy, dz, if corner: log else: "stone_bricks")
+  # 1-block outward anti-spider overhang roof deck (dy = 4, full 7x7) so spiders cannot climb onto the tower.
+  for dx in 0..6:
+    for dz in 0..6:
       result.addCell(dx, 4, dz, "stone_bricks")
-  for dx in 0..4:
-    for dz in 0..4:
-      let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
+  # Lit crenellated parapet (dy = 5) on the 5x5 wall ring (100% reachable from interior floor).
+  for dx in 1..5:
+    for dz in 1..5:
+      let edge = dx == 1 or dx == 5 or dz == 1 or dz == 5
       if not edge: continue
-      let corner = (dx in [0, 4]) and (dz in [0, 4])
+      let corner = (dx in [1, 5]) and (dz in [1, 5])
       if corner:
         result.addCell(dx, 5, dz, "torch")
       elif (dx + dz) mod 2 == 0:
         result.addCell(dx, 5, dz, "stone_bricks")
-  result.addCell(2, 1, 0, door, "south")
-  result.addCell(2, 1, 3, "torch")
+  result.addCell(3, 1, 1, door, "south")
+  result.addCell(2, 1, 4, "torch")
+  result.addCell(4, 1, 4, "torch")
   result.sortBlueprint()
 
 proc fishingPierBlueprint*(wood = "spruce"): Blueprint =
@@ -620,7 +636,7 @@ proc fishingPierBlueprint*(wood = "spruce"): Blueprint =
       if corner:
         for dy in 1..2:
           result.addCell(dx, dy, dz, log)
-      elif not (dz == 0 and dx in 2..4) and not (dz == 6 and dx in 2..4):
+      elif not (dz == 0 and dx in 2..4):
         result.addCell(dx, 1, dz, fence)
   for dx in 0..6:
     for dz in 0..6:

@@ -4,7 +4,7 @@ import
   std/[json, options, strutils, tables],
   jsony,
   minecraftfacts,
-  bot/[blueprints, builder, crafting, mining, runner, smelting, types, upkeep],
+  bot/[blueprints, builder, crafting, creative, mining, roads, runner, smelting, types, upkeep],
   voice/speech
 
 block creativeBlueprints:
@@ -203,3 +203,161 @@ block earlySurvivalAndSttPayloads:
   doAssert "5 minutes" in mobRes["facts"][0]["fact"].getStr
   doAssert isSalvageValuable("diamond") and isSalvageValuable("chest") and isSalvageValuable("iron_pickaxe")
   doAssert not isSalvageValuable("dirt")
+
+block railTurnsPortalSuppliesAndAquiferAscent:
+  # 1. Powered rails CANNOT curve on 90-degree turns and must never be placed unpowered.
+  let lCells: seq[BlockPos] = @[(0, 71, 0), (1, 71, 0), (2, 71, 0), (2, 71, 1), (2, 71, 2)]
+  doAssert not isRailTurn(lCells, 0)
+  doAssert not isRailTurn(lCells, 1)
+  doAssert isRailTurn(lCells, 2), "90-degree bend at index 2 must be detected as a turn"
+  doAssert not isRailTurn(lCells, 3)
+  doAssert not isRailTurn(lCells, 4)
+
+  var railTask = BotTask(
+    kind: tkLayRails, railPhase: rlInspectCol, railCells: lCells, railIdx: 2,
+    deadlineTick: 5000
+  )
+  let railView = ActorView(
+    tick: 100, x: 2.5, y: 71.0, z: 0.5,
+    inventory: @[
+      InvItem(item: "rail", count: 8),
+      InvItem(item: "powered_rail", count: 4),
+      InvItem(item: "redstone_torch", count: 4),
+    ]
+  )
+  # Flat solid ground at Y=70 around (2, 71, 0) with air at Y=71.
+  var railRegion = ""
+  for dx in -1..1:
+    for dz in -1..1:
+      if railRegion.len > 0: railRegion.add ';'
+      railRegion.add $(2 + dx) & ",70," & $(0 + dz) & ",stone"
+  handleLayRailsReply(railTask, railView, "region", railRegion)
+  doAssert railTask.targetItem == "rail",
+    "index 2 is a 90-degree turn and must use regular rail, got: " & railTask.targetItem
+
+  # On a straight segment WITHOUT redstone torches, must use regular rail (never unpowered powered_rail brake).
+  var unpowTask = BotTask(
+    kind: tkLayRails, railPhase: rlInspectCol,
+    railCells: @[(0, 71, 0), (1, 71, 0), (2, 71, 0), (3, 71, 0)], railIdx: 2,
+    deadlineTick: 5000
+  )
+  let noTorchView = ActorView(
+    tick: 100, x: 2.5, y: 71.0, z: 0.5,
+    inventory: @[InvItem(item: "rail", count: 8), InvItem(item: "powered_rail", count: 4)]
+  )
+  handleLayRailsReply(unpowTask, noTorchView, "region", railRegion)
+  doAssert unpowTask.targetItem == "rail",
+    "straight powered_rail without redstone_torch must fall back to regular rail, got: " & unpowTask.targetItem
+
+  # Short dead-end rail stub (< 6 blocks) must be refused upfront.
+  var stubRail: BotTask
+  startLayRails(stubRail, railView, 0, 71, 0, 3, 71, 0)
+  doAssert stubRail.finished and not stubRail.ok and "stub" in stubRail.message
+
+  # 2. Knowledgebase documents powered rails cannot curve on turns.
+  let railFact = parseJson(toJson(lookupMinecraftFact("powered rails turns corners")))
+  doAssert railFact["ok"].getBool and railFact["known"].getBool, "rail turn lookup failed: " & $railFact
+  doAssert "playing-minecraft.md" in railFact["facts"][0]["source"].getStr
+  doAssert "curve" in railFact["facts"][0]["fact"].getStr.toLowerAscii
+
+  # 3. Partial Nether portal & masonry guard: refuse upfront when short instead of placing floating blocks.
+  var portalTask: BotTask
+  let poorView = ActorView(
+    tick: 400, name: "Wayfarer", x: 0.5, y: 71.0, z: 0.5,
+    inventory: @[InvItem(item: "obsidian", count: 2), InvItem(item: "cobblestone", count: 64)]
+  )
+  startBuild(portalTask, poorView, "nether_portal", some(0), some(71), some(0), "")
+  handleBuildReply(portalTask, poorView, "craftIngredients", """{"ok":true,"chests":[]}""")
+  doAssert portalTask.finished and not portalTask.ok and "obsidian" in portalTask.message,
+    "nether_portal with only 2 obsidian must refuse upfront: " & portalTask.message
+
+  var poorTower: BotTask
+  let poorStoneView = ActorView(
+    tick: 400, name: "Wayfarer", x: 0.5, y: 71.0, z: 0.5,
+    inventory: @[InvItem(item: "cobblestone", count: 20), InvItem(item: "spruce_log", count: 16)]
+  )
+  startBuild(poorTower, poorStoneView, "watchtower", some(0), some(71), some(0), "")
+  handleBuildReply(poorTower, poorStoneView, "craftIngredients", """{"ok":true,"chests":[]}""")
+  doAssert poorTower.finished and not poorTower.ok and "not starting a partial build" in poorTower.message,
+    "watchtower with only 20 cobble must refuse upfront: " & poorTower.message
+
+  # 4. Redesigned guard tower: 7x6x7 spider-proof overhang deck (dy=4) + eye-level fence slits on all 4 sides.
+  let wt = resolveBlueprint("watchtower", "spruce")
+  doAssert wt.width == 7 and wt.depth == 7 and wt.height == 6
+  var eyeSlits = 0
+  var overhangEdge = 0
+  for c in wt.cells:
+    if c.dy == 2 and c.item == "spruce_fence": inc eyeSlits
+    if c.dy == 4 and (c.dx == 0 or c.dx == 6 or c.dz == 0 or c.dz == 6): inc overhangEdge
+  doAssert eyeSlits == 5, "watchtower must have 5 eye-level fence viewing slits across all 4 sides, got " & $eyeSlits
+  doAssert overhangEdge == 24, "watchtower must have full 1-block outward anti-spider overhang lip, got " & $overhangEdge
+
+  # Fishing pier back railing (dz=6) must be fully fenced so players cannot walk off the back edge.
+  let pier = resolveBlueprint("fishing_pier", "spruce")
+  var backFences = 0
+  for c in pier.cells:
+    if c.dz == 6 and c.dy == 1 and c.item == "spruce_fence": inc backFences
+  doAssert backFences == 5, "fishing_pier back edge must be fully fenced, got " & $backFences
+
+  # 5. Roads are 3 blocks wide with clean corner junctions.
+  let road = buildRoadCells(0, 0, 5, 0, 64)
+  var laneNeg, laneZero, lanePos = 0
+  for cell in road:
+    if cell.z == -1: inc laneNeg
+    elif cell.z == 0: inc laneZero
+    elif cell.z == 1: inc lanePos
+  doAssert laneNeg >= 5 and laneZero >= 5 and lanePos >= 5, "road must be 3 blocks wide"
+
+  # 6. Standing sign overhead-clearance check nudges out from under overhanging stone_bricks.
+  var signTask: BotTask
+  let signView = ActorView(tick: 450, x: 5.5, y: 71.0, z: 5.5,
+    inventory: @[InvItem(item: "oak_sign", count: 1)])
+  startPlaceSign(signTask, signView, (5, 71, 6), ["Vaulted Gallery", "", "", ""])
+  signTask.signPhase = sgInspectSpot
+  var signRegion = "5,70,6,grass_block;5,71,6,air;5,72,6,stone_bricks;" &
+    "6,70,6,grass_block;6,71,6,air;6,72,6,air"
+  handlePlaceSignReply(signTask, signView, "region", signRegion)
+  doAssert not signTask.finished and signTask.signPhase == sgPlace and signTask.targetPos == (6, 71, 6),
+    "sign under overhanging block must nudge to clear open neighbor, got: " & $signTask.targetPos
+
+  # 7. Existing mineshaft reuse + surface escape finishes cleanly without claiming cobblestone mined.
+  var reuseMine: BotTask
+  let surfView = ActorView(tick: 480, x: 0.5, y: 71.0, z: 0.5,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1)])
+  startMiningResource(reuseMine, surfView, "iron", 8, "")
+  reuseMine.minePhase = mnPickShaft
+  # Build a carved 3-step descending stone staircase heading +X from (2, 71, 0).
+  var shaftRegion = "2,70,0,stone;2,71,0,air;2,72,0,air;" &
+    "3,69,0,stone;3,70,0,air;3,71,0,air;" &
+    "4,68,0,stone;4,69,0,air;4,70,0,air;" &
+    "5,67,0,stone;5,68,0,air;5,69,0,air"
+  handleMineReply(reuseMine, surfView, "region", shaftRegion)
+  doAssert reuseMine.minePhase == mnWalkShaft and reuseMine.mineWaypoints.len == 1 and
+    reuseMine.mineWaypoints[0] == (2, 71, 0) and reuseMine.mineDirX == 1,
+    "mnPickShaft must reuse existing descending mineshaft instead of digging a new hole"
+
+  var ascDone: BotTask
+  let topView = ActorView(tick: 490, x: 0.5, y: 71.0, z: 0.5, onGround: true)
+  startMiningResource(ascDone, topView, "surface", 1, "")
+  handleMineReply(ascDone, topView, "region", "0,72,0,air;0,73,0,air")
+  doAssert ascDone.finished and ascDone.ok and "cobblestone" notin ascDone.message.toLowerAscii,
+    "surface escape must never claim cobblestone mined: " & ascDone.message
+
+  # 8. Dry ascending shaft hitting overhead water must bypass horizontally instead of digging into the aquifer.
+  var ascTask: BotTask
+  let dryDeep = ActorView(
+    tick: 500, x: 0.5, y: 32.0, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1)]
+  )
+  startMiningResource(ascTask, dryDeep, "surface", 1, "")
+  ascTask.mineShaftRetries = 10 # even after >=8 retries, dry ascent must keep bypassing up to 24!
+  ascTask.mineTurns = 3
+  # Surround (nx, ny+1, nz) with water in all directions.
+  var wetCeiling = ""
+  for x in -3..3:
+    for z in -3..3:
+      if wetCeiling.len > 0: wetCeiling.add ';'
+      wetCeiling.add $x & ",34," & $z & ",water"
+  handleMineReply(ascTask, dryDeep, "region", wetCeiling)
+  doAssert ascTask.mineAscending and ascTask.mineBypassSteps == 8 and ascTask.minePhase == mnShaftCheck,
+    "dry ascending must bypass overhead aquifer horizontally instead of carving into water"

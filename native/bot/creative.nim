@@ -196,6 +196,50 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
       task.ok = false
       task.message = "Couldn't find a crafting table to make a plaque sign."
 
+  of sgInspectSpot:
+    # Verify targetPos has solid ground below AND clear open air at both y and y+1
+    # so standing signs never clip into overhanging stone bricks or roofs above them.
+    var blocks = initTable[BlockPos, string]()
+    if not reply.startsWith("error:") and reply.len > 0:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len == 4:
+          try:
+            blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+          except ValueError:
+            discard
+    proc isSignGroundOk(name: string): bool =
+      name != "" and not isReplaceableSurface(name) and
+        name notin ["water", "flowing_water", "lava", "flowing_lava", "chest", "trapped_chest"] and
+        not name.endsWith("_door") and not name.endsWith("_sign") and not name.endsWith("_slab") and
+        not name.endsWith("_fence") and not name.endsWith("_leaves")
+    proc isOpenSignSpot(p: BlockPos): bool =
+      let below = blocks.getOrDefault((p.x, p.y - 1, p.z))
+      let at = blocks.getOrDefault((p.x, p.y, p.z))
+      let above = blocks.getOrDefault((p.x, p.y + 1, p.z))
+      isSignGroundOk(below) and isReplaceableSurface(at) and isReplaceableSurface(above)
+    let p = task.targetPos
+    if not isOpenSignSpot(p):
+      var nudged = none(BlockPos)
+      const offsets = [
+        (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
+        (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
+        (0, 1, 0), (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1)
+      ]
+      for (ox, oy, oz) in offsets:
+        let cand: BlockPos = (p.x + ox, p.y + oy, p.z + oz)
+        if isOpenSignSpot(cand):
+          nudged = some(cand)
+          break
+      if nudged.isSome:
+        task.targetPos = nudged.get()
+      else:
+        task.finished = true
+        task.ok = false
+        task.message = "Couldn't place sign—no clear open spot with overhead headroom nearby."
+        return
+    task.signPhase = sgPlace
+
   of sgPlace:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
@@ -295,9 +339,9 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
     let pz = p.z.float64 + 0.5
     let d = dist3(view.x, view.y + EyeHeight, view.z, px, py, pz)
     let horiz = dist2(view.x, view.z, px, pz)
-    # Stand 1.2..3.8 blocks away (never on top of the target sign cell) so sign faces Wayfarer cleanly.
+    # Stand 1.2..3.8 blocks away (never on top of the target sign cell) so sign faces cleanly.
     if d <= 3.8 and horiz >= 1.1:
-      task.signPhase = sgPlace
+      task.signPhase = sgInspectSpot
       return
     if horiz < 1.1:
       let sx = px + 1.8
@@ -305,14 +349,19 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.nav = initNav(sx, p.y.float64, sz, 0.8)
     if stepNav(view, task.nav, input, outQuery):
       if d <= 4.1:
-        task.signPhase = sgPlace
+        task.signPhase = sgInspectSpot
     elif task.nav.failed:
       if d <= 4.2:
-        task.signPhase = sgPlace
+        task.signPhase = sgInspectSpot
       else:
         task.finished = true
         task.ok = false
         task.message = &"Couldn't reach ({p.x}, {p.y}, {p.z}) to place sign."
+
+  of sgInspectSpot:
+    let p = task.targetPos
+    let box = &"{p.x - 1},{p.y - 1},{p.z - 1},{p.x + 1},{p.y + 2},{p.z + 1}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of sgPlace:
     let p = task.targetPos
@@ -361,6 +410,15 @@ proc buildRailPath(x1, y1, z1, x2, y2, z2: int): seq[BlockPos] =
 proc startLayRails*(task: var BotTask, view: ActorView, x1, y1, z1, x2, y2, z2: int, recipient = "") =
   ## Lay a powered minecart rail track between two points, pulling/crafting rails and redstone torches from chests.
   let cells = buildRailPath(x1, y1, z1, x2, y2, z2)
+  if cells.len < 6:
+    task = BotTask(
+      kind: tkLayRails,
+      finished: true,
+      ok: false,
+      message: "Refused to lay a tiny dead-end rail stub—give me two real destinations at least 6 blocks apart.",
+      replyRecipient: recipient
+    )
+    return
   task = BotTask(
     kind: tkLayRails,
     status: &"planning {cells.len}-block minecart track",
@@ -388,17 +446,32 @@ proc advanceRailCell(task: var BotTask, view: ActorView) =
     task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.8)
     task.railPhase = rlWalkCell
 
+proc isRailTurn*(cells: seq[BlockPos], idx: int): bool =
+  ## True when cell `idx` is a 90-degree turn/corner between two perpendicular track segments.
+  ## In Minecraft, powered_rail cannot curve around corners—only regular rail can bend on turns!
+  if idx <= 0 or idx + 1 >= cells.len: return false
+  let prev = cells[idx - 1]
+  let cur = cells[idx]
+  let next = cells[idx + 1]
+  let dx1 = cur.x - prev.x
+  let dz1 = cur.z - prev.z
+  let dx2 = next.x - cur.x
+  let dz2 = next.z - cur.z
+  (dx1 != dx2) or (dz1 != dz2)
+
 proc isSolidRailBase(name: string): bool =
-  ## True when a full solid block can support a rail directly on top.
+  ## True when a full solid terrain/stone block can support a rail directly on top
+  ## (never laying rails on roads, building roofs/planks, or furniture!).
   if name in ["", "air", "cave_air", "void_air", "water", "flowing_water", "lava", "flowing_lava",
       "snow", "grass", "tall_grass", "fern", "rail", "powered_rail", "dirt_path", "farmland",
       "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace", "torch", "wall_torch",
-      "redstone_torch", "redstone_wall_torch"]:
+      "redstone_torch", "redstone_wall_torch", "stone_bricks", "copper_block", "bookshelf", "obsidian"]:
     return false
   if name.endsWith("_slab") or name.endsWith("_stairs") or name.endsWith("_door") or
       name.endsWith("_trapdoor") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
       name.endsWith("_sign") or name.endsWith("_wall_sign") or name.endsWith("_carpet") or
-      name.endsWith("_bed") or name.endsWith("_leaves"):
+      name.endsWith("_bed") or name.endsWith("_leaves") or name.endsWith("_planks") or
+      name.endsWith("_log"):
     return false
   true
 
@@ -546,41 +619,79 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       let gy = c.y + dy
       let ground = blocks.getOrDefault((c.x, gy - 1, c.z))
       let at = blocks.getOrDefault((c.x, gy, c.z))
-      if isSolidRailBase(ground) and isReplaceableSurface(at):
+      let head = blocks.getOrDefault((c.x, gy + 1, c.z))
+      if isSolidRailBase(ground) and isReplaceableSurface(at) and isReplaceableSurface(head):
         foundY = some(gy)
         break
     if foundY.isNone:
-      # Check if we can bridge a gap (air/water below c.y with replaceable air at c.y).
+      # Check if we can bridge a gap (air/water below c.y with replaceable air at c.y and c.y+1).
       let atTarget = blocks.getOrDefault((c.x, c.y, c.z))
+      let headTarget = blocks.getOrDefault((c.x, c.y + 1, c.z))
       let belowTarget = blocks.getOrDefault((c.x, c.y - 1, c.z))
-      if isReplaceableSurface(atTarget) and
+      if isReplaceableSurface(atTarget) and isReplaceableSurface(headTarget) and
           belowTarget in ["", "air", "cave_air", "water", "flowing_water", "snow", "grass"] and
           view.findRailSupportBlock() != "":
         needBridgeY = some(c.y)
       else:
+        inc task.placeRetries
+        if task.placeRetries >= 2:
+          # Never hop over a building wall or road leaving broken isolated rail fragments—stop cleanly!
+          task.finished = true
+          task.ok = task.railPlaced > 0
+          task.message = if task.railPlaced > 0:
+            &"Laid {task.railPlaced} rails—stopped before a building/wall/road obstruction so the track stays clean."
+          else:
+            "Stopped laying rails—the path is blocked by a building, road, or wall."
+          return
         advanceRailCell(task, view)
         return
+    task.placeRetries = 0
     let ry = if foundY.isSome: foundY.get() else: needBridgeY.get()
     task.railSurfaceY = ry
     let curBlock = blocks.getOrDefault((c.x, ry, c.z))
     if curBlock in ["rail", "powered_rail"]:
       advanceRailCell(task, view)
       return
-    # Determine optional side spot for redstone torch when placing powered_rail every 8th cell.
+    # Determine optional side spot for redstone torch when placing powered_rail every 8th straight cell.
+    # Powered rails CANNOT curve on turns (only regular rail bends), and unpowered powered rails act as brakes!
     task.railPowerPos = none(BlockPos)
-    let wantPowered = (task.railIdx mod 8 == 2 or task.railIdx == task.railCells.len - 1) and
-      view.countCarried("powered_rail") > 0
-    if wantPowered and view.countCarried("redstone_torch") > 0:
+    let onTurn = isRailTurn(task.railCells, task.railIdx)
+    let wantPoweredSlot = (not onTurn) and (task.railIdx mod 8 == 2 or task.railIdx == task.railCells.len - 1) and
+      view.countCarried("powered_rail") > 0 and view.countCarried("redstone_torch") > 0
+    if wantPoweredSlot:
       for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-        let sideGround = blocks.getOrDefault((c.x + dx, ry - 1, c.z + dz))
-        let sideAt = blocks.getOrDefault((c.x + dx, ry, c.z + dz))
+        let tx = c.x + dx
+        let tz = c.z + dz
+        var onTrack = false
+        for rc in task.railCells:
+          if rc.x == tx and rc.z == tz:
+            onTrack = true
+            break
+        if onTrack: continue
+        let sideGround = blocks.getOrDefault((tx, ry - 1, tz))
+        let sideAt = blocks.getOrDefault((tx, ry, tz))
         if isSolidRailBase(sideGround) and
             sideAt in ["", "air", "cave_air", "snow", "grass"]:
-          task.railPowerPos = some((c.x + dx, ry, c.z + dz))
+          task.railPowerPos = some((tx, ry, tz))
           break
-    task.targetItem = if wantPowered: "powered_rail" else: "rail"
+    let canPlacePowered = wantPoweredSlot and task.railPowerPos.isSome
+    task.targetItem = if canPlacePowered: "powered_rail" else: "rail"
     if view.countCarried(task.targetItem) <= 0:
-      task.targetItem = if view.countCarried("rail") > 0: "rail" else: "powered_rail"
+      if onTurn:
+        # Never place a powered_rail on a turn when out of regular rails—stop cleanly instead!
+        task.finished = true
+        task.ok = task.railPlaced > 0
+        task.message = &"Laid {task.railPlaced} rails—stopped at a turn because I'm out of regular rails (powered rails cannot curve)."
+        return
+      elif view.countCarried("rail") > 0:
+        task.targetItem = "rail"
+      elif task.railPowerPos.isSome and view.countCarried("redstone_torch") > 0:
+        task.targetItem = "powered_rail"
+      else:
+        task.finished = true
+        task.ok = task.railPlaced > 0
+        task.message = &"Laid {task.railPlaced} rails—ran out of regular rails (avoiding unpowered powered rails)."
+        return
     if needBridgeY.isSome:
       task.railPhase = rlPlaceBase
     else:

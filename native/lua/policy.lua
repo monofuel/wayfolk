@@ -9,7 +9,7 @@ local ACTIONS = {
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
   set_idle_mood = "Change your autonomous idle ambition/chaos dial: set name to 'chill' (chores/fishing only), 'creative' (mixes chores with cool builds & plaques), or 'unhinged' (ambitious monuments, pyramids, rails, and cheeky plaques).",
-  start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, dwarven_hall, or lay_rails) and remember it with a plaque for tours. Optional building/name.",
+  start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) and remember it with a plaque for tours. Optional building/name.",
   stockpile_resources = "Stockpile critical base resources into base storage: smelts raw iron, mines iron or diamonds when low (enough for armor and tools), gathers coal/charcoal, or chops wood when stock dips below target thresholds. Optional name (diamond, iron, coal, wood).",
   give_tour = "Lead the player on a guided walking tour stop-by-stop through the landmarks you built, waiting for them to catch up at each stop and explaining each build and its plaque.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table/wooden_pickaxe as needed). Set items to [{item, count}]. Set destination to 'self' (keep in your own inventory, e.g. a pickaxe or hoe for yourself), 'place' (place crafted blocks like crafting_table, chest, furnace, or bed nearby/in the house), 'chest' (put crafted items into the base chest), or omit / pass a player name to bring and toss to the player.",
@@ -269,9 +269,9 @@ local IDLE_ACTIONS = {
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
   stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
-  build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, perimeter_wall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
+  build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
-  start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, or lay_rails) inspired by surplus materials or base events! Set building/name to the kind.",
+  start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
   rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
 }
@@ -688,22 +688,32 @@ local function dispatchIdleChoice(choice, args)
       started = true
     end
   elseif choice == "build_building" then
+    local stock = idleLastStock or {}
     local bkind = tostring(args.building or args.name or "stone_storage_hall"):lower():gsub("%s+", "_")
-    if args.x and args.y and args.z then
-      bot.build_near(bkind, args.x, args.y, args.z)
-    elseif type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
-      local offsets = { {0, 0}, {16, 0}, {0, -16}, {16, -16}, {-16, 0}, {0, 16} }
-      local idx = ((cfg.buildOffsetIdx or 0) % #offsets) + 1
-      local off = offsets[idx]
-      if off[1] == 0 and off[2] == 0 then
-        bot.build(bkind)
-      else
-        bot.build_near(bkind, cfg.home.x + off[1], cfg.home.y or math.floor(me.y or 64), cfg.home.z + off[2])
-      end
+    local obsidianTotal = bot.count("obsidian") + (stock.obsidian or 0)
+    local diamondsTotal = bot.count("diamond") + (stock.diamond or 0)
+    local enchTables = bot.count("enchanting_table") + (stock.enchanting_table or 0)
+    if bkind == "nether_portal" and obsidianTotal < 10 then
+      log("idle: skipped build_building(nether_portal) — need 10 obsidian, have " .. tostring(obsidianTotal))
+    elseif bkind == "enchanting_building" and enchTables < 1 and (obsidianTotal < 4 or diamondsTotal < 2) then
+      log("idle: skipped build_building(enchanting_building) — missing enchanting table/obsidian/diamonds")
     else
-      bot.build(bkind)
+      if args.x and args.y and args.z then
+        bot.build_near(bkind, args.x, args.y, args.z)
+      elseif type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+        local offsets = { {0, 0}, {16, 0}, {0, -16}, {16, -16}, {-16, 0}, {0, 16} }
+        local idx = ((cfg.buildOffsetIdx or 0) % #offsets) + 1
+        local off = offsets[idx]
+        if off[1] == 0 and off[2] == 0 then
+          bot.build(bkind)
+        else
+          bot.build_near(bkind, cfg.home.x + off[1], cfg.home.y or math.floor(me.y or 64), cfg.home.z + off[2])
+        end
+      else
+        bot.build(bkind)
+      end
+      started = true
     end
-    started = true
   elseif choice == "build_farm" then
     local fx = args.x or math.floor(me.x or 0)
     local fy = args.y or math.floor(me.y or 64)
@@ -1956,6 +1966,8 @@ function on_agent_reply(turnKey, replyObj)
     humanRequestedTask = false
   elseif replyObj and replyObj.text and replyObj.text ~= "" then
     say(replyObj.text)
+  elseif replyObj and replyObj.error and replyObj.error ~= "" then
+    say("Sorry, my AI backend hit an error just now—try again in a moment.")
   end
 end
 
@@ -2089,9 +2101,9 @@ function on_task_done(kind, ok, message)
     end
   elseif type(proj) == "table" and (not ok) and kind == "tkBuild" and proj.stage == "build" then
     local lowMsg = tostring(message or ""):lower()
-    if lowMsg:find("couldn't find a flat, clear spot", 1, true) then
+    if lowMsg:find("couldn't find a flat, clear spot", 1, true) or lowMsg:find("not starting a partial build", 1, true) then
       memory.set("passion_project", nil)
-      log("creative: cleared unplaceable passion project " .. tostring(proj.kind or proj.name))
+      log("creative: cleared unplaceable/under-supplied passion project " .. tostring(proj.kind or proj.name))
     end
   elseif type(proj) == "table" and (not ok) and kind == "tkPlaceSign" and proj.stage == "plaque" then
     local retries = (proj.plaqueRetries or 0) + 1
@@ -2124,8 +2136,42 @@ function on_task_done(kind, ok, message)
         speakTaskUpdate(message)
       end
     end
-    -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or herding) drifted >30 blocks
-    -- from cfg.home, chain bounded 24-block hops back toward base (rotating around cliffs if a hop fails).
+    -- Stuck-bot navigation watchdog: if stroll/return_home/sleep repeatedly fails at the same
+    -- spot (e.g. trapped below a shoreline cliff or walled-off pocket), run a rotating lateral detour
+    -- or climb-out instead of spinning indefinitely in one spot.
+    if (kind == "tkGoto" or kind == "tkSleep") and (not ok) and (not me.nonOverworld) then
+      local sx, sy, sz = me.x or 0, me.y or 64, me.z or 0
+      if navStuckLastX and ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) <= 9.0 then
+        navStuckFails = (navStuckFails or 0) + 1
+      else
+        navStuckFails = 1
+      end
+      navStuckLastX, navStuckLastY, navStuckLastZ = sx, sy, sz
+      if navStuckFails >= 2 then
+        local rot = (navStuckFails - 2) % 4
+        local dirs = { { 12, 0 }, { 0, 12 }, { -12, 0 }, { 0, -12 } }
+        local d = dirs[rot + 1]
+        local cfg = getIdleCfg()
+        if navStuckFails >= 5 and type(cfg.home) == "table" and cfg.home.y and sy < cfg.home.y - 3 then
+          navStuckFails = 0
+          idleTaskActive = true
+          idleCurrentChoice = "escape_surface"
+          bot.mine_resource("surface", 1)
+          log("stuck-watchdog: trapped below base elevation — climbing out toward surface")
+          return
+        end
+        idleTaskActive = true
+        idleCurrentChoice = "return_home"
+        bot.goto_pos(sx + d[1], -999, sz + d[2], 2.5)
+        log("stuck-watchdog: nav failed " .. tostring(navStuckFails) .. "x at same spot — trying lateral detour #" .. tostring(rot + 1))
+        return
+      end
+    elseif ok and (kind == "tkGoto" or kind == "tkSleep") then
+      navStuckFails = 0
+      navStuckLastX = nil
+    end
+    -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or fishing) drifted >30 blocks
+    -- horizontally OR >6 blocks vertically from cfg.home, chain bounded 24-block hops back toward base.
     local chainReturn = (kind == "tkGoto" and finishedChoice == "return_home" and returnHomeHops < 6)
     if kind == "tkGoto" and finishedChoice == "return_home" then
       if ok then
@@ -2140,7 +2186,8 @@ function on_task_done(kind, ok, message)
         local hdx = cfg.home.x - (me.x or cfg.home.x)
         local hdz = cfg.home.z - (me.z or cfg.home.z)
         local hdist = math.sqrt(hdx * hdx + hdz * hdz)
-        if hdist > 30.0 then
+        local vdist = math.abs((cfg.home.y or (me.y or 64)) - (me.y or 64))
+        if hdist > 30.0 or vdist > 6.0 then
           local ux, uz = hdx / math.max(hdist, 0.01), hdz / math.max(hdist, 0.01)
           local rx, rz = ux, uz
           if returnHomeRot == 1 then rx, rz = -uz, ux
@@ -2441,6 +2488,7 @@ function update()
           or ((woodPlanks + woodLogs * 4) >= 3 and bot.count("stick") >= 2)
         if hasPick or canCraftPick or undergroundEscapeAttempts >= 4 then
           idleTaskActive = true
+          idleCurrentChoice = "escape_surface"
           bot.mine_resource("surface", 1)
           log("safety: stranded underground alone — digging staircase back to surface")
           return
