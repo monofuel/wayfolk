@@ -277,7 +277,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
       handleForestryReply(task, view, kind, reply)
       if task.finished:
         # Sub-harvest completed or found no trees; avoid infinite bsGatherWood loop on failure.
-        let subOk = task.ok
+        let subOk = task.ok and (task.logsGained > 0 or view.countCarried("*_log") > task.startLogs)
         task.finished = false
         task.subHarvest = false
         if subOk:
@@ -627,7 +627,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.subHarvest:
       stepForestry(task, view, input, outQuery)
       if task.finished:
-        let subOk = task.ok
+        let subOk = task.ok and (task.logsGained > 0 or view.countCarried("*_log") > task.startLogs)
         task.finished = false
         task.subHarvest = false
         if subOk:
@@ -712,7 +712,7 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "stop", "stay", "cancel":
       clearTask(task)
       return (true, "Stopped.")
-    of "goto", "walk":
+    of "goto", "goto_pos", "walk":
       let x = doc{"x"}.getFloat(view.x)
       let y = doc{"y"}.getFloat(view.y)
       let z = doc{"z"}.getFloat(view.z)

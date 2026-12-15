@@ -783,18 +783,19 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.status = &"back on surface — finding chest for {task.mineDropItem}"
         return
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
+    let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
     let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX
-    let ny = if task.mineAscending or steppingUp: by + 1 elif descending: by - 1 else: by
+    let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
     # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
-    # While ascending out of a flooded cave, ignore water we are already in (and water below us
-    # that we just climbed out of), while still strictly forbidding lava and bedrock!
-    # Hard floor at Y=-58 keeps full 3x4x3 fluid shell strictly lava-free while reaching peak diamond depth!
-    # Also forbid 180-degree reversals while descending so we never undercut our own stairs!
-    let escapeFlood = task.mineAscending and (view.inWater or view.headInWater or task.mineTurns >= 4)
+    # While ascending, route horizontally around overhead aquifers BEFORE ever carving into wet rock
+    # (prevents drowning inside flooded underground caves!). Only ignore water when already submerged
+    # or after horizontal aquifer-bypass retries are exhausted.
+    let escapeFlood = task.mineAscending and
+      (view.inWater or view.headInWater or (task.mineTurns >= 4 and task.mineShaftRetries >= 8))
     var hazard = (not task.mineAscending and ny < -58) or
       (descending and task.mineLastDirX == -task.mineDirX and task.mineLastDirZ == -task.mineDirZ)
     for dx in -1..1:
@@ -828,9 +829,15 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       inc task.mineTurns
       if task.mineTurns >= 4:
         if task.mineAscending:
+          if (not view.inWater) and (not view.headInWater) and by < 64 and task.mineShaftRetries < 8:
+            # Overhead aquifer blocking ascent: bypass horizontally 8 blocks through dry rock first!
+            inc task.mineShaftRetries
+            task.mineBypassSteps = 8
+            task.mineTurns = 0
+            task.status = &"routing horizontally around overhead aquifer at Y={by}"
+            return
           if task.mineTurns < 8 and by < 64:
-            # First 4 turns failed avoiding overhead water; allow carving upward through wet rock
-            # (still strictly avoiding lava/bedrock) rather than giving up underground.
+            # Already submerged or horizontal bypasses exhausted; carve upward avoiding lava/bedrock.
             return
           task.mineTurns = 0
           task.mineAscending = false
@@ -897,7 +904,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let sb = blocks.getOrDefault(selfPos)
       if not isAirLike(sb) and not isWaterFluid(sb):
         task.clearCells.add selfPos
-    if task.mineAscending or steppingUp:
+    if ascendingStep or steppingUp:
       let headAbove: BlockPos = (bx, by + 2, bz)
       let hb = blocks.getOrDefault(headAbove)
       if not isAirLike(hb) and not isWaterFluid(hb):
@@ -1422,9 +1429,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let by = floor(view.y).int
     let bz = floor(view.z).int
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
+    let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
     let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX
-    let ny = if task.mineAscending or steppingUp: by + 1 elif descending: by - 1 else: by
+    let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
     let topY = if task.mineAscending: ny + 8 else: ny + 3
     let box = &"{nx - 2},{ny - 1},{nz - 2},{nx + 2},{topY},{nz + 2}"

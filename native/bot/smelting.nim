@@ -206,6 +206,11 @@ proc planSmelt(task: var BotTask, view: ActorView) =
       let want = clamp(totalLogsNeed - totalInputAvail, 4, 24)
       task.logsWanted = want
       task.startLogs = view.countCarried("*_log")
+      task.logsGained = 0
+      task.forestScoutIdx = 0
+      task.candidates.setLen(0)
+      task.candidateIdx = 0
+      task.skippedTrees.setLen(0)
       task.species = ""
       task.forestPhase = fsScan
       task.subHarvest = true
