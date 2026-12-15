@@ -332,7 +332,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             for y in (ay - 3) .. (ay + 6):
               let b = blocks.getOrDefault((ox + dx, y, oz + dz))
               if b == "": continue
-              if isBuildingBlock(b) or isCropOrFarmBlock(b) or isTreeTrunk(b):
+              if (isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b):
                 blocked = true
                 break
               if isSoftFoliage(b):
@@ -381,7 +381,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
               break
             for y in originY .. (originY + 3):
               let b = blocks.getOrDefault((wx, y, wz))
-              if isBuildingBlock(b) or isTreeTrunk(b) or isHazardFluid(b) or isCropOrFarmBlock(b) or
+              if (isBuildingBlock(b) and b != "torch") or isTreeTrunk(b) or isHazardFluid(b) or isCropOrFarmBlock(b) or
                   ((not allowFoliage) and isSoftFoliage(b)):
                 apronBad = true
                 break
