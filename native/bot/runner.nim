@@ -431,7 +431,13 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if d > 4.2:
-      if stepNav(view, task.nav, input, outQuery): discard
+      if stepNav(view, task.nav, input, outQuery):
+        if task.nav.radius > 0.9:
+          task.nav.radius = max(0.8, task.nav.radius - 0.6)
+        else:
+          task.finished = true
+          task.ok = false
+          task.message = "Could not get close enough to mine that block."
       elif task.nav.failed:
         task.finished = true
         task.ok = false

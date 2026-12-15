@@ -636,9 +636,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let wantCobble = if task.roadIsVillage: min(192, task.roadCells.len) else: min(64, task.roadCells.len)
       pullWanted("cobblestone", wantCobble)
       if findCarriedShovel(view) < 0:
-        for sh in ["iron_shovel", "stone_shovel", "wooden_shovel"]:
+        let beforeSh = task.withdrawQueue.len
+        for sh in ["netherite_shovel", "diamond_shovel", "iron_shovel", "stone_shovel", "wooden_shovel"]:
           pullWanted(sh, 1)
-          if task.withdrawQueue.len > 0: break
+          if task.withdrawQueue.len > beforeSh: break
       pullWanted("torch", if task.roadIsVillage: 24 else: 8)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
