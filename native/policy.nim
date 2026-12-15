@@ -744,6 +744,16 @@ proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
           task.fishShorePos.z.float64 + 0.5, 1.2)
       else:
         task.fishPhase = fiFindWater
+
+  of tkSailBoat:
+    # After dismounting a boat to fight a water/shoreline ambush, find & re-board the waiting boat or finish walking to shore.
+    task.boatStallTicks = 0
+    task.boatSailTicks = 0
+    task.placeRetries = 0
+    if task.boatPhase in [btSail, btDismount, btBoardBoat]:
+      task.boatPhase = btFindBoat
+    elif task.boatPhase == btWithdraw:
+      task.boatPhase = btWalkChest
     elif task.fishPhase == fiWithdraw:
       task.fishPhase = fiWalkChest
     elif task.fishPhase == fiCraftRod and task.tablePos.isSome:
@@ -838,7 +848,7 @@ proc runFolk(folk: Folk, playerCount: int) =
       if folk.task.kind == tkParty: creeperUrgent
       else:
         creeperUrgent or
-        (v.threatPresent and v.threatDist <= 6.5'f32 and cooled) or
+        (v.threatPresent and v.threatDist <= (if folk.task.kind == tkSailBoat: 10.0'f32 else: 6.5'f32) and cooled) or
         (tookDamageNow and v.threatPresent and v.threatDist <= 14.0'f32)
     if urgentThreat:
       suspendCurrentTask(folk, "to handle hostile threat")

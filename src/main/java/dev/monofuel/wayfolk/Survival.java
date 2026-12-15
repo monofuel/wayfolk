@@ -282,6 +282,7 @@ final class Survival {
         result.addProperty("wearingGold",PiglinAi.isWearingGold(folk));
         result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
         result.addProperty("dimension",level.dimension().location().toString());
+        result.addProperty("difficulty",level.getDifficulty().getKey());
         long timeOfDay = level.getDayTime() % 24000L;
         result.addProperty("timeOfDay", timeOfDay);
         result.addProperty("dayCount", level.getDayTime() / 24000L);
@@ -321,24 +322,27 @@ final class Survival {
             view.addProperty("id",entity.getId());
             view.addProperty("uuid",entity.getUUID().toString());
             view.addProperty("type",BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath());
+            boolean witherArmored = entity instanceof WitherBoss wb && wb.isPowered();
+            boolean dragonPerched = entity instanceof EnderDragon ed && ed.getPhaseManager().getCurrentPhase().isSitting();
             view.addProperty("x",entity.getX()); view.addProperty("y",entity.getY()); view.addProperty("z",entity.getZ());
             view.addProperty("health",entity.getHealth());
             view.addProperty("maxHealth",entity.getMaxHealth());
             view.addProperty("baby",entity.isBaby());
             view.addProperty("height",entity.getBbHeight());
             view.addProperty("width",entity.getBbWidth());
-            boolean witherArmored = entity instanceof WitherBoss wb && wb.isPowered();
-            boolean dragonPerched = entity instanceof EnderDragon ed && ed.getPhaseManager().getCurrentPhase().isSitting();
             view.addProperty("projectileImmune", witherArmored || dragonPerched);
             view.addProperty("flying", entity instanceof Phantom || entity instanceof Vex
                 || entity instanceof Blaze || entity instanceof Ghast
                 || (entity instanceof WitherBoss && !witherArmored)
                 || (entity instanceof EnderDragon && !dragonPerched));
             view.addProperty("inWater", entity.isInWater());
-            view.addProperty("visible",folk.hasLineOfSight(entity));
+            boolean entityVisible = folk.hasLineOfSight(entity)
+                || (entity instanceof EnderDragon ed && ed.head != null && folk.hasLineOfSight(ed.head));
+            view.addProperty("visible", entityVisible);
             view.addProperty("attackable",isAttackable(folk,entity));
             view.addProperty("neutral",isNeutralNow(folk,entity));
             view.addProperty("swelling",isCreeperSwelling(entity));
+            view.addProperty("charged", entity instanceof Creeper cr && cr.isPowered());
             view.addProperty("ranged",isRangedHostile(entity));
             view.addProperty("axeWielder",isAxeWielder(entity));
             view.addProperty("distance",folk.distanceTo(entity));
@@ -955,15 +959,26 @@ final class Survival {
             boolean allowProvoke = provoke && target instanceof EnderMan && !target.hasCustomName();
             if(!isAttackable(folk,target) && !allowProvoke)
                 throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");
-            // Vanilla-accurate melee reach: distance from eye position to target's bounding box (handles hovering Wither/Blaze/Phantom).
+            // Vanilla-accurate melee reach: distance from eye position to target's bounding box (handles hovering Wither/Blaze/Phantom & EnderDragon parts).
             Vec3 eye = folk.getEyePosition();
             var tb = target.getBoundingBox();
             double cx = Math.max(tb.minX, Math.min(eye.x, tb.maxX));
             double cy = Math.max(tb.minY, Math.min(eye.y, tb.maxY));
             double cz = Math.max(tb.minZ, Math.min(eye.z, tb.maxZ));
             double boxDist = Math.sqrt((eye.x - cx) * (eye.x - cx) + (eye.y - cy) * (eye.y - cy) + (eye.z - cz) * (eye.z - cz));
+            double dragonHeadDist = Double.MAX_VALUE;
+            if (target instanceof EnderDragon dragon && dragon.head != null) {
+                var hb = dragon.head.getBoundingBox();
+                double hx = Math.max(hb.minX, Math.min(eye.x, hb.maxX));
+                double hy = Math.max(hb.minY, Math.min(eye.y, hb.maxY));
+                double hz = Math.max(hb.minZ, Math.min(eye.z, hb.maxZ));
+                dragonHeadDist = Math.sqrt((eye.x - hx) * (eye.x - hx) + (eye.y - hy) * (eye.y - hy) + (eye.z - hz) * (eye.z - hz));
+                boxDist = Math.min(boxDist, dragonHeadDist);
+            }
             double edgeDist = Math.min(boxDist, Math.max(0.0, folk.distanceTo(target) - target.getBbWidth() * 0.5));
-            if(edgeDist>3.15 || !folk.hasLineOfSight(target))
+            boolean hasSight = folk.hasLineOfSight(target)
+                || (target instanceof EnderDragon dr && dr.head != null && folk.hasLineOfSight(dr.head));
+            if(edgeDist>3.15 || !hasSight)
                 throw new IllegalArgumentException("the hostile mob is outside melee sight or reach");
             // Prevent vanilla sword horizontal sweep cleave from clipping adjacent Villagers, neutral Iron Golems,
             // tamed pets, or players: a vanilla sprinting strike sets flag1=true -> flag3=false (zero sweep cleave)
@@ -988,7 +1003,11 @@ final class Survival {
                     folk.setSprinting(true);
                 }
                 try {
-                    folk.attack(target);
+                    if (target instanceof EnderDragon dragon && dragon.head != null) {
+                        folk.attack(dragon.head);
+                    } else {
+                        folk.attack(target);
+                    }
                 } finally {
                     if (suppressSweep) {
                         folk.setSprinting(prevSprint);

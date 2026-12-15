@@ -292,6 +292,10 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       discard
     task.partyPhase = ptPoll
 
+  of ptDismount:
+    task.partyRiding = false
+    task.partyPhase = ptPoll
+
   of ptDrinkMilk:
     task.partyPoisoned = false
     task.partyPhase = ptPoll
@@ -437,6 +441,8 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       hp = doc{"health"}.getFloat(hp)
       food = doc{"food"}.getInt(20)
       task.partyHealth = hp
+      task.partyDifficulty = doc{"difficulty"}.getStr("normal")
+      task.partyRiding = doc{"riding"}.getBool(false)
       task.partyAttackCharge = doc{"attackCharge"}.getFloat(1.0)
       task.partyPoisoned = doc{"poisoned"}.getBool(false)
       task.partyFireResistant = doc{"fireResistant"}.getBool(false)
@@ -486,16 +492,18 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             (leaderOpt.isSome and row{"target"}.getInt(0) == leaderOpt.get().id.int)
           let visible = row{"visible"}.getBool(false)
           let swelling = row{"swelling"}.getBool(false)
-          if dBot > combatRadius and dLeader > combatRadius and not targetingLeader: continue
+          let isCharged = row{"charged"}.getBool(false)
+          let effRadius = if kind == "creeper" and isCharged: combatRadius + 6.0 else: combatRadius
+          if dBot > effRadius and dLeader > effRadius and not targetingLeader: continue
 
           var score = min(dBot, dLeader)
           if kind == "creeper":
-            if targetingLeader or dLeader <= 10.0 or swelling:
+            if targetingLeader or dLeader <= (if isCharged: 15.0 else: 10.0) or swelling:
               creeperNearLeader = true
-            if swelling or dBot <= 8.5 or dLeader <= 8.5:
-              score -= 12.0
-            elif task.partyHasBow and visible and dBot <= 14.5:
-              score -= 5.0
+            if swelling or dBot <= (if isCharged: 13.5 else: 8.5) or dLeader <= (if isCharged: 13.5 else: 8.5):
+              score -= (if isCharged: 18.0 else: 12.0)
+            elif task.partyHasBow and visible and dBot <= (if isCharged: 20.0 else: 14.5):
+              score -= (if isCharged: 9.0 else: 5.0)
             elif not targetingLeader and dBot > 9.5 and dLeader > 9.5:
               # Distant creeper with no bow: keep clear rather than walking into it.
               continue
@@ -526,6 +534,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               flying: row{"flying"}.getBool(false),
               inWater: row{"inWater"}.getBool(false),
               swelling: swelling,
+              charged: isCharged,
               ranged: row{"ranged"}.getBool(false),
               axeWielder: row{"axeWielder"}.getBool(false),
               targetingMe: row{"targetingMe"}.getBool(false),
@@ -602,6 +611,12 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyPhase = ptEatFood
       return
 
+    # Dismount boat/vehicle immediately when handling party ambush threats or lingering clouds.
+    if task.partyRiding and (bestMob.id > 0 or task.partyInHarmCloud):
+      task.status = "dismounting boat to defend party"
+      task.partyPhase = ptDismount
+      return
+
     # 2b. Step clear of harmful lingering AreaEffectCloud puddles (Dragon's Breath, Poison/Harming/Wither).
     if task.partyInHarmCloud and task.partyCloudRadius > 0.1:
       task.partyCloudTicks = 0
@@ -636,15 +651,18 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       # 3a. Creeper handling: shoot from safe range (>= 5.0 when not swelling, especially near leader) with bow+arrows,
       #     or kite away from leader & structures when swelling or too close!
       if bestMob.kind == "creeper":
-        let warnPrefix = if creeperNearLeader: &"WARNING: creeper near {task.partyLeader}! " else: ""
+        let warnPrefix = if creeperNearLeader:
+          (if bestMob.charged: &"WARNING: CHARGED creeper near {task.partyLeader}! " else: &"WARNING: creeper near {task.partyLeader}! ")
+          else: ""
         let readyPartyRanged = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident)
+        let minPartyBow = if bestMob.charged: 8.5 else: 5.0
         let canSafeBow = task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and
-          not bestMob.swelling and bestMob.distance >= 5.0
+          not bestMob.swelling and bestMob.distance >= minPartyBow
         if canSafeBow and readyPartyRanged and view.tick - task.partyLastShotTick >= 16:
-          task.status = warnPrefix & "shooting creeper from safe distance"
+          task.status = warnPrefix & (if bestMob.charged: "shooting Charged Creeper from extended range" else: "shooting creeper from safe distance")
           task.partyPhase = ptShootBow
           return
-        elif bestMob.swelling or bestMob.distance < (if task.partyHasBow: 5.0 else: 7.0):
+        elif bestMob.swelling or bestMob.distance < (if task.partyHasBow: minPartyBow else: (if bestMob.charged: 12.0 else: 7.0)):
           task.partyRetreatTicks = 0
           task.status = warnPrefix & &"kiting creeper clear of {task.partyLeader}"
           task.partyPhase = ptKiteCreeper
@@ -828,6 +846,9 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ptEquipTotem:
     outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $(%*{"item": "totem_of_undying"}), radius: 0))
 
+  of ptDismount:
+    outQuery = some(BotQueryReq(kind: "dismount", payload: "", radius: 0))
+
   of ptPoll:
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
 
@@ -937,9 +958,11 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.jump = true
     applyLedgeGuard(view, input)
 
-    # Re-poll promptly once bow shot cooldown is ready at safe range, or after ~18 ticks of kiting.
-    let bowReady = task.partyHasBow and liveDist >= 7.2 and (view.tick - task.partyLastShotTick >= 16)
-    if (bowReady and task.partyRetreatTicks >= 4) or task.partyRetreatTicks >= 18:
+    # Re-poll promptly once bow shot cooldown is ready at safe range, if another mob is closer, or after ~14 ticks.
+    let minKiteBow = if task.partyTargetMob.charged: 8.5 else: 5.0
+    let bowReady = task.partyHasBow and not view.threatCreeperSwelling and liveDist >= minKiteBow and (view.tick - task.partyLastShotTick >= 16)
+    let staleCreeperPoll = (not view.threatCreeper) and (not view.threatCreeperSwelling) and task.partyRetreatTicks >= 10
+    if (bowReady and task.partyRetreatTicks >= 4) or staleCreeperPoll or task.partyRetreatTicks >= 16:
       task.partyRetreatTicks = 0
       task.partyPhase = ptPoll
 

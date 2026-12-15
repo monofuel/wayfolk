@@ -122,7 +122,7 @@ proc meleeReachFor(t: HostileEntry): float64 =
   if t.kind == "wither":
     return 3.95
   if t.kind == "ender_dragon":
-    return 4.2
+    return 2.7 + min(8.5, max(1.5, t.width * 0.5))
   if t.kind in ["silverfish", "endermite"]:
     return 3.15
   if t.kind in ["phantom", "vex", "drowned"]:
@@ -207,10 +207,10 @@ proc finishCombat(task: var BotTask, ok: bool, msg: string) =
   task.message = msg
 
 proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry =
-  ## Prioritize swelling/close creepers, creepers near structures, hostiles attacking Villagers,
+  ## Prioritize swelling/close/charged creepers, creepers near structures, hostiles attacking Villagers,
   ## Evokers (before Vexes), Witches (burst priority), then nearest non-creeper non-vex hostile.
   for h in hostiles:
-    if h.kind == "creeper" and (h.swelling or h.distance <= CreeperDangerDist):
+    if h.kind == "creeper" and (h.swelling or h.distance <= CreeperDangerDist or (h.charged and h.distance <= 20.0)):
       return h
   if view.nearStructure:
     for h in hostiles:
@@ -261,6 +261,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.combatHasTotemOffhand = true
     except CatchableError:
       discard
+    task.combatPhase = cbPoll
+
+  of cbDismount:
+    task.combatRiding = false
     task.combatPhase = cbPoll
 
   of cbDrinkMilk:
@@ -426,6 +430,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       let doc = parseJson(reply)
       task.combatHealth = doc{"health"}.getFloat(view.health.float64)
       task.combatFood = doc{"food"}.getInt(20)
+      task.combatDifficulty = doc{"difficulty"}.getStr("normal")
+      task.combatRiding = doc{"riding"}.getBool(false)
       task.combatAttackCharge = doc{"attackCharge"}.getFloat(1.0)
       task.combatPoisoned = doc{"poisoned"}.getBool(false)
       task.combatWithered = doc{"withered"}.getBool(false)
@@ -490,8 +496,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
           if hType == "enderman" and not atk and dist <= 14.0:
             sawNeutralEnderman = true
           if not atk: continue
+          let isCharged = row{"charged"}.getBool(false)
           let maxR = if hType == "ender_dragon": 38.0
             elif hType in ["ghast", "wither"]: 26.0
+            elif hType == "creeper" and isCharged: 24.0
             elif hasBowAndArrows(view, task.combatHasLoyaltyTrident) or task.combatTridentInFlight: 19.5
             else: EngageRadius
           if dist > maxR: continue
@@ -509,6 +517,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             flying: row{"flying"}.getBool(false),
             inWater: row{"inWater"}.getBool(false),
             swelling: row{"swelling"}.getBool(false),
+            charged: isCharged,
             ranged: row{"ranged"}.getBool(false),
             axeWielder: row{"axeWielder"}.getBool(false),
             targetingMe: row{"targetingMe"}.getBool(false),
@@ -620,6 +629,12 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbDeflect
       return
 
+    # Dismount cleanly from any boat/vehicle during active combat or lingering clouds so movement, shield & melee work freely.
+    if task.combatRiding and (task.combatHostiles.len > 0 or task.combatInHarmCloud or task.combatCrystals.len > 0):
+      task.status = "dismounting boat to defend against ambush"
+      task.combatPhase = cbDismount
+      return
+
     # Immediately step out of harmful lingering AreaEffectCloud puddles (Dragon's Breath, Poison/Harming/Wither).
     if task.combatInHarmCloud and task.combatCloudRadius > 0.1:
       task.combatCloudTicks = 0
@@ -706,22 +721,28 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbThrowPearl
       return
 
-    # 1. Creeper-safe policy: shoot non-swelling creepers cleanly at safe ranged distance (>= 6.0) when carrying
-    #    a Bow/Crossbow/Loyalty Trident; NEVER walk into a creeper for melee near structures or while swelling!
+    # 1. Creeper-safe policy: shoot non-swelling creepers cleanly at safe ranged distance (>= 4.6 normal, >= 8.5 Charged)
+    #    when carrying a Bow/Crossbow/Loyalty Trident; NEVER walk into a creeper for melee near structures or while swelling!
+    #    Charged Creepers have double blast power (6.0 vs 3.0) -> +5 blocks extended danger/safe kite margins!
     if target.kind == "creeper":
+      let cDanger = if target.charged: CreeperDangerDist + 5.0 else: CreeperDangerDist
+      let cSafe = if target.charged: CreeperSafeDist + 5.0 else: CreeperSafeDist
+      let minBow = if target.charged: 8.5 else: 4.6
       let canSafeRanged = task.combatHasBow and target.visible and not target.bowBlockedByAlly and
-        not target.swelling and target.distance >= 4.6
+        not target.swelling and target.distance >= minBow
       if canSafeRanged:
         if readyRangedNow and view.tick - task.combatLastShotTick >= 16:
-          task.status = "shooting creeper from safe distance"
+          task.status = if target.charged: "shooting Charged Creeper from extended safe range"
+            else: "shooting creeper from safe distance"
           task.combatPhase = cbShootBow
           return
         task.combatRetreatTicks = 0
         task.status = if task.combatTridentInFlight: "holding range for returning Loyalty Trident"
+          elif target.charged: "holding extended range on Charged Creeper"
           else: "holding range to finish creeper"
         task.combatPhase = cbKiteCreeper
         return
-      elif not target.visible and not target.swelling and target.distance >= 5.5:
+      elif not target.visible and not target.swelling and target.distance >= (if target.charged: 9.0 else: 5.5):
         # Creeper is behind a solid wall/house: if armed with ranged weapon, route out via A* (opening doors!) to a safe firing angle;
         # otherwise do not run endlessly into the interior wall.
         if task.combatHasBow:
@@ -733,43 +754,49 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         elif not hasNonCreeperHostile(task.combatHostiles):
           finishCombat(task, true, "Kept clear of the creeper behind solid cover.")
           return
-      elif target.swelling or target.distance <= CreeperDangerDist or view.nearStructure:
+      elif target.swelling or target.distance <= cDanger or view.nearStructure:
         task.combatRetreatTicks = 0
-        task.status = "kiting creeper away from structures"
+        task.status = if target.charged: "kiting Charged Creeper far clear of structures"
+          else: "kiting creeper away from structures"
         task.combatPhase = cbKiteCreeper
         return
-      elif target.distance < CreeperSafeDist:
-        # Keep kiting until genuinely clear of creeper aggro range so we don't walk right back into it.
+      elif target.distance < cSafe:
+        # Keep kiting until genuinely clear of creeper aggro/blast range so we don't walk right back into it.
         task.combatRetreatTicks = 0
-        task.status = "luring creeper well clear"
+        task.status = if target.charged: "luring Charged Creeper well clear" else: "luring creeper well clear"
         task.combatPhase = cbKiteCreeper
         return
       elif not hasNonCreeperHostile(task.combatHostiles):
-        finishCombat(task, true, "Kept clear of the creeper without letting it detonate.")
+        finishCombat(task, true, if target.charged: "Kept well clear of the Charged Creeper without letting it detonate."
+          else: "Kept clear of the creeper without letting it detonate.")
         return
 
     # 2. Gear-aware retreat: unarmed, low health, or outnumbered -> shelter behind a closed door or sprint clear!
-    # Do not let summoned Vexes, Silverfish/Endermite swarms, or a multi-mob fortress fight bait a healthy armed bot into fleeing,
-    # and stay in the fight when actively protected by an offhand Totem of Undying or post-Totem Regeneration+Absorption.
+    #    On Hard difficulty, Zombies & Vindicators can break wooden doors—never passively hide behind a wooden door against them!
+    let doorBreakerHard = task.combatDifficulty == "hard" and
+      target.kind in ["zombie", "husk", "zombie_villager", "vindicator"]
     let totemProtected = task.combatHasTotemOffhand or task.combatRegenerating
     let outnumberedRetreat = closeCount >= 3 and task.combatHealth < 12.0 and not totemProtected and
       not (target.kind in ["evoker", "silverfish", "endermite"] and task.combatHealth > 10.0)
     if task.combatUnarmed or (task.combatHealth <= RetreatHealth and not totemProtected) or outnumberedRetreat:
-      if not task.combatShelterChecked:
-        task.combatShelterChecked = true
-        task.status = "looking for nearby shelter"
-        task.combatPhase = cbFindShelter
-        return
-      if task.combatShelterDoor.isSome and task.combatShelterInside.isSome:
-        let ip = task.combatShelterInside.get()
-        if dist2(view.x, view.z, ip.x.float64 + 0.5, ip.z.float64 + 0.5) <= 1.6 and abs(view.y - ip.y.float64) <= 1.5:
-          if task.combatShelterDoorOpen:
-            task.combatPhase = cbCloseShelterDoor
-          else:
-            finishCombat(task, true, "")
+      if not doorBreakerHard:
+        if not task.combatShelterChecked:
+          task.combatShelterChecked = true
+          task.status = "looking for nearby shelter"
+          task.combatPhase = cbFindShelter
           return
+        if task.combatShelterDoor.isSome and task.combatShelterInside.isSome:
+          let ip = task.combatShelterInside.get()
+          if dist2(view.x, view.z, ip.x.float64 + 0.5, ip.z.float64 + 0.5) <= 1.6 and abs(view.y - ip.y.float64) <= 1.5:
+            if task.combatShelterDoorOpen:
+              task.combatPhase = cbCloseShelterDoor
+            else:
+              finishCombat(task, true, "")
+            return
       task.combatRetreatTicks = 0
-      task.status = if task.combatUnarmed: &"retreating unarmed from {target.kind}" else: &"retreating from {target.kind}"
+      task.status = if doorBreakerHard: &"retreating clear of door-breaking {target.kind} (Hard mode)"
+        elif task.combatUnarmed: &"retreating unarmed from {target.kind}"
+        else: &"retreating from {target.kind}"
       task.combatPhase = cbRetreat
       return
 
@@ -987,6 +1014,9 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
   of cbEquipTotem:
     let req = %*{"item": "totem_of_undying"}
     outQuery = some(BotQueryReq(kind: "equipOffhand", payload: $req, radius: 0))
+
+  of cbDismount:
+    outQuery = some(BotQueryReq(kind: "dismount", payload: "", radius: 0))
 
   of cbThrowPearl:
     outQuery = some(BotQueryReq(kind: "throwEnderPearl", payload: "{}", radius: 0))
@@ -1253,20 +1283,24 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.jump = true
     applyLedgeGuard(view, input)
 
+    let minKiteBow = if task.combatTarget.charged: 8.5 else: 4.6
+    let kiteSafeDist = if task.combatTarget.charged: CreeperSafeDist + 5.0 else: CreeperSafeDist
+    let kiteExitDist = if task.combatTarget.charged: 20.0 else: 15.0
     let rangedReady = hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
-      not view.threatCreeperSwelling and liveDist >= 4.6 and view.tick - task.combatLastShotTick >= 16
+      not view.threatCreeperSwelling and liveDist >= minKiteBow and view.tick - task.combatLastShotTick >= 16
     let tridentWaitPoll = task.combatTridentInFlight and task.combatRetreatTicks >= 8 and not view.threatCreeperSwelling
     let freshStalePoll = (not view.threatCreeper) and (not view.threatCreeperSwelling) and task.combatRetreatTicks >= 10
     if (rangedReady and task.combatRetreatTicks >= 4) or tridentWaitPoll or freshStalePoll:
       task.combatRetreatTicks = 0
       task.combatPhase = cbPoll
     elif task.combatRetreatTicks >= 18:
-      if liveDist >= CreeperSafeDist and not view.threatCreeperSwelling and not view.nearStructure:
+      if liveDist >= kiteSafeDist and not view.threatCreeperSwelling and not view.nearStructure:
         if hasBowAndArrows(view, task.combatHasLoyaltyTrident) or task.combatTridentInFlight or hasNonCreeperHostile(task.combatHostiles):
           task.combatRetreatTicks = 0
           task.combatPhase = cbPoll
-        elif liveDist >= 15.0 or task.combatCreeperBackoffTicks >= 70:
-          finishCombat(task, true, "Kept clear of the creeper without letting it detonate.")
+        elif liveDist >= kiteExitDist or task.combatCreeperBackoffTicks >= 70:
+          finishCombat(task, true, if task.combatTarget.charged: "Kept well clear of the Charged Creeper without letting it detonate."
+            else: "Kept clear of the creeper without letting it detonate.")
         else:
           task.combatRetreatTicks = 0
           task.combatPhase = cbPoll

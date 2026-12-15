@@ -151,6 +151,11 @@ proc handleBoatReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       inc task.placeRetries
       task.chopTicks = 0
       task.boatPhase = btPlaceBoat
+    elif dist2(view.x, view.z, task.goalX, task.goalZ) <= 18.0:
+      # Boat drifted out of boarding reach (e.g. after a water ambush); finish crossing cleanly to shore.
+      task.nav = initNav(task.goalX, view.y, task.goalZ, 2.0)
+      task.status = &"finishing crossing toward ({task.goalX.int}, {task.goalZ.int})"
+      task.boatPhase = btWalkLand
     else:
       finishBoat(task, false, "Could not place or find a boat on the water (" & task.status & ").")
 

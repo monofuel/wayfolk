@@ -139,7 +139,7 @@ type
     epThrowEye1, epTrackEye1, epWalkOffset, epThrowEye2, epTrackEye2, epWalkStronghold
 
   PartyPhase* = enum
-    ptEquipArmor, ptEquipShield, ptEquipTotem, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
+    ptEquipArmor, ptEquipShield, ptEquipTotem, ptDismount, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
     ptShootBow, ptEvadeCloud, ptBackoffCrystal, ptSnipeCrystal, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
@@ -171,10 +171,10 @@ type
     kind*: string
     x*, y*, z*, distance*, height*, width*: float64
     visible*, baby*, flying*, inWater*: bool
-    swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, projectileImmune*, neutral*: bool
+    swelling*, charged*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, projectileImmune*, neutral*: bool
 
   CombatPhase* = enum
-    cbEquipArmor, cbEquipShield, cbEquipTotem, cbThrowPearl, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
+    cbEquipArmor, cbEquipShield, cbEquipTotem, cbDismount, cbThrowPearl, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbEvadeCloud, cbBackoffCrystal, cbSnipeCrystal, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
@@ -465,7 +465,8 @@ type
     combatFireballX*, combatFireballY*, combatFireballZ*: float64
     combatPoisoned*, combatWithered*, combatLevitating*, combatHungry*, combatSlowed*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
     combatFireResistant*, combatHasFireResPotion*, combatHasHealingPotion*, combatHasRegenPotion*, combatRegenerating*, combatOnFire*, combatNeedAir*: bool
-    combatHasTotemOffhand*, combatHasLoyaltyTrident*, combatTridentInFlight*, combatBlinded*, combatFreezing*: bool
+    combatHasTotemOffhand*, combatHasLoyaltyTrident*, combatTridentInFlight*, combatBlinded*, combatFreezing*, combatRiding*: bool
+    combatDifficulty*: string
     combatInHarmCloud*: bool
     combatCloudX*, combatCloudZ*, combatCloudRadius*: float64
     combatCloudTicks*: int
@@ -539,7 +540,8 @@ type
     partyAttackCharge*, partyHealth*: float64
     partyPoisoned*, partyShieldCooldown*, partyShieldRaised*, partyHasBow*, partyUnarmed*: bool
     partyFireResistant*, partyHasFireResPotion*, partyHasHealingPotion*, partyHasRegenPotion*, partyRegenerating*, partyOnFire*: bool
-    partyHasTotemOffhand*, partyHasLoyaltyTrident*, partyTridentInFlight*, partyBlinded*, partyFreezing*: bool
+    partyHasTotemOffhand*, partyHasLoyaltyTrident*, partyTridentInFlight*, partyBlinded*, partyFreezing*, partyRiding*: bool
+    partyDifficulty*: string
     partyInHarmCloud*: bool
     partyCloudX*, partyCloudZ*, partyCloudRadius*: float64
     partyCloudTicks*: int

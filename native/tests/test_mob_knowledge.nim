@@ -59,6 +59,9 @@ proc main() =
   checkQuery("end crystal blast range", "knowledge/mobs-and-combat.md#end-crystals", "8.0")
   checkQuery("ender dragon perched phase", "knowledge/mobs-and-combat.md#end-crystals", "issitting")
   checkQuery("multi-bot party escort formation", "knowledge/mobs-and-combat.md#end-crystals", "partycompanionrank")
+  checkQuery("charged creeper blast power", "knowledge/mobs-and-combat.md#charged-creepers", "double blast power")
+  checkQuery("hard mode wooden door zombie", "knowledge/mobs-and-combat.md#charged-creepers", "break down wooden doors")
+  checkQuery("boat crossing drowned ambush", "knowledge/mobs-and-combat.md#charged-creepers", "cbdismount")
 
   # Verify full bundled docs remain readable directly too.
   let combatDoc = readBundledDoc("mobs-and-combat")
@@ -66,6 +69,6 @@ proc main() =
   let spawnDoc = readBundledDoc("mob-spawning-and-lighting")
   doAssert spawnDoc.isSome and "perimeter_wall" in spawnDoc.get().content
 
-  echo "PASS mob knowledgebase retrieval (28/28 topics + bundled docs)"
+  echo "PASS mob knowledgebase retrieval (31/31 topics + bundled docs)"
 
 main()
