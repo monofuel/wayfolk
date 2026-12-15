@@ -51,3 +51,13 @@ Keep a shield in the offhand during combat and equip your best armor before enga
 - **Zombified Piglins:** Neutral unless provoked. Hitting one angers all nearby Zombified Piglins as a pack—never swing at them unless already attacked.
 - **Blazes and Ghasts:** Raise a shield to block Blaze fireballs and close in with melee or use a bow. Deflect Ghast fireballs by hitting them back or dodge behind cover and use a bow.
 - **Hoglins, Wither Skeletons, and Magma Cubes:** Hoglins deal heavy knockback—stay away from cliffs and lava ledges. Wither Skeletons inflict Wither and are nearly 3 blocks tall (a 2-block doorway stops them). Magma Cubes split like Slimes and are immune to fire.
+
+## Mob-proofing bases and explosion recovery
+
+A safe base keeps hostile mobs from spawning inside or walking, shooting, or climbing in.
+
+- **Enclosed rooms and doors:** Every house, workshop, and storage room needs solid walls, a solid roof, 3 blocks of interior headroom, and a closed wooden door in a clear 1×2 doorway (players and bots are 1 block wide × 2 blocks tall).
+- **Baby zombies and skeletons:** Baby zombies fit through 1×1 openings and skeletons shoot arrows through open 1×1 windows. Fill window openings with fences or glass instead of leaving bare holes.
+- **Spiders and perimeter walls:** Spiders are 2 blocks wide × 1 block tall and climb vertical walls. Keep roofs enclosed or add a 1-block outward overhang lip on perimeter walls.
+- **Drowned in swamps and rivers:** Drowned (especially with tridents) attack from water even in daytime. Keep shorelines well lit and raise a shield against thrown tridents.
+- **Creeper explosion spilled-loot emergency:** Dropped items from a blown-up chest or death despawn in **5 minutes (6,000 ticks)** once chunks are loaded. Immediately sweep up spilled items (`salvage_drops`) and store them in a surviving or newly placed chest before repairing craters or walls. Prioritize `recover_death` immediately after respawning.

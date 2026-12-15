@@ -29,6 +29,7 @@ local ACTIONS = {
   sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
   defend = "Defend against nearby hostile mobs (equipping armor/weapons/shield, kiting creepers away from structures, fighting manageable threats, or retreating safely).",
   recover_death = "Return to your last death site (when keepInventory is off) to pick up dropped gear, re-equip armor, and resume work.",
+  salvage_drops = "Immediately sweep up loose spilled items on the ground (e.g. from a creeper-destroyed chest or house) before 5-minute despawn and store them safely in a surviving or newly placed chest.",
   sleep_bed = "Find a nearby Overworld bed and sleep at dusk or during thunderstorms (or set your bed respawn point in daytime). Never uses beds in the Nether or End.",
   scout_nether = "Scout the Nether for Nether Fortress bricks while safely sneak-bridging cobblestone over gaps and lava. Optional x (dirX), z (dirZ), count (steps).",
   barter_piglins = "Equip gold armor, approach a neutral adult Piglin (avoiding Piglin Brutes), toss gold ingots, and collect Ender Pearls, Fire Resistance potions, and barter drops. Optional count.",
@@ -67,6 +68,8 @@ local humanRequestedTask = false
 local deferredDone = nil
 local lastSmeltReq = nil
 local lastFarmReq = nil
+local lastRoadReq = nil
+local salvageCooldownTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
 local idleTaskActive = false
@@ -1111,7 +1114,9 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
   if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
   if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
-  if (not me.nonOverworld) and (me.y or 64) < 60 then
+  local idleCfg = getIdleCfg()
+  local refSurfY = (type(idleCfg.home) == "table" and idleCfg.home.y) or 64
+  if (not me.nonOverworld) and (me.y or refSurfY) < refSurfY - 4 and (me.y or 0) > -55 then
     phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
   end
   local physLine = string.format(" Physical status: health=%.0f/20%s.",
@@ -1384,7 +1389,16 @@ function on_agent_action(turnKey, choice, args)
     end
   elseif choice == "build_road" then
     local x1, z1 = math.floor(me.x), math.floor(me.z)
-    local x2, z2 = args.x or (x1 + 10), args.z or z1
+    local x2, z2 = args.x, args.z
+    if not (x2 and z2) then
+      local sp = findPlayer(speakerName)
+      if sp and ((sp.x - x1) * (sp.x - x1) + (sp.z - z1) * (sp.z - z1) > 36) then
+        x2, z2 = math.floor(sp.x), math.floor(sp.z)
+      else
+        x2, z2 = x1 + 20, z1
+      end
+    end
+    lastRoadReq = { x1 = x1, z1 = z1, x2 = x2, z2 = z2, bootstrapped = false }
     if busy then
       bot.queue({ action = "build_road", x1 = x1, z1 = z1, x2 = x2, z2 = z2 }, "build a connecting road")
       say("I'll build the connecting road right after I finish this.")
@@ -1392,7 +1406,7 @@ function on_agent_action(turnKey, choice, args)
       bot.build_road(x1, z1, x2, z2)
       actionInFlight = true
       deferredDone = nil
-      say("Heading out to lay the connecting road.")
+      say("Heading out to lay a proper lit road.")
     end
   elseif choice == "build_farm" then
     local fx, fy, fz = args.x or math.floor(me.x), args.y or math.floor(me.y), args.z or math.floor(me.z)
@@ -1461,6 +1475,11 @@ function on_agent_action(turnKey, choice, args)
     actionInFlight = true
     deferredDone = nil
     say("Heading back to recover my dropped gear.")
+  elseif choice == "salvage_drops" then
+    bot.salvage_drops()
+    actionInFlight = true
+    deferredDone = nil
+    say("Sweeping up the spilled items right now before they despawn.")
   elseif choice == "sleep_bed" then
     bot.sleep_bed()
     actionInFlight = true
@@ -1892,6 +1911,14 @@ function on_task_done(kind, ok, message)
     if actionInFlight then deferredDone = note else speakTaskUpdate(note) end
     return
   end
+  if kind == "tkBuildRoad" and (not ok) and type(lastRoadReq) == "table" and (not lastRoadReq.bootstrapped) and type(message) == "string" and message:find("need cobblestone or a shovel", 1, true) then
+    lastRoadReq.bootstrapped = true
+    bot.craft("shovel", 1, "")
+    bot.queue({ action = "build_road", x1 = lastRoadReq.x1, z1 = lastRoadReq.z1, x2 = lastRoadReq.x2, z2 = lastRoadReq.z2 }, "build a connecting road")
+    local note = "No shovel on hand yet—crafting one for myself now, then I'll lay the road!"
+    if actionInFlight then deferredDone = note else speakTaskUpdate(note) end
+    return
+  end
   if not message or message == "" then
     humanRequestedTask = false
     return
@@ -2013,6 +2040,18 @@ function update()
     idleLastActivityTick = tick
   end
 
+  -- Emergency spilled-loot salvage: if a creeper blew up a chest/house or items are scattered on the ground,
+  -- immediately sweep them up and stash them in a safe chest before 5-minute despawn!
+  if (not me.inLava) and (not me.threatPresent) and (tick - salvageCooldownTick >= 100) and (tick - idleLastActivityTick >= 20) then
+    if (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
+      salvageCooldownTick = tick
+      idleTaskActive = true
+      bot.salvage_drops()
+      log("safety: rescuing spilled items on the ground before despawn")
+      return
+    end
+  end
+
   local humanNearby = false
   for _, p in ipairs(players or {}) do
     local dx, dy, dz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
@@ -2032,15 +2071,23 @@ function update()
   end
 
   -- Never stay stranded deep underground while completely alone: carve a staircase back up to surface.
-  -- Never auto-dig escape tunnels when a human player is nearby (e.g. inside their mine with stairs).
+  -- Never auto-dig escape tunnels when a human player is nearby (e.g. inside their mine with stairs),
+  -- and require an observed home elevation so superflat worlds (Y=-60) never false-trigger.
   if (not me.nonOverworld) and (not humanNearby) then
     local cfg = getIdleCfg()
-    local surfY = (type(cfg.home) == "table" and cfg.home.y) or 62
-    if (me.y or surfY) < surfY - 14 then
-      idleTaskActive = true
-      bot.mine_resource("surface", 1)
-      log("safety: stranded underground alone — digging staircase back to surface")
-      return
+    if type(cfg.home) ~= "table" and tick >= 60 and me.onGround and (me.y or 0) >= 58 then
+      cfg.home = { x = math.floor(me.x or 0), y = math.floor(me.y or 64), z = math.floor(me.z or 0) }
+      saveIdleCfg(cfg)
+    end
+    if type(cfg.home) == "table" and cfg.home.y and cfg.home.x and cfg.home.z then
+      local hdx = (me.x or cfg.home.x) - cfg.home.x
+      local hdz = (me.z or cfg.home.z) - cfg.home.z
+      if (hdx * hdx + hdz * hdz <= 200 * 200) and (me.y or cfg.home.y) < cfg.home.y - 14 then
+        idleTaskActive = true
+        bot.mine_resource("surface", 1)
+        log("safety: stranded underground alone — digging staircase back to surface")
+        return
+      end
     end
   end
 

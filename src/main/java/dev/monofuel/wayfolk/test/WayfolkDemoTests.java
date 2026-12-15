@@ -152,7 +152,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "demo_build", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "demo_build", timeoutTicks = 580)
     public static void buildStorageBuildingInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -160,8 +160,8 @@ public final class WayfolkDemoTests {
         String name = "BuilderFolk";
         FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 1));
         if (folk == null) return;
-        // Give real oak logs only — builder must craft planks, crafting table, and 4 chests itself!
-        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 32));
+        // Give real oak logs only — builder must craft planks, crafting table, door, fences, and 4 chests itself!
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 48));
         helper.runAfterDelay(5, () -> {
             String cmd = String.format("return bot.build('storage_building', %d, %d, %d)",
                 site.getX(), site.getY(), site.getZ());
@@ -172,12 +172,12 @@ public final class WayfolkDemoTests {
             }
         });
 
-        helper.runAfterDelay(360, () -> {
+        helper.runAfterDelay(520, () -> {
             int planksPlaced = 0;
             int chestsPlaced = 0;
             int linkedChests = 0;
             for (int dx = 0; dx < 5; dx++) {
-                for (int dy = 0; dy < 4; dy++) {
+                for (int dy = 0; dy < 6; dy++) {
                     for (int dz = 0; dz < 5; dz++) {
                         var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
                         if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;
@@ -191,17 +191,20 @@ public final class WayfolkDemoTests {
                     }
                 }
             }
+            int invChests = folk.getInventory().countItem(Items.CHEST);
+            int invPlanks = folk.getInventory().countItem(Items.OAK_PLANKS);
             Folks.despawn(helper.getLevel().getServer(), name);
             if (planksPlaced < 70 || chestsPlaced < 4 || linkedChests < 4) {
                 helper.fail("storage_building incomplete: planks=" + planksPlaced
-                    + " chests=" + chestsPlaced + " linked=" + linkedChests);
+                    + " chests=" + chestsPlaced + " linked=" + linkedChests
+                    + " invChests=" + invChests + " invPlanks=" + invPlanks);
                 return;
             }
             helper.succeed();
         });
     }
 
-    @GameTest(template = "empty16", batch = "demo_house", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "demo_house", timeoutTicks = 520)
     public static void buildHouseInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -209,7 +212,7 @@ public final class WayfolkDemoTests {
         String name = "HouseFolk";
         FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 1));
         if (folk == null) return;
-        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 32));
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 48));
         helper.runAfterDelay(5, () -> {
             String cmd = String.format("return bot.build('house', %d, %d, %d)",
                 site.getX(), site.getY(), site.getZ());
@@ -220,11 +223,11 @@ public final class WayfolkDemoTests {
             }
         });
 
-        helper.runAfterDelay(360, () -> {
+        helper.runAfterDelay(460, () -> {
             int planksPlaced = 0;
             int doorsPlaced = 0;
             for (int dx = 0; dx < 5; dx++) {
-                for (int dy = 0; dy < 4; dy++) {
+                for (int dy = 0; dy < 6; dy++) {
                     for (int dz = 0; dz < 5; dz++) {
                         var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
                         if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;
@@ -241,7 +244,7 @@ public final class WayfolkDemoTests {
         });
     }
 
-    @GameTest(template = "empty16", batch = "demo_craft", timeoutTicks = 400)
+    @GameTest(template = "empty16", batch = "demo_craft", timeoutTicks = 520)
     public static void buildCraftingBuildingInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
@@ -249,7 +252,7 @@ public final class WayfolkDemoTests {
         String name = "CraftFolk";
         FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 1));
         if (folk == null) return;
-        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 32));
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 48));
         folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
         helper.runAfterDelay(5, () -> {
             String cmd = String.format("return bot.build('crafting_building', %d, %d, %d)",
@@ -261,13 +264,13 @@ public final class WayfolkDemoTests {
             }
         });
 
-        helper.runAfterDelay(360, () -> {
+        helper.runAfterDelay(460, () -> {
             int planksPlaced = 0;
             int tablesPlaced = 0;
             int furnacesPlaced = 0;
             int chestsPlaced = 0;
             for (int dx = 0; dx < 5; dx++) {
-                for (int dy = 0; dy < 4; dy++) {
+                for (int dy = 0; dy < 6; dy++) {
                     for (int dz = 0; dz < 5; dz++) {
                         var state = helper.getLevel().getBlockState(site.offset(dx, dy, dz));
                         if (state.is(Blocks.OAK_PLANKS)) planksPlaced++;

@@ -306,8 +306,8 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
 
   for maxSlope in [2, 3]:
     if foundAny: break
-    for ox in (ax - 10) .. (ax + 10 - baseBp.width):
-      for oz in (az - 10) .. (az + 10 - baseBp.depth):
+    for ox in (ax - 13) .. (ax + 13 - baseBp.width):
+      for oz in (az - 13) .. (az + 13 - baseBp.depth):
         var blocked = false
         var minGround = 99999
         var maxGround = -99999
@@ -673,6 +673,10 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
   elif cell.dy >= 4 and bp.width >= 5 and bp.depth >= 5:
     # High roof / battlement / pyramid apex / monument crown cells: stand inside or on the plinth/floor
     # (feet at origin.y + 1, eyes at origin.y + 2.62) so dy=4..5 stays within ~3.5-block reach!
+    if bp.width <= 5 and bp.depth <= 5:
+      # On 5x5 buildings, the center aisle (2.5, 1, 2.5) stays clear of wall-mounted chests/furnaces
+      # and reaches every dy=4..5 roof cell (max 3.40 blocks from eyes).
+      return (origin.x.float64 + 2.5, float64(origin.y + 1), origin.z.float64 + 2.5)
     sx = clamp(tx.float64 + 0.5, origin.x.float64 + 1.5, (origin.x + bp.width).float64 - 1.5)
     sz = clamp(tz.float64 + 0.5, origin.z.float64 + 1.5, (origin.z + bp.depth).float64 - 1.5)
     return (sx, float64(origin.y + 1), sz)
@@ -717,18 +721,18 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of bsPickSite:
     let (ax, ay, az) = anchorCoords(task, view)
-    # Query 4 tiles (each <= 12 per side, safely under Queries.MAX_REGION_SIDE = 16)
-    # to inspect the full 25x11x25 neighborhood around the player/anchor.
+    # Query 4 tiles (each <= 15 per side, safely under Queries.MAX_REGION_SIDE = 16)
+    # to inspect the full 31x11x31 neighborhood around the player/anchor.
     var x1, x2, z1, z2: int
     case task.siteTileIdx
     of 0:
-      x1 = ax - 12; x2 = ax; z1 = az - 12; z2 = az
+      x1 = ax - 15; x2 = ax; z1 = az - 15; z2 = az
     of 1:
-      x1 = ax + 1; x2 = ax + 12; z1 = az - 12; z2 = az
+      x1 = ax + 1; x2 = ax + 15; z1 = az - 15; z2 = az
     of 2:
-      x1 = ax - 12; x2 = ax; z1 = az + 1; z2 = az + 12
+      x1 = ax - 15; x2 = ax; z1 = az + 1; z2 = az + 15
     else:
-      x1 = ax + 1; x2 = ax + 12; z1 = az + 1; z2 = az + 12
+      x1 = ax + 1; x2 = ax + 15; z1 = az + 1; z2 = az + 15
     let box = &"{x1},{ay - 4},{z1},{x2},{ay + 6},{z2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
@@ -781,7 +785,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.craftQueue.len == 0:
       task.buildPhase = bsSurveySite
       return
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 48))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 14))
 
   of bsWalkTable:
     if task.tablePos.isNone:

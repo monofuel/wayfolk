@@ -988,6 +988,11 @@ public class FolkPlayer extends ServerPlayer {
             slot = 0;
         }
         inv.selected = slot;
+        BlockPos abovePos = pos.above();
+        BlockState aboveState = level.getBlockState(abovePos);
+        if (!aboveState.isAir() && aboveState.canBeReplaced() && aboveState.getFluidState().isEmpty()) {
+            gameMode.destroyBlock(abovePos);
+        }
         BlockHitResult hit = new BlockHitResult(
             net.minecraft.world.phys.Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false);
         gameMode.useItemOn(this, level, inv.getItem(slot), InteractionHand.MAIN_HAND, hit);

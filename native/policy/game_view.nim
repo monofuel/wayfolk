@@ -3,6 +3,7 @@
 import
   std/[hashes, json, math, options, strutils, tables],
   ../[bridge, lua53],
+  ../bot/types,
   ../observations/actor_status,
   ./actors
 
@@ -179,6 +180,19 @@ proc pushWorld*(L: PState, playerCount: int, tick: int64) =
   L.setfield(-2, "hasClimbableShore")
   L.pushbool(cur.lastView.inPit)
   L.setfield(-2, "inPit")
+  var nearbyDrops = 0
+  var hasValuableDrop = false
+  for d in cur.lastView.drops:
+    let ddx = d.x - cur.lastView.x
+    let ddy = d.y - cur.lastView.y
+    let ddz = d.z - cur.lastView.z
+    if abs(ddy) <= 2.5 and ddx * ddx + ddz * ddz <= 13.0 * 13.0:
+      inc nearbyDrops
+      if isSalvageValuable(d.item):
+        hasValuableDrop = true
+  L.setInt("dropCount", nearbyDrops)
+  L.pushbool(hasValuableDrop)
+  L.setfield(-2, "hasValuableDrop")
   L.setLook(s, FolkLookHit, FolkLookX, FolkLookY, FolkLookZ, FolkLookBlock)
   if world.read[:uint8](s + FolkLookHit) != 0:
     discard L.getfield(-1, "look")

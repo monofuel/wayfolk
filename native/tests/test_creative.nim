@@ -196,3 +196,10 @@ block earlySurvivalAndSttPayloads:
   for _ in 0..3:
     handleBuildReply(farmBuild, farmView, "region", farmReply)
   doAssert farmBuild.finished and not farmBuild.ok and "crops" in farmBuild.message
+
+  # 9. Mob knowledge base documents explosion spilled-loot salvage and baby zombie / spider mob-proofing.
+  let mobRes = parseJson(toJson(lookupMinecraftFact("creeper explosion spilled loot baby zombie mob-proofing")))
+  doAssert mobRes["ok"].getBool and mobRes["known"].getBool, "mob-proofing lookup failed: " & $mobRes
+  doAssert "5 minutes" in mobRes["facts"][0]["fact"].getStr
+  doAssert isSalvageValuable("diamond") and isSalvageValuable("chest") and isSalvageValuable("iron_pickaxe")
+  doAssert not isSalvageValuable("dirt")

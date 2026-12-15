@@ -5,7 +5,7 @@
 ## re-equips armor, clears the death marker, and reports honestly what was recovered.
 
 import
-  std/[json, math, options, strformat],
+  std/[json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
 proc totalCarriedItems(view: ActorView): int =
@@ -141,3 +141,245 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
 
   of drClear:
     outQuery = some(BotQueryReq(kind: "clearLastDeath", payload: "", radius: 0))
+
+const
+  SalvagePlaceOffsets = [
+    (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
+    (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
+    (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2),
+    (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1)
+  ]
+
+proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "") =
+  ## Sweep loose spilled items (e.g. from a creeper-destroyed chest) before 5-minute despawn and store them safely.
+  var startInv = initTable[string, int]()
+  for e in view.inventory:
+    startInv[e.item] = startInv.getOrDefault(e.item) + e.count
+  task = BotTask(
+    kind: tkSalvageDrops,
+    status: "sweeping up spilled items before they despawn",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 1200,
+    salvagePhase: svSweep,
+    deathStartInvCount: totalCarriedItems(view),
+    barterStartItems: startInv,
+    pickupTicks: 0,
+    placeRetries: 0,
+    replyRecipient: recipient
+  )
+
+proc buildSalvageDepositList(task: var BotTask, view: ActorView) =
+  ## Identify every item stack gained during the salvage sweep so we stash rescued loot cleanly.
+  task.salvageItems.setLen(0)
+  for e in view.inventory:
+    let gained = view.countCarried(e.item) - task.barterStartItems.getOrDefault(e.item)
+    if gained > 0 and e.item notin task.salvageItems:
+      task.salvageItems.add e.item
+  task.salvageCollected = max(0, totalCarriedItems(view) - task.deathStartInvCount)
+
+proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Process async query replies for spilled-loot salvage.
+  if kind == "path":
+    applyPathReply(task.nav, reply, view.tick)
+    return
+
+  case task.salvagePhase
+  of svFindChest:
+    var best: Option[BlockPos]
+    var bestScore = 1e18
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
+        for c in doc["chests"]:
+          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
+          if d > 36.0: continue
+          var bonus = 0.0
+          if c{"labels"} != nil and c["labels"].kind == JArray:
+            for l in c["labels"]:
+              let low = l.getStr().toLowerAscii()
+              if "vault" in low or "valuab" in low or "salvage" in low:
+                bonus = min(bonus, -40.0)
+          if d + bonus < bestScore:
+            bestScore = d + bonus
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isSome:
+      let cp = best.get()
+      task.targetChest = best
+      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+      task.salvagePhase = svWalkChest
+      task.status = &"storing {task.salvageCollected} rescued item(s) in chest"
+    elif view.countCarried("chest") > 0:
+      task.placeRetries = 0
+      task.salvagePhase = svPlaceChest
+      task.status = "placing a replacement chest for rescued items"
+    else:
+      task.finished = true
+      task.ok = task.salvageCollected > 0
+      task.message = if task.salvageCollected > 0:
+        &"Rescued {task.salvageCollected} spilled item(s) before they could despawn—holding them safely since no chest is nearby."
+      else:
+        "Checked for spilled items—nothing left on the ground."
+
+  of svPlaceChest:
+    var ok = false
+    try:
+      ok = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok:
+      task.targetChest = some(task.targetPos)
+      task.placeRetries = 0
+      task.salvagePhase = svDeposit
+      task.status = &"storing {task.salvageCollected} rescued item(s) in replacement chest"
+    else:
+      inc task.placeRetries
+      if task.placeRetries >= SalvagePlaceOffsets.len:
+        task.finished = true
+        task.ok = true
+        task.message = &"Rescued {task.salvageCollected} spilled item(s)—holding them safely in inventory."
+
+  of svDeposit:
+    if task.salvageItems.len > 0:
+      let curItem = task.salvageItems[0]
+      let rem = view.countCarried(curItem) - task.barterStartItems.getOrDefault(curItem)
+      var moved = 0
+      try:
+        moved = parseJson(reply){"moved"}.getInt(0)
+      except CatchableError:
+        discard
+      if rem <= 0 or moved <= 0:
+        task.salvageItems.delete(0)
+    if task.salvageItems.len == 0:
+      let cp = task.targetChest.get()
+      task.finished = true
+      task.ok = true
+      task.message = &"Rescued {task.salvageCollected} spilled item(s) and stored them safely in the chest at ({cp.x}, {cp.y}, {cp.z})!"
+
+  else:
+    discard
+
+proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Step spilled-item salvage by one game tick.
+  if task.waitingQueryId != 0: return
+  if view.inWater: input.jump = true
+  if view.tick >= task.deadlineTick:
+    buildSalvageDepositList(task, view)
+    task.finished = true
+    task.ok = task.salvageCollected > 0
+    task.message = if task.salvageCollected > 0:
+      &"Rescued {task.salvageCollected} spilled item(s) before timing out."
+    else:
+      "Finished checking for spilled items."
+    return
+
+  case task.salvagePhase
+  of svSweep:
+    inc task.pickupTicks
+    var bestDrop: Option[DropInfo]
+    var bestD = 15.0
+    for d in view.drops:
+      if abs(d.y - view.y) > 3.5: continue
+      let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+      if dp in task.clearCells: continue
+      let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
+      let bias = if isSalvageValuable(d.item): 0.0 else: 2.5
+      if dist + bias < bestD:
+        bestD = dist + bias
+        bestDrop = some(d)
+    if bestDrop.isSome and task.pickupTicks < 220:
+      let d = bestDrop.get()
+      let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+      let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
+      if dist <= 2.4 and abs(d.y - view.y) <= 1.2:
+        aimAt(view, d.x, d.y, d.z, input)
+        input.forward = 1.0'f32
+        if (view.blocked or d.y > view.y + 0.4) and view.onGround:
+          input.jump = true
+        inc task.chopTicks
+        if task.chopTicks > 30:
+          task.clearCells.add dp
+          task.chopTicks = 0
+          task.nav.radius = 0
+        return
+      if dist2(task.nav.targetX, task.nav.targetZ, d.x, d.z) > 1.2 or task.nav.radius == 0:
+        task.nav = initNav(d.x, d.y, d.z, 1.0)
+        task.chopTicks = 0
+      inc task.chopTicks
+      if stepNav(view, task.nav, input, outQuery):
+        task.nav.radius = 0
+      elif task.nav.failed or task.chopTicks > 50:
+        task.clearCells.add dp
+        task.chopTicks = 0
+        task.nav.radius = 0
+      return
+    if task.pickupTicks < 8:
+      return
+    buildSalvageDepositList(task, view)
+    if task.salvageCollected <= 0:
+      task.finished = true
+      task.ok = true
+      task.message = ""
+      return
+    task.salvagePhase = svFindChest
+    task.status = &"finding a safe chest for {task.salvageCollected} rescued item(s)"
+
+  of svFindChest:
+    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+
+  of svWalkChest:
+    if task.targetChest.isNone:
+      task.salvagePhase = svFindChest
+      return
+    let cp = task.targetChest.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z,
+      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.salvagePhase = svDeposit
+    elif task.nav.failed:
+      if view.countCarried("chest") > 0:
+        task.placeRetries = 0
+        task.salvagePhase = svPlaceChest
+      else:
+        task.finished = true
+        task.ok = true
+        task.message = &"Rescued {task.salvageCollected} spilled item(s)—holding them safely in inventory."
+
+  of svPlaceChest:
+    if task.placeRetries >= SalvagePlaceOffsets.len:
+      task.finished = true
+      task.ok = true
+      task.message = &"Rescued {task.salvageCollected} spilled item(s)—holding them safely in inventory."
+      return
+    let off = SalvagePlaceOffsets[task.placeRetries]
+    let px = floor(view.x).int + off[0]
+    let py = floor(view.y).int + off[1]
+    let pz = floor(view.z).int + off[2]
+    task.targetPos = (px, py, pz)
+    aimAt(view, px.float64 + 0.5, py.float64 + 0.5, pz.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": px, "y": py, "z": pz, "item": "chest"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of svDeposit:
+    while task.salvageItems.len > 0:
+      let item = task.salvageItems[0]
+      let toDrop = view.countCarried(item) - task.barterStartItems.getOrDefault(item)
+      if toDrop <= 0:
+        task.salvageItems.delete(0)
+        continue
+      let cp = task.targetChest.get()
+      aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+      let req = %*{
+        "action": "transfer", "direction": "deposit",
+        "x": cp.x, "y": cp.y, "z": cp.z,
+        "item": "minecraft:" & item, "count": min(64, toDrop)
+      }
+      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+      return
+    let cp = task.targetChest.get()
+    task.finished = true
+    task.ok = true
+    task.message = &"Rescued {task.salvageCollected} spilled item(s) and stored them safely in the chest at ({cp.x}, {cp.y}, {cp.z})!"

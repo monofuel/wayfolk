@@ -10,13 +10,18 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.phys.AABB;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -235,6 +240,103 @@ public final class WayfolkCombatDeathTests {
             if (!gotLuckyPick || !wearingChestplate) {
                 helper.fail("death recovery incomplete: gotLuckyPick=" + gotLuckyPick
                     + " wearingChestplate=" + wearingChestplate);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Real creeper explosion destroys a base storage chest and scatters diamonds, iron, and tools;
+     * verifies the bot automatically detects the spilled drops, sweeps them up before despawn,
+     * and stashes them safely into a surviving chest.
+     */
+    @GameTest(template = "empty16", batch = "creeper_chest_salvage", timeoutTicks = 320)
+    public static void creeperBlowsUpChestAndBotRescuesLoot(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var level = helper.getLevel();
+        var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        mobGrief.set(true, server);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 4, 2));
+        // Solid obsidian subfloor + stone floor + cobble walls so explosion drops stay inside the test arena.
+        for (int dx = -1; dx <= 12; dx++) {
+            for (int dz = -1; dz <= 10; dz++) {
+                level.setBlock(origin.offset(dx, -2, dz), Blocks.OBSIDIAN.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 4; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                if (dx == -1 || dx == 12 || dz == -1 || dz == 10) {
+                    level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                    level.setBlock(origin.offset(dx, 1, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                }
+            }
+        }
+
+        // Surviving backup chest on the west side (safe from blast).
+        BlockPos safeChestPos = origin.offset(1, 0, 2);
+        level.setBlock(safeChestPos, Blocks.CHEST.defaultBlockState(), 3);
+
+        // Victim storage chest on the east side stocked with valuables.
+        BlockPos victimChestPos = origin.offset(9, 0, 5);
+        level.setBlock(victimChestPos, Blocks.CHEST.defaultBlockState(), 3);
+        if (level.getBlockEntity(victimChestPos) instanceof ChestBlockEntity chest) {
+            chest.setItem(0, new ItemStack(Items.DIAMOND, 8));
+            chest.setItem(1, new ItemStack(Items.IRON_INGOT, 16));
+            chest.setItem(2, new ItemStack(Items.IRON_PICKAXE, 1));
+            chest.setChanged();
+        }
+
+        String name = "SalvageFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 7));
+        if (folk == null) {
+            mobGrief.set(prevMobGrief, server);
+            return;
+        }
+
+        // Real creeper explosion right next to the victim chest at tick 5.
+        helper.runAfterDelay(5, () -> {
+            Creeper creeper = EntityType.CREEPER.create(level);
+            if (creeper != null) {
+                creeper.moveTo(victimChestPos.getX() + 0.5, victimChestPos.getY(), victimChestPos.getZ() + 1.1, 0f, 0f);
+                level.addFreshEntity(creeper);
+                level.explode(creeper, creeper.getX(), creeper.getY() + 0.5, creeper.getZ(), 2.5f, Level.ExplosionInteraction.MOB);
+                creeper.discard();
+            }
+        });
+
+        helper.runAfterDelay(260, () -> {
+            int chestDiamonds = 0;
+            int chestIron = 0;
+            int chestPick = 0;
+            if (level.getBlockEntity(safeChestPos) instanceof ChestBlockEntity safe) {
+                for (int i = 0; i < safe.getContainerSize(); i++) {
+                    ItemStack s = safe.getItem(i);
+                    if (s.is(Items.DIAMOND)) chestDiamonds += s.getCount();
+                    else if (s.is(Items.IRON_INGOT)) chestIron += s.getCount();
+                    else if (s.is(Items.IRON_PICKAXE)) chestPick += s.getCount();
+                }
+            }
+            AABB arena = new AABB(origin.offset(-1, -2, -1), origin.offset(13, 5, 11));
+            int groundValuables = 0;
+            for (ItemEntity ie : level.getEntitiesOfClass(ItemEntity.class, arena)) {
+                ItemStack s = ie.getItem();
+                if (s.is(Items.DIAMOND) || s.is(Items.IRON_INGOT) || s.is(Items.IRON_PICKAXE)) {
+                    groundValuables += s.getCount();
+                }
+            }
+            boolean victimDestroyed = !level.getBlockState(victimChestPos).is(Blocks.CHEST);
+            Folks.despawn(server, name);
+            mobGrief.set(prevMobGrief, server);
+            if (!victimDestroyed) {
+                helper.fail("test setup invalid: creeper explosion did not destroy victim chest");
+                return;
+            }
+            if (groundValuables > 0 || chestDiamonds < 8 || chestIron < 16 || chestPick < 1) {
+                helper.fail("creeper chest salvage incomplete: groundValuables=" + groundValuables
+                    + " safeChest(diamonds=" + chestDiamonds + ", iron=" + chestIron + ", pick=" + chestPick + ")");
                 return;
             }
             helper.succeed();

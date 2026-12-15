@@ -411,6 +411,13 @@ proc luaBotRecoverDeath(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotSalvageDrops(L: PState): cint {.cdecl.} =
+  ## bot.salvage_drops() -> sweep loose spilled items (e.g. from a creeper-destroyed chest) and store them in a safe chest.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startSalvageDrops(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotSleepBed(L: PState): cint {.cdecl.} =
   ## bot.sleep_bed() -> find a nearby Overworld bed, walk to it, and sleep (never in Nether/End).
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
@@ -674,6 +681,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("sail_boat", luaBotSailBoat)
   L.setFn("defend", luaBotDefend)
   L.setFn("recover_death", luaBotRecoverDeath)
+  L.setFn("salvage_drops", luaBotSalvageDrops)
   L.setFn("sleep_bed", luaBotSleepBed)
   L.setFn("scout_nether", luaBotScoutNether)
   L.setFn("barter_piglins", luaBotBarterPiglins)

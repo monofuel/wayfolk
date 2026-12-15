@@ -117,7 +117,7 @@ type
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
     tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
     tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase, tkEscapePit,
-    tkPlaceSign, tkLayRails, tkDwarvenHall
+    tkPlaceSign, tkLayRails, tkDwarvenHall, tkSalvageDrops
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward
@@ -171,6 +171,9 @@ type
 
   DeathPhase* = enum
     drInspect, drWalk, drSweep, drEquipArmor, drClear
+
+  SalvagePhase* = enum
+    svSweep, svFindChest, svWalkChest, svPlaceChest, svDeposit
 
   VillagerEntry* = object
     id*: int
@@ -435,11 +438,14 @@ type
     sleepPhase*: SleepPhase
     sleepBedPos*: Option[BlockPos]
     sleepWaitTicks*: int
-    # Post-death recovery (#26)
+    # Post-death recovery (#26) & spilled-loot salvage (creeper chest explosions)
     deathPhase*: DeathPhase
     deathPos*: BlockPos
     deathStartInvCount*, deathDroppedCount*, deathRetries*: int
     deathSummary*: string
+    salvagePhase*: SalvagePhase
+    salvageCollected*: int
+    salvageItems*: seq[string]
     # Endgame progression (Nether bridging/fortress scout, Piglin bartering, Blaze/Enderman hunt, Stronghold/End Portal)
     scoutPhase*: NetherScoutPhase
     scoutDirX*, scoutDirZ*, scoutSteps*, scoutMaxSteps*, scoutBridged*: int
@@ -515,6 +521,22 @@ type
 proc neutralInput*(yaw, pitch: float32): ActorInput =
   ## Construct a safe zero-motion input frame keeping current look angles.
   ActorInput(yaw: yaw, pitch: pitch, selectSlot: -1, swapFrom: -1, swapTo: 0)
+
+proc isSalvageValuable*(item: string): bool =
+  ## True when a loose dropped item on the ground is valuable gear, ore, storage, or station loot
+  ## that must be rescued immediately (e.g. after a creeper destroys a chest) before 5-minute despawn.
+  item in ["diamond", "diamond_block", "emerald", "emerald_block", "netherite_ingot", "netherite_scrap",
+    "netherite_block", "ancient_debris", "iron_ingot", "iron_block", "raw_iron", "gold_ingot",
+    "gold_block", "raw_gold", "copper_ingot", "lapis_lazuli", "redstone", "coal", "charcoal",
+    "chest", "trapped_chest", "barrel", "ender_chest", "crafting_table", "furnace", "blast_furnace",
+    "smoker", "enchanting_table", "anvil", "smithing_table", "brewing_stand", "beacon",
+    "enchanted_book", "totem_of_undying", "elytra", "ender_pearl", "ender_eye", "blaze_rod",
+    "golden_apple", "enchanted_golden_apple", "saddle", "name_tag", "bucket", "water_bucket",
+    "lava_bucket", "flint_and_steel", "shield", "bow", "crossbow", "trident", "fishing_rod", "shears"] or
+    item.endsWith("_pickaxe") or item.endsWith("_axe") or item.endsWith("_shovel") or
+    item.endsWith("_sword") or item.endsWith("_hoe") or item.endsWith("_helmet") or
+    item.endsWith("_chestplate") or item.endsWith("_leggings") or item.endsWith("_boots") or
+    item.endsWith("_shulker_box") or item.endsWith("shulker_box")
 
 proc countCarried*(view: ActorView, item: string): int =
   ## Count carried items matching exact name or suffix wildcard like "*_log".

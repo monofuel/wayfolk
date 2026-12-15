@@ -27,11 +27,23 @@ proc sortBlueprint*(bp: var Blueprint) =
       return (if onEdge: 0 else: 2)
     0
 
+  proc perimeterOrder(c: BlueprintCell): int =
+    ## Walk outer wall/edge cells clockwise (north -> east -> south -> west)
+    ## so the builder never ping-pongs back and forth across opposite walls.
+    if c.dz == 0: c.dx
+    elif c.dx == w - 1: w + c.dz
+    elif c.dz == d - 1: w + d + (w - 1 - c.dx)
+    elif c.dx == 0: 2 * w + d + (d - 1 - c.dz)
+    else: 10000 + c.dz * w + c.dx
+
   bp.cells.sort(proc(a, b: BlueprintCell): int =
     result = cmp(layerRank(a), layerRank(b))
     if result != 0: return
     result = cmp(priority(a), priority(b))
     if result != 0: return
+    if a.dy >= 1 and priority(a) == 0:
+      result = cmp(perimeterOrder(a), perimeterOrder(b))
+      if result != 0: return
     result = cmp(a.dz, b.dz)
     if result != 0: return
     result = cmp(a.dx, b.dx)

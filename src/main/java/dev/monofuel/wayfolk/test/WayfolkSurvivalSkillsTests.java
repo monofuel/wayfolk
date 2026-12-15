@@ -16,7 +16,10 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -517,6 +520,139 @@ public final class WayfolkSurvivalSkillsTests {
             if (closed.get()) return;
             Folks.despawn(helper.getLevel().getServer(), name);
             helper.fail("expected UpkeepDoorFolk base_upkeep() to close the open spruce door");
+        });
+    }
+
+    /**
+     * Proves a survival bot builds a genuinely mob-proof house with 3-block interior headroom
+     * (1x2 player/bot clearance), a real closed wooden door in a clear 1x2 doorway, fence-barred
+     * windows with zero open perimeter gaps, interior torch lighting, and exits cleanly outside.
+     */
+    @GameTest(template = "empty16", batch = "mob_proof_house", timeoutTicks = 600)
+    public static void mobProofHouseBuild(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        for (int dx = -1; dx <= 11; dx++) {
+            for (int dz = -1; dz <= 11; dz++) {
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 7; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        BlockPos houseOrigin = origin.offset(3, 0, 3);
+        String name = "MobProofHouseFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(5, 0, 1));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.OAK_PLANKS, 64));
+        folk.getInventory().add(new ItemStack(Items.OAK_PLANKS, 64));
+        folk.getInventory().add(new ItemStack(Items.OAK_LOG, 16));
+        folk.getInventory().add(new ItemStack(Items.OAK_DOOR, 1));
+        folk.getInventory().add(new ItemStack(Items.OAK_FENCE, 4));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 4));
+        folk.getInventory().add(new ItemStack(Items.STONE_AXE, 1));
+        folk.getInventory().add(new ItemStack(Items.STONE_PICKAXE, 1));
+
+        helper.runAfterDelay(4, () -> {
+            String cmd = String.format("return bot.build('house', %d, %d, %d)",
+                houseOrigin.getX(), houseOrigin.getY(), houseOrigin.getZ());
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+        });
+
+        AtomicBoolean done = new AtomicBoolean(false);
+        helper.onEachTick(() -> {
+            if (done.get() || helper.getTick() < 20) return;
+            String active = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                "local t = bot.task(); return (t and t.active and t.kind == 'tkBuild') and 'busy' or 'done'");
+            if (!"done".equals(active)) return;
+            done.set(true);
+
+            // 1. Solid floor (dy=0) and solid roof (dy=4).
+            for (int dx = 0; dx <= 4; dx++) {
+                for (int dz = 0; dz <= 4; dz++) {
+                    if (level.getBlockState(houseOrigin.offset(dx, 0, dz)).isAir()) {
+                        Folks.despawn(server, name);
+                        helper.fail("missing floor block at (" + dx + ",0," + dz + ")");
+                        return;
+                    }
+                    if (level.getBlockState(houseOrigin.offset(dx, 4, dz)).isAir()) {
+                        Folks.despawn(server, name);
+                        helper.fail("missing roof block at (" + dx + ",4," + dz + ")");
+                        return;
+                    }
+                }
+            }
+
+            // 2. Full 3-block interior headroom (dy=1..3, dx=1..3, dz=1..3) so 1x2 players/bots walk & jump freely.
+            for (int dy = 1; dy <= 3; dy++) {
+                for (int dx = 1; dx <= 3; dx++) {
+                    for (int dz = 1; dz <= 3; dz++) {
+                        var st = level.getBlockState(houseOrigin.offset(dx, dy, dz));
+                        if (!st.isAir() && !st.is(Blocks.TORCH) && !st.is(Blocks.WALL_TORCH)) {
+                            Folks.despawn(server, name);
+                            helper.fail("obstructed 3-block interior headroom at (" + dx + "," + dy + "," + dz + "): " + st);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 3. Real 1x2 wooden door at (2, 1..2, 0), closed, with solid lintel at (2, 3, 0).
+            var lowerDoor = level.getBlockState(houseOrigin.offset(2, 1, 0));
+            var upperDoor = level.getBlockState(houseOrigin.offset(2, 2, 0));
+            var lintel = level.getBlockState(houseOrigin.offset(2, 3, 0));
+            if (!(lowerDoor.getBlock() instanceof DoorBlock) || !(upperDoor.getBlock() instanceof DoorBlock) || lintel.isAir()) {
+                Folks.despawn(server, name);
+                helper.fail("expected 1x2 door + lintel at front center: lower=" + lowerDoor + " upper=" + upperDoor + " lintel=" + lintel);
+                return;
+            }
+            if (lowerDoor.getValue(DoorBlock.OPEN)) {
+                Folks.despawn(server, name);
+                helper.fail("expected front door to be closed for mob-proofing");
+                return;
+            }
+
+            // 4. Zero open perimeter holes (every non-door perimeter cell in dy=1..3 is solid or fence window).
+            for (int dy = 1; dy <= 3; dy++) {
+                for (int dx = 0; dx <= 4; dx++) {
+                    for (int dz = 0; dz <= 4; dz++) {
+                        boolean edge = dx == 0 || dx == 4 || dz == 0 || dz == 4;
+                        if (!edge) continue;
+                        if (dz == 0 && dx == 2 && dy <= 2) continue;
+                        var st = level.getBlockState(houseOrigin.offset(dx, dy, dz));
+                        if (st.isAir() || (!st.canOcclude() && !(st.getBlock() instanceof FenceBlock))) {
+                            Folks.despawn(server, name);
+                            helper.fail("mob-proof perimeter gap at (" + dx + "," + dy + "," + dz + "): " + st);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 5. Interior lit so zero hostile mobs can spawn (block light > 0 on interior floor).
+            int centerLight = level.getBrightness(LightLayer.BLOCK, houseOrigin.offset(2, 1, 2));
+            if (centerLight <= 0) {
+                Folks.despawn(server, name);
+                helper.fail("interior is dark (blockLight=" + centerLight + "); expected interior torches");
+                return;
+            }
+
+            // 6. Bot walked cleanly outside (not trapped inside its own house!).
+            boolean trappedInside = folk.getX() >= houseOrigin.getX() + 0.5 && folk.getX() <= houseOrigin.getX() + 4.5
+                && folk.getZ() >= houseOrigin.getZ() + 0.5 && folk.getZ() <= houseOrigin.getZ() + 4.5;
+            Folks.despawn(server, name);
+            if (trappedInside) {
+                helper.fail("HouseFolk ended up trapped inside its own house at (" + folk.getX() + ", " + folk.getY() + ", " + folk.getZ() + ")");
+                return;
+            }
+            helper.succeed();
+        });
+
+        helper.runAfterDelay(580, () -> {
+            if (done.get()) return;
+            Folks.despawn(server, name);
+            helper.fail("HouseFolk timed out before finishing mob-proof house");
         });
     }
 }

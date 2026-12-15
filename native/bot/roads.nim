@@ -4,7 +4,7 @@
 ## existing buildings, crops, chests, and water.
 
 import
-  std/[json, math, options, strformat, strutils, tables],
+  std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
 const
@@ -37,7 +37,8 @@ proc isTidySupportBlock(name: string): bool =
 
 proc isAirOrPlant(name: string): bool =
   ## Return true for empty air or soft replaceable ground cover.
-  name in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern", "snow"]
+  name in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern", "snow",
+    "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "dead_bush"]
 
 proc findFillBlock(view: ActorView): string =
   ## Prefer natural dirt first when filling stray base holes, falling back to cobblestone.
@@ -173,12 +174,22 @@ proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient =
   )
 
 proc startBuildFarm*(task: var BotTask, view: ActorView, cx, cy, cz: int, recipient = "") =
-  ## Start building a 9x9 irrigated survival farm plot (up to 80 tiles within vanilla 4-block water hydration) centered at (cx, cy, cz).
-  var cells: seq[BlockPos]
+  ## Start building a 9x9 irrigated survival farm plot (up to 80 tiles within vanilla 4-block water hydration)
+  ## centered at (cx, cy, cz), spiraling outward from the inner 5x5 core first so core crops finish immediately.
+  var offsets: seq[tuple[dx, dz: int]]
   for dx in -4 .. 4:
     for dz in -4 .. 4:
       if dx == 0 and dz == 0: continue
-      cells.add (cx + dx, cy, cz + dz)
+      offsets.add (dx, dz)
+  offsets.sort(proc(a, b: tuple[dx, dz: int]): int =
+    let ra = max(abs(a.dx), abs(a.dz))
+    let rb = max(abs(b.dx), abs(b.dz))
+    result = cmp(ra, rb)
+    if result == 0: result = cmp(a.dx, b.dx)
+    if result == 0: result = cmp(a.dz, b.dz))
+  var cells: seq[BlockPos]
+  for o in offsets:
+    cells.add (cx + o.dx, cy, cz + o.dz)
   task = BotTask(
     kind: tkBuildRoad,
     status: &"preparing 9x9 farm plot at {cx}, {cy}, {cz}",
@@ -496,23 +507,23 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if surf == "water":
         advanceRoadCell(task)
       elif surf == "farmland":
-        if above == "" or above == "air":
+        if isAirOrPlant(above):
           task.roadPhase = rdPlantSeed
         else:
           advanceRoadCell(task)
-      elif isGroundDirt(surf) and (above == "" or above == "air"):
+      elif isGroundDirt(surf) and isAirOrPlant(above):
         task.roadPhase = rdTillGround
       else:
         advanceRoadCell(task)
     else:
       if surf in ["water", "flowing_water"]:
         # Bridge flush across water at groundY (never stacked above ground!).
-        if view.countCarried("cobblestone") > 0 and (above == "" or above == "air"):
+        if view.countCarried("cobblestone") > 0 and isAirOrPlant(above):
           task.targetPos = (p.x, groundY, p.z)
           task.roadPhase = rdPlaceCobble
         else:
           advanceRoadCell(task)
-      elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and (above == "" or above == "air"):
+      elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above):
         task.roadPhase = rdFlattenPath
       elif view.countCarried("cobblestone") <= 0 and findCarriedShovel(view) < 0:
         finishRoadOrFarm(task)

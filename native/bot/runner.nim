@@ -8,7 +8,7 @@ import
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
-  startFishing, startSailBoat, startCombat, startDeathRecovery, startSleep, startNetherScout,
+  startFishing, startSailBoat, startCombat, startDeathRecovery, startSalvageDrops, startSleep, startNetherScout,
   startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, startParty,
   startExtinguish, startLightBase, startEscapePit, startPlaceSign, startLayRails, startDwarvenHall,
   triangulateRays
@@ -355,6 +355,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleLayRailsReply(task, view, kind, reply)
   of tkDwarvenHall:
     handleDwarvenHallReply(task, view, kind, reply)
+  of tkSalvageDrops:
+    handleSalvageReply(task, view, kind, reply)
 
 proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -679,6 +681,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepLayRails(task, view, input, outQuery, itemIds)
   of tkDwarvenHall:
     stepDwarvenHall(task, view, input, outQuery)
+  of tkSalvageDrops:
+    stepSalvageDrops(task, view, input, outQuery)
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -869,6 +873,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "recover_death", "recover_gear":
       startDeathRecovery(task, view, recipient)
       return (true, "Checking recent death location to recover dropped gear.")
+    of "salvage_drops", "pickup_drops", "rescue_loot":
+      startSalvageDrops(task, view, recipient)
+      return (true, "Sweeping up spilled items before they despawn.")
     of "sleep_bed", "sleep":
       startSleep(task, view, recipient)
       return (true, "Heading to a nearby bed to rest.")
