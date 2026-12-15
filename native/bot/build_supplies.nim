@@ -40,6 +40,23 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
               break
         if adapted: break
 
+  # Adapt stone_bricks -> cobblestone (or cobbled_deepslate) when chests/inventory hold plenty of
+  # raw cobblestone but lack smelted stone_bricks, so survival stone halls/walls build solid instead of skeletal.
+  if not isCustomBp:
+    var wantStoneBricks = 0
+    for cell in task.blueprint.cells:
+      if cell.item == "stone_bricks": inc wantStoneBricks
+    if wantStoneBricks > 0:
+      var availSB = have.getOrDefault("stone_bricks") + have.getOrDefault("stone")
+      var availCobble = have.getOrDefault("cobblestone")
+      for c in task.chests:
+        availSB += c.items.getOrDefault("stone_bricks") + c.items.getOrDefault("stone")
+        availCobble += c.items.getOrDefault("cobblestone")
+      if availSB < wantStoneBricks and availCobble > availSB:
+        for i in 0 ..< task.blueprint.cells.len:
+          if task.blueprint.cells[i].item == "stone_bricks":
+            task.blueprint.cells[i].item = "cobblestone"
+
   let freshNeeded = materialCounts(task.blueprint)
   var virtualHave = have
 
