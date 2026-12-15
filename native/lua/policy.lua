@@ -2104,7 +2104,7 @@ function update()
     local k = curTask.kind
     local routineChore = (k ~= "tkCombat" and k ~= "tkExtinguish" and k ~= "tkDeathRecovery"
       and k ~= "tkSalvageDrops" and k ~= "tkParty" and k ~= "tkBuild" and k ~= "tkHuntMobs"
-      and k ~= "tkSleep" and k ~= "tkSailBoat")
+      and k ~= "tkSleep" and k ~= "tkSailBoat" and k ~= "tkMineResource" and k ~= "tkDwarvenHall")
     local closeThreat = me.threatPresent and (me.threatDist or 99) <= 10.0
     if routineChore and (not me.inLava) and (not me.inWater) and (not closeThreat) and (tick - salvageCooldownTick >= 100)
         and me.hasValuableDrop and (me.dropCount or 0) >= 3 then
@@ -2129,7 +2129,7 @@ function update()
   local carryingLooseTreasure = bot.count("diamond") > 0 or bot.count("iron_ingot") > 0
     or bot.count("gold_ingot") > 0 or bot.count("emerald") > 0 or bot.count("netherite_ingot") > 0
   local postCombatLoot = (tick - lastCombatKillTick <= 120)
-    and ((me.hasValuableDrop and (me.dropCount or 0) >= 1) or (carryingLooseTreasure and (me.dropCount or 0) >= 1))
+    and ((me.hasValuableDrop and (me.dropCount or 0) >= 1) or carryingLooseTreasure)
   local closeThreatIdle = me.threatPresent and (me.threatDist or 99) <= 10.0
   if (me.health or 20) > 0 and (not me.inLava) and (not closeThreatIdle) and (tick - salvageCooldownTick >= 100)
       and (postCombatLoot or (tick - idleLastActivityTick >= 20)) then

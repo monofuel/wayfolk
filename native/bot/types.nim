@@ -248,7 +248,7 @@ type
 
   MinePhase* = enum
     mnCheckChests, mnWalkChest, mnWithdraw, mnFindTable, mnWalkTable, mnCraftPick,
-    mnScan, mnInspect, mnWalk, mnMine, mnPickup,
+    mnScan, mnInspect, mnWalk, mnMine, mnPickup, mnCaveTorch,
     mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
     mnShaftStep, mnShaftTorch, mnShaftDropJunk, mnBranchScan, mnReturnSurface,
     mnFindChestOut, mnWalkChestOut, mnDepositOut
@@ -312,6 +312,7 @@ type
     mineShaftRetries*: int
     mineNextPos*: BlockPos
     mineBridgePos*: Option[BlockPos]
+    mineLastTorchPos*: Option[BlockPos]
     mineWaypoints*: seq[BlockPos]
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]

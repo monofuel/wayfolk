@@ -984,7 +984,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.minePhase = mnShaftCheck
 
   of mnShaftTorch:
+    task.mineLastTorchPos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
     task.minePhase = mnShaftCheck
+
+  of mnCaveTorch:
+    task.mineLastTorchPos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
+    task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
 
   of mnShaftDropJunk:
     task.minePhase = mnShaftCheck
@@ -1306,7 +1311,25 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       transitionToSurfaceReturn(task, view)
     else:
       inc task.candidateIdx
+      let needCaveTorch = task.mineUnderground and view.countCarried("torch") > 0 and (
+        task.mineLastTorchPos.isNone or
+        dist2(view.x, view.z, task.mineLastTorchPos.get().x.float64 + 0.5, task.mineLastTorchPos.get().z.float64 + 0.5) >= 5.5
+      )
+      if needCaveTorch:
+        task.minePhase = mnCaveTorch
+      else:
+        task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
+
+  of mnCaveTorch:
+    let tx = floor(view.x).int
+    let ty = floor(view.y).int
+    let tz = floor(view.z).int
+    if view.countCarried("torch") <= 0:
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
+      return
+    aimAt(view, tx.float64 + 0.5, ty.float64 + 0.1, tz.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": "torch"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of mnPickShaft:
     let bx = floor(view.x).int
@@ -1509,7 +1532,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       elif estimatedSlotsUsed(view) >= 28 and pickShaftJunk(view, task.mineDropItem) != "":
         # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
         task.minePhase = mnShaftDropJunk
-      elif task.mineSteps mod 8 == 0 and view.countCarried("torch") > 0:
+      elif (task.mineSteps == 1 or task.mineSteps mod 6 == 0) and view.countCarried("torch") > 0:
         task.minePhase = mnShaftTorch
       elif (curPos.y <= task.mineTargetY + 6 or "cobweb" in task.mineBlocks) and task.mineSteps mod 3 == 0:
         task.mineScanIdx = 0

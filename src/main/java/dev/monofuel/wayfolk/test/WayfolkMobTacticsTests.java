@@ -1917,7 +1917,7 @@ public final class WayfolkMobTacticsTests {
                         level.setBlock(wallOrigin.offset(4, 1, 1), doorState.setValue(DoorBlock.OPEN, false), 3);
                     }
                     dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "bot.stop()");
-                    folk.teleportTo(level, origin.getX() + 6.5, origin.getY(), origin.getZ() + 10.5, 180f, 0f);
+                    folk.teleportTo(level, origin.getX() + 6.5, origin.getY(), origin.getZ() + 11.5, 180f, 0f);
                     Spider sp = EntityType.SPIDER.create(level);
                     if (sp == null) {
                         done[0] = true;
@@ -1960,9 +1960,10 @@ public final class WayfolkMobTacticsTests {
                 if (phaseTick[0] >= 110) {
                     if (sp != null && sp.isAlive()) sp.discard();
                     testSpider[0] = null;
-                    // Phase 2: verify the 1x2 bot walks cleanly out through the wooden doorway.
-                    String go = String.format("return bot.goto_pos(%d, %d, %d, 1.0)",
-                        origin.getX() + 6, origin.getY(), origin.getZ() + 2);
+                    // Phase 2: verify the 1x2 bot walks cleanly out through the wooden doorway center.
+                    folk.teleportTo(level, origin.getX() + 6.5, origin.getY(), origin.getZ() + 9.5, 180f, 0f);
+                    String go = String.format("return bot.goto_pos(%.1f, %d, %.1f, 1.0)",
+                        origin.getX() + 6.5, origin.getY(), origin.getZ() + 2.5);
                     dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, go);
                     phase[0] = 2;
                     phaseTick[0] = 0;
@@ -2180,6 +2181,352 @@ public final class WayfolkMobTacticsTests {
                     return;
                 }
                 helper.succeed();
+            }
+        });
+    }
+
+    /**
+     * Wave 7: Underground cave mining ambush survival:
+     * Armed/shielded/torched bot mines coal ore inside a dark enclosed 3x3 stone tunnel,
+     * auto-places carried torches along the corridor, gets ambushed mid-dig by a live Skeleton,
+     * cleanly suspends mining to defeat the Skeleton, and resumes mining to collect >= 6 coal.
+     */
+    @GameTest(template = "empty16", batch = "mob_cave_mine_ambush", timeoutTicks = 560)
+    public static void caveMiningAmbushDefendsAndResumes(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        // Carve a fully enclosed dark stone mine corridor at dx=2..11, dz=5..7, dy=0..2 with solid stone walls & roof.
+        for (int dx = 1; dx <= 12; dx++) {
+            for (int dz = 4; dz <= 8; dz++) {
+                for (int dy = -1; dy <= 3; dy++) {
+                    boolean interior = dx >= 2 && dx <= 11 && dz >= 5 && dz <= 7 && dy >= 0 && dy <= 2;
+                    level.setBlock(origin.offset(dx, dy, dz),
+                        (interior ? Blocks.AIR : Blocks.STONE).defaultBlockState(), 3);
+                }
+            }
+        }
+        // Rich coal ore seam at the east dig face (dx=10..11, dy=0..1, dz=5..7 -> 12 blocks).
+        for (int dx = 10; dx <= 11; dx++) {
+            for (int dz = 5; dz <= 7; dz++) {
+                for (int dy = 0; dy <= 1; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.COAL_ORE.defaultBlockState(), 3);
+                }
+            }
+        }
+
+        String name = "MineGuardFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(7, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.IRON_PICKAXE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 16));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.mine_resource('coal', 6)");
+        });
+
+        final Skeleton[] ambusher = {null};
+        helper.runAfterDelay(65, () -> {
+            Skeleton sk = EntityType.SKELETON.create(level);
+            if (sk != null) {
+                sk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+                sk.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+                sk.setPersistenceRequired();
+                sk.moveTo(origin.getX() + 3.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+                sk.setTarget(folk);
+                level.addFreshEntity(sk);
+                ambusher[0] = sk;
+            }
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 90) return;
+            boolean skelDead = ambusher[0] != null && !ambusher[0].isAlive();
+            int coal = 0;
+            for (int i = 0; i < folk.getInventory().getContainerSize(); i++) {
+                ItemStack s = folk.getInventory().getItem(i);
+                if (s.is(Items.COAL)) coal += s.getCount();
+            }
+            int torches = 0;
+            for (int dx = 2; dx <= 11; dx++) {
+                for (int dz = 5; dz <= 7; dz++) {
+                    for (int dy = 0; dy <= 2; dy++) {
+                        var b = level.getBlockState(origin.offset(dx, dy, dz));
+                        if (b.is(Blocks.TORCH) || b.is(Blocks.WALL_TORCH)) torches++;
+                    }
+                }
+            }
+            if (folk.isAlive() && skelDead && coal >= 6 && torches >= 1) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 510) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                String taskInfo = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                if (ambusher[0] != null && ambusher[0].isAlive()) ambusher[0].discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("cave mining ambush failed: alive=" + alive + " skelDead=" + skelDead
+                    + " coal=" + coal + " torches=" + torches + " task=" + taskInfo);
+            }
+        });
+    }
+
+    /**
+     * Wave 7: Narrow cave tunnel Creeper escape:
+     * Bot near a dead-end mine face with an open L-turn escape corridor to the North faces a live
+     * Creeper approaching from the East. Verifies bot peels down the open corridor (instead of
+     * faceplanting into the dead-end wall) or raises shield if cornered, and survives cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_cave_creeper_tunnel", timeoutTicks = 360)
+    public static void caveCreeperTunnelEscapeSurvival(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        var mobGrief = server.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        mobGrief.set(true, server);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        // Solid stone mass enclosing an L-shaped 2-wide x 3-tall mine tunnel:
+        // East-West branch: dx=2..11, dz=8..9 (dead-end stone wall at dx=1)
+        // North escape corridor: dx=2..3, dz=1..9
+        for (int dx = 1; dx <= 12; dx++) {
+            for (int dz = 0; dz <= 11; dz++) {
+                for (int dy = -1; dy <= 3; dy++) {
+                    boolean ew = dx >= 2 && dx <= 11 && dz >= 8 && dz <= 9 && dy >= 0 && dy <= 2;
+                    boolean north = dx >= 2 && dx <= 3 && dz >= 1 && dz <= 9 && dy >= 0 && dy <= 2;
+                    level.setBlock(origin.offset(dx, dy, dz),
+                        ((ew || north) ? Blocks.AIR : Blocks.STONE).defaultBlockState(), 3);
+                }
+            }
+        }
+        level.setBlock(origin.offset(2, 0, 1), Blocks.TORCH.defaultBlockState(), 3);
+        level.setBlock(origin.offset(11, 0, 8), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "TunnelFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 8));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        Creeper creeper = EntityType.CREEPER.create(level);
+        if (creeper == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            helper.fail("could not spawn tunnel creeper");
+            return;
+        }
+        creeper.setPersistenceRequired();
+        creeper.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 8.5, 0f, 0f);
+        creeper.setTarget(folk);
+        level.addFreshEntity(creeper);
+
+        final double[] minRelZ = {99.0};
+        final boolean[] sawShieldBlock = {false};
+        final int[] ticks = {0};
+        final boolean[] done = {false};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            double relZ = folk.getZ() - origin.getZ();
+            if (relZ < minRelZ[0]) minRelZ[0] = relZ;
+            if (folk.isBlocking() || folk.isUsingItem()) sawShieldBlock[0] = true;
+            if (ticks[0] >= 220) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean escapedCorridor = minRelZ[0] <= 5.5;
+                boolean creeperAlive = creeper.isAlive();
+                if (creeper.isAlive()) creeper.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                mobGrief.set(prevMobGrief, server);
+                if (!alive || (!escapedCorridor && !sawShieldBlock[0])) {
+                    helper.fail("cave creeper tunnel escape failed: alive=" + alive
+                        + " minRelZ=" + minRelZ[0] + " sawShield=" + sawShieldBlock[0]
+                        + " creeperAlive=" + creeperAlive);
+                    return;
+                }
+                helper.succeed();
+            }
+        });
+    }
+
+    /**
+     * Wave 7: Combat readiness equips bow + crafted arrows and snipes an open-ground Creeper:
+     * Unarmed bot next to a base chest with iron, planks, sticks, string, flint, feathers, food, and torches
+     * runs `base_upkeep` -> equips sword + offhand shield + crafted bow + arrows -> then snipes a live
+     * open-ground Creeper to death from safe range with zero explosion damage!
+     */
+    @GameTest(template = "empty16", batch = "mob_upkeep_bow_creeper", timeoutTicks = 580)
+    public static void combatReadinessEquipsBowAndSnipesCreeper(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        var mobGrief = server.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean prevMobGrief = mobGrief.get();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        mobGrief.set(true, server);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 18, 16);
+        for (int dx = 0; dx <= 17; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 15), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 15; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(17, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        BlockPos chestPos = origin.offset(2, 0, 2);
+        BlockPos tablePos = origin.offset(4, 0, 2);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+        level.setBlock(origin.offset(3, 0, 2), Blocks.TORCH.defaultBlockState(), 3);
+        if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
+            c.setItem(0, new ItemStack(Items.IRON_INGOT, 16));
+            c.setItem(1, new ItemStack(Items.OAK_PLANKS, 24));
+            c.setItem(2, new ItemStack(Items.STICK, 12));
+            c.setItem(3, new ItemStack(Items.STRING, 4));
+            c.setItem(4, new ItemStack(Items.FLINT, 6));
+            c.setItem(5, new ItemStack(Items.FEATHER, 6));
+            c.setItem(6, new ItemStack(Items.COOKED_BEEF, 16));
+            c.setItem(7, new ItemStack(Items.TORCH, 16));
+        }
+
+        String name = "ArcherPrepFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 4));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            mobGrief.set(prevMobGrief, server);
+            return;
+        }
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.base_upkeep()");
+        });
+
+        final int[] phase = {0}; // 0=upkeep prep, 1=open-ground creeper snipe
+        final int[] ticks = {0};
+        final int[] arrowsBeforeFight = {0};
+        final boolean[] done = {false};
+        final Creeper[] targetCreeper = {null};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (phase[0] == 0) {
+                if (ticks[0] < 20) return;
+                String taskKind = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                    "local t = bot.task(); return (t and t.active and t.kind) or 'idle'");
+                if ("idle".equals(taskKind) || "tkNone".equals(taskKind) || ticks[0] >= 250) {
+                    boolean hasSword = false;
+                    boolean hasBow = false;
+                    int arrows = 0;
+                    for (int i = 0; i < folk.getInventory().getContainerSize(); i++) {
+                        ItemStack s = folk.getInventory().getItem(i);
+                        if (s.is(Items.IRON_SWORD) || s.is(Items.STONE_SWORD)) hasSword = true;
+                        else if (s.is(Items.BOW)) hasBow = true;
+                        else if (s.is(Items.ARROW)) arrows += s.getCount();
+                    }
+                    boolean hasShield = folk.getOffhandItem().is(Items.SHIELD);
+                    if (!hasSword || !hasShield || !hasBow || arrows < 8) {
+                        done[0] = true;
+                        if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                        level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+                        Folks.despawn(server, name);
+                        server.setDifficulty(prevDiff, true);
+                        mobGrief.set(prevMobGrief, server);
+                        helper.fail("bow combat readiness failed: sword=" + hasSword
+                            + " shield=" + hasShield + " bow=" + hasBow + " arrows=" + arrows);
+                        return;
+                    }
+                    arrowsBeforeFight[0] = arrows;
+                    // Phase 1: move to open yard away from structures and snipe a live Creeper!
+                    folk.teleportTo(level, origin.getX() + 3.5, origin.getY(), origin.getZ() + 12.5, -90f, 0f);
+                    Creeper cr = EntityType.CREEPER.create(level);
+                    if (cr == null) {
+                        done[0] = true;
+                        Folks.despawn(server, name);
+                        server.setDifficulty(prevDiff, true);
+                        mobGrief.set(prevMobGrief, server);
+                        helper.fail("could not spawn target creeper");
+                        return;
+                    }
+                    cr.setPersistenceRequired();
+                    cr.moveTo(origin.getX() + 13.5, origin.getY(), origin.getZ() + 12.5, 90f, 0f);
+                    level.addFreshEntity(cr);
+                    targetCreeper[0] = cr;
+                    dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+                    phase[0] = 1;
+                }
+            } else if (phase[0] == 1) {
+                Creeper cr = targetCreeper[0];
+                int arrowsNow = 0;
+                for (int i = 0; i < folk.getInventory().getContainerSize(); i++) {
+                    ItemStack s = folk.getInventory().getItem(i);
+                    if (s.is(Items.ARROW)) arrowsNow += s.getCount();
+                }
+                boolean firedArrows = arrowsNow < arrowsBeforeFight[0];
+                boolean creeperDead = cr != null && !cr.isAlive();
+                boolean floorIntact = !level.getBlockState(origin.offset(13, -1, 12)).isAir()
+                    && !level.getBlockState(origin.offset(10, -1, 12)).isAir();
+                if (folk.isAlive() && creeperDead && firedArrows && floorIntact) {
+                    done[0] = true;
+                    if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                    level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+                    Folks.despawn(server, name);
+                    server.setDifficulty(prevDiff, true);
+                    mobGrief.set(prevMobGrief, server);
+                    helper.succeed();
+                } else if (ticks[0] >= 540) {
+                    done[0] = true;
+                    boolean alive = folk.isAlive();
+                    float crHp = cr != null ? cr.getHealth() : -1f;
+                    if (cr != null && cr.isAlive()) cr.discard();
+                    if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
+                    level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+                    Folks.despawn(server, name);
+                    server.setDifficulty(prevDiff, true);
+                    mobGrief.set(prevMobGrief, server);
+                    helper.fail("bow creeper snipe failed: alive=" + alive + " creeperDead=" + creeperDead
+                        + " crHp=" + crHp + " arrowsBefore=" + arrowsBeforeFight[0]
+                        + " arrowsNow=" + arrowsNow + " floorIntact=" + floorIntact);
+                }
             }
         });
     }

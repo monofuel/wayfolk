@@ -156,7 +156,7 @@ proc chooseSafeRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
     (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
   ]
   if view.safeDirMask != 0'u8:
-    var bestDot = 0.15  # Only take grid-safe directions that genuinely move away from the threat.
+    var bestDot = 0.15  # Prefer grid-safe directions moving cleanly away from the threat.
     var bestX = dx
     var bestZ = dz
     for i, d in compassDirs:
@@ -168,7 +168,35 @@ proc chooseSafeRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
         bestZ = d[1]
     if bestDot > 0.15:
       return radToDeg(arctan2(-bestX, bestZ)).float32
+    # Narrow cave tunnel or dead end behind us: peel down an open side/L-turn corridor instead of faceplanting into a wall!
+    var corrDot = -0.35
+    for i, d in compassDirs:
+      if (view.safeDirMask and (1'u8 shl i)) == 0'u8: continue
+      let score = d[0] * dx + d[1] * dz
+      if score > corrDot:
+        corrDot = score
+        bestX = d[0]
+        bestZ = d[1]
+    if corrDot > -0.35:
+      return radToDeg(arctan2(-bestX, bestZ)).float32
   radToDeg(arctan2(-dx, dz)).float32
+
+proc hasOpenEscapeDir(view: ActorView, wantX, wantZ: float64): bool =
+  ## True when at least one grid-safe direction moves away from or perpendicular to a threat (not dead-ended).
+  if view.safeDirMask == 0'u8: return false
+  let norm = hypot(wantX, wantZ)
+  if norm < 0.05: return true
+  let dx = wantX / norm
+  let dz = wantZ / norm
+  const compassDirs = [
+    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+  ]
+  for i, d in compassDirs:
+    if (view.safeDirMask and (1'u8 shl i)) == 0'u8: continue
+    if d[0] * dx + d[1] * dz >= -0.25:
+      return true
+  false
 
 proc startCombat*(task: var BotTask, view: ActorView, recipient = "") =
   ## Start active hostile defense, creeper-safe kiting, or gear-aware shelter/tactical retreat.
@@ -818,7 +846,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         return
       task.combatPhase = cbLowerShield
       return
-    if view.threatCreeperSwelling and liveDist <= 4.5 and (view.blocked or task.combatRetreatTicks >= 12) and
+    let corneredInTunnel = view.blocked or not hasOpenEscapeDir(view, awayX, awayZ)
+    if view.threatCreeperSwelling and liveDist <= 5.2 and (corneredInTunnel or task.combatRetreatTicks >= 12) and
         view.hasShieldOffhand and not task.combatShieldCooldown:
       aimAt(view, cx, cy, cz, input)
       task.combatPhase = cbRaiseShield
@@ -992,6 +1021,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "attackEntity", payload: $req, radius: 0))
 
   of cbShootBow:
+    if not hasBowAndArrows(view):
+      task.combatHasBow = false
+      task.combatPhase = cbPoll
+      return
     let t = task.combatTarget
     aimAt(view, t.x, targetAimY(t), t.z, input)
     let req = %*{"id": t.id, "charge": 20}

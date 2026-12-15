@@ -54,7 +54,7 @@ public final class WayfolkDemoTests {
                 boolean rim = (dx == -3 || dx == width + 2 || dz == -3 || dz == depth + 2);
                 if (rim) {
                     // Seal random underground lava/water aquifers at Y=-58 so they never flood the test arena.
-                    for (int dy = -1; dy <= 7; dy++) {
+                    for (int dy = -2; dy <= 8; dy++) {
                         BlockPos p = origin.offset(dx, dy, dz);
                         var st = level.getBlockState(p);
                         if (!st.getFluidState().isEmpty() || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
@@ -63,16 +63,26 @@ public final class WayfolkDemoTests {
                     }
                     continue;
                 }
+                BlockPos subFloor = origin.offset(dx, -2, dz);
+                if (!level.getBlockState(subFloor).getFluidState().isEmpty()) {
+                    level.setBlock(subFloor, Blocks.STONE.defaultBlockState(), 3);
+                }
                 level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 for (int dy = 0; dy < 7; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                // Stabilize random underground world-gen gravel/sand veins and aquifers at dy=7.
-                BlockPos capPos = origin.offset(dx, 7, dz);
-                var capState = level.getBlockState(capPos);
-                if (!capState.getFluidState().isEmpty()
-                        || capState.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(capPos, Blocks.STONE.defaultBlockState(), 3);
+                // Stabilize random underground world-gen gravel/sand veins and aquifers overhead.
+                boolean overheadHazard = false;
+                for (int dy = 7; dy <= 10; dy++) {
+                    var capState = level.getBlockState(origin.offset(dx, dy, dz));
+                    if (!capState.getFluidState().isEmpty()
+                            || capState.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                        overheadHazard = true;
+                        break;
+                    }
+                }
+                if (overheadHazard) {
+                    level.setBlock(origin.offset(dx, 7, dz), Blocks.STONE.defaultBlockState(), 3);
                 }
             }
         }

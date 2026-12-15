@@ -21,6 +21,9 @@ const
   UpkeepIronArmorReserve = 4
   UpkeepFoodReserve = 4
   UpkeepTorchReserve = 4
+  UpkeepArrowReserve = 4
+  UpkeepFlintReserve = 2
+  UpkeepFeatherReserve = 2
 
 proc upkeepArmorTier(item: string): int =
   ## Material tier for worn/carried armor (0=none, 1=leather, 2=gold/chain, 3=iron/turtle, 4=diamond, 5=netherite).
@@ -567,6 +570,52 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     if curTorches < 8:
       if pullWithReserve("torch", 16 - curTorches, UpkeepTorchReserve) > 0:
         inc kitItemsAdded
+
+    # 5f. Ranged combat kit: withdraw or craft a bow (string + sticks) and stock arrows (withdraw or craft flint+stick+feather).
+    var haveBow = view.countCarried("bow") > 0
+    if not haveBow:
+      if pullWithReserve("bow", 1, 0) > 0:
+        haveBow = true
+        inc kitItemsAdded
+      else:
+        var carryString = view.countCarried("string")
+        if carryString + totalInChests("string") >= 3 and ensureSticks(3):
+          if carryString < 3:
+            carryString += pullWithReserve("string", 3 - carryString, 0)
+          if carryString >= 3:
+            carryString -= 3
+            carrySticks -= 3
+            task.craftQueue.add ("bow", 1)
+            haveBow = true
+            inc kitItemsAdded
+    if haveBow:
+      var curArrows = view.countCarried("arrow")
+      if curArrows < 16:
+        let pulledArrows = pullWithReserve("arrow", 32 - curArrows, UpkeepArrowReserve)
+        if pulledArrows > 0:
+          curArrows += pulledArrows
+          inc kitItemsAdded
+      if curArrows < 16:
+        var carryFlint = view.countCarried("flint")
+        var carryFeather = view.countCarried("feather")
+        let flintRes = if totalInChests("flint") > 4: UpkeepFlintReserve else: 0
+        let featherRes = if totalInChests("feather") > 4: UpkeepFeatherReserve else: 0
+        let maxFlint = carryFlint + max(0, totalInChests("flint") - flintRes)
+        let maxFeather = carryFeather + max(0, totalInChests("feather") - featherRes)
+        let wantBatches = min(4, (16 - curArrows + 3) div 4)
+        let craftBatches = min(wantBatches, min(maxFlint, maxFeather))
+        if craftBatches > 0 and ensureSticks(craftBatches):
+          if carryFlint < craftBatches:
+            carryFlint += pullWithReserve("flint", craftBatches - carryFlint, flintRes)
+          if carryFeather < craftBatches:
+            carryFeather += pullWithReserve("feather", craftBatches - carryFeather, featherRes)
+          let actualBatches = min(craftBatches, min(carryFlint, min(carryFeather, carrySticks)))
+          if actualBatches > 0:
+            carryFlint -= actualBatches
+            carryFeather -= actualBatches
+            carrySticks -= actualBatches
+            task.craftQueue.add ("arrow", actualBatches)
+            inc kitItemsAdded
 
     if kitItemsAdded > 0:
       task.upkeepCraftPurpose = "combat kit"

@@ -916,7 +916,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let insideFootprint =
       view.x >= task.origin.x.float64 - 0.1 and view.x <= (task.origin.x + task.blueprint.width).float64 + 0.1 and
       view.z >= task.origin.z.float64 - 0.1 and view.z <= (task.origin.z + task.blueprint.depth).float64 + 0.1
-    let mustStepOut = insideFootprint and cell.item.endsWith("_door")
+    let mustStepOut = insideFootprint and cell.item.endsWith("_door") and task.blueprint.depth >= 5
     if dist <= 4.1 and not feetInside and not mustStepOut:
       task.buildPhase = bsPlaceBlock
       return

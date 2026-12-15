@@ -802,6 +802,14 @@ proc runFolk(folk: Folk, playerCount: int) =
         folk.task.pickupTicks = min(folk.task.pickupTicks, 20)
         folk.task.nav = NavState()
         folk.task.clearCells.setLen(0)
+      elif folk.task.kind in [tkMineResource, tkDwarvenHall]:
+        folk.task.nav = NavState()
+        folk.task.chopTicks = 0
+        if folk.task.kind == tkMineResource:
+          if folk.task.minePhase == mnMine:
+            folk.task.minePhase = mnWalk
+          elif folk.task.minePhase == mnShaftDig:
+            folk.task.minePhase = mnShaftCheck
       folks.setStatus(folk.name, folk.task.status)
       log(folk.name & ": resumed " & $folk.task.kind & " (" & doneMsg & ")")
     else:
