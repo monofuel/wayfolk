@@ -4,7 +4,7 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a survival building or creative landmark on a flat open spot avoiding existing buildings, trees, and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall, enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and water (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, enlarge, wall off, or add a door to an EXISTING house—that would build a second separate house; instead use run_lua to modify the existing structure in-place, or tell the player and ask before building a separate new large_house. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall, enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
   place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
@@ -1111,14 +1111,21 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
   if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
   if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
+  if (not me.nonOverworld) and (me.y or 64) < 52 then
+    phys[#phys + 1] = string.format("DEEP UNDERGROUND (Y=%.0f, below the surface—NOT at the surface base)", me.y or 0)
+  end
   local physLine = string.format(" Physical status: health=%.0f/20%s.",
-    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on dry land")
+    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on surface dry land")
   local speakerLine = ""
   if p then
     local sdx, sdy, sdz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
     local sdist = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
-    speakerLine = string.format(" %s is at (%.1f, %.1f, %.1f), %.0f blocks away (when %s says 'here' or 'this', they mean their location, not yours).",
-      sender, p.x or 0, p.y or 0, p.z or 0, sdist, sender)
+    local vertNote = ""
+    if math.abs(sdy) >= 6 then
+      vertNote = string.format(", %.0f blocks %s you", math.abs(sdy), sdy > 0 and "ABOVE" or "BELOW")
+    end
+    speakerLine = string.format(" %s is at (%.1f, %.1f, %.1f), %.0f blocks away%s (when %s says 'here' or 'this', they mean their location, not yours).",
+      sender, p.x or 0, p.y or 0, p.z or 0, sdist, vertNote, sender)
   end
   local lmSummary = ""
   local lms = getLandmarks()
@@ -1141,6 +1148,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     "Never assume a crop farm, furnace, Nether portal, or vault already exists unless you actually built, verified, or remembered it—just say you haven't built one yet if unsure. " ..
     "Early-game survival basics: make your own tools as needed (wooden_pickaxe, wooden_axe, wooden_shovel, wooden_hoe, or stone upgrades) via craft_item with destination='self' instead of waiting for the player; mine_resource('cobblestone') auto-crafts a wooden_pickaxe and digs down to stone; smelt logs into charcoal using logs or planks as fuel (smelt_item('charcoal') auto-bootstraps a furnace), then craft torches from charcoal+sticks; for craft_item set destination='self' to keep tools, destination='place' to place chests/tables/furnaces, or destination='chest' to store in the base chest. " ..
     "Players and bots are 1 block wide by 2 blocks tall: any doorway or room needs at least 1x2 clear air above the floor (3 blocks of interior height is best), and never place a new building on top of crops or farmland. " ..
+    "Never use build_building to 'expand' or 'make an existing house bigger'—build_building always builds a brand-new separate structure; to edit/enlarge/mob-proof an existing house in place, use run_lua at its actual coordinates or ask first before building a new large_house. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
     speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary, sender, sender, sender, sender

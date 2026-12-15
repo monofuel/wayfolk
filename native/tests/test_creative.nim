@@ -168,7 +168,7 @@ block earlySurvivalAndSttPayloads:
   doAssert "1 block wide and" in dimRes["facts"][0]["fact"].getStr
   doAssert "2 blocks tall" in dimRes["facts"][0]["fact"].getStr
 
-  # 7. House blueprint has 3-block interior headroom (height 6) and a clear 1x2 doorway.
+  # 7. House & large_house blueprints have 3-block interior headroom (height 6) and a clear 1x2 doorway.
   let houseBp = resolveBlueprint("house", "oak")
   doAssert houseBp.height == 6
   var hasDoor = false
@@ -177,6 +177,10 @@ block earlySurvivalAndSttPayloads:
     if c.dx == 2 and c.dz == 0 and c.dy == 1 and c.item == "oak_door": hasDoor = true
     if c.dx == 2 and c.dz == 0 and c.dy == 2: blockedUpperDoorway = true
   doAssert hasDoor and not blockedUpperDoorway
+  let bigHouseBp = resolveBlueprint("large_house", "oak")
+  doAssert bigHouseBp.width == 7 and bigHouseBp.depth == 7 and bigHouseBp.height == 6
+  doAssert materialCounts(bigHouseBp).getOrDefault("oak_door") == 1
+  doAssert materialCounts(bigHouseBp).getOrDefault("chest") == 2
 
   # 8. Builder site-picker refuses to crush farmland instead of falling back onto crops.
   var farmBuild: BotTask

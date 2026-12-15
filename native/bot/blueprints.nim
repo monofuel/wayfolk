@@ -71,6 +71,53 @@ proc houseBlueprint*(wood = "oak"): Blueprint =
   result.addCell(2, 1, 3, "torch")
   result.sortBlueprint()
 
+proc largeHouseBlueprint*(wood = "oak"): Blueprint =
+  ## Build a 7x6x7 fully enclosed mob-proof survival cabin with 3-block headroom, door, fence windows, stations, and torches.
+  let planks = wood & "_planks"
+  let log = wood & "_log"
+  let door = wood & "_door"
+  let fence = wood & "_fence"
+  result = Blueprint(name: "large_house", width: 7, height: 6, depth: 7)
+  # Floor (dy = 0)
+  for dx in 0..6:
+    for dz in 0..6:
+      result.addCell(dx, 0, dz, planks)
+  # Enclosed walls (dy = 1..3) with log corners, 1x2 front doorway at (3, 1..2, 0), and mob-proof fence windows at dy=2
+  for dy in 1..3:
+    for dx in 0..6:
+      for dz in 0..6:
+        let edge = dx == 0 or dx == 6 or dz == 0 or dz == 6
+        if not edge: continue
+        if dz == 0 and dx == 3 and dy in 1..2: continue # 1x2 doorway
+        let isCorner = (dx == 0 or dx == 6) and (dz == 0 or dz == 6)
+        let isWindow = dy == 2 and (
+          ((dx == 0 or dx == 6) and dz in [2, 4]) or
+          (dz == 6 and dx in [2, 4]) or
+          (dz == 0 and dx in [1, 5])
+        )
+        if isWindow:
+          result.addCell(dx, dy, dz, fence)
+        else:
+          result.addCell(dx, dy, dz, if isCorner: log else: planks)
+  # Front door (occupies dy=1..2)
+  result.addCell(3, 1, 0, door, "south")
+  # Roof deck (dy = 4) + peaked ridge cap (dy = 5)
+  for dx in 0..6:
+    for dz in 0..6:
+      result.addCell(dx, 4, dz, planks)
+  for dx in 1..5:
+    for dz in 1..5:
+      result.addCell(dx, 5, dz, planks)
+  # Interior stations along back wall + torches
+  result.addCell(2, 1, 5, "crafting_table")
+  result.addCell(3, 1, 5, "chest", "north")
+  result.addCell(4, 1, 5, "chest", "north")
+  result.addCell(5, 1, 5, "furnace", "north")
+  result.addCell(1, 1, 1, "torch")
+  result.addCell(5, 1, 1, "torch")
+  result.addCell(1, 1, 5, "torch")
+  result.sortBlueprint()
+
 proc craftingBuildingBlueprint*(wood = "oak"): Blueprint =
   ## Build a 5x5x5 timber-framed crafting workshop with log pillars, cobble hearth/chimney, peaked roof, and stations.
   let planks = wood & "_planks"
@@ -631,6 +678,8 @@ proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
     storageBuildingBlueprint(wood)
   elif "craft" in k or "workshop" in k or "smith" in k:
     craftingBuildingBlueprint(wood)
+  elif "large" in k or "big" in k or "cabin" in k or "mansion" in k or "expand" in k:
+    largeHouseBlueprint(wood)
   else:
     houseBlueprint(wood)
 
