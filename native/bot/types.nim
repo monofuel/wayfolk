@@ -141,7 +141,7 @@ type
     exPoll, exJumpWater, exPourBucket, exScoopBucket, exFindWater, exWalkWater, exDrinkFireRes, exEatFood
 
   LightBasePhase* = enum
-    lbScan, lbWalk, lbPlace
+    lbScan, lbWalk, lbPlace, lbWalkDoor, lbCloseDoor
 
   SignPhase* = enum
     sgCheckChests, sgWalkChest, sgWithdraw, sgFindTable, sgWalkTable, sgCraft,
@@ -158,13 +158,14 @@ type
   HostileEntry* = object
     id*: int
     kind*: string
-    x*, y*, z*, distance*: float64
-    visible*: bool
+    x*, y*, z*, distance*, height*: float64
+    visible*, baby*: bool
     swelling*, ranged*, axeWielder*, targetingMe*, neutral*: bool
 
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbDrinkMilk, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
-    cbDeflect, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow
+    cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
+    cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow
 
   SleepPhase* = enum
     slCheckSurvival, slFindBed, slWalkBed, slSleep, slWaitMorning
@@ -431,9 +432,11 @@ type
     combatFireballId*: int
     combatFireballDist*: float64
     combatPoisoned*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
-    combatShieldRaised*, combatHasBow*: bool
-    combatLastShotTick*, combatShieldTick*: int64
+    combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
+    combatLastShotTick*, combatShieldTick*, combatLastAttackTick*: int64
     combatCreeperBackoffTicks*: int
+    combatShelterChecked*, combatShelterDoorOpen*: bool
+    combatShelterDoor*, combatShelterInside*: Option[BlockPos]
     # Night-time bed sleeping
     sleepPhase*: SleepPhase
     sleepBedPos*: Option[BlockPos]
@@ -497,6 +500,9 @@ type
     lightIdx*: int
     lightPlaced*: int
     lightOpenDoors*: int
+    lightDoors*: seq[BlockPos]
+    lightDoorIdx*: int
+    lightClosedDoors*: int
     # Creative landmarks: sign plaques, minecart rails, and dwarven mining halls
     signPhase*: SignPhase
     signLines*: array[4, string]

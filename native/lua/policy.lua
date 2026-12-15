@@ -1987,7 +1987,7 @@ function on_query(id, reply)
       end
       if idle or idleTaskActive then
         local trig = (h.type == "creeper") and 10.0 or 7.5
-        if h.attackable and (h.distance or 99) <= trig then
+        if h.attackable and (h.visible or h.type == "creeper") and (h.distance or 99) <= trig then
           idleTaskActive = false
           bot.defend()
           return
@@ -1995,7 +1995,7 @@ function on_query(id, reply)
       end
     end
   end
-  if idle and not me.nonOverworld and memory.get("base_intrusion_pending") and bot.count("torch") > 0 then
+  if idle and not me.nonOverworld and memory.get("base_intrusion_pending") then
     memory.set("base_intrusion_pending", nil)
     idleTaskActive = true
     idleCurrentChoice = "light_base"

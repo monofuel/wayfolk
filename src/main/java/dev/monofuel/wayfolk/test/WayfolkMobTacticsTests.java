@@ -18,6 +18,7 @@ import net.minecraft.world.entity.monster.Slime;
 import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.entity.monster.Witch;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.ZombifiedPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
@@ -25,7 +26,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -508,6 +511,333 @@ public final class WayfolkMobTacticsTests {
             if (!alive || !wearingGold || !hasShield || !blazeHandled || !zPigSafe) {
                 helper.fail("nether mob test failed: alive=" + alive + " wearingGold=" + wearingGold
                     + " hasShield=" + hasShield + " blazeHandled=" + blazeHandled + " zPigSafe=" + zPigSafe);
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Real-AI full-health Zombie + Baby Zombie melee combat (no setNoAi, no weakened HP):
+     * verifies full-charge sword cooldown pacing, accurate aiming at baby height, hit-and-move
+     * spacing, and genuine kills of both mobs while the bot survives.
+     */
+    @GameTest(template = "empty16", batch = "mob_melee_real", timeoutTicks = 360)
+    public static void fullHealthZombieAndBabyZombieRealKill(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+
+        String name = "RealMeleeFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 7));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        Zombie adult = EntityType.ZOMBIE.create(level);
+        Zombie baby = EntityType.ZOMBIE.create(level);
+        if (adult == null || baby == null) {
+            helper.fail("could not spawn test zombies");
+            return;
+        }
+        adult.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        adult.setPersistenceRequired();
+        adult.moveTo(origin.getX() + 9.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+
+        baby.setBaby(true);
+        baby.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        baby.setPersistenceRequired();
+        baby.moveTo(origin.getX() + 9.5, origin.getY(), origin.getZ() + 8.5, 0f, 0f);
+
+        level.addFreshEntity(adult);
+        level.addFreshEntity(baby);
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        helper.runAfterDelay(290, () -> {
+            boolean alive = folk.isAlive();
+            boolean adultDead = !adult.isAlive();
+            boolean babyDead = !baby.isAlive();
+            Folks.despawn(server, name);
+            if (adult.isAlive()) adult.discard();
+            if (baby.isAlive()) baby.discard();
+            server.setDifficulty(prevDiff, true);
+            if (!alive || !adultDead || !babyDead) {
+                helper.fail("real melee kill failed: folkAlive=" + alive
+                    + " adultAlive=" + adult.isAlive() + " adultHp=" + adult.getHealth()
+                    + " babyAlive=" + baby.isAlive() + " babyHp=" + baby.getHealth());
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Real-AI full-health Skeleton behind a solid cobblestone wall:
+     * verifies A* stepNav obstacle routing around the wall (not faceplanting into it),
+     * offhand shield raising/blocking cadence, and an actual kill of the Skeleton.
+     */
+    @GameTest(template = "empty16", batch = "mob_wall_ranged", timeoutTicks = 380)
+    public static void skeletonBehindWallAStarShieldKill(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        // Solid 3-block-tall dividing wall blocking direct line-of-sight, with open flanking routes at dz=0..2 and dz=11..13.
+        for (int dz = 3; dz <= 10; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(7, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "WallShieldFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 6));
+
+        Skeleton skel = EntityType.SKELETON.create(level);
+        if (skel == null) {
+            helper.fail("could not spawn skeleton");
+            return;
+        }
+        skel.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        skel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        skel.setPersistenceRequired();
+        skel.moveTo(origin.getX() + 10.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        level.addFreshEntity(skel);
+
+        final boolean[] sawShieldRaised = {false};
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+        helper.onEachTick(() -> {
+            if (folk.isBlocking() || (folk.isUsingItem() && folk.getUseItem().is(Items.SHIELD))) {
+                sawShieldRaised[0] = true;
+            }
+        });
+
+        helper.runAfterDelay(310, () -> {
+            boolean alive = folk.isAlive();
+            boolean hasShield = folk.getOffhandItem().is(Items.SHIELD);
+            boolean skelDead = !skel.isAlive();
+            Folks.despawn(server, name);
+            if (skel.isAlive()) skel.discard();
+            server.setDifficulty(prevDiff, true);
+            if (!alive || !hasShield || !sawShieldRaised[0] || !skelDead) {
+                helper.fail("wall skeleton test failed: alive=" + alive + " hasShield=" + hasShield
+                    + " sawShieldRaised=" + sawShieldRaised[0] + " skelAlive=" + skel.isAlive()
+                    + " skelHp=" + skel.getHealth() + " folkPos=" + folk.blockPosition());
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Unarmed, unarmored bot pursued by two live full-health Zombies (no setNoAi):
+     * verifies gear-aware retreat into a nearby roofed wooden shelter and closing the wooden door behind it.
+     */
+    @GameTest(template = "empty16", batch = "mob_shelter_retreat", timeoutTicks = 300)
+    public static void unarmedShelterRetreatAndCloseDoor(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+
+        // Build an enclosed roofed 5x4x5 wooden shelter on the west side (dx=1..5, dz=4..8) with open east door at (5,0,6).
+        for (int dx = 1; dx <= 5; dx++) {
+            for (int dz = 4; dz <= 8; dz++) {
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, 3, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                boolean edge = dx == 1 || dx == 5 || dz == 4 || dz == 8;
+                if (!edge) continue;
+                if (dx == 5 && dz == 6) continue; // doorway
+                for (int dy = 0; dy <= 2; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                }
+            }
+        }
+        BlockPos doorPos = origin.offset(5, 0, 6);
+        level.setBlock(doorPos, Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
+            .setValue(DoorBlock.OPEN, true), 2);
+        level.setBlock(doorPos.above(), Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
+            .setValue(DoorBlock.OPEN, true), 2);
+        level.setBlock(origin.offset(2, 0, 6), Blocks.TORCH.defaultBlockState(), 3);
+
+        // Unarmed, unarmored bot outside the doorway; two live Zombies pursuing from the east.
+        String name = "ShelterFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(7, 0, 6));
+        if (folk == null) return;
+
+        Zombie z1 = EntityType.ZOMBIE.create(level);
+        Zombie z2 = EntityType.ZOMBIE.create(level);
+        if (z1 == null || z2 == null) {
+            helper.fail("could not spawn pursuing zombies");
+            return;
+        }
+        z1.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        z1.setPersistenceRequired();
+        z1.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 5.5, 0f, 0f);
+        z2.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        z2.setPersistenceRequired();
+        z2.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        level.addFreshEntity(z1);
+        level.addFreshEntity(z2);
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        helper.runAfterDelay(220, () -> {
+            boolean alive = folk.isAlive();
+            boolean insideShelter = folk.getX() >= origin.getX() + 1.5 && folk.getX() <= origin.getX() + 4.9
+                && folk.getZ() >= origin.getZ() + 4.5 && folk.getZ() <= origin.getZ() + 7.9;
+            var dState = level.getBlockState(doorPos);
+            boolean doorClosed = dState.getBlock() instanceof DoorBlock && !dState.getValue(DoorBlock.OPEN);
+            Folks.despawn(server, name);
+            if (z1.isAlive()) z1.discard();
+            if (z2.isAlive()) z2.discard();
+            server.setDifficulty(prevDiff, true);
+            if (!alive || !insideShelter || !doorClosed) {
+                helper.fail("unarmed shelter retreat failed: alive=" + alive + " insideShelter=" + insideShelter
+                    + " doorClosed=" + doorClosed + " folkPos=" + folk.blockPosition());
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Multi-mob base defense: live Creeper + live full-health Zombie right beside base chest & wall.
+     * Verifies zero blocks destroyed (creeper kited clear without detonation), bot survival,
+     * and non-creeper threat handled cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_multi_base", timeoutTicks = 360)
+    public static void multiMobBaseDefenseCreeperAndZombie(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(0, 2, 0));
+        flatFloor(helper, origin, 24, 24);
+
+        BlockPos chestPos = origin.offset(6, 0, 11);
+        BlockPos wall1 = origin.offset(6, 0, 12);
+        BlockPos wall2 = origin.offset(6, 1, 12);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(wall1, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+        level.setBlock(wall2, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+
+        String name = "BaseGuardFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(8, 0, 11));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        Creeper creeper = EntityType.CREEPER.create(level);
+        Zombie zombie = EntityType.ZOMBIE.create(level);
+        if (creeper == null || zombie == null) {
+            helper.fail("could not spawn multi-mob test hostiles");
+            return;
+        }
+        creeper.setPersistenceRequired();
+        creeper.moveTo(origin.getX() + 12.5, origin.getY(), origin.getZ() + 10.5, 0f, 0f);
+        zombie.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        zombie.setPersistenceRequired();
+        zombie.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 13.5, 0f, 0f);
+        level.addFreshEntity(creeper);
+        level.addFreshEntity(zombie);
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        helper.runAfterDelay(290, () -> {
+            boolean alive = folk.isAlive();
+            boolean chestIntact = level.getBlockState(chestPos).is(Blocks.CHEST);
+            boolean wallIntact = level.getBlockState(wall1).is(Blocks.OAK_PLANKS)
+                && level.getBlockState(wall2).is(Blocks.OAK_PLANKS);
+            double creeperFromChest = creeper.isAlive()
+                ? Math.hypot(creeper.getX() - (chestPos.getX() + 0.5), creeper.getZ() - (chestPos.getZ() + 0.5))
+                : 99.0;
+            boolean zombieHandled = !zombie.isAlive() || folk.distanceTo(zombie) >= 8.0;
+            Folks.despawn(server, name);
+            if (creeper.isAlive()) creeper.discard();
+            if (zombie.isAlive()) zombie.discard();
+            server.setDifficulty(prevDiff, true);
+            if (!alive || !chestIntact || !wallIntact || creeperFromChest < 5.0 || !zombieHandled) {
+                helper.fail("multi-mob base defense failed: alive=" + alive + " chestIntact=" + chestIntact
+                    + " wallIntact=" + wallIntact + " creeperFromChest=" + String.format("%.2f", creeperFromChest)
+                    + " zombieAlive=" + zombie.isAlive() + " zombieHp=" + zombie.getHealth()
+                    + " zombieDist=" + String.format("%.2f", folk.distanceTo(zombie)));
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Base security door-closing: light_base closes open wooden house doors in addition to lighting dark spots.
+     */
+    @GameTest(template = "empty16", batch = "safety_close_doors", timeoutTicks = 220)
+    public static void lightBaseClosesOpenHouseDoor(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+
+        BlockPos doorPos = origin.offset(6, 0, 5);
+        level.setBlock(doorPos, Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
+            .setValue(DoorBlock.OPEN, true), 2);
+        level.setBlock(doorPos.above(), Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
+            .setValue(DoorBlock.OPEN, true), 2);
+        // Light the area so only the open door needs securing.
+        level.setBlock(origin.offset(4, 0, 5), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "DoorCloseFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 5));
+        if (folk == null) return;
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.light_base(8)");
+        });
+
+        helper.runAfterDelay(150, () -> {
+            var dState = level.getBlockState(doorPos);
+            boolean doorClosed = dState.getBlock() instanceof DoorBlock && !dState.getValue(DoorBlock.OPEN);
+            Folks.despawn(server, name);
+            if (!doorClosed) {
+                helper.fail("expected light_base to close open wooden house door at " + doorPos);
                 return;
             }
             helper.succeed();

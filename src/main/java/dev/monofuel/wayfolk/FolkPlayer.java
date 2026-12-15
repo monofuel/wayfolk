@@ -525,6 +525,20 @@ public class FolkPlayer extends ServerPlayer {
                             swing(InteractionHand.MAIN_HAND, true);
                         }
                     }
+                    case "closeDoor" -> {
+                        if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
+                            throw new IllegalArgumentException("door is missing");
+                        }
+                        if (state.is(net.minecraft.world.level.block.Blocks.IRON_DOOR)) {
+                            throw new IllegalArgumentException("iron door requires redstone");
+                        }
+                        if (state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                            BlockHitResult doorHit = target != null && target.getBlockPos().equals(pos)
+                                ? target : new BlockHitResult(pos.getCenter(), Direction.NORTH, pos, false);
+                            gameMode.useItemOn(this, level, getMainHandItem(), InteractionHand.MAIN_HAND, doorHit);
+                            swing(InteractionHand.MAIN_HAND, true);
+                        }
+                    }
                     case "setGate" -> {
                         if (!(state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock))
                             throw new IllegalArgumentException("the remembered gate is missing");

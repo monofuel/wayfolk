@@ -246,8 +246,31 @@ proc finishLightBase(task: var BotTask, ok: bool, msg: string) =
   task.ok = ok
   task.message = msg
 
+proc finishLightBaseSummary(task: var BotTask, ok: bool) =
+  ## Build an honest combined completion report for dark-spot lighting and door closing.
+  if task.lightPlaced > 0 and task.lightClosedDoors > 0:
+    finishLightBase(task, true, &"Placed {task.lightPlaced} torch(es) on dark base tiles and closed {task.lightClosedDoors} open door(s).")
+  elif task.lightPlaced > 0:
+    finishLightBase(task, true, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+  elif task.lightClosedDoors > 0:
+    finishLightBase(task, true, &"Closed {task.lightClosedDoors} open base door(s); no dark spots lit.")
+  elif task.lightSpots.len == 0:
+    finishLightBase(task, true, &"No dark blockLight=0 spots or open doors found within {task.lightRadius} blocks.")
+  else:
+    finishLightBase(task, ok, &"Found {task.lightSpots.len} dark spot(s) around base, but I have no torches.")
+
+proc advanceLightDoors(task: var BotTask, view: ActorView) =
+  ## Walk to the next open wooden base door to close it, or finish the audit cleanly.
+  if task.lightDoorIdx < task.lightDoors.len:
+    let dp = task.lightDoors[task.lightDoorIdx]
+    task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.8)
+    task.status = &"closing open base door {task.lightDoorIdx + 1}/{task.lightDoors.len}"
+    task.lightPhase = lbWalkDoor
+  else:
+    finishLightBaseSummary(task, task.lightPlaced > 0 or task.lightClosedDoors > 0 or task.lightSpots.len == 0)
+
 proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: string) =
-  ## Handle async host replies for base dark-spot lighting.
+  ## Handle async host replies for base dark-spot lighting and open-door closing.
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
@@ -255,26 +278,30 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
   case task.lightPhase
   of lbScan:
     task.lightSpots.setLen(0)
+    task.lightDoors.setLen(0)
     task.lightIdx = 0
+    task.lightDoorIdx = 0
     try:
       let doc = parseJson(reply)
       task.lightOpenDoors = doc{"openDoors"}.getInt(0)
       if doc{"spots"} != nil and doc["spots"].kind == JArray:
         for row in doc["spots"]:
           task.lightSpots.add (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+      if doc{"openDoorPositions"} != nil and doc["openDoorPositions"].kind == JArray:
+        for row in doc["openDoorPositions"]:
+          task.lightDoors.add (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
     except CatchableError:
       discard
-    if task.lightSpots.len == 0:
-      let doorNote = if task.lightOpenDoors > 0: &" ({task.lightOpenDoors} open door(s) spotted)" else: ""
-      finishLightBase(task, true, &"No dark blockLight=0 spots found within {task.lightRadius} blocks{doorNote}.")
+    if task.lightSpots.len > 0 and view.countCarried("torch") > 0:
+      let sp = task.lightSpots[0]
+      task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 3.2)
+      task.status = &"lighting dark spot 1/{task.lightSpots.len}"
+      task.lightPhase = lbWalk
       return
-    if view.countCarried("torch") <= 0:
-      finishLightBase(task, false, &"Found {task.lightSpots.len} dark spot(s) around base, but I have no torches.")
+    if task.lightDoors.len > 0:
+      advanceLightDoors(task, view)
       return
-    let sp = task.lightSpots[0]
-    task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 3.2)
-    task.status = &"lighting dark spot 1/{task.lightSpots.len}"
-    task.lightPhase = lbWalk
+    finishLightBaseSummary(task, task.lightSpots.len == 0)
 
   of lbPlace:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -282,24 +309,29 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
       inc task.lightPlaced
     inc task.lightIdx
     if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
-      let doorNote = if task.lightOpenDoors > 0: &"; noticed {task.lightOpenDoors} open door(s)" else: ""
-      finishLightBase(task, task.lightPlaced > 0,
-        &"Placed {task.lightPlaced} torch(es) on dark base tiles{doorNote}.")
+      advanceLightDoors(task, view)
       return
     let sp = task.lightSpots[task.lightIdx]
     task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 3.2)
     task.status = &"lighting dark spot {task.lightIdx + 1}/{task.lightSpots.len}"
     task.lightPhase = lbWalk
 
+  of lbCloseDoor:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      inc task.lightClosedDoors
+    inc task.lightDoorIdx
+    advanceLightDoors(task, view)
+
   else:
     discard
 
 proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
-  ## Advance the base dark-spot lighting audit by one tick.
+  ## Advance the base dark-spot lighting and open-door security audit by one tick.
   if task.waitingQueryId != 0: return
   if view.tick >= task.deadlineTick:
-    finishLightBase(task, task.lightPlaced > 0, &"Lit {task.lightPlaced} dark base spot(s) before timeout.")
+    finishLightBaseSummary(task, task.lightPlaced > 0 or task.lightClosedDoors > 0)
     return
 
   case task.lightPhase
@@ -308,7 +340,7 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of lbWalk:
     if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
-      finishLightBase(task, task.lightPlaced > 0, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+      advanceLightDoors(task, view)
       return
     let sp = task.lightSpots[task.lightIdx]
     let d = dist3(view.x, view.y + EyeHeight, view.z, sp.x.float64 + 0.5, sp.y.float64 + 0.5, sp.z.float64 + 0.5)
@@ -317,18 +349,39 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed:
       inc task.lightIdx
       if task.lightIdx >= task.lightSpots.len:
-        finishLightBase(task, task.lightPlaced > 0, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+        advanceLightDoors(task, view)
       else:
         let nextSp = task.lightSpots[task.lightIdx]
         task.nav = initNav(nextSp.x.float64 + 0.5, nextSp.y.float64, nextSp.z.float64 + 0.5, 3.2)
 
   of lbPlace:
     if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
-      finishLightBase(task, task.lightPlaced > 0, &"Placed {task.lightPlaced} torch(es) on dark base tiles.")
+      advanceLightDoors(task, view)
       return
     let sp = task.lightSpots[task.lightIdx]
     aimAt(view, sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": sp.x, "y": sp.y, "z": sp.z, "item": "torch"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of lbWalkDoor:
+    if task.lightDoorIdx >= task.lightDoors.len:
+      finishLightBaseSummary(task, task.lightPlaced > 0 or task.lightClosedDoors > 0)
+      return
+    let dp = task.lightDoors[task.lightDoorIdx]
+    let d = dist3(view.x, view.y + EyeHeight, view.z, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5)
+    if d <= 3.6 or stepNav(view, task.nav, input, outQuery):
+      task.lightPhase = lbCloseDoor
+    elif task.nav.failed:
+      inc task.lightDoorIdx
+      advanceLightDoors(task, view)
+
+  of lbCloseDoor:
+    if task.lightDoorIdx >= task.lightDoors.len:
+      finishLightBaseSummary(task, task.lightPlaced > 0 or task.lightClosedDoors > 0)
+      return
+    let dp = task.lightDoors[task.lightDoorIdx]
+    aimAt(view, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5, input)
+    let req = %*{"action": "closeDoor", "x": dp.x, "y": dp.y, "z": dp.z}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
 proc startEscapePit*(task: var BotTask, view: ActorView, recipient = "") =

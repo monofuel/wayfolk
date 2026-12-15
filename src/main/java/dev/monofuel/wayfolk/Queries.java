@@ -97,6 +97,8 @@ public final class Queries {
                     result=Survival.useWaterBucket(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("findDarkSpots")) {
                     result=Survival.findDarkSpots(folk, (int) q.getRadius());
+                } else if (folk != null && q.getKind().equals("findShelter")) {
+                    result=Survival.findShelter(folk, (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("locateVillage")) {
                     result=Survival.locateVillage(folk);
                 } else if (folk != null && q.getKind().equals("smithingUpgrade")) {

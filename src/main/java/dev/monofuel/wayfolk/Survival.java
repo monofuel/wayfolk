@@ -196,6 +196,8 @@ final class Survival {
             view.addProperty("type",BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath());
             view.addProperty("x",entity.getX()); view.addProperty("y",entity.getY()); view.addProperty("z",entity.getZ());
             view.addProperty("health",entity.getHealth());
+            view.addProperty("baby",entity.isBaby());
+            view.addProperty("height",entity.getBbHeight());
             view.addProperty("visible",folk.hasLineOfSight(entity));
             view.addProperty("attackable",isAttackable(folk,entity));
             view.addProperty("neutral",isNeutralNow(folk,entity));
@@ -582,6 +584,7 @@ final class Survival {
             if(folk.isUsingItem() || folk.getAttackStrengthScale(0)<0.9F) {
                 result.addProperty("performed",false);
                 result.addProperty("reason",folk.isUsingItem()?"using an item":"weapon recharging");
+                result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
             } else {
                 float before=target.getHealth();
                 folk.attack(target);
@@ -590,6 +593,7 @@ final class Survival {
                 result.addProperty("healthBefore",before);
                 result.addProperty("healthAfter",target.getHealth());
                 result.addProperty("alive",target.isAlive());
+                result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
             }
         } catch(RuntimeException error) {
             result.addProperty("ok",false);
@@ -1192,5 +1196,100 @@ final class Survival {
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
         }
         return result.toString();
+    }
+
+    /** Locate the nearest roofed wooden-door shelter with a hostile-free interior tile for tactical retreat. */
+    static String findShelter(FolkPlayer folk, int radius) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        try {
+            ServerLevel level = folk.serverLevel();
+            int r = Math.max(4, Math.min(20, radius <= 0 ? 16 : radius));
+            BlockPos center = folk.blockPosition();
+            var hostiles = level.getEntitiesOfClass(LivingEntity.class, folk.getBoundingBox().inflate(r + 4),
+                e -> e instanceof Enemy && e.isAlive() && isAttackable(folk, e));
+
+            BlockPos bestDoor = null;
+            BlockPos bestInside = null;
+            boolean bestOpen = false;
+            double bestScore = Double.MAX_VALUE;
+
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    for (int dy = -2; dy <= 3; dy++) {
+                        BlockPos pos = center.offset(dx, dy, dz);
+                        if (!level.hasChunkAt(pos)) continue;
+                        var state = level.getBlockState(pos);
+                        if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) continue;
+                        if (state.is(Blocks.IRON_DOOR)) continue;
+                        if (state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
+                                != net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER) continue;
+
+                        Direction facing = state.getValue(net.minecraft.world.level.block.DoorBlock.FACING);
+                        Direction[] axes = {facing, facing.getOpposite()};
+                        for (Direction inward : axes) {
+                            BlockPos step1 = pos.relative(inward);
+                            BlockPos step2 = step1.relative(inward);
+                            BlockPos inside = isRoofedWalkable(level, step2) ? step2
+                                : (isRoofedWalkable(level, step1) ? step1 : null);
+                            if (inside == null) continue;
+                            // Reject shelter if a hostile is already inside right next to that interior spot.
+                            boolean hostileInside = false;
+                            for (var h : hostiles) {
+                                if (h.distanceToSqr(inside.getX() + 0.5, inside.getY(), inside.getZ() + 0.5) < 9.0) {
+                                    hostileInside = true;
+                                    break;
+                                }
+                            }
+                            if (hostileInside) continue;
+                            double dist = folk.distanceToSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+                            if (dist < bestScore) {
+                                bestScore = dist;
+                                bestDoor = pos;
+                                bestInside = inside;
+                                bestOpen = state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN);
+                            }
+                        }
+                    }
+                }
+            }
+
+            result.addProperty("ok", true);
+            result.addProperty("found", bestDoor != null);
+            if (bestDoor != null && bestInside != null) {
+                JsonObject dObj = new JsonObject();
+                dObj.addProperty("x", bestDoor.getX());
+                dObj.addProperty("y", bestDoor.getY());
+                dObj.addProperty("z", bestDoor.getZ());
+                result.add("door", dObj);
+                JsonObject iObj = new JsonObject();
+                iObj.addProperty("x", bestInside.getX());
+                iObj.addProperty("y", bestInside.getY());
+                iObj.addProperty("z", bestInside.getZ());
+                result.add("inside", iObj);
+                result.addProperty("open", bestOpen);
+            }
+        } catch (RuntimeException error) {
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        }
+        return result.toString();
+    }
+
+    private static boolean isRoofedWalkable(ServerLevel level, BlockPos pos) {
+        if (!level.hasChunkAt(pos)) return false;
+        BlockPos below = pos.below();
+        if (!level.getBlockState(below).isFaceSturdy(level, below, Direction.UP)) return false;
+        if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) return false;
+        if (!level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()) return false;
+        if (!level.getFluidState(pos).isEmpty() || !level.getFluidState(below).isEmpty()) return false;
+        // Must have a solid roof overhead within 2..5 blocks so we only shelter inside an actual building.
+        for (int up = 2; up <= 5; up++) {
+            BlockPos ceiling = pos.above(up);
+            if (!level.getBlockState(ceiling).getCollisionShape(level, ceiling).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

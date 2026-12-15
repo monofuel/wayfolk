@@ -1,14 +1,14 @@
-## Survival hostile mob handling, per-mob combat tactics, and creeper-safe retreat (#14).
+## Survival hostile mob handling, per-mob combat tactics, gear-aware shelter retreat, and creeper-safe kiting (#14).
 ## Uses the Java Survival bridge (`survival`, `attackEntity`, `equipArmor`, `equipOffhand`,
-## `raiseShield`, `shootBow`, `drinkMilk`, `deflectProjectile`) with wiki-sourced tactics:
-## - Creepers: never melee near chests/builds; kite away >10-16 blocks, bow in open ground,
-##   or emergency shield if cornered.
-## - Ranged mobs (Skeleton/Stray/Pillager/Blaze): raise offhand shield while advancing or shoot bow.
-## - Axe mobs (Vindicator/Piglin Brute): avoid holding shield (axes disable it for 5s).
-## - Neutral mobs (Enderman/Zombified Piglin/daytime Spider/gold-armored Piglin): strict respect.
-## - Nether Piglins: auto-equip carried gold armor so they stay neutral.
-## - Ghasts: deflect nearby fireballs or shoot back with bow.
-## - Witches/Cave Spiders: prioritize Witch; drink carried milk bucket if poisoned/withered.
+## `raiseShield`, `shootBow`, `drinkMilk`, `deflectProjectile`, `findShelter`, `openDoor`, `closeDoor`):
+## - Proper vanilla weapon recharge (`attackCharge >= 0.9` + per-weapon cooldown ticks) and hit-and-move spacing.
+## - Real A* `stepNav` engagement around walls, fences, pillars, and doorways.
+## - Gear-aware retreat: unarmed or low-HP bots seek a nearby roofed shelter and close its door behind them,
+##   or sprint-kite away from live pursuers when no shelter is reachable.
+## - Ranged mobs (Skeleton/Stray/Pillager/Drowned/Blaze): shield block while closing, drop to land full-charge
+##   strikes, re-raise between swings (never holding shield against axe-wielding Vindicators/Piglin Brutes).
+## - Creepers: never melee near chests/builds; lure well clear of structures, bow in open ground, and keep
+##   handling secondary non-creeper threats without letting the creeper detonate.
 
 import
   std/[json, math, options, strformat, strutils],
@@ -17,7 +17,7 @@ import
 const
   Weapons = [
     "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
-    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe"
+    "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
   ]
   ArmorSuffixes = ["_helmet", "_chestplate", "_leggings", "_boots"]
   GoldArmor = ["golden_boots", "golden_helmet", "golden_leggings", "golden_chestplate"]
@@ -30,8 +30,8 @@ const
   ]
   RetreatHealth = 8.0
   CreeperDangerDist = 9.5
-  CreeperSafeDist = 11.5
-  EngageRadius = 14.0
+  CreeperSafeDist = 14.0
+  EngageRadius = 15.0
 
 proc findBestWeaponSlot(view: ActorView): int =
   ## Return inventory slot of the best carried melee weapon, or -1 if unarmed.
@@ -39,6 +39,27 @@ proc findBestWeaponSlot(view: ActorView): int =
     let s = view.findSlot(w)
     if s >= 0: return s
   -1
+
+proc weaponCooldownTicks(view: ActorView): int64 =
+  ## Return full vanilla 1.20.1 attack recharge duration (in game ticks) for the best carried/held weapon.
+  var held = ""
+  for e in view.inventory:
+    if e.slot == view.selectedSlot:
+      held = e.item
+      break
+  if held == "":
+    let s = findBestWeaponSlot(view)
+    if s >= 0:
+      for e in view.inventory:
+        if e.slot == s:
+          held = e.item
+          break
+  if held.endsWith("_sword"): 13
+  elif held in ["wooden_axe", "stone_axe"]: 25
+  elif held == "iron_axe": 23
+  elif held.endsWith("_axe"): 20
+  elif held == "trident": 19
+  else: 6
 
 proc hasCarriedArmor(view: ActorView): bool =
   ## Return true when carrying any armor piece in main inventory.
@@ -61,6 +82,10 @@ proc hasBowAndArrows(view: ActorView): bool =
     if view.findSlot(a) >= 0: return true
   false
 
+proc isArmedForCombat(view: ActorView): bool =
+  ## Return true when carrying a melee weapon or a bow with arrows.
+  findBestWeaponSlot(view) >= 0 or hasBowAndArrows(view)
+
 proc hasGoldenApple(view: ActorView): bool =
   ## Return true when carrying a golden apple or enchanted golden apple for emergencies.
   view.findSlot("golden_apple") >= 0 or view.findSlot("enchanted_golden_apple") >= 0
@@ -69,6 +94,16 @@ proc hasCarriedFood(view: ActorView): bool =
   ## Return true when carrying any safe edible food item.
   for f in SafeFoods:
     if view.findSlot(f) >= 0: return true
+  false
+
+proc targetAimY(t: HostileEntry): float64 =
+  ## Aim cleanly at center-mass for both tall mobs and tiny Baby Zombies.
+  let h = if t.height > 0.1: t.height else: (if t.baby: 0.98 else: 1.8)
+  t.y + max(0.45, h * 0.55)
+
+proc hasNonCreeperHostile(hostiles: seq[HostileEntry]): bool =
+  for h in hostiles:
+    if h.kind != "creeper": return true
   false
 
 proc chooseSafeRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
@@ -105,7 +140,7 @@ proc chooseSafeRetreatYaw(view: ActorView, wantX, wantZ: float64): float32 =
   radToDeg(arctan2(-dx, dz)).float32
 
 proc startCombat*(task: var BotTask, view: ActorView, recipient = "") =
-  ## Start active hostile defense / creeper-safe kiting / tactical retreat.
+  ## Start active hostile defense, creeper-safe kiting, or gear-aware shelter/tactical retreat.
   let urgentCreeper = view.threatCreeperSwelling or (view.threatCreeper and view.threatDist <= 7.5'f32)
   let initialPhase =
     if urgentCreeper: cbKiteCreeper
@@ -120,6 +155,7 @@ proc startCombat*(task: var BotTask, view: ActorView, recipient = "") =
       y: view.y,
       z: view.z + view.threatDz.float64,
       distance: view.threatDist.float64,
+      height: 1.7,
       swelling: view.threatCreeperSwelling
     )
   task = BotTask(
@@ -137,6 +173,9 @@ proc startCombat*(task: var BotTask, view: ActorView, recipient = "") =
     combatHits: 0,
     combatHasBow: hasBowAndArrows(view),
     combatHasPiglin: view.nonOverworld,
+    combatUnarmed: not isArmedForCombat(view),
+    combatLastAttackTick: view.tick - 30,
+    combatShelterChecked: false,
     replyRecipient: recipient
   )
 
@@ -147,12 +186,21 @@ proc finishCombat(task: var BotTask, ok: bool, msg: string) =
   task.message = msg
 
 proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry =
-  ## Prioritize swelling creepers, close creepers, witches, then nearest attackable hostile.
+  ## Prioritize swelling or dangerously close creepers, creepers near base structures,
+  ## then Witches and nearest non-creeper hostiles before distant open-ground creepers.
   for h in hostiles:
     if h.kind == "creeper" and (h.swelling or h.distance <= CreeperDangerDist):
       return h
+  if view.nearStructure:
+    for h in hostiles:
+      if h.kind == "creeper" and h.distance <= 13.0:
+        return h
   for h in hostiles:
     if h.kind == "witch" and h.distance <= 12.0:
+      return h
+  # Prefer engaging non-creeper hostiles when any creeper is safely far in open ground.
+  for h in hostiles:
+    if h.kind != "creeper":
       return h
   hostiles[0]
 
@@ -222,6 +270,48 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.combatLastShotTick = view.tick
     task.combatPhase = cbPoll
 
+  of cbFindShelter:
+    var found = false
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"found"}.getBool():
+        let dObj = doc["door"]
+        let iObj = doc["inside"]
+        let dp: BlockPos = (dObj{"x"}.getInt(), dObj{"y"}.getInt(), dObj{"z"}.getInt())
+        let ip: BlockPos = (iObj{"x"}.getInt(), iObj{"y"}.getInt(), iObj{"z"}.getInt())
+        task.combatShelterDoor = some(dp)
+        task.combatShelterInside = some(ip)
+        task.combatShelterDoorOpen = doc{"open"}.getBool(false)
+        task.combatRetreatTicks = 0
+        if task.combatShelterDoorOpen:
+          task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.9)
+        else:
+          task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.2)
+        task.status = "retreating into nearby shelter"
+        task.combatPhase = cbWalkShelter
+        found = true
+    except CatchableError:
+      discard
+    if not found:
+      task.combatRetreatTicks = 0
+      task.status = if task.combatUnarmed: "retreating (unarmed)" else: &"retreating from {task.combatTarget.kind}"
+      task.combatPhase = cbRetreat
+
+  of cbOpenShelterDoor:
+    try:
+      if parseJson(reply){"ok"}.getBool():
+        task.combatShelterDoorOpen = true
+    except CatchableError:
+      discard
+    if task.combatShelterInside.isSome:
+      let ip = task.combatShelterInside.get()
+      task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.9)
+    task.combatPhase = cbWalkShelter
+
+  of cbCloseShelterDoor:
+    task.combatShelterDoorOpen = false
+    finishCombat(task, true, "Retreated inside a shelter and closed the door behind me.")
+
   of cbPoll:
     task.combatHostiles.setLen(0)
     task.combatFireballId = 0
@@ -259,7 +349,9 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             y: row{"y"}.getFloat(),
             z: row{"z"}.getFloat(),
             distance: dist,
+            height: row{"height"}.getFloat(1.8),
             visible: row{"visible"}.getBool(false),
+            baby: row{"baby"}.getBool(false),
             swelling: row{"swelling"}.getBool(false),
             ranged: row{"ranged"}.getBool(false),
             axeWielder: row{"axeWielder"}.getBool(false),
@@ -311,6 +403,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         finishCombat(task, true, "Drove off the nearby hostile mob.")
       elif task.combatCreeperBackoffTicks > 0:
         finishCombat(task, true, "Kept clear of the creeper without letting it detonate.")
+      elif task.combatRetreatTicks > 0:
+        finishCombat(task, true, "Retreated safely away from hostile mobs.")
       elif sawNeutralEnderman:
         finishCombat(task, true, "Left the neutral Enderman undisturbed.")
       else:
@@ -320,11 +414,12 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let target = pickBestTarget(task.combatHostiles, view)
     task.combatTarget = target
     task.combatHasBow = hasBowAndArrows(view)
+    task.combatUnarmed = not isArmedForCombat(view)
     var closeCount = 0
     for h in task.combatHostiles:
       if h.distance <= 7.5: inc closeCount
 
-    # 1. Creeper-safe policy: NEVER walk into a creeper for melee!
+    # 1. Creeper-safe policy: NEVER walk into a creeper for melee near structures or while swelling!
     if target.kind == "creeper":
       if target.swelling or target.distance <= CreeperDangerDist or view.nearStructure:
         task.combatRetreatTicks = 0
@@ -335,17 +430,33 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.status = "shooting creeper from safe distance"
         task.combatPhase = cbShootBow
         return
-      else:
-        # Unarmed/melee-only against a distant creeper: stay clear rather than walking into its fuse.
+      elif target.distance < CreeperSafeDist:
+        # Keep kiting until genuinely clear of creeper aggro range so we don't walk right back into it.
         task.combatRetreatTicks = 0
-        task.status = "keeping distance from creeper"
+        task.status = "luring creeper well clear"
         task.combatPhase = cbKiteCreeper
         return
+      elif not hasNonCreeperHostile(task.combatHostiles):
+        finishCombat(task, true, "Kept clear of the creeper without letting it detonate.")
+        return
 
-    # 2. Low health or outnumbered: tactical terrain-aware retreat.
-    if task.combatHealth <= RetreatHealth or closeCount >= 3:
+    # 2. Gear-aware retreat: unarmed, low health, or outnumbered -> shelter behind a closed door or sprint clear!
+    if task.combatUnarmed or task.combatHealth <= RetreatHealth or (closeCount >= 3 and task.combatHealth < 16.0):
+      if not task.combatShelterChecked:
+        task.combatShelterChecked = true
+        task.status = "looking for nearby shelter"
+        task.combatPhase = cbFindShelter
+        return
+      if task.combatShelterDoor.isSome and task.combatShelterInside.isSome:
+        let ip = task.combatShelterInside.get()
+        if dist2(view.x, view.z, ip.x.float64 + 0.5, ip.z.float64 + 0.5) <= 1.6 and abs(view.y - ip.y.float64) <= 1.5:
+          if task.combatShelterDoorOpen:
+            task.combatPhase = cbCloseShelterDoor
+          else:
+            finishCombat(task, true, "")
+          return
       task.combatRetreatTicks = 0
-      task.status = &"retreating from {target.kind}"
+      task.status = if task.combatUnarmed: &"retreating unarmed from {target.kind}" else: &"retreating from {target.kind}"
       task.combatPhase = cbRetreat
       return
 
@@ -357,44 +468,59 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.combatPhase = cbShootBow
         return
 
-    # 4. Axe wielders (Vindicator / Piglin Brute) disable shields — lower shield and strike/kite instead.
+    # 4. Axe wielders (Vindicator / Piglin Brute) disable shields — lower shield and strike/space instead.
     if target.axeWielder and (task.combatShieldRaised or view.shieldBlocking):
       task.combatPhase = cbLowerShield
       return
 
-    # 5. Ranged mobs (Skeleton/Stray/Pillager/Blaze/Witch): raise offhand shield while closing in!
+    # 5. Ranged mobs (Skeleton/Stray/Pillager/Drowned/Blaze/Witch): raise offhand shield while closing or recharging!
+    let cooldownReady = (view.tick - task.combatLastAttackTick >= weaponCooldownTicks(view)) and
+      task.combatAttackCharge >= 0.9
     if target.ranged and not target.axeWielder and view.hasShieldOffhand and
-        not task.combatShieldCooldown and not view.shieldBlocking and target.distance > 2.9:
+        not task.combatShieldCooldown and not view.shieldBlocking and
+        (target.distance > 2.9 or not target.visible or not cooldownReady):
       task.status = &"blocking {target.kind} with shield"
       task.combatPhase = cbRaiseShield
       return
 
-    # 6. Melee engagement.
+    # 6. Melee engagement (only enter cbAttack when within reach AND with actual line of sight).
     task.status = &"engaging {target.kind}"
     if target.distance <= 2.9 and target.visible:
       task.combatPhase = cbAttack
     else:
-      task.nav = initNav(target.x, target.y, target.z, 2.2)
+      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 1.5:
+        task.nav = initNav(target.x, target.y, target.z, 1.4)
       task.combatPhase = cbEngage
 
   of cbAttack:
+    var performed = false
+    var alive = true
     try:
       let doc = parseJson(reply)
+      task.combatAttackCharge = doc{"attackCharge"}.getFloat(0.0)
       if doc{"ok"}.getBool() and doc{"performed"}.getBool(false):
+        performed = true
         inc task.combatHits
-        if not doc{"alive"}.getBool(true):
+        task.combatLastAttackTick = view.tick
+        alive = doc{"alive"}.getBool(true)
+        if not alive:
           inc task.combatDefeated
     except CatchableError:
       discard
     task.netherLastPollTick = view.tick
-    task.combatPhase = cbPoll
+    # Immediately re-raise shield between swings against ranged threats while the weapon recharges!
+    if performed and alive and task.combatTarget.ranged and not task.combatTarget.axeWielder and
+        view.hasShieldOffhand and not task.combatShieldCooldown:
+      task.combatPhase = cbRaiseShield
+    else:
+      task.combatPhase = cbPoll
 
   else:
     discard
 
 proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
-  ## Step hostile combat, shield defense, creeper kiting, or tactical retreat by one tick.
+  ## Step hostile combat, shield defense, creeper kiting, or gear-aware shelter retreat by one tick.
   if task.waitingQueryId != 0: return
   if view.inWater: input.jump = true
   if view.tick >= task.deadlineTick:
@@ -406,12 +532,14 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       finishCombat(task, true, "Finished defending the area.")
     return
 
-  # Emergency 20 Hz reflex: if a creeper begins swelling at any point during combat, immediately kite away!
-  if view.threatCreeperSwelling and task.combatPhase notin [cbKiteCreeper, cbRaiseShield]:
+  # Emergency 20 Hz reflex: if a creeper begins swelling (or closes near base structures), immediately kite away!
+  let urgentCreeperNow = view.threatCreeperSwelling or
+    (view.threatCreeper and view.nearStructure and view.threatDist <= 6.5'f32)
+  if urgentCreeperNow and task.combatPhase notin [cbKiteCreeper, cbRaiseShield]:
     task.combatTarget = HostileEntry(
       id: view.threatId.int, kind: "creeper",
       x: view.x + view.threatDx.float64, y: view.y, z: view.z + view.threatDz.float64,
-      distance: view.threatDist.float64, swelling: true
+      distance: view.threatDist.float64, height: 1.7, swelling: view.threatCreeperSwelling
     )
     task.combatRetreatTicks = 0
     task.combatPhase = cbKiteCreeper
@@ -448,7 +576,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "eatFood", payload: $req, radius: 0))
 
   of cbRaiseShield:
-    aimAt(view, task.combatTarget.x, task.combatTarget.y + 1.0, task.combatTarget.z, input)
+    aimAt(view, task.combatTarget.x, targetAimY(task.combatTarget), task.combatTarget.z, input)
     let req = %*{"raise": true}
     outQuery = some(BotQueryReq(kind: "raiseShield", payload: $req, radius: 0))
 
@@ -459,6 +587,53 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
   of cbDeflect:
     let req = %*{"id": task.combatFireballId}
     outQuery = some(BotQueryReq(kind: "deflectProjectile", payload: $req, radius: 0))
+
+  of cbFindShelter:
+    outQuery = some(BotQueryReq(kind: "findShelter", payload: "", radius: 16))
+
+  of cbWalkShelter:
+    inc task.combatRetreatTicks
+    if task.combatShelterDoor.isNone or task.combatShelterInside.isNone:
+      task.combatPhase = cbRetreat
+      return
+    let dp = task.combatShelterDoor.get()
+    let ip = task.combatShelterInside.get()
+    let insideDist = dist2(view.x, view.z, ip.x.float64 + 0.5, ip.z.float64 + 0.5)
+    if insideDist <= 1.6 and abs(view.y - ip.y.float64) <= 1.5:
+      task.combatPhase = cbCloseShelterDoor
+      return
+    let doorDist = dist3(view.x, view.y + EyeHeight, view.z, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5)
+    if not task.combatShelterDoorOpen and doorDist <= 3.6:
+      task.combatPhase = cbOpenShelterDoor
+      return
+    if stepNav(view, task.nav, input, outQuery):
+      if insideDist <= 1.8:
+        task.combatPhase = cbCloseShelterDoor
+      else:
+        task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.8)
+    elif task.nav.failed or task.combatRetreatTicks > 110:
+      task.combatShelterDoor = none(BlockPos)
+      task.combatShelterInside = none(BlockPos)
+      task.combatRetreatTicks = 0
+      task.combatPhase = cbRetreat
+
+  of cbOpenShelterDoor:
+    if task.combatShelterDoor.isNone:
+      task.combatPhase = cbRetreat
+      return
+    let dp = task.combatShelterDoor.get()
+    aimAt(view, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5, input)
+    let req = %*{"action": "openDoor", "x": dp.x, "y": dp.y, "z": dp.z}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of cbCloseShelterDoor:
+    if task.combatShelterDoor.isNone:
+      finishCombat(task, true, "Retreated inside a shelter.")
+      return
+    let dp = task.combatShelterDoor.get()
+    aimAt(view, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5, input)
+    let req = %*{"action": "closeDoor", "x": dp.x, "y": dp.y, "z": dp.z}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of cbPoll:
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
@@ -510,16 +685,17 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if view.blocked and view.onGround:
       input.jump = true
 
-    if task.combatRetreatTicks >= 24:
-      if liveDist >= CreeperSafeDist and not view.threatCreeperSwelling:
-        if hasBowAndArrows(view) and not view.nearStructure:
+    if task.combatRetreatTicks >= 22:
+      if liveDist >= CreeperSafeDist and not view.threatCreeperSwelling and not view.nearStructure:
+        if hasBowAndArrows(view) or hasNonCreeperHostile(task.combatHostiles):
+          task.combatRetreatTicks = 0
           task.combatPhase = cbPoll
-        elif liveDist >= 13.5 or task.combatCreeperBackoffTicks >= 55:
+        elif liveDist >= 15.0 or task.combatCreeperBackoffTicks >= 70:
           finishCombat(task, true, "Kept clear of the creeper without letting it detonate.")
         else:
           task.combatRetreatTicks = 0
           task.combatPhase = cbPoll
-      elif task.combatRetreatTicks >= 40:
+      elif task.combatRetreatTicks >= 32:
         task.combatRetreatTicks = 0
         task.combatPhase = cbPoll
 
@@ -529,58 +705,111 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     var sumZ = 0.0
     var closeN = 0
     for h in task.combatHostiles:
-      if h.distance <= 8.5:
+      if h.distance <= 10.0:
         sumX += h.x
         sumZ += h.z
         inc closeN
-    let awayX = if closeN > 0: view.x - (sumX / closeN.float64) else: view.x - task.combatTarget.x
-    let awayZ = if closeN > 0: view.z - (sumZ / closeN.float64) else: view.z - task.combatTarget.z
+    var awayX = if closeN > 0: view.x - (sumX / closeN.float64) else: view.x - task.combatTarget.x
+    var awayZ = if closeN > 0: view.z - (sumZ / closeN.float64) else: view.z - task.combatTarget.z
+    # Blend in the 20 Hz live nearest threat vector so we always steer away from live moving pursuers.
+    if view.threatPresent:
+      let tn = hypot(view.threatDx.float64, view.threatDz.float64)
+      if tn > 0.05:
+        awayX = awayX * 0.4 + (-view.threatDx.float64 / tn) * 1.4
+        awayZ = awayZ * 0.4 + (-view.threatDz.float64 / tn) * 1.4
     input.yaw = chooseSafeRetreatYaw(view, awayX, awayZ)
     input.pitch = 0'f32
     input.forward = 1.0'f32
     input.sprint = true
     if view.blocked and view.onGround:
       input.jump = true
-    if task.combatRetreatTicks >= 35:
-      let d = dist2(view.x, view.z, task.combatTarget.x, task.combatTarget.z)
-      if d >= 8.5 and task.combatHealth <= RetreatHealth:
-        finishCombat(task, true, "Retreated safely away from nearby hostiles while low on health.")
-      else:
+    let liveDist = if view.threatPresent: view.threatDist.float64
+      else: dist2(view.x, view.z, task.combatTarget.x, task.combatTarget.z)
+    if task.combatRetreatTicks >= 30:
+      if liveDist >= 11.0 and (task.combatUnarmed or task.combatHealth <= RetreatHealth):
+        finishCombat(task, true,
+          if task.combatUnarmed: "Retreated safely from hostiles while unarmed."
+          else: "Retreated safely away from nearby hostiles while low on health.")
+      elif task.combatRetreatTicks >= 45:
+        task.combatRetreatTicks = 0
         task.combatPhase = cbPoll
 
   of cbEngage:
     let t = task.combatTarget
-    # Never stare directly at an Enderman's eyes unless already provoked; aim at torso.
-    aimAt(view, t.x, t.y + 0.9, t.z, input)
     let d = dist3(view.x, view.y, view.z, t.x, t.y, t.z)
     if t.kind == "creeper":
       task.combatPhase = cbKiteCreeper
       return
-    if d <= 2.8:
+    if d <= 2.85 and t.visible:
       task.combatPhase = cbAttack
-    else:
+      return
+
+    let needNav = (not t.visible) or view.blocked or d > 6.5
+    var directApproach = not needNav
+    if needNav:
+      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
+        task.nav = initNav(t.x, t.y, t.z, 1.4)
+      if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+        directApproach = true
+      else:
+        if view.shieldBlocking:
+          input.sprint = false
+        # When target is clearly visible and our A* heading isn't turning sharply around a wall corner,
+        # face the threat so offhand shield blocks incoming arrows while advancing.
+        if t.visible and not view.blocked:
+          let navYaw = input.yaw
+          var aimIn = input
+          aimAt(view, t.x, targetAimY(t), t.z, aimIn)
+          var diff = abs(aimIn.yaw - navYaw)
+          if diff > 180.0'f32: diff = 360.0'f32 - diff
+          if d <= 3.5 or (view.shieldBlocking and diff <= 55.0'f32):
+            input.yaw = aimIn.yaw
+            input.pitch = aimIn.pitch
+    if directApproach:
+      aimAt(view, t.x, targetAimY(t), t.z, input)
       input.forward = 1.0'f32
-      input.sprint = d > 4.0 and not view.shieldBlocking
+      input.sprint = d > 3.8 and not view.shieldBlocking
       if view.blocked and view.onGround:
         input.jump = true
-      if view.tick - task.netherLastPollTick >= 6:
-        task.netherLastPollTick = view.tick
-        task.combatPhase = cbPoll
+
+    if not task.nav.waitingPath and view.tick - task.netherLastPollTick >= 8:
+      task.netherLastPollTick = view.tick
+      task.combatPhase = cbPoll
 
   of cbAttack:
     let t = task.combatTarget
-    aimAt(view, t.x, t.y + 0.9, t.z, input)
+    aimAt(view, t.x, targetAimY(t), t.z, input)
     let d = dist3(view.x, view.y, view.z, t.x, t.y, t.z)
-    if d > 2.9:
+    if d > 2.95 or not t.visible:
       task.combatPhase = cbEngage
       return
-    if view.tick - task.netherLastPollTick < 4:
+
+    let ticksSince = view.tick - task.combatLastAttackTick
+    let needTicks = weaponCooldownTicks(view)
+    if ticksSince < needTicks or task.combatAttackCharge < 0.9:
+      # Wait for full weapon charge instead of spam-clicking weak swings!
+      # Keep shield raised against ranged mobs, or use hit-and-move spacing against melee/baby zombies.
+      if t.ranged and not t.axeWielder and view.hasShieldOffhand and
+          not task.combatShieldCooldown and not view.shieldBlocking:
+        task.combatPhase = cbRaiseShield
+        return
+      let idealMin = if t.baby: 2.45 else: 2.15
+      if d < idealMin:
+        input.forward = -0.85'f32
+        input.strafe = if (task.combatHits mod 2) == 0: 0.45'f32 else: -0.45'f32
+      elif d > 2.75:
+        input.forward = 0.45'f32
+      # Refresh live attackCharge and moving target coordinates (crucial against fast Baby Zombies).
+      if view.tick - task.netherLastPollTick >= 6 or (ticksSince >= needTicks and view.tick - task.netherLastPollTick >= 2):
+        task.netherLastPollTick = view.tick
+        task.combatPhase = cbPoll
       return
+
     let req = %*{"id": t.id}
     outQuery = some(BotQueryReq(kind: "attackEntity", payload: $req, radius: 0))
 
   of cbShootBow:
     let t = task.combatTarget
-    aimAt(view, t.x, t.y + 1.1, t.z, input)
+    aimAt(view, t.x, targetAimY(t), t.z, input)
     let req = %*{"id": t.id, "charge": 20}
     outQuery = some(BotQueryReq(kind: "shootBow", payload: $req, radius: 0))
