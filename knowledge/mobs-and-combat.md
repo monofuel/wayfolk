@@ -54,10 +54,11 @@ Always sleep at dusk or during thunderstorms in the Overworld to skip night spaw
 - **Spiders:** Neutral in bright daylight unless already aggroed; 2 blocks wide × 1 block tall and climb vertical walls (defeat with roofs or 1-block outward overhang lips).
 - **Cave Spiders:** Always hostile, tiny `0.7 × 0.5` hitbox (fit through 1×1 openings), and inflict **Poison** on Normal/Hard. Aim low (`y + ~0.3`), maintain hit-and-backpedal spacing (`~2.45` blocks), drink `milk_bucket` immediately if poisoned, or eat high-saturation food to out-heal.
 
-### Evokers, Vexes, and Vindicators (Illagers)
-- **Evokers:** Highest non-creeper priority—kill the Evoker **before** wasting swings on summoned Vexes. Evoker Fangs bypass shields, so sprint in and strafe sideways lightly to dodge fang lines instead of holding shield.
-- **Vexes:** Small (`0.8` tall), flying, and clip through walls—track directly when visible and strike on approach.
-- **Vindicators:** Wield iron axes that **disable a raised shield for 5 seconds (100 ticks)**. Lower shield against axe-wielders; use bow or full-charge melee hit-and-move spacing.
+### Evokers, Vexes, Vindicators, Pillagers, and Ravagers (Illagers & Village Defense)
+- **Friendly-fire & Village defense:** Never target or clip Villagers, neutral Iron Golems, tamed pets, or players. Suppress sword sweep cleave (using single-target sprint strikes) when an ally is adjacent so rescuing a Villager never aggros the Iron Golem; check bow line-of-fire (`bowBlockedByAlly`) and flank or switch to safe melee instead of shooting through an ally. Prioritize hostiles actively attacking Villagers (`targetingVillager`) right after urgent creepers.
+- **Evokers & Vexes:** Kill the Evoker before tunneling on summoned Vexes; Evoker Fangs bypass shields, so sprint in and strafe lightly. Track small flying Vexes directly on approach.
+- **Vindicators & Pillagers:** Vindicator iron axes disable raised shields for 5 seconds—lower shield and use bow or full-charge melee spacing. Pillager crossbows are blockable ranged threats—advance behind shield or counter-fire with bow.
+- **Ravagers:** Wide hitbox, 100 HP, heavy knockback, and 50% chance to stun raised shields—prefer bow kiting (`>= 4.5` blocks) when carrying arrows, or shield-block + full-charge counter-strikes with cliff/lava-safe spacing (`~2.95` blocks).
 
 ### Endermen and Slimes
 - **Endermen:** Neutral unless stared at (crosshair on eyes `y+2.55`) or hit; keep gaze down at torso/legs (`y+1.0`) and leave unprovoked Endermen undisturbed. Never shoot Endermen with a bow—they teleport away from projectiles. When provoked, prefer fighting from under a nearby 2-block-high roof (`maxRoofHeight=2`, since Endermen are 2.9 blocks tall) or standing in water, landing full-charge melee swings at torso height.

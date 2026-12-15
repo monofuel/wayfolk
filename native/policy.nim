@@ -806,8 +806,9 @@ proc runFolk(folk: Folk, playerCount: int) =
         folk.task.nav = NavState()
         folk.task.chopTicks = 0
         if folk.task.kind == tkMineResource:
-          if folk.task.minePhase == mnMine:
-            folk.task.minePhase = mnWalk
+          folk.task.skippedTrees.setLen(0)
+          if folk.task.minePhase in [mnWalk, mnMine, mnInspect, mnPickup]:
+            folk.task.minePhase = mnScan
           elif folk.task.minePhase == mnShaftDig:
             folk.task.minePhase = mnShaftCheck
       folks.setStatus(folk.name, folk.task.status)

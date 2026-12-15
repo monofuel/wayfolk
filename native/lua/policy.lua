@@ -2035,7 +2035,7 @@ function on_query(id, reply)
         end
       end
       if idle or idleTaskActive then
-        local trig = (h.type == "creeper" or h.ranged or me.hasValuableDrop) and 12.5 or 7.5
+        local trig = (h.type == "creeper" or h.ranged or h.targetingVillager or me.hasValuableDrop) and 12.5 or 7.5
         if h.attackable and (h.visible or h.type == "creeper") and (h.distance or 99) <= trig then
           idleTaskActive = false
           bot.defend()

@@ -12,6 +12,7 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.CaveSpider;
 import net.minecraft.world.entity.monster.Creeper;
@@ -20,6 +21,8 @@ import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Evoker;
 import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Phantom;
+import net.minecraft.world.entity.monster.Pillager;
+import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Slime;
 import net.minecraft.world.entity.monster.Spider;
@@ -31,6 +34,7 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.ZombifiedPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
+import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -2527,6 +2531,329 @@ public final class WayfolkMobTacticsTests {
                         + " crHp=" + crHp + " arrowsBefore=" + arrowsBeforeFight[0]
                         + " arrowsNow=" + arrowsNow + " floorIntact=" + floorIntact);
                 }
+            }
+        });
+    }
+
+    /**
+     * Wave 8: Village siege friendly-fire protection:
+     * Live Villager + live village Iron Golem (non-player-created, will aggro if hit!) sit right inside
+     * sword-sweep distance of 2 live Zombies attacking the Villager. Verifies armed sword bot suppresses
+     * horizontal sword sweep cleave, kills both Zombies cleanly, keeps the Villager alive and unhurt by the bot,
+     * and leaves the Iron Golem at full health & neutral (getTarget() == null).
+     */
+    @GameTest(template = "empty16", batch = "mob_village_friendly", timeoutTicks = 420)
+    public static void villageDefenseProtectsVillagerWithoutAggroingIronGolem(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        // Keep Villager & neutral Iron Golem penned right at sword-sweep range (<= 1.25 blocks from Zombies)
+        // using 1-high wooden fences so they remain directly sweepable without wandering away.
+        BlockPos villPos = origin.offset(9, 0, 5);
+        BlockPos golemPos = origin.offset(8, 0, 8);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                level.setBlock(villPos.offset(dx, 0, dz), Blocks.OAK_FENCE.defaultBlockState(), 3);
+            }
+        }
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                level.setBlock(golemPos.offset(dx, 0, dz), Blocks.OAK_FENCE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "VillageGuardFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(4, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        Villager villager = EntityType.VILLAGER.create(level);
+        IronGolem golem = EntityType.IRON_GOLEM.create(level);
+        Zombie z1 = EntityType.ZOMBIE.create(level);
+        Zombie z2 = EntityType.ZOMBIE.create(level);
+        if (villager == null || golem == null || z1 == null || z2 == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn village defense test entities");
+            return;
+        }
+        villager.setPersistenceRequired();
+        villager.moveTo(villPos.getX() + 0.5, villPos.getY(), villPos.getZ() + 0.5, 0f, 0f);
+        golem.setPlayerCreated(false);
+        golem.setPersistenceRequired();
+        golem.moveTo(golemPos.getX() + 0.5, golemPos.getY(), golemPos.getZ() + 0.5, 0f, 0f);
+
+        z1.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        z1.setPersistenceRequired();
+        z1.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+        z1.setTarget(villager);
+
+        z2.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        z2.setPersistenceRequired();
+        z2.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 7.0, 0f, 0f);
+        z2.setTarget(villager);
+
+        level.addFreshEntity(villager);
+        level.addFreshEntity(golem);
+        level.addFreshEntity(z1);
+        level.addFreshEntity(z2);
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 30) return;
+            boolean zombiesDead = !z1.isAlive() && !z2.isAlive();
+            boolean villSafe = villager.isAlive() && villager.getLastHurtByMob() != folk
+                && villager.getHealth() >= villager.getMaxHealth();
+            boolean golemSafe = golem.isAlive() && golem.getHealth() >= golem.getMaxHealth()
+                && golem.getTarget() != folk && golem.getLastHurtByMob() != folk;
+            if (folk.isAlive() && zombiesDead && villSafe && golemSafe) {
+                done[0] = true;
+                villager.discard();
+                golem.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 360) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                float vHp = villager.getHealth();
+                float gHp = golem.getHealth();
+                boolean gAggro = golem.getTarget() == folk;
+                if (z1.isAlive()) z1.discard();
+                if (z2.isAlive()) z2.discard();
+                if (villager.isAlive()) villager.discard();
+                if (golem.isAlive()) golem.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("village defense failed: alive=" + alive + " zombiesDead=" + zombiesDead
+                    + " villSafe=" + villSafe + " (vHp=" + vHp + ")"
+                    + " golemSafe=" + golemSafe + " (gHp=" + gHp + ", gAggro=" + gAggro + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 8: Bow line-of-fire friendly-fire safety:
+     * A live Villager stands directly between a bow+sword bot and a live hostile Zombie at bow range.
+     * Verifies the bot detects bowBlockedByAlly, refuses to shoot through the Villager, repositions/switches
+     * cleanly, and kills the Zombie with zero damage to the Villager.
+     */
+    @GameTest(template = "empty16", batch = "mob_bow_friendly_fire", timeoutTicks = 400)
+    public static void bowFriendlyFireAvoidsAllyInLineOfFire(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 12);
+        for (int dx = 0; dx <= 13; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 11), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 11; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        // Pin Villager right on the direct sightline (x=6, z=6) between bot (x=2, z=6) and hostile (x=11, z=6).
+        BlockPos villPos = origin.offset(6, 0, 6);
+        level.setBlock(villPos.north(), Blocks.OAK_FENCE.defaultBlockState(), 3);
+        level.setBlock(villPos.south(), Blocks.OAK_FENCE.defaultBlockState(), 3);
+        level.setBlock(villPos.east(), Blocks.OAK_FENCE.defaultBlockState(), 3);
+        level.setBlock(villPos.west(), Blocks.OAK_FENCE.defaultBlockState(), 3);
+
+        String name = "SafeArcherFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 24));
+        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+
+        Villager villager = EntityType.VILLAGER.create(level);
+        Zombie zombie = EntityType.ZOMBIE.create(level);
+        if (villager == null || zombie == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn bow friendly-fire entities");
+            return;
+        }
+        villager.setPersistenceRequired();
+        villager.moveTo(villPos.getX() + 0.5, villPos.getY(), villPos.getZ() + 0.5, 0f, 0f);
+
+        zombie.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        zombie.setPersistenceRequired();
+        zombie.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 6.5, 90f, 0f);
+        zombie.setTarget(folk);
+
+        level.addFreshEntity(villager);
+        level.addFreshEntity(zombie);
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 20) return;
+            boolean zombieDead = !zombie.isAlive();
+            boolean villUnharmed = villager.isAlive() && villager.getHealth() >= villager.getMaxHealth()
+                && villager.getLastHurtByMob() != folk;
+            if (folk.isAlive() && zombieDead && villUnharmed) {
+                done[0] = true;
+                villager.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 350) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                float vHp = villager.getHealth();
+                float zHp = zombie.getHealth();
+                if (zombie.isAlive()) zombie.discard();
+                if (villager.isAlive()) villager.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("bow friendly-fire safety failed: alive=" + alive + " zombieDead=" + zombieDead
+                    + " (zHp=" + zHp + ") villUnharmed=" + villUnharmed + " (vHp=" + vHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 8: Pillager Patrol & Ravager Defense:
+     * Live crossbow-wielding Pillager + live full-health Ravager (100 HP) vs bow+sword+shield+armor bot.
+     * Verifies ranged crossbow shield/bow counter-fire, Ravager bow-kiting + shield-aware wide-hitbox
+     * combat, bot survival, and genuine kills of both raid threats.
+     */
+    @GameTest(template = "empty16", batch = "mob_pillager_ravager", timeoutTicks = 580)
+    public static void pillagerPatrolAndRavagerDefense(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 18, 16);
+        for (int dx = 0; dx <= 17; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, dy, 15), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+        for (int dz = 0; dz <= 15; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                level.setBlock(origin.offset(0, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(17, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "RaidVanguardFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 8));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_CHESTPLATE, 1));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_LEGGINGS, 1));
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_HELMET, 1));
+        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 32));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 12));
+        folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 3));
+
+        Pillager pillager = EntityType.PILLAGER.create(level);
+        Ravager ravager = EntityType.RAVAGER.create(level);
+        if (pillager == null || ravager == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn pillager/ravager");
+            return;
+        }
+        pillager.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+        pillager.setPersistenceRequired();
+        pillager.moveTo(origin.getX() + 12.5, origin.getY(), origin.getZ() + 6.5, 90f, 0f);
+        pillager.setTarget(folk);
+
+        ravager.setPersistenceRequired();
+        ravager.moveTo(origin.getX() + 13.5, origin.getY(), origin.getZ() + 10.5, 90f, 0f);
+        ravager.setTarget(folk);
+
+        level.addFreshEntity(pillager);
+        level.addFreshEntity(ravager);
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 30) return;
+            boolean pillagerDead = !pillager.isAlive();
+            boolean ravagerDead = !ravager.isAlive();
+            if (folk.isAlive() && pillagerDead && ravagerDead) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 530) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                float pHp = pillager.getHealth();
+                float rHp = ravager.getHealth();
+                if (pillager.isAlive()) pillager.discard();
+                if (ravager.isAlive()) ravager.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("pillager/ravager defense failed: alive=" + alive
+                    + " pillagerDead=" + pillagerDead + " (pHp=" + pHp + ")"
+                    + " ravagerDead=" + ravagerDead + " (rHp=" + rHp + ")");
             }
         });
     }

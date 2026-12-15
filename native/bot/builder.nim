@@ -673,7 +673,7 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
   elif cell.dy >= 4 and bp.width >= 5 and bp.depth >= 5:
     # High roof / battlement / pyramid apex / monument crown cells: stand inside or on the plinth/floor
     # (feet at origin.y + 1, eyes at origin.y + 2.62) so dy=4..5 stays within ~3.5-block reach!
-    if bp.width <= 5 and bp.depth <= 5:
+    if cell.dy >= 1 and bp.width <= 5 and bp.depth <= 5:
       # On 5x5 buildings, the center aisle (2.5, 1, 2.5) stays clear of wall-mounted chests/furnaces
       # and reaches every dy=4..5 roof cell (max 3.40 blocks from eyes).
       return (origin.x.float64 + 2.5, float64(origin.y + 1), origin.z.float64 + 2.5)
@@ -694,7 +694,7 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
         sx = min((origin.x + bp.width).float64 - 1.5, tx.float64 + 2.0)
       else:
         sx = max(origin.x.float64 + 1.5, tx.float64 - 1.0)
-    if bp.width <= 5 and bp.depth <= 5:
+    if cell.dy >= 1 and bp.width <= 5 and bp.depth <= 5:
       let ec = entranceCenter(bp, facing)
       let ed = entranceDir(facing)
       sx = (origin.x + ec.dx).float64 + 0.5 - ed.dx.float64 * 1.0

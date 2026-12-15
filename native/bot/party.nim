@@ -303,14 +303,21 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.partyPhase = ptPoll
 
   of ptShootBow:
+    var blockedByAlly = false
     try:
       let doc = parseJson(reply)
       if doc{"ok"}.getBool(false) and doc{"fired"}.getBool(false):
         inc task.partyHits
+      elif doc{"blockedByAlly"}.getBool(false):
+        blockedByAlly = true
     except CatchableError:
       discard
     task.partyLastShotTick = view.tick
-    task.partyPhase = ptPoll
+    if blockedByAlly and task.partyTargetMob.kind != "creeper":
+      task.partyTargetMob.bowBlockedByAlly = true
+      task.partyPhase = ptEngageMob
+    else:
+      task.partyPhase = ptPoll
 
   of ptPlaceTorch:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -425,6 +432,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               continue
           else:
             if targetingLeader: score -= 8.0
+            if row{"targetingVillager"}.getBool(false): score -= 5.0
             if kind == "evoker": score -= 4.0
             elif kind == "witch": score -= 3.0
             elif kind == "vex": score += 3.0
@@ -444,6 +452,8 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               ranged: row{"ranged"}.getBool(false),
               axeWielder: row{"axeWielder"}.getBool(false),
               targetingMe: row{"targetingMe"}.getBool(false),
+              targetingVillager: row{"targetingVillager"}.getBool(false),
+              bowBlockedByAlly: row{"bowBlockedByAlly"}.getBool(false),
               neutral: row{"neutral"}.getBool(false)
             )
     except CatchableError:
@@ -473,7 +483,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           task.status = warnPrefix & &"kiting creeper clear of {task.partyLeader}"
           task.partyPhase = ptKiteCreeper
           return
-        elif task.partyHasBow and bestMob.visible and bestMob.distance >= 7.0:
+        elif task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and bestMob.distance >= 7.0:
           if view.tick - task.partyLastShotTick >= 16:
             task.status = warnPrefix & "shooting creeper from safe distance"
             task.partyPhase = ptShootBow
@@ -497,11 +507,12 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.partyPhase = ptRetreat
         return
 
-      # 3c. Bow shot on open-range or flying non-Enderman threats when bow+arrows carried.
+      # 3c. Bow shot on open-range or flying non-Enderman threats when bow+arrows carried and line of fire is clear.
       let bowRange = if bestMob.kind in ["ghast", "phantom"]: 3.0
+        elif bestMob.kind == "ravager": 4.5
         elif bestMob.kind == "drowned" and bestMob.ranged: 5.0
         else: 7.0
-      if task.partyHasBow and bestMob.visible and bestMob.kind != "enderman" and
+      if task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and bestMob.kind != "enderman" and
           (bestMob.kind == "ghast" or bestMob.distance >= bowRange) and
           view.tick - task.partyLastShotTick >= 18:
         task.status = &"shooting {bestMob.kind} to protect {task.partyLeader}"
@@ -524,7 +535,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         return
 
       # 3f. Engage via A* pathfinding or land full-charge melee strikes.
-      let reach = if bestMob.kind in ["phantom", "vex", "drowned"]: 3.1 else: 2.9
+      let reach = max(if bestMob.kind in ["phantom", "vex", "drowned"]: 3.1 else: 2.9, 2.55 + bestMob.width * 0.5)
       task.status = &"defending {task.partyLeader} from {bestMob.kind}"
       if bestMob.distance <= reach and bestMob.visible:
         task.partyPhase = ptAttackMob
@@ -637,6 +648,10 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "raiseShield", payload: $(%*{"raise": false}), radius: 0))
 
   of ptShootBow:
+    if not hasPartyBowAndArrows(view) or task.partyTargetMob.bowBlockedByAlly:
+      task.partyHasBow = hasPartyBowAndArrows(view)
+      task.partyPhase = if task.partyTargetMob.bowBlockedByAlly and task.partyTargetMob.kind != "creeper": ptEngageMob else: ptPoll
+      return
     let m = task.partyTargetMob
     aimAt(view, m.x, partyAimY(m), m.z, input)
     outQuery = some(BotQueryReq(kind: "shootBow", payload: $(%*{"id": m.id, "charge": 20}), radius: 0))
@@ -806,6 +821,8 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.sprint = d > 3.5 and not view.shieldBlocking
       if m.kind == "evoker" and d > 4.5:
         input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
+      elif m.bowBlockedByAlly:
+        input.strafe = if ((view.tick div 14) mod 2) == 0: 0.7'f32 else: -0.7'f32
       if (view.blocked and view.onGround) or view.inWater:
         input.jump = true
 

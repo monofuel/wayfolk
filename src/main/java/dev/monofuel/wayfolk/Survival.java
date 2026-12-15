@@ -15,6 +15,11 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.npc.AbstractVillager;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.CaveSpider;
 import net.minecraft.world.entity.monster.Creeper;
@@ -45,6 +50,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.PotionItem;
 import net.minecraft.world.item.ShieldItem;
+import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.alchemy.PotionUtils;
 import net.minecraft.world.level.Level;
@@ -113,6 +119,34 @@ final class Survival {
     static boolean isAttackable(FolkPlayer folk, LivingEntity target) {
         if (!(target instanceof Enemy) || !target.isAlive() || target.hasCustomName()) return false;
         return !isNeutralNow(folk, target);
+    }
+
+    /** True for allies, neutral Iron Golems, Villagers, tamed pets, and human players that must never be clipped. */
+    static boolean isProtectedFriendly(FolkPlayer folk, LivingEntity other) {
+        if (other == folk || !other.isAlive()) return false;
+        if (other instanceof Player || other instanceof AbstractVillager) return true;
+        if (other instanceof IronGolem golem) return golem.getTarget() != folk;
+        if (other instanceof TamableAnimal pet && pet.isTame()) return true;
+        if (other instanceof AbstractHorse horse && horse.isTamed()) return true;
+        return !isAttackable(folk, other);
+    }
+
+    /** True when a protected friendly entity sits along or near the bow's line of fire toward target. */
+    static boolean hasFriendlyInLineOfFire(FolkPlayer folk, LivingEntity target) {
+        Vec3 eye = folk.getEyePosition();
+        double horiz = Math.hypot(target.getX() - eye.x, target.getZ() - eye.z);
+        Vec3 aim = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ());
+        Vec3 loftAim = aim.add(0.0, horiz * 0.045, 0.0);
+        var sweepBox = new net.minecraft.world.phys.AABB(eye, loftAim).inflate(1.0);
+        var candidates = folk.serverLevel().getEntitiesOfClass(LivingEntity.class, sweepBox,
+            other -> other != target && isProtectedFriendly(folk, other));
+        for (var other : candidates) {
+            var box = other.getBoundingBox().inflate(0.55, 0.35, 0.55);
+            if (box.clip(eye, aim).isPresent() || box.clip(eye, loftAim).isPresent()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isCreeperSwelling(LivingEntity target) {
@@ -220,7 +254,9 @@ final class Survival {
             var target=entity instanceof Mob mob?mob.getTarget():null;
             view.addProperty("target",target==null?0:target.getId());
             view.addProperty("targetingMe",target==folk);
-            view.addProperty("targetingPlayer", target instanceof net.minecraft.world.entity.player.Player && target != folk);
+            view.addProperty("targetingPlayer", target instanceof Player && target != folk);
+            view.addProperty("targetingVillager", target instanceof AbstractVillager);
+            view.addProperty("bowBlockedByAlly", hasFriendlyInLineOfFire(folk, entity));
             hostiles.add(view);
         }
         result.add("hostiles",hostiles);
@@ -426,6 +462,10 @@ final class Survival {
             if (dist > 28.0 || !folk.hasLineOfSight(target)) {
                 throw new IllegalArgumentException("target out of bow sight or range");
             }
+            if (hasFriendlyInLineOfFire(folk, target)) {
+                result.addProperty("blockedByAlly", true);
+                throw new IllegalArgumentException("friendly ally in bow line of fire");
+            }
             var inv = folk.getInventory();
             int bowSlot = -1;
             for (int i = 0; i < inv.items.size(); i++) {
@@ -607,11 +647,13 @@ final class Survival {
             double edgeDist = Math.max(0.0, folk.distanceTo(target) - target.getBbWidth() * 0.5);
             if(edgeDist>3.15 || !folk.hasLineOfSight(target))
                 throw new IllegalArgumentException("the hostile mob is outside melee sight or reach");
-            // A vanilla sword sweep can otherwise hit a nearby player or pet.
-            var friendly=folk.serverLevel().getEntitiesOfClass(LivingEntity.class,
-                target.getBoundingBox().inflate(1,0.25,1),
-                other->other!=folk && !isAttackable(folk,other) && other.isAlive() && folk.distanceToSqr(other)<9);
-            if(!friendly.isEmpty()) throw new IllegalArgumentException("a friendly creature is too close for a safe melee swing");
+            // Prevent vanilla sword horizontal sweep cleave from clipping adjacent Villagers, neutral Iron Golems,
+            // tamed pets, or players: a vanilla sprinting strike sets flag1=true -> flag3=false (zero sweep cleave)
+            // while still landing full single-target damage and knocking the hostile away from the ally.
+            var friendly = folk.serverLevel().getEntitiesOfClass(LivingEntity.class,
+                target.getBoundingBox().inflate(1.25, 0.45, 1.25),
+                other -> other != target && isProtectedFriendly(folk, other) && folk.distanceToSqr(other) < 10.25);
+            boolean suppressSweep = !friendly.isEmpty() && folk.getMainHandItem().getItem() instanceof SwordItem;
             // Lower shield momentarily if currently blocking so the melee strike can execute cleanly.
             if (folk.isUsingItem() && folk.getUseItem().getItem() instanceof ShieldItem) {
                 folk.stopUsingItem();
@@ -623,9 +665,20 @@ final class Survival {
                 result.addProperty("attackCharge",folk.getAttackStrengthScale(0));
             } else {
                 float before=target.getHealth();
-                folk.attack(target);
+                boolean prevSprint = folk.isSprinting();
+                if (suppressSweep) {
+                    folk.setSprinting(true);
+                }
+                try {
+                    folk.attack(target);
+                } finally {
+                    if (suppressSweep) {
+                        folk.setSprinting(prevSprint);
+                    }
+                }
                 folk.swing(InteractionHand.MAIN_HAND,true);
                 result.addProperty("performed",true);
+                result.addProperty("sweepSuppressed", suppressSweep);
                 result.addProperty("healthBefore",before);
                 result.addProperty("healthAfter",target.getHealth());
                 result.addProperty("alive",target.isAlive());

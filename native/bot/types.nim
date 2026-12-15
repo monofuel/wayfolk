@@ -162,7 +162,7 @@ type
     kind*: string
     x*, y*, z*, distance*, height*, width*: float64
     visible*, baby*, flying*, inWater*: bool
-    swelling*, ranged*, axeWielder*, targetingMe*, neutral*: bool
+    swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, neutral*: bool
 
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbDrinkMilk, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,

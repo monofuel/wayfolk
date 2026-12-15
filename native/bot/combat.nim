@@ -245,8 +245,8 @@ proc finishCombat(task: var BotTask, ok: bool, msg: string) =
   task.message = msg
 
 proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry =
-  ## Prioritize swelling/close creepers, creepers near structures, Evokers (before Vexes),
-  ## Witches (burst priority), then nearest non-creeper non-vex hostile before Vexes or distant creepers.
+  ## Prioritize swelling/close creepers, creepers near structures, hostiles attacking Villagers,
+  ## Evokers (before Vexes), Witches (burst priority), then nearest non-creeper non-vex hostile.
   for h in hostiles:
     if h.kind == "creeper" and (h.swelling or h.distance <= CreeperDangerDist):
       return h
@@ -254,6 +254,9 @@ proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry 
     for h in hostiles:
       if h.kind == "creeper" and h.distance <= 13.0:
         return h
+  for h in hostiles:
+    if h.targetingVillager and h.kind != "creeper" and h.distance <= 16.0:
+      return h
   for h in hostiles:
     if h.kind == "evoker" and h.distance <= 15.0:
       return h
@@ -327,14 +330,22 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.combatPhase = cbPoll
 
   of cbShootBow:
+    var blockedByAlly = false
     try:
       let doc = parseJson(reply)
       if doc{"ok"}.getBool(false) and doc{"fired"}.getBool(false):
         inc task.combatHits
+      elif doc{"blockedByAlly"}.getBool(false):
+        blockedByAlly = true
     except CatchableError:
       discard
     task.combatLastShotTick = view.tick
-    task.combatPhase = cbPoll
+    if blockedByAlly:
+      task.combatTarget.bowBlockedByAlly = true
+      task.status = &"repositioning around ally to engage {task.combatTarget.kind}"
+      task.combatPhase = cbEngage
+    else:
+      task.combatPhase = cbPoll
 
   of cbFindShelter:
     var found = false
@@ -445,6 +456,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             ranged: row{"ranged"}.getBool(false),
             axeWielder: row{"axeWielder"}.getBool(false),
             targetingMe: row{"targetingMe"}.getBool(false),
+            targetingVillager: row{"targetingVillager"}.getBool(false),
+            bowBlockedByAlly: row{"bowBlockedByAlly"}.getBool(false),
             neutral: row{"neutral"}.getBool(false)
           )
     except CatchableError:
@@ -521,7 +534,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.status = "kiting creeper away from structures"
         task.combatPhase = cbKiteCreeper
         return
-      elif task.combatHasBow and target.visible and target.distance >= 7.5:
+      elif task.combatHasBow and target.visible and not target.bowBlockedByAlly and target.distance >= 7.5:
         task.status = "shooting creeper from safe distance"
         task.combatPhase = cbShootBow
         return
@@ -585,14 +598,16 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbFindShelter
       return
 
-    # 3. Ghast, Phantom, Trident Drowned, Hoglin, or open-range bow shot (never shoot Endermen — they teleport away from projectiles).
+    # 3. Ghast, Phantom, Ravager, Trident Drowned, Hoglin, or open-range bow shot
+    #    (never shoot Endermen — they teleport; never fire when a friendly ally is in the line of fire!).
     let bowRange =
       if target.kind in ["ghast", "phantom"]: 3.0
+      elif target.kind == "ravager": 4.5
       elif target.kind == "drowned" and target.ranged: 5.0
       elif target.kind == "hoglin": 5.5
       else: 6.5
-    let bowCooldown = if target.kind == "ghast": 16 else: 18
-    if task.combatHasBow and target.visible and target.kind != "enderman" and
+    let bowCooldown = if target.kind in ["ghast", "ravager"]: 16 else: 18
+    if task.combatHasBow and target.visible and not target.bowBlockedByAlly and target.kind != "enderman" and
         (target.kind == "ghast" or target.distance >= bowRange):
       if view.tick - task.combatLastShotTick >= bowCooldown:
         task.status = &"shooting {target.kind} with bow"
@@ -604,9 +619,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.combatPhase = cbLowerShield
       return
 
-    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze): raise offhand shield while closing or recharging!
-    # Never stall closing on Witches (potions ignore shields) or Evokers (fangs ignore shields).
-    let shieldUseful = target.ranged and not target.axeWielder and target.kind != "witch" and target.kind != "evoker"
+    # 5. Ranged mobs (Skeleton/Stray/Pillager/Trident Drowned/Blaze) and heavy Ravagers:
+    #    raise offhand shield while closing or recharging (never stall on Witches or Evokers).
+    let shieldUseful = (target.ranged or target.kind == "ravager") and
+      not target.axeWielder and target.kind != "witch" and target.kind != "evoker"
     let cooldownReady = (view.tick - task.combatLastAttackTick >= weaponCooldownTicks(view)) and
       task.combatAttackCharge >= 0.9
     if shieldUseful and view.hasShieldOffhand and
@@ -967,6 +983,9 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       if t.kind == "evoker" and d > 4.5:
         # Light lateral weave while approaching an Evoker from fang range; sprint straight in when closing for the kill.
         input.strafe = if ((view.tick div 10) mod 2) == 0: 0.4'f32 else: -0.4'f32
+      elif t.bowBlockedByAlly:
+        # Flank laterally around the friendly Villager/Golem/ally to open a clean angle or close for safe single-target melee.
+        input.strafe = if ((view.tick div 14) mod 2) == 0: 0.7'f32 else: -0.7'f32
       if (view.blocked and view.onGround) or view.inWater:
         input.jump = true
 
@@ -989,7 +1008,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if ticksSince < needTicks or task.combatAttackCharge < 0.9:
       # Wait for full weapon charge instead of spam-clicking weak swings!
       # Keep shield raised against blockable ranged mobs, or use cliff-safe hit-and-move spacing against melee/slimes/hoglins.
-      if t.ranged and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
+      if (t.ranged or t.kind == "ravager") and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
           view.hasShieldOffhand and not task.combatShieldCooldown and not view.shieldBlocking:
         task.combatPhase = cbRaiseShield
         return
@@ -997,6 +1016,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         let idealMin =
           if t.kind == "evoker": 0.0
           elif t.kind == "witch": 1.2
+          elif t.kind == "ravager": 2.95
           elif t.kind in ["slime", "magma_cube"]: (if t.height >= 1.5: 2.85 else: 2.25)
           elif t.kind == "hoglin": 2.65
           elif t.baby or t.kind == "cave_spider": 2.45
@@ -1021,9 +1041,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "attackEntity", payload: $req, radius: 0))
 
   of cbShootBow:
-    if not hasBowAndArrows(view):
-      task.combatHasBow = false
-      task.combatPhase = cbPoll
+    if not hasBowAndArrows(view) or task.combatTarget.bowBlockedByAlly:
+      if not hasBowAndArrows(view):
+        task.combatHasBow = false
+      task.combatPhase = if task.combatTarget.bowBlockedByAlly: cbEngage else: cbPoll
       return
     let t = task.combatTarget
     aimAt(view, t.x, targetAimY(t), t.z, input)
