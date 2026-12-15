@@ -136,6 +136,17 @@ proc finishDeathRecovery(task: var BotTask, ok: bool, msg: string) =
   task.ok = ok
   task.message = msg
 
+proc hasRemainingDeathDrops(task: BotTask, view: ActorView): bool =
+  ## True when any unskipped dropped item remains near `deathPos`.
+  let p = task.deathPos
+  for d in view.drops:
+    if abs(d.y - view.y) > 3.5: continue
+    if dist2(d.x, d.z, p.x.float64 + 0.5, p.z.float64 + 0.5) > 9.5: continue
+    let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+    if dp notin task.clearCells:
+      return true
+  false
+
 proc beginCamperLure(task: var BotTask, view: ActorView, reason: string) =
   ## Switch into tactical lure-away mode to pull a camping hostile clear of `deathPos`.
   inc task.deathLureAttempts
@@ -184,7 +195,18 @@ proc handleDeathReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       finishDeathRecovery(task, false, "Could not inspect death recovery state.")
 
   of drEquipArmor:
-    let gained = max(0, totalCarriedItems(view) - task.deathStartInvCount)
+    var equippedNow = 0
+    try:
+      equippedNow = parseJson(reply){"equipped"}.getInt(0)
+    except CatchableError:
+      discard
+    task.deathArmorEquipped += equippedNow
+    task.deathLastArmorTick = view.tick
+    if hasRemainingDeathDrops(task, view) and task.pickupTicks < 220 and view.tick < task.deadlineTick:
+      task.status = "sweeping remaining dropped equipment"
+      task.deathPhase = drSweep
+      return
+    let gained = max(0, totalCarriedItems(view) + task.deathArmorEquipped - task.deathStartInvCount)
     if gained > 0:
       task.deathSummary = &"Returned to ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z}) and recovered {gained} dropped item(s)."
     else:
@@ -329,6 +351,13 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
     if task.deathSnatchGrace > 0:
       dec task.deathSnatchGrace
 
+    # Equip any recovered armor immediately during the sweep so corpse-campers hit armored defense!
+    if hasCarriedArmor(view) and (view.tick - task.deathLastArmorTick >= 15):
+      task.deathLastArmorTick = view.tick
+      task.status = "equipping recovered armor"
+      task.deathPhase = drEquipArmor
+      return
+
     # If critically low HP and still unarmed with a hostile in melee reach, pull away instead of dying in a loop!
     let unarmed = findCarriedWeaponSlot(view) < 0
     if unarmed and view.health <= 8.0'f32 and view.threatPresent and view.threatDist <= 3.5'f32 and
@@ -367,7 +396,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
           input.jump = true
         inc task.chopTicks
-        if task.chopTicks > 45:
+        if task.chopTicks > 95:
           task.clearCells.add dp
           task.chopTicks = 0
           task.nav.radius = 0
@@ -378,7 +407,12 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
         task.nav.radius = 0
-      elif task.nav.failed or task.chopTicks > 60:
+      elif task.nav.failed:
+        task.nav.radius = 0
+        if task.chopTicks > 105:
+          task.clearCells.add dp
+          task.chopTicks = 0
+      elif task.chopTicks > 105:
         task.clearCells.add dp
         task.chopTicks = 0
         task.nav.radius = 0
@@ -806,23 +840,31 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     inc task.pickupTicks
     var bestDrop: Option[DropInfo]
     var bestD = 18.0
+    var hasValuableLeft = false
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp in task.clearCells: continue
-      if task.salvageCenter.isNone and isSalvageValuable(d.item):
-        task.salvageCenter = some(dp)
+      let valuable = isSalvageValuable(d.item)
+      if valuable:
+        hasValuableLeft = true
+        if task.salvageCenter.isNone:
+          task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       let bias =
-        if isSalvageValuable(d.item): 0.0
+        if valuable: 0.0
         elif d.item.endsWith("_planks") or d.item.endsWith("_log"): 0.5
         else: 2.0
       if dist + bias < bestD:
         bestD = dist + bias
         bestDrop = some(d)
-    if bestDrop.isSome and task.pickupTicks < 240:
+    # Once all valuable drops are rescued, don't spend 200 ticks chasing stray dirt/cobble drops before depositing!
+    let keepSweeping = bestDrop.isSome and task.pickupTicks < 240 and
+      (hasValuableLeft or task.pickupTicks < 55)
+    if keepSweeping:
       let d = bestDrop.get()
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
+      let maxDropTicks = if isSalvageValuable(d.item): 95 else: 25
       if dp != task.targetPos:
         task.targetPos = dp
         task.chopTicks = 0
@@ -835,7 +877,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
           input.jump = true
         inc task.chopTicks
-        if task.chopTicks > 45:
+        if task.chopTicks > maxDropTicks:
           task.clearCells.add dp
           task.chopTicks = 0
           task.nav.radius = 0
@@ -846,7 +888,18 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
         task.nav.radius = 0
-      elif task.nav.failed or task.chopTicks > 65:
+      elif task.nav.failed:
+        # Don't abandon valuable crater drops on a single A* failure—step directly into the crater toward the drop!
+        if dist <= 7.0 and abs(d.y - view.y) <= 3.5 and task.chopTicks <= maxDropTicks:
+          aimAt(view, d.x, d.y, d.z, input)
+          input.forward = 1.0'f32
+          if (view.blocked or d.y > view.y + 0.4) and view.onGround:
+            input.jump = true
+        else:
+          task.clearCells.add dp
+          task.chopTicks = 0
+          task.nav.radius = 0
+      elif task.chopTicks > maxDropTicks:
         task.clearCells.add dp
         task.chopTicks = 0
         task.nav.radius = 0

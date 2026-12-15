@@ -212,9 +212,9 @@ proc pickBestTarget(hostiles: seq[HostileEntry], view: ActorView): HostileEntry 
   for h in hostiles:
     if h.kind == "creeper" and (h.swelling or h.distance <= CreeperDangerDist or (h.charged and h.distance <= 20.0)):
       return h
-  if view.nearStructure:
+  if view.nearStructure or hasBowAndArrows(view):
     for h in hostiles:
-      if h.kind == "creeper" and (h.visible or h.distance <= 8.5 or hasBowAndArrows(view)) and h.distance <= 14.0:
+      if h.kind == "creeper" and (h.visible or h.distance <= 8.5 or (view.nearStructure and hasBowAndArrows(view))) and h.distance <= 18.0:
         return h
   for h in hostiles:
     if h.targetingVillager and h.kind != "creeper" and h.distance <= 16.0:
@@ -312,6 +312,8 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.combatShieldRaised = false
     if task.combatTarget.id == 0:
       finishCombat(task, true, if task.combatDefeated > 0: &"Cleared {task.combatDefeated} hostile mob(s)." else: "Area looks clear of hostile mobs.")
+    elif task.combatTarget.kind == "creeper" and (view.threatCreeperSwelling or task.combatTarget.swelling):
+      task.combatPhase = cbKiteCreeper
     else:
       task.combatPhase = cbPoll
 
@@ -503,8 +505,12 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             elif hasBowAndArrows(view, task.combatHasLoyaltyTrident) or task.combatTridentInFlight: 19.5
             else: EngageRadius
           if dist > maxR: continue
+          let hId = row{"id"}.getInt()
+          let hVis = row{"visible"}.getBool(false)
+          if not hVis and hId in task.combatUnreachableIds:
+            continue
           task.combatHostiles.add HostileEntry(
-            id: row{"id"}.getInt(),
+            id: hId,
             kind: hType,
             x: row{"x"}.getFloat(),
             y: row{"y"}.getFloat(),
@@ -512,7 +518,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
             distance: dist,
             height: row{"height"}.getFloat(1.8),
             width: row{"width"}.getFloat(0.6),
-            visible: row{"visible"}.getBool(false),
+            visible: hVis,
             baby: row{"baby"}.getBool(false),
             flying: row{"flying"}.getBool(false),
             inWater: row{"inWater"}.getBool(false),
@@ -727,11 +733,11 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if target.kind == "creeper":
       let cDanger = if target.charged: CreeperDangerDist + 5.0 else: CreeperDangerDist
       let cSafe = if target.charged: CreeperSafeDist + 5.0 else: CreeperSafeDist
-      let minBow = if target.charged: 8.5 else: 4.6
+      let minBow = if target.charged: 8.5 else: 4.8
       let canSafeRanged = task.combatHasBow and target.visible and not target.bowBlockedByAlly and
         not target.swelling and target.distance >= minBow
       if canSafeRanged:
-        if readyRangedNow and view.tick - task.combatLastShotTick >= 16:
+        if readyRangedNow and view.tick - task.combatLastShotTick >= 12:
           task.status = if target.charged: "shooting Charged Creeper from extended safe range"
             else: "shooting creeper from safe distance"
           task.combatPhase = cbShootBow
@@ -742,10 +748,10 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
           else: "holding range to finish creeper"
         task.combatPhase = cbKiteCreeper
         return
-      elif not target.visible and not target.swelling and target.distance >= (if target.charged: 9.0 else: 5.5):
+      elif not target.visible and not target.swelling:
         # Creeper is behind a solid wall/house: if armed with ranged weapon, route out via A* (opening doors!) to a safe firing angle;
-        # otherwise do not run endlessly into the interior wall.
-        if task.combatHasBow:
+        # otherwise do not run endlessly into the interior back wall.
+        if task.combatHasBow and target.distance >= (if target.charged: 7.5 else: 4.5):
           if task.nav.radius == 0 or task.nav.radius > 2.0 or dist2(task.nav.targetX, task.nav.targetZ, target.x, target.z) > 2.0:
             task.nav = initNav(target.x, target.y, target.z, 1.5)
           task.status = "routing to clear line of sight on creeper"
@@ -831,13 +837,16 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     #    (never shoot Endermen — they teleport; only bow Shulkers if elevated/unreachable since closed shells deflect arrows;
     #     never fire when a friendly ally is in the line of fire!).
     let bowRange =
-      if target.kind in ["ghast", "phantom"] or (target.kind == "shulker" and abs(target.y - view.y) > 1.5): 3.0
+      if target.kind in ["ghast", "phantom"] or abs(target.y - view.y) > 1.6: 3.0
+      elif view.onNarrowLedge or view.nearLava: 3.2
+      elif target.kind == "blaze": 3.5
       elif target.kind in ["wither", "ender_dragon"]: 4.0
       elif target.kind in ["ravager", "guardian", "elder_guardian"] or (target.kind == "stray" and task.combatSlowed): 4.5
       elif target.kind == "drowned" and target.ranged: 5.0
       elif target.kind in ["hoglin", "zoglin"]: 5.5
       else: 6.5
-    let shulkerMeleePrefer = target.kind == "shulker" and abs(target.y - view.y) <= 1.5
+    let shulkerMeleePrefer = target.kind == "shulker" and abs(target.y - view.y) <= 1.5 and
+      not view.blocked and target.distance <= 5.5
     let bowCooldown = if target.kind in ["ghast", "ravager", "wither", "ender_dragon"]: 16 else: 18
     if readyRangedNow and target.visible and not target.bowBlockedByAlly and
         target.kind != "enderman" and not target.projectileImmune and not shulkerMeleePrefer and
@@ -947,7 +956,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
   let routingAroundWallForBow = task.combatPhase == cbEngage and task.combatTarget.kind == "creeper" and
     not task.combatTarget.visible and task.combatHasBow
   let urgentCreeperNow = view.threatCreeperSwelling or
-    (not wardenStealth and not routingAroundWallForBow and view.threatCreeper and view.nearStructure and view.threatDist <= 6.5'f32)
+    (not wardenStealth and not routingAroundWallForBow and view.threatCreeper and view.nearStructure and
+      ((not task.combatHasBow and view.threatDist <= 6.5'f32) or view.threatDist <= 4.6'f32))
   if urgentCreeperNow and task.combatPhase notin [cbKiteCreeper, cbRaiseShield]:
     task.combatTarget = HostileEntry(
       id: view.threatId.int, kind: "creeper",
@@ -1254,43 +1264,55 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
           awayX = awayX * 1.4 + sx * 0.9
           awayZ = awayZ * 1.4 + sz * 0.9
 
-    # If cornered close to a swelling creeper and holding a shield, face it directly and block the blast!
+    # Only hold/raise shield against a swelling creeper when truly cornered (no open escape dir or pinned away from structures);
+    # whenever an open escape route exists (especially near structures!), immediately lower any raised shield and sprint clear to cancel the fuse!
     let liveDist = if view.threatCreeper: view.threatDist.float64 else: dist2(view.x, view.z, task.combatTarget.x, task.combatTarget.z)
     let cx = if view.threatCreeper: view.x + view.threatDx.float64 else: task.combatTarget.x
     let cy = (if view.threatCreeper: view.y else: task.combatTarget.y) + 1.0
     let cz = if view.threatCreeper: view.z + view.threatDz.float64 else: task.combatTarget.z
+    let openEscape = hasOpenEscapeDir(view, awayX, awayZ)
+    let trulyCornered = (not openEscape) or
+      (view.blocked and not view.nearStructure and task.combatRetreatTicks >= 5) or
+      (task.combatRetreatTicks >= 16 and liveDist <= 4.2 and not view.nearStructure)
     if view.shieldBlocking:
-      if view.threatCreeperSwelling and liveDist <= 5.5:
+      if view.threatCreeperSwelling and liveDist <= 5.5 and trulyCornered:
         aimAt(view, cx, cy, cz, input)
         input.forward = -0.5'f32
         input.sprint = false
         return
       task.combatPhase = cbLowerShield
       return
-    let corneredInTunnel = view.blocked or not hasOpenEscapeDir(view, awayX, awayZ)
-    if view.threatCreeperSwelling and liveDist <= 5.2 and
-        (corneredInTunnel or (task.combatRetreatTicks >= 14 and not view.nearStructure)) and
+    if view.threatCreeperSwelling and liveDist <= 5.2 and trulyCornered and
         view.hasShieldOffhand and not task.combatShieldCooldown:
       aimAt(view, cx, cy, cz, input)
       task.combatPhase = cbRaiseShield
       return
 
-    input.yaw = chooseSafeRetreatYaw(view, awayX, awayZ)
-    input.pitch = 0'f32
-    input.forward = 1.0'f32
-    input.sprint = true
-    if view.blocked and view.onGround:
-      input.jump = true
+    let minKiteBow = if task.combatTarget.charged: 8.5 else: 4.8
+    let holdAimDist = if task.combatTarget.charged: 10.5 elif view.nearStructure: 8.5 else: 6.2
+    let holdForNextShot = hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
+      not view.threatCreeperSwelling and task.combatTarget.visible and liveDist >= holdAimDist
+    if holdForNextShot:
+      # Hold steady line-of-sight at safe ranged distance during bow cooldown instead of backing into a house doorway/wall!
+      aimAt(view, cx, cy, cz, input)
+      input.forward = 0.0'f32
+      input.sprint = false
+    else:
+      input.yaw = chooseSafeRetreatYaw(view, awayX, awayZ)
+      input.pitch = 0'f32
+      input.forward = 1.0'f32
+      input.sprint = true
+      if view.blocked and view.onGround:
+        input.jump = true
     applyLedgeGuard(view, input)
 
-    let minKiteBow = if task.combatTarget.charged: 8.5 else: 4.6
     let kiteSafeDist = if task.combatTarget.charged: CreeperSafeDist + 5.0 else: CreeperSafeDist
     let kiteExitDist = if task.combatTarget.charged: 20.0 else: 15.0
     let rangedReady = hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
-      not view.threatCreeperSwelling and liveDist >= minKiteBow and view.tick - task.combatLastShotTick >= 16
+      not view.threatCreeperSwelling and liveDist >= minKiteBow and view.tick - task.combatLastShotTick >= 12
     let tridentWaitPoll = task.combatTridentInFlight and task.combatRetreatTicks >= 8 and not view.threatCreeperSwelling
     let freshStalePoll = (not view.threatCreeper) and (not view.threatCreeperSwelling) and task.combatRetreatTicks >= 10
-    if (rangedReady and task.combatRetreatTicks >= 4) or tridentWaitPoll or freshStalePoll:
+    if (rangedReady and (holdForNextShot or task.combatRetreatTicks >= 4)) or tridentWaitPoll or freshStalePoll:
       task.combatRetreatTicks = 0
       task.combatPhase = cbPoll
     elif task.combatRetreatTicks >= 18:
@@ -1373,14 +1395,23 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let d = dist3(view.x, view.y, view.z, t.x, t.y, t.z)
     if t.kind == "creeper":
-      if t.visible or t.swelling or d < 5.5 or not task.combatHasBow:
+      let minRouteDist = if t.charged: 7.5 else: 4.5
+      if t.visible or t.swelling or d < minRouteDist or not task.combatHasBow:
         task.combatPhase = cbKiteCreeper
         return
       # Safely routing via A* (opening wooden doors) to gain ranged line-of-sight on a wall-occluded creeper;
       # uses tight nav radius (1.5) so stepNav actually crosses the doorway, while cbEngage/cbPoll stops as soon as visible or d < 5.5.
       if task.nav.radius == 0 or task.nav.radius > 2.0 or dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 2.0:
         task.nav = initNav(t.x, t.y, t.z, 1.5)
-      if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      if stepNav(view, task.nav, input, outQuery):
+        task.combatPhase = cbPoll
+      elif task.nav.failed:
+        inc task.combatNavFails
+        task.nav.radius = 0
+        if task.combatNavFails >= 2 and not t.swelling:
+          if t.id notin task.combatUnreachableIds:
+            task.combatUnreachableIds.add t.id
+          task.combatNavFails = 0
         task.combatPhase = cbPoll
       elif not task.nav.waitingPath and view.tick - task.netherLastPollTick >= 3:
         task.netherLastPollTick = view.tick
@@ -1397,6 +1428,8 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.combatPhase = cbPoll
       return
     let reach = meleeReachFor(t)
+    if t.visible:
+      task.combatNavFails = 0
     if d <= reach and t.visible:
       task.combatPhase = cbAttack
       return
@@ -1433,7 +1466,20 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       if task.nav.radius == 0 or abs(task.nav.radius - navRad) > 0.2 or
           dist2(task.nav.targetX, task.nav.targetZ, t.x, t.z) > 1.5:
         task.nav = initNav(t.x, navY, t.z, navRad)
-      if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      if stepNav(view, task.nav, input, outQuery):
+        directApproach = true
+      elif task.nav.failed:
+        if not t.visible:
+          inc task.combatNavFails
+          task.nav.radius = 0
+          if task.combatNavFails >= 2:
+            # Target is sealed behind solid walls or in an unreachable underground cave; skip until visible!
+            if t.id notin task.combatUnreachableIds:
+              task.combatUnreachableIds.add t.id
+            task.combatNavFails = 0
+          task.netherLastPollTick = view.tick
+          task.combatPhase = cbPoll
+          return
         directApproach = true
       else:
         if view.shieldBlocking:
@@ -1570,6 +1616,10 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.combatPhase = if task.combatTarget.bowBlockedByAlly or task.combatTarget.projectileImmune: cbEngage else: cbPoll
       return
     let t = task.combatTarget
+    if t.kind == "creeper" and (view.threatCreeperSwelling or
+        (view.threatCreeper and view.threatDist < (if t.charged: 8.0'f32 else: 4.2'f32))):
+      task.combatPhase = cbKiteCreeper
+      return
     aimAt(view, t.x, targetAimY(t), t.z, input)
     let req = %*{"id": t.id, "charge": 20}
     outQuery = some(BotQueryReq(kind: "shootBow", payload: $req, radius: 0))

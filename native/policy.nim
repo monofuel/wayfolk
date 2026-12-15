@@ -723,11 +723,12 @@ proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
 
   of tkBuildRoad, tkTidyBase:
     task.pickupTicks = 0
-    if task.roadPhase in [rdInspectCol, rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch]:
+    if task.roadPhase in [rdWalkCell, rdInspectCol, rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch]:
       task.roadPhase = rdWalkCell
       if task.roadIdx >= 0 and task.roadIdx < task.roadCells.len:
         let p = task.roadCells[task.roadIdx]
-        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.4)
+        let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
+        task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.4)
     elif task.roadPhase == rdWithdraw:
       task.roadPhase = rdWalkChest
     elif task.roadPhase == rdTidyFill:

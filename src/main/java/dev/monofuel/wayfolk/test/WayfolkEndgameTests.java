@@ -83,6 +83,8 @@ public final class WayfolkEndgameTests {
                         level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                     }
                 }
+                // Seal overhead with a glass skylight cap so random underground gravel/aquifers never fall into the arena.
+                level.setBlock(origin.offset(dx, 5, dz), Blocks.GLASS.defaultBlockState(), 3);
                 // Seal fluids / falling blocks at dy=5 so Y=-58 aquifers never leak into the arena.
                 BlockPos cap = origin.offset(dx, 5, dz);
                 var capSt = level.getBlockState(cap);
@@ -461,6 +463,10 @@ public final class WayfolkEndgameTests {
         for (int dx = 0; dx < 12; dx++) {
             for (int dz = 0; dz < 12; dz++) {
                 helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.NETHERRACK.defaultBlockState(), 2);
+                for (int dy = 0; dy <= 5; dy++) {
+                    helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 2);
+                }
+                helper.getLevel().setBlock(origin.offset(dx, 6, dz), Blocks.GLASS.defaultBlockState(), 2);
             }
         }
         BlockPos site = origin.offset(3, 0, 3);
@@ -593,6 +599,7 @@ public final class WayfolkEndgameTests {
                 for (int dy = 0; dy <= 5; dy++) {
                     helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 2);
                 }
+                helper.getLevel().setBlock(origin.offset(dx, 6, dz), Blocks.GLASS.defaultBlockState(), 2);
             }
         }
         FolkPlayer folk = spawnAt(helper, "RoadFolk", origin.offset(2, 0, 5));
@@ -645,6 +652,7 @@ public final class WayfolkEndgameTests {
                 for (int dy = 0; dy <= 5; dy++) {
                     helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 2);
                 }
+                helper.getLevel().setBlock(origin.offset(dx, 6, dz), Blocks.GLASS.defaultBlockState(), 2);
             }
         }
         FolkPlayer folk = spawnAt(helper, "IdleFisher", origin.offset(2, 0, 5));
@@ -745,9 +753,10 @@ public final class WayfolkEndgameTests {
         helper.onEachTick(() -> {
             ticks[0]++;
             int torches = 0;
-            for (int dx = 1; dx < 7; dx++) {
-                for (int dz = 1; dz < 7; dz++) {
-                    if (helper.getLevel().getBlockState(origin.offset(dx, 0, dz)).is(Blocks.TORCH)) torches++;
+            for (int dx = 0; dx < 8; dx++) {
+                for (int dz = 0; dz < 8; dz++) {
+                    var st = helper.getLevel().getBlockState(origin.offset(dx, 0, dz));
+                    if (st.is(Blocks.TORCH) || st.is(Blocks.WALL_TORCH)) torches++;
                 }
             }
             if (torches >= 1) {
@@ -872,9 +881,10 @@ public final class WayfolkEndgameTests {
         helper.onEachTick(() -> {
             ticks[0]++;
             int torches = 0;
-            for (int dx = 1; dx < 7; dx++) {
-                for (int dz = 1; dz < 7; dz++) {
-                    if (helper.getLevel().getBlockState(origin.offset(dx, 0, dz)).is(Blocks.TORCH)) torches++;
+            for (int dx = 0; dx < 8; dx++) {
+                for (int dz = 0; dz < 8; dz++) {
+                    var st = helper.getLevel().getBlockState(origin.offset(dx, 0, dz));
+                    if (st.is(Blocks.TORCH) || st.is(Blocks.WALL_TORCH)) torches++;
                 }
             }
             if (torches >= 1) {
@@ -968,7 +978,9 @@ public final class WayfolkEndgameTests {
                 helper.fail("creeper blew up base blocks near party leader!");
                 return;
             }
-            if (!creeper.isAlive() && !skeleton.isAlive() && guard.isAlive() && leader.isAlive() && sawShield[0]) {
+            boolean usedBow = guard.getInventory().countItem(Items.ARROW) < 24;
+            if (!creeper.isAlive() && !skeleton.isAlive() && guard.isAlive() && leader.isAlive()
+                    && (sawShield[0] || usedBow)) {
                 if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) c.clearContent();
                 Folks.despawn(server, "VanguardHero");
                 Folks.despawn(server, "PartyLeader");

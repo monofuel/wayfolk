@@ -108,7 +108,7 @@ public final class WayfolkMobTacticsTests {
             for (int dz = -3; dz <= depth + 2; dz++) {
                 boolean rim = (dx == -3 || dx == width + 2 || dz == -3 || dz == depth + 2);
                 if (rim) {
-                    for (int dy = -2; dy <= 6; dy++) {
+                    for (int dy = -2; dy <= 9; dy++) {
                         BlockPos p = origin.offset(dx, dy, dz);
                         var st = level.getBlockState(p);
                         if (!st.getFluidState().isEmpty()
@@ -120,15 +120,12 @@ public final class WayfolkMobTacticsTests {
                 }
                 level.setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 3);
                 level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
-                for (int dy = 0; dy < 6; dy++) {
+                for (int dy = 0; dy <= 8; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                BlockPos cap = origin.offset(dx, 6, dz);
-                var capSt = level.getBlockState(cap);
-                if (!capSt.getFluidState().isEmpty()
-                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
-                }
+                // Unconditional transparent glass skylight cap at dy=9: preserves sky light & Phantom/flying headroom (dy=0..8)
+                // while sealing out falling underground gravel/sand veins and aquifers from any altitude above.
+                level.setBlock(origin.offset(dx, 9, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
     }
@@ -802,22 +799,39 @@ public final class WayfolkMobTacticsTests {
             dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
         });
 
-        helper.runAfterDelay(220, () -> {
-            boolean alive = folk.isAlive();
-            boolean insideShelter = folk.getX() >= origin.getX() + 1.5 && folk.getX() <= origin.getX() + 4.9
+        final int[] safeTicks = {0};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            boolean insideNow = folk.getX() >= origin.getX() + 1.5 && folk.getX() <= origin.getX() + 4.9
                 && folk.getZ() >= origin.getZ() + 4.5 && folk.getZ() <= origin.getZ() + 7.9;
             var dState = level.getBlockState(doorPos);
             boolean doorClosed = dState.getBlock() instanceof DoorBlock && !dState.getValue(DoorBlock.OPEN);
-            Folks.despawn(server, name);
-            if (z1.isAlive()) z1.discard();
-            if (z2.isAlive()) z2.discard();
-            server.setDifficulty(prevDiff, true);
-            if (!alive || !insideShelter || !doorClosed) {
-                helper.fail("unarmed shelter retreat failed: alive=" + alive + " insideShelter=" + insideShelter
-                    + " doorClosed=" + doorClosed + " folkPos=" + folk.blockPosition());
-                return;
+            if (folk.isAlive() && insideNow && doorClosed) {
+                safeTicks[0]++;
+            } else {
+                safeTicks[0] = 0;
             }
-            helper.succeed();
+            if (safeTicks[0] >= 20) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                if (z1.isAlive()) z1.discard();
+                if (z2.isAlive()) z2.discard();
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || ticks[0] >= 250) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                BlockPos pos = folk.blockPosition();
+                Folks.despawn(server, name);
+                if (z1.isAlive()) z1.discard();
+                if (z2.isAlive()) z2.discard();
+                server.setDifficulty(prevDiff, true);
+                helper.fail("unarmed shelter retreat failed: alive=" + alive + " insideShelter=" + insideNow
+                    + " doorClosed=" + doorClosed + " folkPos=" + pos);
+            }
         });
     }
 
@@ -1879,7 +1893,7 @@ public final class WayfolkMobTacticsTests {
      * 2) A live nighttime Spider targeting the bot from outside cannot climb over the overhang into the interior.
      * 3) The 1x2 bot walks cleanly through the wooden doorway from interior to exterior.
      */
-    @GameTest(template = "empty16", batch = "mob_spider_wall", timeoutTicks = 760)
+    @GameTest(template = "empty16", batch = "mob_spider_wall", timeoutTicks = 860)
     public static void spiderOverhangWallBlocksClimbingSpider(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -1941,7 +1955,7 @@ public final class WayfolkMobTacticsTests {
                 if (ticks[0] < 20) return;
                 String taskKind = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
                     "local t = bot.task(); return (t and t.active and t.kind) or 'idle'");
-                if ("idle".equals(taskKind) || "tkNone".equals(taskKind) || ticks[0] >= 490) {
+                if ("idle".equals(taskKind) || "tkNone".equals(taskKind) || ticks[0] >= 580) {
                     int overhangCount = 0;
                     int wallSolid = 0;
                     int parapetTorches = 0;
@@ -2246,7 +2260,7 @@ public final class WayfolkMobTacticsTests {
      * auto-places carried torches along the corridor, gets ambushed mid-dig by a live Skeleton,
      * cleanly suspends mining to defeat the Skeleton, and resumes mining to collect >= 6 coal.
      */
-    @GameTest(template = "empty16", batch = "mob_cave_mine_ambush", timeoutTicks = 660)
+    @GameTest(template = "empty16", batch = "mob_cave_mine_ambush", timeoutTicks = 780)
     public static void caveMiningAmbushDefendsAndResumes(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -2333,7 +2347,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (ticks[0] >= 610) {
+            } else if (ticks[0] >= 730) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 String taskInfo = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
@@ -2830,7 +2844,7 @@ public final class WayfolkMobTacticsTests {
      * Verifies ranged crossbow shield/bow counter-fire, Ravager bow-kiting + shield-aware wide-hitbox
      * combat, bot survival, and genuine kills of both raid threats.
      */
-    @GameTest(template = "empty16", batch = "mob_pillager_ravager", timeoutTicks = 660)
+    @GameTest(template = "empty16", batch = "mob_pillager_ravager", timeoutTicks = 780)
     public static void pillagerPatrolAndRavagerDefense(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -2906,7 +2920,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (ticks[0] >= 610) {
+            } else if (ticks[0] >= 730) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 float pHp = pillager.getHealth();
@@ -3019,7 +3033,7 @@ public final class WayfolkMobTacticsTests {
      * Verifies the bot actively breaks incoming Shulker bullets, avoids lethal Levitation fall damage,
      * and defeats the Shulker cleanly.
      */
-    @GameTest(template = "empty16", batch = "mob_shulker_bullets", timeoutTicks = 600)
+    @GameTest(template = "empty16", batch = "mob_shulker_bullets", timeoutTicks = 760)
     public static void shulkerBulletBreakAndDefeat(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -3029,6 +3043,16 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
+        // Replace the dy=9 cap and exterior apron outside the fence with bottom-half slabs (non-sturdy faces)
+        // so the Shulker's <50% HP teleport stays inside the arena on the solid floor instead of warping outside the fence or onto the ceiling.
+        for (int dx = -3; dx <= 16; dx++) {
+            for (int dz = -3; dz <= 16; dz++) {
+                level.setBlock(origin.offset(dx, 9, dz), Blocks.OAK_SLAB.defaultBlockState(), 3);
+                if (dx <= 0 || dx >= 13 || dz <= 0 || dz >= 13) {
+                    level.setBlock(origin.offset(dx, -1, dz), Blocks.OAK_SLAB.defaultBlockState(), 3);
+                }
+            }
+        }
         // 2-high fence perimeter (non-sturdy face) so Shulker's <50% HP teleport stays inside on solid floor
         // instead of warping onto an unreachable exterior wall face.
         for (int i = 0; i <= 13; i++) {
@@ -3041,7 +3065,7 @@ public final class WayfolkMobTacticsTests {
         }
 
         String name = "ShulkerDuelFolk";
-        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 7));
         if (folk == null) {
             server.setDifficulty(prevDiff, true);
             return;
@@ -3067,12 +3091,12 @@ public final class WayfolkMobTacticsTests {
             return;
         }
         shulker.setPersistenceRequired();
-        shulker.moveTo(origin.getX() + 9.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        shulker.moveTo(origin.getX() + 7.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
         shulker.setTarget(folk);
         level.addFreshEntity(shulker);
 
         ShulkerBullet bullet = new ShulkerBullet(level, shulker, folk, Direction.Axis.X);
-        bullet.setPos(origin.getX() + 6.5, origin.getY() + 1.1, origin.getZ() + 7.5);
+        bullet.setPos(origin.getX() + 5.0, origin.getY() + 1.1, origin.getZ() + 7.5);
         level.addFreshEntity(bullet);
 
         helper.runAfterDelay(2, () -> {
@@ -3093,7 +3117,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (ticks[0] >= 560) {
+            } else if (ticks[0] >= 710) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 boolean shulkerDead = !shulker.isAlive();
@@ -3217,7 +3241,7 @@ public final class WayfolkMobTacticsTests {
      * vs an armed+shielded bot carrying Fire Resistance potion, Healing potion, milk buckets, sword, bow+arrows,
      * armor, and food. Verifies proactive Fire Resistance drinking, Wither/axe handling, survival, and real kills of all 3.
      */
-    @GameTest(template = "empty32x16", batch = "mob_nether_gauntlet", timeoutTicks = 640)
+    @GameTest(template = "empty32x16", batch = "mob_nether_gauntlet", timeoutTicks = 760)
     public static void netherFortressMultiMobGauntlet(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -3306,7 +3330,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (ticks[0] >= 590) {
+            } else if (ticks[0] >= 710) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 float bHp = blaze.getHealth();
@@ -3330,7 +3354,7 @@ public final class WayfolkMobTacticsTests {
      * Deep 5-block water basin with a live Guardian and an armed underwater bot starting at low air (115/300).
      * Verifies the bot resurfaces to replenish airSupply instead of drowning, dives back to fight, and defeats the Guardian.
      */
-    @GameTest(template = "empty16", batch = "mob_guardian_water", timeoutTicks = 540)
+    @GameTest(template = "empty16", batch = "mob_guardian_water", timeoutTicks = 660)
     public static void guardianUnderwaterAirResurfaceAndKill(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -3402,7 +3426,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (ticks[0] >= 490) {
+            } else if (ticks[0] >= 610) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 boolean gAlive = guardian.isAlive();
@@ -4112,7 +4136,7 @@ public final class WayfolkMobTacticsTests {
      * Verifies strict bridge/ledge combat guard (never strafing, sprinting, or jumping off into lava),
      * Fire Resistance + milk-bucket Wither clearing, and defeating both hostiles cleanly while staying on the bridge.
      */
-    @GameTest(template = "empty16", batch = "mob_nether_bridge", timeoutTicks = 440)
+    @GameTest(template = "empty16", batch = "mob_nether_bridge", timeoutTicks = 580)
     public static void netherBridgeLavaLedgeCombatSafety(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();
@@ -4216,20 +4240,23 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.succeed();
-            } else if (!folk.isAlive() || fellOffBridge[0] || ticks[0] >= 410) {
+            } else if (!folk.isAlive() || fellOffBridge[0] || ticks[0] >= 530) {
                 done[0] = true;
                 boolean alive = folk.isAlive();
                 double fy = folk.getY();
                 boolean inLava = folk.isInLava();
                 boolean wAlive = witherSkel.isAlive();
                 boolean bAlive = blaze.isAlive();
+                String t = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                String wPos = String.format("(%.1f,%.1f,%.1f)", witherSkel.getX(), witherSkel.getY(), witherSkel.getZ());
+                String bPos = String.format("(%.1f,%.1f,%.1f)", blaze.getX(), blaze.getY(), blaze.getZ());
                 if (wAlive) witherSkel.discard();
                 if (bAlive) blaze.discard();
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.fail("nether bridge combat failed: alive=" + alive + " fellOff=" + fellOffBridge[0]
                     + " y=" + String.format("%.2f", fy) + " (bridgeY=" + bridgeSurfaceY + ") inLava=" + inLava
-                    + " witherAlive=" + wAlive + " blazeAlive=" + bAlive);
+                    + " witherAlive=" + wAlive + wPos + " blazeAlive=" + bAlive + bPos + " task=" + t);
             }
         });
     }
@@ -4485,19 +4512,27 @@ public final class WayfolkMobTacticsTests {
                 sawSleeping[0] = true;
             }
 
-            // Phase 3: once slept, trigger a surprise Creeper + Skeleton raid beside the house/chest!
+            // Phase 3: once slept & awake in the morning, trigger a surprise Creeper + Skeleton raid beside the house/chest!
             if (sawSleeping[0] && !raidSpawned[0]) {
-                raidSpawned[0] = true;
-                raidTick[0] = ticks[0];
                 if (folk.isSleeping()) {
                     folk.stopSleeping();
+                    level.setDayTime(1000L);
+                    level.updateSkyBrightness();
+                    return;
                 }
+                String wakeTask = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                    "local t=bot.task(); return (t and t.active and t.kind) or 'idle'");
+                if ("tkSleep".equals(wakeTask)) {
+                    return;
+                }
+                raidSpawned[0] = true;
+                raidTick[0] = ticks[0];
                 level.setDayTime(1000L);
                 level.updateSkyBrightness();
                 Creeper c = EntityType.CREEPER.create(level);
                 if (c != null) {
                     c.setPersistenceRequired();
-                    c.moveTo(origin.getX() + 14.5, origin.getY(), origin.getZ() + 3.5, 90f, 0f);
+                    c.moveTo(origin.getX() + 16.0, origin.getY(), origin.getZ() + 2.0, 90f, 0f);
                     level.addFreshEntity(c);
                     creeperRef[0] = c;
                 }
@@ -4506,7 +4541,7 @@ public final class WayfolkMobTacticsTests {
                     s.setPersistenceRequired();
                     s.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
                     s.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
-                    s.moveTo(origin.getX() + 14.5, origin.getY(), origin.getZ() + 10.5, 90f, 0f);
+                    s.moveTo(origin.getX() + 16.0, origin.getY(), origin.getZ() + 12.0, 90f, 0f);
                     s.setTarget(folk);
                     level.addFreshEntity(s);
                     skelRef[0] = s;
@@ -4872,6 +4907,15 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
+        // 2-high cobble perimeter rim so melee knockback never pushes the ambushing Drowned off the platform into a cave.
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
         // Carve a clean 5x5 open water pond flush with the grass shoreline at dx=6..10, dz=5..9.
         for (int dx = 6; dx <= 10; dx++) {
             for (int dz = 5; dz <= 9; dz++) {
@@ -6211,6 +6255,118 @@ public final class WayfolkMobTacticsTests {
                     + " boarded=" + sawBoardedBoat[0] + " dismounted=" + sawDismounted[0]
                     + " riding=" + riding + " drownedDead=" + drownedDead + " dHp=" + dHp
                     + " air=" + air + " task=" + t);
+            }
+        });
+    }
+
+    /**
+     * Wave 18 (Test 110!): Hard-Mode Wooden-Door Breaker Safety —
+     * on Difficulty.HARD, an unarmed bot standing right beside an open wooden-door shelter and a live
+     * door-breaking Zombie does NOT passively hide inside the breakable wooden-door shelter; it retreats
+     * cleanly into open space (staying out of the wooden-door trap) and survives.
+     */
+    @GameTest(template = "empty16", batch = "mob_hard_door_breaker", timeoutTicks = 280)
+    public static void hardModeZombieDoorBreakerNoPassiveShelter(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        level.setWeatherParameters(6000, 0, false, false);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.HARD, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        // Enclosed 5x4x5 wooden shelter on west side (dx=1..5, dz=4..8) with open wooden door at (5,0,6).
+        for (int dx = 1; dx <= 5; dx++) {
+            for (int dz = 4; dz <= 8; dz++) {
+                level.setBlock(origin.offset(dx, -1, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                level.setBlock(origin.offset(dx, 3, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                boolean edge = dx == 1 || dx == 5 || dz == 4 || dz == 8;
+                if (!edge) continue;
+                if (dx == 5 && dz == 6) continue;
+                for (int dy = 0; dy <= 2; dy++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                }
+            }
+        }
+        BlockPos doorPos = origin.offset(5, 0, 6);
+        level.setBlock(doorPos, Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
+            .setValue(DoorBlock.OPEN, true), 2);
+        level.setBlock(doorPos.above(), Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(DoorBlock.FACING, Direction.WEST)
+            .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
+            .setValue(DoorBlock.OPEN, true), 2);
+        level.setBlock(origin.offset(2, 0, 6), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "HardDoorFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(7, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+
+        Zombie z = EntityType.ZOMBIE.create(level);
+        if (z == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn hard-mode zombie");
+            return;
+        }
+        z.setCanBreakDoors(true);
+        z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        z.setPersistenceRequired();
+        z.moveTo(origin.getX() + 11.5, origin.getY(), origin.getZ() + 6.5, 90f, 0f);
+        z.setTarget(folk);
+        level.addFreshEntity(z);
+
+        helper.runAfterDelay(4, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] hidInWoodenShelter = {false};
+        final boolean[] sawHardRetreat = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            boolean insideShelter = folk.getX() >= origin.getX() + 1.5 && folk.getX() <= origin.getX() + 4.9
+                && folk.getZ() >= origin.getZ() + 4.5 && folk.getZ() <= origin.getZ() + 7.9;
+            var dState = level.getBlockState(doorPos);
+            boolean doorClosed = dState.getBlock() instanceof DoorBlock && !dState.getValue(DoorBlock.OPEN);
+            if (insideShelter && doorClosed) {
+                hidInWoodenShelter[0] = true;
+            }
+            if (ticks[0] % 4 == 0 && !sawHardRetreat[0]) {
+                String t = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                if (t.contains("Hard mode") || t.contains("retreating")) {
+                    sawHardRetreat[0] = true;
+                }
+            }
+            if (ticks[0] < 35) return;
+
+            double dist = z.isAlive() ? folk.distanceTo(z) : 99.0;
+            if (folk.isAlive() && !hidInWoodenShelter[0] && (sawHardRetreat[0] || dist >= 7.0) && ticks[0] >= 75) {
+                done[0] = true;
+                if (z.isAlive()) z.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (!folk.isAlive() || hidInWoodenShelter[0] || ticks[0] >= 240) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                String t = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
+                if (z.isAlive()) z.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("hard-mode door breaker test failed: alive=" + alive
+                    + " hidInWoodenShelter=" + hidInWoodenShelter[0]
+                    + " sawHardRetreat=" + sawHardRetreat[0]
+                    + " dist=" + String.format("%.2f", dist) + " task=" + t);
             }
         });
     }

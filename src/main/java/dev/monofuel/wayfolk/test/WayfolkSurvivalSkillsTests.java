@@ -220,6 +220,8 @@ public final class WayfolkSurvivalSkillsTests {
                 for (int dy = 0; dy < 5; dy++) {
                     helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
+                // Seal overhead with glass so random underground gravel/sand veins never fall into the water channel.
+                helper.getLevel().setBlock(origin.offset(dx, 5, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
 
@@ -230,23 +232,33 @@ public final class WayfolkSurvivalSkillsTests {
 
         BlockPos dest = origin.offset(11, 0, 3);
         AtomicBoolean sawRidingBoat = new AtomicBoolean(false);
+        AtomicBoolean done = new AtomicBoolean(false);
 
         helper.runAfterDelay(5, () -> {
             String cmd = String.format("return bot.sail_boat(%d, %d)", dest.getX(), dest.getZ());
             String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
             if (!"true".equals(res)) {
+                done.set(true);
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("bot.sail_boat failed: " + res);
             }
         });
 
         helper.onEachTick(() -> {
+            if (done.get()) return;
             if (folk.isPassenger() && folk.getVehicle() instanceof Boat) {
                 sawRidingBoat.set(true);
+            }
+            if (sawRidingBoat.get() && !folk.isPassenger() && folk.getX() >= origin.getX() + 9.0) {
+                done.set(true);
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
             }
         });
 
         helper.runAfterDelay(260, () -> {
+            if (done.get()) return;
+            done.set(true);
             double finalX = folk.getX();
             boolean ridingAtEnd = folk.isPassenger();
             boolean rodeBoat = sawRidingBoat.get();

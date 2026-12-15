@@ -58,6 +58,8 @@ proc pickSafeNetherStepOut(blocks: Table[BlockPos, string], portal: BlockPos): O
   ## (including d=1.0 on a freshly generated 3x3 obsidian Nether platform so portalCooldown clears).
   var best: Option[BlockPos]
   var bestScore = 1e9
+  var fallback: Option[BlockPos]
+  var fallbackScore = 1e9
   for dx in -3 .. 3:
     for dz in -3 .. 3:
       if dx == 0 and dz == 0: continue
@@ -79,13 +81,16 @@ proc pickSafeNetherStepOut(blocks: Table[BlockPos, string], portal: BlockPos): O
             let nbLow = blocks.getOrDefault((x + hx, y - 1, z + hz))
             if nb in ["lava", "fire", "soul_fire"] or (hx == 0 and hz == 0 and nbLow in ["lava", "fire", "soul_fire"]):
               hazard = true
-        if hazard: continue
-        # Slightly prefer 1.4..2.2 blocks out when open terrain exists, while still accepting d=1.0 obsidian pads.
-        let score = abs(d - 1.5) + abs(dy).float64 * 0.5
-        if score < bestScore:
-          bestScore = score
-          best = some((x, y, z))
-  best
+        let score = abs(d - 1.5) + abs(dy).float64 * 4.0
+        if not hazard:
+          if score < bestScore:
+            bestScore = score
+            best = some((x, y, z))
+        elif score < fallbackScore:
+          # Floating Nether obsidian portal sill over lava: still safe to sneak-step onto to clear portalCooldown.
+          fallbackScore = score
+          fallback = some((x, y, z))
+  if best.isSome: best else: fallback
 
 proc handleNetherReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async host query reply for the Nether portal round-trip skill.
@@ -252,15 +257,30 @@ proc stepNether*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.netherPhase = ntReturnPortal
       return
     let sp = task.netherSafePos
+    let p = task.netherPortalPos
     let d = dist2(view.x, view.z, sp.x.float64 + 0.5, sp.z.float64 + 0.5)
-    if d > 0.65 and not task.nav.failed:
-      if stepNav(view, task.nav, input, outQuery):
+    let clearOfPortal = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5) >= 1.15
+    if d > 0.65 and not clearOfPortal:
+      if not task.nav.failed:
+        if stepNav(view, task.nav, input, outQuery):
+          inc task.netherWaitTicks
+      elif d <= 2.8:
+        # Narrow obsidian portal sill over lava: sneak-step directly onto the verified safe tile so portalCooldown clears!
+        let dx = (sp.x.float64 + 0.5) - view.x
+        let dz = (sp.z.float64 + 0.5) - view.z
+        input.yaw = radToDeg(arctan2(-dx, dz)).float32
+        input.pitch = 0.0'f32
+        input.forward = 0.7'f32
+        input.sneak = true
+        if (sp.y.float64 > view.y + 0.1 or view.blocked) and view.onGround:
+          input.jump = true
+      else:
         inc task.netherWaitTicks
     else:
       inc task.netherWaitTicks
       if task.netherWaitTicks >= NetherClearWaitTicks:
-        let p = task.netherPortalPos
         task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 0.45)
+        task.netherWaitTicks = 0
         task.netherLastPollTick = view.tick
         task.status = &"returning through Nether portal at {p.x}, {p.y}, {p.z}"
         task.netherPhase = ntReturnPortal
@@ -268,6 +288,14 @@ proc stepNether*(task: var BotTask, view: ActorView, input: var ActorInput,
   of ntReturnPortal:
     let dPortal = dist3(view.x, view.y, view.z, task.netherPortalPos.x.float64 + 0.5,
       task.netherPortalPos.y.float64, task.netherPortalPos.z.float64 + 0.5)
+    if dPortal <= 0.65:
+      inc task.netherWaitTicks
+      if task.netherWaitTicks >= 130:
+        # Still inside portal after 6.5s -> portalCooldown did not reset; step back out onto safe ground and retry!
+        task.netherWaitTicks = 0
+        task.status = "stepping clear of Nether portal to reset cooldown"
+        task.netherPhase = ntNetherFindPortal
+        return
     if view.tick - task.netherLastPollTick >= PollIntervalTicks or dPortal > 32.0:
       task.netherLastPollTick = view.tick
       outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))

@@ -62,21 +62,11 @@ public final class WayfolkTownUpkeepTests {
                     continue;
                 }
                 level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
-                for (int dy = 0; dy < 7; dy++) {
+                for (int dy = 0; dy <= 7; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                boolean overheadHazard = false;
-                for (int dy = 7; dy <= 10; dy++) {
-                    var st = level.getBlockState(origin.offset(dx, dy, dz));
-                    if (!st.getFluidState().isEmpty()
-                            || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                        overheadHazard = true;
-                        break;
-                    }
-                }
-                if (overheadHazard) {
-                    level.setBlock(origin.offset(dx, 7, dz), Blocks.STONE.defaultBlockState(), 3);
-                }
+                // Transparent glass skylight cap at dy=8 prevents high-altitude gravel/water from falling into builds.
+                level.setBlock(origin.offset(dx, 8, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
     }

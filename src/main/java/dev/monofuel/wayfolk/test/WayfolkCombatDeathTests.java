@@ -288,6 +288,7 @@ public final class WayfolkCombatDeathTests {
                 for (int dy = 0; dy <= 4; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
+                level.setBlock(origin.offset(dx, 5, dz), Blocks.GLASS.defaultBlockState(), 3);
                 if (dx == -1 || dx == 12 || dz == -1 || dz == 10) {
                     level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
                     level.setBlock(origin.offset(dx, 1, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
@@ -522,6 +523,7 @@ public final class WayfolkCombatDeathTests {
                 for (int dy = 0; dy <= 4; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
+                level.setBlock(origin.offset(dx, 5, dz), Blocks.GLASS.defaultBlockState(), 3);
                 if (dx == -1 || dx == 12 || dz == -1 || dz == 10) {
                     level.setBlock(origin.offset(dx, 0, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
                     level.setBlock(origin.offset(dx, 1, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);

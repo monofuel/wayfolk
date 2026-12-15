@@ -68,22 +68,11 @@ public final class WayfolkDemoTests {
                     level.setBlock(subFloor, Blocks.STONE.defaultBlockState(), 3);
                 }
                 level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
-                for (int dy = 0; dy < 7; dy++) {
+                for (int dy = 0; dy <= 7; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                // Stabilize random underground world-gen gravel/sand veins and aquifers overhead.
-                boolean overheadHazard = false;
-                for (int dy = 7; dy <= 10; dy++) {
-                    var capState = level.getBlockState(origin.offset(dx, dy, dz));
-                    if (!capState.getFluidState().isEmpty()
-                            || capState.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                        overheadHazard = true;
-                        break;
-                    }
-                }
-                if (overheadHazard) {
-                    level.setBlock(origin.offset(dx, 7, dz), Blocks.STONE.defaultBlockState(), 3);
-                }
+                // Seal overhead with a transparent glass skylight cap so high-altitude worldgen gravel/water never falls in.
+                level.setBlock(origin.offset(dx, 8, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
     }
@@ -115,6 +104,10 @@ public final class WayfolkDemoTests {
 
     @GameTest(template = "empty16", timeoutTicks = 600)
     public static void bareHandTreeHarvestIntoUnlabeledChest(GameTestHelper helper) {
+        var level = helper.getLevel();
+        long prevTime = level.getDayTime();
+        level.setDayTime(1000L);
+        level.updateSkyBrightness();
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 12);
         // Place a real natural oak tree (dirt below, 4 oak logs, leaves crown).
@@ -170,17 +163,21 @@ public final class WayfolkDemoTests {
             for (int dy = 0; dy < 3; dy++) {
                 if (helper.getLevel().getBlockState(houseCorner.above(dy)).is(Blocks.OAK_LOG)) houseLogsIntact++;
             }
+            String taskState = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()");
             Folks.despawn(helper.getLevel().getServer(), name);
+            level.setDayTime(prevTime);
+            level.updateSkyBrightness();
             if (houseLogsIntact < 3) {
                 helper.fail("forestry chopped player house corner logs! intact=" + houseLogsIntact + "/3");
                 return;
             }
             if (remainingStanding >= 4) {
-                helper.fail("bot with no axe failed to chop any trunk logs by hand");
+                helper.fail("bot with no axe failed to chop any trunk logs by hand; task=" + taskState);
                 return;
             }
             if (logsInChest <= 0) {
-                helper.fail("expected logs deposited into ordinary unlabeled chest, got chest=" + logsInChest + " carried=" + logsCarried);
+                helper.fail("expected logs deposited into ordinary unlabeled chest, got chest=" + logsInChest
+                    + " carried=" + logsCarried + " remaining=" + remainingStanding + " task=" + taskState);
                 return;
             }
             helper.succeed();

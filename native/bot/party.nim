@@ -206,10 +206,16 @@ proc partyCreeperEscapeVec(view: ActorView, cx, cz: float64, leaderOpt: Option[P
       let sz = -view.structDz / sn
       let align = awayX * sx + awayZ * sz
       if align < -0.35:
-        let px = -awayZ
-        let pz = awayX
-        awayX = awayX * 0.45 + px * 0.9
-        awayZ = awayZ * 0.45 + pz * 0.9
+        let p1x = -awayZ
+        let p1z = awayX
+        let p2x = awayZ
+        let p2z = -awayX
+        let s1 = p1x * sx + p1z * sz
+        let s2 = p2x * sx + p2z * sz
+        let px = if s2 > s1: p2x else: p1x
+        let pz = if s2 > s1: p2z else: p1z
+        awayX = sx * 0.25 + px * 1.0
+        awayZ = sz * 0.25 + pz * 1.0
       else:
         awayX = awayX * 1.3 + sx * 0.8
         awayZ = awayZ * 1.3 + sz * 0.8
@@ -332,7 +338,10 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   of ptLowerShield:
     task.partyShieldRaised = false
-    task.partyPhase = ptPoll
+    if task.partyTargetMob.kind == "creeper" and (view.threatCreeperSwelling or task.partyTargetMob.swelling):
+      task.partyPhase = ptKiteCreeper
+    else:
+      task.partyPhase = ptPoll
 
   of ptSnipeCrystal:
     try:
@@ -433,7 +442,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     var wardenEntry = HostileEntry()
     var bestCrystal = EndCrystalEntry()
     let leaderOpt = findLeader(view, task.partyLeader)
-    let combatRadius = if task.partyRole == "vanguard": 14.0 else: 10.0
+    let combatRadius = if task.partyRole == "vanguard": 18.5 else: 10.0
     task.partyHasBow = hasPartyBowAndArrows(view)
     task.partyUnarmed = not isPartyArmed(view)
     try:
@@ -522,10 +531,13 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
                 score += 3.5
                 break
 
+          let hId = row{"id"}.getInt()
+          if not visible and hId in task.combatUnreachableIds:
+            continue
           if score < bestMobScore:
             bestMobScore = score
             bestMob = HostileEntry(
-              id: row{"id"}.getInt(), kind: kind,
+              id: hId, kind: kind,
               x: hx, y: hy, z: hz, distance: dBot,
               height: row{"height"}.getFloat(1.8),
               width: row{"width"}.getFloat(0.6),
@@ -678,8 +690,9 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           task.partyPhase = ptKiteCreeper
           return
 
-      # 3b. Gear-aware tactical retreat when unarmed or critically injured.
-      if task.partyUnarmed or hp <= PartyRetreatHealth:
+      # 3b. Gear-aware tactical retreat when unarmed or critically injured (staying in fight if Totem/Regen-protected).
+      let partyTotemProtected = task.partyHasTotemOffhand or task.partyRegenerating
+      if task.partyUnarmed or (hp <= PartyRetreatHealth and not partyTotemProtected):
         task.partyRetreatTicks = 0
         task.status = if task.partyUnarmed: &"retreating unarmed from {bestMob.kind}"
           else: &"tactical retreat from {bestMob.kind} (low HP)"
@@ -687,7 +700,9 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         return
 
       # 3c. Bow shot on open-range or flying non-Enderman threats when bow+arrows carried and line of fire is clear.
-      let bowRange = if bestMob.kind in ["ghast", "phantom"]: 3.0
+      let bowRange = if bestMob.kind in ["ghast", "phantom"] or abs(bestMob.y - view.y) > 1.6: 3.0
+        elif view.onNarrowLedge or view.nearLava: 3.2
+        elif bestMob.kind == "blaze": 3.5
         elif bestMob.kind in ["wither", "ender_dragon"]: 4.0
         elif bestMob.kind == "ravager": 4.5
         elif bestMob.kind == "drowned" and bestMob.ranged: 5.0
@@ -700,18 +715,19 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.partyPhase = ptShootBow
         return
 
-      # 3d. Lower shield against axe wielders (Vindicators/Piglin Brutes), Witches, and projectile-immune bosses.
-      if (bestMob.axeWielder or bestMob.kind == "witch" or (bestMob.kind in ["wither", "ender_dragon"] and bestMob.projectileImmune)) and
+      # 3d. Lower shield against axe wielders (Vindicators/Piglin Brutes), Witches, projectile-immune bosses, or behind solid cover.
+      if (bestMob.axeWielder or bestMob.kind == "witch" or not bestMob.visible or
+          (bestMob.kind in ["wither", "ender_dragon"] and bestMob.projectileImmune)) and
           (task.partyShieldRaised or view.shieldBlocking):
         task.partyPhase = ptLowerShield
         return
 
-      # 3e. Raise offhand shield while closing or recharging against ranged mobs (Skeleton/Stray/Pillager/Trident Drowned).
+      # 3e. Raise offhand shield while visible and closing or recharging against ranged mobs (Skeleton/Stray/Pillager/Trident Drowned).
       let cooldownReady = (view.tick - task.partyLastAttackTick >= partyWeaponCooldownTicks(view)) and
         task.partyAttackCharge >= 0.9
-      if isPartyShieldUseful(bestMob) and view.hasShieldOffhand and
+      if isPartyShieldUseful(bestMob) and bestMob.visible and view.hasShieldOffhand and
           not task.partyShieldCooldown and not view.shieldBlocking and
-          (bestMob.distance > 2.9 or not bestMob.visible or not cooldownReady):
+          (bestMob.distance > 2.9 or not cooldownReady):
         task.status = &"blocking {bestMob.kind} with shield"
         task.partyPhase = ptRaiseShield
         return
@@ -722,8 +738,10 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       if bestMob.distance <= reach and bestMob.visible:
         task.partyPhase = ptAttackMob
       else:
-        if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, bestMob.x, bestMob.z) > 1.5:
-          task.nav = initNav(bestMob.x, bestMob.y, bestMob.z, 1.4)
+        let navRad = if bestMob.visible: 1.4 else: 0.5
+        if task.nav.radius == 0 or abs(task.nav.radius - navRad) > 0.2 or
+            dist2(task.nav.targetX, task.nav.targetZ, bestMob.x, bestMob.z) > 1.5:
+          task.nav = initNav(bestMob.x, bestMob.y, bestMob.z, navRad)
         task.partyPhase = ptEngageMob
       return
 
@@ -934,22 +952,43 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     let cy = (if view.threatCreeper: view.y else: task.partyTargetMob.y) + 1.0
     let cz = if view.threatCreeper: view.z + view.threatDz.float64 else: task.partyTargetMob.z
     let liveDist = if view.threatCreeper: view.threatDist.float64 else: dist2(view.x, view.z, cx, cz)
+    let esc = partyCreeperEscapeVec(view, cx, cz, findLeader(view, task.partyLeader))
+    let openEscape =
+      block:
+        var ok = false
+        let en = hypot(esc.x, esc.z)
+        if en < 0.05:
+          ok = view.safeDirMask != 0'u8
+        else:
+          const compassDirs = [
+            (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
+            (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
+          ]
+          let dx = esc.x / en
+          let dz = esc.z / en
+          for i, d in compassDirs:
+            if (view.safeDirMask and (1'u8 shl i)) != 0'u8 and d[0] * dx + d[1] * dz >= -0.25:
+              ok = true
+              break
+        ok
+    let trulyCornered = (not openEscape) or
+      (view.blocked and not view.nearStructure and task.partyRetreatTicks >= 5) or
+      (task.partyRetreatTicks >= 16 and liveDist <= 4.2 and not view.nearStructure)
 
     if view.shieldBlocking:
-      if view.threatCreeperSwelling and liveDist <= 5.5:
+      if view.threatCreeperSwelling and liveDist <= 5.5 and trulyCornered:
         aimAt(view, cx, cy, cz, input)
         input.forward = -0.5'f32
         input.sprint = false
         return
       task.partyPhase = ptLowerShield
       return
-    if view.threatCreeperSwelling and liveDist <= 4.5 and (view.blocked or task.partyRetreatTicks >= 12) and
+    if view.threatCreeperSwelling and liveDist <= 5.2 and trulyCornered and
         view.hasShieldOffhand and not task.partyShieldCooldown:
       aimAt(view, cx, cy, cz, input)
       task.partyPhase = ptRaiseShield
       return
 
-    let esc = partyCreeperEscapeVec(view, cx, cz, findLeader(view, task.partyLeader))
     input.yaw = choosePartyRetreatYaw(view, esc.x, esc.z)
     input.pitch = 0'f32
     input.forward = 1.0'f32
@@ -1082,6 +1121,8 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let d = dist3(view.x, view.y, view.z, m.x, m.y, m.z)
     let reach = if m.kind in ["phantom", "vex", "drowned"]: 3.05 else: 2.85
+    if m.visible:
+      task.combatNavFails = 0
     if d <= reach and m.visible:
       task.partyPhase = ptAttackMob
       return
@@ -1093,9 +1134,23 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     let needNav = (not m.flying) and (not shieldlessRangedDodge) and ((not m.visible) or view.blocked or d > 5.5)
     var directApproach = not needNav
     if needNav:
-      if task.nav.radius == 0 or dist2(task.nav.targetX, task.nav.targetZ, m.x, m.z) > 1.5:
-        task.nav = initNav(m.x, m.y, m.z, 1.4)
-      if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      let navRad = if m.visible: 1.4 else: 0.5
+      if task.nav.radius == 0 or abs(task.nav.radius - navRad) > 0.2 or
+          dist2(task.nav.targetX, task.nav.targetZ, m.x, m.z) > 1.5:
+        task.nav = initNav(m.x, m.y, m.z, navRad)
+      if stepNav(view, task.nav, input, outQuery):
+        directApproach = true
+      elif task.nav.failed:
+        if not m.visible:
+          inc task.combatNavFails
+          task.nav.radius = 0
+          if task.combatNavFails >= 2:
+            if m.id notin task.combatUnreachableIds:
+              task.combatUnreachableIds.add m.id
+            task.combatNavFails = 0
+            task.partyTargetMob = HostileEntry()
+          task.partyPhase = ptPoll
+          return
         directApproach = true
       else:
         if view.shieldBlocking:

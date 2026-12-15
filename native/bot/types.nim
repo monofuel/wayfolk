@@ -478,7 +478,8 @@ type
     combatAirSupply*, combatMaxAirSupply*: int
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
     combatLastShotTick*, combatShieldTick*, combatLastAttackTick*: int64
-    combatCreeperBackoffTicks*: int
+    combatCreeperBackoffTicks*, combatNavFails*: int
+    combatUnreachableIds*: seq[int]
     combatShelterChecked*, combatShelterDoorOpen*, combatUnderRoof*: bool
     combatShelterDoor*, combatShelterInside*: Option[BlockPos]
     # Night-time bed sleeping
@@ -490,7 +491,7 @@ type
     deathPos*: BlockPos
     deathStartInvCount*, deathDroppedCount*, deathRetries*: int
     deathLureTicks*, deathLureAttempts*, deathSnatchGrace*: int
-    deathLureSide*: int
+    deathLureSide*, deathArmorEquipped*, deathLastArmorTick*: int
     deathSummary*: string
     salvagePhase*: SalvagePhase
     salvageCollected*, salvageFilled*, salvageSurfaceY*: int
