@@ -11,6 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -18,6 +19,7 @@ import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.monster.Blaze;
@@ -138,18 +140,37 @@ final class Survival {
         return !isAttackable(folk, other);
     }
 
-    /** True when a protected friendly entity sits along or near the bow's line of fire toward target. */
+    /** True when a protected friendly entity sits along, near, or right behind the bow's line of fire toward target. */
     static boolean hasFriendlyInLineOfFire(FolkPlayer folk, LivingEntity target) {
         Vec3 eye = folk.getEyePosition();
         double horiz = Math.hypot(target.getX() - eye.x, target.getZ() - eye.z);
         Vec3 aim = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ());
-        Vec3 loftAim = aim.add(0.0, horiz * 0.045, 0.0);
-        var sweepBox = new net.minecraft.world.phys.AABB(eye, loftAim).inflate(1.0);
+        Vec3 dir = aim.subtract(eye);
+        double len = dir.length();
+        Vec3 overAim = len > 0.1 ? aim.add(dir.scale(1.6 / len)) : aim;
+        Vec3 loftAim = overAim.add(0.0, horiz * 0.045, 0.0);
+        var sweepBox = new net.minecraft.world.phys.AABB(eye, loftAim).inflate(1.3);
         var candidates = folk.serverLevel().getEntitiesOfClass(LivingEntity.class, sweepBox,
             other -> other != target && isProtectedFriendly(folk, other));
         for (var other : candidates) {
-            var box = other.getBoundingBox().inflate(0.55, 0.35, 0.55);
-            if (box.clip(eye, aim).isPresent() || box.clip(eye, loftAim).isPresent()) {
+            var box = other.getBoundingBox().inflate(0.65, 0.4, 0.65);
+            if (box.clip(eye, overAim).isPresent() || box.clip(eye, loftAim).isPresent()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when an AreaEffectCloud deals harmful lingering effects (Dragon's Breath, Poison, Harming, Wither, etc.). */
+    static boolean isHarmfulCloud(AreaEffectCloud cloud) {
+        if (!cloud.isAlive() || cloud.getRadius() <= 0.15f) return false;
+        if (cloud.getParticle().getType() == net.minecraft.core.particles.ParticleTypes.DRAGON_BREATH) {
+            return true;
+        }
+        var tag = new net.minecraft.nbt.CompoundTag();
+        cloud.saveWithoutId(tag);
+        for (var eff : PotionUtils.getAllEffects(tag)) {
+            if (!eff.getEffect().isBeneficial()) {
                 return true;
             }
         }
@@ -163,7 +184,8 @@ final class Survival {
     static boolean isRangedHostile(LivingEntity target) {
         if (target instanceof Skeleton || target instanceof Stray || target instanceof Pillager
                 || target instanceof Blaze || target instanceof Ghast || target instanceof Witch
-                || target instanceof Shulker || target instanceof Guardian || target instanceof ElderGuardian) {
+                || target instanceof Shulker || target instanceof Guardian || target instanceof ElderGuardian
+                || target instanceof WitherBoss) {
             return true;
         }
         if (target instanceof Mob mob) {
@@ -286,7 +308,8 @@ final class Survival {
         JsonArray hostiles=new JsonArray();
         var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(26, 22, 26),
             entity->entity instanceof Enemy && entity.isAlive()
-                && (entity instanceof Ghast || entity instanceof Warden || folk.distanceToSqr(entity) <= 400.0));
+                && (entity instanceof Ghast || entity instanceof Warden || entity instanceof WitherBoss
+                    || folk.distanceToSqr(entity) <= 400.0));
         nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
         for(int i=0;i<Math.min(16,nearby.size());i++) {
             var entity=nearby.get(i);
@@ -296,10 +319,15 @@ final class Survival {
             view.addProperty("type",BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath());
             view.addProperty("x",entity.getX()); view.addProperty("y",entity.getY()); view.addProperty("z",entity.getZ());
             view.addProperty("health",entity.getHealth());
+            view.addProperty("maxHealth",entity.getMaxHealth());
             view.addProperty("baby",entity.isBaby());
             view.addProperty("height",entity.getBbHeight());
             view.addProperty("width",entity.getBbWidth());
-            view.addProperty("flying", entity instanceof Phantom || entity instanceof Vex || entity instanceof Blaze || entity instanceof Ghast);
+            boolean witherArmored = entity instanceof WitherBoss wb && wb.isPowered();
+            view.addProperty("projectileImmune", witherArmored);
+            view.addProperty("flying", entity instanceof Phantom || entity instanceof Vex
+                || entity instanceof Blaze || entity instanceof Ghast
+                || (entity instanceof WitherBoss && !witherArmored));
             view.addProperty("inWater", entity.isInWater());
             view.addProperty("visible",folk.hasLineOfSight(entity));
             view.addProperty("attackable",isAttackable(folk,entity));
@@ -332,6 +360,32 @@ final class Survival {
             fireballs.add(row);
         }
         result.add("nearbyFireballs", fireballs);
+        // Detect nearby harmful AreaEffectCloud puddles (Dragon's Breath, lingering Harming/Poison/Wither).
+        boolean inHarmCloud = false;
+        double cloudX = 0, cloudY = 0, cloudZ = 0, cloudRadius = 0;
+        double bestCloudMargin = Double.MAX_VALUE;
+        for (var cloud : level.getEntitiesOfClass(AreaEffectCloud.class, folk.getBoundingBox().inflate(12.0, 4.0, 12.0),
+                Survival::isHarmfulCloud)) {
+            if (Math.abs(folk.getY() - cloud.getY()) > 2.5) continue;
+            double r = cloud.getRadius();
+            double d = Math.hypot(folk.getX() - cloud.getX(), folk.getZ() - cloud.getZ());
+            double margin = d - r;
+            if (margin <= 3.0 && margin < bestCloudMargin) {
+                bestCloudMargin = margin;
+                cloudX = cloud.getX();
+                cloudY = cloud.getY();
+                cloudZ = cloud.getZ();
+                cloudRadius = r;
+                inHarmCloud = margin <= 0.9;
+            }
+        }
+        result.addProperty("inHarmCloud", inHarmCloud);
+        if (cloudRadius > 0.0) {
+            result.addProperty("harmCloudX", cloudX);
+            result.addProperty("harmCloudY", cloudY);
+            result.addProperty("harmCloudZ", cloudZ);
+            result.addProperty("harmCloudRadius", cloudRadius);
+        }
         result.addProperty("riding",folk.isPassenger());
         if(folk.getVehicle()!=null) {
             result.addProperty("vehicleType",BuiltInRegistries.ENTITY_TYPE.getKey(folk.getVehicle().getType()).getPath());
@@ -523,6 +577,9 @@ final class Survival {
             }
             if (target instanceof Warden) {
                 throw new IllegalArgumentException("refusing to provoke a Warden; sneak away silently");
+            }
+            if (target instanceof WitherBoss wb && wb.isPowered()) {
+                throw new IllegalArgumentException("Wither Armor is active (projectile immune); switch to melee");
             }
             if (!isAttackable(folk, target)) {
                 throw new IllegalArgumentException("target is neutral or custom-named");
@@ -862,7 +919,14 @@ final class Survival {
             boolean allowProvoke = provoke && target instanceof EnderMan && !target.hasCustomName();
             if(!isAttackable(folk,target) && !allowProvoke)
                 throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");
-            double edgeDist = Math.max(0.0, folk.distanceTo(target) - target.getBbWidth() * 0.5);
+            // Vanilla-accurate melee reach: distance from eye position to target's bounding box (handles hovering Wither/Blaze/Phantom).
+            Vec3 eye = folk.getEyePosition();
+            var tb = target.getBoundingBox();
+            double cx = Math.max(tb.minX, Math.min(eye.x, tb.maxX));
+            double cy = Math.max(tb.minY, Math.min(eye.y, tb.maxY));
+            double cz = Math.max(tb.minZ, Math.min(eye.z, tb.maxZ));
+            double boxDist = Math.sqrt((eye.x - cx) * (eye.x - cx) + (eye.y - cy) * (eye.y - cy) + (eye.z - cz) * (eye.z - cz));
+            double edgeDist = Math.min(boxDist, Math.max(0.0, folk.distanceTo(target) - target.getBbWidth() * 0.5));
             if(edgeDist>3.15 || !folk.hasLineOfSight(target))
                 throw new IllegalArgumentException("the hostile mob is outside melee sight or reach");
             // Prevent vanilla sword horizontal sweep cleave from clipping adjacent Villagers, neutral Iron Golems,

@@ -95,6 +95,11 @@ Always sleep at dusk or during thunderstorms in the Overworld to skip night spaw
 - **Loyalty Tridents in flight:** Throwing a **Loyalty** Trident temporarily removes it from inventory until it flies back (`tridentInFlight=true`). Stay calm on safe footing (never triggering unarmed retreat while your own Trident is returning), catch it before walking off, and never throw unenchanted Tridents or throw over lava or End void.
 - **Ender Pearl emergency escape:** When trapped in lava or cornered with no safe walkout (`safeDirMask == 0`) while carrying `ender_pearl`, only throw when HP `> 6` (surviving 5-HP pearl landing damage) toward verified solid non-lava ground with line of sight—and never blind-pearl in the End.
 
+### Multi-Bot Co-op Defense, Lingering Clouds, and Wither Boss Phases
+- **Multi-bot co-op friendly-fire safety:** Other Wayfolk companions (`FolkPlayer`) are protected allies alongside players, Villagers, neutral Iron Golems, and tamed pets. Suppress sword sweep cleave when a teammate is adjacent, and refuse ranged bow/crossbow/trident shots when a teammate sits along, behind, or within melee clinch of the target (`bowBlockedByAlly`), flanking cleanly for safe melee or a clear sightline instead.
+- **Harmful `AreaEffectCloud` puddles:** Immediately detect and step clear of lingering Dragon's Breath, Harming, Poison, or Wither clouds (`inHarmCloud`) using cliff/lava-safe movement (`cbEvadeCloud` / `ptEvadeCloud`) instead of standing inside lethal puddles during combat.
+- **Wither Boss phase-switch tactics:** The Wither has two distinct combat phases. In **Phase 1** (`> 50%` HP, flying), engage with bow/crossbow from range (`>= 4.0` blocks) while shielding Wither skulls. Once **Wither Armor** activates at `<= 50%` HP (`projectileImmune=true`), the Wither is completely immune to arrows and tridents—stop shooting immediately (zero wasted arrows), switch to full-charge melee (`y+1.4` torso aim), clear Wither with `milk_bucket`, and maintain Healing/Golden Apple/Totem sustain.
+
 ## Mob-proofing & disaster recovery: death runs and creeper explosions
 
 - **Base mob-proofing:** Enclose every building with solid walls, 3-block headroom, a closed wooden door in a clear 1×2 doorway (players/bots are 1×2), fence/glass windows (blocking 1×1 baby zombies and skeleton arrows), spider-proof roofs/overhangs, and `blockLight >= 1` lighting.

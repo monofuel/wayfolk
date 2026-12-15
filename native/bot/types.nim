@@ -140,7 +140,7 @@ type
 
   PartyPhase* = enum
     ptEquipArmor, ptEquipShield, ptEquipTotem, ptPoll, ptDrinkMilk, ptDrinkPotion, ptEatFood, ptRaiseShield, ptLowerShield,
-    ptShootBow, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
+    ptShootBow, ptEvadeCloud, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
   ExtinguishPhase* = enum
@@ -166,11 +166,11 @@ type
     kind*: string
     x*, y*, z*, distance*, height*, width*: float64
     visible*, baby*, flying*, inWater*: bool
-    swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, neutral*: bool
+    swelling*, ranged*, axeWielder*, targetingMe*, targetingVillager*, bowBlockedByAlly*, projectileImmune*, neutral*: bool
 
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbEquipTotem, cbThrowPearl, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
-    cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
+    cbDeflect, cbEvadeCloud, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
   SleepPhase* = enum
@@ -461,6 +461,9 @@ type
     combatPoisoned*, combatWithered*, combatLevitating*, combatHungry*, combatSlowed*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
     combatFireResistant*, combatHasFireResPotion*, combatHasHealingPotion*, combatHasRegenPotion*, combatRegenerating*, combatOnFire*, combatNeedAir*: bool
     combatHasTotemOffhand*, combatHasLoyaltyTrident*, combatTridentInFlight*, combatBlinded*, combatFreezing*: bool
+    combatInHarmCloud*: bool
+    combatCloudX*, combatCloudZ*, combatCloudRadius*: float64
+    combatCloudTicks*: int
     combatLastPearlTick*: int64
     combatPotionEffect*: string
     combatAirSupply*, combatMaxAirSupply*: int
@@ -529,6 +532,9 @@ type
     partyPoisoned*, partyShieldCooldown*, partyShieldRaised*, partyHasBow*, partyUnarmed*: bool
     partyFireResistant*, partyHasFireResPotion*, partyHasHealingPotion*, partyHasRegenPotion*, partyRegenerating*, partyOnFire*: bool
     partyHasTotemOffhand*, partyHasLoyaltyTrident*, partyTridentInFlight*, partyBlinded*, partyFreezing*: bool
+    partyInHarmCloud*: bool
+    partyCloudX*, partyCloudZ*, partyCloudRadius*: float64
+    partyCloudTicks*: int
     partyPotionEffect*: string
     partyLastAttackTick*, partyLastShotTick*, partyCreeperWarnTick*: int64
     partyRetreatTicks*, partyHits*: int

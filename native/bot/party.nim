@@ -408,6 +408,10 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyHasTotemOffhand = doc{"hasTotemOffhand"}.getBool(false)
       task.partyHasLoyaltyTrident = doc{"hasLoyaltyTrident"}.getBool(false)
       task.partyTridentInFlight = doc{"tridentInFlight"}.getBool(false)
+      task.partyInHarmCloud = doc{"inHarmCloud"}.getBool(false)
+      task.partyCloudRadius = doc{"harmCloudRadius"}.getFloat(0.0)
+      task.partyCloudX = doc{"harmCloudX"}.getFloat(view.x)
+      task.partyCloudZ = doc{"harmCloudZ"}.getFloat(view.z)
       task.partyBlinded = doc{"blinded"}.getBool(false)
       task.partyFreezing = doc{"freezing"}.getBool(false)
       task.partyHasBow = hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) or task.partyTridentInFlight
@@ -479,6 +483,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               targetingMe: row{"targetingMe"}.getBool(false),
               targetingVillager: row{"targetingVillager"}.getBool(false),
               bowBlockedByAlly: row{"bowBlockedByAlly"}.getBool(false),
+              projectileImmune: row{"projectileImmune"}.getBool(false),
               neutral: row{"neutral"}.getBool(false)
             )
     except CatchableError:
@@ -537,6 +542,13 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyPhase = ptEatFood
       return
 
+    # 2b. Step clear of harmful lingering AreaEffectCloud puddles (Dragon's Breath, Poison/Harming/Wither).
+    if task.partyInHarmCloud and task.partyCloudRadius > 0.1:
+      task.partyCloudTicks = 0
+      task.status = "stepping clear of harmful lingering cloud"
+      task.partyPhase = ptEvadeCloud
+      return
+
     # 3. Defend the party leader (or self) from nearby attackable hostiles including creepers.
     if bestMob.id > 0:
       task.partyTargetMob = bestMob
@@ -577,10 +589,12 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
       # 3c. Bow shot on open-range or flying non-Enderman threats when bow+arrows carried and line of fire is clear.
       let bowRange = if bestMob.kind in ["ghast", "phantom"]: 3.0
+        elif bestMob.kind == "wither": 4.0
         elif bestMob.kind == "ravager": 4.5
         elif bestMob.kind == "drowned" and bestMob.ranged: 5.0
         else: 7.0
-      if hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) and bestMob.visible and not bestMob.bowBlockedByAlly and bestMob.kind != "enderman" and
+      if hasPartyBowAndArrows(view, task.partyHasLoyaltyTrident) and bestMob.visible and not bestMob.bowBlockedByAlly and
+          bestMob.kind != "enderman" and not bestMob.projectileImmune and
           (bestMob.kind == "ghast" or bestMob.distance >= bowRange) and
           view.tick - task.partyLastShotTick >= 18:
         task.status = &"shooting {bestMob.kind} to protect {task.partyLeader}"
@@ -764,6 +778,22 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     let m = task.partyTargetMob
     aimAt(view, m.x, partyAimY(m), m.z, input)
     outQuery = some(BotQueryReq(kind: "shootBow", payload: $(%*{"id": m.id, "charge": 20}), radius: 0))
+
+  of ptEvadeCloud:
+    inc task.partyCloudTicks
+    let ax = view.x - task.partyCloudX
+    let az = view.z - task.partyCloudZ
+    let dCloud = hypot(ax, az)
+    input.yaw = chooseSafeDirectionYaw(view, ax, az)
+    input.pitch = 0'f32
+    input.forward = 1.0'f32
+    input.sprint = not view.shieldBlocking
+    if view.blocked and view.onGround:
+      input.jump = true
+    applyLedgeGuard(view, input)
+    if dCloud >= task.partyCloudRadius + 1.85 or task.partyCloudTicks >= 16:
+      task.partyInHarmCloud = false
+      task.partyPhase = ptPoll
 
   of ptKiteCreeper:
     inc task.partyRetreatTicks

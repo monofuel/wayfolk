@@ -613,14 +613,8 @@ public final class WayfolkSurvivalSkillsTests {
                 for (int dy = 0; dy <= 7; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                for (int dy = 8; dy <= 10; dy++) {
-                    BlockPos cap = origin.offset(dx, dy, dz);
-                    var capSt = level.getBlockState(cap);
-                    if (!capSt.getFluidState().isEmpty()
-                            || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                        level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
-                    }
-                }
+                // Transparent skylight cap at dy=8 blocks any high-altitude gravel/sand/water from falling into the house.
+                level.setBlock(origin.offset(dx, 8, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
         BlockPos houseOrigin = origin.offset(3, 0, 3);
