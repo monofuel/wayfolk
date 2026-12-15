@@ -140,7 +140,7 @@ proc startChestTransfer*(task: var BotTask, view: ActorView, pos: BlockPos,
     targetItem: clean,
     targetCount: clamp(count, 1, 64),
     transferDeposit: deposit,
-    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.0),
+    nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 2.0),
     replyRecipient: recipient
   )
 
@@ -579,13 +579,26 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepEnchanting(task, view, input, outQuery, itemIds)
 
   of tkChestTransfer:
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = false
+      task.message = "Couldn't reach the chest in time."
+      return
     if task.waitingQueryId != 0: return
     if view.headInWater:
       input.jump = true
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if d > 4.2:
-      if stepNav(view, task.nav, input, outQuery): discard
+      if stepNav(view, task.nav, input, outQuery):
+        # Arrived within horizontal nav radius while still vertically out of 3D interact reach —
+        # tighten nav radius so we walk/step closer instead of deadlocking forever.
+        if task.nav.radius > 0.9:
+          task.nav.radius = max(0.8, task.nav.radius - 0.6)
+        else:
+          task.finished = true
+          task.ok = false
+          task.message = "Couldn't get close enough to the chest."
       elif task.nav.failed:
         task.finished = true
         task.ok = false

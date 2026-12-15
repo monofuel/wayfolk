@@ -498,8 +498,10 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     var carryDiamond = view.countCarried("diamond")
 
     # 5a. Diamond pickaxe progression FIRST when >= 3 diamonds are stocked (unlocks obsidian + fast deep mining).
-    if view.countCarried("diamond_pickaxe") == 0 and view.countCarried("netherite_pickaxe") == 0:
+    var willHaveDiamondPick = view.countCarried("diamond_pickaxe") > 0 or view.countCarried("netherite_pickaxe") > 0
+    if not willHaveDiamondPick:
       if pullWithReserve("diamond_pickaxe", 1, 0) > 0:
+        willHaveDiamondPick = true
         inc kitItemsAdded
       elif carryDiamond + totalInChests("diamond") >= 3 and ensureSticks(2):
         if carryDiamond < 3:
@@ -508,6 +510,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           carryDiamond -= 3
           carrySticks -= 2
           task.craftQueue.add ("diamond_pickaxe", 1)
+          willHaveDiamondPick = true
           inc kitItemsAdded
 
     # 5a2. Melee weapon progression: upgrade stone -> iron -> diamond as materials become available
@@ -522,8 +525,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         gotWeapon = true
         inc kitItemsAdded
       elif curHealthyWepTier < 4 and carryDiamond + totalInChests("diamond") >= 2 and
-          (view.countCarried("diamond_pickaxe") > 0 or view.countCarried("netherite_pickaxe") > 0 or
-           carryDiamond + totalInChests("diamond") >= 5) and ensureSticks(1):
+          (willHaveDiamondPick or carryDiamond + totalInChests("diamond") >= 5) and ensureSticks(1):
         if carryDiamond < 2:
           carryDiamond += pullWithReserve("diamond", 2 - carryDiamond, 0)
         if carryDiamond >= 2:
