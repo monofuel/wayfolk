@@ -5,7 +5,7 @@ import
   jsony,
   agent_reply, bridge, chattools, game_actions, lua53, lua_values, memories,
   ownership, policy_state,
-  bot/[lua_api, runner, types],
+  bot/[lua_api, nav, runner, types],
   policy/[actor_actions, actors, conversation_api, game_view, logging, lua_memory, memory_store,
     observation_dispatch, query_answer_lua, world_queries]
 from folks import nil
@@ -659,6 +659,160 @@ proc applyActorInput(action: var Action, input: ActorInput) =
   action.withdrawItem = input.withdrawItem
   action.craftItem = input.craftItem
 
+proc suspendCurrentTask(folk: Folk, reason: string) =
+  ## Save the active non-combat task cleanly so combat, fire escape, or salvage can interrupt and resume it.
+  if folk.task.kind == tkNone or folk.task.finished or folk.hasSuspendedTask:
+    return
+  folk.suspendedTask = folk.task
+  folk.suspendedTask.waitingQueryId = 0
+  folk.suspendedTask.waitingQueryKind = ""
+  folk.suspendedTask.nav.waitingPath = false
+  folk.hasSuspendedTask = true
+  folk.suspendedAtTick = tickNow
+  log(folk.name & ": suspending " & $folk.suspendedTask.kind & " " & reason)
+
+proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
+  ## Restore a suspended task cleanly after combat, fire escape, or loot salvage:
+  ## extend deadlineTick by the true elapsed interruption plus return buffer, clear stale nav/async flags,
+  ## and snap any in-place interaction phase back to walking/re-checking its target without losing progress.
+  task.waitingQueryId = 0
+  task.waitingQueryKind = ""
+  let ext = max(0'i64, elapsedTicks) + 240'i64
+  if task.deadlineTick < int64.high - ext:
+    task.deadlineTick += ext
+  task.nav.waitingPath = false
+  task.nav.waypoints.setLen(0)
+  task.nav.waypointIdx = 0
+  task.nav.stuckTicks = 0
+  task.nav.repathAt = 0
+  task.nav.failed = false
+  task.chopTicks = 0
+
+  case task.kind
+  of tkSalvageDrops:
+    task.pickupTicks = min(task.pickupTicks, 20)
+    task.nav = NavState()
+    task.clearCells.setLen(0)
+
+  of tkMineResource, tkDwarvenHall:
+    task.nav = NavState()
+    if task.kind == tkMineResource:
+      task.skippedTrees.setLen(0)
+      if task.minePhase in [mnWalk, mnMine, mnInspect, mnPickup]:
+        task.minePhase = mnScan
+      elif task.minePhase == mnShaftDig:
+        task.minePhase = mnShaftCheck
+
+  of tkBuild:
+    task.pickupTicks = 0
+    if task.buildPhase == bsPlaceBlock:
+      task.buildPhase = bsPlaceWalk
+      if task.placeIdx >= 0 and task.placeIdx < task.blueprint.cells.len:
+        let c = task.blueprint.cells[task.placeIdx]
+        task.nav = initNav((task.origin.x + c.dx).float64 + 0.5, (task.origin.y + c.dy).float64,
+          (task.origin.z + c.dz).float64 + 0.5, 3.6)
+    elif task.buildPhase == bsClearMine:
+      task.buildPhase = bsClearWalk
+      if task.clearIdx >= 0 and task.clearIdx < task.clearCells.len:
+        let p = task.clearCells[task.clearIdx]
+        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.6)
+    elif task.buildPhase == bsWithdraw:
+      task.buildPhase = bsWalkChest
+    elif task.buildPhase == bsCraftMissing and task.tablePos.isSome:
+      task.buildPhase = bsWalkTable
+
+  of tkBuildRoad, tkTidyBase:
+    task.pickupTicks = 0
+    if task.roadPhase in [rdInspectCol, rdTillGround, rdPlantSeed, rdFlattenPath, rdPlaceCobble, rdPlaceTorch]:
+      task.roadPhase = rdWalkCell
+      if task.roadIdx >= 0 and task.roadIdx < task.roadCells.len:
+        let p = task.roadCells[task.roadIdx]
+        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.4)
+    elif task.roadPhase == rdWithdraw:
+      task.roadPhase = rdWalkChest
+    elif task.roadPhase == rdTidyFill:
+      task.roadPhase = rdTidyScan
+
+  of tkFishing:
+    # Swapping to sword/shield in combat retracts vanilla FishingHook; walk back to shore and recast cleanly.
+    task.fishCastActive = false
+    task.pickupTicks = 0
+    if task.fishPhase in [fiCast, fiWaitBite, fiReel, fiSweepDrops]:
+      if task.fishShorePos != (0, 0, 0):
+        task.fishPhase = fiWalkShore
+        task.nav = initNav(task.fishShorePos.x.float64 + 0.5, task.fishShorePos.y.float64,
+          task.fishShorePos.z.float64 + 0.5, 1.2)
+      else:
+        task.fishPhase = fiFindWater
+    elif task.fishPhase == fiWithdraw:
+      task.fishPhase = fiWalkChest
+    elif task.fishPhase == fiCraftRod and task.tablePos.isSome:
+      task.fishPhase = fiWalkTable
+    elif task.fishPhase == fiDepositOut:
+      task.fishPhase = fiWalkChestOut
+
+  of tkHarvestTrees:
+    task.pickupTicks = 0
+    task.skippedTrees.setLen(0)
+    if task.forestPhase in [fsWalk, fsChop, fsPickup, fsReplant]:
+      task.forestPhase = fsScan
+    elif task.forestPhase == fsDeposit:
+      task.forestPhase = fsWalkChest
+
+  of tkTendCrops:
+    task.pickupTicks = 0
+    if task.farmPhase in [fmWalk, fmInspect, fmHarvest, fmPickup, fmReplant]:
+      task.farmPhase = fmScan
+    elif task.farmPhase == fmDepositOut:
+      task.farmPhase = fmWalkChestOut
+
+  of tkSmelt:
+    if task.smeltPhase in [smInspectFurnace, smClearOutput, smLoadInput, smLoadFuel, smCollect]:
+      if task.furnacePos.isSome:
+        let fp = task.furnacePos.get()
+        task.smeltPhase = smWalkFurnace
+        task.nav = initNav(fp.x.float64 + 0.5, fp.y.float64, fp.z.float64 + 0.5, 3.2)
+      else:
+        task.smeltPhase = smFindFurnace
+    elif task.smeltPhase == smWithdraw:
+      task.smeltPhase = smWalkChest
+    elif task.smeltPhase == smDepositOut:
+      task.smeltPhase = smWalkChestOut
+
+  of tkCraft:
+    if task.craftPhase == cfWithdraw:
+      task.craftPhase = cfWalkChest
+    elif task.craftPhase == cfCraft and task.tablePos.isSome:
+      task.craftPhase = cfWalkTable
+    elif task.craftPhase == cfDepositOut:
+      task.craftPhase = cfWalkChestOut
+    elif task.craftPhase == cfDrop:
+      task.craftPhase = cfWalkPlayer
+
+  of tkTendLivestock:
+    task.pickupTicks = 0
+    if task.livestockPhase in [lvWalkAnimal, lvInteractAnimal, lvPickupDrops]:
+      task.livestockPhase = lvScan
+    elif task.livestockPhase == lvWithdraw:
+      task.livestockPhase = lvWalkChest
+    elif task.livestockPhase == lvDepositOut:
+      task.livestockPhase = lvWalkChestOut
+
+  of tkBaseUpkeep:
+    if task.upkeepPhase == ukTakeDropoff:
+      task.upkeepPhase = ukWalkDropoff
+    elif task.upkeepPhase == ukDepositSort:
+      task.upkeepPhase = ukWalkSortChest
+    elif task.upkeepPhase == ukWithdrawSign:
+      task.upkeepPhase = ukWalkWithdrawSign
+    elif task.upkeepPhase in [ukPlaceSign, ukWriteSign]:
+      task.upkeepPhase = ukWalkLabel
+    elif task.upkeepPhase == ukCraftSign:
+      task.upkeepPhase = ukWalkTable
+
+  else:
+    task.pickupTicks = 0
+
 proc runFolk(folk: Folk, playerCount: int) =
   ## Step the actor's Nim task engine and thin Lua reflexive policy for one tick.
   let L = folk.L
@@ -670,14 +824,7 @@ proc runFolk(folk: Folk, playerCount: int) =
       not folk.memory{"__remote"}.getBool():
     let v = folk.lastView
     if v.inLava or v.inFire:
-      if folk.task.kind != tkNone and not folk.task.finished and not folk.hasSuspendedTask:
-        folk.suspendedTask = folk.task
-        folk.suspendedTask.waitingQueryId = 0
-        folk.suspendedTask.waitingQueryKind = ""
-        if folk.suspendedTask.deadlineTick < int64.high - 600:
-          folk.suspendedTask.deadlineTick += 600
-        folk.hasSuspendedTask = true
-        log(folk.name & ": suspending " & $folk.suspendedTask.kind & " to escape fire/lava")
+      suspendCurrentTask(folk, "to escape fire/lava")
       startExtinguish(folk.task, v)
   # Fast 20 Hz hostile-mob reflex: interrupt any active task cleanly (saving it to resume after combat)
   # when a creeper approaches/swells or any attackable hostile closes in.
@@ -694,14 +841,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         (v.threatPresent and v.threatDist <= 6.5'f32 and cooled) or
         (tookDamageNow and v.threatPresent and v.threatDist <= 14.0'f32)
     if urgentThreat:
-      if folk.task.kind != tkNone and not folk.task.finished and not folk.hasSuspendedTask:
-        folk.suspendedTask = folk.task
-        folk.suspendedTask.waitingQueryId = 0
-        folk.suspendedTask.waitingQueryKind = ""
-        if folk.suspendedTask.deadlineTick < int64.high - 1500:
-          folk.suspendedTask.deadlineTick += 1500
-        folk.hasSuspendedTask = true
-        log(folk.name & ": suspending " & $folk.suspendedTask.kind & " to handle hostile threat")
+      suspendCurrentTask(folk, "to handle hostile threat")
       startCombat(folk.task, v)
   if folk.pendingResume:
     folk.pendingResume = false
@@ -795,24 +935,13 @@ proc runFolk(folk: Folk, playerCount: int) =
     let doneRecip = folk.task.replyRecipient
     if folk.task.kind == tkCombat:
       folk.lastCombatEndTick = tickNow
-    if folk.task.kind in [tkCombat, tkExtinguish] and folk.hasSuspendedTask:
+    if folk.task.kind in [tkCombat, tkExtinguish, tkSalvageDrops] and folk.hasSuspendedTask:
+      let elapsed = max(0'i64, tickNow - folk.suspendedAtTick)
       folk.task = folk.suspendedTask
       folk.hasSuspendedTask = false
-      if folk.task.kind == tkSalvageDrops:
-        folk.task.pickupTicks = min(folk.task.pickupTicks, 20)
-        folk.task.nav = NavState()
-        folk.task.clearCells.setLen(0)
-      elif folk.task.kind in [tkMineResource, tkDwarvenHall]:
-        folk.task.nav = NavState()
-        folk.task.chopTicks = 0
-        if folk.task.kind == tkMineResource:
-          folk.task.skippedTrees.setLen(0)
-          if folk.task.minePhase in [mnWalk, mnMine, mnInspect, mnPickup]:
-            folk.task.minePhase = mnScan
-          elif folk.task.minePhase == mnShaftDig:
-            folk.task.minePhase = mnShaftCheck
+      prepareResumedTask(folk.task, elapsed)
       folks.setStatus(folk.name, folk.task.status)
-      log(folk.name & ": resumed " & $folk.task.kind & " (" & doneMsg & ")")
+      log(folk.name & ": resumed " & $folk.task.kind & " after " & $elapsed & " ticks (" & doneMsg & ")")
     else:
       clearTask(folk.task)
       folks.setStatus(folk.name, "idle")

@@ -2063,7 +2063,9 @@ function on_query(id, reply)
       return
     end
   end
-  if (idle or idleTaskActive) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+  local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
+  local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
+  if (idle or (idleTaskActive and not emergencyTask)) and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     sleepRetryTick = tick
     idleTaskActive = false
     bot.sleep_bed()
@@ -2109,7 +2111,7 @@ function update()
     if routineChore and (not me.inLava) and (not me.inWater) and (not closeThreat) and (tick - salvageCooldownTick >= 100)
         and me.hasValuableDrop and (me.dropCount or 0) >= 3 then
       salvageCooldownTick = tick
-      idleTaskActive = true
+      idleTaskActive = false
       bot.salvage_drops()
       log("safety: interrupting " .. tostring(k) .. " to rescue spilled valuable items before despawn")
       return

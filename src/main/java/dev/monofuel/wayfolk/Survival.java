@@ -652,7 +652,7 @@ final class Survival {
             for (int dx = -10; dx <= 10; dx++) {
                 for (int dz = -10; dz <= 10; dz++) {
                     double hd = Math.hypot(dx, dz);
-                    if (hd < 4.0 || hd > 10.5) continue;
+                    if (hd < 2.8 || hd > 10.5) continue;
                     for (int dy = -2; dy <= 3; dy++) {
                         BlockPos cand = origin.offset(dx, dy, dz);
                         BlockPos below = cand.below();
@@ -672,13 +672,13 @@ final class Survival {
                             }
                         }
                         if (lavaAdj) continue;
-                        Vec3 targetPt = new Vec3(cand.getX() + 0.5, cand.getY() + 0.4, cand.getZ() + 0.5);
+                        Vec3 targetPt = new Vec3(cand.getX() + 0.5, cand.getY() + 1.0, cand.getZ() + 0.5);
                         var hit = level.clip(new net.minecraft.world.level.ClipContext(
                             eye, targetPt,
                             net.minecraft.world.level.ClipContext.Block.COLLIDER,
                             net.minecraft.world.level.ClipContext.Fluid.NONE, folk));
                         if (hit.getType() != net.minecraft.world.phys.HitResult.Type.MISS
-                                && hit.getLocation().distanceTo(targetPt) > 1.6) {
+                                && hit.getLocation().distanceTo(targetPt) > 1.8) {
                             continue;
                         }
                         double minHostile = 14.0;
@@ -698,7 +698,7 @@ final class Survival {
             double tdx = (bestPos.getX() + 0.5) - eye.x;
             double tdz = (bestPos.getZ() + 0.5) - eye.z;
             double horiz = Math.hypot(tdx, tdz);
-            double tdy = (bestPos.getY() + 0.35) - eye.y + horiz * 0.065;
+            double tdy = (bestPos.getY() + 0.65) - eye.y + horiz * 0.085;
             float yaw = (float) Math.toDegrees(Math.atan2(-tdx, tdz));
             float pitch = (float) Math.toDegrees(-Math.atan2(tdy, Math.max(0.01, horiz)));
             folk.setYRot(yaw);

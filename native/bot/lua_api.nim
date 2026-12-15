@@ -400,6 +400,14 @@ proc luaBotSailBoat(L: PState): cint {.cdecl.} =
 proc luaBotDefend(L: PState): cint {.cdecl.} =
   ## bot.defend() -> engage manageable nearby hostile mobs or tactically retreat when low on health/outnumbered.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  if cur.task.kind notin [tkNone, tkCombat, tkDeathRecovery, tkHuntMobs, tkExtinguish] and
+      not cur.task.finished and not cur.hasSuspendedTask:
+    cur.suspendedTask = cur.task
+    cur.suspendedTask.waitingQueryId = 0
+    cur.suspendedTask.waitingQueryKind = ""
+    cur.suspendedTask.nav.waitingPath = false
+    cur.hasSuspendedTask = true
+    cur.suspendedAtTick = tickNow
   startCombat(cur.task, cur.lastView, recip)
   L.pushbool(true)
   1
@@ -414,6 +422,14 @@ proc luaBotRecoverDeath(L: PState): cint {.cdecl.} =
 proc luaBotSalvageDrops(L: PState): cint {.cdecl.} =
   ## bot.salvage_drops() -> sweep loose spilled items (e.g. from a creeper-destroyed chest) and store them in a safe chest.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  if cur.task.kind notin [tkNone, tkCombat, tkDeathRecovery, tkSalvageDrops, tkExtinguish] and
+      not cur.task.finished and not cur.hasSuspendedTask:
+    cur.suspendedTask = cur.task
+    cur.suspendedTask.waitingQueryId = 0
+    cur.suspendedTask.waitingQueryKind = ""
+    cur.suspendedTask.nav.waitingPath = false
+    cur.hasSuspendedTask = true
+    cur.suspendedAtTick = tickNow
   startSalvageDrops(cur.task, cur.lastView, recip)
   L.pushbool(true)
   1

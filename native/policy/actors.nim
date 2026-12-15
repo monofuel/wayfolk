@@ -39,6 +39,7 @@ type
     task*: BotTask
     suspendedTask*: BotTask
     hasSuspendedTask*: bool
+    suspendedAtTick*: int64
     lastCombatEndTick*: int64
     lastView*: ActorView
     lastHealth*: float32

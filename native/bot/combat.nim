@@ -631,7 +631,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
     #    a Bow/Crossbow/Loyalty Trident; NEVER walk into a creeper for melee near structures or while swelling!
     if target.kind == "creeper":
       let canSafeRanged = task.combatHasBow and target.visible and not target.bowBlockedByAlly and
-        not target.swelling and target.distance >= 6.0
+        not target.swelling and target.distance >= 4.5
       if canSafeRanged:
         if readyRangedNow and view.tick - task.combatLastShotTick >= 16:
           task.status = "shooting creeper from safe distance"
@@ -1029,11 +1029,18 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         let sz = -view.structDz / sn
         let align = awayX * sx + awayZ * sz
         if align < -0.35:
-          # Bot is between a structure and the creeper: peel off perpendicularly so we escape BOTH!
-          let px = -awayZ
-          let pz = awayX
-          awayX = awayX * 0.45 + px * 0.9
-          awayZ = awayZ * 0.45 + pz * 0.9
+          # Bot is between a structure and the creeper: peel perpendicularly away from the wall onto an open flank!
+          let p1x = -awayZ
+          let p1z = awayX
+          let p2x = awayZ
+          let p2z = -awayX
+          let b1 = 1'u8 shl nearestCompassIdx(p1x, p1z)
+          let b2 = 1'u8 shl nearestCompassIdx(p2x, p2z)
+          let use2 = (view.safeDirMask and b1) == 0'u8 and (view.safeDirMask and b2) != 0'u8
+          let px = if use2: p2x else: p1x
+          let pz = if use2: p2z else: p1z
+          awayX = sx * 0.25 + px * 1.0
+          awayZ = sz * 0.25 + pz * 1.0
         else:
           awayX = awayX * 1.4 + sx * 0.9
           awayZ = awayZ * 1.4 + sz * 0.9
@@ -1068,7 +1075,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     applyLedgeGuard(view, input)
 
     let rangedReady = hasBowAndArrows(view, task.combatHasLoyaltyTrident) and
-      not view.threatCreeperSwelling and liveDist >= 6.2 and view.tick - task.combatLastShotTick >= 16
+      not view.threatCreeperSwelling and liveDist >= 4.8 and view.tick - task.combatLastShotTick >= 16
     let tridentWaitPoll = task.combatTridentInFlight and task.combatRetreatTicks >= 8 and not view.threatCreeperSwelling
     if (rangedReady and task.combatRetreatTicks >= 6) or tridentWaitPoll:
       task.combatRetreatTicks = 0
