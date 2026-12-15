@@ -10,12 +10,12 @@ local ACTIONS = {
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
   set_idle_mood = "Change your autonomous idle ambition/chaos dial: set name to 'chill' (chores/fishing only), 'creative' (mixes chores with cool builds & plaques), or 'unhinged' (ambitious monuments, pyramids, rails, and cheeky plaques).",
   start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, fishing_pier, dwarven_hall, or lay_rails) and remember it with a plaque for tours. Optional building/name.",
-  stockpile_resources = "Stockpile critical base resources into the enclosed Stone Vault: smelts raw iron, mines iron or diamonds when low (enough for armor and tools), gathers coal/charcoal, or chops wood when stock dips below target thresholds. Optional name (diamond, iron, coal, wood).",
+  stockpile_resources = "Stockpile critical base resources into base storage: smelts raw iron, mines iron or diamonds when low (enough for armor and tools), gathers coal/charcoal, or chops wood when stock dips below target thresholds. Optional name (diamond, iron, coal, wood).",
   give_tour = "Lead the player on a guided walking tour stop-by-stop through the landmarks you built, waiting for them to catch up at each stop and explaining each build and its plaque.",
-  craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
-  smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
-  mine_resource = "Safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (digging a safe lit staircase and branch mine down to ore depth if none is exposed on the surface, avoiding lava, water, and player buildings). Set items to [{item, count}, ...] or name + count.",
-  tend_crops = "Harvest nearby mature wheat, carrots, potatoes, or beetroots, replant immediately, store extras in an ordinary chest, and keep checking the farm periodically.",
+  craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table/wooden_pickaxe as needed). Set items to [{item, count}]. Set destination to 'self' (keep in your own inventory, e.g. a pickaxe or hoe for yourself), 'place' (place crafted blocks like crafting_table, chest, furnace, or bed nearby/in the house), 'chest' (put crafted items into the base chest), or omit / pass a player name to bring and toss to the player.",
+  smelt_item = "Smelt items in a furnace in the background (e.g. charcoal from logs using logs/planks as fuel, iron_ingot, glass, cooked_beef), automatically crafting/placing a furnace (mining 8 cobblestone if needed) or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
+  mine_resource = "Safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (auto-crafting a wooden_pickaxe from planks/logs if needed and digging a safe lit staircase down to stone/ore if none is exposed on the surface, avoiding lava, water, and player buildings). Set items to [{item, count}, ...] or name + count.",
+  tend_crops = "Harvest any nearby planted mature wheat, carrots, potatoes, or beetroots if a crop farm exists, replant immediately, and store extras in an ordinary chest.",
   enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
   light_portal = "Light or relight a nearby Nether portal frame with flint_and_steel (auto-finds the nearest obsidian portal frame, or uses optional x, y, z).",
   visit_nether = "Travel through a nearby lit Nether portal into the Nether, step out onto safe ground, and return through the portal to the overworld.",
@@ -65,6 +65,8 @@ local lastSpeaker = nil
 local actionInFlight = false
 local humanRequestedTask = false
 local deferredDone = nil
+local lastSmeltReq = nil
+local lastFarmReq = nil
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
 local idleTaskActive = false
@@ -1136,6 +1138,8 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
     "If %s asks about Minecraft PC or Vivecraft VR controls (or Wayfolk voice controls), call lookup_minecraft_fact('VR controls') or lookup_minecraft_fact('flatscreen controls') so you give accurate bindings. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
+    "Never assume a crop farm, furnace, Nether portal, or vault already exists unless you actually built, verified, or remembered it—just say you haven't built one yet if unsure. " ..
+    "Early-game survival basics: craft a wooden_pickaxe from planks+sticks (mine_resource('cobblestone') auto-crafts one and digs down to stone); smelt logs into charcoal in a furnace using logs or planks as fuel (smelt_item('charcoal') auto-bootstraps a furnace), then craft torches from charcoal+sticks; for craft_item set destination='self' for tools you keep or destination='place' to place chests/tables/furnaces in the house. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
     speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary, sender, sender, sender, sender
@@ -1224,22 +1228,41 @@ function on_agent_action(turnKey, choice, args)
     if #list == 0 then
       say("Which item do you want me to craft?")
     else
+      local destRaw = tostring(args.destination or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+      local deliverTo = speakerName
+      if destRaw == "self" or destRaw == "keep" or destRaw == "me" or destRaw == "bot" or destRaw == "yourself" or destRaw == "inventory" or destRaw == "own" then
+        deliverTo = ""
+      elseif destRaw == "place" or destRaw == "house" or destRaw == "home" or destRaw == "here" or destRaw == "ground" or destRaw == "world" or destRaw == "inside" or destRaw == "room" or destRaw == "building" then
+        deliverTo = "@place"
+      elseif destRaw == "chest" or destRaw == "storage" or destRaw == "base" or destRaw:find("chest", 1, true) or destRaw:find("storage", 1, true) then
+        deliverTo = "@chest"
+      elseif destRaw ~= "" and destRaw ~= "player" then
+        deliverTo = tostring(args.destination)
+      end
       local startedFirst = false
       local labels = {}
       for _, entry in ipairs(list) do
         local label = tostring(entry.count) .. " " .. entry.item:gsub("_", " ")
         labels[#labels + 1] = label
         if (not busy) and (not startedFirst) then
-          bot.craft(entry.item, entry.count, speakerName)
+          bot.craft(entry.item, entry.count, deliverTo)
           actionInFlight = true
           deferredDone = nil
           startedFirst = true
         else
-          bot.queue({ action = "craft_item", item = entry.item, count = entry.count, deliver_to = speakerName }, "craft " .. label)
+          bot.queue({ action = "craft_item", item = entry.item, count = entry.count, deliver_to = deliverTo }, "craft " .. label)
         end
       end
       if startedFirst then
-        say("On it, going to craft " .. table.concat(labels, ", ") .. " and bring it over.")
+        if deliverTo == "" then
+          say("On it, going to craft " .. table.concat(labels, ", ") .. " for myself.")
+        elseif deliverTo == "@place" then
+          say("On it, going to craft and place " .. table.concat(labels, ", ") .. ".")
+        elseif deliverTo == "@chest" then
+          say("On it, going to craft " .. table.concat(labels, ", ") .. " and put it in the chest.")
+        else
+          say("On it, going to craft " .. table.concat(labels, ", ") .. " and bring it over.")
+        end
       else
         say("Queued up crafting " .. table.concat(labels, ", ") .. " right after I finish this.")
       end
@@ -1248,6 +1271,7 @@ function on_agent_action(turnKey, choice, args)
     local entry = args.items and args.items[1]
     local item = (entry and entry.item) or args.name or "charcoal"
     local count = (entry and entry.count) or args.count or 8
+    lastSmeltReq = { item = item, count = count, bootstrapped = false }
     if busy then
       bot.queue({ action = "smelt_item", item = item, count = count }, "smelt " .. tostring(count) .. " " .. item:gsub("_", " "))
       say("Queued up smelting " .. tostring(count) .. " " .. item:gsub("_", " ") .. " right after this.")
@@ -1363,6 +1387,7 @@ function on_agent_action(turnKey, choice, args)
     end
   elseif choice == "build_farm" then
     local fx, fy, fz = args.x or math.floor(me.x), args.y or math.floor(me.y), args.z or math.floor(me.z)
+    lastFarmReq = { x = fx, y = fy, z = fz, bootstrapped = false }
     if busy then
       bot.queue({ action = "build_farm", x = fx, y = fy, z = fz }, "build a farm plot")
       say("I'll build the farm plot right after I finish this.")
@@ -1828,6 +1853,34 @@ function on_task_done(kind, ok, message)
         speakTaskUpdate(message)
       end
     end
+    return
+  end
+  if kind == "tkSmelt" and (not ok) and type(lastSmeltReq) == "table" and (not lastSmeltReq.bootstrapped) and type(message) == "string" then
+    if message:find("have cobblestone to craft and place a furnace", 1, true) then
+      lastSmeltReq.bootstrapped = true
+      bot.craft("furnace", 1, "@place")
+      bot.queue({ action = "smelt_item", item = lastSmeltReq.item, count = lastSmeltReq.count },
+        "smelt " .. tostring(lastSmeltReq.count) .. " " .. tostring(lastSmeltReq.item):gsub("_", " "))
+      local note = "No furnace placed yet—crafting and placing one now, then I'll smelt that!"
+      if actionInFlight then deferredDone = note else speakTaskUpdate(note) end
+      return
+    elseif message:find("need 8 cobblestone to craft and place a furnace", 1, true) then
+      lastSmeltReq.bootstrapped = true
+      bot.mine_resource("cobblestone", 8)
+      bot.queue({ action = "craft_item", item = "furnace", count = 1, deliver_to = "@place" }, "craft and place a furnace")
+      bot.queue({ action = "smelt_item", item = lastSmeltReq.item, count = lastSmeltReq.count },
+        "smelt " .. tostring(lastSmeltReq.count) .. " " .. tostring(lastSmeltReq.item):gsub("_", " "))
+      local note = "No furnace or cobblestone yet—I'll mine 8 cobblestone, craft and place a furnace, and smelt that right after!"
+      if actionInFlight then deferredDone = note else speakTaskUpdate(note) end
+      return
+    end
+  end
+  if kind == "tkBuildRoad" and (not ok) and type(lastFarmReq) == "table" and (not lastFarmReq.bootstrapped) and type(message) == "string" and message:find("need a hoe", 1, true) then
+    lastFarmReq.bootstrapped = true
+    bot.craft("hoe", 1, "")
+    bot.queue({ action = "build_farm", x = lastFarmReq.x, y = lastFarmReq.y, z = lastFarmReq.z }, "build a farm plot")
+    local note = "No hoe on hand yet—crafting one for myself now, then I'll till and plant the farm!"
+    if actionInFlight then deferredDone = note else speakTaskUpdate(note) end
     return
   end
   if not message or message == "" then

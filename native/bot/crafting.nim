@@ -349,6 +349,34 @@ proc planCraft(task: var BotTask, view: ActorView) =
     task.craftPhase = cfCraft
     task.status = &"crafting {task.targetItem}"
 
+const
+  CraftPlaceOffsets = [
+    (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
+    (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
+    (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2),
+    (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1)
+  ]
+
+proc isCraftTool*(item: string): bool =
+  ## True when a crafted item is a handheld tool or weapon the bot can equip directly.
+  item.endsWith("_pickaxe") or item.endsWith("_axe") or item.endsWith("_shovel") or
+    item.endsWith("_sword") or item.endsWith("_hoe") or item in ["fishing_rod", "shears", "flint_and_steel", "shield", "bow"]
+
+proc placeCraftTarget(task: var BotTask, view: ActorView, item: string,
+    input: var ActorInput, outQuery: var Option[BotQueryReq]): bool =
+  ## Try placing one block from CraftPlaceOffsets[task.placeRetries]. Returns false when offsets are exhausted.
+  if task.placeRetries >= CraftPlaceOffsets.len:
+    return false
+  let off = CraftPlaceOffsets[task.placeRetries]
+  let px = floor(view.x).int + off[0]
+  let py = floor(view.y).int + off[1]
+  let pz = floor(view.z).int + off[2]
+  task.targetPos = (px, py, pz)
+  aimAt(view, px.float64 + 0.5, py.float64 + 0.5, pz.float64 + 0.5, input)
+  let req = %*{"action": "placeBlock", "x": px, "y": py, "z": pz, "item": item}
+  outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+  true
+
 proc handleCraftReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active crafting job.
   if kind == "path":
@@ -413,6 +441,47 @@ proc handleCraftReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       discard
     if placed:
       task.tablePos = some(task.targetPos)
+      task.placeRetries = 0
+    else:
+      inc task.placeRetries
+      if task.placeRetries >= CraftPlaceOffsets.len:
+        task.tablePos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
+        task.placeRetries = 0
+
+  of cfPlace:
+    var placed = false
+    try:
+      placed = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    inc task.placeRetries
+    if placed:
+      inc task.placedCount
+      let remaining = task.targetCount - task.placedCount
+      if remaining <= 0 or view.countCarried(task.targetItem) <= 0:
+        task.finished = true
+        task.ok = true
+        task.message = &"Crafted and placed {task.placedCount} {task.targetItem}!"
+    elif task.placeRetries >= CraftPlaceOffsets.len:
+      task.finished = true
+      task.ok = true
+      task.message = if task.placedCount > 0:
+        &"Crafted and placed {task.placedCount} {task.targetItem} (keeping the rest)."
+      else:
+        &"Crafted {task.targetItem}, but couldn't find an open spot nearby to place it—holding onto it."
+
+  of cfDepositOut:
+    var moved = 0
+    try:
+      moved = parseJson(reply){"moved"}.getInt(0)
+    except CatchableError:
+      discard
+    task.finished = true
+    task.ok = true
+    task.message = if moved > 0:
+      &"Crafted {task.targetItem} and put {moved} in the chest!"
+    else:
+      &"Crafted {task.targetItem}, couldn't fit it in the chest—I'm holding onto it."
 
   of cfDrop:
     var dropped = 0
@@ -506,30 +575,54 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.ok = false
         task.message = &"Couldn't craft {task.targetItem} (missing ingredients or crafting table)."
         return
-      let playerOpt = findDeliveryPlayer(view, task.deliverPlayer)
-      if playerOpt.isSome and dist3(view.x, view.y, view.z, playerOpt.get().x, playerOpt.get().y, playerOpt.get().z) <= 48.0:
-        let p = playerOpt.get()
-        task.nav = initNav(p.x, p.y, p.z, 2.5)
-        task.craftPhase = cfWalkPlayer
-        task.status = &"bringing {task.targetItem} to {p.name}"
-      else:
+      if task.deliverPlayer == "@place":
+        task.placedCount = 0
+        task.placeRetries = 0
+        task.craftPhase = cfPlace
+        task.status = &"placing {task.targetItem}"
+      elif task.deliverPlayer == "@chest" or task.deliverPlayer.startsWith("@chest:"):
+        if task.chests.len > 0:
+          let cp = task.chests[0].pos
+          task.targetChest = some(cp)
+          task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+          task.craftPhase = cfWalkChestOut
+          task.status = &"putting {task.targetItem} in chest"
+        else:
+          task.finished = true
+          task.ok = true
+          task.message = &"Crafted {gained} {task.targetItem}—no nearby chest found, so I'm holding onto it."
+      elif task.deliverPlayer == "":
+        if isCraftTool(task.targetItem):
+          let slot = view.findSlot(task.targetItem)
+          if slot in 0..8 and view.selectedSlot != slot:
+            input.selectSlot = slot.int8
+          elif slot >= 9:
+            input.swapFrom = slot.int8
+            input.swapTo = 0
         task.finished = true
         task.ok = true
-        task.message = &"Crafted {gained} {task.targetItem}—I'm holding it for you."
+        task.message = &"Crafted {gained} {task.targetItem} and kept it."
+      else:
+        let playerOpt = findDeliveryPlayer(view, task.deliverPlayer)
+        if playerOpt.isSome and dist3(view.x, view.y, view.z, playerOpt.get().x, playerOpt.get().y, playerOpt.get().z) <= 48.0:
+          let p = playerOpt.get()
+          task.nav = initNav(p.x, p.y, p.z, 2.5)
+          task.craftPhase = cfWalkPlayer
+          task.status = &"bringing {task.targetItem} to {p.name}"
+        else:
+          task.finished = true
+          task.ok = true
+          task.message = &"Crafted {gained} {task.targetItem}—I'm holding it for you."
       return
 
     let (item, batches) = task.craftQueue[0]
     let needs3x3 = not (item.endsWith("_planks") or item in ["stick", "crafting_table", "torch", "shears"])
     if needs3x3:
       if task.tablePos.isNone and view.countCarried("crafting_table") > 0:
-        let px = floor(view.x).int + 1
-        let py = floor(view.y).int
-        let pz = floor(view.z).int
-        task.targetPos = (px, py, pz)
-        aimAt(view, px.float64 + 0.5, py.float64 + 0.5, pz.float64 + 0.5, input)
-        let req = %*{"action": "placeBlock", "x": px, "y": py, "z": pz, "item": "crafting_table"}
-        outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
-        return
+        if placeCraftTarget(task, view, "crafting_table", input, outQuery):
+          return
+        task.tablePos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
+        task.placeRetries = 0
       if task.tablePos.isSome:
         let tp = task.tablePos.get()
         if dist3(view.x, view.y + EyeHeight, view.z,
@@ -550,6 +643,47 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.craftBatchesDone >= batches:
       task.craftQueue.delete(0)
       task.craftBatchesDone = 0
+
+  of cfPlace:
+    if task.placedCount >= task.targetCount or view.countCarried(task.targetItem) <= 0:
+      task.finished = true
+      task.ok = true
+      task.message = &"Crafted and placed {task.placedCount} {task.targetItem}!"
+      return
+    if not placeCraftTarget(task, view, task.targetItem, input, outQuery):
+      task.finished = true
+      task.ok = true
+      task.message = if task.placedCount > 0:
+        &"Crafted and placed {task.placedCount} {task.targetItem} (keeping the rest)."
+      else:
+        &"Crafted {task.targetItem}, but couldn't find an open spot nearby to place it—holding onto it."
+
+  of cfWalkChestOut:
+    if task.targetChest.isNone:
+      task.finished = true
+      task.ok = true
+      task.message = &"Crafted {task.targetItem}—no chest nearby, holding onto it."
+      return
+    let cp = task.targetChest.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z,
+      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.craftPhase = cfDepositOut
+    elif task.nav.failed:
+      task.finished = true
+      task.ok = true
+      task.message = &"Crafted {task.targetItem}, but couldn't reach the chest—holding onto it."
+
+  of cfDepositOut:
+    let cp = task.targetChest.get()
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+    let count = clamp(view.countCarried(task.targetItem), 1, 64)
+    let req = %*{
+      "action": "transfer", "direction": "deposit",
+      "x": cp.x, "y": cp.y, "z": cp.z,
+      "item": "minecraft:" & task.targetItem, "count": count
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of cfWalkPlayer:
     let playerOpt = findDeliveryPlayer(view, task.deliverPlayer)

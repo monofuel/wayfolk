@@ -127,18 +127,42 @@ proc pullSmeltItem(task: var BotTask, virtualHave: var Table[string, int],
       deficit -= take
   deficit
 
+const
+  SmeltPlaceOffsets = [
+    (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
+    (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
+    (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2),
+    (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1)
+  ]
+
 proc planSmelt(task: var BotTask, view: ActorView) =
   ## Plan withdrawals (or wood harvesting for charcoal) and furnace loading.
   task.withdrawQueue.setLen(0)
-  if task.furnacePos.isNone:
-    task.finished = true
-    task.ok = false
-    task.message = &"I couldn't find a furnace within 32 blocks to smelt {task.targetItem}."
-    return
-
   var have: Table[string, int]
   for entry in view.inventory:
     have[entry.item] = have.getOrDefault(entry.item) + entry.count
+
+  if task.furnacePos.isNone:
+    if have.getOrDefault("furnace") > 0:
+      task.placeRetries = 0
+      task.smeltPhase = smPlaceFurnace
+      task.status = &"placing a furnace to smelt {task.targetItem}"
+      return
+    for c in task.chests:
+      if c.items.getOrDefault("furnace") > 0:
+        task.withdrawQueue.add (c.pos, "furnace", 1)
+        task.nav = initNav(c.pos.x.float64 + 0.5, c.pos.y.float64, c.pos.z.float64 + 0.5, 3.0)
+        task.smeltPhase = smWalkChest
+        task.status = &"fetching a furnace to smelt {task.targetItem}"
+        return
+    let cobbleStock = countStock(have, task.chests, "cobblestone")
+    task.finished = true
+    task.ok = false
+    task.message = if cobbleStock >= 8:
+      &"I couldn't find a furnace within 32 blocks to smelt {task.targetItem} (have cobblestone to craft and place a furnace)."
+    else:
+      &"I couldn't find a furnace within 32 blocks to smelt {task.targetItem} (need 8 cobblestone to craft and place a furnace first)."
+    return
 
   task.smeltInput = inputForSmelt(task.targetItem, have, task.chests)
   let totalInputAvail = countStock(have, task.chests, task.smeltInput)
@@ -195,7 +219,7 @@ proc planSmelt(task: var BotTask, view: ActorView) =
   var virtualHave = have
   let inputNeed = if fuelItem == task.smeltInput:
     # Reserve enough logs for both input and fuel (1.5 items per log -> ~3 input per 2 fuel).
-    max(1, (actualCount * 3) div 5)
+    min(actualCount, max(1, (totalInputAvail * 3) div 5))
   else:
     actualCount
   let fuelNeed = if fuelPerItem >= 8:
@@ -302,6 +326,23 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       discard
     planSmelt(task, view)
 
+  of smPlaceFurnace:
+    var placed = false
+    try:
+      placed = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    if placed:
+      task.furnacePos = some(task.targetPos)
+      task.placeRetries = 0
+      planSmelt(task, view)
+    else:
+      inc task.placeRetries
+      if task.placeRetries >= SmeltPlaceOffsets.len:
+        task.finished = true
+        task.ok = false
+        task.message = &"Couldn't find an open spot nearby to place a furnace for {task.targetItem}."
+
   of smWithdraw:
     if task.withdrawQueue.len > 0:
       task.withdrawQueue.delete(0)
@@ -309,6 +350,13 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       let nextW = task.withdrawQueue[0]
       task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
       task.smeltPhase = smWalkChest
+    elif task.furnacePos.isNone:
+      if view.countCarried("furnace") > 0:
+        task.placeRetries = 0
+        task.smeltPhase = smPlaceFurnace
+        task.status = &"placing a furnace to smelt {task.targetItem}"
+      else:
+        planSmelt(task, view)
     else:
       let fp = task.furnacePos.get()
       task.nav = initNav(fp.x.float64 + 0.5, fp.y.float64, fp.z.float64 + 0.5, 3.0)
@@ -501,12 +549,34 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
   of smFindFurnace:
     outQuery = some(BotQueryReq(kind: "findBlocks", payload: "furnace", radius: 32))
 
+  of smPlaceFurnace:
+    if task.placeRetries >= SmeltPlaceOffsets.len:
+      task.finished = true
+      task.ok = false
+      task.message = &"Couldn't find an open spot nearby to place a furnace for {task.targetItem}."
+      return
+    let off = SmeltPlaceOffsets[task.placeRetries]
+    let px = floor(view.x).int + off[0]
+    let py = floor(view.y).int + off[1]
+    let pz = floor(view.z).int + off[2]
+    task.targetPos = (px, py, pz)
+    aimAt(view, px.float64 + 0.5, py.float64 + 0.5, pz.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": px, "y": py, "z": pz, "item": "furnace"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
   of smGatherWood:
     # Handled by runner delegating to forestry while subHarvest == true.
     discard
 
   of smWalkChest:
     if task.withdrawQueue.len == 0:
+      if task.furnacePos.isNone:
+        if view.countCarried("furnace") > 0:
+          task.placeRetries = 0
+          task.smeltPhase = smPlaceFurnace
+        else:
+          planSmelt(task, view)
+        return
       let fp = task.furnacePos.get()
       task.nav = initNav(fp.x.float64 + 0.5, fp.y.float64, fp.z.float64 + 0.5, 3.0)
       task.smeltPhase = smWalkFurnace

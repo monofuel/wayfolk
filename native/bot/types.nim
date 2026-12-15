@@ -231,10 +231,10 @@ type
     bsPickupDrops, bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsIgnitePortal, bsExitBuilding
 
   CraftPhase* = enum
-    cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfWalkPlayer, cfDrop
+    cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfPlace, cfWalkChestOut, cfDepositOut, cfWalkPlayer, cfDrop
 
   SmeltPhase* = enum
-    smCheckChests, smFindFurnace, smGatherWood, smWalkChest, smWithdraw,
+    smCheckChests, smFindFurnace, smPlaceFurnace, smGatherWood, smWalkChest, smWithdraw,
     smWalkFurnace, smInspectFurnace, smClearOutput, smLoadInput, smLoadFuel,
     smCollect, smFindChestOut, smWalkChestOut, smDepositOut
 

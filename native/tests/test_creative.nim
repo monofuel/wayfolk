@@ -4,7 +4,8 @@ import
   std/[json, options, strutils, tables],
   jsony,
   minecraftfacts,
-  bot/[blueprints, runner, types, upkeep]
+  bot/[blueprints, crafting, mining, runner, smelting, types, upkeep],
+  voice/speech
 
 block creativeBlueprints:
   for kind in ["pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"]:
@@ -82,3 +83,81 @@ block controlsKnowledgeAndVaultRouting:
   doAssert destIron.isSome and destIron.get() == (-13, 71, 8), "iron ingots must route to Vault Valuables"
   let destCobble = findSortDestination(chests, (-12, 71, 3), "cobblestone")
   doAssert destCobble.isSome and destCobble.get() == (10, 71, 0), "cobblestone still routes to Ore & Stone"
+
+block earlySurvivalAndSttPayloads:
+  # 1. Cobblestone mining enables underground staircase fallback when surface stone is buried under swamp/dirt.
+  let cobbleSpec = resolveMineTarget("cobblestone")
+  doAssert cobbleSpec.underground and cobbleSpec.minTier == 0 and cobbleSpec.targetY == 52
+
+  # 2. Mining cobblestone with 0 cobble and only oak logs auto-crafts a wooden_pickaxe.
+  var mineTask: BotTask
+  let woodView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
+    inventory: @[InvItem(slot: 0, item: "oak_log", id: 1, count: 3)])
+  startMiningResource(mineTask, woodView, "cobblestone", 8)
+  doAssert mineTask.minePhase == mnCheckChests
+  handleMineReply(mineTask, woodView, "craftIngredients", """{"ok":true,"chests":[]}""")
+  doAssert not mineTask.finished, "should plan wooden_pickaxe instead of failing: " & mineTask.message
+  doAssert mineTask.craftQueue.len >= 3 and mineTask.craftQueue[^1].item == "wooden_pickaxe"
+
+  # 3. Craft keep ("") keeps tool without dropping; "@place" enters cfPlace.
+  var craftKeep: BotTask
+  let pickView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
+    inventory: @[InvItem(slot: 2, item: "wooden_pickaxe", id: 2, count: 1)])
+  startCraft(craftKeep, pickView, "wooden_pickaxe", 1, "")
+  craftKeep.craftPhase = cfCraft
+  craftKeep.craftStartCount = 0
+  craftKeep.craftQueue.setLen(0)
+  var inp = neutralInput(0, 0)
+  var q: Option[BotQueryReq]
+  stepCrafting(craftKeep, pickView, inp, q, initTable[string, int32]())
+  doAssert craftKeep.finished and craftKeep.ok and "kept it" in craftKeep.message
+  doAssert inp.selectSlot == 2
+
+  var craftPlace: BotTask
+  let chestView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
+    inventory: @[InvItem(slot: 0, item: "chest", id: 3, count: 1)])
+  startCraft(craftPlace, chestView, "chest", 1, "@place")
+  craftPlace.craftPhase = cfCraft
+  craftPlace.craftStartCount = 0
+  craftPlace.craftQueue.setLen(0)
+  inp = neutralInput(0, 0)
+  q = none(BotQueryReq)
+  stepCrafting(craftPlace, chestView, inp, q, initTable[string, int32]())
+  doAssert not craftPlace.finished and craftPlace.craftPhase == cfPlace
+
+  var craftChest: BotTask
+  let signView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
+    inventory: @[InvItem(slot: 0, item: "oak_sign", id: 5, count: 3)])
+  startCraft(craftChest, signView, "oak_sign", 2, "@chest")
+  craftChest.chests = @[ChestInfo(pos: (2, 63, 0))]
+  craftChest.craftPhase = cfCraft
+  craftChest.craftStartCount = 0
+  craftChest.craftQueue.setLen(0)
+  inp = neutralInput(0, 0)
+  q = none(BotQueryReq)
+  stepCrafting(craftChest, signView, inp, q, initTable[string, int32]())
+  doAssert not craftChest.finished and craftChest.craftPhase == cfWalkChestOut
+
+  # 4. Smelting places a carried furnace directly when none is found within 32 blocks.
+  var smeltTask: BotTask
+  let furnView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
+    inventory: @[InvItem(slot: 0, item: "furnace", id: 4, count: 1), InvItem(slot: 1, item: "oak_log", id: 1, count: 16)])
+  startSmelting(smeltTask, furnView, "charcoal", 8)
+  handleSmeltReply(smeltTask, furnView, "craftIngredients", """{"ok":true,"chests":[]}""")
+  handleSmeltReply(smeltTask, furnView, "findBlocks", """{"rows":[]}""")
+  doAssert not smeltTask.finished and smeltTask.smeltPhase == smPlaceFurnace
+
+  # 5. STT payload: LFM keeps short ASR trigger; OpenRouter omni model gets strict verbatim prompt + reasoning disabled.
+  let lfmBody = parseJson(buildTranscriptionPayload(
+    SpeechConfig(baseUrl: "http://127.0.0.1:8001/v1", model: "lfm3-audio"), "\x00\x00"))
+  doAssert lfmBody["messages"][0]["content"].getStr.strip == "Perform ASR in English."
+  doAssert not lfmBody.hasKey("reasoning")
+
+  let omniBody = parseJson(buildTranscriptionPayload(
+    SpeechConfig(baseUrl: "https://openrouter.ai/api/v1", model: "qwen/qwen3.8-omni-flash"), "\x00\x00"))
+  doAssert "strict verbatim speech-to-text" in omniBody["messages"][0]["content"].getStr
+  doAssert omniBody["messages"][1]["content"].len == 2
+  doAssert omniBody["messages"][1]["content"][0]["type"].getStr == "input_audio"
+  doAssert omniBody["temperature"].getFloat == 0.0
+  doAssert omniBody["max_tokens"].getInt == 160
+  doAssert omniBody["reasoning"]["effort"].getStr == "none"

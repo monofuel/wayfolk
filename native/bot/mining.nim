@@ -8,14 +8,14 @@ import
   std/[json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
-proc resolveMineTarget(raw: string): tuple[blocks: seq[string], dropItem: string,
+proc resolveMineTarget*(raw: string): tuple[blocks: seq[string], dropItem: string,
     needsPick: bool, minTier: int, targetY: int, underground: bool] =
   ## Map a requested resource name to target block IDs, drop item, harvest tier, and ideal Y depth.
   var clean = raw.strip().toLowerAscii().replace(' ', '_')
   clean.removePrefix("minecraft:")
   case clean
   of "", "stone", "cobble", "cobblestone":
-    (@["stone", "deepslate"], "cobblestone", true, 0, 64, false)
+    (@["stone", "deepslate"], "cobblestone", true, 0, 52, true)
   of "coal", "coal_ore":
     (@["coal_ore", "deepslate_coal_ore"], "coal", true, 0, 48, true)
   of "iron", "iron_ore", "raw_iron":
@@ -222,8 +222,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     except CatchableError:
       discard
 
-    # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 4 iron for deep runs).
-    let wantedPicks = if task.mineUnderground: (if task.mineMinTier >= 2: 4 else: 5) else: 1
+    # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 4 iron for deep ore runs; 1 for stone/cobble).
+    let wantedPicks = if task.mineUnderground and task.mineDropItem != "cobblestone":
+      (if task.mineMinTier >= 2: 4 else: 5)
+    else: 1
     var pickCount = 0
     for e in view.inventory:
       if pickaxeTier(e.item) >= task.mineMinTier: inc pickCount
@@ -313,12 +315,69 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.craftQueue.add (pickName, craftableByMat)
           pickCount += craftableByMat
 
+    # Early-game fallback: if we still have 0 pickaxes and tier 0 suffices (stone/cobblestone/coal),
+    # craft a wooden_pickaxe from carried or chest planks/logs/sticks (plus extra planks for a crafting_table if available).
+    if pickCount == 0 and task.mineMinTier == 0:
+      var woodPull: seq[tuple[pos: BlockPos, item: string, count: int]]
+      var sticksHave = view.countCarried("stick")
+      if sticksHave < 2:
+        for c in chests:
+          if sticksHave >= 2: break
+          let avail = c.items.getOrDefault("stick")
+          if avail > 0:
+            let take = min(2 - sticksHave, avail)
+            woodPull.add (c.pos, "stick", take)
+            sticksHave += take
+      let stickBatches = if sticksHave < 2: 1 else: 0
+      let minPlanksNeed = 3 + stickBatches * 2
+      let idealPlanksNeed = minPlanksNeed + (if view.countCarried("crafting_table") == 0: 4 else: 0)
+      var planksHave = 0
+      for e in view.inventory:
+        if e.item.endsWith("_planks"):
+          planksHave += e.count
+      if planksHave < idealPlanksNeed:
+        for c in chests:
+          if planksHave >= idealPlanksNeed: break
+          for k, v in c.items:
+            if k.endsWith("_planks") and v > 0:
+              let take = min(idealPlanksNeed - planksHave, v)
+              woodPull.add (c.pos, k, take)
+              planksHave += take
+              if planksHave >= idealPlanksNeed: break
+      var logItem = ""
+      var logsHave = 0
+      for e in view.inventory:
+        if e.item.endsWith("_log"):
+          logItem = e.item
+          logsHave += e.count
+      let idealLogBatches = if planksHave < idealPlanksNeed: (idealPlanksNeed - planksHave + 3) div 4 else: 0
+      if idealLogBatches > 0 and logsHave < idealLogBatches:
+        for c in chests:
+          if logsHave >= idealLogBatches: break
+          for k, v in c.items:
+            if k.endsWith("_log") and v > 0:
+              let take = min(idealLogBatches - logsHave, v)
+              woodPull.add (c.pos, k, take)
+              logItem = k
+              logsHave += take
+              if logsHave >= idealLogBatches: break
+      let actualLogBatches = min(idealLogBatches, logsHave)
+      if planksHave + actualLogBatches * 4 >= minPlanksNeed:
+        for w in woodPull: task.withdrawQueue.add w
+        if actualLogBatches > 0 and logItem != "":
+          let targetPlank = logItem[0 ..< logItem.len - "_log".len] & "_planks"
+          task.craftQueue.add (targetPlank, actualLogBatches)
+        if stickBatches > 0:
+          task.craftQueue.add ("stick", stickBatches)
+        task.craftQueue.add ("wooden_pickaxe", 1)
+        inc pickCount
+
     if pickCount <= 0:
       let needName = case task.mineMinTier
         of 3: "a diamond pickaxe"
         of 2: "an iron or diamond pickaxe (or 3 iron ingots to craft one)"
         of 1: "a stone or better pickaxe"
-        else: "a pickaxe"
+        else: "a pickaxe (or 2-3 logs/planks to craft a wooden pickaxe)"
       task.finished = true
       task.ok = false
       task.message = &"I need {needName} to mine {task.mineDropItem}, and I didn't find one in the nearby chests."
@@ -595,6 +654,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     var bestDir = (1, 0)
     var bestScore = 1e18
     var found = false
+    var relaxedPos: BlockPos = (bx, by, bz)
+    var relaxedDir = (1, 0)
+    var relaxedScore = 1e18
+    var relaxedFound = false
     const dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)]
     for ox in (bx - 6) .. (bx + 6):
       for oz in (bz - 6) .. (bz + 6):
@@ -612,48 +675,63 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if isUnsafeFluid(surf) or isBuildingBlock(surf) or
            surf in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "sugar_cane", "dirt_path", "ice", "bedrock"]:
           continue
-        # Require 3-block clearance from water/lava and 5-block clearance from buildings, roads, and farms.
+        # Require 3-block clearance from water/lava and 5-block clearance from buildings (strict),
+        # with a swamp-safe fallback requiring 1-block water clearance and 3-block building clearance.
         var bad = false
         for old in task.skippedTrees:
           if dist2(old.x.float64, old.z.float64, ox.float64, oz.float64) < 8.0:
             bad = true
             break
         if bad: continue
+        var strictBad = false
+        var relaxedBad = false
         for dx in -5..5:
-          if bad: break
+          if strictBad and relaxedBad: break
           for dz in -5..5:
             for dy in -2..3:
               let b = blocks.getOrDefault((ox + dx, gy + dy, oz + dz))
               if abs(dx) <= 3 and abs(dz) <= 3 and isUnsafeFluid(b):
-                bad = true
-                break
+                strictBad = true
+              if abs(dx) <= 1 and abs(dz) <= 1 and dy in -1..2 and isUnsafeFluid(b):
+                relaxedBad = true
               if isShaftBuildingHazard(b):
-                bad = true
-                break
-        if bad: continue
+                strictBad = true
+                if abs(dx) <= 3 and abs(dz) <= 3:
+                  relaxedBad = true
+        if strictBad and relaxedBad: continue
         let d = dist2(view.x, view.z, ox.float64 + 0.5, oz.float64 + 0.5)
         for (ddx, ddz) in dirs:
-          # Make sure the first 6 steps in (ddx, ddz) are free of buildings, farms, and water.
-          var dirBad = false
+          var strictDirBad = strictBad
+          var relaxedDirBad = relaxedBad
           for s in 1..6:
             for dy in -3..2:
               let b = blocks.getOrDefault((ox + ddx * s, gy + dy, oz + ddz * s))
               if isShaftBuildingHazard(b) or isUnsafeFluid(b):
-                dirBad = true
-                break
-            if dirBad: break
-          if dirBad: continue
+                strictDirBad = true
+                if s <= 3 and dy in -2..1:
+                  relaxedDirBad = true
+            if strictDirBad and relaxedDirBad: break
+          if strictDirBad and relaxedDirBad: continue
           var score = abs(d - 5.0) + abs(gy - (by - 1)).float64 * 2.0
           if task.targetPos != (0, 0, 0):
             # Prefer a staircase descending toward the known underground vein/cobweb target.
             let projX = (ox + ddx * 10).float64 + 0.5
             let projZ = (oz + ddz * 10).float64 + 0.5
             score += dist2(projX, projZ, task.targetPos.x.float64 + 0.5, task.targetPos.z.float64 + 0.5) * 0.25
-          if score < bestScore:
+          if not strictDirBad and score < bestScore:
             bestScore = score
             bestPos = (ox, gy + 1, oz)
             bestDir = (ddx, ddz)
             found = true
+          elif not relaxedDirBad and score < relaxedScore:
+            relaxedScore = score
+            relaxedPos = (ox, gy + 1, oz)
+            relaxedDir = (ddx, ddz)
+            relaxedFound = true
+    if not found and relaxedFound:
+      found = true
+      bestPos = relaxedPos
+      bestDir = relaxedDir
     if not found:
       if task.mineShaftRetries < 4:
         # Probably standing inside a base building or next to a river — walk 14 blocks out

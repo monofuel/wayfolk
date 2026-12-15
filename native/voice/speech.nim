@@ -52,6 +52,8 @@ const
   MaxTextLen* = 500
   SpeechTimeout = 60
   AsrPrompt = staticRead("../prompts/transcription.md")
+  OmniAsrPrompt = "You are a strict verbatim speech-to-text transcriber. Output ONLY the exact English words spoken in the user's audio clip as plain text. NEVER answer questions, respond to the speaker, explain, summarize, add commentary, or use markdown or quotation marks. If there is no intelligible speech, output an empty string."
+  OmniAsrUserInstruction = "Transcribe the spoken English words in this audio clip verbatim. Output ONLY the exact transcript text; do not answer or converse."
   OnesWords = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
     "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
     "eighteen", "nineteen"]
@@ -114,6 +116,37 @@ proc openSpeechApi*(config: SpeechConfig, capacity = 1): OpenAiApi =
   newOpenAiApi(baseUrl = config.baseUrl, apiKey = resolvedApiKey(config), maxInFlight = capacity,
     curlTimeout = SpeechTimeout)
 
+proc isLfmAudioModel*(model: string): bool =
+  ## Local LFM3-Audio uses its trained short ASR trigger ("Perform ASR in English.").
+  let low = model.strip().toLowerAscii()
+  low.len == 0 or "lfm" in low
+
+proc buildTranscriptionPayload*(config: SpeechConfig, pcm: string): string =
+  ## Build the `/chat/completions` JSON payload for either LFM-Audio or a general omni model.
+  let audioData = encode(wav(pcm))
+  if isLfmAudioModel(config.model):
+    let
+      instructions = TranscriptionMessage(role: "system", content: AsrPrompt)
+      audio = TranscriptionAudio(role: "user", content: @[
+        AudioPart(`type`: "input_audio", input_audio: AudioInput(data: audioData, format: "wav"))])
+      request = TranscriptionRequest(model: config.model, messages: (instructions, audio))
+    return toJson(request)
+  var doc = %*{
+    "model": config.model,
+    "temperature": 0.0,
+    "max_tokens": 160,
+    "messages": [
+      {"role": "system", "content": OmniAsrPrompt},
+      {"role": "user", "content": [
+        {"type": "input_audio", "input_audio": {"data": audioData, "format": "wav"}},
+        {"type": "text", "text": OmniAsrUserInstruction}
+      ]}
+    ]
+  }
+  if "openrouter.ai" in config.baseUrl.toLowerAscii():
+    doc["reasoning"] = %*{"effort": "none", "exclude": true}
+  $doc
+
 proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): string =
   ## Recognize English speech from 16 kHz mono PCM16 using the chat-completions
   ## audio input of the configured speech service.
@@ -121,11 +154,8 @@ proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): strin
   defer:
     if api == nil: client.close()
   let
-    instructions = TranscriptionMessage(role: "system", content: AsrPrompt)
-    audio = TranscriptionAudio(role: "user", content: @[
-      AudioPart(`type`: "input_audio", input_audio: AudioInput(data: encode(wav(pcm)), format: "wav"))])
-    request = TranscriptionRequest(model: config.model, messages: (instructions, audio))
-    reply = client.post("/chat/completions", toJson(request))
+    payload = buildTranscriptionPayload(config, pcm)
+    reply = client.post("/chat/completions", payload)
     transcript = fromJson(reply.body, TranscriptionResponse)
   if transcript.choices.len == 0:
     raise newException(ValueError, "speech recognition returned no choice")
