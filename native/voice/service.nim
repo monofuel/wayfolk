@@ -553,7 +553,7 @@ proc speakSession(id: string) =
       if not live: break
       let spoken = speakableText(sentence)
       if spoken.len == 0: continue
-      let cacheKey = speechConfig.voice & "\x00" & spoken
+      let cacheKey = activeProfile(speechConfig, speaker).cacheTag() & "\x00" & spoken
       var cached: Option[TtsCacheEntry]
       withLock stateLock: cached = lookupTtsCache(cacheKey)
       if cached.isSome:
@@ -590,7 +590,7 @@ proc speakSession(id: string) =
             cacheRate = sampleRate
             cacheBuf.add chunk
           true
-        , speechApi)
+        , speechApi, speaker = speaker)
       except CatchableError as error:
         stderr.writeLine("Wayfolk voice synthesis failed: " & error.msg)
         withLock stateLock:

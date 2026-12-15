@@ -28,22 +28,73 @@ proc takeError(): string =
   result = lastError.msg
   lastError = nil
 
+proc envFloat(name: string, fallback: float32): float32 =
+  let raw = getEnv(name).strip()
+  if raw.len == 0: return fallback
+  try: parseFloat(raw).float32
+  except ValueError: fallback
+
+proc loadProfile(presetEnv, voiceEnv, langEnv, instrEnv, tempEnv, pitchEnv, warmthEnv, gainEnv: string,
+    defaultVoice = ""): tuple[profile: TtsProfile, configured: bool] =
+  let presetName = getEnv(presetEnv).strip()
+  var p = resolveVoicePreset(presetName)
+  var configured = presetName.len > 0 and p.isConfigured()
+  let v = getEnv(voiceEnv).strip()
+  if v.len > 0:
+    p.voice = v
+    if defaultVoice.len == 0: configured = true
+  elif p.voice.len == 0 and defaultVoice.len > 0:
+    p.voice = defaultVoice
+  let lang = getEnv(langEnv).strip()
+  if lang.len > 0:
+    p.lang = lang
+    configured = true
+  let instr = getEnv(instrEnv).strip()
+  if instr.len > 0:
+    p.instructions = instr
+    configured = true
+  if getEnv(tempEnv).strip().len > 0:
+    p.temperature = envFloat(tempEnv, p.temperature)
+    configured = true
+  if getEnv(pitchEnv).strip().len > 0:
+    p.pitch = envFloat(pitchEnv, p.pitch)
+    configured = true
+  if getEnv(warmthEnv).strip().len > 0:
+    p.warmth = envFloat(warmthEnv, p.warmth)
+    configured = true
+  if getEnv(gainEnv).strip().len > 0:
+    p.gainDb = envFloat(gainEnv, p.gainDb)
+    configured = true
+  (p, configured)
+
 proc start(path, address: string, port: int) {.raises: [WayfolkVoiceError].} =
-  ## Start the listener. The speech service comes from WAYFOLK_VOICE_BASE_URL,
-  ## WAYFOLK_VOICE_MODEL (or separate WAYFOLK_VOICE_STT_MODEL / WAYFOLK_VOICE_TTS_MODEL),
-  ## WAYFOLK_VOICE_TTS_VOICE and optional WAYFOLK_VOICE_API_KEY; WAYFOLK_VOICE_ORIGINS
-  ## lists the exact comma-separated browser origins of the HTTPS ingress.
+  ## Start the listener. Speech config comes from WAYFOLK_VOICE_BASE_URL,
+  ## WAYFOLK_VOICE_MODEL (or separate STT/TTS models), WAYFOLK_VOICE_PRESET /
+  ## WAYFOLK_VOICE_TTS_* (bot voice), WAYFOLK_VOICE_RACHA_PRESET /
+  ## WAYFOLK_VOICE_RACHA_* (system Racha voice), and optional WAYFOLK_VOICE_API_KEY.
   guard:
     var origins: seq[string]
     for origin in getEnv("WAYFOLK_VOICE_ORIGINS").split(','):
       if origin.strip != "": origins.add origin.strip
     let defaultModel = getEnv("WAYFOLK_VOICE_MODEL", DefaultModel)
+    let (botProf, _) = loadProfile(
+      "WAYFOLK_VOICE_PRESET", "WAYFOLK_VOICE_TTS_VOICE", "WAYFOLK_VOICE_TTS_LANG",
+      "WAYFOLK_VOICE_TTS_INSTRUCTIONS", "WAYFOLK_VOICE_TTS_TEMP", "WAYFOLK_VOICE_TTS_PITCH",
+      "WAYFOLK_VOICE_TTS_WARMTH", "WAYFOLK_VOICE_TTS_GAIN_DB", defaultVoice = DefaultVoice)
+    let (rachaProf, hasRacha) = loadProfile(
+      "WAYFOLK_VOICE_RACHA_PRESET", "WAYFOLK_VOICE_RACHA_VOICE", "WAYFOLK_VOICE_RACHA_LANG",
+      "WAYFOLK_VOICE_RACHA_INSTRUCTIONS", "WAYFOLK_VOICE_RACHA_TEMP", "WAYFOLK_VOICE_RACHA_PITCH",
+      "WAYFOLK_VOICE_RACHA_WARMTH", "WAYFOLK_VOICE_RACHA_GAIN_DB")
     startService(path, address, port, SpeechConfig(
       baseUrl: getEnv("WAYFOLK_VOICE_BASE_URL", DefaultBaseUrl),
+      ttsUrl: getEnv("WAYFOLK_VOICE_TTS_URL", ""),
       model: getEnv("WAYFOLK_VOICE_STT_MODEL", defaultModel),
       ttsModel: getEnv("WAYFOLK_VOICE_TTS_MODEL", defaultModel),
-      voice: getEnv("WAYFOLK_VOICE_TTS_VOICE", DefaultVoice),
+      voice: botProf.voice,
       apiKey: getEnv("WAYFOLK_VOICE_API_KEY", ""),
+      botProfile: botProf,
+      rachaProfile: rachaProf,
+      hasRachaProfile: hasRacha,
       origins: origins))
 
 proc stop() {.raises: [WayfolkVoiceError].} =

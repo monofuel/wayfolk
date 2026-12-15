@@ -1,12 +1,18 @@
 ## Use the configured speech API for browser and client voice turns.
 
 import
-  std/[base64, strutils],
-  jsony, openai_leap, openai_leap/tokenstreams
+  std/[base64, json, math, strformat, strutils],
+  curly, jsony, openai_leap, openai_leap/tokenstreams,
+  ./shaping
+
+export TtsProfile, resolveVoicePreset, shapeVoicePcm16, parseWavPcm, deriveLlamaTtsUrl, isConfigured, cacheTag
 
 type
   SpeechConfig* = object
-    baseUrl*, model*, ttsModel*, voice*, apiKey*: string
+    baseUrl*, ttsUrl*, model*, ttsModel*, voice*, apiKey*: string
+    botProfile*: TtsProfile
+    rachaProfile*: TtsProfile
+    hasRachaProfile*: bool
     ## Exact browser origins (scheme://host[:port]) allowed to create, end
     ## or open sessions. Empty allows only loopback same-origin pages.
     origins*: seq[string]
@@ -68,6 +74,40 @@ proc resolvedApiKey(config: SpeechConfig): string =
 
 proc resolvedTtsModel(config: SpeechConfig): string =
   if config.ttsModel.len > 0: config.ttsModel else: config.model
+
+proc activeProfile*(config: SpeechConfig, speaker = ""): TtsProfile =
+  ## Select the TTS voice/DSP profile for this speaker ("Racha" system messages vs bot).
+  if speaker.strip().toLowerAscii() == "racha" and config.hasRachaProfile:
+    result = config.rachaProfile
+  elif config.botProfile.isConfigured():
+    result = config.botProfile
+  else:
+    result = TtsProfile(voice: config.voice, pitch: 1.0'f32)
+  if result.voice.len == 0:
+    result.voice = if config.voice.len > 0: config.voice else: "female"
+  if result.pitch <= 0.0'f32:
+    result.pitch = 1.0'f32
+
+proc emitPcmChunks(sampleRate: int, pcm: string,
+    onChunk: proc(format: string, sampleRate: int, data: string): bool {.closure, gcsafe.}) =
+  var pos = 0
+  while pos < pcm.len:
+    let stop = min(pcm.len, pos + StreamChunkBytes)
+    if not onChunk("pcm", sampleRate, pcm[pos ..< stop]):
+      return
+    pos = stop
+
+proc synthesizeViaCurlyWav(url: string, headers: HttpHeaders, payload: string,
+    profile: TtsProfile,
+    onChunk: proc(format: string, sampleRate: int, data: string): bool {.closure, gcsafe.}) =
+  let curl = newCurly()
+  defer: curl.close()
+  let resp = curl.post(url, headers, payload, timeout = SpeechTimeout)
+  if resp.code != 200:
+    raise newException(IOError, fmt"speech synthesis HTTP {resp.code}: {resp.body.strip()}")
+  let (sampleRate, rawPcm) = parseWavPcm(resp.body)
+  let shaped = shapeVoicePcm16(rawPcm, sampleRate, profile.pitch, profile.warmth, profile.gainDb)
+  emitPcmChunks(sampleRate, shaped, onChunk)
 
 proc openSpeechApi*(config: SpeechConfig, capacity = 1): OpenAiApi =
   ## Reuse the configured speech service, using an explicit API key only when set.
@@ -275,11 +315,44 @@ proc synthesize*(config: SpeechConfig, text: string, api: OpenAiApi = nil): stri
 
 proc synthesizeStream*(config: SpeechConfig, text: string,
     onChunk: proc(format: string, sampleRate: int, data: string): bool {.closure, gcsafe.},
-    api: OpenAiApi = nil) =
-  ## Stream spoken audio chunks from `/audio/speech` as raw 16-bit PCM (falling
-  ## back to WAV if the endpoint returns WAV). Stops early when `onChunk` returns false.
+    api: OpenAiApi = nil, speaker = "") =
+  ## Stream spoken audio chunks as raw 16-bit PCM. Uses native LFM3 `/tts` when
+  ## `lang` is set, OpenRouter `/audio/speech` with `instructions` when set, or
+  ## standard streaming `/audio/speech` otherwise. Stops early when `onChunk` returns false.
   let spoken = speakableText(text)
   if spoken.len == 0: return
+  let profile = activeProfile(config, speaker)
+
+  if profile.lang.len > 0:
+    let ttsUrl = if config.ttsUrl.strip().len > 0: config.ttsUrl.strip() else: deriveLlamaTtsUrl(config.baseUrl)
+    let temp = if profile.temperature > 0.0'f32: profile.temperature else: 0.60'f32
+    let payload = $(%*{
+      "input": spoken,
+      "voice": profile.voice,
+      "lang": profile.lang,
+      "temperature": round(clamp(temp, 0.05'f32, 1.5'f32).float64, 2)
+    })
+    var headers: HttpHeaders
+    headers["Content-Type"] = "application/json"
+    synthesizeViaCurlyWav(ttsUrl, headers, payload, profile, onChunk)
+    return
+
+  if profile.instructions.len > 0:
+    let url = config.baseUrl.strip(leading = false, chars = {'/'}) & "/audio/speech"
+    let payload = $(%*{
+      "model": resolvedTtsModel(config),
+      "voice": profile.voice,
+      "response_format": "wav",
+      "instructions": profile.instructions,
+      "input": spoken
+    })
+    var headers: HttpHeaders
+    headers["Content-Type"] = "application/json"
+    if config.apiKey.len > 0:
+      headers["Authorization"] = "Bearer " & config.apiKey
+    synthesizeViaCurlyWav(url, headers, payload, profile, onChunk)
+    return
+
   let conn = openModelConnection(config.baseUrl, resolvedApiKey(config))
   defer: conn.close()
   var isWav = false
@@ -309,7 +382,7 @@ proc synthesizeStream*(config: SpeechConfig, text: string,
           aborted = true
           return false
       true
-  , voice = config.voice, responseFormat = "pcm", idleSeconds = SpeechTimeout)
+  , voice = profile.voice, responseFormat = "pcm", idleSeconds = SpeechTimeout)
 
   if aborted: return
   if isWav:
