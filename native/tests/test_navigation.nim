@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   navigation,
-  bot/[blueprints, nav, runner, types]
+  bot/[blueprints, mining, nav, runner, types]
 
 block routePlanning:
   var terrain = Terrain(low: (-2, 62, -2), high: (6, 67, 4))
@@ -70,3 +70,35 @@ block unifiedActionDispatch:
     discard stepNav(wView, cliffWaterNav, wIn, wQ)
     if cliffWaterNav.failed: break
   doAssert cliffWaterNav.failed, "water-cliff oscillation must fail cleanly via noProgressTicks"
+
+block miningPickaxeAndAscent:
+  # 1. Partial-stick pickaxe crafting: wanting 5 stone pickaxes with 5 sticks + 149 cobble
+  #    must craft 2 stone pickaxes instead of aborting all-or-nothing.
+  let invView = ActorView(
+    tick: 101, x: 0.5, y: 64.0, z: 0.5,
+    inventory: @[
+      InvItem(item: "cobblestone", count: 149),
+      InvItem(item: "stick", count: 5),
+    ]
+  )
+  var ironTask: BotTask
+  startMiningResource(ironTask, invView, "iron", 8, "")
+  handleMineReply(ironTask, invView, "craftIngredients", """{"ok":true,"chests":[]}""")
+  doAssert not ironTask.finished, "partial sticks must not abort iron mining: " & ironTask.message
+  var craftedStonePicks = 0
+  for step in ironTask.craftQueue:
+    if step.item == "stone_pickaxe": craftedStonePicks += step.count
+  doAssert craftedStonePicks == 2, "expected 2 stone pickaxes queued from 5 sticks, got " & $craftedStonePicks
+
+  # 2. Pickaxe-less underground emergency ascent must NOT abort to mnFindChestOut at Y=52.
+  let deepView = ActorView(tick: 201, x: -33.3, y: 52.0, z: -349.3, onGround: true)
+  var ascTask: BotTask
+  startMiningResource(ascTask, deepView, "surface", 1, "")
+  var ascIn = neutralInput(0, 0)
+  var ascQ: Option[BotQueryReq]
+  var emptyItems = initTable[string, int32]()
+  stepMiningResource(ascTask, deepView, ascIn, ascQ, emptyItems)
+  doAssert ascTask.mineAscending and ascTask.minePhase == mnShaftCheck,
+    "bare-hand emergency ascent must stay ascending underground"
+  doAssert ascQ.isSome and ascQ.get().kind == "region",
+    "bare-hand emergency ascent must scan the next ascending shaft step"

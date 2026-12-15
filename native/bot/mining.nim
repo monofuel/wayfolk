@@ -304,16 +304,24 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                 logItem = k
                 logsHave += take
                 if logsHave >= logBatches: break
-        if sticksHave >= craftableByMat * 2 or planksHave >= planksNeeded or logsHave >= logBatches:
+        let totalPlanksAvail = planksHave + logsHave * 4
+        let totalSticksAvail = sticksHave + (totalPlanksAvail div 2) * 4
+        let canCraftNow = min(craftableByMat, totalSticksAvail div 2)
+        if canCraftNow > 0:
+          let actualSticksNeed = canCraftNow * 2
+          let actualStickDeficit = max(0, actualSticksNeed - sticksHave)
+          let actualStickBatches = (actualStickDeficit + 3) div 4
+          let actualPlanksNeed = actualStickBatches * 2
+          let actualLogBatches = if planksHave < actualPlanksNeed: (actualPlanksNeed - planksHave + 3) div 4 else: 0
           for w in matPull: task.withdrawQueue.add w
           for w in woodPull: task.withdrawQueue.add w
-          if logBatches > 0 and logItem != "":
+          if actualLogBatches > 0 and logItem != "":
             let targetPlank = logItem[0 ..< logItem.len - "_log".len] & "_planks"
-            task.craftQueue.add (targetPlank, logBatches)
-          if stickBatches > 0:
-            task.craftQueue.add ("stick", stickBatches)
-          task.craftQueue.add (pickName, craftableByMat)
-          pickCount += craftableByMat
+            task.craftQueue.add (targetPlank, actualLogBatches)
+          if actualStickBatches > 0:
+            task.craftQueue.add ("stick", actualStickBatches)
+          task.craftQueue.add (pickName, canCraftNow)
+          pickCount += canCraftNow
 
     # Early-game fallback: if we still have 0 pickaxes and tier 0 suffices (stone/cobblestone/coal),
     # craft a wooden_pickaxe from carried or chest planks/logs/sticks (plus extra planks for a crafting_table if available).
@@ -450,15 +458,25 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                     if lHave >= stoneLogBatches: break
             if lHave >= stoneLogBatches:
               pHave += stoneLogBatches * 4
-          if sticksAvail >= extraSticks or pHave >= pNeed:
+          let totalStoneSticks = sticksAvail + (pHave div 2) * 4
+          let canStoneNow = min(canStone, totalStoneSticks div 2)
+          if canStoneNow > 0:
+            let stoneSticksNeed = canStoneNow * 2
+            let stoneStickDeficit = max(0, stoneSticksNeed - sticksAvail)
+            let stoneStickBatches = (stoneStickDeficit + 3) div 4
+            let stonePlanksNeed = stoneStickBatches * 2
+            let actualStoneLogBatches = min(stoneLogBatches,
+              if pHave - stoneLogBatches * 4 < stonePlanksNeed:
+                (stonePlanksNeed - max(0, pHave - stoneLogBatches * 4) + 3) div 4
+              else: 0)
             for w in cobblePull: task.withdrawQueue.add w
             for w in woodPull: task.withdrawQueue.add w
-            if stoneLogBatches > 0 and stoneLogItem != "":
+            if actualStoneLogBatches > 0 and stoneLogItem != "":
               let targetPlank = stoneLogItem[0 ..< stoneLogItem.len - "_log".len] & "_planks"
-              task.craftQueue.add (targetPlank, stoneLogBatches)
-            if pNeed > 0:
-              task.craftQueue.add ("stick", (extraSticks - sticksAvail + 3) div 4)
-            task.craftQueue.add ("stone_pickaxe", canStone)
+              task.craftQueue.add (targetPlank, actualStoneLogBatches)
+            if stoneStickBatches > 0:
+              task.craftQueue.add ("stick", stoneStickBatches)
+            task.craftQueue.add ("stone_pickaxe", canStoneNow)
 
     # 3. Grab emergency logs (8) + torches for deep underground runs so staircases stay lit
     #    and the bot can craft fresh stone pickaxes underground to conserve iron/diamond picks.
@@ -1416,11 +1434,16 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.status = "crafting a fresh iron pickaxe underground"
         return
       if task.mineAscending:
-        task.mineAscending = false
-        task.minePhase = mnFindChestOut
+        if floor(view.y).int >= 60:
+          task.mineAscending = false
+          task.minePhase = mnFindChestOut
+          return
+        # Emergency bare-hand ascent: never strand the bot underground with 0 pickaxes!
+        task.status = &"punching emergency staircase to surface (at Y={floor(view.y).int})"
+        task.deadlineTick = max(task.deadlineTick, view.tick + 1200)
+      else:
+        transitionToSurfaceReturn(task, view, "pickaxe wore out — climbing back up to surface")
         return
-      transitionToSurfaceReturn(task, view, "pickaxe wore out — climbing back up to surface")
-      return
     let maxSteps = if task.mineTargetY <= -40: 950 else: 450
     if not task.mineAscending and (task.mineGained >= task.targetCount or task.mineSteps >= maxSteps):
       transitionToSurfaceReturn(task, view)
@@ -1488,7 +1511,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       not isAirLike(view.lookBlock) and not isWaterFluid(view.lookBlock)
     if hitTarget:
       input.mine = true
-      let maxDigTicks = if view.headInWater or view.inWater: 450 else: 150
+      let bareHandEscape = task.mineAscending and view.findPickaxeOfTier(0) < 0
+      let maxDigTicks = if view.headInWater or view.inWater: 450
+        elif bareHandEscape: 260
+        else: 150
       if task.chopTicks > maxDigTicks:
         inc task.clearIdx
         task.chopTicks = 0

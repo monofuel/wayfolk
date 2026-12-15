@@ -76,6 +76,9 @@ local sleepClearRetries = 0
 local waterEscapeCooldownTick = -999
 local waterEscapeAttempts = 0
 local waterEscapeLastX, waterEscapeLastZ = nil, nil
+local undergroundEscapeCooldownTick = -999
+local undergroundEscapeAttempts = 0
+local undergroundEscapeLastY = nil
 local partyWarnTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
@@ -2376,7 +2379,7 @@ function update()
     return
   end
 
-  -- Never stay stranded deep underground while completely alone: carve a staircase back up to surface.
+  -- Never stay stranded deep underground while completely alone: climb an existing staircase or carve back to surface.
   -- Never auto-dig escape tunnels when a human player is nearby (e.g. inside their mine with stairs),
   -- and require an observed home elevation so superflat worlds (Y=-60) never false-trigger.
   if (not me.nonOverworld) and (not humanNearby) then
@@ -2388,10 +2391,66 @@ function update()
     if type(cfg.home) == "table" and cfg.home.y and cfg.home.x and cfg.home.z then
       local hdx = (me.x or cfg.home.x) - cfg.home.x
       local hdz = (me.z or cfg.home.z) - cfg.home.z
-      if (hdx * hdx + hdz * hdz <= 200 * 200) and (me.y or cfg.home.y) < cfg.home.y - 10 then
+      if (me.y or cfg.home.y) >= cfg.home.y - 10 then
+        undergroundEscapeAttempts = 0
+        undergroundEscapeLastY = nil
+      elseif (hdx * hdx + hdz * hdz <= 200 * 200) and (tick - undergroundEscapeCooldownTick >= (undergroundEscapeAttempts == 0 and 20 or 100)) then
+        undergroundEscapeCooldownTick = tick
+        local curY = me.y or 0
+        if undergroundEscapeLastY ~= nil and curY <= undergroundEscapeLastY + 0.5 then
+          undergroundEscapeAttempts = undergroundEscapeAttempts + 1
+        else
+          undergroundEscapeAttempts = 0
+        end
+        undergroundEscapeLastY = curY
+        local hasPick = (bot.count("netherite_pickaxe") + bot.count("diamond_pickaxe")
+          + bot.count("iron_pickaxe") + bot.count("stone_pickaxe") + bot.count("wooden_pickaxe")) > 0
+        local woodPlanks = 0
+        local woodLogs = 0
+        for _, it in ipairs(inventory or {}) do
+          local nm = it.item or ""
+          if nm:sub(-7) == "_planks" then woodPlanks = woodPlanks + (it.count or 0)
+          elseif nm:sub(-4) == "_log" then woodLogs = woodLogs + (it.count or 0) end
+        end
+        local canCraftPick = (woodPlanks + woodLogs * 4) >= 5
+          or ((woodPlanks + woodLogs * 4) >= 3 and bot.count("stick") >= 2)
+        if hasPick or canCraftPick or undergroundEscapeAttempts >= 4 then
+          idleTaskActive = true
+          bot.mine_resource("surface", 1)
+          log("safety: stranded underground alone — digging staircase back to surface")
+          return
+        end
+        -- Pickaxe-less underground: first follow any open ascending staircase in the local block cache,
+        -- otherwise walk directly toward base home before falling back to bare-hand ascent.
+        local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+        local bestX, bestY, bestZ = nil, by, nil
+        if type(blocks) == "table" and type(blocks.world_name) == "function" then
+          local function isAirName(n)
+            return n == "air" or n == "cave_air" or n == "torch" or n == "wall_torch"
+          end
+          for dy = 4, 1, -1 do
+            for dx = -5, 5 do
+              for dz = -5, 5 do
+                local tx, ty, tz = bx + dx, by + dy, bz + dz
+                if isAirName(blocks.world_name(tx, ty, tz)) and isAirName(blocks.world_name(tx, ty + 1, tz))
+                    and not isAirName(blocks.world_name(tx, ty - 1, tz)) then
+                  if ty > bestY then
+                    bestX, bestY, bestZ = tx, ty, tz
+                  end
+                end
+              end
+            end
+            if bestX ~= nil then break end
+          end
+        end
         idleTaskActive = true
-        bot.mine_resource("surface", 1)
-        log("safety: stranded underground alone — digging staircase back to surface")
+        if bestX ~= nil then
+          bot.goto_pos(bestX + 0.5, bestY, bestZ + 0.5, 1.5)
+          log(string.format("safety: pickaxe-less underground — following open staircase up to (%d,%d,%d)", bestX, bestY, bestZ))
+        else
+          bot.goto_pos(cfg.home.x, cfg.home.y, cfg.home.z, 3.0)
+          log("safety: pickaxe-less underground — walking back toward base home")
+        end
         return
       end
     end
