@@ -12,15 +12,21 @@ proc normalizeSmeltTarget(raw: string): string =
   result = raw.strip().toLowerAscii().replace(' ', '_')
   result.removePrefix("minecraft:")
   case result
-  of "iron", "iron_ingots": result = "iron_ingot"
-  of "gold", "gold_ingots": result = "gold_ingot"
-  of "copper", "copper_ingots": result = "copper_ingot"
-  of "steak", "beef": result = "cooked_beef"
-  of "pork", "porkchop": result = "cooked_porkchop"
-  of "chicken": result = "cooked_chicken"
-  of "mutton": result = "cooked_mutton"
+  of "iron", "iron_ingots", "raw_iron", "iron_ore", "deepslate_iron_ore": result = "iron_ingot"
+  of "gold", "gold_ingots", "raw_gold", "gold_ore", "deepslate_gold_ore": result = "gold_ingot"
+  of "copper", "copper_ingots", "raw_copper", "copper_ore", "deepslate_copper_ore": result = "copper_ingot"
+  of "sand", "red_sand": result = "glass"
+  of "cobblestone", "cobble": result = "stone"
+  of "clay_ball", "bricks": result = "brick"
+  of "steak", "beef", "raw_beef": result = "cooked_beef"
+  of "pork", "porkchop", "raw_porkchop": result = "cooked_porkchop"
+  of "chicken", "raw_chicken": result = "cooked_chicken"
+  of "mutton", "raw_mutton": result = "cooked_mutton"
+  of "cod", "raw_cod": result = "cooked_cod"
+  of "salmon", "raw_salmon": result = "cooked_salmon"
+  of "kelp": result = "dried_kelp"
+  of "cactus": result = "green_dye"
   of "potato", "potatoes": result = "baked_potato"
-  of "bricks": result = "brick"
   of "netherite_scrap", "scrap", "ancient_debris": result = "netherite_scrap"
   else: discard
 
@@ -87,6 +93,9 @@ proc inputForSmelt(output: string, have: Table[string, int], chests: seq[ChestIn
   of "cooked_porkchop": "porkchop"
   of "cooked_mutton": "mutton"
   of "cooked_chicken": "chicken"
+  of "cooked_cod": "cod"
+  of "cooked_salmon": "salmon"
+  of "dried_kelp": "kelp"
   of "baked_potato": "potato"
   of "green_dye": "cactus"
   of "netherite_scrap": "ancient_debris"
@@ -317,6 +326,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         var fallback = none(BlockPos)
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          if p in task.skippedTrees: continue
           if fallback.isNone: fallback = some(p)
           if p notin busySet:
             chosen = some(p)
@@ -614,6 +624,13 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.smeltPhase = smInspectFurnace
     elif task.nav.failed:
+      if task.kind == tkSmelt and fp notin task.skippedTrees and task.skippedTrees.len < 4:
+        # Try another reachable base furnace instead of giving up on the first blocked one.
+        task.skippedTrees.add fp
+        task.furnacePos = none(BlockPos)
+        task.smeltPhase = smFindFurnace
+        task.status = "looking for another reachable furnace"
+        return
       if task.kind == tkCollectFurnace and task.asyncJobId > 0:
         let jobOpt = getAsyncJob(task.asyncJobId)
         if jobOpt.isSome:
