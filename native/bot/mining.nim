@@ -736,16 +736,16 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       bestPos = relaxedPos
       bestDir = relaxedDir
     if not found:
-      if task.mineShaftRetries < 4:
-        # Probably standing inside a base building or next to a river — walk 14 blocks out
-        # into open terrain and scan again instead of giving up!
-        const offsets = [(-14, 0), (0, -14), (14, 0), (0, 14)]
-        let (ox, oz) = offsets[task.mineShaftRetries mod 4]
+      if task.mineShaftRetries < 6:
+        # Probably standing inside a base building or next to a swamp/river — walk in an expanding
+        # outward search (NOT a closed square that loops back to the start!) to find dry highland!
+        const offsets = [(18, 0), (0, -22), (18, 18), (-36, 0), (0, 26), (24, -24)]
+        let (ox, oz) = offsets[task.mineShaftRetries mod 6]
         inc task.mineShaftRetries
         task.mineWaypoints.setLen(0)
-        task.nav = initNav((bx + ox).float64 + 0.5, by.float64, (bz + oz).float64 + 0.5, 2.5)
+        task.nav = initNav((bx + ox).float64 + 0.5, -999.0, (bz + oz).float64 + 0.5, 2.5)
         task.minePhase = mnWalkShaft
-        task.status = &"walking out past buildings to find a dry mine spot ({task.mineShaftRetries}/4)"
+        task.status = &"walking out past buildings/water to find dry ground ({task.mineShaftRetries}/6)"
         return
       task.finished = true
       task.ok = false
@@ -847,18 +847,18 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.mineBypassSteps = 10
           task.mineTurns = 0
           task.status = &"routing horizontally around underground fluids at Y={by}"
-        elif by >= 55 and task.mineShaftRetries < 5:
-          # Still on the surface near buildings/ponds: walk 18 blocks out into open ground!
-          const offsets = [(-18, 0), (0, -18), (-18, -18), (0, 18), (18, 0)]
-          let (ox, oz) = offsets[task.mineShaftRetries mod 5]
+        elif by >= 55 and task.mineShaftRetries < 6:
+          # Still on the surface near buildings/ponds: walk outward in an expanding search for dry ground!
+          const offsets = [(20, 0), (0, -22), (20, 18), (-38, 0), (0, 26), (24, -24)]
+          let (ox, oz) = offsets[task.mineShaftRetries mod 6]
           inc task.mineShaftRetries
           task.skippedTrees.add (bx, by, bz)
           task.mineWaypoints.setLen(0)
           task.mineTurns = 0
           task.mineBypassSteps = 0
-          task.nav = initNav((bx + ox).float64 + 0.5, by.float64, (bz + oz).float64 + 0.5, 2.5)
+          task.nav = initNav((bx + ox).float64 + 0.5, -999.0, (bz + oz).float64 + 0.5, 2.5)
           task.minePhase = mnWalkShaft
-          task.status = &"walking out to a clear dry mine spot ({task.mineShaftRetries}/5)"
+          task.status = &"walking out to a clear dry mine spot ({task.mineShaftRetries}/6)"
         else:
           transitionToSurfaceReturn(task, view, &"hit fluids/hazards underground — climbing back up")
       return
