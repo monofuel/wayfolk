@@ -4,7 +4,7 @@ Practical survival and combat tactics for Minecraft Java Edition 1.20.1, aligned
 
 ## Core combat fundamentals
 
-- **Proactive combat readiness (`base_upkeep`):** When at base without a kit, `base_upkeep` pulls or crafts & equips a baseline kit from base chests (iron/stone sword, offhand shield, iron armor for empty/weak slots, bow + arrows from string/sticks/flint/feathers, cooked food, and torches) while never downgrading diamond/netherite/enchanted gear or draining chest reserves.
+- **Proactive & durability-aware combat readiness (`base_upkeep`):** When at base, `base_upkeep` pulls or crafts & equips a baseline kit from base chests (iron/stone sword, offhand shield, iron armor for empty/weak slots, bow + arrows, cooked food, torches) and replaces nearly-broken (`<= 15%` remaining durability) **unenchanted** swords, shields, bows, or armor while strictly preserving all **enchanted** gear and chest reserves.
 - **Party co-op defense (`join_party`):** In party mode, protect the leader first—shoot creepers from safe range (`>= 7.0` blocks) with bow+arrows or kite them away from BOTH the party leader and structures (never dragging a creeper into the player) with a throttled creeper warning, using full-charge melee swings, A* obstacle routing, offhand shield cadence, poison milk, and low-HP/unarmed retreat.
 - **Full-charge swings only:** Wait for weapon attack charge `>= 0.9` (13 ticks for swords, 20–25 ticks for axes) before swinging melee. Spam-clicking deals minimal damage and wastes durability.
 - **Gear-aware engagement:** Equip your best armor and offhand shield before fighting. If **unarmed** (no melee weapon or bow+arrows), low on HP (`<= 8`), or surrounded (`>= 3` close hostiles at `< 16` HP), retreat into a nearby roofed shelter and close its door behind you rather than trading punches.
@@ -63,6 +63,11 @@ Always sleep at dusk or during thunderstorms in the Overworld to skip night spaw
 ### Endermen and Slimes
 - **Endermen:** Neutral unless stared at (crosshair on eyes `y+2.55`) or hit; keep gaze down at torso/legs (`y+1.0`) and leave unprovoked Endermen undisturbed. Never shoot Endermen with a bow—they teleport away from projectiles. When provoked, prefer fighting from under a nearby 2-block-high roof (`maxRoofHeight=2`, since Endermen are 2.9 blocks tall) or standing in water, landing full-charge melee swings at torso height.
 - **Slimes & Magma Cubes:** Large and medium Slimes/Magma Cubes split on death into smaller bursts. Account for wide hitboxes on large splits, aim low (`~0.45 × height`) for medium/small splits, and use cliff-safe hit-and-backpedal spacing so splits never corner you.
+
+### Warden, Shulkers, and Guardians (exotic & endgame hazards)
+- **Warden (strict stealth avoidance):** NEVER attack, shoot, sprint, or jump near a Warden. Immediately crouch/sneak (`sneak=true`, continuous across polls) and back away silently along safe walkable terrain until at least `>= 24` blocks clear.
+- **Shulkers & Levitation:** Actively punch/break incoming `ShulkerBullet`s (`deflectProjectile` within `<= 5.2` blocks) and raise offhand shield while closing. If hit with Levitation while injured (`<= 14` HP), eat a golden apple proactively for Absorption/Regeneration fall protection, and finish the Shulker with bow (`>= 5.0` blocks) or full-charge melee.
+- **Guardians & Elder Guardians:** Watch underwater `airSupply`—resurface before drowning (`airSupply < 110`), prefer bow shots from dry shore (`>= 4.5` blocks) when armed, and finish cleanly with full-charge strikes without stalling underwater behind a raised shield.
 
 ## Nether mobs and survival
 

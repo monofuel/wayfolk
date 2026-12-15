@@ -23,12 +23,15 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.CaveSpider;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.ElderGuardian;
 import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Ghast;
+import net.minecraft.world.entity.monster.Guardian;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Pillager;
+import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.entity.monster.Stray;
@@ -38,8 +41,10 @@ import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
 import net.minecraft.world.entity.monster.piglin.PiglinBrute;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.entity.projectile.LargeFireball;
+import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArrowItem;
 import net.minecraft.world.item.AxeItem;
@@ -155,7 +160,8 @@ final class Survival {
 
     static boolean isRangedHostile(LivingEntity target) {
         if (target instanceof Skeleton || target instanceof Stray || target instanceof Pillager
-                || target instanceof Blaze || target instanceof Ghast || target instanceof Witch) {
+                || target instanceof Blaze || target instanceof Ghast || target instanceof Witch
+                || target instanceof Shulker || target instanceof Guardian || target instanceof ElderGuardian) {
             return true;
         }
         if (target instanceof Mob mob) {
@@ -192,6 +198,9 @@ final class Survival {
         result.addProperty("shieldCooldown",folk.getCooldowns().isOnCooldown(Items.SHIELD));
         result.addProperty("poisoned",folk.hasEffect(MobEffects.POISON) || folk.hasEffect(MobEffects.WITHER));
         result.addProperty("withered",folk.hasEffect(MobEffects.WITHER));
+        result.addProperty("levitating",folk.hasEffect(MobEffects.LEVITATION));
+        result.addProperty("airSupply",folk.getAirSupply());
+        result.addProperty("maxAirSupply",folk.getMaxAirSupply());
         result.addProperty("fireResistant",folk.hasEffect(MobEffects.FIRE_RESISTANCE));
         result.addProperty("onFire",folk.isOnFire());
         result.addProperty("inLava",folk.isInLava());
@@ -226,10 +235,19 @@ final class Survival {
         JsonObject equipment=new JsonObject();
         for(EquipmentSlot slot:EquipmentSlot.values()) equipment.add(slot.getName(),stack(folk.getItemBySlot(slot)));
         result.add("equipment",equipment);
+        JsonArray invGear = new JsonArray();
+        for (int i = 0; i < folk.getInventory().items.size(); i++) {
+            ItemStack st = folk.getInventory().items.get(i);
+            if (st.isEmpty() || !st.isDamageableItem()) continue;
+            JsonObject g = stack(st);
+            g.addProperty("slot", i);
+            invGear.add(g);
+        }
+        result.add("inventoryGear", invGear);
         JsonArray hostiles=new JsonArray();
         var nearby=level.getEntitiesOfClass(LivingEntity.class,folk.getBoundingBox().inflate(26, 22, 26),
             entity->entity instanceof Enemy && entity.isAlive()
-                && (entity instanceof Ghast || folk.distanceToSqr(entity) <= 272.0));
+                && (entity instanceof Ghast || entity instanceof Warden || folk.distanceToSqr(entity) <= 272.0));
         nearby.sort(Comparator.comparingDouble((LivingEntity entity)->folk.distanceToSqr(entity)));
         for(int i=0;i<Math.min(16,nearby.size());i++) {
             var entity=nearby.get(i);
@@ -262,15 +280,16 @@ final class Survival {
         result.add("hostiles",hostiles);
         result.addProperty("hostiles_truncated",nearby.size()>16);
         JsonArray fireballs = new JsonArray();
-        var nearbyBalls = level.getEntitiesOfClass(LargeFireball.class, folk.getBoundingBox().inflate(16),
-            fb -> fb.isAlive());
-        nearbyBalls.sort(Comparator.comparingDouble(fb -> folk.distanceToSqr(fb)));
-        for (int i = 0; i < Math.min(4, nearbyBalls.size()); i++) {
-            var fb = nearbyBalls.get(i);
+        var nearbyProj = level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, folk.getBoundingBox().inflate(16),
+            e -> e.isAlive() && (e instanceof LargeFireball || e instanceof ShulkerBullet));
+        nearbyProj.sort(Comparator.comparingDouble(e -> folk.distanceToSqr(e)));
+        for (int i = 0; i < Math.min(6, nearbyProj.size()); i++) {
+            var p = nearbyProj.get(i);
             JsonObject row = new JsonObject();
-            row.addProperty("id", fb.getId());
-            row.addProperty("x", fb.getX()); row.addProperty("y", fb.getY()); row.addProperty("z", fb.getZ());
-            row.addProperty("distance", folk.distanceTo(fb));
+            row.addProperty("id", p.getId());
+            row.addProperty("kind", p instanceof ShulkerBullet ? "shulker_bullet" : "fireball");
+            row.addProperty("x", p.getX()); row.addProperty("y", p.getY()); row.addProperty("z", p.getZ());
+            row.addProperty("distance", folk.distanceTo(p));
             fireballs.add(row);
         }
         result.add("nearbyFireballs", fireballs);
@@ -376,22 +395,30 @@ final class Survival {
             }
             Item target = BuiltInRegistries.ITEM.get(key);
             ItemStack current = folk.getOffhandItem();
-            if (current.is(target)) {
-                result.addProperty("ok", true);
-                result.addProperty("alreadyEquipped", true);
-                return result.toString();
-            }
             var inv = folk.getInventory();
-            int found = -1;
+            int bestIdx = -1;
+            int bestScore = -1;
             for (int i = 0; i < inv.items.size(); i++) {
-                if (inv.items.get(i).is(target)) {
-                    found = i;
-                    break;
+                ItemStack cand = inv.items.get(i);
+                if (!cand.is(target)) continue;
+                int score = (cand.isEnchanted() ? 100000 : 0) + (cand.isDamageableItem() ? (cand.getMaxDamage() - cand.getDamageValue()) : 1);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestIdx = i;
                 }
             }
-            if (found < 0) throw new IllegalArgumentException("not carrying " + want);
-            ItemStack next = inv.items.get(found).copy();
-            inv.items.set(found, current.copy());
+            if (current.is(target)) {
+                int curScore = (current.isEnchanted() ? 100000 : 0)
+                    + (current.isDamageableItem() ? (current.getMaxDamage() - current.getDamageValue()) : 1);
+                if (bestIdx < 0 || current.isEnchanted() || bestScore <= curScore) {
+                    result.addProperty("ok", true);
+                    result.addProperty("alreadyEquipped", true);
+                    return result.toString();
+                }
+            }
+            if (bestIdx < 0) throw new IllegalArgumentException("not carrying " + want);
+            ItemStack next = inv.items.get(bestIdx).copy();
+            inv.items.set(bestIdx, current.copy());
             folk.setItemSlot(EquipmentSlot.OFFHAND, next);
             inv.setChanged();
             result.addProperty("ok", true);
@@ -454,6 +481,9 @@ final class Survival {
             var entity = folk.serverLevel().getEntity(id);
             if (!(entity instanceof LivingEntity target) || !(target instanceof Enemy) || !target.isAlive()) {
                 throw new IllegalArgumentException("target is not a living hostile mob");
+            }
+            if (target instanceof Warden) {
+                throw new IllegalArgumentException("refusing to provoke a Warden; sneak away silently");
             }
             if (!isAttackable(folk, target)) {
                 throw new IllegalArgumentException("target is neutral or custom-named");
@@ -542,23 +572,22 @@ final class Survival {
         return result.toString();
     }
 
-    /** Strike a nearby Ghast fireball within melee reach to deflect it. */
+    /** Strike a nearby Ghast fireball or Shulker bullet within melee reach to deflect or destroy it. */
     static String deflectProjectile(FolkPlayer folk, String payload) {
         JsonObject result = new JsonObject();
         result.addProperty("ok", false);
         try {
             int id = JsonParser.parseString(payload).getAsJsonObject().get("id").getAsInt();
             var entity = folk.serverLevel().getEntity(id);
-            if (!(entity instanceof LargeFireball fb) || !fb.isAlive()) {
-                throw new IllegalArgumentException("fireball is gone");
+            if ((!(entity instanceof LargeFireball) && !(entity instanceof ShulkerBullet)) || !entity.isAlive()) {
+                throw new IllegalArgumentException("projectile is gone");
             }
-            if (folk.distanceToSqr(fb) > 30.25) {
-                throw new IllegalArgumentException("fireball is out of deflection reach");
+            if (folk.distanceToSqr(entity) > 30.25) {
+                throw new IllegalArgumentException("projectile is out of deflection reach");
             }
-            // Aim back toward the Ghast (if alive) or toward the incoming fireball so vanilla deflection reflects it cleanly.
             Vec3 eye = folk.getEyePosition();
-            Vec3 aimTarget = fb.getBoundingBox().getCenter();
-            if (fb.getOwner() instanceof LivingEntity owner && owner.isAlive()) {
+            Vec3 aimTarget = entity.getBoundingBox().getCenter();
+            if (entity instanceof LargeFireball fb && fb.getOwner() instanceof LivingEntity owner && owner.isAlive()) {
                 aimTarget = owner.getBoundingBox().getCenter();
             }
             double dx = aimTarget.x - eye.x;
@@ -571,10 +600,11 @@ final class Survival {
             folk.setYHeadRot(yaw);
             folk.setXRot(Math.max(-89f, Math.min(89f, pitch)));
             if (folk.isUsingItem()) folk.stopUsingItem();
-            folk.attack(fb);
+            folk.attack(entity);
             folk.swing(InteractionHand.MAIN_HAND, true);
             result.addProperty("ok", true);
             result.addProperty("deflected", true);
+            result.addProperty("kind", entity instanceof ShulkerBullet ? "shulker_bullet" : "fireball");
         } catch (RuntimeException error) {
             result.addProperty("ok", false);
             result.addProperty("error", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
@@ -641,6 +671,9 @@ final class Survival {
             var entity = folk.serverLevel().getEntity(id);
             if(!(entity instanceof LivingEntity target) || !(target instanceof Enemy) || !target.isAlive())
                 throw new IllegalArgumentException("the target is not a living hostile mob");
+            if (target instanceof Warden) {
+                throw new IllegalArgumentException("refusing to provoke a Warden; sneak away silently");
+            }
             boolean allowProvoke = provoke && target instanceof EnderMan && !target.hasCustomName();
             if(!isAttackable(folk,target) && !allowProvoke)
                 throw new IllegalArgumentException("the target is neutral or custom-named; keeping clear");

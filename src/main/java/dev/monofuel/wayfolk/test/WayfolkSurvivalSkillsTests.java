@@ -580,11 +580,32 @@ public final class WayfolkSurvivalSkillsTests {
         var level = helper.getLevel();
         var server = level.getServer();
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
-        for (int dx = -1; dx <= 11; dx++) {
-            for (int dz = -1; dz <= 11; dz++) {
+        for (int dx = -2; dx <= 12; dx++) {
+            for (int dz = -2; dz <= 12; dz++) {
+                boolean rim = (dx == -2 || dx == 12 || dz == -2 || dz == 12);
+                if (rim) {
+                    for (int dy = -1; dy <= 10; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty()
+                                || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(origin.offset(dx, -2, dz), Blocks.STONE.defaultBlockState(), 3);
                 level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 for (int dy = 0; dy <= 7; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+                for (int dy = 8; dy <= 10; dy++) {
+                    BlockPos cap = origin.offset(dx, dy, dz);
+                    var capSt = level.getBlockState(cap);
+                    if (!capSt.getFluidState().isEmpty()
+                            || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                        level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
+                    }
                 }
             }
         }

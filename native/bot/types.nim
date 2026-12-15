@@ -136,7 +136,7 @@ type
 
   PartyPhase* = enum
     ptEquipArmor, ptEquipShield, ptPoll, ptDrinkMilk, ptEatFood, ptRaiseShield, ptLowerShield,
-    ptShootBow, ptKiteCreeper, ptRetreat, ptPlaceTorch,
+    ptShootBow, ptKiteCreeper, ptSneakWarden, ptRetreat, ptPlaceTorch,
     ptScanOre, ptWalkOre, ptMineOre, ptSweepDrop, ptEngageMob, ptAttackMob, ptFollowLeader
 
   ExtinguishPhase* = enum
@@ -167,7 +167,7 @@ type
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbDrinkMilk, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
-    cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
+    cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
 
   SleepPhase* = enum
     slCheckSurvival, slFindBed, slWalkBed, slCheckDoor, slCloseDoor, slSleep, slWaitMorning
@@ -410,8 +410,18 @@ type
     upkeepKitChecked*: bool
     upkeepArmorTier*: array[4, int]
     upkeepArmorEnchanted*: array[4, bool]
+    upkeepArmorWorn*: array[4, bool]
+    upkeepHasHealthyArmor*: array[4, bool]
     upkeepOffhandItem*: string
+    upkeepOffhandEnchanted*: bool
+    upkeepOffhandWorn*: bool
+    upkeepHasHealthyShield*: bool
+    upkeepHealthyWeaponTier*: int
+    upkeepWornWeaponSlot*: int
+    upkeepHasHealthyBow*: bool
+    upkeepHasGearAudit*: bool
     upkeepNeedEquip*: bool
+    upkeepNeedSwapFreshWeapon*: bool
     upkeepCraftPurpose*: string
     # Villager trading (#25)
     tradePhase*: TradePhase
@@ -441,9 +451,11 @@ type
     combatEatPrefer*: string
     combatRetreatTicks*, combatDefeated*, combatHits*: int
     combatFireballId*: int
+    combatFireballKind*: string
     combatFireballDist*: float64
     combatFireballX*, combatFireballY*, combatFireballZ*: float64
-    combatPoisoned*, combatWithered*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
+    combatPoisoned*, combatWithered*, combatLevitating*, combatShieldCooldown*, combatWearingGold*, combatHasPiglin*: bool
+    combatAirSupply*, combatMaxAirSupply*: int
     combatShieldRaised*, combatHasBow*, combatUnarmed*: bool
     combatLastShotTick*, combatShieldTick*, combatLastAttackTick*: int64
     combatCreeperBackoffTicks*: int

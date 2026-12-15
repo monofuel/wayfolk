@@ -326,8 +326,23 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     ty = wp.y
     tz = wp.z
 
-  let dx = tx - view.x
-  let dz = tz - view.z
+  var dx = tx - view.x
+  var dz = tz - view.z
+
+  # Right after triggering a button/lever for an iron door, center on the 1-wide doorway axis so our
+  # 0.6-wide hitbox clears the swung-open door leaf cleanly before the 20-tick stone button resets.
+  if view.nearIronPassage.isSome and view.tick - nav.lastTriggerTick <= 22:
+    let ip = view.nearIronPassage.get()
+    let ipCx = ip.x.float64 + 0.5
+    let ipCz = ip.z.float64 + 0.5
+    let ex = ipCx - view.x
+    let ez = ipCz - view.z
+    if abs(ex) >= abs(ez) and abs(ez) > 0.08:
+      dx = (if ex >= 0.0: 0.25 else: -0.25)
+      dz = ez * 3.0
+    elif abs(ez) > abs(ex) and abs(ex) > 0.08:
+      dx = ex * 3.0
+      dz = (if ez >= 0.0: 0.25 else: -0.25)
 
   # Reflexive lava avoidance: flee immediately if touching lava or approaching nearby lava flows
   # (extra cautious when carrying diamond/netherite gear since lava destroys dropped diamond gear).

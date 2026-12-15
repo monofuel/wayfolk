@@ -189,16 +189,27 @@ final class EnchantingActions {
                 }
             }
         }
-        // Auto-equip a carried shield into offhand when offhand is empty.
-        if (folk.getOffhandItem().isEmpty()) {
+        // Auto-equip the freshest/enchanted carried shield into offhand (replacing an unenchanted more-damaged shield).
+        ItemStack curOff = folk.getOffhandItem();
+        if (curOff.isEmpty() || (curOff.getItem() instanceof net.minecraft.world.item.ShieldItem && !curOff.isEnchanted())) {
+            int curScore = curOff.isEmpty() ? -1 : (curOff.getMaxDamage() - curOff.getDamageValue());
+            int bestIdx = -1;
+            int bestScore = curScore;
             for (int i = 0; i < inv.items.size(); i++) {
                 ItemStack cand = inv.items.get(i);
                 if (cand.getItem() instanceof net.minecraft.world.item.ShieldItem) {
-                    folk.setItemSlot(EquipmentSlot.OFFHAND, cand.copy());
-                    inv.items.set(i, ItemStack.EMPTY);
-                    equipped++;
-                    break;
+                    int score = (cand.isEnchanted() ? 100000 : 0) + (cand.getMaxDamage() - cand.getDamageValue());
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestIdx = i;
+                    }
                 }
+            }
+            if (bestIdx >= 0) {
+                ItemStack next = inv.items.get(bestIdx).copy();
+                inv.items.set(bestIdx, curOff.copy());
+                folk.setItemSlot(EquipmentSlot.OFFHAND, next);
+                equipped++;
             }
         }
         if (equipped > 0) inv.setChanged();
@@ -207,7 +218,16 @@ final class EnchantingActions {
 
     private static int armorScore(ItemStack stack) {
         if (stack.isEmpty() || !(stack.getItem() instanceof ArmorItem armor)) return -1;
-        return armor.getDefense() * 10 + (stack.isEnchanted() ? 50 : 0) + (int) (armor.getToughness() * 5);
+        int score = armor.getDefense() * 100 + (stack.isEnchanted() ? 500 : 0) + (int) (armor.getToughness() * 50);
+        if (!stack.isEnchanted() && stack.isDamageableItem() && stack.getMaxDamage() > 0) {
+            int rem = Math.max(0, stack.getMaxDamage() - stack.getDamageValue());
+            int pct = (rem * 100) / stack.getMaxDamage();
+            if (pct <= 15 || rem <= 2) {
+                score -= 80;
+            }
+            score += pct / 5;
+        }
+        return score;
     }
 
     /** Upgrade a diamond armor piece or tool to Netherite at a nearby Smithing Table (consuming template + ingot, preserving NBT/enchants). */

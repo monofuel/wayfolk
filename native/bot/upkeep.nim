@@ -49,6 +49,21 @@ proc bestCarriedWeaponTier(view: ActorView): int =
     let t = upkeepWeaponTier(e.item)
     if t > result: result = t
 
+proc isNearlyBroken(damage, maxDamage: int, enchanted: bool): bool =
+  ## True when an unenchanted damageable combat item has <= 15% remaining durability (or <= 2 uses left).
+  if enchanted or maxDamage <= 0: return false
+  let rem = max(0, maxDamage - damage)
+  (rem * 100 <= maxDamage * 15) or rem <= 2
+
+proc findFreshWeaponSlot(view: ActorView, excludeSlot: int): int =
+  ## Return the best carried sword slot other than `excludeSlot` (used to swap a freshly crafted/pulled sword to slot 0).
+  const swords = ["netherite_sword", "diamond_sword", "iron_sword", "stone_sword"]
+  for sName in swords:
+    for e in view.inventory:
+      if e.item == sName and e.count > 0 and e.slot != excludeSlot:
+        return e.slot
+  -1
+
 proc countCarriedCookedFood(view: ActorView): int =
   for e in view.inventory:
     if e.item in UpkeepCookedFoods or e.item in ["golden_apple", "enchanted_golden_apple"]:
@@ -479,8 +494,9 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
 
     var kitItemsAdded = 0
 
-    # 5a. Melee weapon (only if not already carrying stone/iron/diamond/netherite sword or iron+ axe).
-    if bestCarriedWeaponTier(view) < 2:
+    # 5a. Melee weapon (only if not already carrying a healthy stone/iron/diamond/netherite weapon).
+    let curHealthyWepTier = if task.upkeepHasGearAudit: task.upkeepHealthyWeaponTier else: bestCarriedWeaponTier(view)
+    if curHealthyWepTier < 2:
       var gotWeapon = false
       for readyWep in ["netherite_sword", "diamond_sword", "iron_sword", "stone_sword"]:
         if pullWithReserve(readyWep, 1, 0) > 0:
@@ -495,6 +511,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
             carryIron -= 2
             carrySticks -= 1
             task.craftQueue.add ("iron_sword", 1)
+            gotWeapon = true
             inc kitItemsAdded
         elif carryCobble + max(0, totalInChests("cobblestone") - 4) >= 2 and ensureSticks(1):
           if carryCobble < 2:
@@ -503,11 +520,18 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
             carryCobble -= 2
             carrySticks -= 1
             task.craftQueue.add ("stone_sword", 1)
+            gotWeapon = true
             inc kitItemsAdded
+      if gotWeapon and task.upkeepWornWeaponSlot >= 0:
+        task.upkeepNeedSwapFreshWeapon = true
+        task.upkeepNeedEquip = true
 
-    # 5b. Offhand shield.
-    if task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand:
-      if view.countCarried("shield") > 0:
+    # 5b. Offhand shield (equip if missing, or replace a nearly-broken unenchanted shield).
+    let needShield = (task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand) or
+      (task.upkeepOffhandWorn and not task.upkeepOffhandEnchanted)
+    let hasReadyShield = if task.upkeepHasGearAudit: task.upkeepHasHealthyShield else: view.countCarried("shield") > 0
+    if needShield:
+      if hasReadyShield:
         task.upkeepNeedEquip = true
         inc kitItemsAdded
       elif pullWithReserve("shield", 1, 0) > 0:
@@ -523,7 +547,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepNeedEquip = true
           inc kitItemsAdded
 
-    # 5c. Baseline iron armor for slots weaker than iron and NOT enchanted (never downgrade superior gear!).
+    # 5c. Baseline iron armor for empty/weak/nearly-broken unenchanted slots (strictly preserving ALL enchanted gear!).
     const armorOrder = [
       (1, "chestplate", 8),
       (2, "leggings", 7),
@@ -531,9 +555,13 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       (3, "boots", 4)
     ]
     for (slotIdx, piece, ironCost) in armorOrder:
-      if task.upkeepArmorTier[slotIdx] >= 3 or task.upkeepArmorEnchanted[slotIdx]:
+      if task.upkeepArmorEnchanted[slotIdx]:
         continue
-      if hasCarriedArmorForSlot(view, slotIdx):
+      if task.upkeepArmorTier[slotIdx] >= 3 and not task.upkeepArmorWorn[slotIdx]:
+        continue
+      let hasReadyArmor = if task.upkeepHasGearAudit: task.upkeepHasHealthyArmor[slotIdx]
+        else: hasCarriedArmorForSlot(view, slotIdx)
+      if hasReadyArmor:
         task.upkeepNeedEquip = true
         inc kitItemsAdded
         continue
@@ -571,8 +599,8 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       if pullWithReserve("torch", 16 - curTorches, UpkeepTorchReserve) > 0:
         inc kitItemsAdded
 
-    # 5f. Ranged combat kit: withdraw or craft a bow (string + sticks) and stock arrows (withdraw or craft flint+stick+feather).
-    var haveBow = view.countCarried("bow") > 0
+    # 5f. Ranged combat kit: withdraw or craft a healthy bow (replacing worn unenchanted bows) and stock arrows.
+    var haveBow = if task.upkeepHasGearAudit: task.upkeepHasHealthyBow else: view.countCarried("bow") > 0
     if not haveBow:
       if pullWithReserve("bow", 1, 0) > 0:
         haveBow = true
@@ -709,6 +737,15 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.upkeepPhase = ukCheckGear
 
   of ukCheckGear:
+    task.upkeepArmorWorn = [false, false, false, false]
+    task.upkeepHasHealthyArmor = [false, false, false, false]
+    task.upkeepOffhandEnchanted = false
+    task.upkeepOffhandWorn = false
+    task.upkeepHasHealthyShield = false
+    task.upkeepHealthyWeaponTier = 0
+    task.upkeepWornWeaponSlot = -1
+    task.upkeepHasHealthyBow = false
+    task.upkeepHasGearAudit = false
     try:
       let doc = parseJson(reply)
       if doc{"equipment"} != nil and doc["equipment"].kind == JObject:
@@ -717,10 +754,42 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         for i, sn in slotNames:
           if eq.hasKey(sn) and eq[sn].kind == JObject:
             let nm = eq[sn]{"item"}.getStr("")
+            let ench = eq[sn]{"enchanted"}.getBool(false)
+            let dmg = eq[sn]{"damage"}.getInt(0)
+            let maxDmg = eq[sn]{"maxDamage"}.getInt(0)
             task.upkeepArmorTier[i] = upkeepArmorTier(nm)
-            task.upkeepArmorEnchanted[i] = eq[sn]{"enchanted"}.getBool(false)
+            task.upkeepArmorEnchanted[i] = ench
+            task.upkeepArmorWorn[i] = nm != "" and nm != "air" and isNearlyBroken(dmg, maxDmg, ench)
         if eq.hasKey("offhand") and eq["offhand"].kind == JObject:
           task.upkeepOffhandItem = eq["offhand"]{"item"}.getStr("")
+          task.upkeepOffhandEnchanted = eq["offhand"]{"enchanted"}.getBool(false)
+          task.upkeepOffhandWorn = task.upkeepOffhandItem == "shield" and
+            isNearlyBroken(eq["offhand"]{"damage"}.getInt(0), eq["offhand"]{"maxDamage"}.getInt(0),
+              task.upkeepOffhandEnchanted)
+      if doc{"inventoryGear"} != nil and doc["inventoryGear"].kind == JArray:
+        task.upkeepHasGearAudit = true
+        for g in doc["inventoryGear"]:
+          let nm = g{"item"}.getStr("")
+          let sl = g{"slot"}.getInt(-1)
+          let ench = g{"enchanted"}.getBool(false)
+          let dmg = g{"damage"}.getInt(0)
+          let maxDmg = g{"maxDamage"}.getInt(0)
+          let worn = isNearlyBroken(dmg, maxDmg, ench)
+          let wt = upkeepWeaponTier(nm)
+          if wt > 0:
+            if not worn and wt > task.upkeepHealthyWeaponTier:
+              task.upkeepHealthyWeaponTier = wt
+            elif worn and task.upkeepWornWeaponSlot < 0:
+              task.upkeepWornWeaponSlot = sl
+          if nm == "bow" and not worn:
+            task.upkeepHasHealthyBow = true
+          if nm == "shield" and not worn:
+            task.upkeepHasHealthyShield = true
+          if not worn and upkeepArmorTier(nm) >= 3:
+            if nm.endsWith("_helmet"): task.upkeepHasHealthyArmor[0] = true
+            elif nm.endsWith("_chestplate"): task.upkeepHasHealthyArmor[1] = true
+            elif nm.endsWith("_leggings"): task.upkeepHasHealthyArmor[2] = true
+            elif nm.endsWith("_boots"): task.upkeepHasHealthyArmor[3] = true
     except CatchableError:
       discard
     planUpkeepStep(task, view)
@@ -813,7 +882,9 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         planUpkeepStep(task, view)
 
   of ukEquipGear:
-    if view.findSlot("shield") >= 0 and task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand:
+    let needShieldEquip = (task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand) or
+      (task.upkeepOffhandWorn and not task.upkeepOffhandEnchanted)
+    if view.findSlot("shield") >= 0 and needShieldEquip:
       task.upkeepPhase = ukEquipShieldGear
     else:
       task.upkeepNeedEquip = false
@@ -823,6 +894,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       task.upkeepOffhandItem = "shield"
+      task.upkeepOffhandWorn = false
     task.upkeepNeedEquip = false
     planUpkeepStep(task, view)
 
@@ -1075,6 +1147,16 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     planUpkeepStep(task, view)
 
   of ukEquipGear:
+    if task.upkeepNeedSwapFreshWeapon:
+      task.upkeepNeedSwapFreshWeapon = false
+      let freshSlot = findFreshWeaponSlot(view, task.upkeepWornWeaponSlot)
+      if freshSlot > 0:
+        input.swapFrom = freshSlot.int8
+        input.swapTo = 0'i8
+        input.selectSlot = 0'i8
+        return
+      elif freshSlot == 0:
+        input.selectSlot = 0'i8
     let req = %*{
       "action": "equipArmor",
       "x": floor(view.x).int, "y": floor(view.y).int, "z": floor(view.z).int,

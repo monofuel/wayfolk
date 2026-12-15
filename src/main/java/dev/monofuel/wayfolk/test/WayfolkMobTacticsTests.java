@@ -23,6 +23,7 @@ import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.monster.Ravager;
+import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Slime;
 import net.minecraft.world.entity.monster.Spider;
@@ -34,10 +35,13 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.ZombifiedPiglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.projectile.LargeFireball;
+import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
@@ -2623,15 +2627,23 @@ public final class WayfolkMobTacticsTests {
         });
 
         final boolean[] done = {false};
+        final boolean[] botHurtGolem = {false};
+        final boolean[] botHurtVillager = {false};
         final int[] ticks = {0};
         helper.onEachTick(() -> {
             if (done[0]) return;
             ticks[0]++;
+            if (golem.getLastHurtByMob() == folk || golem.getTarget() == folk) {
+                botHurtGolem[0] = true;
+            }
+            if (villager.getLastHurtByMob() == folk) {
+                botHurtVillager[0] = true;
+            }
             if (ticks[0] < 30) return;
             boolean zombiesDead = !z1.isAlive() && !z2.isAlive();
-            boolean villSafe = villager.isAlive() && villager.getLastHurtByMob() != folk
+            boolean villSafe = villager.isAlive() && !botHurtVillager[0]
                 && villager.getHealth() >= villager.getMaxHealth();
-            boolean golemSafe = golem.isAlive() && golem.getHealth() >= golem.getMaxHealth()
+            boolean golemSafe = golem.isAlive() && !botHurtGolem[0]
                 && golem.getTarget() != folk && golem.getLastHurtByMob() != folk;
             if (folk.isAlive() && zombiesDead && villSafe && golemSafe) {
                 done[0] = true;
@@ -2653,8 +2665,9 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 helper.fail("village defense failed: alive=" + alive + " zombiesDead=" + zombiesDead
-                    + " villSafe=" + villSafe + " (vHp=" + vHp + ")"
-                    + " golemSafe=" + golemSafe + " (gHp=" + gHp + ", gAggro=" + gAggro + ")");
+                    + " villSafe=" + villSafe + " (vHp=" + vHp + ", botHurtVill=" + botHurtVillager[0] + ")"
+                    + " golemSafe=" + golemSafe + " (gHp=" + gHp + ", gAggro=" + gAggro
+                    + ", botHurtGolem=" + botHurtGolem[0] + ")");
             }
         });
     }
@@ -2854,6 +2867,278 @@ public final class WayfolkMobTacticsTests {
                 helper.fail("pillager/ravager defense failed: alive=" + alive
                     + " pillagerDead=" + pillagerDead + " (pHp=" + pHp + ")"
                     + " ravagerDead=" + ravagerDead + " (rHp=" + rHp + ")");
+            }
+        });
+    }
+
+    /**
+     * Wave 9: Strict Warden Stealth Avoidance:
+     * Live Warden nearby while an armed bow+sword+armor bot activates defense.
+     * Verifies the bot immediately crouches/sneaks, does NOT swing or shoot arrows at the Warden,
+     * silently retreats away along safe walkable terrain, and survives cleanly.
+     */
+    @GameTest(template = "empty32x16", batch = "mob_warden_stealth", timeoutTicks = 300)
+    public static void wardenSneakAvoidanceWithoutAggro(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 28, 12);
+
+        String name = "WardenStealthFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(10, 0, 6));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 16));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Warden warden = EntityType.WARDEN.create(level);
+        if (warden == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn warden");
+            return;
+        }
+        warden.setPersistenceRequired();
+        warden.moveTo(origin.getX() + 3.5, origin.getY(), origin.getZ() + 6.5, 0f, 0f);
+        level.addFreshEntity(warden);
+        double startDist = folk.distanceTo(warden);
+
+        helper.runAfterDelay(4, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] sawCrouch = {false};
+        final double[] maxDist = {startDist};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (folk.isCrouching() || folk.isShiftKeyDown()) {
+                sawCrouch[0] = true;
+            }
+            double dist = folk.distanceTo(warden);
+            if (dist > maxDist[0]) maxDist[0] = dist;
+
+            boolean wardenUnharmed = warden.isAlive() && warden.getHealth() >= warden.getMaxHealth();
+            boolean zeroArrowsFired = countMobTestItem(folk, Items.ARROW) == 16;
+            if (!wardenUnharmed || !zeroArrowsFired) {
+                done[0] = true;
+                if (warden.isAlive()) warden.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("bot provoked Warden! wardenHp=" + warden.getHealth()
+                    + "/" + warden.getMaxHealth() + " arrowsLeft=" + countMobTestItem(folk, Items.ARROW));
+                return;
+            }
+            if (ticks[0] >= 40 && folk.isAlive() && sawCrouch[0] && maxDist[0] >= startDist + 6.0) {
+                done[0] = true;
+                warden.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 250) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                if (warden.isAlive()) warden.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("warden stealth avoidance failed: alive=" + alive
+                    + " sawCrouch=" + sawCrouch[0]
+                    + " startDist=" + String.format("%.1f", startDist)
+                    + " maxDist=" + String.format("%.1f", maxDist[0]));
+            }
+        });
+    }
+
+    /**
+     * Wave 9: Shulker Bullet Breaking & Defeat:
+     * Live Shulker + active incoming ShulkerBullet vs armed+shielded bot.
+     * Verifies the bot actively breaks incoming Shulker bullets, avoids lethal Levitation fall damage,
+     * and defeats the Shulker cleanly.
+     */
+    @GameTest(template = "empty16", batch = "mob_shulker_bullets", timeoutTicks = 440)
+    public static void shulkerBulletBreakAndDefeat(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.NORMAL, true);
+
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        flatFloor(helper, origin, 14, 14);
+        for (int i = 0; i <= 13; i++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                level.setBlock(origin.offset(i, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(i, dy, 13), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(0, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(13, dy, i), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        String name = "ShulkerDuelFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 7));
+        if (folk == null) {
+            server.setDifficulty(prevDiff, true);
+            return;
+        }
+        folk.getInventory().add(new ItemStack(Items.DIAMOND_SWORD, 1));
+        folk.getInventory().add(new ItemStack(Items.BOW, 1));
+        folk.getInventory().add(new ItemStack(Items.ARROW, 24));
+        folk.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 2));
+        folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
+        folk.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        folk.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        folk.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        folk.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        folk.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+
+        Shulker shulker = EntityType.SHULKER.create(level);
+        if (shulker == null) {
+            Folks.despawn(server, name);
+            server.setDifficulty(prevDiff, true);
+            helper.fail("could not spawn shulker");
+            return;
+        }
+        shulker.setPersistenceRequired();
+        shulker.moveTo(origin.getX() + 9.5, origin.getY(), origin.getZ() + 7.5, 0f, 0f);
+        shulker.setTarget(folk);
+        level.addFreshEntity(shulker);
+
+        ShulkerBullet bullet = new ShulkerBullet(level, shulker, folk, Direction.Axis.X);
+        bullet.setPos(origin.getX() + 6.5, origin.getY() + 1.1, origin.getZ() + 7.5);
+        level.addFreshEntity(bullet);
+
+        helper.runAfterDelay(2, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
+        });
+
+        final boolean[] bulletHandled = {false};
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (!bullet.isAlive() && !folk.hasEffect(MobEffects.LEVITATION)) {
+                bulletHandled[0] = true;
+            }
+            if (ticks[0] >= 20 && folk.isAlive() && !shulker.isAlive() && bulletHandled[0]) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.succeed();
+            } else if (ticks[0] >= 390) {
+                done[0] = true;
+                boolean alive = folk.isAlive();
+                boolean shulkerDead = !shulker.isAlive();
+                float sHp = shulker.getHealth();
+                if (bullet.isAlive()) bullet.discard();
+                if (shulker.isAlive()) shulker.discard();
+                Folks.despawn(server, name);
+                server.setDifficulty(prevDiff, true);
+                helper.fail("shulker combat failed: alive=" + alive + " shulkerDead=" + shulkerDead
+                    + " (sHp=" + sHp + ") bulletHandled=" + bulletHandled[0]
+                    + " levitating=" + folk.hasEffect(MobEffects.LEVITATION));
+            }
+        });
+    }
+
+    /**
+     * Wave 9: Durability-Aware Combat Gear Upkeep:
+     * Bot wearing/holding a 1-durability unenchanted iron sword, 1-durability unenchanted offhand shield,
+     * 1-durability unenchanted iron chestplate, and a 1-durability ENCHANTED diamond helmet beside a stocked
+     * chest + crafting table runs base_upkeep. Verifies worn unenchanted sword/shield/chestplate are replaced
+     * with fresh copies while the 1-durability enchanted diamond helmet is strictly preserved!
+     */
+    @GameTest(template = "empty16", batch = "mob_durability_upkeep", timeoutTicks = 360)
+    public static void durabilityAwareUpkeepReplacesWornGearPreservesEnchanted(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 10, 10);
+
+        BlockPos chestPos = origin.offset(4, 0, 4);
+        BlockPos tablePos = origin.offset(5, 0, 4);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+        if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
+            chest.setItem(0, new ItemStack(Items.IRON_INGOT, 24));
+            chest.setItem(1, new ItemStack(Items.OAK_PLANKS, 24));
+            chest.setItem(2, new ItemStack(Items.STICK, 12));
+            chest.setItem(3, new ItemStack(Items.COOKED_BEEF, 16));
+            chest.setChanged();
+        }
+
+        String name = "DurabilityUpkeepFolk";
+        FolkPlayer folk = spawnAt(helper, name, origin.offset(3, 0, 5));
+        if (folk == null) return;
+
+        ItemStack wornSword = new ItemStack(Items.IRON_SWORD, 1);
+        wornSword.setDamageValue(wornSword.getMaxDamage() - 1);
+        folk.getInventory().setItem(0, wornSword);
+
+        ItemStack wornShield = new ItemStack(Items.SHIELD, 1);
+        wornShield.setDamageValue(wornShield.getMaxDamage() - 1);
+        folk.setItemSlot(EquipmentSlot.OFFHAND, wornShield);
+
+        ItemStack wornChest = new ItemStack(Items.IRON_CHESTPLATE, 1);
+        wornChest.setDamageValue(wornChest.getMaxDamage() - 1);
+        folk.setItemSlot(EquipmentSlot.CHEST, wornChest);
+
+        ItemStack enchHelmet = new ItemStack(Items.DIAMOND_HELMET, 1);
+        enchHelmet.enchant(Enchantments.UNBREAKING, 3);
+        enchHelmet.setDamageValue(enchHelmet.getMaxDamage() - 1);
+        folk.setItemSlot(EquipmentSlot.HEAD, enchHelmet);
+        folk.getInventory().setChanged();
+
+        helper.runAfterDelay(5, () -> {
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.base_upkeep()");
+        });
+
+        final boolean[] done = {false};
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            if (done[0]) return;
+            ticks[0]++;
+            if (ticks[0] < 30) return;
+
+            ItemStack mainHand = folk.getInventory().getItem(0);
+            boolean freshSword = mainHand.is(Items.IRON_SWORD) && mainHand.getDamageValue() == 0;
+            ItemStack offhand = folk.getOffhandItem();
+            boolean freshShield = offhand.is(Items.SHIELD) && offhand.getDamageValue() == 0;
+            ItemStack chestSlot = folk.getItemBySlot(EquipmentSlot.CHEST);
+            boolean freshChest = chestSlot.is(Items.IRON_CHESTPLATE) && chestSlot.getDamageValue() == 0;
+            ItemStack headSlot = folk.getItemBySlot(EquipmentSlot.HEAD);
+            boolean keptEnchHelmet = headSlot.is(Items.DIAMOND_HELMET)
+                && headSlot.isEnchanted()
+                && headSlot.getDamageValue() == headSlot.getMaxDamage() - 1;
+
+            if (freshSword && freshShield && freshChest && keptEnchHelmet) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                helper.succeed();
+            } else if (ticks[0] >= 310) {
+                done[0] = true;
+                Folks.despawn(server, name);
+                helper.fail("durability-aware upkeep failed: freshSword=" + freshSword
+                    + " (slot0=" + mainHand.getItem() + " dmg=" + mainHand.getDamageValue() + ")"
+                    + " freshShield=" + freshShield
+                    + " (offhand=" + offhand.getItem() + " dmg=" + offhand.getDamageValue() + ")"
+                    + " freshChest=" + freshChest
+                    + " (chest=" + chestSlot.getItem() + " dmg=" + chestSlot.getDamageValue() + ")"
+                    + " keptEnchHelmet=" + keptEnchHelmet
+                    + " (head=" + headSlot.getItem() + " ench=" + headSlot.isEnchanted()
+                    + " dmg=" + headSlot.getDamageValue() + ")");
             }
         });
     }

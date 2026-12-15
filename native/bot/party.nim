@@ -386,6 +386,8 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     var bestMob = HostileEntry()
     var bestMobScore = 1e18
     var creeperNearLeader = false
+    var sawWarden = false
+    var wardenEntry = HostileEntry()
     let leaderOpt = findLeader(view, task.partyLeader)
     let combatRadius = if task.partyRole == "vanguard": 14.0 else: 10.0
     task.partyHasBow = hasPartyBowAndArrows(view)
@@ -404,12 +406,22 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.partyIsNight = doc{"isNight"}.getBool(false)
       if doc{"hostiles"} != nil and doc["hostiles"].kind == JArray:
         for row in doc["hostiles"]:
-          if not row{"attackable"}.getBool(false): continue
           let kind = row{"type"}.getStr("hostile")
           let hx = row{"x"}.getFloat()
           let hy = row{"y"}.getFloat()
           let hz = row{"z"}.getFloat()
           let dBot = row{"distance"}.getFloat(99.0)
+          if kind == "warden" and dBot <= 26.0:
+            if not sawWarden or dBot < wardenEntry.distance:
+              sawWarden = true
+              wardenEntry = HostileEntry(
+                id: row{"id"}.getInt(), kind: "warden",
+                x: hx, y: hy, z: hz, distance: dBot,
+                height: row{"height"}.getFloat(2.9), width: row{"width"}.getFloat(0.9),
+                visible: row{"visible"}.getBool(false)
+              )
+            continue
+          if not row{"attackable"}.getBool(false): continue
           let dLeader = if leaderOpt.isSome:
             dist3(leaderOpt.get().x, leaderOpt.get().y, leaderOpt.get().z, hx, hy, hz)
           else: dBot
@@ -459,6 +471,16 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     except CatchableError:
       discard
 
+    # 0. Strict Warden stealth avoidance in party mode: NEVER attack or sprint—crouch and back away silently!
+    if sawWarden and wardenEntry.distance < 24.0:
+      task.partyTargetMob = wardenEntry
+      task.partyRetreatTicks = 0
+      task.status = "sneaking silently away from Warden"
+      task.partyPhase = ptSneakWarden
+      return
+    elif task.partyTargetMob.kind == "warden":
+      task.partyTargetMob = HostileEntry()
+
     # 1. Clear poison/wither with a carried milk bucket immediately.
     if task.partyPoisoned and view.findSlot("milk_bucket") >= 0:
       task.status = "drinking milk to clear poison"
@@ -475,24 +497,26 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     # 3. Defend the party leader (or self) from nearby attackable hostiles including creepers.
     if bestMob.id > 0:
       task.partyTargetMob = bestMob
-      # 3a. Creeper handling: shoot from safe range (>= 7.0) with bow+arrows, or kite away from leader & structures!
+      # 3a. Creeper handling: shoot from safe range (>= 5.0 when not swelling, especially near leader) with bow+arrows,
+      #     or kite away from leader & structures when swelling or too close!
       if bestMob.kind == "creeper":
         let warnPrefix = if creeperNearLeader: &"WARNING: creeper near {task.partyLeader}! " else: ""
-        if bestMob.swelling or bestMob.distance < 7.0:
+        let canSafeBow = task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and
+          not bestMob.swelling and bestMob.distance >= 5.0
+        if canSafeBow and view.tick - task.partyLastShotTick >= 16:
+          task.status = warnPrefix & "shooting creeper from safe distance"
+          task.partyPhase = ptShootBow
+          return
+        elif bestMob.swelling or bestMob.distance < (if task.partyHasBow: 5.0 else: 7.0):
           task.partyRetreatTicks = 0
           task.status = warnPrefix & &"kiting creeper clear of {task.partyLeader}"
           task.partyPhase = ptKiteCreeper
           return
-        elif task.partyHasBow and bestMob.visible and not bestMob.bowBlockedByAlly and bestMob.distance >= 7.0:
-          if view.tick - task.partyLastShotTick >= 16:
-            task.status = warnPrefix & "shooting creeper from safe distance"
-            task.partyPhase = ptShootBow
-            return
-          else:
-            task.partyRetreatTicks = 0
-            task.status = warnPrefix & "holding range to shoot creeper"
-            task.partyPhase = ptKiteCreeper
-            return
+        elif canSafeBow:
+          task.partyRetreatTicks = 0
+          task.status = warnPrefix & "holding range to shoot creeper"
+          task.partyPhase = ptKiteCreeper
+          return
         else:
           task.partyRetreatTicks = 0
           task.status = warnPrefix & &"luring creeper away from {task.partyLeader}"
@@ -575,8 +599,13 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Step RPG Party Mode by one tick (formation, leader defense, auto-torching, ore assist, drop sweeping).
+  let wardenStealth = task.partyPhase == ptSneakWarden or task.partyTargetMob.kind == "warden"
+  if wardenStealth:
+    input.sneak = true
+    input.sprint = false
+    input.jump = false
   if task.waitingQueryId != 0: return
-  if view.headInWater or view.inWater:
+  if (view.headInWater or view.inWater) and (not wardenStealth or view.headInWater):
     input.jump = true
 
   # Emergency lava flee always wins.
@@ -688,6 +717,21 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
     # Re-poll promptly once bow shot cooldown is ready at safe range, or after ~18 ticks of kiting.
     let bowReady = task.partyHasBow and liveDist >= 7.2 and (view.tick - task.partyLastShotTick >= 16)
     if (bowReady and task.partyRetreatTicks >= 4) or task.partyRetreatTicks >= 18:
+      task.partyRetreatTicks = 0
+      task.partyPhase = ptPoll
+
+  of ptSneakWarden:
+    inc task.partyRetreatTicks
+    let awayX = view.x - task.partyTargetMob.x
+    let awayZ = view.z - task.partyTargetMob.z
+    let liveDist = dist2(view.x, view.z, task.partyTargetMob.x, task.partyTargetMob.z)
+    input.yaw = choosePartyRetreatYaw(view, awayX, awayZ)
+    input.pitch = 0'f32
+    input.forward = 1.0'f32
+    input.sneak = true
+    input.sprint = false
+    input.jump = false
+    if liveDist >= 24.0 or task.partyRetreatTicks >= 20:
       task.partyRetreatTicks = 0
       task.partyPhase = ptPoll
 
