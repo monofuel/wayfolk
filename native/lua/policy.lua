@@ -640,16 +640,29 @@ local function dispatchIdleChoice(choice, args)
     local stock = idleLastStock or {}
     local item = tostring((args.items and args.items[1] and args.items[1].item) or args.name or ""):lower():gsub("^minecraft:", "")
     local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 1, 16)
+    local blueprintNames = {
+      stone_storage_hall = true, storage_building = true, crafting_building = true,
+      house = true, large_house = true, watchtower = true, pyramid = true, monument = true,
+      perimeter_wall = true, fortress_wall = true, fortress_keep = true,
+      enchanting_building = true, nether_portal = true, pasture = true, hanging_garden = true
+    }
     local isUniqueTool = item:find("_pickaxe$") or item:find("_axe$") or item:find("_shovel$")
       or item:find("_hoe$") or item:find("_sword$") or item == "shield" or item == "bow"
       or item == "fishing_rod" or item == "bucket"
     local stringTotal = bot.count("string") + (stock.string or 0)
+    local _, planksTotal = totalLogsAndPlanks(stock)
     if item == "" then
       -- nothing requested
+    elseif blueprintNames[item] then
+      -- Redirect accidental craft_item(building_name) cleanly to build_building.
+      bot.build(item)
+      started = true
     elseif item == "fishing_rod" and stringTotal < 2 then
       log("idle: skipped crafting fishing_rod (need 2 string, have " .. tostring(stringTotal) .. ")")
     elseif item == "bow" and stringTotal < 3 then
       log("idle: skipped crafting bow (need 3 string, have " .. tostring(stringTotal) .. ")")
+    elseif item:find("_planks$") and planksTotal >= 64 then
+      log("idle: skipped crafting redundant " .. item .. " (already have " .. tostring(planksTotal) .. " planks)")
     elseif isUniqueTool and bot.count(item) >= 1 then
       log("idle: skipped crafting duplicate " .. item .. " (already carrying one)")
     else
@@ -669,6 +682,15 @@ local function dispatchIdleChoice(choice, args)
     local bkind = tostring(args.building or args.name or "stone_storage_hall"):lower():gsub("%s+", "_")
     if args.x and args.y and args.z then
       bot.build_near(bkind, args.x, args.y, args.z)
+    elseif type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local offsets = { {0, 0}, {16, 0}, {0, -16}, {16, -16}, {-16, 0}, {0, 16} }
+      local idx = ((cfg.buildOffsetIdx or 0) % #offsets) + 1
+      local off = offsets[idx]
+      if off[1] == 0 and off[2] == 0 then
+        bot.build(bkind)
+      else
+        bot.build_near(bkind, cfg.home.x + off[1], cfg.home.y or math.floor(me.y or 64), cfg.home.z + off[2])
+      end
     else
       bot.build(bkind)
     end
@@ -817,8 +839,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local needsKitUpgrade = ((not hasIronOrBetterWep) and ironIngotTotal >= 2)
     or ((not hasShield) and ironIngotTotal >= 1)
     or ((not hasDiamondPick) and diamonds >= 3)
-    or (ironIngotTotal >= 8)
-  if needsKitUpgrade and ready("base_upkeep", 2400) then
+  if needsKitUpgrade and ready("base_upkeep", 3600) then
     return "base_upkeep", {}
   end
 
@@ -948,7 +969,7 @@ local function startIdleDecision(stock)
   local nextGoal = "expand base landmarks or gather surplus resources"
   if rawIronTotal >= 6 then
     nextGoal = "smelt raw_iron into iron_ingot (smelt_item)"
-  elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) or ironTotal >= 8 then
+  elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) then
     nextGoal = "run base_upkeep to craft & equip iron/diamond sword, diamond pickaxe, and armor"
   elseif (not milestones.stone_storage_hall) and (cobbleTotal + stoneBricksTotal) >= 96 then
     nextGoal = "expand base by building a stone_storage_hall (build_building)"
@@ -978,15 +999,23 @@ local function startIdleDecision(stock)
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
   local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true }
+  local idleCooldowns = { base_upkeep = 3600, light_base = 3600, craft_item = 1200, tidy_base = 3600 }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
-    if tick >= blockedUntil and name ~= "rest" then
+    local cd = idleCooldowns[name] or 0
+    local lastAt = cfg.lastRun[name]
+    local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
+    if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
       if isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
       elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table") then
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
         -- only advance when an active passion project exists
+      elseif name == "build_farm" and milestones.farm_9x9 then
+        -- already have a proper 9x9 irrigated farm at base
+      elseif name == "smelt_item" and rawIronTotal < 4 and coalTotal >= 48 then
+        -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
       elseif name == "light_base" and bot.count("torch") <= 0 then
@@ -1973,8 +2002,10 @@ function on_task_done(kind, ok, message)
   end
   -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
   if ok and type(message) == "string" then
-    if kind == "tkBuild" and message:find("Finished building", 1, true) then
-      local bname = message:match("Finished building%s+([%w_]+)")
+    if kind == "tkBuild" then
+      local bname = message:match("Finished building%s+the%s+([%w_]+)")
+        or message:match("Finished building%s+([%w_]+)")
+        or message:match("blocks of%s+([%w_]+)")
       if bname and bname ~= "" then
         local ms = memory.get("base_milestones") or {}
         ms[bname] = true
@@ -1985,6 +2016,11 @@ function on_task_done(kind, ok, message)
       ms.farm_9x9 = true
       memory.set("base_milestones", ms)
     end
+  elseif (not ok) and kind == "tkBuild" and type(message) == "string" and message:find("couldn't find a flat, clear spot", 1, true) then
+    -- Rotate outer-yard build anchor around base home so crowded base centers don't repeatedly fail.
+    local cfg = getIdleCfg()
+    cfg.buildOffsetIdx = ((cfg.buildOffsetIdx or 0) + 1) % 6
+    saveIdleCfg(cfg)
   end
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")

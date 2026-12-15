@@ -58,11 +58,12 @@ proc startBuild*(task: var BotTask, view: ActorView, kind: string,
       startPhase = bsApproachAnchor
       startNav = initNav(ap.x.float64 + 0.5, ap.y.float64, ap.z.float64 + 0.5, 5.0)
       startStatus = &"walking over to {anchorName} to pick a build site"
+  let buildBudget = if bp.cells.len >= 150: 14400'i64 else: 7200'i64
   task = BotTask(
     kind: tkBuild,
     status: startStatus,
     startedTick: view.tick,
-    deadlineTick: view.tick + 7200,
+    deadlineTick: view.tick + buildBudget,
     nav: startNav,
     buildPhase: startPhase,
     buildHasExplicitOrigin: hasExplicit,
