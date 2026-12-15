@@ -1111,8 +1111,8 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
   if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
   if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
-  if (not me.nonOverworld) and (me.y or 64) < 52 then
-    phys[#phys + 1] = string.format("DEEP UNDERGROUND (Y=%.0f, below the surface—NOT at the surface base)", me.y or 0)
+  if (not me.nonOverworld) and (me.y or 64) < 60 then
+    phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
   end
   local physLine = string.format(" Physical status: health=%.0f/20%s.",
     me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", on surface dry land")
@@ -2013,24 +2013,33 @@ function update()
     idleLastActivityTick = tick
   end
 
-  -- Never stay trapped inside a 2+ block hole/pit: automatically carve a natural stair step out.
-  if me.inPit and not me.nonOverworld then
+  local humanNearby = false
+  for _, p in ipairs(players or {}) do
+    local dx, dy, dz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
+    if dx * dx + dy * dy + dz * dz <= 24 * 24 then
+      humanNearby = true
+      break
+    end
+  end
+
+  -- Never stay trapped inside a 2+ block hole/pit while alone: automatically carve a natural stair step out.
+  -- Skip auto-digging when a human player is right next to us so we never tear up their mine or base!
+  if me.inPit and (not me.nonOverworld) and (not humanNearby) then
     idleTaskActive = true
     bot.escape_pit()
     log("safety: trapped in pit — carving stair step out")
     return
   end
 
-  -- Never stay stranded underground in a cave or ravine while idle: carve a staircase back up to surface.
-  -- Run this BEFORE surface water escape so a bot trapped in a flooded cave digs up into air
-  -- instead of endlessly swimming into a stone ceiling toward base home.
-  if not me.nonOverworld then
+  -- Never stay stranded deep underground while completely alone: carve a staircase back up to surface.
+  -- Never auto-dig escape tunnels when a human player is nearby (e.g. inside their mine with stairs).
+  if (not me.nonOverworld) and (not humanNearby) then
     local cfg = getIdleCfg()
     local surfY = (type(cfg.home) == "table" and cfg.home.y) or 62
-    if (me.y or surfY) < surfY - 12 then
+    if (me.y or surfY) < surfY - 14 then
       idleTaskActive = true
       bot.mine_resource("surface", 1)
-      log("safety: stranded underground — digging staircase back to surface")
+      log("safety: stranded underground alone — digging staircase back to surface")
       return
     end
   end
