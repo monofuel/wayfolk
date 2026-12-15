@@ -93,6 +93,7 @@ local idleGlanceTick = -999
 local idleTriggerNow = false
 local idleLastStock = {}
 local idleCurrentChoice = nil
+local returnHomeHops = 0
 
 -- Guided VR tour state (stop-by-stop walking tour waiting for guest at each landmark)
 local tourState = nil
@@ -2117,8 +2118,9 @@ function on_task_done(kind, ok, message)
       end
     end
     -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or herding) drifted >30 blocks
-    -- from cfg.home, walk back toward base before picking another idle activity instead of wandering into swamps.
-    if kind ~= "tkGoto" and (not me.inWater) and (not me.nonOverworld) then
+    -- from cfg.home, chain bounded 24-block hops back toward base before picking another idle activity.
+    local chainReturn = (kind == "tkGoto" and finishedChoice == "return_home" and ok and returnHomeHops < 6)
+    if (kind ~= "tkGoto" or chainReturn) and (not me.inWater) and (not me.nonOverworld) then
       local cfg = getIdleCfg()
       if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
         local hdx = cfg.home.x - (me.x or cfg.home.x)
@@ -2131,12 +2133,17 @@ function on_task_done(kind, ok, message)
             tx = (me.x or 0) + hdx * sc
             tz = (me.z or 0) + hdz * sc
           end
+          returnHomeHops = chainReturn and (returnHomeHops + 1) or 1
           idleTaskActive = true
           idleCurrentChoice = "return_home"
           bot.goto_pos(tx, -999, tz, 3.0)
           log("idle: returning toward base home after drifting " .. tostring(math.floor(hdist)) .. " blocks away")
+        else
+          returnHomeHops = 0
         end
       end
+    elseif not chainReturn then
+      returnHomeHops = 0
     end
     return
   end
