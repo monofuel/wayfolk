@@ -28,19 +28,20 @@ public final class RachaBridge {
 
     private static final Pattern WAKE_PREFIX = Pattern.compile(
         "^(?:[\\p{Punct}\\s]*(?:hey|ok|okay|yo|hi|tell|also|and|oh|um|uh|wait|so|well|sorry|please))+" +
-        "[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|ratchet|rocha|rocher|rasha|raja|radja|raka|" +
+        "[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratcho|ratch|ratchet|rocha|rocho|rocher|robcho|robcha|robja|" +
+        "recha|recho|richa|raucha|rawcha|rache|rasha|raja|radja|raka|" +
         "rodger|roger|racher|rachel|raucher|russia|azem|azam|azim|" +
-        "r[ao](?:t?ch|sh|dg|g|j)[aeou]r?)\\b[\\s,.:;!?-]*(.*)$",
+        "r[aoeu](?:b|t)?(?:ch|sh|dg|g|j)[aeou]r?)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern DIRECT_PREFIX = Pattern.compile(
-        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratch|rocha|rodger|roger|raja|azem)\\s*[,:;!?-]+\\s*(.+)$",
+        "^\\s*[\\p{Punct}\\s]*(?:racha|racho|ratcha|ratcho|ratch|rocha|rocho|robcho|robcha|recha|recho|rodger|roger|raja|azem)\\s*[,:;!?-]+\\s*(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     private static final Pattern OPENING_MENTION = Pattern.compile(
-        "^.{0,32}?\\b(?:racha|racho|ratcha|rocha|azem)\\b[\\s,.:;!?-]*(.*)$",
+        "^.{0,32}?\\b(?:racha|racho|ratcha|ratcho|rocha|rocho|robcho|robcha|recha|recho|azem)\\b[\\s,.:;!?-]*(.*)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 

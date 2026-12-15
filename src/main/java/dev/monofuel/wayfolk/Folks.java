@@ -252,7 +252,10 @@ public final class Folks {
     public static void restore(MinecraftServer server, String defaultName) {
         Set<String> wanted = new java.util.LinkedHashSet<>();
         Set<String> owned = new java.util.HashSet<>();
-        wanted.add(defaultName);
+        // Dedicated multiplayer servers spawn per-player bots on join; only restore owned bots there.
+        if (!server.isDedicatedServer()) {
+            wanted.add(defaultName);
+        }
         for (String identity : dev.monofuel.wayfolk.nim.Wayfolk.ownedBots().split("\n")) {
             if (!identity.isEmpty()) { wanted.add(identity); owned.add(identity); }
         }

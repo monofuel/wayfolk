@@ -175,7 +175,10 @@ public final class VoiceClient {
         config.save(configPath);
         if (muted) {
             stopCapture();
-            if (isPaired()) sendJson("{\"type\":\"cancel\"}");
+            if (isPaired()) {
+                interruptPlayback();
+                sendJson("{\"type\":\"cancel\"}");
+            }
         } else if (isPaired()) {
             startCapture();
         }
@@ -498,7 +501,8 @@ public final class VoiceClient {
         String fmt = incomingAudioFormat;
         int rate = incomingAudioRate;
         incomingAudioEpoch = -1;
-        if (forEpoch != epoch || !isPaired()) return;
+        if (forEpoch < epoch || !isPaired()) return;
+        if (forEpoch > epoch) epoch = forEpoch;
         int playGen = playbackGen.get();
         queuedPlayChunks.incrementAndGet();
         playingAudio = true;
@@ -570,7 +574,7 @@ public final class VoiceClient {
 
     private void queueOpenAlOnRenderThread(int expectedPlayGen, int forEpoch, byte[] pcmBytes, int rate, int channels) {
         try {
-            if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) return;
+            if (expectedPlayGen != playbackGen.get() || forEpoch < epoch || !isPaired()) return;
             long ctx = ALC10.alcGetCurrentContext();
             if (ctx == 0L) return;
             if (ctx != alContextHandle || alSource == 0 || !AL10.alIsSource(alSource)) {
@@ -608,7 +612,8 @@ public final class VoiceClient {
             if (AL10.alGetSourcei(alSource, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
                 AL10.alSourcePlay(alSource);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            com.mojang.logging.LogUtils.getLogger().warn("wayfolk: OpenAL voice playback failed", t);
         } finally {
             queuedPlayChunks.updateAndGet(v -> Math.max(0, v - 1));
         }
@@ -617,7 +622,7 @@ public final class VoiceClient {
     private void playAudioChunk(int expectedPlayGen, int forEpoch, String format, int sampleRate, byte[] data) {
         boolean handedOff = false;
         try {
-            if (expectedPlayGen != playbackGen.get() || forEpoch != epoch || !isPaired()) return;
+            if (expectedPlayGen != playbackGen.get() || forEpoch < epoch || !isPaired()) return;
             byte[] pcmBytes;
             int rate;
             int channels;
@@ -645,7 +650,7 @@ public final class VoiceClient {
                     }
                 }
             }
-            if (pcmBytes.length == 0 || expectedPlayGen != playbackGen.get() || forEpoch != epoch) return;
+            if (pcmBytes.length == 0 || expectedPlayGen != playbackGen.get() || forEpoch < epoch) return;
 
             Minecraft mc = Minecraft.getInstance();
             if (mc != null) {
