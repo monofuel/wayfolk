@@ -7,6 +7,12 @@ import
   std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[blueprints, build_supplies, nav, types]
 
+proc isCropOrFarmBlock(blockName: string): bool =
+  ## Farmland and planted crops that a new building must never overwrite.
+  blockName in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "sugar_cane",
+    "melon_stem", "pumpkin_stem", "attached_melon_stem", "attached_pumpkin_stem",
+    "sweet_berry_bush", "nether_wart", "cocoa", "bamboo"]
+
 proc isReplaceable(blockName: string): bool =
   ## Blocks that can be placed into directly without mining.
   blockName in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern",
@@ -315,7 +321,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             for y in (ay - 3) .. (ay + 6):
               let b = blocks.getOrDefault((ox + dx, y, oz + dz))
               if b == "": continue
-              if isBuildingBlock(b) or isTreeBlock(b):
+              if isBuildingBlock(b) or isTreeBlock(b) or isCropOrFarmBlock(b):
                 blocked = true
                 break
               if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz)):
@@ -330,7 +336,8 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             maxGround = max(maxGround, gy)
             if gy > ay:
               clearPenalty += gy - ay
-            if isHazardFluid(blocks.getOrDefault((ox + dx, gy, oz + dz))):
+            if isHazardFluid(blocks.getOrDefault((ox + dx, gy, oz + dz))) or
+                isCropOrFarmBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))):
               blocked = true
         if blocked: continue
 
@@ -351,12 +358,13 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
             let wx = ox + adx
             let wz = oz + adz
             let gy = groundAt(blocks, wx, wz, ay)
-            if abs(gy - maxGround) > 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))):
+            if abs(gy - maxGround) > 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
+                isCropOrFarmBlock(blocks.getOrDefault((wx, gy, wz))):
               apronBad = true
               break
             for y in originY .. (originY + 3):
               let b = blocks.getOrDefault((wx, y, wz))
-              if isBuildingBlock(b) or isTreeBlock(b) or isHazardFluid(b):
+              if isBuildingBlock(b) or isTreeBlock(b) or isHazardFluid(b) or isCropOrFarmBlock(b):
                 apronBad = true
                 break
             if apronBad: break
@@ -409,10 +417,12 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
     task.blueprint = rotateBlueprint(baseBp, bestFacing)
     task.roadConnector = bestRoadConn
   else:
-    # Fallback near the anchor (not the bot's old spot) if every nearby tile was crowded.
-    task.origin = (ax + 2, ay, az + 2)
-    task.buildFacing = 0
-    task.roadConnector.setLen(0)
+    # Never blindly stamp a building on top of crops, water, trees, or a hillside!
+    task.siteBlocks.clear()
+    task.finished = true
+    task.ok = false
+    task.message = &"I couldn't find a flat, clear spot nearby for the {baseBp.name} without hitting trees, water, buildings, or crops—point me to an open spot!"
+    return
   task.siteBlocks.clear()
   let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
   task.status = &"planning {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z} facing {facingName}"
@@ -990,8 +1000,13 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.buildPhase = bsExitBuilding
 
   of bsExitBuilding:
-    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+    if stepNav(view, task.nav, input, outQuery):
       let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
       task.finished = true
       task.ok = true
       task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facingName} ({task.placedCount} blocks placed)."
+    elif task.nav.failed:
+      let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
+      task.finished = true
+      task.ok = true
+      task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facingName} ({task.placedCount} blocks placed), though I couldn't walk out of the doorway on my own."

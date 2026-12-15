@@ -25,6 +25,21 @@ state, and the space around it.
   air. A route that goes underwater needs a reachable place to surface or
   breathe.
 
+### Player dimensions and doorways
+
+- **Standing size:** A Minecraft player (and Wayfolk bot) is **1 block wide and
+  2 blocks tall** (exact hitbox 0.6 blocks wide × 1.8 blocks tall, with eyes
+  about 1.62 blocks above the feet; sneaking lowers height to 1.5 blocks).
+- **Walkable openings:** Every doorway, corridor, and tunnel must be at least
+  **1 block wide × 2 blocks tall** of clear air directly above the floor
+  (`dy = 1` and `dy = 2` above the `dy = 0` floor block). A 1-block-tall gap
+  cannot be walked through.
+- **Interior headroom and stairs:** Give rooms at least 2–3 blocks of clear
+  vertical space between the floor and ceiling (3 blocks feels natural and
+  prevents head-bonking on stairs or jumps). Always verify the ground outside a
+  doorway is flush with or lower than the floor so terrain does not block the
+  bottom half of the 1×2 opening and trap anyone inside.
+
 ## Movement controls
 
 In the default first-person view, moving the mouse turns the player's head.

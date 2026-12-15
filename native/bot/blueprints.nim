@@ -38,35 +38,35 @@ proc sortBlueprint*(bp: var Blueprint) =
   )
 
 proc houseBlueprint*(wood = "oak"): Blueprint =
-  ## Build a 5x5x5 framed wooden survival cabin with log corner beams, windows, peaked roof, door, and optional torch.
+  ## Build a 5x6x5 framed wooden survival cabin with log corner beams, 3-block interior headroom, windows, peaked roof, door, and optional torch.
   let planks = wood & "_planks"
   let log = wood & "_log"
   let door = wood & "_door"
-  result = Blueprint(name: "house", width: 5, height: 5, depth: 5)
+  result = Blueprint(name: "house", width: 5, height: 6, depth: 5)
   # Floor (dy = 0)
   for dx in 0..4:
     for dz in 0..4:
       result.addCell(dx, 0, dz, planks)
-  # Walls (dy = 1..2) with timber-frame corner logs, front door at (2, 1..2, 0), and side/back windows
-  for dy in 1..2:
+  # Walls (dy = 1..3) with timber-frame corner logs, front 1x2 doorway at (2, 1..2, 0), and side/back windows
+  for dy in 1..3:
     for dx in 0..4:
       for dz in 0..4:
         let edge = dx == 0 or dx == 4 or dz == 0 or dz == 4
         if not edge: continue
-        if dz == 0 and dx == 2: continue # doorway
+        if dz == 0 and dx == 2 and dy in 1..2: continue # 1x2 doorway
         if dy == 2 and ((dx == 0 or dx == 4) and dz == 2): continue # side windows
         if dy == 2 and dz == 4 and dx == 2: continue # back window
         let isCorner = (dx == 0 or dx == 4) and (dz == 0 or dz == 4)
         result.addCell(dx, dy, dz, if isCorner: log else: planks)
   # Door at front center (dy = 1; vanilla door occupies dy=1 and dy=2)
   result.addCell(2, 1, 0, door, "south")
-  # Roof deck (dy = 3) + peaked ridge cap (dy = 4)
+  # Roof deck (dy = 4) + peaked ridge cap (dy = 5)
   for dx in 0..4:
     for dz in 0..4:
-      result.addCell(dx, 3, dz, planks)
+      result.addCell(dx, 4, dz, planks)
   for dx in 1..3:
     for dz in 1..3:
-      result.addCell(dx, 4, dz, planks)
+      result.addCell(dx, 5, dz, planks)
   # Optional interior floor torch (placed if carried)
   result.addCell(2, 1, 3, "torch")
   result.sortBlueprint()

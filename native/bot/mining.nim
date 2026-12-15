@@ -685,9 +685,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if bad: continue
         var strictBad = false
         var relaxedBad = false
-        for dx in -5..5:
+        for dx in -6..6:
           if strictBad and relaxedBad: break
-          for dz in -5..5:
+          for dz in -6..6:
             for dy in -2..3:
               let b = blocks.getOrDefault((ox + dx, gy + dy, oz + dz))
               if abs(dx) <= 3 and abs(dz) <= 3 and isUnsafeFluid(b):
@@ -695,9 +695,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               if abs(dx) <= 1 and abs(dz) <= 1 and dy in -1..2 and isUnsafeFluid(b):
                 relaxedBad = true
               if isShaftBuildingHazard(b):
+                # Never dig a mine shaft right in front of base buildings or crops (keep >=6-block buffer even in swamps).
                 strictBad = true
-                if abs(dx) <= 3 and abs(dz) <= 3:
-                  relaxedBad = true
+                relaxedBad = true
         if strictBad and relaxedBad: continue
         let d = dist2(view.x, view.z, ox.float64 + 0.5, oz.float64 + 0.5)
         for (ddx, ddz) in dirs:
@@ -706,7 +706,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           for s in 1..6:
             for dy in -3..2:
               let b = blocks.getOrDefault((ox + ddx * s, gy + dy, oz + ddz * s))
-              if isShaftBuildingHazard(b) or isUnsafeFluid(b):
+              if isShaftBuildingHazard(b):
+                strictDirBad = true
+                relaxedDirBad = true
+              elif isUnsafeFluid(b):
                 strictDirBad = true
                 if s <= 3 and dy in -2..1:
                   relaxedDirBad = true

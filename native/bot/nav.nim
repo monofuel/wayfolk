@@ -345,15 +345,15 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   input.yaw = radToDeg(arctan2(-dx, dz)).float32
   input.pitch = 0.0'f32
   input.forward = 1.0'f32
-  # Sneak (vanilla edge-clamp) when stepping toward a steep cliff drop (>=2 blocks) or lava drop-off,
-  # never blocking normal 1-block jumps or water swimming.
+  # Sneak (vanilla edge-clamp) when stepping toward an unintended sheer cliff drop (>=2 blocks)
+  # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
-  let nearDrop = (nav.waypoints.len > 0 and ty < view.y - 2.5) or cliffAhead
-  if nearDrop and view.onGround:
+  let intentionalSafeDrop = (not view.nearLava) and nav.waypoints.len > 0 and ty < view.y - 0.5 and ty >= view.y - 2.2
+  if cliffAhead and (not intentionalSafeDrop) and view.onGround:
     input.sneak = true
     input.sprint = false
   else:
-    input.sprint = dHoriz > 4.0 and nav.stuckTicks < 5
+    input.sprint = dHoriz > 4.0 and nav.stuckTicks < 5 and (ty >= view.y - 1.0)
 
   # Emergency under-ice breathing rescue: smash ice directly overhead instead of drowning.
   if view.iceOverhead:

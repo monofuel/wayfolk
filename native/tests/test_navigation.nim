@@ -49,3 +49,12 @@ block unifiedActionDispatch:
   var cliffView = ActorView(cliffDirMask: 1'u8 shl 6)
   doAssert isCliffDirection(cliffView, 1.0, 0.0)
   doAssert not isCliffDirection(cliffView, -1.0, 0.0)
+
+  # Walking down a 1-block-per-step staircase (no sheer cliff mask) must NOT hold sneak and freeze at the top.
+  var stairNav = initNav(4.5, 58.0, 0.5, 1.0)
+  stairNav.waypoints = @[PathPoint(x: 3.5, y: 60.0, z: 0.5)]
+  let stairView = ActorView(tick: 10, x: 0.5, y: 64.0, z: 0.5, onGround: true, cliffDirMask: 0'u8)
+  var stairIn = neutralInput(0, 0)
+  var stairQ: Option[BotQueryReq]
+  discard stepNav(stairView, stairNav, stairIn, stairQ)
+  doAssert not stairIn.sneak and stairIn.forward > 0.5'f32, "stair descent must not edge-clamp sneak"

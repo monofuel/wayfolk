@@ -4,7 +4,7 @@ import
   std/[json, options, strutils, tables],
   jsony,
   minecraftfacts,
-  bot/[blueprints, crafting, mining, runner, smelting, types, upkeep],
+  bot/[blueprints, builder, crafting, mining, runner, smelting, types, upkeep],
   voice/speech
 
 block creativeBlueprints:
@@ -161,3 +161,32 @@ block earlySurvivalAndSttPayloads:
   doAssert omniBody["temperature"].getFloat == 0.0
   doAssert omniBody["max_tokens"].getInt == 160
   doAssert omniBody["reasoning"]["effort"].getStr == "none"
+
+  # 6. Bundled knowledge base documents 1x2 player dimensions and doorway clearance.
+  let dimRes = parseJson(toJson(lookupMinecraftFact("player dimensions doorway height")))
+  doAssert dimRes["ok"].getBool and dimRes["known"].getBool, "player dimensions lookup failed: " & $dimRes
+  doAssert "1 block wide and" in dimRes["facts"][0]["fact"].getStr
+  doAssert "2 blocks tall" in dimRes["facts"][0]["fact"].getStr
+
+  # 7. House blueprint has 3-block interior headroom (height 6) and a clear 1x2 doorway.
+  let houseBp = resolveBlueprint("house", "oak")
+  doAssert houseBp.height == 6
+  var hasDoor = false
+  var blockedUpperDoorway = false
+  for c in houseBp.cells:
+    if c.dx == 2 and c.dz == 0 and c.dy == 1 and c.item == "oak_door": hasDoor = true
+    if c.dx == 2 and c.dz == 0 and c.dy == 2: blockedUpperDoorway = true
+  doAssert hasDoor and not blockedUpperDoorway
+
+  # 8. Builder site-picker refuses to crush farmland instead of falling back onto crops.
+  var farmBuild: BotTask
+  let farmView = ActorView(tick: 300, name: "Racha", x: 0.5, y: 64.0, z: 0.5)
+  startBuild(farmBuild, farmView, "house", none(int), none(int), none(int), "")
+  var farmReply = ""
+  for x in -12..12:
+    for z in -12..12:
+      if farmReply.len > 0: farmReply.add ';'
+      farmReply.add $x & ",63," & $z & ",farmland"
+  for _ in 0..3:
+    handleBuildReply(farmBuild, farmView, "region", farmReply)
+  doAssert farmBuild.finished and not farmBuild.ok and "crops" in farmBuild.message
