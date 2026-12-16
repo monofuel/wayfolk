@@ -656,6 +656,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsClearWalk
       task.status = &"clearing build site for {task.buildingKind}"
     else:
+      task.chopTicks = 0
       task.buildPhase = bsPlaceWalk
       task.status = &"building {task.buildingKind}"
 
@@ -707,6 +708,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.blueprint.sortBlueprint()
       task.placeIdx = 0
       task.placeRetries = 0
+      task.chopTicks = 0
       task.buildPhase = bsPlaceWalk
       task.status = &"finishing {missing.len} remaining blocks on {task.buildingKind}"
     else:
@@ -959,9 +961,11 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.nav = initNav(nextC.x.float64 + 0.5, nextC.y.float64, nextC.z.float64 + 0.5, 3.2)
         task.buildPhase = bsClearWalk
       else:
+        task.chopTicks = 0
         task.buildPhase = bsPlaceWalk
 
   of bsPickupDrops:
+    task.chopTicks = 0
     task.buildPhase = bsPlaceWalk
 
   of bsPlaceWalk:
@@ -1001,6 +1005,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       view.z >= task.origin.z.float64 - 0.1 and view.z <= (task.origin.z + task.blueprint.depth).float64 + 0.1
     let mustStepOut = insideFootprint and cell.item.endsWith("_door") and task.blueprint.depth >= 5
     if dist <= 4.1 and not feetInside and not mustStepOut:
+      task.chopTicks = 0
       task.buildPhase = bsPlaceBlock
       return
     var stand = standingSpotFor(task.origin, task.blueprint, cell, task.buildFacing)
@@ -1037,8 +1042,20 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
           task.nav = initNav(wx, stand.y, wz, 1.5)
     elif task.nav.failed:
       if dist <= 4.45 and not feetInside:
+        task.chopTicks = 0
         task.buildPhase = bsPlaceBlock
       else:
+        if dist > 12.0:
+          inc task.chopTicks
+          if task.chopTicks >= 5:
+            # Don't waste 12 minutes failing A* on all 200+ blueprint cells when the build site is unreachable!
+            task.finished = true
+            task.ok = task.placedCount > 0
+            task.message = if task.placedCount > 0:
+              &"Stopped building {task.buildingKind} after placing {task.placedCount} block(s)—couldn't reach the site."
+            else:
+              &"Couldn't reach the build site for {task.buildingKind}."
+            return
         inc task.placeIdx
         task.placeRetries = 0
 
