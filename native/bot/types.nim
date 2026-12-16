@@ -94,6 +94,7 @@ type
     stuckTicks*: int
     bestDist*: float64
     noProgressTicks*: int
+    repathRetries*: int
     lastTargetX*, lastTargetZ*: float64
     lastX*, lastZ*: float64
     waitingPath*: bool

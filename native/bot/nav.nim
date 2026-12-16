@@ -520,7 +520,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   let stuckLimit = if view.inWater: MaxStuckTicks * 3 else: MaxStuckTicks
   let noProgLimit = if view.inWater: 160 else: 400
   if nav.stuckTicks > stuckLimit or nav.noProgressTicks > noProgLimit:
-    if anyY and dHoriz > 25.0:
+    if anyY and dHoriz > 25.0 and nav.repathRetries < 2:
+      inc nav.repathRetries
       nav.stuckTicks = 0
       nav.noProgressTicks = 0
       nav.bestDist = dGoal
