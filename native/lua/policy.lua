@@ -675,6 +675,16 @@ local function dispatchIdleChoice(choice, args)
       log("idle: skipped crafting redundant " .. item .. " (already have " .. tostring(planksTotal) .. " planks)")
     elseif isUniqueTool and bot.count(item) >= 1 then
       log("idle: skipped crafting duplicate " .. item .. " (already carrying one)")
+    elseif item:find("^iron_") and (bot.count("iron_ingot") + (stock.iron_ingot or 0)) < 3 then
+      local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
+      if rawIron >= 3 then
+        bot.smelt("iron_ingot", math.min(16, rawIron))
+        log("idle: smelting raw_iron first before crafting " .. item)
+      else
+        bot.mine_resource("iron", 12)
+        log("idle: mining iron first before crafting " .. item)
+      end
+      started = true
     else
       bot.craft(item, count, "")
       started = true
@@ -2620,7 +2630,8 @@ function update()
       elseif rot == 2 then rx, rz = uz, -ux
       elseif rot == 3 then rx, rz = -ux, -uz end
       local hop = math.min(dist, 16.0)
-      if rot ~= 0 then hop = 14.0 end
+      if waterEscapeAttempts >= 4 then hop = 24.0
+      elseif rot ~= 0 then hop = 14.0 end
       local tx = (rot == 0 and dist <= 20.0) and cfg.home.x or (curX + rx * hop)
       local tz = (rot == 0 and dist <= 20.0) and cfg.home.z or (curZ + rz * hop)
       idleTaskActive = true
