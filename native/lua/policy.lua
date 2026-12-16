@@ -2313,20 +2313,24 @@ function on_task_done(kind, ok, message)
         local hdx = cfg.home.x - (me.x or cfg.home.x)
         local hdz = cfg.home.z - (me.z or cfg.home.z)
         local hdist = math.sqrt(hdx * hdx + hdz * hdz)
-        local vdist = math.abs((cfg.home.y or (me.y or 64)) - (me.y or 64))
-        if hdist > 30.0 or vdist > 6.0 then
+        local homeY = cfg.home.y or (me.y or 64)
+        local vdist = math.abs(homeY - (me.y or 64))
+        local belowBase = (me.y or 64) < homeY - 6.0
+        if hdist > 30.0 or belowBase or (vdist > 12.0) then
           local ux, uz = hdx / math.max(hdist, 0.01), hdz / math.max(hdist, 0.01)
           local rx, rz = ux, uz
           if returnHomeRot == 1 then rx, rz = -uz, ux
           elseif returnHomeRot == 2 then rx, rz = uz, -ux
           elseif returnHomeRot == 3 then rx, rz = -ux, -uz end
           local stepDist = (returnHomeRot == 0) and math.min(hdist, 24.0) or 18.0
-          local tx = (returnHomeRot == 0 and hdist <= 28.0) and cfg.home.x or ((me.x or 0) + rx * stepDist)
-          local tz = (returnHomeRot == 0 and hdist <= 28.0) and cfg.home.z or ((me.z or 0) + rz * stepDist)
+          local directHome = (returnHomeRot == 0 and hdist <= 28.0)
+          local tx = directHome and cfg.home.x or ((me.x or 0) + rx * stepDist)
+          local tz = directHome and cfg.home.z or ((me.z or 0) + rz * stepDist)
+          local ty = (directHome and cfg.home.y) and cfg.home.y or -999
           returnHomeHops = chainReturn and (returnHomeHops + 1) or 1
           idleTaskActive = true
           idleCurrentChoice = "return_home"
-          bot.goto_pos(tx, -999, tz, 3.0)
+          bot.goto_pos(tx, ty, tz, 3.0)
           log("idle: returning toward base home after drifting " .. tostring(math.floor(hdist)) .. " blocks away")
         else
           returnHomeHops = 0
