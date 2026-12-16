@@ -531,6 +531,7 @@ type
     salvagePhase*: SalvagePhase
     salvageCollected*, salvageFilled*, salvageSurfaceY*: int
     salvageCraftedChest*, salvageRepairCrater*: bool
+    salvagePlacedTable*, salvagePlacedChest*: bool
     salvageCenter*: Option[BlockPos]
     salvageCraterCells*: seq[BlockPos]
     salvageCraterIdx*: int
