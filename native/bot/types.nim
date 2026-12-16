@@ -442,6 +442,8 @@ type
     tidyCenter*: BlockPos
     tidyRadius*, tidyTileIdx*, tidyFilled*: int
     tidyBlocks*: Table[BlockPos, string]
+    tidyLight*: Table[BlockPos, int]
+    tidyDark*, tidyUnresolved*: int
     # Base upkeep (#8)
     upkeepPhase*: UpkeepPhase
     upkeepLabel*: string
@@ -660,16 +662,6 @@ proc findBestAxe*(view: ActorView): int =
     let slot = view.findSlot(axe)
     if slot >= 0: return slot
   -1
-
-proc pickaxeTier*(item: string): int =
-  ## Vanilla harvest tier for pickaxes (-1=not a pickaxe, 0=wood/gold, 1=stone, 2=iron, 3=diamond, 4=netherite).
-  case item
-  of "netherite_pickaxe": 4
-  of "diamond_pickaxe": 3
-  of "iron_pickaxe": 2
-  of "stone_pickaxe": 1
-  of "wooden_pickaxe", "golden_pickaxe": 0
-  else: -1
 
 proc findBestPickaxe*(view: ActorView): int =
   ## Return the best carried pickaxe slot, or -1 if none is carried.

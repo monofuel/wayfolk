@@ -388,9 +388,11 @@ proc finishRoadOrFarm(task: var BotTask) =
   task.finished = true
   if task.kind == tkTidyBase:
     let remaining = task.roadCells.len - task.tidyFilled
-    task.ok = task.tidyTileIdx >= 4 and remaining == 0
-    task.message = if task.tidyTileIdx < 4: "The yard survey was interrupted."
-      elif task.roadCells.len == 0: "No enclosed shallow pits identified in the surveyed yard."
+    task.ok = task.tidyTileIdx >= 8 and remaining == 0 and task.tidyDark + task.tidyUnresolved == 0
+    task.message = if task.tidyTileIdx < 8: "The yard survey was interrupted."
+      elif task.tidyDark + task.tidyUnresolved > 0:
+        &"Verified {task.tidyFilled} fills. {remaining} pending, {task.tidyDark} dark and {task.tidyUnresolved} open or protected depressions deferred."
+      elif task.roadCells.len == 0: "No enclosed pits identified in the surveyed yard."
       else: &"Verified {task.tidyFilled} fill blocks. {remaining} planned blocks remain."
     return
   let totalFarmTiles = task.roadPlaced + task.farmAlreadyPlanted
@@ -481,21 +483,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.roadPhase = rdCheckChests
 
   of rdTidyScan:
-    if reply.startsWith("error:"):
+    if not task.acceptYardScan(kind, reply):
       task.finished = true
       task.ok = false
-      task.message = "Yard survey unavailable: " & reply
+      task.message = "Yard survey unavailable."
       return
-    if reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len >= 4:
-          try:
-            task.tidyBlocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
-    inc task.tidyTileIdx
-    if task.tidyTileIdx >= 4:
+    if task.tidyTileIdx >= 8:
       planTidyHoles(task)
       if task.roadCells.len == 0:
         finishRoadOrFarm(task)
@@ -572,7 +565,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let p = task.roadCells[0]
       let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
       task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.2)
-      task.status = &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
+      task.status = if task.kind == tkTidyBase: "backfilling supported yard holes" else: &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
       task.roadPhase = rdWalkCell
     else:
       finishRoadOrFarm(task)
@@ -590,7 +583,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let p = task.roadCells[0]
       let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
       task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.2)
-      task.status = &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
+      task.status = if task.kind == tkTidyBase: "backfilling supported yard holes" else: &"laying road toward ({task.roadCenter.x}, {task.roadCenter.z})"
       task.roadPhase = rdWalkCell
     else:
       finishRoadOrFarm(task)
@@ -864,19 +857,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of rdTidyScan:
-    let c = task.tidyCenter
-    let r = task.tidyRadius
-    let q = task.tidyTileIdx
-    let x1 = if (q and 1) == 0: c.x - r else: c.x + 1
-    let x2 = if (q and 1) == 0: c.x else: c.x + r
-    let z1 = if (q and 2) == 0: c.z - r else: c.z + 1
-    let z2 = if (q and 2) == 0: c.z else: c.z + r
-    # The host returns an empty scan for a box crossing the dimension boundary.
-    let
-      bottom = max(-64, c.y - ScanBelow)
-      top = min(319, c.y + 3)
-      box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
-    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+    outQuery = some(task.yardScan())
 
   of rdCheckChests:
     outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))

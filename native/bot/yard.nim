@@ -1,7 +1,7 @@
 ## Plan repairs in observed yard basins without covering an unseen cave or mine.
 
 import
-  std/[algorithm, sets, strutils, tables],
+  std/[algorithm, sets, strformat, strutils, tables],
   ./types
 
 const
@@ -26,7 +26,7 @@ proc open(name: string): bool =
 proc protected(b: Survey, x, y, z: int): bool =
   ## Preserve marked access, portal blocks and built stairs in and beside a depression.
   for (dx, dz) in Cardinal:
-    for dy in -3..2:
+    for dy in -ScanBelow..2:
       let name = b.getOrDefault((x + dx, y + dy, z + dz))
       if name.endsWith("_stairs") or name.endsWith("_sign") or
           name in ["ladder", "nether_portal", "obsidian", "rail", "powered_rail"]:
@@ -64,6 +64,8 @@ proc planTidyHoles*(task: var BotTask) =
         cells: seq[BlockPos]
         enclosed = true
         rim = 0
+        deep = false
+        dark = false
       seen.incl (x,z)
       while pending.len > 0:
         let p = pending.pop()
@@ -74,10 +76,12 @@ proc planTidyHoles*(task: var BotTask) =
         var floorY = y-1
         while floorY >= c.y-ScanBelow and open(b.getOrDefault((p.x,floorY,p.z))):
           dec floorY
-        if y-floorY > MaxShallowDepth or not ground(b.getOrDefault((p.x,floorY,p.z))):
+        if y-floorY > MaxShallowDepth: deep = true
+        if not ground(b.getOrDefault((p.x,floorY,p.z))):
           enclosed = false
         for level in floorY+1..y:
           cells.add (p.x,level,p.z)
+          if task.tidyLight.getOrDefault((p.x,level,p.z), -1) < 8: dark = true
         for (dx,dz) in Cardinal:
           let n: Column = (p.x+dx,p.z+dz)
           if abs(n.x-c.x) > r or abs(n.z-c.z) > r: continue
@@ -93,11 +97,52 @@ proc planTidyHoles*(task: var BotTask) =
           else:
             enclosed = false
       if enclosed and rim >= 3:
-        task.roadCells.add cells
+        if deep and dark:
+          inc task.tidyDark
+        else:
+          task.roadCells.add cells
+      elif deep:
+        inc task.tidyUnresolved
   task.roadCells.sort(proc(a,b: BlockPos): int =
     ## Complete every lower layer before any of its caps.
     cmp((a.y,a.x,a.z), (b.y,b.x,b.z)))
   task.tidyBlocks.clear()
+  task.tidyLight.clear()
+
+proc yardScan*(task: BotTask): BotQueryReq =
+  ## Pair four terrain regions with matching light volumes, clipping to build limits.
+  let
+    c = task.tidyCenter
+    r = task.tidyRadius
+    q = task.tidyTileIdx
+    x1 = if (q and 1) == 0: c.x - r else: c.x + 1
+    x2 = if (q and 1) == 0: c.x else: c.x + r
+    z1 = if (q and 2) == 0: c.z - r else: c.z + 1
+    z2 = if (q and 2) == 0: c.z else: c.z + r
+    bottom = max(-64, c.y - ScanBelow)
+    top = min(319, c.y + 3)
+    box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
+  BotQueryReq(kind: if q < 4: "region" else: "blockLightRegion", payload: box)
+
+proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
+  ## Missing light is never evidence that a cavity is safe to close.
+  if kind != task.yardScan().kind or reply.startsWith("error:"): return false
+  if reply.len > 0:
+    try:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len != 4: return false
+        let p: BlockPos = (parseInt(parts[0]),parseInt(parts[1]),parseInt(parts[2]))
+        if kind == "region":
+          task.tidyBlocks[p] = parts[3]
+        else:
+          let level = parseInt(parts[3])
+          if level notin 0..15: return false
+          task.tidyLight[p] = level
+    except ValueError:
+      return false
+  inc task.tidyTileIdx
+  true
 
 proc supportedFill*(p: BlockPos, reply: string): bool =
   ## Recheck the exact supporting block and target before each survival placement.

@@ -34,3 +34,13 @@ proc isSalvageValuable*(item: string): bool =
     item.endsWith("_sword") or item.endsWith("_hoe") or item.endsWith("_helmet") or
     item.endsWith("_chestplate") or item.endsWith("_leggings") or item.endsWith("_boots") or
     item.endsWith("_shulker_box") or item.endsWith("shulker_box")
+
+proc pickaxeTier*(item: string): int =
+  ## Vanilla harvest tier for pickaxes (-1=not a pickaxe, 0=wood/gold, 1=stone, 2=iron, 3=diamond, 4=netherite).
+  case item
+  of "netherite_pickaxe": 4
+  of "diamond_pickaxe": 3
+  of "iron_pickaxe": 2
+  of "stone_pickaxe": 1
+  of "wooden_pickaxe", "golden_pickaxe": 0
+  else: -1
