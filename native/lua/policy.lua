@@ -2295,11 +2295,11 @@ function on_task_done(kind, ok, message)
         local cfg = getIdleCfg()
         if navStuckFails >= 5 then
           navStuckFails = 0
-          if type(cfg.home) == "table" and cfg.home.y and sy < cfg.home.y - 3 then
+          if sy < 62 then
             idleTaskActive = true
             idleCurrentChoice = "escape_surface"
             bot.mine_resource("surface", 1)
-            log("stuck-watchdog: trapped below base elevation — climbing out toward surface")
+            log("stuck-watchdog: trapped underground below Y=62 — climbing out toward surface")
             return
           elseif (not bot.near_structure()) and (not me.nonOverworld) then
             idleTaskActive = true
