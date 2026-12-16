@@ -2282,12 +2282,12 @@ function on_task_done(kind, ok, message)
     -- or climb-out instead of spinning indefinitely in one spot.
     if (kind == "tkGoto" or kind == "tkSleep") and (not ok) and (not me.nonOverworld) then
       local sx, sy, sz = me.x or 0, me.y or 64, me.z or 0
-      if navStuckLastX and ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) <= 9.0 then
+      if navStuckLastX and ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) <= 36.0 then
         navStuckFails = (navStuckFails or 0) + 1
       else
         navStuckFails = 1
+        navStuckLastX, navStuckLastY, navStuckLastZ = sx, sy, sz
       end
-      navStuckLastX, navStuckLastY, navStuckLastZ = sx, sy, sz
       if navStuckFails >= 2 then
         local rot = (navStuckFails - 2) % 4
         local dirs = { { 12, 0 }, { 0, 12 }, { -12, 0 }, { 0, -12 } }
@@ -2295,6 +2295,7 @@ function on_task_done(kind, ok, message)
         local cfg = getIdleCfg()
         if navStuckFails >= 5 then
           navStuckFails = 0
+          navStuckLastX = nil
           if sy < 62 then
             idleTaskActive = true
             idleCurrentChoice = "escape_surface"
@@ -2316,8 +2317,11 @@ function on_task_done(kind, ok, message)
         return
       end
     elseif ok and (kind == "tkGoto" or kind == "tkSleep") then
-      navStuckFails = 0
-      navStuckLastX = nil
+      local sx, sz = me.x or 0, me.z or 0
+      if (not navStuckLastX) or ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) > 64.0 then
+        navStuckFails = 0
+        navStuckLastX = nil
+      end
     end
     -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or fishing) drifted >30 blocks
     -- horizontally OR >6 blocks vertically from cfg.home, chain bounded 24-block hops back toward base.
