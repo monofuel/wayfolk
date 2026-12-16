@@ -871,8 +871,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let x2 = if (q and 1) == 0: c.x else: c.x + r
     let z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     let z2 = if (q and 2) == 0: c.z else: c.z + r
-    let bottom = c.y - ScanBelow
-    let box = &"{x1},{bottom},{z1},{x2},{c.y + 3},{z2}"
+    # The host returns an empty scan for a box crossing the dimension boundary.
+    let
+      bottom = max(-64, c.y - ScanBelow)
+      top = min(319, c.y + 3)
+      box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of rdCheckChests:

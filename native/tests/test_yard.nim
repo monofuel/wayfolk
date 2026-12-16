@@ -1,8 +1,8 @@
 ## A broad two-layer pit has no solid cardinal neighbors at its center.
 
 import
-  std/tables,
-  bot/[types, yard]
+  std/[options, strutils, tables],
+  bot/[roads, types, yard]
 
 proc basin(): BotTask =
   ## Build a surveyed yard with a 5 by 3 depression and an intact rim.
@@ -42,3 +42,13 @@ for marker in ["oak_wall_sign", "stone_stairs", "ladder", "water", "farmland", "
   task.tidyBlocks[(0,70,0)] = marker
   task.planTidyHoles()
   doAssert task.roadCells.len == 0
+
+block lowerWorld:
+  let view = ActorView(y: -58, tick: 1)
+  var
+    task: BotTask
+    input: ActorInput
+    query: Option[BotQueryReq]
+  task.startTidyBase(view, 6)
+  task.stepRoadOrFarm(view, input, query)
+  doAssert query.get().payload.split(',')[1] == "-64"
