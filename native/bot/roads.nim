@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, types, yard]
+  ./[cavity_light, nav, types, yard]
 
 const
   MaxRoadLength = 256
@@ -489,7 +489,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.message = "Yard survey unavailable."
       return
     if task.tidyTileIdx >= 8:
+      task.planCavityLights()
       planTidyHoles(task)
+      if task.nextCavity(view): return
       if task.roadCells.len == 0:
         finishRoadOrFarm(task)
       else:
@@ -815,6 +817,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       inc task.roadTorchesPlaced
     advanceFarmTorch(task, view)
 
+  of rdCavityCheck, rdCavityPlace, rdCavityVerify:
+    task.cavityReply(view,reply)
   of rdTidySupport:
     if supportedFill(task.targetPos, reply):
       task.roadPhase = rdTidyFill
@@ -1118,6 +1122,8 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y + 1, "z": p.z, "item": "torch"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
+  of rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify:
+    task.stepCavity(view,input,outQuery)
   of rdTidySupport:
     let p = task.targetPos
     let box = &"{p.x},{p.y - 1},{p.z},{p.x},{p.y},{p.z}"

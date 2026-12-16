@@ -13,7 +13,7 @@ type
   Column = tuple[x, z: int]
   Survey = Table[BlockPos, string]
 
-proc ground(name: string): bool =
+proc ground*(name: string): bool =
   ## Only full, stable floor blocks can support a repair.
   name in ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium",
     "stone", "cobblestone", "cobbled_deepslate", "deepslate", "andesite", "granite",
@@ -23,7 +23,7 @@ proc open(name: string): bool =
   ## Treat missing cells in a successful region response as air.
   name in ["", "air", "cave_air", "snow", "grass", "tall_grass", "fern"]
 
-proc protected(b: Survey, x, y, z: int): bool =
+proc protected*(b: Survey, x, y, z: int): bool =
   ## Preserve marked access, portal blocks and built stairs in and beside a depression.
   for (dx, dz) in Cardinal:
     for dy in -ScanBelow..2:

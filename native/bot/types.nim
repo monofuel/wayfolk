@@ -3,9 +3,9 @@
 import
   std/[math, options, strutils, tables],
   ../bridge,
-  ./materials
+  ./[materials, road_phases]
 
-export materials
+export materials, road_phases
 
 type
   BlockPos* = tuple[x, y, z: int]
@@ -212,16 +212,6 @@ type
   BoatPhase* = enum
     btCheckChests, btWalkChest, btWithdraw, btFindWater, btWalkShore,
     btPlaceBoat, btFindBoat, btBoardBoat, btSail, btDismount, btWalkLand
-
-  RoadPhase* = enum
-    rdLocateVillage, rdFarmSurvey, rdCheckChests, rdWalkChest, rdWithdraw,
-    rdFindWater, rdWalkWater, rdScoopWater,
-    rdScanGrass, rdWalkGrass, rdBreakGrass,
-    rdWalkCenter, rdDigCenter, rdPourWater,
-    rdWalkCell, rdInspectCol, rdShaveDirt, rdPlaceDirt, rdTillGround, rdPlantSeed,
-    rdFarmTorchWalk, rdFarmTorchPlace,
-    rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
-    rdTidyScan, rdTidySupport, rdTidyFill, rdTidyVerify
 
   UpkeepPhase* = enum
     ukReadIngredients, ukReadLabels, ukScanOpenDoors, ukCheckGear,

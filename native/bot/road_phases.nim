@@ -1,0 +1,13 @@
+## Phases shared by the road, farm and yard task drivers.
+
+type
+  RoadPhase* = enum
+    rdLocateVillage, rdFarmSurvey, rdCheckChests, rdWalkChest, rdWithdraw,
+    rdFindWater, rdWalkWater, rdScoopWater,
+    rdScanGrass, rdWalkGrass, rdBreakGrass,
+    rdWalkCenter, rdDigCenter, rdPourWater,
+    rdWalkCell, rdInspectCol, rdShaveDirt, rdPlaceDirt, rdTillGround, rdPlantSeed,
+    rdFarmTorchWalk, rdFarmTorchPlace,
+    rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
+    rdTidyScan, rdTidySupport, rdTidyFill, rdTidyVerify,
+    rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify

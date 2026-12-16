@@ -1,0 +1,149 @@
+## Relight walkable underground floors before another yard backfill pass.
+
+import
+  std/[algorithm, json, math, options, sets, strformat, strutils, tables],
+  ./[nav, types, yard]
+
+const
+  Directions = [(1,0), (-1,0), (0,1), (0,-1)]
+  Limit = 8
+
+proc passable(name: string): bool =
+  ## Require open head and foot space along the return walk.
+  name in ["", "air", "cave_air", "snow", "torch", "wall_torch", "grass", "fern"]
+
+proc walkable(task: BotTask, p: BlockPos): bool =
+  ## Exclude drops, water, and occupied cells. Stairs and slabs permit access only.
+  let
+    b = task.tidyBlocks.getOrDefault((p.x,p.y-1,p.z))
+    c = task.tidyCenter
+  abs(p.x-c.x) < task.tidyRadius and abs(p.z-c.z) < task.tidyRadius and
+    (ground(b) or b.endsWith("_slab") or b.endsWith("_stairs") or b.endsWith("_planks") or b == "dirt_path") and
+    passable(task.tidyBlocks.getOrDefault(p)) and passable(task.tidyBlocks.getOrDefault((p.x,p.y+1,p.z)))
+
+proc planCavityLights*(task: var BotTask) =
+  ## Follow reversible one-block steps, avoiding inaccessible caves through walls.
+  let c = task.tidyCenter
+  var
+    pending: seq[BlockPos]
+    seen: HashSet[BlockPos]
+    choices: seq[tuple[light, steps: int, pos: BlockPos]]
+    idx = 0
+  for y in c.y..c.y+1:
+    let start: BlockPos = (c.x,y,c.z)
+    if task.walkable(start):
+      pending.add start
+      seen.incl start
+      break
+  while idx < pending.len:
+    let p = pending[idx]
+    inc idx
+    let level = task.tidyLight.getOrDefault(p, -1)
+    if level in 0..7 and p.y <= c.y-2 and
+        ground(task.tidyBlocks.getOrDefault((p.x,p.y-1,p.z))) and
+        task.tidyBlocks.getOrDefault(p) == "" and not task.tidyBlocks.protected(p.x,p.y,p.z):
+      # Keep a torch out of the column that must itself be solid-filled.
+      for h in p.y+2..c.y:
+        if ground(task.tidyBlocks.getOrDefault((p.x,h,p.z))):
+          choices.add (level,idx,p)
+          break
+    for (dx,dz) in Directions:
+      for dy in [0,1,-1]:
+        let n: BlockPos = (p.x+dx,p.y+dy,p.z+dz)
+        if n in seen or not task.walkable(n): continue
+        let lower = if dy > 0: p else: n
+        if dy != 0 and not passable(task.tidyBlocks.getOrDefault((lower.x, lower.y+2, lower.z))): continue
+        seen.incl n
+        pending.add n
+  choices.sort()
+  task.lightSpots.setLen(0)
+  task.lightIdx = 0
+  for candidate in choices:
+    var close = false
+    for other in task.lightSpots:
+      let p = candidate.pos
+      if abs(p.x-other.x)+abs(p.y-other.y)+abs(p.z-other.z) <= 5: close = true
+    if not close: task.lightSpots.add candidate.pos
+    if task.lightSpots.len >= Limit: break
+
+proc nextCavity*(task: var BotTask, view: ActorView): bool =
+  ## Select a reachable dark floor without losing the survey origin.
+  if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") == 0: return false
+  let p = task.lightSpots[task.lightIdx]
+  inc task.lightIdx
+  task.targetPos = p
+  task.nav = initNav(p.x.float64+0.5, p.y.float64, p.z.float64+0.5, 1.2)
+  task.roadPhase = rdCavityWalk
+  task.status = &"lighting cavity at ({p.x}, {p.y}, {p.z})"
+  true
+
+proc completeCavity(task: var BotTask, view: ActorView) =
+  ## Report only observed lit targets. Resurvey before any later fill job.
+  if task.nextCavity(view): return
+  task.finished = true
+  task.ok = false
+  task.message = &"Verified light at {task.lightPlaced} of {task.lightSpots.len} dark floors. A new survey is needed before filling."
+
+proc unobstructed(view: ActorView, p: BlockPos, reply: string): bool =
+  ## Check the support and the sightline from the eye to the top of the floor.
+  if not supportedFill(p, reply): return false
+  var occupied: HashSet[BlockPos]
+  for row in reply.split(';'):
+    let f = row.split(',')
+    if not passable(f[3]):
+      occupied.incl (parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))
+  for i in 0..32:
+    let
+      t = i.float64 / 32
+      x = floor(view.x*(1-t) + (p.x.float64+0.5)*t).int
+      y = floor((view.y+EyeHeight)*(1-t) + (p.y.float64+0.05)*t).int
+      z = floor(view.z*(1-t) + (p.z.float64+0.5)*t).int
+    if (x,y,z) in occupied: return false
+  true
+
+proc cavityReply*(task: var BotTask, view: ActorView, reply: string) =
+  ## Ignore a successful placement unless the host also reports adequate light.
+  let p = task.targetPos
+  try:
+    case task.roadPhase
+    of rdCavityCheck:
+      if unobstructed(view,p,reply):
+        task.roadPhase = rdCavityPlace
+        return
+    of rdCavityPlace:
+      if parseJson(reply){"ok"}.getBool():
+        task.roadPhase = rdCavityVerify
+        return
+    of rdCavityVerify:
+      let f = reply.split(',')
+      if f.len == 4 and reply.startsWith(&"{p.x},{p.y},{p.z},") and parseInt(f[3]) in 8..15:
+        inc task.lightPlaced
+    else: discard
+  except ValueError: discard
+  task.completeCavity(view)
+
+proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
+    query: var Option[BotQueryReq]) =
+  ## Approach on foot and place a carried torch against a surveyed solid floor.
+  let
+    p = task.targetPos
+    x = floor(view.x).int
+    y = floor(view.y+EyeHeight).int
+    z = floor(view.z).int
+  case task.roadPhase
+  of rdCavityWalk:
+    if stepNav(view,task.nav,input,query):
+      task.roadPhase = rdCavityCheck
+    elif task.nav.failed:
+      task.completeCavity(view)
+  of rdCavityCheck:
+    let box = &"{min(p.x,x)},{min(p.y-1,y)},{min(p.z,z)},{max(p.x,x)},{max(p.y,y)},{max(p.z,z)}"
+    query = some(BotQueryReq(kind:"region", payload:box))
+  of rdCavityPlace:
+    aimAt(view,p.x.float64+0.5,p.y.float64,p.z.float64+0.5,input)
+    let req = %*{"action":"placeBlock","x":p.x,"y":p.y,"z":p.z,"item":"torch"}
+    query = some(BotQueryReq(kind:"interact", payload: $req))
+  of rdCavityVerify:
+    let xyz = &"{p.x},{p.y},{p.z}"
+    query = some(BotQueryReq(kind:"blockLightRegion", payload:xyz & "," & xyz))
+  else: discard

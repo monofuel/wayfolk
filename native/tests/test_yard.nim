@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  bot/[roads, types, yard]
+  bot/[cavity_light, roads, types, yard]
 
 proc basin(): BotTask =
   ## Build a surveyed yard with a 5 by 3 depression and an intact rim.
@@ -79,3 +79,37 @@ block lightScan:
   doAssert not task.acceptYardScan("blockLightRegion","0,68,0,16")
   doAssert task.acceptYardScan("blockLightRegion","0,68,0,8")
   doAssert task.tidyLight[(0,68,0)] == 8
+
+block cavern:
+  var task = BotTask(tidyCenter: (0,71,0), tidyRadius: 8)
+  for x in 0..6:
+    let y = max(68, 70-x)
+    task.tidyBlocks[(x,y,0)] = "stone"
+    if x >= 3:
+      task.tidyBlocks[(x,71,0)] = "stone"
+      task.tidyLight[(x,69,0)] = if x == 5: 0 else: 7
+  var inaccessible = task
+  inaccessible.tidyBlocks.del((2,68,0))
+  inaccessible.planCavityLights()
+  doAssert inaccessible.lightSpots.len == 0
+  var lit = task
+  for x in 3..6: lit.tidyLight[(x,69,0)] = 8
+  lit.planCavityLights()
+  doAssert lit.lightSpots.len == 0
+  task.planCavityLights()
+  doAssert task.lightSpots == @[(5,69,0)]
+  let actor = ActorView(x: 5.5, y: 69, z: 0.5, inventory: @[InvItem(item: "torch", count: 2)])
+  doAssert task.nextCavity(actor)
+  task.roadPhase = rdCavityCheck
+  var blocked = task
+  blocked.cavityReply(actor,"5,68,0,stone;5,69,0,chest")
+  doAssert blocked.finished and blocked.lightPlaced == 0
+  task.cavityReply(actor,"5,68,0,stone")
+  doAssert task.roadPhase == rdCavityPlace
+  task.cavityReply(actor,"""{"ok":true}""")
+  doAssert task.roadPhase == rdCavityVerify and task.lightPlaced == 0
+  var stillDark = task
+  stillDark.cavityReply(actor,"5,69,0,7")
+  doAssert stillDark.lightPlaced == 0
+  task.cavityReply(actor,"5,69,0,14")
+  doAssert task.finished and task.lightPlaced == 1
