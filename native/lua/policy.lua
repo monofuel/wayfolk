@@ -706,8 +706,12 @@ local function dispatchIdleChoice(choice, args)
     local diamondsTotal = bot.count("diamond") + (stock.diamond or 0)
     local enchTables = bot.count("enchanting_table") + (stock.enchanting_table or 0)
     if bkind == "nether_portal" and obsidianTotal < 10 then
+      cfg.failedUntil["build_building"] = tick + 6000
+      saveIdleCfg(cfg)
       log("idle: skipped build_building(nether_portal) — need 10 obsidian, have " .. tostring(obsidianTotal))
     elseif bkind == "enchanting_building" and enchTables < 1 and (obsidianTotal < 4 or diamondsTotal < 2) then
+      cfg.failedUntil["build_building"] = tick + 6000
+      saveIdleCfg(cfg)
       log("idle: skipped build_building(enchanting_building) — missing enchanting table/obsidian/diamonds")
     else
       if args.x and args.y and args.z then
@@ -874,6 +878,24 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
   local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
 
+  local function countWornArmorTiers()
+    local diam, ironPlus = 0, 0
+    local parts = {}
+    for _, slotKey in ipairs({ "head", "chest", "legs", "feet" }) do
+      local it = wornEquipment[slotKey]
+      if type(it) == "string" and it ~= "" then
+        parts[#parts + 1] = it
+        if it:find("^diamond_") or it:find("^netherite_") then
+          diam = diam + 1
+          ironPlus = ironPlus + 1
+        elseif it:find("^iron_") then
+          ironPlus = ironPlus + 1
+        end
+      end
+    end
+    return diam, ironPlus, (#parts > 0 and table.concat(parts, ", ") or "none")
+  end
+
   -- Proactive combat & tech progression at base: upgrade stone -> iron -> diamond sword, shield,
   -- diamond pickaxe, and armor via base_upkeep as soon as iron/diamonds are available.
   local hasIronOrBetterWep = (bot.count("netherite_sword") + bot.count("diamond_sword") + bot.count("iron_sword")
@@ -881,10 +903,13 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasShield = me.hasShieldOffhand or (bot.count("shield") > 0)
   local ironIngotTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0)
+  local diamArmorCount, ironArmorCount = countWornArmorTiers()
   local needsKitUpgrade = ((not hasIronOrBetterWep) and ironIngotTotal >= 2)
     or ((not hasShield) and ironIngotTotal >= 1)
     or ((not hasDiamondPick) and diamonds >= 3)
-  if needsKitUpgrade and ready("base_upkeep", 3600) then
+    or (diamArmorCount < 4 and diamonds >= 6)
+    or (ironArmorCount < 4 and ironIngotTotal >= 12)
+  if needsKitUpgrade and ready("base_upkeep", 1200) then
     return "base_upkeep", {}
   end
 
@@ -1009,19 +1034,42 @@ local function startIdleDecision(stock)
   for k, v in pairs(milestones) do if v then msDone[#msDone + 1] = tostring(k) end end
   table.sort(msDone)
   local msText = (#msDone > 0) and table.concat(msDone, ", ") or "none yet"
+  local obsidianTotal = bot.count("obsidian") + (idleLastStock.obsidian or 0)
+  local enchTablesTotal = bot.count("enchanting_table") + (idleLastStock.enchanting_table or 0)
+  local diamArmorPieces, ironArmorPieces = 0, 0
+  local wornParts = {}
+  for _, slotKey in ipairs({ "head", "chest", "legs", "feet" }) do
+    local it = wornEquipment[slotKey]
+    if type(it) == "string" and it ~= "" then
+      wornParts[#wornParts + 1] = it
+      if it:find("^diamond_") or it:find("^netherite_") then
+        diamArmorPieces = diamArmorPieces + 1
+        ironArmorPieces = ironArmorPieces + 1
+      elseif it:find("^iron_") then
+        ironArmorPieces = ironArmorPieces + 1
+      end
+    end
+  end
+  local wornArmorText = (#wornParts > 0) and table.concat(wornParts, ", ") or "none"
   local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasIronOrBetterSword = (bot.count("iron_sword") + bot.count("diamond_sword") + bot.count("netherite_sword")) > 0
+  local needsDiamondArmorUpgrade = (diamArmorPieces < 4 and diamondTotal >= 6)
+  local needsIronArmorUpgrade = (ironArmorPieces < 4 and ironTotal >= 12)
   local urgentGearUpgrade = ((not hasDiamondPick) and diamondTotal >= 3)
     or ((not hasIronOrBetterSword) and ironTotal >= 2)
+    or needsDiamondArmorUpgrade
+    or needsIronArmorUpgrade
   local nextGoal = "expand base landmarks or gather surplus resources"
   if rawIronTotal >= 6 then
     nextGoal = "smelt raw_iron into iron_ingot (smelt_item)"
-  elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) then
+  elseif needsDiamondArmorUpgrade then
+    nextGoal = "run base_upkeep to craft & equip diamond armor (chestplate/leggings/helmet/boots)"
+  elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) or needsIronArmorUpgrade then
     nextGoal = "run base_upkeep to craft & equip iron/diamond sword, diamond pickaxe, and armor"
   elseif (not milestones.stone_storage_hall) and (cobbleTotal + stoneBricksTotal) >= 96 then
     nextGoal = "expand base by building a stone_storage_hall (build_building)"
-  elseif hasIronPick and diamondTotal < 16 then
+  elseif hasIronPick and (diamondTotal < 16 or diamArmorPieces < 4) then
     nextGoal = "mine diamonds for diamond tools & armor (stockpile_resources name='diamond')"
   elseif ironTotal < 24 then
     nextGoal = "mine iron for armor & tools (stockpile_resources name='iron')"
@@ -1031,14 +1079,14 @@ local function startIdleDecision(stock)
 
   local context = string.format(
     "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
-    "Carried tools: %s. Completed base milestones: %s. NEXT SURVIVAL PROGRESSION PRIORITY: %s. " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Carried tools: %s. Worn armor: %s. Completed base milestones: %s. NEXT SURVIVAL PROGRESSION PRIORITY: %s. " ..
     "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
     "Actively advance survival progression (iron armor & sword -> stone_storage_hall -> diamonds & diamond tools/armor -> watchtower/enchanting/Nether!) rather than only strolling or doing tiny chores. " ..
     "Pick ONE concrete idle activity via game_action that advances progression, base expansion, or food/safety. Do NOT craft duplicate tools you already carry, do NOT craft fishing_rod when string<2, and do NOT smelt charcoal when coal>=48. Avoid repeating the exact same chore back-to-back.",
     me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
-    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, msText, nextGoal, projText, lmText, memText, chatText, villageText, histText
+    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    toolsText, wornArmorText, msText, nextGoal, projText, lmText, memText, chatText, villageText, histText
   )
   local key = "agent:idle:" .. tostring(tick)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
@@ -1077,6 +1125,16 @@ local function startIdleDecision(stock)
         -- wait until carrying torches
       elseif name == "village_road" and not (type(village) == "table" and village.x and village.z) then
         -- wait until a village coordinate is remembered
+      elseif name == "build_building" then
+        local bopts = { "stone_storage_hall", "watchtower", "large_house", "pasture" }
+        if enchTablesTotal >= 1 or (obsidianTotal >= 4 and diamondTotal >= 2) then
+          bopts[#bopts + 1] = "enchanting_building"
+        end
+        if obsidianTotal >= 10 then
+          bopts[#bopts + 1] = "nether_portal"
+        end
+        offered[name] = "Expand the base with a real survival structure on clear ground: " .. table.concat(bopts, ", ") .. ". Set building to the kind."
+        offeredNonRest = offeredNonRest + 1
       else
         offered[name] = desc
         offeredNonRest = offeredNonRest + 1
