@@ -77,7 +77,7 @@ proc isWallStructureBlock(b: string): bool =
           "sandstone", "deepslate", "glass", "glass_pane", "andesite", "diorite", "granite"]
 
 proc isCraterReplaceable(b: string): bool =
-  b in ["", "air", "cave_air", "void_air", "water", "flowing_water", "grass", "tall_grass", "fern", "snow"]
+  b in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "snow"]
 
 proc chooseSafeLureYaw(view: ActorView, wantX, wantZ: float64): float32 =
   ## Pick a walkable lure/kite heading using `safeDirMask` so we never sprint into lava or cliffs.
@@ -709,17 +709,16 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
               continue
             let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
             if not hasSupport: continue
-            # Also require at least one solid neighbor on the floor plane (surfY-1) within 3 blocks so we only patch craters.
-            var hasRim = false
-            for ox in -3 .. 3:
-              for oz in -3 .. 3:
-                if ox == 0 and oz == 0: continue
-                let nb = existing.getOrDefault((p.x + ox, surfY - 1, p.z + oz))
-                if nb != "" and not isCraterReplaceable(nb):
-                  hasRim = true
+            # Require an actual enclosed concave crater: solid floor rim at (surfY-1) in at least 3 of 4
+            # cardinal directions within 1..4 blocks (never mistake an elevated porch/terrace edge for a blast crater!).
+            var rimSides = 0
+            for (rdx, rdz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+              for step in 1 .. 4:
+                let nb = existing.getOrDefault((p.x + rdx * step, surfY - 1, p.z + rdz * step))
+                if nb != "" and not isCraterReplaceable(nb) and nb notin ["water", "flowing_water"]:
+                  inc rimSides
                   break
-              if hasRim: break
-            if not hasRim: continue
+            if rimSides < 3: continue
             queued[p] = true
             task.salvageCraterCells.add p
             craterSumX += p.x
@@ -730,10 +729,10 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
       let wallCenterX = if craterCount > 0: craterSumX div craterCount else: c.x
       let wallCenterZ = if craterCount > 0: craterSumZ div craterCount else: c.z
 
-      # Pass 2: ONLY detect and patch blown-out exterior wall breaches when an actual blast crater
-      # was observed (`craterCount > 0`)—never brick up open alleys or slab roads between buildings
+      # Pass 2: ONLY detect and patch blown-out exterior wall breaches when a genuine blast crater
+      # was observed (`craterCount >= 3`)—never brick up open alleys, yards, or slab roads between buildings
       # during routine item pickups! Strictly preserve doorways, slabs, paths, fences, and gates.
-      if craterCount > 0:
+      if craterCount >= 3:
         for y in surfY .. (surfY + 1):
           for dx in -5 .. 5:
             for dz in -5 .. 5:
