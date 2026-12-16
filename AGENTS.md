@@ -21,6 +21,19 @@ paused development or authorize new gameplay orders.
   assumption. For example, a wheat count should include wheat in two ordinary
   nearby loaded chests the bot has never seen, without changing either chest.
 
+## Fixes mean both the bot and the live world
+
+- When the user reports a bug or world defect, "fixed" requires **both**:
+  1. **Make the bot genuinely better:** run a 5 Whys on the root cause and fix
+     the bot so it prevents, detects, and repairs that class of defect itself.
+  2. **Fix it in the live world:** deploy the fix and have the bot actually
+     repair the broken state in survival on the active worlds (`wayfolk-server`
+     and `wayfolk-softmax`), then verify the actual live blocks/behavior.
+- Never tell the user an issue is fixed (or close a ticket) just because code
+  for *future* placements was pushed or a clean-world test passed. In a
+  persistent world, future-placement code leaves existing broken buildings,
+  holes, walls, portals, and rails untouched.
+
 ## Fix model behavior at the source
 
 - Let the configured LLM choose and call the tools for ordinary requests.
