@@ -72,6 +72,7 @@ local lastFarmReq = nil
 local lastRoadReq = nil
 local salvageCooldownTick = -999
 local lastCombatKillTick = -999
+local worldDifficulty = "normal"
 local sleepRetryPending = false
 local sleepClearRetries = 0
 local waterEscapeCooldownTick = -999
@@ -2344,6 +2345,9 @@ function on_query(id, reply)
     end
     return
   end
+  if type(reply.difficulty) == "string" and reply.difficulty ~= "" then
+    worldDifficulty = reply.difficulty
+  end
   if type(reply.equipment) == "table" then
     wornEquipment = {}
     for _, slotKey in ipairs({ "head", "chest", "legs", "feet", "offhand" }) do
@@ -2492,7 +2496,7 @@ function update()
         and me.hasValuableDrop and (me.dropCount or 0) >= 3 then
       salvageCooldownTick = tick
       idleTaskActive = false
-      bot.salvage_drops()
+      bot.salvage_drops(worldDifficulty ~= "peaceful")
       log("safety: interrupting " .. tostring(k) .. " to rescue spilled valuable items before despawn")
       return
     end
@@ -2518,7 +2522,7 @@ function update()
     if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
       salvageCooldownTick = tick
       idleTaskActive = true
-      bot.salvage_drops()
+      bot.salvage_drops(worldDifficulty ~= "peaceful")
       log("safety: rescuing spilled items on the ground before despawn")
       return
     end

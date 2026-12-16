@@ -440,9 +440,9 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
   of drClear:
     outQuery = some(BotQueryReq(kind: "clearLastDeath", payload: "", radius: 0))
 
-proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "") =
+proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "", repairCrater = true) =
   ## Sweep loose spilled items (e.g. from a creeper-destroyed chest) before 5-minute despawn,
-  ## store them in a surviving or newly crafted chest, and patch the blast crater floor.
+  ## store them in a surviving or newly crafted chest, and optionally patch the blast crater floor.
   var startInv = initTable[string, int]()
   for e in view.inventory:
     startInv[e.item] = startInv.getOrDefault(e.item) + e.count
@@ -458,6 +458,7 @@ proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "") =
     salvageCollected: 0,
     salvageFilled: 0,
     salvageCraftedChest: false,
+    salvageRepairCrater: repairCrater,
     salvageCenter: none(BlockPos),
     salvageCraterIdx: 0,
     pickupTicks: 0,
@@ -534,8 +535,8 @@ proc finishOrEquipSalvage(task: var BotTask, view: ActorView, msgOverride = "") 
   finishSalvageSummary(task, msgOverride)
 
 proc maybeBeginCraterRepair(task: var BotTask, view: ActorView) =
-  ## Transition into crater repair if we have a recorded blast center and carried filler blocks.
-  if task.salvageCenter.isSome and findCarriedCraterFiller(view) != "":
+  ## Transition into crater repair if enabled and we have a recorded blast center and carried filler blocks.
+  if task.salvageRepairCrater and task.salvageCenter.isSome and findCarriedCraterFiller(view) != "":
     task.salvageCraterCells.setLen(0)
     task.salvageCraterIdx = 0
     task.placeRetries = 0
@@ -654,7 +655,7 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
     if task.salvageItems.len > 0:
       let curItem = task.salvageItems[0]
       let reserve =
-        if task.salvageCenter.isNone: 0
+        if not task.salvageRepairCrater or task.salvageCenter.isNone: 0
         elif curItem in ["dirt", "cobblestone"]: 40
         elif curItem.endsWith("_planks"): 24
         else: 0
@@ -702,6 +703,18 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
             if task.targetChest.isSome and task.targetChest.get() == p: continue
             let cur = existing.getOrDefault(p)
             if not isCraterReplaceable(cur): continue
+            # Never fill under-floor crawlspaces, cellars, or building foundations where surface floor is solid.
+            let surfAt = existing.getOrDefault((p.x, surfY, p.z))
+            if surfAt != "" and not isCraterReplaceable(surfAt): continue
+            # Never pack blocks into staircases, doorways, ladders, or signed entries.
+            var nearArch = false
+            for (adx, adz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+              let ab = existing.getOrDefault((p.x + adx, p.y, p.z + adz))
+              if ab.endsWith("_stairs") or ab.endsWith("_door") or ab.endsWith("_sign") or
+                  ab.endsWith("_fence_gate") or ab == "ladder":
+                nearArch = true
+                break
+            if nearArch: continue
             let below: BlockPos = (p.x, p.y - 1, p.z)
             let belowB = existing.getOrDefault(below)
             if belowB.endsWith("_slab") or belowB.endsWith("_stairs") or belowB.endsWith("_fence") or
@@ -710,15 +723,22 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
             let hasSupport = (belowB != "" and not isCraterReplaceable(belowB)) or queued.getOrDefault(below)
             if not hasSupport: continue
             # Require an actual enclosed concave crater: solid floor rim at (surfY-1) in at least 3 of 4
-            # cardinal directions within 1..4 blocks (never mistake an elevated porch/terrace edge for a blast crater!).
+            # cardinal directions within 1..4 blocks, with at least 2 exposed floor rims (never mistake an
+            # elevated porch, stairwell, or walled interior crawlspace for a blast crater!).
             var rimSides = 0
+            var openFloorRims = 0
             for (rdx, rdz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
               for step in 1 .. 4:
-                let nb = existing.getOrDefault((p.x + rdx * step, surfY - 1, p.z + rdz * step))
+                let rx = p.x + rdx * step
+                let rz = p.z + rdz * step
+                let nb = existing.getOrDefault((rx, surfY - 1, rz))
                 if nb != "" and not isCraterReplaceable(nb) and nb notin ["water", "flowing_water"]:
                   inc rimSides
+                  let aboveRim = existing.getOrDefault((rx, surfY, rz))
+                  if aboveRim == "" or isCraterReplaceable(aboveRim):
+                    inc openFloorRims
                   break
-            if rimSides < 3: continue
+            if rimSides < 3 or openFloorRims < 2: continue
             queued[p] = true
             task.salvageCraterCells.add p
             craterSumX += p.x
@@ -1051,7 +1071,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     while task.salvageItems.len > 0:
       let item = task.salvageItems[0]
       let reserve =
-        if task.salvageCenter.isNone: 0
+        if not task.salvageRepairCrater or task.salvageCenter.isNone: 0
         elif item in ["dirt", "cobblestone"]: 40
         elif item.endsWith("_planks"): 24
         else: 0

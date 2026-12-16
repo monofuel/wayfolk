@@ -521,7 +521,7 @@ type
     deathSummary*: string
     salvagePhase*: SalvagePhase
     salvageCollected*, salvageFilled*, salvageSurfaceY*: int
-    salvageCraftedChest*: bool
+    salvageCraftedChest*, salvageRepairCrater*: bool
     salvageCenter*: Option[BlockPos]
     salvageCraterCells*: seq[BlockPos]
     salvageCraterIdx*: int
