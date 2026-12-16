@@ -439,45 +439,28 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         return
 
   # 3. Expand storage if any chest is getting full (>= 18 distinct types, >= 22 slots, or >= 1000 items) and
-  #    no mostly-empty unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood!
+  #    no mostly-empty unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood,
+  #    then scans real air floor cells via ukScanExpand so we never place onto an existing double-chest half!
   var hasSpareChest = false
   for c in task.chests:
     if c.labels.len == 0 and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
       hasSpareChest = true
       break
   if not hasSpareChest:
-    var expandTarget = none(BlockPos)
+    var fullChestPos = none(BlockPos)
     for i in 0 ..< task.chests.len:
       var total = 0
       for _, cnt in task.chests[i].items: total += cnt
-      if task.chests[i].items.len >= 18 or estChestUsedSlots(task.chests[i]) >= 22 or total >= 1000:
-        let p = task.chests[i].pos
-        # Try direct neighbors (avoiding triple-chests along an already-doubled axis) then 2-block-spaced spots.
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)]:
-          let cand: BlockPos = (p.x + dx, p.y, p.z + dz)
-          if cand in task.skippedTrees: continue
-          var occupied = false
-          var adjChests = 0
-          for oc in task.chests:
-            if oc.pos == cand:
-              occupied = true
-              break
-            if oc.pos.y == cand.y and abs(oc.pos.x - cand.x) + abs(oc.pos.z - cand.z) == 1:
-              inc adjChests
-          if occupied: continue
-          # Never try to place a chest touching 2+ existing chests (Minecraft blocks triple-chests / corner merges).
-          if abs(dx) + abs(dz) == 1 and adjChests >= 2: continue
-          expandTarget = some(cand)
-          break
-        if expandTarget.isSome: break
-    if expandTarget.isSome:
-      let ep = expandTarget.get()
+      if (task.chests[i].items.len >= 18 or estChestUsedSlots(task.chests[i]) >= 22 or total >= 1000) and
+          task.chests[i].pos notin task.skippedTrees:
+        fullChestPos = some(task.chests[i].pos)
+        break
+    if fullChestPos.isSome:
+      let fp = fullChestPos.get()
       if view.countCarried("chest") > 0:
-        task.skippedTrees.add ep
-        task.targetPos = ep
-        task.nav = initNav(ep.x.float64 + 0.5, ep.y.float64, ep.z.float64 + 0.5, 3.2)
-        task.status = &"expanding chest storage at {ep.x}, {ep.y}, {ep.z}"
-        task.upkeepPhase = ukWalkExpand
+        task.targetChest = some(fp)
+        task.status = "scanning for an open floor spot to place expansion chest"
+        task.upkeepPhase = ukScanExpand
         return
       elif not task.upkeepExpandChecked:
         task.upkeepExpandChecked = true
@@ -1269,10 +1252,75 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.placeRetries = 0
       planUpkeepStep(task, view)
 
+  of ukScanExpand:
+    if task.targetChest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let fp = task.targetChest.get()
+    if fp notin task.skippedTrees:
+      task.skippedTrees.add fp
+    var blocks: Table[BlockPos, string]
+    if not reply.startsWith("error:") and reply.len > 0:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len == 4:
+          try:
+            blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+          except ValueError:
+            discard
+    var bestCand = none(BlockPos)
+    var bestScore = 1e9
+    for dx in -3 .. 3:
+      for dz in -3 .. 3:
+        if dx == 0 and dz == 0: continue
+        let cand: BlockPos = (fp.x + dx, fp.y, fp.z + dz)
+        if cand in task.skippedTrees: continue
+        let cur = blocks.getOrDefault(cand)
+        if cur notin ["", "air", "cave_air"]: continue
+        let above = blocks.getOrDefault((cand.x, cand.y + 1, cand.z))
+        if above notin ["", "air", "cave_air"]: continue
+        let below = blocks.getOrDefault((cand.x, cand.y - 1, cand.z))
+        if below in ["", "air", "cave_air", "water", "flowing_water", "lava", "flowing_lava", "farmland", "chest", "trapped_chest"] or
+            below.endsWith("_slab") or below.endsWith("_stairs") or below.endsWith("_door"):
+          continue
+        var nearDoor = false
+        var adjChests = 0
+        var touchesDouble = false
+        for (ndx, ndz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+          let nbPos: BlockPos = (cand.x + ndx, cand.y, cand.z + ndz)
+          let nb = blocks.getOrDefault(nbPos)
+          if "_door" in nb:
+            nearDoor = true
+            break
+          if nb in ["chest", "trapped_chest"]:
+            inc adjChests
+            for (ddx, ddz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+              let nb2 = blocks.getOrDefault((nbPos.x + ddx, nbPos.y, nbPos.z + ddz))
+              if nb2 in ["chest", "trapped_chest"]:
+                touchesDouble = true
+                break
+        if nearDoor or adjChests >= 2 or touchesDouble: continue
+        let sc = float64(abs(dx) + abs(dz)) + (if adjChests == 1: 0.25 else: 0.0)
+        if sc < bestScore:
+          bestScore = sc
+          bestCand = some(cand)
+    if bestCand.isSome:
+      let ep = bestCand.get()
+      task.skippedTrees.add ep
+      task.targetPos = ep
+      task.nav = initNav(ep.x.float64 + 0.5, ep.y.float64, ep.z.float64 + 0.5, 3.2)
+      task.status = &"expanding chest storage at {ep.x}, {ep.y}, {ep.z}"
+      task.upkeepPhase = ukWalkExpand
+    else:
+      planUpkeepStep(task, view)
+
   of ukPlaceChest:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       task.upkeepDoneNotes.add &"expanded chest storage at ({task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z})"
+      let sIdx = task.skippedTrees.find(task.targetPos)
+      if sIdx >= 0:
+        task.skippedTrees.delete(sIdx)
       task.chests.add ChestInfo(pos: task.targetPos, items: initTable[string, int](), labels: @[])
       task.upkeepStashSkipped.setLen(0)
     planUpkeepStep(task, view)
@@ -1489,6 +1537,14 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action": "sign", "x": p.x, "y": p.y, "z": p.z,
       "lines": [task.upkeepLabel, "", "", ""]}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of ukScanExpand:
+    if task.targetChest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let fp = task.targetChest.get()
+    let box = &"{fp.x - 4},{fp.y - 1},{fp.z - 4},{fp.x + 4},{fp.y + 1},{fp.z + 4}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of ukWalkExpand:
     let p = task.targetPos

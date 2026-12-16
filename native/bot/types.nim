@@ -225,7 +225,7 @@ type
     ukWalkDropoff, ukTakeDropoff, ukWalkSortChest, ukDepositSort,
     ukWalkWithdrawSign, ukWithdrawSign, ukFindTable, ukWalkTable, ukCraftSign,
     ukWalkLabel, ukPlaceSign, ukWriteSign,
-    ukWalkExpand, ukPlaceChest, ukCraftTool, ukEquipGear, ukEquipShieldGear,
+    ukScanExpand, ukWalkExpand, ukPlaceChest, ukCraftTool, ukEquipGear, ukEquipShieldGear,
     ukWalkCloseDoor, ukCloseDoor
 
   NetherPhase* = enum
