@@ -1,0 +1,65 @@
+## Exercise darkness, supplies, placement failures and measured recovery on the mining entry path.
+
+import
+  std/[options, tables],
+  bot/[mining, types]
+
+let
+  ids = {"torch":1'i32, "stick":2'i32, "spruce_planks":3'i32}.toTable()
+  view = ActorView(tick: 1, x: 2.5, y: 8, z: 1.5, onGround: true,
+    inventory: @[InvItem(item: "torch", count: 6)])
+
+proc sample(task: var BotTask, actor: ActorView): string =
+  ## Return the next actual request, asserting no concurrent excavation.
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepMiningResource(actor, input, query, ids)
+  doAssert not input.mine
+  if query.isSome: result = query.get().kind
+
+for phase in [mnShaftCheck, mnShaftDig, mnBranchScan, mnReturnSurface, mnMine]:
+  for ascending in [false, true]:
+    var task = BotTask(kind: tkMineResource, minePhase: phase, deadlineTick: 100,
+      mineWaypoints: @[(3,9,1)], mineAscending: ascending)
+    doAssert task.sample(view) == "survival"
+    task.handleMineReply(view, "survival", """{"blockLight":2,"light":15}""")
+    doAssert task.sample(view) == "region"
+    var badFloor = task
+    badFloor.handleMineReply(view, "region", "2,7,1,water")
+    doAssert badFloor.minePhase == mnReturnSurface and badFloor.mineLight.phase == mlRetreat
+    task.handleMineReply(view, "region", "2,7,1,stone")
+    doAssert task.sample(view) == "interact"
+    var refusal = task
+    refusal.handleMineReply(view, "interact", """{"ok":false}""")
+    doAssert refusal.mineLight.phase == mlRetreat
+    task.handleMineReply(view, "interact", """{"ok":true}""")
+    doAssert task.sample(view) == "survival"
+    var dark = task
+    dark.handleMineReply(view, "survival", """{"blockLight":0}""")
+    doAssert dark.mineLight.phase == mlRetreat
+    task.handleMineReply(view, "survival", """{"blockLight":14}""")
+    doAssert task.minePhase == phase and task.mineLight.phase == mlReady
+    var moved = view
+    moved.x += 1
+    doAssert task.sample(moved) == "survival"
+
+block supplies:
+  var
+    actor = view
+    task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, deadlineTick: 100)
+  actor.inventory = @[]
+  doAssert task.sample(actor) == "survival"
+  task.handleMineReply(actor, "survival", """{"blockLight":0}""")
+  var exhausted = task
+  discard exhausted.sample(actor)
+  doAssert exhausted.finished and not exhausted.ok
+  actor.inventory = @[InvItem(item:"coal", count:1), InvItem(item:"spruce_log", count:1)]
+  for item in ["spruce_planks","stick","torch"]:
+    var
+      input = neutralInput(0,0)
+      query: Option[BotQueryReq]
+    task.stepMiningResource(actor, input, query, ids)
+    doAssert input.craft and input.craftItem == ids[item] and query.isNone
+    actor.inventory.add InvItem(item:item, count:4)
+  doAssert task.sample(actor) == "region"

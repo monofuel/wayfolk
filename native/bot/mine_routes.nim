@@ -96,3 +96,15 @@ proc readMineSign*(task: var BotTask, reply: string) =
       task.blockedMine("The remembered mine marker is no longer visible.")
     else:
       task.minePhase = mnScan
+
+proc transitionToSurfaceReturn*(task: var BotTask, view: ActorView, reason = "") =
+  ## Climb back up saved shaft waypoints to the surface entrance, then deposit in a chest.
+  if task.mineWaypoints.len > 0:
+    let wp = task.mineWaypoints[^1]
+    task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
+    task.minePhase = mnReturnSurface
+    task.chopTicks = 0
+    task.status = if reason != "": reason else: &"climbing back up with {task.mineGained} {task.mineDropItem}"
+  else:
+    task.minePhase = mnFindChestOut
+    task.status = &"depositing {task.mineGained} {task.mineDropItem}"

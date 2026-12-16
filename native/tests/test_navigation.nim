@@ -100,5 +100,9 @@ block miningPickaxeAndAscent:
   stepMiningResource(ascTask, deepView, ascIn, ascQ, emptyItems)
   doAssert ascTask.mineAscending and ascTask.minePhase == mnShaftCheck,
     "bare-hand emergency ascent must stay ascending underground"
+  doAssert ascQ.isSome and ascQ.get().kind == "survival"
+  handleMineReply(ascTask, deepView, "survival", """{"blockLight":8}""")
+  ascQ = none(BotQueryReq)
+  stepMiningResource(ascTask, deepView, ascIn, ascQ, emptyItems)
   doAssert ascQ.isSome and ascQ.get().kind == "region",
     "bare-hand emergency ascent must scan the next ascending shaft step"

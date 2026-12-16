@@ -6,7 +6,9 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_routes, nav, types]
+  ./[mine_light, mine_routes, nav, types]
+
+export mine_routes.transitionToSurfaceReturn
 
 proc resolveMineTarget*(raw: string): tuple[blocks: seq[string], dropItem: string,
     needsPick: bool, minTier: int, targetY: int, underground: bool] =
@@ -180,20 +182,9 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
     replyRecipient: recipient
   )
 
-proc transitionToSurfaceReturn*(task: var BotTask, view: ActorView, reason = "") =
-  ## Climb back up saved shaft waypoints to the surface entrance, then deposit in a chest.
-  if task.mineWaypoints.len > 0:
-    let wp = task.mineWaypoints[^1]
-    task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
-    task.minePhase = mnReturnSurface
-    task.chopTicks = 0
-    task.status = if reason != "": reason else: &"climbing back up with {task.mineGained} {task.mineDropItem}"
-  else:
-    task.minePhase = mnFindChestOut
-    task.status = &"depositing {task.mineGained} {task.mineDropItem}"
-
 proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active mining job.
+  if task.acceptLightReply(view, kind, reply): return
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
@@ -496,10 +487,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let take = min(64 - torchHave, avail)
             task.withdrawQueue.add (c.pos, "torch", take)
             torchHave += take
-      if torchHave < 8:
+      if torchHave < 64:
         let coalAvail = view.countCarried("charcoal") + view.countCarried("coal")
         let sticksAvail = view.countCarried("stick") + (if task.craftQueue.len > 0: 4 else: 0)
-        let batches = min(4, min(coalAvail, sticksAvail))
+        let batches = min((64 - torchHave) div 4, min(coalAvail, sticksAvail))
         if batches > 0:
           task.craftQueue.add ("torch", batches)
 
@@ -1212,14 +1203,6 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.mineBypassSteps = 2
     task.minePhase = mnShaftCheck
 
-  of mnShaftTorch:
-    task.mineLastTorchPos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
-    task.minePhase = mnShaftCheck
-
-  of mnCaveTorch:
-    task.mineLastTorchPos = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
-    task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
-
   of mnShaftDropJunk:
     task.minePhase = mnShaftCheck
 
@@ -1362,6 +1345,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       &"Couldn't find enough {task.mineDropItem} before stopping."
     return
   if task.waitingQueryId != 0: return
+  if task.needsLight(view, input, outQuery, itemIds): return
 
   case task.minePhase
   of mnCheckChests:
@@ -1558,25 +1542,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       transitionToSurfaceReturn(task, view)
     else:
       inc task.candidateIdx
-      let needCaveTorch = task.mineUnderground and view.countCarried("torch") > 0 and (
-        task.mineLastTorchPos.isNone or
-        dist2(view.x, view.z, task.mineLastTorchPos.get().x.float64 + 0.5, task.mineLastTorchPos.get().z.float64 + 0.5) >= 5.5
-      )
-      if needCaveTorch:
-        task.minePhase = mnCaveTorch
-      else:
-        task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
-
-  of mnCaveTorch:
-    let tx = floor(view.x).int
-    let ty = floor(view.y).int
-    let tz = floor(view.z).int
-    if view.countCarried("torch") <= 0:
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
-      return
-    aimAt(view, tx.float64 + 0.5, ty.float64 + 0.1, tz.float64 + 0.5, input)
-    let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": "torch"}
-    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of mnFindMineSign:
     outQuery = some(BotQueryReq(kind: "findBlocks", payload: task.signPattern(), radius: 48))
@@ -1830,8 +1796,6 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       elif estimatedSlotsUsed(view) >= 28 and pickShaftJunk(view, task.mineDropItem) != "":
         # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
         task.minePhase = mnShaftDropJunk
-      elif (task.mineSteps == 1 or task.mineSteps mod 6 == 0) and view.countCarried("torch") > 0:
-        task.minePhase = mnShaftTorch
       elif (curPos.y <= task.mineTargetY + 6 or "cobweb" in task.mineBlocks) and task.mineSteps mod 3 == 0:
         task.mineScanIdx = 0
         task.minePhase = mnBranchScan
@@ -1859,17 +1823,6 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         transitionToSurfaceReturn(task, view, "tunnel blocked — climbing back up")
       else:
         task.minePhase = mnShaftCheck
-
-  of mnShaftTorch:
-    let tx = floor(view.x).int
-    let ty = floor(view.y).int
-    let tz = floor(view.z).int
-    if view.countCarried("torch") <= 0:
-      task.minePhase = mnShaftCheck
-      return
-    aimAt(view, tx.float64 + 0.5, ty.float64 + 0.1, tz.float64 + 0.5, input)
-    let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": "torch"}
-    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of mnShaftDropJunk:
     let junk = pickShaftJunk(view, task.mineDropItem)

@@ -18,3 +18,19 @@ proc isBuildingBlock*(name: string): bool =
     "crafting_table", "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
     "torch", "wall_torch", "lantern", "soul_lantern", "bookshelf", "ladder", "campfire",
     "anvil", "enchanting_table", "brewing_stand", "iron_bars"]
+
+proc isSalvageValuable*(item: string): bool =
+  ## True when a loose dropped item on the ground is valuable gear, ore, storage, or station loot
+  ## that must be rescued immediately (e.g. after a creeper destroys a chest) before 5-minute despawn.
+  item in ["diamond", "diamond_block", "emerald", "emerald_block", "netherite_ingot", "netherite_scrap",
+    "netherite_block", "ancient_debris", "iron_ingot", "iron_block", "raw_iron", "gold_ingot",
+    "gold_block", "raw_gold", "copper_ingot", "lapis_lazuli", "redstone", "coal", "charcoal",
+    "chest", "trapped_chest", "barrel", "ender_chest", "crafting_table", "furnace", "blast_furnace",
+    "smoker", "enchanting_table", "anvil", "smithing_table", "brewing_stand", "beacon",
+    "enchanted_book", "totem_of_undying", "elytra", "ender_pearl", "ender_eye", "blaze_rod",
+    "golden_apple", "enchanted_golden_apple", "saddle", "name_tag", "bucket", "water_bucket",
+    "lava_bucket", "flint_and_steel", "shield", "bow", "crossbow", "trident", "fishing_rod", "shears"] or
+    item.endsWith("_pickaxe") or item.endsWith("_axe") or item.endsWith("_shovel") or
+    item.endsWith("_sword") or item.endsWith("_hoe") or item.endsWith("_helmet") or
+    item.endsWith("_chestplate") or item.endsWith("_leggings") or item.endsWith("_boots") or
+    item.endsWith("_shulker_box") or item.endsWith("shulker_box")
