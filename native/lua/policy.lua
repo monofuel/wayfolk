@@ -903,7 +903,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   if rawIron >= 6 and ready("smelt_item", 1800) then
     return "smelt_item", { name = "iron_ingot", count = math.min(16, rawIron) }
   end
-  if (hasIronPick or ironIngots >= 3) and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
+  if (hasIronPick or ironIngotTotal >= 3) and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
     return "stockpile_resources", { name = "diamond" }
   end
   if (ironTotal < 32 or diamonds < 24 or coalTotal < 16) and ready("stockpile_resources", 4800) then
