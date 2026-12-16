@@ -79,7 +79,7 @@ proc answerKind*(query: string): WorldReplyKind =
   of "useHeld": wrHeldUse
   of "attackEntity": wrAttack
   of "chooseName": wrName
-  of "findBlocks", "region": wrBlockScan
+  of "findBlocks", "region", "blockLightRegion": wrBlockScan
   else: wrLegacy
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =

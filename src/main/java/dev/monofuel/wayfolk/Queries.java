@@ -41,7 +41,9 @@ public final class Queries {
                 if (folk != null && q.getKind().equals("findBlocks")) {
                     result = BlockDiscovery.find(folk, q.getName(), (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("region")) {
-                    result = region(folk, q.getName());
+                    result = region(folk, q.getName(), false);
+                } else if (folk != null && q.getKind().equals("blockLightRegion")) {
+                    result = region(folk, q.getName(), true);
                 } else if (folk != null && q.getKind().equals("recipe")) {
                     result = recipe(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("path")) {
@@ -435,9 +437,10 @@ public final class Queries {
 
     /**
      * Every non-air block in a box ("x1,y1,z1,x2,y2,z2", at most 16 per side)
-     * as "x,y,z,name;...". Only loaded chunks are read.
+     * as "x,y,z,name;...". Light surveys instead report "x,y,z,level" for every
+     * cell including air, excluding sky light. Only loaded chunks are read.
      */
-    static String region(FolkPlayer folk, String box) {
+    static String region(FolkPlayer folk, String box, boolean lightOnly) {
         String[] p = box.split(",");
         if (p.length != 6) {
             return "";
@@ -467,14 +470,16 @@ public final class Queries {
                 if (!level.hasChunkAt(cursor.set(x, y1, z))) return "error: chunk unavailable";
                 for (int y = y1; y <= y2; y++) {
                     var state = level.getBlockState(cursor.set(x, y, z));
-                    if (state.isAir()) {
+                    if (!lightOnly && state.isAir()) {
                         continue;
                     }
                     if (out.length() > 0) {
                         out.append(';');
                     }
                     out.append(x).append(',').append(y).append(',').append(z).append(',')
-                        .append(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+                        .append(lightOnly ? Integer.toString(level.getBrightness(
+                            net.minecraft.world.level.LightLayer.BLOCK, cursor))
+                            : BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
                 }
             }
         }

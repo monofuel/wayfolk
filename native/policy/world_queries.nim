@@ -47,7 +47,7 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
   L.pushinteger(id)
   1
 
-proc luaRegion(L: PState): cint {.cdecl.} =
+proc requestBox(L: PState, kind: string): cint =
   ## query.region(x1, y1, z1, x2, y2, z2) -> request id (at most 16x16x16).
   if worldRequests.len >= 64:
     raise newException(ValueError, "too many queued region queries")
@@ -66,10 +66,18 @@ proc luaRegion(L: PState): cint {.cdecl.} =
     high: BlockPosition(x: x2.int, y: y2.int, z: z2.int)
   )
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "region", payload: QueryPayload(shape: regionBox, region: box))
+    worldRequests.add QueryReq(id: id, folk: cur.name, kind: kind, payload: QueryPayload(shape: regionBox, region: box))
     outstanding[id] = AwaitedQuery(folk: cur.name, response: wrBlockScan)
   L.pushinteger(id)
   1
+
+proc luaRegion(L: PState): cint {.cdecl.} =
+  ## Read non-air blocks only.
+  requestBox(L, "region")
+
+proc luaBlockLightRegion(L: PState): cint {.cdecl.} =
+  ## Read block light values, including air and excluding sunlight, in the same compact rows.
+  requestBox(L, "blockLightRegion")
 
 proc enqueueInteraction(L: PState, kind: string, payload: QueryPayload, radius = 0): cint =
   ## Queue a bounded world request from Lua without blocking the game tick.
@@ -172,6 +180,7 @@ proc registerQueries*(L: PState) =
   L.createtable(0, 14)
   L.setFn("findBlocks", luaFindBlocks)
   L.setFn("region", luaRegion)
+  L.setFn("blockLightRegion", luaBlockLightRegion)
   L.setFn("inspect", luaInspect)
   L.setFn("chestDestinations", luaChestDestinations)
   L.setFn("craftIngredients", luaCraftIngredients)
