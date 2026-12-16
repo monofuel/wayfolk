@@ -932,7 +932,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     # While ascending, route horizontally around overhead aquifers BEFORE ever carving into wet rock
     # (prevents drowning inside flooded underground caves!). Only ignore water when already submerged
     # or after horizontal aquifer-bypass retries are exhausted.
-    let escapeFlood = task.mineAscending and (view.inWater or view.headInWater)
+    let escapeFlood = task.mineAscending and (view.inWater or view.headInWater or task.mineShaftRetries >= 16)
     var hazard = (not task.mineAscending and ny < -58) or
       (descending and task.mineLastDirX == -task.mineDirX and task.mineLastDirZ == -task.mineDirZ)
     for dx in -1..1:
@@ -1868,8 +1868,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if task.targetChest.isNone:
       if task.mineDropItem == "surface":
         task.finished = true
-        task.ok = true
-        task.message = "Made it back up to the surface."
+        task.ok = floor(view.y).int >= 62
+        task.message = if task.ok: "Made it back up to the surface." else: "Stopped climbing toward the surface."
         return
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       task.finished = true
@@ -1884,8 +1884,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     elif task.nav.failed:
       if task.mineDropItem == "surface":
         task.finished = true
-        task.ok = true
-        task.message = "Made it back up to the surface."
+        task.ok = floor(view.y).int >= 62
+        task.message = if task.ok: "Made it back up to the surface." else: "Stopped climbing toward the surface."
         return
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       task.finished = true
