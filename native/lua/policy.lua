@@ -1082,7 +1082,7 @@ local function startIdleDecision(stock)
     "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Carried tools: %s. Worn armor: %s. Completed base milestones: %s. NEXT SURVIVAL PROGRESSION PRIORITY: %s. " ..
     "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
-    "Actively advance survival progression (iron armor & sword -> stone_storage_hall -> diamonds & diamond tools/armor -> watchtower/enchanting/Nether!) rather than only strolling or doing tiny chores. " ..
+    "Actively advance survival progression (iron armor & sword -> stone_storage_hall -> diamonds & diamond tools/armor -> base expansion & landmarks) rather than only strolling or doing tiny chores. " ..
     "Pick ONE concrete idle activity via game_action that advances progression, base expansion, or food/safety. Do NOT craft duplicate tools you already carry, do NOT craft fishing_rod when string<2, and do NOT smelt charcoal when coal>=48. Avoid repeating the exact same chore back-to-back.",
     me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
@@ -1150,6 +1150,18 @@ local function startIdleDecision(stock)
   local upkeepLast = cfg.lastRun["base_upkeep"]
   local inventoryFull = (type(inventory) == "table" and #inventory >= 30)
   if (urgentGearUpgrade or inventoryFull) and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
+    if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local hdx = cfg.home.x - (me.x or cfg.home.x)
+      local hdz = cfg.home.z - (me.z or cfg.home.z)
+      if math.sqrt(hdx * hdx + hdz * hdz) > 16.0 and not me.nonOverworld then
+        idleTaskActive = true
+        idleCurrentChoice = "return_home"
+        idleLastActivityTick = tick
+        bot.goto_pos(cfg.home.x, cfg.home.y or -999, cfg.home.z, 4.0)
+        log("idle: walking back to base home before base_upkeep")
+        return
+      end
+    end
     log(inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory & expand storage"
       or "idle: prioritizing base_upkeep for immediate tool/armor upgrade")
     dispatchIdleChoice("base_upkeep", {})
@@ -2245,6 +2257,14 @@ function on_task_done(kind, ok, message)
     local finishedChoice = idleCurrentChoice
     idleTaskActive = false
     idleCurrentChoice = nil
+    if kind == "tkBaseUpkeep" or finishedChoice == "base_upkeep" then
+      local cfg = getIdleCfg()
+      cfg.lastRun["base_upkeep"] = tick
+      if type(message) == "string" and message:lower():find("everything looks in good shape", 1, true) then
+        cfg.failedUntil["base_upkeep"] = tick + 6000
+      end
+      saveIdleCfg(cfg)
+    end
     if not ok and finishedChoice then
       local cfg = getIdleCfg()
       cfg.failedUntil[finishedChoice] = tick + 6000
