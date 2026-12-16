@@ -1145,11 +1145,13 @@ local function startIdleDecision(stock)
     offered.rest = IDLE_ACTIONS.rest
   end
   local humanActiveRecently = (tick - idleLastHumanChatTick < 6000) or (players and #players > 0)
-  -- Don't leave urgent Diamond/Iron tool & armor upgrades to an LLM coin-flip when supplies are ready at base!
+  -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
   local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
   local upkeepLast = cfg.lastRun["base_upkeep"]
-  if urgentGearUpgrade and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
-    log("idle: prioritizing base_upkeep for immediate tool/armor upgrade")
+  local inventoryFull = (type(inventory) == "table" and #inventory >= 30)
+  if (urgentGearUpgrade or inventoryFull) and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
+    log(inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory & expand storage"
+      or "idle: prioritizing base_upkeep for immediate tool/armor upgrade")
     dispatchIdleChoice("base_upkeep", {})
     return
   end

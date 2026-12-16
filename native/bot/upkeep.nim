@@ -418,21 +418,104 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepPhase = ukFindTable
         return
 
-  # 2. Expand storage if any chest has >= 20 distinct item types or >= 1000 total items and we carry a chest.
-  if view.countCarried("chest") > 0:
+  # 3. Expand storage if any chest is getting full (>= 18 distinct types or >= 1000 items) and no mostly-empty
+  #    unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood if not carrying one!
+  var hasSpareChest = false
+  for c in task.chests:
+    if c.labels.len == 0 and c.items.len <= 8:
+      hasSpareChest = true
+      break
+  if not hasSpareChest:
+    var expandTarget = none(BlockPos)
     for i in 0 ..< task.chests.len:
       var total = 0
       for _, cnt in task.chests[i].items: total += cnt
       if task.chests[i].items.len >= 18 or total >= 1000:
         let p = task.chests[i].pos
-        let expandPos: BlockPos = (p.x + 1, p.y, p.z)
-        if expandPos in task.skippedTrees: continue
-        task.skippedTrees.add expandPos
-        task.targetPos = expandPos
-        task.nav = initNav(expandPos.x.float64 + 0.5, expandPos.y.float64, expandPos.z.float64 + 0.5, 3.2)
-        task.status = &"expanding chest storage at {expandPos.x}, {expandPos.y}, {expandPos.z}"
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+          let cand: BlockPos = (p.x + dx, p.y, p.z + dz)
+          if cand in task.skippedTrees: continue
+          var occupied = false
+          for oc in task.chests:
+            if oc.pos == cand:
+              occupied = true
+              break
+          if not occupied:
+            expandTarget = some(cand)
+            break
+        if expandTarget.isSome: break
+    if expandTarget.isSome:
+      let ep = expandTarget.get()
+      if view.countCarried("chest") > 0:
+        task.skippedTrees.add ep
+        task.targetPos = ep
+        task.nav = initNav(ep.x.float64 + 0.5, ep.y.float64, ep.z.float64 + 0.5, 3.2)
+        task.status = &"expanding chest storage at {ep.x}, {ep.y}, {ep.z}"
         task.upkeepPhase = ukWalkExpand
         return
+      elif not task.upkeepExpandChecked:
+        task.upkeepExpandChecked = true
+        task.withdrawQueue.setLen(0)
+        task.craftQueue.setLen(0)
+        for c in task.chests:
+          if c.items.getOrDefault("chest") > 0:
+            task.withdrawQueue.add (c.pos, "chest", 1)
+            break
+        if task.withdrawQueue.len > 0:
+          let w = task.withdrawQueue[0]
+          task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+          task.status = "fetching a spare chest to expand base storage"
+          task.upkeepPhase = ukWalkWithdrawSign
+          return
+        # Otherwise craft 1 chest (8 planks) from carried or chest wood.
+        const expandWoods = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
+        for wood in expandWoods:
+          let planks = wood & "_planks"
+          let logs = wood & "_log"
+          var havePlanks = view.countCarried(planks)
+          var haveLogs = view.countCarried(logs)
+          var chestPlanks = 0
+          var chestLogs = 0
+          for c in task.chests:
+            chestPlanks += c.items.getOrDefault(planks)
+            chestLogs += c.items.getOrDefault(logs)
+          if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < 8:
+            continue
+          var remPlanks = max(0, 8 - havePlanks)
+          if remPlanks > 0:
+            for c in task.chests:
+              if remPlanks <= 0: break
+              let avail = c.items.getOrDefault(planks)
+              if avail > 0:
+                let take = min(remPlanks, avail)
+                task.withdrawQueue.add (c.pos, planks, take)
+                havePlanks += take
+                remPlanks -= take
+          let planksNeededFromLogs = max(0, 8 - havePlanks)
+          let logsNeeded = (planksNeededFromLogs + 3) div 4
+          var remLogs = max(0, logsNeeded - haveLogs)
+          if remLogs > 0:
+            for c in task.chests:
+              if remLogs <= 0: break
+              let avail = c.items.getOrDefault(logs)
+              if avail > 0:
+                let take = min(remLogs, avail)
+                task.withdrawQueue.add (c.pos, logs, take)
+                haveLogs += take
+                remLogs -= take
+          for _ in 0 ..< logsNeeded:
+            task.craftQueue.add (planks, 4)
+          task.craftQueue.add ("chest", 1)
+          task.tablePos = none(BlockPos)
+          if task.withdrawQueue.len > 0:
+            let w = task.withdrawQueue[0]
+            task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+            task.status = &"fetching {w.item} to craft an expansion chest"
+            task.upkeepPhase = ukWalkWithdrawSign
+          else:
+            task.status = "finding crafting table to craft an expansion chest"
+            task.upkeepPhase = ukFindTable
+          return
 
   # 4. Replenish pickaxe if none carried and none in chests, using carried cobblestone/iron + sticks.
   var totalPicks = 0
@@ -804,6 +887,12 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         excess = total
       elif item == "wooden_pickaxe" and hasIronPlusPick:
         excess = total
+      elif item == "iron_pickaxe":
+        let hasDiamondPick = view.countCarried("diamond_pickaxe") > 0 or view.countCarried("netherite_pickaxe") > 0
+        if hasDiamondPick:
+          excess = total
+        elif total > 1:
+          excess = total - 1
       elif item in ["wooden_sword", "golden_sword", "stone_sword"] and bestSwordTier >= 3:
         excess = total
       elif item == "iron_sword" and bestSwordTier >= 4:
@@ -1155,6 +1244,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       task.upkeepDoneNotes.add &"expanded chest storage at ({task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z})"
+      task.chests.add ChestInfo(pos: task.targetPos, items: initTable[string, int](), labels: @[])
+      task.upkeepStashSkipped.setLen(0)
     planUpkeepStep(task, view)
 
   else:
