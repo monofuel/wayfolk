@@ -12,33 +12,37 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   for entry in view.inventory:
     have[entry.item] = have.getOrDefault(entry.item) + entry.count
 
-  # Also see if any ordinary chest holds planks or logs of another wood species so we adapt seamlessly.
+  # Pick the most abundant wood species across carried inventory + ordinary chests so we never chop 120 logs
+  # of oak/birch while stuck trying to fulfill a blueprint with a 2-plank scrap of another species!
   let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:")
-  if have.getOrDefault(task.woodPrefix & "_planks") == 0 and have.getOrDefault(task.woodPrefix & "_log") == 0:
-    var adapted = false
+  if not isCustomBp:
+    var woodEquiv = initTable[string, int]()
+    for item, count in have:
+      if count <= 0: continue
+      if item.endsWith("_planks"):
+        let p = item[0 ..< item.len - "_planks".len]
+        woodEquiv[p] = woodEquiv.getOrDefault(p) + count
+      elif item.endsWith("_log"):
+        let p = item[0 ..< item.len - "_log".len]
+        woodEquiv[p] = woodEquiv.getOrDefault(p) + count * 4
     for c in task.chests:
       for item, count in c.items:
-        if item.endsWith("_planks") and count >= 8:
-          let prefix = item[0 ..< item.len - "_planks".len]
-          if prefix != task.woodPrefix:
-            task.woodPrefix = prefix
-            if not isCustomBp:
-              task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, prefix), task.buildFacing)
-            adapted = true
-            break
-      if adapted: break
-    if not adapted:
-      for c in task.chests:
-        for item, count in c.items:
-          if item.endsWith("_log") and count >= 2:
-            let prefix = item[0 ..< item.len - "_log".len]
-            if prefix != task.woodPrefix:
-              task.woodPrefix = prefix
-              if not isCustomBp:
-                task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, prefix), task.buildFacing)
-              adapted = true
-              break
-        if adapted: break
+        if count <= 0: continue
+        if item.endsWith("_planks"):
+          let p = item[0 ..< item.len - "_planks".len]
+          woodEquiv[p] = woodEquiv.getOrDefault(p) + count
+        elif item.endsWith("_log"):
+          let p = item[0 ..< item.len - "_log".len]
+          woodEquiv[p] = woodEquiv.getOrDefault(p) + count * 4
+    var bestWood = task.woodPrefix
+    var bestEquiv = woodEquiv.getOrDefault(task.woodPrefix)
+    for p, qty in woodEquiv:
+      if qty > bestEquiv:
+        bestEquiv = qty
+        bestWood = p
+    if bestWood != task.woodPrefix and bestEquiv >= 8:
+      task.woodPrefix = bestWood
+      task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, bestWood), task.buildFacing)
 
   # Adapt stone_bricks -> cobblestone when chests/inventory hold plenty of raw cobblestone
   # but lack smelted stone_bricks, so survival stone halls/walls/towers build solid instead of skeletal.

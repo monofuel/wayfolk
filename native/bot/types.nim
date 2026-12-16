@@ -695,14 +695,23 @@ proc findAnySapling*(view: ActorView): string =
   ""
 
 proc findAnyWoodPrefix*(view: ActorView): string =
-  ## Detect a wood species prefix (e.g. "spruce") from carried planks or logs, defaulting to "oak".
+  ## Detect the most abundant wood species prefix (e.g. "oak", "spruce") in plank-equivalents, defaulting to "oak".
+  var totals = initTable[string, int]()
   for entry in view.inventory:
+    if entry.count <= 0: continue
     if entry.item.endsWith("_planks"):
-      return entry.item[0 ..< entry.item.len - "_planks".len]
-  for entry in view.inventory:
-    if entry.item.endsWith("_log"):
-      return entry.item[0 ..< entry.item.len - "_log".len]
-  "oak"
+      let p = entry.item[0 ..< entry.item.len - "_planks".len]
+      totals[p] = totals.getOrDefault(p) + entry.count
+    elif entry.item.endsWith("_log"):
+      let p = entry.item[0 ..< entry.item.len - "_log".len]
+      totals[p] = totals.getOrDefault(p) + entry.count * 4
+  var best = ""
+  var bestQty = 0
+  for p, qty in totals:
+    if qty > bestQty:
+      bestQty = qty
+      best = p
+  if best != "": best else: "oak"
 
 proc dist3*(ax, ay, az, bx, by, bz: float64): float64 =
   ## Euclidean distance between two 3D world points.
