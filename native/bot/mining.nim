@@ -968,10 +968,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               hazard = true
               break
     if hazard:
-      if task.targetPos != (0, 0, 0) and task.targetPos notin task.skippedTrees and
+      if task.targetPos != (0, 0, 0) and
           dist3(view.x, view.y, view.z, task.targetPos.x.float64 + 0.5, task.targetPos.y.float64 + 0.5, task.targetPos.z.float64 + 0.5) <= 8.0:
-        # Don't keep oscillating toward a vein immediately behind lava/water — skip it and find another!
-        task.skippedTrees.add task.targetPos
+        # Don't keep oscillating toward a vein immediately behind lava/water — skip AND clear it!
+        if task.targetPos notin task.skippedTrees:
+          task.skippedTrees.add task.targetPos
+        task.targetPos = (0, 0, 0)
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
       task.mineDirZ = oldX
