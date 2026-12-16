@@ -65,7 +65,7 @@ proc needsLight*(task: var BotTask, view: ActorView, input: var ActorInput,
   ## Before a new step, verify light or suspend the original phase to provide it.
   if task.mineLight.phase == mlRetreat: return false
   if task.minePhase notin {mnShaftCheck, mnShaftDig, mnShaftStep, mnBranchScan, mnReturnSurface} and
-      not (task.minePhase in {mnWalk, mnMine} and task.mineWaypoints.len > 0): return false
+      not (task.minePhase in {mnWalk, mnMine} and (task.mineUnderground or task.mineWaypoints.len > 0)): return false
   if task.minePhase == mnReturnSurface and task.mineWaypoints.len == 0: return false
   let p = view.feet
   if task.mineLight.pos != some(p):

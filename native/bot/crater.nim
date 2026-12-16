@@ -102,10 +102,10 @@ proc planCrater*(task: var BotTask, view: ActorView, reply: string) =
     let wallCenterX = if craterCount > 0: craterSumX div craterCount else: c.x
     let wallCenterZ = if craterCount > 0: craterSumZ div craterCount else: c.z
 
-    # Pass 2: ONLY detect and patch blown-out exterior wall breaches when a genuine blast crater
-    # was observed (`craterCount >= 3`)—never brick up open alleys, yards, or slab roads between buildings
-    # during routine item pickups! Strictly preserve doorways, slabs, paths, fences, and gates.
-    if craterCount >= 3:
+    # A small explosion can strip the bottom wall course with only two floor
+    # hits. Require a surviving wall directly above and a roof on just one side
+    # for these small impacts, so walking lanes and full door openings stay open.
+    if craterCount >= 2:
       for y in surfY .. (surfY + 1):
         for dx in -5 .. 5:
           for dz in -5 .. 5:
@@ -156,6 +156,13 @@ proc planCrater*(task: var BotTask, view: ActorView, reply: string) =
             let zSpan = ((adjLeftZ and farRightZ) or (farLeftZ and adjRightZ)) and notInteriorZ and
               not (hasWallCol(p.x - 1, p.z) and hasWallCol(p.x + 1, p.z))
             if not (xSpan or zSpan): continue
+            if craterCount == 2:
+              if y != surfY or abs(p.x - wallCenterX) > 2 or abs(p.z - wallCenterZ) > 2: continue
+              if not isWallStructureBlock(existing.getOrDefault((p.x, y+1, p.z))): continue
+              let
+                roofX = hasRoofAbove(p.x-1, p.z) xor hasRoofAbove(p.x+1, p.z)
+                roofZ = hasRoofAbove(p.x, p.z-1) xor hasRoofAbove(p.x, p.z+1)
+              if not ((xSpan and roofZ) or (zSpan and roofX)): continue
             queued[p] = true
             task.salvageCraterCells.add p
 

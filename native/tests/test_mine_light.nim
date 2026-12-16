@@ -63,3 +63,10 @@ block supplies:
     doAssert input.craft and input.craftItem == ids[item] and query.isNone
     actor.inventory.add InvItem(item:item, count:4)
   doAssert task.sample(actor) == "region"
+
+block exposedVein:
+  # Directly visible cave ore bypasses staircase discovery entirely.
+  var task = BotTask(kind: tkMineResource, minePhase: mnWalk, mineUnderground: true, deadlineTick: 100)
+  doAssert task.sample(view) == "survival"
+  task.handleMineReply(view, "survival", """{"blockLight":0}""")
+  doAssert task.sample(view) == "region"
