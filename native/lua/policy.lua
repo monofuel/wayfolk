@@ -2423,6 +2423,26 @@ end
 function update()
   if botSpawnTick == nil then
     botSpawnTick = tick
+    -- Server tick resets to 0 on restart while SQLite memory persists; clear stale pre-restart
+    -- cooldowns/lockouts so bots are never locked out of mining/building/crafting for hours after reboot!
+    local cfg = getIdleCfg()
+    local pruned = 0
+    for k, v in pairs(cfg.lastRun) do
+      if type(v) ~= "number" or v > tick then
+        cfg.lastRun[k] = nil
+        pruned = pruned + 1
+      end
+    end
+    for k, v in pairs(cfg.failedUntil) do
+      if type(v) ~= "number" or v > tick + 24000 then
+        cfg.failedUntil[k] = nil
+        pruned = pruned + 1
+      end
+    end
+    if pruned > 0 then
+      saveIdleCfg(cfg)
+      log("idle: cleared " .. tostring(pruned) .. " stale pre-restart cooldown/lockout entries")
+    end
   end
   if idleLastActivityTick == nil then
     idleLastActivityTick = tick
