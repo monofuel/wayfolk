@@ -2771,10 +2771,17 @@ function update()
     end
   end
 
-  -- Expire a stalled LLM idle decision after ~30s so idle never wedges.
+  -- Expire a stalled LLM idle decision after ~30s and fall back to deterministic survival idle so
+  -- the bot never sits frozen when the LLM router is busy or temporarily offline.
   if idleDecisionKey ~= nil and (tick - idleDecisionSentTick >= 600) then
     idleDecisionKey = nil
     idleLastActivityTick = tick
+    local t = bot.task()
+    if (not t or not t.active or t.kind == "tkNone") and not actionInFlight then
+      local choice, args = pickFallbackIdle(idleLastStock or {}, {}, {})
+      log("idle: LLM decision timed out — falling back to " .. tostring(choice))
+      dispatchIdleChoice(choice, args)
+    end
   end
 
   -- Gentle social glance toward a nearby human player while resting (persona-flavored cadence).
