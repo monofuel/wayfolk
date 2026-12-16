@@ -653,6 +653,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     else:
       let wantCobble = if task.roadIsVillage: min(192, task.roadCells.len) else: min(64, task.roadCells.len)
       pullWanted("cobblestone", wantCobble)
+      pullWanted("dirt", min(32, task.roadCells.len))
       if findCarriedShovel(view) < 0:
         let beforeSh = task.withdrawQueue.len
         for sh in ["netherite_shovel", "diamond_shovel", "iron_shovel", "stone_shovel", "wooden_shovel"]:
@@ -780,7 +781,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     let p = task.roadCells[task.roadIdx]
     var colBlocks = initTable[int, string]()
-    var nearDoorOrSlab = false
+    var nearDoor = false
     if not reply.startsWith("error:"):
       for entry in reply.split(';'):
         let parts = entry.split(',')
@@ -793,8 +794,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             if bx == p.x and bz == p.z:
               colBlocks[by] = bn
             elif abs(bx - p.x) <= 1 and abs(bz - p.z) <= 1 and
-                (bn.endsWith("_door") or bn.endsWith("_fence_gate") or bn.endsWith("_slab")):
-              nearDoorOrSlab = true
+                (bn.endsWith("_door") or bn.endsWith("_fence_gate")):
+              nearDoor = true
           except ValueError:
             discard
     # Locate the top solid ground Y near the farm plane (or bot elevation for roads).
@@ -848,7 +849,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if isProtectedRoadCell(surf) or isProtectedRoadCell(above):
         advanceRoadCell(task, view)
         return
-      if nearDoorOrSlab:
+      if nearDoor:
         advanceRoadCell(task, view)
         return
       task.targetPos = (p.x, groundY, p.z)
@@ -859,6 +860,11 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.roadPhase = rdPlaceCobble
         else:
           advanceRoadCell(task, view)
+      elif groundY == cy - 2 and isAirOrPlant(above) and isAirOrPlant(colBlocks.getOrDefault(groundY + 2)) and
+          view.countCarried("dirt") > 0:
+        # Level minor 1-block potholes along the 3-wide road flush with grade, then flatten to dirt_path.
+        task.targetPos = (p.x, groundY + 1, p.z)
+        task.roadPhase = rdPlaceDirt
       elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above):
         task.roadPhase = rdFlattenPath
       elif view.countCarried("cobblestone") <= 0 and findCarriedShovel(view) < 0:
@@ -869,7 +875,13 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of rdPlaceDirt:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
-      task.roadPhase = rdTillGround
+      if task.roadIsFarm:
+        task.roadPhase = rdTillGround
+      elif findCarriedShovel(view) >= 0:
+        task.roadPhase = rdFlattenPath
+      else:
+        inc task.roadPlaced
+        advanceRoadCell(task, view)
     else:
       advanceRoadCell(task, view)
 

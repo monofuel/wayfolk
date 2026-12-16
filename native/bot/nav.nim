@@ -314,6 +314,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     nav.lastTargetZ = nav.targetZ
     nav.bestDist = 1e18
     nav.noProgressTicks = 0
+    nav.repathRetries = 0
   let dGoal = if anyY: dHoriz else: dist3(view.x, view.y, view.z, nav.targetX, nav.targetY, nav.targetZ)
   if nav.bestDist <= 0.0 or dGoal < nav.bestDist - 0.45:
     nav.bestDist = dGoal

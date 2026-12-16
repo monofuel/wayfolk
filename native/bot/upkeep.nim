@@ -1315,19 +1315,29 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if view.selectedSlot != slot:
       input.selectSlot = slot.int8
       return
-    # Aim directly at the vertical face of the chest facing signPos while sneaking so vanilla places a WallSignBlock.
-    let fx = cp.x.float64 + 0.5 + (sp.x - cp.x).float64 * 0.48
-    let fy = cp.y.float64 + 0.5
-    let fz = cp.z.float64 + 0.5 + (sp.z - cp.z).float64 * 0.48
+    # Step clear if our own hitbox overlaps the target wall-sign cell so placement isn't blocked.
+    if dist2(view.x, view.z, sp.x.float64 + 0.5, sp.z.float64 + 0.5) < 0.85:
+      aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.44, cp.z.float64 + 0.5, input)
+      input.forward = -0.6'f32
+      input.sneak = true
+      inc task.placeRetries
+      if task.placeRetries > 16:
+        planUpkeepStep(task, view)
+      return
+    # Aim directly at the vertical face of the chest (chest hitbox extends 0.4375 from center, height 0.875)
+    # while sneaking for at least 2 ticks so vanilla attaches a WallSignBlock cleanly to the chest face
+    # instead of missing onto the floor as a backwards StandingSignBlock.
+    let fx = cp.x.float64 + 0.5 + (sp.x - cp.x).float64 * 0.4375
+    let fy = cp.y.float64 + 0.44
+    let fz = cp.z.float64 + 0.5 + (sp.z - cp.z).float64 * 0.4375
     aimAt(view, fx, fy, fz, input)
     input.sneak = true
-    if view.hasLook and view.look == cp:
+    inc task.placeRetries
+    if task.placeRetries >= 2 and view.hasLook and view.look == cp:
       input.use = true
       task.upkeepPhase = ukWriteSign
-    elif task.placeRetries > 8:
+    elif task.placeRetries > 14:
       task.upkeepPhase = ukWriteSign
-    else:
-      inc task.placeRetries
 
   of ukWriteSign:
     let p = task.targetPos

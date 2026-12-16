@@ -955,6 +955,18 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               not (task.mineAscending and by < 50):
             hazard = true
             break
+    # Near the surface during ascent, also scan 4..7 blocks overhead across the 5x5 footprint so we
+    # sidestep horizontally BEFORE breaking up through a base building floor, road, or farm yard!
+    if not hazard and task.mineAscending and by >= 50:
+      for dx in -2..2:
+        if hazard: break
+        for dz in -2..2:
+          if hazard: break
+          for dy in 4..7:
+            let b = blocks.getOrDefault((nx + dx, ny + dy, nz + dz))
+            if isShaftBuildingHazard(b):
+              hazard = true
+              break
     if hazard:
       if task.targetPos != (0, 0, 0) and task.targetPos notin task.skippedTrees and
           dist3(view.x, view.y, view.z, task.targetPos.x.float64 + 0.5, task.targetPos.y.float64 + 0.5, task.targetPos.z.float64 + 0.5) <= 8.0:
