@@ -2204,13 +2204,21 @@ function on_task_done(kind, ok, message)
         local dirs = { { 12, 0 }, { 0, 12 }, { -12, 0 }, { 0, -12 } }
         local d = dirs[rot + 1]
         local cfg = getIdleCfg()
-        if navStuckFails >= 5 and type(cfg.home) == "table" and cfg.home.y and sy < cfg.home.y - 3 then
+        if navStuckFails >= 5 then
           navStuckFails = 0
-          idleTaskActive = true
-          idleCurrentChoice = "escape_surface"
-          bot.mine_resource("surface", 1)
-          log("stuck-watchdog: trapped below base elevation — climbing out toward surface")
-          return
+          if type(cfg.home) == "table" and cfg.home.y and sy < cfg.home.y - 3 then
+            idleTaskActive = true
+            idleCurrentChoice = "escape_surface"
+            bot.mine_resource("surface", 1)
+            log("stuck-watchdog: trapped below base elevation — climbing out toward surface")
+            return
+          elseif (not bot.near_structure()) and (not me.nonOverworld) then
+            idleTaskActive = true
+            idleCurrentChoice = "escape_pit"
+            bot.escape_pit()
+            log("stuck-watchdog: trapped in natural pit/cave away from base — carving stair step out")
+            return
+          end
         end
         idleTaskActive = true
         idleCurrentChoice = "return_home"
