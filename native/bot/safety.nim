@@ -397,30 +397,47 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action": "closeDoor", "x": dp.x, "y": dp.y, "z": dp.z}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
+proc isNaturalPitBlock(name: string): bool =
+  ## Natural terrain blocks safe to carve when escaping a pit or ravine (never player buildings).
+  name in [
+    "dirt", "grass_block", "coarse_dirt", "rooted_dirt", "podzol", "mycelium",
+    "gravel", "sand", "red_sand", "clay", "snow_block", "snow", "mud",
+    "stone", "andesite", "diorite", "granite", "deepslate", "tuff", "calcite",
+    "sandstone", "red_sandstone", "netherrack", "cobblestone"
+  ]
+
 proc startEscapePit*(task: var BotTask, view: ActorView, recipient = "") =
-  ## Carve a 1-block natural stair step out of a >=2-block-deep pit and hop up onto the ledge.
+  ## Carve a natural stair step out of a >=2-block-deep pit (1x1 or wider natural well/ravine) and climb onto the ledge.
   let fx = floor(view.x).int
   let fy = floor(view.y).int
   let fz = floor(view.z).int
+  const cardDirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+  let hasDir = view.pitEscapeDx != 0 or view.pitEscapeDz != 0
+  let fallbackDir = cardDirs[int((view.tick div 60) mod 4)]
+  let escDx = if hasDir: view.pitEscapeDx else: fallbackDir[0]
+  let escDz = if hasDir: view.pitEscapeDz else: fallbackDir[1]
   task = BotTask(
     kind: tkEscapePit,
     status: "climbing out of a pit",
     startedTick: view.tick,
-    deadlineTick: view.tick + 260,
-    targetPos: (fx + view.pitEscapeDx, fy + 1, fz + view.pitEscapeDz),
-    origin: (view.pitEscapeDx, fy, view.pitEscapeDz),
+    deadlineTick: view.tick + (if view.inPit: 260 else: 420),
+    targetPos: (fx + escDx, fy + 1, fz + escDz),
+    origin: (escDx, fy, escDz),
+    mineSteps: (if view.inPit: 1 else: 0),
     chopTicks: 0,
     replyRecipient: recipient
   )
 
 proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
   ## Advance pit escape by one tick: mine natural blocking step blocks (dy=1, dy=2), then jump onto the surface rim.
+  let fyNow = floor(view.y).int
+  let escaped = (task.mineSteps == 1 and not view.inPit) or (task.mineSteps == 0 and fyNow >= task.origin.y + 2)
   if view.tick >= task.deadlineTick:
     task.finished = true
-    task.ok = not view.inPit
-    task.message = if not view.inPit: "Climbed out of the pit." else: "Could not climb out of this pit."
+    task.ok = escaped or fyNow > task.origin.y
+    task.message = if task.ok: "Climbed out of the pit." else: "Could not climb out of this pit."
     return
-  if not view.inPit:
+  if escaped:
     # Step onto the carved ledge and continue one more step in the escape direction so we clear the pit rim.
     let stepDx = if task.origin.x != 0 or task.origin.z != 0: task.origin.x else: 0
     let stepDz = if task.origin.x != 0 or task.origin.z != 0: task.origin.z else: 0
@@ -439,19 +456,21 @@ proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
     task.message = "Climbed out of the pit."
     return
 
-  if task.targetPos == (0, 0, 0) or (view.pitEscapeDx == 0 and view.pitEscapeDz == 0):
+  let escDx = if view.pitEscapeDx != 0 or view.pitEscapeDz != 0: view.pitEscapeDx else: task.origin.x
+  let escDz = if view.pitEscapeDx != 0 or view.pitEscapeDz != 0: view.pitEscapeDz else: task.origin.z
+  if escDx == 0 and escDz == 0:
     task.finished = true
     task.ok = false
     task.message = "No natural pit wall to carve a step."
     return
 
   let fx = floor(view.x).int
-  let fy = floor(view.y).int
+  let fy = fyNow
   let fz = floor(view.z).int
   # Alternate targeting dy=1 and dy=2 on the escape wall so both body and headroom clear cleanly.
-  let targetY = if (task.chopTicks div 25) mod 2 == 0: fy + 1 else: fy + 2
-  let tx = fx + view.pitEscapeDx
-  let tz = fz + view.pitEscapeDz
+  let targetY = if (task.chopTicks div 20) mod 2 == 0: fy + 1 else: fy + 2
+  let tx = fx + escDx
+  let tz = fz + escDz
   task.targetPos = (tx, fy + 1, tz)
   aimAt(view, tx.float64 + 0.5, targetY.float64 + 0.5, tz.float64 + 0.5, input)
   let softBlock = view.hasLook and view.lookBlock in ["dirt", "grass_block", "coarse_dirt", "podzol", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
@@ -468,5 +487,11 @@ proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
     input.swapFrom = toolSlot.int8
     input.swapTo = 0
   inc task.chopTicks
-  if view.hasLook and view.lookBlock != "air":
+  if view.hasLook and isNaturalPitBlock(view.lookBlock) and
+      dist3(view.x, view.y + EyeHeight, view.z, view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5) <= 4.2:
     input.mine = true
+  else:
+    # Step forward and hop up onto the carved natural stair step!
+    input.forward = 1.0'f32
+    if view.onGround:
+      input.jump = true
