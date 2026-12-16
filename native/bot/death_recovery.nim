@@ -140,7 +140,7 @@ proc hasRemainingDeathDrops(task: BotTask, view: ActorView): bool =
   ## True when any unskipped dropped item remains near `deathPos`.
   let p = task.deathPos
   for d in view.drops:
-    if abs(d.y - view.y) > 3.5: continue
+    if abs(d.y - view.y) > 7.5: continue
     if dist2(d.x, d.z, p.x.float64 + 0.5, p.z.float64 + 0.5) > 9.5: continue
     let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
     if dp notin task.clearCells:
@@ -278,9 +278,13 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       task.status = "sweeping dropped equipment"
       task.deathPhase = drSweep
     elif task.nav.failed:
-      if task.deathRetries < 2:
+      if task.deathRetries == 0:
+        # Retry targeting the surface / water surface above `(p.x, p.z)` (items dropped underwater float up!).
         inc task.deathRetries
-        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 2.2)
+        task.nav = initNav(p.x.float64 + 0.5, -999.0, p.z.float64 + 0.5, 3.0)
+      elif task.deathRetries == 1:
+        inc task.deathRetries
+        task.nav = initNav(p.x.float64 + 0.5, -999.0, p.z.float64 + 0.5, 5.0)
       else:
         task.deathSummary = &"Could not reach the death site at ({p.x}, {p.y}, {p.z}) to recover dropped gear."
         task.deathPhase = drClear
@@ -369,7 +373,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
     var bestScore = 15.0
     let p = task.deathPos
     for d in view.drops:
-      if abs(d.y - view.y) > 3.5: continue
+      if abs(d.y - view.y) > 7.5: continue
       if dist2(d.x, d.z, p.x.float64 + 0.5, p.z.float64 + 0.5) > 9.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       if dp in task.clearCells: continue

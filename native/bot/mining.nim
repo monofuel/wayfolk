@@ -901,8 +901,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let by = floor(view.y).int
     let bz = floor(view.z).int
     if task.mineAscending:
-      # Stop ascending once we reach dry surface elevation with open sky (not cave_air) above.
-      var openSky = (not view.inWater) and by >= 64
+      # Stop ascending once we reach dry surface elevation (by >= 64) OR open surface water (by >= 61,
+      # head above water) with open sky (not cave_air) above so we swim to shore instead of digging in a swamp.
+      var openSky = ((not view.inWater) and by >= 64) or (view.inWater and (not view.headInWater) and by >= 61)
       if openSky:
         for dy in 1..8:
           let ab = blocks.getOrDefault((bx, by + dy, bz))
@@ -920,6 +921,54 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.minePhase = mnFindChestOut
         task.status = &"back on surface — finding chest for {task.mineDropItem}"
         return
+      # Anti-drowning reflex: if submerged while ascending, check the column straight above our head FIRST!
+      # If there's open water/air all the way to breathable air, swim straight up immediately instead of
+      # digging a sideways staircase underwater. If only 1-2 ceiling blocks separate us from water/air above,
+      # punch ONLY those overhead blocks while standing on the floor (5x faster than floating!).
+      if view.headInWater:
+        var roofBlocks: seq[BlockPos]
+        var foundAirAbove = false
+        var blockedByDeepRock = false
+        for dy in 2..8:
+          let upPos: BlockPos = (bx, by + dy, bz)
+          let ub = blocks.getOrDefault(upPos)
+          if isAirLike(ub) and ub != "cave_air":
+            foundAirAbove = true
+            break
+          elif isWaterFluid(ub):
+            continue
+          elif ub == "bedrock" or isLavaFluid(ub):
+            blockedByDeepRock = true
+            break
+          else:
+            if roofBlocks.len < 2:
+              roofBlocks.add upPos
+            else:
+              blockedByDeepRock = true
+              break
+        if foundAirAbove and not blockedByDeepRock:
+          task.clearCells.setLen(0)
+          task.clearIdx = 0
+          task.chopTicks = 0
+          for selfPos in [(bx, by + 1, bz), (bx, by, bz)]:
+            let sb = blocks.getOrDefault(selfPos)
+            if not isAirLike(sb) and not isWaterFluid(sb):
+              task.clearCells.add selfPos
+          for rp in roofBlocks:
+            if rp notin task.clearCells:
+              task.clearCells.add rp
+          if task.clearCells.len == 0:
+            let surfY = min(63, by + 4)
+            task.mineNextPos = (bx, surfY, bz)
+            task.nav = initNav(bx.float64 + 0.5, surfY.float64, bz.float64 + 0.5, 0.8)
+            task.minePhase = mnShaftStep
+            task.status = &"swimming straight up to breathe (from Y={by})"
+            return
+          else:
+            task.mineNextPos = (bx, by + 2, bz)
+            task.minePhase = mnShaftDig
+            task.status = &"punching straight up through ceiling for air (Y={by})"
+            return
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
     let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
     let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
@@ -932,7 +981,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     # While ascending, route horizontally around overhead aquifers BEFORE ever carving into wet rock
     # (prevents drowning inside flooded underground caves!). Only ignore water when already submerged
     # or after horizontal aquifer-bypass retries are exhausted.
-    let escapeFlood = task.mineAscending and (view.inWater or view.headInWater or task.mineShaftRetries >= 16)
+    # Near the surface (by >= 52), NEVER voluntarily break into an overhead lake/swamp/river unless already
+    # submerged — keep routing horizontally to dry land! Deep underground (< 52), allow cutting through
+    # non-lava water after horizontal bypass retries are exhausted.
+    let escapeFlood = task.mineAscending and (view.inWater or view.headInWater or (by < 52 and task.mineShaftRetries >= 16))
     var hazard = (not task.mineAscending and ny < -58) or
       (descending and task.mineLastDirX == -task.mineDirX and task.mineLastDirZ == -task.mineDirZ)
     for dx in -1..1:
@@ -1673,8 +1725,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       not isAirLike(view.lookBlock) and not isWaterFluid(view.lookBlock)
     if hitTarget:
       input.mine = true
-      if task.mineAscending and view.headInWater:
-        input.jump = true
+      # NEVER hold jump while mining underwater: floating off the floor triggers Minecraft's 5x mid-air
+      # mining penalty ON TOP of the 5x underwater penalty (25x slower -> guaranteed drowning!).
       let bareHandEscape = task.mineAscending and view.findPickaxeOfTier(0) < 0
       let maxDigTicks = if view.headInWater or view.inWater: 450
         elif bareHandEscape: 260
@@ -1687,6 +1739,15 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.chopTicks = 0
 
   of mnShaftStep:
+    if view.headInWater and task.mineAscending and
+        task.mineNextPos.x == floor(view.x).int and task.mineNextPos.z == floor(view.z).int and
+        task.mineNextPos.y > floor(view.y).int:
+      # Emergency vertical swim-up to open water surface for air — don't try to walk sideways underwater!
+      input.jump = true
+      input.forward = 0'f32
+      if floor(view.y).int >= task.mineNextPos.y:
+        task.minePhase = mnShaftCheck
+      return
     if view.inWater and task.mineNextPos.y > floor(view.y).int:
       input.jump = true
     # Scoop any ore drops right next to us while stepping forward.
