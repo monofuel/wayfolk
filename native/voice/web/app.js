@@ -371,23 +371,35 @@ async function startMic() {
   const sink = ctx.createGain();
   sink.gain.value = 0;
   const carry = { sum: 0, count: 0, pos: 0 };
-  const vad = { floor: 0.01, loud: 0, inTurn: false, silentMs: 0, turnMs: 0, preRoll: [] };
+  const vad = { floor: 0.01, loud: 0, peakRms: 0, inTurn: false, silentMs: 0, turnMs: 0, preRoll: [] };
   processor.onaudioprocess = (event) => {
+    const track = stream.getAudioTracks()[0];
+    if (!track || track.readyState !== "live" || track.muted) {
+      if (vad.inTurn) {
+        vad.inTurn = false;
+        vad.loud = 0;
+        vad.peakRms = 0;
+        send(JSON.stringify({ type: "cancel" }));
+      }
+      meterInput(0);
+      return;
+    }
     const { pcm, rms } = downsample(event.inputBuffer.getChannelData(0), ctx.sampleRate, carry);
     meterInput(rms);
     const frameMs = (pcm.length / TargetRate) * 1000;
     // Barge-in over our own playback needs clearly louder speech than residue
     // that echo cancellation leaves behind.
-    const threshold = Math.max(0.015, vad.floor * 3) * (playing.length > 0 ? 2.5 : 1);
+    const threshold = Math.max(0.035, vad.floor * 4) * (playing.length > 0 ? 2.5 : 1);
     if (!vad.inTurn) {
       vad.floor = vad.floor * 0.95 + rms * 0.05;
       vad.preRoll.push(pcm);
       if (vad.preRoll.length > PreRollFrames) vad.preRoll.shift();
       vad.loud = rms > threshold ? vad.loud + 1 : 0;
-      if (vad.loud >= 2) {
+      if (vad.loud >= 3) {
         vad.inTurn = true;
         vad.silentMs = 0;
         vad.turnMs = 0;
+        vad.peakRms = rms;
         interrupt();
         send(JSON.stringify({ type: "start" }));
         for (const frame of vad.preRoll) send(frame.buffer);
@@ -397,12 +409,15 @@ async function startMic() {
       return;
     }
     send(pcm.buffer);
+    if (rms > vad.peakRms) vad.peakRms = rms;
     vad.turnMs += frameMs;
     vad.silentMs = rms < threshold * 0.6 ? vad.silentMs + frameMs : 0;
     if (vad.silentMs >= SilenceCommitMs || vad.turnMs >= MaxTurnMs) {
+      const strongEnough = vad.peakRms >= 0.045;
       vad.inTurn = false;
       vad.loud = 0;
-      send(JSON.stringify({ type: "commit" }));
+      vad.peakRms = 0;
+      send(JSON.stringify({ type: strongEnough ? "commit" : "cancel" }));
     }
   };
   source.connect(processor);

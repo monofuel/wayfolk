@@ -39,6 +39,17 @@ var
 
 initLock(fakeLock)
 
+proc speechPcm(bytes: int, amp: int16 = 4096'i16): string =
+  ## Build a deterministic 16-bit LE mono PCM buffer with controlled amplitude.
+  result = newString(bytes)
+  let lo = chr(int(cast[uint16](amp) and 0xFF'u16))
+  let hi = chr(int((cast[uint16](amp) shr 8) and 0xFF'u16))
+  var i = 0
+  while i + 1 < bytes:
+    result[i] = lo
+    result[i + 1] = hi
+    i += 2
+
 proc freePort*(): int =
   ## Ask the kernel for an unused loopback port.
   let socket = newSocket()
@@ -294,7 +305,7 @@ proc main() =
 
   # A spoken turn is transcribed and queued with the paired identities.
   ws1.sendJson(%*{"type": "start"})
-  ws1.sendFrame(2, newString(16_000))
+  ws1.sendFrame(2, speechPcm(16_000))
   ws1.sendJson(%*{"type": "commit"})
   doAssert ws1.expectType("status")["status"].getStr == "transcribing"
   doAssert ws1.expectType("heard", 10_000)["text"].getStr == Heard
@@ -309,6 +320,22 @@ proc main() =
     doAssert decode(asr["messages"][1]["content"][0]["input_audio"]["data"].getStr).startsWith("RIFF")
   doAssert ws2.quiet(300).len == 0, "another player's browser must not see this turn"
 
+  # Quiet room-noise / muted-mic clips are dropped before ASR so the model never hallucinates.
+  var asrBeforeQuiet: int
+  withLock fakeLock: asrBeforeQuiet = asrBodies.len
+  ws1.sendJson(%*{"type": "start"})
+  ws1.sendFrame(2, speechPcm(16_000, 150'i16))
+  ws1.sendJson(%*{"type": "commit"})
+  doAssert ws1.expectType("status")["status"].getStr == "transcribing"
+  doAssert ws1.expectType("heard", 10_000)["text"].getStr == ""
+  doAssert nextTurn() == ""
+  withLock fakeLock:
+    doAssert asrBodies.len == asrBeforeQuiet, "quiet clip must be dropped before hitting ASR"
+  doAssert isWeakSignalHallucination("Thank you.", 1400.0)
+  doAssert isWeakSignalHallucination("Alright.", 1427.0)
+  doAssert not isWeakSignalHallucination("Alright.", 3500.0)
+  doAssert not isWeakSignalHallucination("How are you doing?", 1400.0)
+
   # Too-short audio is discarded rather than sent for recognition.
   ws1.sendJson(%*{"type": "start"})
   ws1.sendFrame(2, newString(100))
@@ -321,7 +348,7 @@ proc main() =
   doAssert reply["text"].getStr == "On my way to you now." and reply["bot"].getStr == "Wayfarer"
   let header = ws1.expectType("audio", 10_000)
   let audio = ws1.readFrame(5000)
-  doAssert audio.opcode == 2 and audio.data == FakeWav and header["epoch"].getInt == paired["epoch"].getInt + 2
+  doAssert audio.opcode == 2 and audio.data == FakeWav and header["epoch"].getInt == paired["epoch"].getInt + 3
   # The spoken turn's timing record covers each observable stage, shows text
   # before audio, and carries no speech text.
   var spokenTiming: JsonNode
@@ -402,15 +429,15 @@ proc main() =
   queueReply("Wayfarer", Owner, "I am going to explain something rather long now.")
   doAssert ws1.expectType("reply")["bot"].getStr == "Wayfarer"
   ws1.sendJson(%*{"type": "start"})
-  ws1.sendFrame(2, newString(40_000))
+  ws1.sendFrame(2, speechPcm(40_000))
   ws1.sendJson(%*{"type": "commit"})
   doAssert ws1.expectType("status")["status"].getStr == "transcribing"
   ws1.sendJson(%*{"type": "start"})
-  ws1.sendFrame(2, newString(16_000))
+  ws1.sendFrame(2, speechPcm(16_000))
   ws1.sendJson(%*{"type": "commit"})
   doAssert ws1.expectType("status")["status"].getStr == "transcribing"
   ws1.sendJson(%*{"type": "start"})
-  ws1.sendFrame(2, newString(16_000))
+  ws1.sendFrame(2, speechPcm(16_000))
   ws1.sendJson(%*{"type": "cancel"})
   var heardOrder: seq[string]
   for frame in ws1.quiet(SlowAsrMs * 3):
@@ -454,10 +481,10 @@ proc main() =
     asrDelayMs = SlowAsrMs
     speechDelayMs = SlowSpeechMs div 2
   ws1.sendJson(%*{"type": "start"})
-  ws1.sendFrame(2, newString(24_000))
+  ws1.sendFrame(2, speechPcm(24_000))
   ws1.sendJson(%*{"type": "commit"})
   ws2.sendJson(%*{"type": "start"})
-  ws2.sendFrame(2, newString(14_000))
+  ws2.sendFrame(2, speechPcm(14_000))
   ws2.sendJson(%*{"type": "commit"})
   doAssert ws1.expectType("status")["status"].getStr == "transcribing"
   doAssert ws2.expectType("status")["status"].getStr == "transcribing"
@@ -500,7 +527,7 @@ proc main() =
     queueReply("Wayfarer", Owner, "Reply " & $i & " starts with this sentence. It continues with another one. Then it ends here.")
   for _ in 0..<4:
     ws2.sendJson(%*{"type": "start"})
-    ws2.sendFrame(2, newString(40_000))
+    ws2.sendFrame(2, speechPcm(40_000))
     ws2.sendJson(%*{"type": "commit"})
   for _ in 0..<4: doAssert ws2.expectType("status")["status"].getStr == "transcribing"
   sleep(200)
