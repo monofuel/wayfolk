@@ -2455,7 +2455,7 @@ function on_query(id, reply)
   end
   local curTask = bot.task()
   local idle = not curTask or not curTask.active or curTask.kind == "tkNone"
-  if reply.lastDeath and (idle or idleTaskActive) then
+  if reply.lastDeath and (not curTask or (curTask.kind ~= "tkDeathRecovery" and curTask.kind ~= "tkCombat" and curTask.kind ~= "tkExtinguish")) then
     idleTaskActive = false
     bot.recover_death()
     return
