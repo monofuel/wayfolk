@@ -195,6 +195,24 @@ proc isVaultChest*(c: ChestInfo): bool =
       return true
   false
 
+proc estChestUsedSlots(c: ChestInfo): int =
+  ## Estimate how many of a chest's slots are occupied (tools/armor/weapons = 1/stack, most items = 64/stack).
+  for itName, cnt in c.items:
+    if cnt <= 0: continue
+    let clean = itName.toLowerAscii()
+    let maxStack =
+      if clean.endsWith("_pickaxe") or clean.endsWith("_axe") or clean.endsWith("_shovel") or
+          clean.endsWith("_sword") or clean.endsWith("_hoe") or clean.endsWith("_helmet") or
+          clean.endsWith("_chestplate") or clean.endsWith("_leggings") or clean.endsWith("_boots") or
+          clean in ["shield", "bow", "crossbow", "trident", "fishing_rod", "shears", "flint_and_steel",
+            "water_bucket", "lava_bucket", "milk_bucket", "saddle", "totem_of_undying", "enchanted_book"]:
+        1
+      elif clean in ["ender_pearl", "egg", "snowball", "bucket", "honey_bottle"] or clean.endsWith("_sign"):
+        16
+      else:
+        64
+    result += (cnt + maxStack - 1) div maxStack
+
 proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
     skipped: seq[BlockPos] = @[]): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
@@ -205,7 +223,9 @@ proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string
     if c.pos == srcPos or isDropoffChest(c) or c.pos in skipped: continue
     # Skip partner half of the same Dropoff double chest.
     if c.pos.y == srcPos.y and abs(c.pos.x - srcPos.x) + abs(c.pos.z - srcPos.z) == 1: continue
-    if c.items.len >= 26 and c.items.getOrDefault(item) <= 0: continue
+    let usedSlots = estChestUsedSlots(c)
+    if (c.items.len >= 26 or usedSlots >= 26) and c.items.getOrDefault(item) <= 0: continue
+    if usedSlots >= 53: continue  # Even a double chest (54 slots) is full.
     var sc = 1
     if valuable and isVaultChest(c): sc = 160
     elif labelMatchesCategory(c.labels, cat): sc = 100
@@ -418,11 +438,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepPhase = ukFindTable
         return
 
-  # 3. Expand storage if any chest is getting full (>= 18 distinct types or >= 1000 items) and no mostly-empty
-  #    unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood if not carrying one!
+  # 3. Expand storage if any chest is getting full (>= 18 distinct types, >= 22 slots, or >= 1000 items) and
+  #    no mostly-empty unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood!
   var hasSpareChest = false
   for c in task.chests:
-    if c.labels.len == 0 and c.items.len <= 8:
+    if c.labels.len == 0 and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
       hasSpareChest = true
       break
   if not hasSpareChest:
@@ -430,19 +450,25 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     for i in 0 ..< task.chests.len:
       var total = 0
       for _, cnt in task.chests[i].items: total += cnt
-      if task.chests[i].items.len >= 18 or total >= 1000:
+      if task.chests[i].items.len >= 18 or estChestUsedSlots(task.chests[i]) >= 22 or total >= 1000:
         let p = task.chests[i].pos
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        # Try direct neighbors (avoiding triple-chests along an already-doubled axis) then 2-block-spaced spots.
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)]:
           let cand: BlockPos = (p.x + dx, p.y, p.z + dz)
           if cand in task.skippedTrees: continue
           var occupied = false
+          var adjChests = 0
           for oc in task.chests:
             if oc.pos == cand:
               occupied = true
               break
-          if not occupied:
-            expandTarget = some(cand)
-            break
+            if oc.pos.y == cand.y and abs(oc.pos.x - cand.x) + abs(oc.pos.z - cand.z) == 1:
+              inc adjChests
+          if occupied: continue
+          # Never try to place a chest touching 2+ existing chests (Minecraft blocks triple-chests / corner merges).
+          if abs(dx) + abs(dz) == 1 and adjChests >= 2: continue
+          expandTarget = some(cand)
+          break
         if expandTarget.isSome: break
     if expandTarget.isSome:
       let ep = expandTarget.get()
@@ -1141,8 +1167,11 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       if task.upkeepSortDest.isSome and task.upkeepSortDest.get() notin task.skippedTrees:
         task.skippedTrees.add task.upkeepSortDest.get()
       if task.targetChest.isNone and task.upkeepSortItem != "":
-        # Destination chest was full or rejected the stash — skip this item for the rest of this pass.
-        task.upkeepStashSkipped.add task.upkeepSortItem
+        # Only skip this item if no alternate non-full destination chest remains; otherwise immediately retry into it!
+        let altDest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2),
+          task.upkeepSortItem, task.skippedTrees)
+        if altDest.isNone:
+          task.upkeepStashSkipped.add task.upkeepSortItem
     planUpkeepStep(task, view)
 
   of ukWithdrawSign:
@@ -1310,7 +1339,10 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       if p notin task.skippedTrees:
         task.skippedTrees.add p
       if task.targetChest.isNone and task.upkeepSortItem != "":
-        task.upkeepStashSkipped.add task.upkeepSortItem
+        let altDest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2),
+          task.upkeepSortItem, task.skippedTrees)
+        if altDest.isNone:
+          task.upkeepStashSkipped.add task.upkeepSortItem
       planUpkeepStep(task, view)
 
   of ukDepositSort:
