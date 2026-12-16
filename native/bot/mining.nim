@@ -955,8 +955,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               not (task.mineAscending and by < 50):
             hazard = true
             break
-    # Near the surface during ascent, also scan 4..7 blocks overhead across the 5x5 footprint so we
-    # sidestep horizontally BEFORE breaking up through a base building floor, road, or farm yard!
+    # Near the surface during ascent, also scan 4..7 blocks overhead so we sidestep horizontally
+    # BEFORE breaking up through a base building floor, road, farm yard, or swamp/river/ocean lakebed!
     if not hazard and task.mineAscending and by >= 50:
       for dx in -2..2:
         if hazard: break
@@ -964,7 +964,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           if hazard: break
           for dy in 4..7:
             let b = blocks.getOrDefault((nx + dx, ny + dy, nz + dz))
-            if isShaftBuildingHazard(b):
+            if isShaftBuildingHazard(b) or (not escapeFlood and abs(dx) <= 1 and abs(dz) <= 1 and isUnsafeFluid(b)):
               hazard = true
               break
     if hazard:
@@ -1053,6 +1053,14 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let sb = blocks.getOrDefault(selfPos)
       if not isAirLike(sb) and not isWaterFluid(sb):
         task.clearCells.add selfPos
+    if task.mineAscending and view.headInWater and by >= 52:
+      # Emergency lakebed punch-out: if submerged directly beneath a shallow swamp/river ceiling,
+      # punch straight UP through the overhead roof to air before carving sideways!
+      for dy in 2..3:
+        let upPos: BlockPos = (bx, by + dy, bz)
+        let ub = blocks.getOrDefault(upPos)
+        if not isAirLike(ub) and not isWaterFluid(ub) and ub != "bedrock" and upPos notin task.clearCells:
+          task.clearCells.add upPos
     if ascendingStep or steppingUp:
       let headAbove: BlockPos = (bx, by + 2, bz)
       let hb = blocks.getOrDefault(headAbove)
@@ -1663,6 +1671,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       not isAirLike(view.lookBlock) and not isWaterFluid(view.lookBlock)
     if hitTarget:
       input.mine = true
+      if task.mineAscending and view.headInWater:
+        input.jump = true
       let bareHandEscape = task.mineAscending and view.findPickaxeOfTier(0) < 0
       let maxDigTicks = if view.headInWater or view.inWater: 450
         elif bareHandEscape: 260
