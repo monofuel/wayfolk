@@ -431,7 +431,8 @@ proc startEscapePit*(task: var BotTask, view: ActorView, recipient = "") =
 proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
   ## Advance pit escape by one tick: mine natural blocking step blocks (dy=1, dy=2), then jump onto the surface rim.
   let fyNow = floor(view.y).int
-  let escaped = (task.mineSteps == 1 and not view.inPit) or (task.mineSteps == 0 and fyNow >= task.origin.y + 2)
+  let escaped = (task.mineSteps == 1 and not view.inPit and fyNow >= task.origin.y + 1) or
+    (task.mineSteps == 0 and fyNow >= task.origin.y + 2)
   if view.tick >= task.deadlineTick:
     task.finished = true
     task.ok = escaped or fyNow > task.origin.y
