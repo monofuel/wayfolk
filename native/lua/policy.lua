@@ -1050,7 +1050,9 @@ local function startIdleDecision(stock)
     base_upkeep = urgentGearUpgrade and 400 or 3600,
     light_base = 3600,
     craft_item = 1200,
-    tidy_base = 3600
+    tidy_base = 3600,
+    breed_animals = 3600,
+    tend_crops = 2400
   }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
