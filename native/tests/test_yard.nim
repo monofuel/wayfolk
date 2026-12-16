@@ -65,9 +65,9 @@ block litBasin:
   dim.planTidyHoles()
   doAssert dim.roadCells.len == 0 and dim.tidyDark == 1
   var marked = task
-  marked.tidyBlocks[(0,65,1)] = "oak_wall_sign"
+  marked.tidyMines = @[(0,65,1)]
   marked.planTidyHoles()
-  doAssert marked.roadCells.len == 0 and marked.tidyUnresolved == 1
+  doAssert marked.roadCells.len == 0
   task.planTidyHoles()
   doAssert task.roadCells.len == 31 and task.roadCells[0] == (0,68,0)
 
@@ -77,8 +77,18 @@ block lightScan:
   doAssert task.yardScan().kind == "blockLightRegion"
   doAssert not task.acceptYardScan("region","0,68,0,stone")
   doAssert not task.acceptYardScan("blockLightRegion","0,68,0,16")
-  doAssert task.acceptYardScan("blockLightRegion","0,68,0,8")
+  doAssert not task.acceptYardScan("blockLightRegion","")
+  doAssert not task.acceptYardScan("blockLightRegion","0,68,0,8")
+  doAssert task.tidyTileIdx == 4 and task.tidyLight.len == 0
+  var rows: seq[string]
+  for x in -5..0:
+    for z in -5..0:
+      for y in 59..74: rows.add $x & "," & $y & "," & $z & ",8"
+  doAssert not task.acceptYardScan("blockLightRegion",rows.join(";") & ";" & rows[0])
+  doAssert task.acceptYardScan("blockLightRegion",rows.join(";"))
   doAssert task.tidyLight[(0,68,0)] == 8
+  var air = basin()
+  doAssert air.acceptYardScan("region","")
 
 block cavern:
   var task = BotTask(tidyCenter: (0,71,0), tidyRadius: 8)
@@ -113,3 +123,18 @@ block cavern:
   doAssert stillDark.lightPlaced == 0
   task.cavityReply(actor,"5,69,0,14")
   doAssert task.finished and task.lightPlaced == 1
+
+block marker:
+  var task = basin()
+  task.tidyTileIdx = 8
+  task.roadPhase = rdYardSigns
+  task.minePhase = mnFindMineSign
+  doAssert not task.yardReady("findBlocks", """{"rows":[{"x":2,"y":67,"z":3},{"x":-3,"y":71,"z":-2}],"complete":true}""")
+  doAssert not task.yardReady("inspect", """{"ok":true,"front":[""],"back":["Mine"]}""")
+  doAssert task.yardReady("inspect", """{"ok":true,"front":["Minecart Inside"]}""")
+  doAssert task.mineAccess(-2,-1)
+  doAssert not task.mineAccess(-3,-1)
+  task.tidyBlocks.del((-3,70,-1))
+  task.tidyBlocks[(-3,71,-2)] = "oak_wall_sign"
+  task.planTidyHoles()
+  doAssert task.roadCells == @[(-3,70,-1)]

@@ -716,7 +716,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               break
           if task.mineSign.isSome:
             let sign = task.mineSign.get()
-            if abs(sign.x - ox) > 4 or abs(sign.z - oz) > 4: continue
+            if not nearMineMarker(sign, ox, oz): continue
           if not hazard and carvedSteps >= 2:
             let entryPos: BlockPos = (ox, gy + 1, oz)
             var skipped = false

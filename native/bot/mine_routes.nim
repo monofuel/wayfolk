@@ -72,24 +72,32 @@ proc readSignPage*(task: var BotTask, reply: string) =
     return
   task.minePhase = if task.candidates.len == 0: mnScan else: mnReadMineSign
 
-proc readMineSign*(task: var BotTask, reply: string) =
-  ## Recognize a mine marker on either face, excluding unrelated signs such as minecart stops.
-  if not reply.startsWith("{") or task.candidateIdx >= task.candidates.len:
-    task.blockedMine("Mine marker unavailable.")
-    return
-  let doc = parseJson(reply)
+proc nearMineMarker*(sign: BlockPos, x,z: int): bool =
+  ## The same horizontal opening can be approached from any of four diagonal quadrants.
+  abs(sign.x-x) <= 4 and abs(sign.z-z) <= 4
+
+proc mineLabel*(doc: JsonNode): bool =
+  ## Read either side, excluding minecart stations and unrelated labels.
   for side in ["front", "back"]:
     if not doc.hasKey(side) or doc[side].kind != JArray: continue
     for line in doc[side]:
       let label = line.getStr().strip().toLowerAscii()
       if label in ["mine", "quarry", "mineshaft"] or label.endsWith(" mine") or label.startsWith("mine "):
-        let sp = task.candidates[task.candidateIdx]
-        task.mineSign = some(sp)
-        task.mineWaypoints.setLen(0)
-        task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 2.5)
-        task.minePhase = mnWalkShaft
-        task.status = &"heading to signed mine entrance at ({sp.x}, {sp.y}, {sp.z})"
-        return
+        return true
+
+proc readMineSign*(task: var BotTask, reply: string) =
+  ## Recognize a mine marker on either face, excluding unrelated signs such as minecart stops.
+  if not reply.startsWith("{") or task.candidateIdx >= task.candidates.len:
+    task.blockedMine("Mine marker unavailable.")
+    return
+  if mineLabel(parseJson(reply)):
+    let sp = task.candidates[task.candidateIdx]
+    task.mineSign = some(sp)
+    task.mineWaypoints.setLen(0)
+    task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 2.5)
+    task.minePhase = mnWalkShaft
+    task.status = &"heading to signed mine entrance at ({sp.x}, {sp.y}, {sp.z})"
+    return
   inc task.candidateIdx
   if task.candidateIdx >= task.candidates.len:
     if task.mineSign.isSome:

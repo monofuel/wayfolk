@@ -39,7 +39,7 @@ proc planCavityLights*(task: var BotTask) =
     let p = pending[idx]
     inc idx
     let level = task.tidyLight.getOrDefault(p, -1)
-    if level in 0..7 and p.y <= c.y-2 and
+    if level in 0..7 and not task.mineAccess(p.x,p.z) and p.y <= c.y-2 and
         ground(task.tidyBlocks.getOrDefault((p.x,p.y-1,p.z))) and
         task.tidyBlocks.getOrDefault(p) == "" and not task.tidyBlocks.protected(p.x,p.y,p.z):
       # Keep a torch out of the column that must itself be solid-filled.

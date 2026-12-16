@@ -2,8 +2,8 @@
 ## permits walking back along existing steps, never more excavation.
 
 import
-  std/[json, math, options, strformat, tables],
-  ./[mine_routes, nav, types, yard]
+  std/[json, math, options, strformat, strutils, tables],
+  ./[mine_routes, nav, types]
 
 proc feet(view: ActorView): BlockPos =
   ## Match the block sampled by Survival on the server.
@@ -23,6 +23,35 @@ proc nextSupply*(view: ActorView): string =
   if view.countCarried("stick") > 0: return "torch"
   if view.countCarried("*_planks") >= 2: return "stick"
   if view.countCarried("*_log") > 0: return view.findAnyWoodPrefix() & "_planks"
+
+proc torchSites*(p: BlockPos, reply: string): seq[BlockPos] =
+  ## Consider an empty cell on the floor, then walls or the adjacent landing.
+  ## Minecraft's own BlockPlaceContext validates the face (including stair orientation).
+  if reply.len == 0 or reply.startsWith("error:"): return
+  var blocks: Table[BlockPos,string]
+  for row in reply.split(';'):
+    let f = row.split(',')
+    if f.len != 4: return @[]
+    blocks[(parseInt(f[0]), parseInt(f[1]), parseInt(f[2]))] = f[3]
+  const sides = [(1,0),(-1,0),(0,1),(0,-1)]
+  proc support(q: BlockPos): bool =
+    ## Reject liquids, fragile decor and containers before trying a real supporting face.
+    let b = blocks.getOrDefault(q)
+    b notin ["", "air", "water", "lava", "grass", "snow", "chest", "barrel", "ladder",
+      "torch", "wall_torch", "nether_portal", "rail", "farmland"] and
+      not b.endsWith("_sign") and not b.endsWith("_door")
+  for dy in [0,1,-1]:
+    for (dx,dz) in [(0,0),(1,0),(-1,0),(0,1),(0,-1)]:
+      let q: BlockPos = (p.x+dx,p.y+dy,p.z+dz)
+      if blocks.hasKey(q): continue
+      if dy == -1 and (dx == 0 and dz == 0 or blocks.hasKey((q.x,p.y,q.z))): continue
+      if support((q.x,q.y-1,q.z)):
+        result.add q
+      elif dx == 0 and dz == 0:
+        for (sx,sz) in sides:
+          if support((q.x+sx,q.y,q.z+sz)):
+            result.add q
+            break
 
 proc acceptLightReply*(task: var BotTask, view: ActorView, kind, reply: string): bool =
   ## Consume only the pending lighting operation. Never infer light from a placement ACK.
@@ -47,13 +76,16 @@ proc acceptLightReply*(task: var BotTask, view: ActorView, kind, reply: string):
       else:
         task.mineLight.phase = mlCraft
     of mlFloor:
-      if kind == "region" and supportedFill(view.feet, reply):
+      if kind == "region": task.mineLight.targets = torchSites(view.feet,reply)
+      if task.mineLight.targets.len > 0:
         task.mineLight.phase = mlPlace
       else:
         task.retreat(view)
     of mlPlace:
       if kind == "interact" and parseJson(reply){"ok"}.getBool():
         task.mineLight.phase = mlConfirm
+      elif task.mineLight.targets.len > 1 and view.countCarried("torch") > 0:
+        task.mineLight.targets.delete(0)
       else:
         task.retreat(view)
     else: discard
@@ -76,11 +108,11 @@ proc needsLight*(task: var BotTask, view: ActorView, input: var ActorInput,
   result = true
   if task.mineLight.phase == mlCraft:
     let prior = task.mineLight.crafted
-    if prior != "" and view.countCarried(prior) <= task.mineLight.before:
+    if view.countCarried("torch") == 0 and prior != "" and view.countCarried(prior) <= task.mineLight.before:
       task.retreat(view)
       return
     let item = view.nextSupply()
-    if view.countCarried("torch") < 4 and item != "" and ids.getOrDefault(item) > 0:
+    if view.countCarried("torch") == 0 and item != "" and ids.getOrDefault(item) > 0:
       task.mineLight.crafted = item
       task.mineLight.before = view.countCarried(item)
       input.craft = true
@@ -94,9 +126,10 @@ proc needsLight*(task: var BotTask, view: ActorView, input: var ActorInput,
   of mlConfirm, mlMeasure:
     query = some(BotQueryReq(kind: "survival"))
   of mlFloor:
-    let box = &"{p.x},{p.y-1},{p.z},{p.x},{p.y},{p.z}"
+    let box = &"{p.x-1},{p.y-2},{p.z-1},{p.x+1},{p.y+1},{p.z+1}"
     query = some(BotQueryReq(kind: "region", payload: box))
   of mlPlace:
+    let p = task.mineLight.targets[0]
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.1, p.z.float64 + 0.5, input)
     let req = %*{"action":"placeBlock","x":p.x,"y":p.y,"z":p.z,"item":"torch"}
     query = some(BotQueryReq(kind: "interact", payload: $req))

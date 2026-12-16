@@ -3,12 +3,11 @@
 import
   std/[math, options, strutils, tables],
   ../bridge,
-  ./[materials, road_phases]
+  ./[materials, mine_types, road_phases]
 
-export materials, road_phases
+export materials, mine_types, road_phases
 
 type
-  BlockPos* = tuple[x, y, z: int]
 
   InvItem* = object
     slot*: int
@@ -257,21 +256,6 @@ type
     smWalkFurnace, smInspectFurnace, smClearOutput, smLoadInput, smLoadFuel,
     smCollect, smFindChestOut, smWalkChestOut, smDepositOut
 
-  MineLightPhase* = enum
-    mlReady, mlMeasure, mlFloor, mlPlace, mlConfirm, mlCraft, mlRetreat
-  MineLight* = object
-    phase*: MineLightPhase
-    pos*: Option[BlockPos]
-    checked*: int64
-    crafted*: string
-    before*: int
-  MinePhase* = enum
-    mnCheckChests, mnWalkChest, mnWithdraw, mnFindTable, mnWalkTable, mnCraftPick,
-    mnScan, mnInspect, mnWalk, mnMine, mnPickup,
-    mnFindMineSign, mnReadMineSign,
-    mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
-    mnShaftStep, mnShaftDropJunk, mnBranchScan, mnReturnSurface,
-    mnFindChestOut, mnWalkChestOut, mnDepositOut
 
   FarmPhase* = enum
     fmScan, fmInspect, fmWalk, fmHarvest, fmPickup, fmReplant, fmFindChestOut, fmWalkChestOut, fmDepositOut
@@ -433,6 +417,7 @@ type
     tidyRadius*, tidyTileIdx*, tidyFilled*: int
     tidyBlocks*: Table[BlockPos, string]
     tidyLight*: Table[BlockPos, int]
+    tidyMines*: seq[BlockPos]
     tidyDark*, tidyUnresolved*: int
     # Base upkeep (#8)
     upkeepPhase*: UpkeepPhase

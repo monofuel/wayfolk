@@ -482,13 +482,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.status = &"checking supplies for 9x9 farm at ({task.roadCenter.x}, {task.roadCenter.y}, {task.roadCenter.z})"
       task.roadPhase = rdCheckChests
 
-  of rdTidyScan:
-    if not task.acceptYardScan(kind, reply):
-      task.finished = true
-      task.ok = false
-      task.message = "Yard survey unavailable."
-      return
-    if task.tidyTileIdx >= 8:
+  of rdTidyScan, rdYardSigns, rdYardLabel:
+    if task.yardReady(kind, reply):
       task.planCavityLights()
       planTidyHoles(task)
       if task.nextCavity(view): return
@@ -860,6 +855,8 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let box = &"{x1},{c.y - 4},{z1},{x2},{c.y + 2},{z2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
+  of rdYardSigns, rdYardLabel:
+    outQuery = some(task.signQuery())
   of rdTidyScan:
     outQuery = some(task.yardScan())
 

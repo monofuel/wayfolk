@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  bot/[mining, types]
+  bot/[mine_light, mining, types]
 
 let
   ids = {"torch":1'i32, "stick":2'i32, "spruce_planks":3'i32}.toTable()
@@ -70,3 +70,21 @@ block exposedVein:
   doAssert task.sample(view) == "survival"
   task.handleMineReply(view, "survival", """{"blockLight":0}""")
   doAssert task.sample(view) == "region"
+
+block commonFloors:
+  for floor in ["coal_ore","iron_ore","sandstone","calcite","gravel","oak_planks","blackstone","polished_deepslate"]:
+    doAssert torchSites((2,8,1),"2,7,1," & floor)[0] == (2,8,1)
+  doAssert torchSites((2,8,1),"2,8,1,stone_stairs;3,7,1,gravel").contains((3,8,1))
+  doAssert torchSites((2,8,1),"2,7,1,cobblestone_stairs;1,8,1,stone").contains((2,8,1))
+  for count in 1..3:
+    var actor = view
+    actor.inventory = @[InvItem(item:"torch",count:count), InvItem(item:"coal",count:3), InvItem(item:"stick",count:4)]
+    var task = BotTask(kind:tkMineResource,minePhase:mnShaftCheck,deadlineTick:100)
+    doAssert task.sample(actor) == "survival"
+    task.handleMineReply(actor, "survival", """{"blockLight":0}""")
+    doAssert task.sample(actor) == "region"
+    task.handleMineReply(actor, "region", "2,7,1,stone_stairs;3,7,1,gravel")
+    doAssert task.sample(actor) == "interact"
+    task.handleMineReply(actor, "interact", """{"ok":false}""")
+    doAssert task.sample(actor) == "interact"
+    doAssert task.mineLight.targets[0] == (3,8,1)

@@ -1,8 +1,8 @@
 ## Plan repairs in observed yard basins without covering an unseen cave or mine.
 
 import
-  std/[algorithm, sets, strformat, strutils, tables],
-  ./types
+  std/[algorithm, json, sets, strformat, strutils, tables],
+  ./[mine_routes, types]
 
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -28,9 +28,14 @@ proc protected*(b: Survey, x, y, z: int): bool =
   for (dx, dz) in Cardinal:
     for dy in -ScanBelow..2:
       let name = b.getOrDefault((x + dx, y + dy, z + dz))
-      if name.endsWith("_stairs") or name.endsWith("_sign") or
+      if name.endsWith("_stairs") or
           name in ["ladder", "nether_portal", "obsidian", "rail", "powered_rail"]:
         return true
+
+proc mineAccess*(task: BotTask, x,z: int): bool =
+  ## Reserve only positively identified mine access. A shop sign is not a mine.
+  for sign in task.tidyMines:
+    if nearMineMarker(sign,x,z): return true
 
 proc grade(b: Survey, c: BlockPos, r: int): int =
   ## Estimate local grade from the median of visible yard surfaces near the actor.
@@ -59,6 +64,7 @@ proc planTidyHoles*(task: var BotTask) =
   for x in c.x-r..c.x+r:
     for z in c.z-r..c.z+r:
       if (x,z) in seen or not open(b.getOrDefault((x,y,z))): continue
+      if task.mineAccess(x,z): continue
       var
         pending: seq[Column] = @[(x,z)]
         cells: seq[BlockPos]
@@ -87,11 +93,17 @@ proc planTidyHoles*(task: var BotTask) =
           if abs(n.x-c.x) > r or abs(n.z-c.z) > r: continue
           let edge = b.getOrDefault((n.x,y,n.z))
           if open(edge):
+            if task.mineAccess(n.x,n.z):
+              # A shallow neighboring scar can be repaired without entering the access.
+              # Leave deeper connected passages open rather than walling off a stair.
+              if floorY < y-1: enclosed = false
+              continue
             if n notin seen:
               seen.incl n
               pending.add n
           elif ground(edge) or edge.endsWith("_planks") or edge == "dirt_path":
-            if open(b.getOrDefault((n.x,y+1,n.z))): inc rim
+            let above = b.getOrDefault((n.x,y+1,n.z))
+            if open(above) or above.endsWith("_sign"): inc rim
             for level in floorY+1..<y:
               if not ground(b.getOrDefault((n.x,level,n.z))): enclosed = false
           else:
@@ -126,23 +138,74 @@ proc yardScan*(task: BotTask): BotQueryReq =
 
 proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
   ## Missing light is never evidence that a cavity is safe to close.
-  if kind != task.yardScan().kind or reply.startsWith("error:"): return false
+  let request = task.yardScan()
+  if kind != request.kind or reply.startsWith("error:"): return false
+  let
+    box = request.payload.split(',')
+    x1 = parseInt(box[0])
+    y1 = parseInt(box[1])
+    z1 = parseInt(box[2])
+    x2 = parseInt(box[3])
+    y2 = parseInt(box[4])
+    z2 = parseInt(box[5])
+  var samples: Table[BlockPos,int]
   if reply.len > 0:
     try:
       for entry in reply.split(';'):
         let parts = entry.split(',')
         if parts.len != 4: return false
         let p: BlockPos = (parseInt(parts[0]),parseInt(parts[1]),parseInt(parts[2]))
+        if p.x notin x1..x2 or p.y notin y1..y2 or p.z notin z1..z2: return false
         if kind == "region":
           task.tidyBlocks[p] = parts[3]
         else:
           let level = parseInt(parts[3])
-          if level notin 0..15: return false
-          task.tidyLight[p] = level
+          if level notin 0..15 or samples.hasKey(p): return false
+          samples[p] = level
     except ValueError:
       return false
+  if kind == "blockLightRegion":
+    if samples.len != (x2-x1+1)*(y2-y1+1)*(z2-z1+1): return false
+    for p, level in samples: task.tidyLight[p] = level
   inc task.tidyTileIdx
+  if task.tidyTileIdx == 8:
+    task.roadPhase = rdYardSigns
+    task.minePhase = mnFindMineSign
+    task.candidates.setLen(0)
   true
+
+proc signQuery*(task: BotTask): BotQueryReq =
+  ## Include the four-block apron outside the last surveyed column.
+  if task.roadPhase == rdYardSigns:
+    return BotQueryReq(kind: "findBlocks", payload: task.signPattern(), radius: 24)
+  let p = task.candidates[task.candidateIdx]
+  BotQueryReq(kind: "inspect", payload: $(%*{"x":p.x,"y":p.y,"z":p.z}))
+
+proc yardReady*(task: var BotTask, kind, reply: string): bool =
+  ## Gather all markers, including those after page one, before planning any work.
+  try:
+    case task.roadPhase
+    of rdTidyScan:
+      if task.acceptYardScan(kind,reply): return false
+    of rdYardSigns:
+      if kind == "findBlocks" and parseJson(reply){"complete"}.getBool():
+        task.readSignPage(reply)
+        if task.finished or task.minePhase == mnFindMineSign: return false
+        if task.candidates.len == 0: return true
+        task.roadPhase = rdYardLabel
+        return false
+    of rdYardLabel:
+      let doc = parseJson(reply)
+      if kind == "inspect" and doc{"ok"}.getBool() and (doc.hasKey("front") or doc.hasKey("back")):
+        if mineLabel(doc): task.tidyMines.add task.candidates[task.candidateIdx]
+        inc task.candidateIdx
+        return task.candidateIdx == task.candidates.len
+    else: discard
+  except CatchableError:
+    discard
+  task.finished = true
+  task.ok = false
+  task.message = "Incomplete yard, light or sign survey. No blocks changed."
 
 proc supportedFill*(p: BlockPos, reply: string): bool =
   ## Recheck the exact supporting block and target before each survival placement.
