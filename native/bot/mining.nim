@@ -1026,6 +1026,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if task.targetPos notin task.skippedTrees:
           task.skippedTrees.add task.targetPos
         task.targetPos = (0, 0, 0)
+        task.status = &"avoiding fluid hazard — branch-mining at Y={by} ({task.mineGained}/{task.targetCount})"
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
       task.mineDirZ = oldX
@@ -1177,6 +1178,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
     task.mineNextPos = (nx, ny, nz)
     if task.clearCells.len > 0:
+      task.mineEmptySteps = 0
       task.chopTicks = 0
       task.minePhase = mnShaftDig
       task.status = if task.mineAscending: &"digging staircase back up to surface (at Y={by})"
@@ -1184,6 +1186,23 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         elif task.targetPos != (0, 0, 0): &"tunneling to {task.mineDropItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z} ({task.mineGained}/{task.targetCount})"
         else: &"branch-mining at Y={by} for {task.mineDropItem} ({task.mineGained}/{task.targetCount})"
     else:
+      if not task.mineAscending:
+        inc task.mineEmptySteps
+        if task.mineEmptySteps >= 16:
+          # Pacing in circles inside an already-carved lava-rimmed pocket resets `mineTurns` on every
+          # open-air step. Break out by stepping up 3 blocks over deep lava (or rotating cleanly)!
+          task.mineEmptySteps = 0
+          task.targetPos = (0, 0, 0)
+          if by <= -45:
+            task.mineTargetY = min(-44, by + 3)
+            task.mineBypassSteps = 0
+            task.status = &"climbing over deep lava pocket at Y={by} into fresh rock"
+          else:
+            let oldX = task.mineDirX
+            task.mineDirX = -task.mineDirZ
+            task.mineDirZ = oldX
+            task.status = &"re-routing out of open pocket at Y={by}"
+          return
       task.nav = initNav(nx.float64 + 0.5, ny.float64, nz.float64 + 0.5, 0.35)
       task.minePhase = mnShaftStep
 

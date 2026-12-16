@@ -328,6 +328,7 @@ type
     mineAscending*: bool
     mineSteps*: int
     mineTurns*: int
+    mineEmptySteps*: int
     mineBypassSteps*: int
     mineShaftRetries*: int
     mineNextPos*: BlockPos
