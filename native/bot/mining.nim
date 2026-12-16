@@ -1747,8 +1747,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       inc task.mineTurns
       let byNow = floor(view.y).int
       if task.mineTurns >= 4 and task.mineAscending and byNow < 64:
-        # Never abandon an emergency surface climb while still underground.
+        # Unable to step UP in all 4 directions (e.g. trapped in a 1x1 water pit or tight ledge):
+        # carve 3 level horizontal bypass steps at ny = by to break free before resuming ascent!
         task.mineTurns = 0
+        task.mineBypassSteps = max(task.mineBypassSteps, 3)
         task.minePhase = mnShaftCheck
       elif task.mineTurns >= 4 and not task.mineAscending and byNow <= -40 and task.mineTargetY != byNow:
         # Flatten vertical steering instead of aborting an entire deep run!
