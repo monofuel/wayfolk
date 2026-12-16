@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, types]
+  ./[nav, types, yard]
 
 const
   MaxRoadLength = 256
@@ -23,19 +23,6 @@ proc isProtectedRoadCell(name: string): bool =
   ] or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
     name.endsWith("_slab") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
     name.endsWith("_sign") or name.endsWith("_bed") or name.endsWith("_stairs")
-
-proc isNaturalGroundBlock(name: string): bool =
-  ## Return true for ordinary natural surface blocks surrounding a stray surface pit.
-  name in [
-    "grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium",
-    "stone", "cobblestone", "dirt_path", "gravel", "sand", "red_sand", "andesite",
-    "diorite", "granite", "clay", "snow_block"
-  ]
-
-proc isTidySupportBlock(name: string): bool =
-  ## Return true for ground, farm, or path blocks that can define the flush rim around a stray hole.
-  isNaturalGroundBlock(name) or name in ["farmland", "stone_bricks", "cobbled_deepslate", "deepslate"] or
-    name.endsWith("_planks") or name.endsWith("_slab")
 
 proc isAirOrPlant(name: string): bool =
   ## Return true for empty air or soft replaceable ground cover (including swamp vines).
@@ -400,11 +387,11 @@ proc finishRoadOrFarm(task: var BotTask) =
   ## Finish road, village road, base-tidying, or farm-plot construction with an honest summary.
   task.finished = true
   if task.kind == tkTidyBase:
-    task.ok = true
-    if task.tidyFilled > 0:
-      task.message = &"Tidied the base around ({task.tidyCenter.x}, {task.tidyCenter.y}, {task.tidyCenter.z}) and filled {task.tidyFilled} stray surface hole(s)."
-    else:
-      task.message = &"Checked around ({task.tidyCenter.x}, {task.tidyCenter.y}, {task.tidyCenter.z})—no stray surface holes needed filling."
+    let remaining = task.roadCells.len - task.tidyFilled
+    task.ok = task.tidyTileIdx >= 4 and remaining == 0
+    task.message = if task.tidyTileIdx < 4: "The yard survey was interrupted."
+      elif task.roadCells.len == 0: "No enclosed shallow pits identified in the surveyed yard."
+      else: &"Verified {task.tidyFilled} fill blocks. {remaining} planned blocks remain."
     return
   let totalFarmTiles = task.roadPlaced + task.farmAlreadyPlanted
   task.ok = (if task.roadIsFarm: totalFarmTiles > 0 else: task.roadPlaced > 0)
@@ -427,107 +414,6 @@ proc finishRoadOrFarm(task: var BotTask) =
       task.message = &"Built a connecting road ({task.roadPlaced} road tiles laid{torchNote})."
     else:
       task.message = "Couldn't lay road tiles—need cobblestone or a shovel and clear ground."
-
-proc planTidyHoles(task: var BotTask) =
-  ## Detect stray 1-2 block surface pits around tidyCenter (both flat ground and sloped terraces)
-  ## while strictly protecting buildings, slabs, farms, water, and descending mines.
-  let c = task.tidyCenter
-  let r = task.tidyRadius
-  let blocks = task.tidyBlocks
-
-  proc colGroundY(x, z: int): int =
-    for y in countdown(c.y + 2, c.y - 4):
-      let b = blocks.getOrDefault((x, y, z))
-      let above = blocks.getOrDefault((x, y + 1, z))
-      let aboveOk = isAirOrPlant(above) or above in ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
-      if isTidySupportBlock(b) and aboveOk:
-        return y
-    -9999
-
-  proc isMineOrEntranceNeighbor(x, z, refY: int): bool =
-    ## Protect intentional descending mine entrances (ladders/stairs/mine signs), portals, and open doors.
-    for dy in -4 .. 2:
-      let b = blocks.getOrDefault((x, refY + dy, z))
-      if b == "": continue
-      if b in ["ladder", "nether_portal", "obsidian"] or
-          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_sign"):
-        return true
-    false
-
-  proc isProtectedColumn(x, z, refY: int): bool =
-    ## Never fill a column that itself contains water, lava, farmland, crops, containers, or structures.
-    for dy in -2 .. 2:
-      let b = blocks.getOrDefault((x, refY + dy, z))
-      if b == "": continue
-      if b in ["water", "flowing_water", "lava", "flowing_lava", "farmland", "wheat", "carrots",
-               "potatoes", "beetroots", "sugar_cane", "chest", "trapped_chest", "barrel",
-               "furnace", "blast_furnace", "smoker", "crafting_table", "enchanting_table",
-               "bookshelf", "obsidian", "nether_portal", "ladder"] or
-          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or
-          b.endsWith("_fence") or b.endsWith("_slab") or b.endsWith("_sign"):
-        return true
-    false
-
-  task.roadCells.setLen(0)
-  for dx in -(r - 1) .. (r - 1):
-    for dz in -(r - 1) .. (r - 1):
-      let wx = c.x + dx
-      let wz = c.z + dz
-      # Never overwrite slabs, doors, crops, or structures directly in this column.
-      var colProtected = false
-      for dy in -1 .. 2:
-        let cb = blocks.getOrDefault((wx, c.y + dy, wz))
-        if cb != "" and isProtectedRoadCell(cb) and cb notin ["torch", "wall_torch", "cobblestone", "gravel"]:
-          colProtected = true
-          break
-      if colProtected: continue
-      # Determine local surface Y from cardinal neighbors (handles both flat yards, farms, and sloped terraces).
-      let gyE = colGroundY(wx + 1, wz)
-      let gyW = colGroundY(wx - 1, wz)
-      let gyS = colGroundY(wx, wz + 1)
-      let gyN = colGroundY(wx, wz - 1)
-      var nbYs: seq[int]
-      for gy in [gyE, gyW, gyS, gyN]:
-        if gy > -9000: nbYs.add gy
-      let oppositePair = (gyE > -9000 and gyW > -9000) or (gyN > -9000 and gyS > -9000)
-      if nbYs.len < 3 and not oppositePair: continue
-      # Take the minimum of the supporting neighbor heights as the flush fill level so we never build bumps.
-      var fillY = nbYs[0]
-      for gy in nbYs:
-        if gy < fillY: fillY = gy
-      let atFill = blocks.getOrDefault((wx, fillY, wz))
-      let above1 = blocks.getOrDefault((wx, fillY + 1, wz))
-      if not isAirOrPlant(atFill) or not isAirOrPlant(above1): continue
-      # Protect water/farmland/structures in THIS column, and mine stairs/ladders/doors in immediate neighbors.
-      if isProtectedColumn(wx, wz, fillY): continue
-      var nearMine = false
-      for (nx, nz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-        if isMineOrEntranceNeighbor(wx + nx, wz + nz, fillY):
-          nearMine = true
-          break
-      if not nearMine:
-        # Also protect signed mine entrances within 2 blocks horizontally (e.g. wide 2-block staircase with wall sign).
-        for nx in -2 .. 2:
-          if nearMine: break
-          for nz in -2 .. 2:
-            for dy in -4 .. 2:
-              let b = blocks.getOrDefault((wx + nx, fillY + dy, wz + nz))
-              if b.endsWith("_sign"):
-                nearMine = true
-                break
-      if nearMine: continue
-      # Confirm at least 3 solid cardinal walls at >= fillY, OR solid opposite walls (1-wide stray trench).
-      var solidCard = 0
-      let sE = isTidySupportBlock(blocks.getOrDefault((wx + 1, fillY, wz))) or gyE >= fillY
-      let sW = isTidySupportBlock(blocks.getOrDefault((wx - 1, fillY, wz))) or gyW >= fillY
-      let sS = isTidySupportBlock(blocks.getOrDefault((wx, fillY, wz + 1))) or gyS >= fillY
-      let sN = isTidySupportBlock(blocks.getOrDefault((wx, fillY, wz - 1))) or gyN >= fillY
-      for s in [sE, sW, sS, sN]:
-        if s: inc solidCard
-      if solidCard < 3 and not ((sE and sW) or (sN and sS)): continue
-      task.roadCells.add (wx, fillY, wz)
-  task.tidyBlocks.clear()
-  task.roadIdx = 0
 
 proc advanceRoadCell(task: var BotTask, view: ActorView) =
   ## Move to the next road/farm cell or finish when done; gather wild grass seeds mid-farm if we run dry.
@@ -595,7 +481,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.roadPhase = rdCheckChests
 
   of rdTidyScan:
-    if not reply.startsWith("error:") and reply.len > 0:
+    if reply.startsWith("error:"):
+      task.finished = true
+      task.ok = false
+      task.message = "Yard survey unavailable: " & reply
+      return
+    if reply.len > 0:
       for entry in reply.split(';'):
         let parts = entry.split(',')
         if parts.len >= 4:
@@ -931,9 +822,16 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       inc task.roadTorchesPlaced
     advanceFarmTorch(task, view)
 
+  of rdTidySupport:
+    if supportedFill(task.targetPos, reply):
+      task.roadPhase = rdTidyFill
+    else:
+      advanceRoadCell(task, view)
   of rdTidyFill:
-    let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
+    task.roadPhase = rdTidyVerify
+  of rdTidyVerify:
+    let doc = parseJson(reply)
+    if doc{"ok"}.getBool() and doc{"block"}.getStr() == task.targetItem:
       inc task.tidyFilled
     advanceRoadCell(task, view)
 
@@ -973,7 +871,8 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let x2 = if (q and 1) == 0: c.x else: c.x + r
     let z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     let z2 = if (q and 2) == 0: c.z else: c.z + r
-    let box = &"{x1},{c.y - 4},{z1},{x2},{c.y + 3},{z2}"
+    let bottom = c.y - ScanBelow
+    let box = &"{x1},{bottom},{z1},{x2},{c.y + 3},{z2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of rdCheckChests:
@@ -1138,7 +1037,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
       if task.kind == tkTidyBase:
         task.targetPos = p
-        task.roadPhase = rdTidyFill
+        task.roadPhase = rdTidySupport
       else:
         task.roadPhase = rdInspectCol
     elif task.nav.failed:
@@ -1235,6 +1134,15 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y + 1, "z": p.z, "item": "torch"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
+  of rdTidySupport:
+    let p = task.targetPos
+    let box = &"{p.x},{p.y - 1},{p.z},{p.x},{p.y},{p.z}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box))
+  of rdTidyVerify:
+    let
+      p = task.targetPos
+      req = %*{"x":p.x, "y":p.y, "z":p.z}
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $req))
   of rdTidyFill:
     let fill = findFillBlock(view)
     if fill == "":
@@ -1242,5 +1150,6 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let p = task.targetPos
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    task.targetItem = fill
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": fill}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

@@ -1,0 +1,44 @@
+## A broad two-layer pit has no solid cardinal neighbors at its center.
+
+import
+  std/tables,
+  bot/[types, yard]
+
+proc basin(): BotTask =
+  ## Build a surveyed yard with a 5 by 3 depression and an intact rim.
+  result = BotTask(kind: tkTidyBase, tidyCenter: (0,71,0), tidyRadius: 5)
+  for x in -5..5:
+    for z in -5..5:
+      result.tidyBlocks[(x,68,z)] = "stone"
+      if abs(x) > 2 or abs(z) > 1:
+        result.tidyBlocks[(x,69,z)] = "dirt"
+        result.tidyBlocks[(x,70,z)] = "grass_block"
+
+block layers:
+  var task = basin()
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 30
+  for i, cell in task.roadCells:
+    doAssert cell.y == (if i < 15: 69 else: 70)
+  doAssert supportedFill((0,70,0), "0,69,0,dirt")
+  doAssert not supportedFill((0,70,0), "")
+  doAssert not supportedFill((0,70,0), "0,69,0,dirt;0,70,0,chest")
+  doAssert not supportedFill((0,70,0), "error: chunk unavailable")
+
+block sideTunnel:
+  var task = basin()
+  task.tidyBlocks.del((3,69,0))
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 0
+
+block deepShaft:
+  var task = basin()
+  task.tidyBlocks.del((0,68,0))
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 0
+
+for marker in ["oak_wall_sign", "stone_stairs", "ladder", "water", "farmland", "wheat", "nether_portal"]:
+  var task = basin()
+  task.tidyBlocks[(0,70,0)] = marker
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 0

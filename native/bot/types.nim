@@ -221,7 +221,7 @@ type
     rdWalkCell, rdInspectCol, rdShaveDirt, rdPlaceDirt, rdTillGround, rdPlantSeed,
     rdFarmTorchWalk, rdFarmTorchPlace,
     rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
-    rdTidyScan, rdTidyFill
+    rdTidyScan, rdTidySupport, rdTidyFill, rdTidyVerify
 
   UpkeepPhase* = enum
     ukReadIngredients, ukReadLabels, ukScanOpenDoors, ukCheckGear,

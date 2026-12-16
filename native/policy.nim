@@ -724,7 +724,7 @@ proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
     elif task.roadPhase == rdWithdraw:
       task.roadPhase = rdWalkChest
     elif task.roadPhase == rdTidyFill:
-      task.roadPhase = rdTidyScan
+      task.roadPhase = rdTidySupport
 
   of tkFishing:
     # Swapping to sword/shield in combat retracts vanilla FishingHook; walk back to shore and recast cleanly.

@@ -1,0 +1,112 @@
+## Plan repairs in observed yard basins without covering an unseen cave or mine.
+
+import
+  std/[algorithm, sets, strutils, tables],
+  ./types
+
+const
+  Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+  ScanBelow* = 12
+  MaxShallowDepth = 2
+
+type
+  Column = tuple[x, z: int]
+  Survey = Table[BlockPos, string]
+
+proc ground(name: string): bool =
+  ## Only full, stable floor blocks can support a repair.
+  name in ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium",
+    "stone", "cobblestone", "cobbled_deepslate", "deepslate", "andesite", "granite",
+    "diorite", "clay", "snow_block", "stone_bricks", "tuff"]
+
+proc open(name: string): bool =
+  ## Treat missing cells in a successful region response as air.
+  name in ["", "air", "cave_air", "snow", "grass", "tall_grass", "fern"]
+
+proc protected(b: Survey, x, y, z: int): bool =
+  ## Preserve marked access, portal blocks and built stairs in and beside a depression.
+  for (dx, dz) in Cardinal:
+    for dy in -3..2:
+      let name = b.getOrDefault((x + dx, y + dy, z + dz))
+      if name.endsWith("_stairs") or name.endsWith("_sign") or
+          name in ["ladder", "nether_portal", "obsidian", "rail", "powered_rail"]:
+        return true
+
+proc grade(b: Survey, c: BlockPos, r: int): int =
+  ## Estimate local grade from the median of visible yard surfaces near the actor.
+  var heights: seq[int]
+  for x in c.x - r..c.x + r:
+    for z in c.z - r..c.z + r:
+      for y in countdown(c.y, c.y - 2):
+        if ground(b.getOrDefault((x,y,z))) and open(b.getOrDefault((x,y+1,z))):
+          heights.add y
+          break
+  if heights.len == 0: return c.y - 1
+  heights.sort()
+  heights[heights.len div 2]
+
+proc planTidyHoles*(task: var BotTask) =
+  ## Flood outward across each depression. Reject open slopes, shafts, underground
+  ## side passages and incomplete floors as a unit before scheduling any top tile.
+  let
+    c = task.tidyCenter
+    r = task.tidyRadius
+    b = task.tidyBlocks
+    y = grade(b, c, r)
+  var seen: HashSet[Column]
+  task.roadCells.setLen(0)
+  task.roadIdx = 0
+  for x in c.x-r..c.x+r:
+    for z in c.z-r..c.z+r:
+      if (x,z) in seen or not open(b.getOrDefault((x,y,z))): continue
+      var
+        pending: seq[Column] = @[(x,z)]
+        cells: seq[BlockPos]
+        enclosed = true
+        rim = 0
+      seen.incl (x,z)
+      while pending.len > 0:
+        let p = pending.pop()
+        if abs(p.x-c.x) == r or abs(p.z-c.z) == r:
+          enclosed = false
+        if not open(b.getOrDefault((p.x,y+1,p.z))) or b.protected(p.x,y,p.z):
+          enclosed = false
+        var floorY = y-1
+        while floorY >= c.y-ScanBelow and open(b.getOrDefault((p.x,floorY,p.z))):
+          dec floorY
+        if y-floorY > MaxShallowDepth or not ground(b.getOrDefault((p.x,floorY,p.z))):
+          enclosed = false
+        for level in floorY+1..y:
+          cells.add (p.x,level,p.z)
+        for (dx,dz) in Cardinal:
+          let n: Column = (p.x+dx,p.z+dz)
+          if abs(n.x-c.x) > r or abs(n.z-c.z) > r: continue
+          let edge = b.getOrDefault((n.x,y,n.z))
+          if open(edge):
+            if n notin seen:
+              seen.incl n
+              pending.add n
+          elif ground(edge) or edge.endsWith("_planks") or edge == "dirt_path":
+            if open(b.getOrDefault((n.x,y+1,n.z))): inc rim
+            for level in floorY+1..<y:
+              if not ground(b.getOrDefault((n.x,level,n.z))): enclosed = false
+          else:
+            enclosed = false
+      if enclosed and rim >= 3:
+        task.roadCells.add cells
+  task.roadCells.sort(proc(a,b: BlockPos): int =
+    ## Complete every lower layer before any of its caps.
+    cmp((a.y,a.x,a.z), (b.y,b.x,b.z)))
+  task.tidyBlocks.clear()
+
+proc supportedFill*(p: BlockPos, reply: string): bool =
+  ## Recheck the exact supporting block and target before each survival placement.
+  if reply.startsWith("error:"): return false
+  var supported = false
+  for row in reply.split(';'):
+    let fields = row.split(',')
+    if fields.len != 4: return false
+    let pos: BlockPos = (parseInt(fields[0]),parseInt(fields[1]),parseInt(fields[2]))
+    if pos == p and not open(fields[3]): return false
+    if pos == (p.x,p.y-1,p.z) and ground(fields[3]): supported = true
+  supported
