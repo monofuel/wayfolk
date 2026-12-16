@@ -39,7 +39,7 @@ type
     onFire*, inLava*, fireResistant*, poisoned*, withered*: Option[bool]
     shieldBlocking*, shieldCooldown*, wearingGold*: Option[bool]
     canSleepNow*, isSleeping*, isNight*, isThundering*, hasBedSpawn*, underRoof*: Option[bool]
-    error, dimension: Option[string]
+    error, dimension, difficulty*: Option[string]
     health*, maxHealth*, saturation, attackCharge, x, y, z: Option[float64]
     food*, experience*, timeOfDay*, dayCount*, blockLight*, skyLight*: Option[int]
     equipment: Option[Equipment]
