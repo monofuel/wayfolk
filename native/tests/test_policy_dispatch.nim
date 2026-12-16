@@ -79,6 +79,7 @@ bot = {
   task = function() return { active = false, kind = "tkNone", status = "idle", ok = false, suspended = false } end,
   queue = function(payload, label) rec("queue", payload, label) end,
   count = function(item) return 0 end,
+  goto_pos = function(...) rec("goto_pos", ...) end,
   stop = function() rec("stop") end,
   defend = function() rec("defend") end,
   salvage_drops = function() rec("salvage_drops") end,
@@ -153,9 +154,34 @@ end)
 
 dispatch("eat_food", { name = "golden_apple" })
 assertLastCall("eat_food", function(a) assert(a[1] == "golden_apple", "expected golden_apple") end)
+
+-- Both an equipped miner and a stranded walker must use the open exit.
+players = {}
+me.y = 32
+memory.set("idle", {enabled=true, home={x=0,y=71,z=10}})
+query = {survival=function() end}
+log = function() end
+bot.mine_resource = function() error("unexpected mining") end
+bot.escape_pit = function() error("unexpected pit excavation") end
+blocks.world_solid = function(x,y,z) return x == -1 and y == 32 and z == 0 end
+blocks.world_name = function() return "air" end
+for i=1,7 do
+  _TEST_CLEAR()
+  tick = tick + 120
+  me.inPit = i == 2
+  bot.count = function(name) return i ~= 2 and name == "iron_pickaxe" and 1 or 0 end
+  update()
+  assertLastCall("goto_pos", function(a) assert(a[1] == -0.5 and a[2] == 33) end)
+  on_task_done("tkGoto", false, "blocked")
+end
+blocks.world_name = function() return nil end
+tick = tick + 120
+update()
+assertLastCall("goto_pos", function(a) assert(a[2] == 71) end)
 """
 
 proc main() =
+  ## Run the policy against a recording bot and fail on unexpected actions.
   var L = newstate()
   doAssert L != nil
   defer: L.close()
@@ -170,6 +196,5 @@ proc main() =
   let verifyErr = L.load(VerifyLua, "verify")
   doAssert verifyErr == "", "policy dispatch verify failed: " & verifyErr
 
-  echo "PASS policy.lua mob & survival intent dispatch (10/10 core actions)"
 
 main()
