@@ -960,10 +960,20 @@ proc runFolk(folk: Folk, playerCount: int) =
     if folk.task.kind == tkCombat:
       folk.lastCombatEndTick = tickNow
     if folk.task.kind in [tkCombat, tkExtinguish, tkSalvageDrops] and folk.hasSuspendedTask:
+      let wasExtinguish = folk.task.kind == tkExtinguish
       let elapsed = max(0'i64, tickNow - folk.suspendedAtTick)
       folk.task = folk.suspendedTask
       folk.hasSuspendedTask = false
       prepareResumedTask(folk.task, elapsed)
+      if wasExtinguish and folk.task.kind == tkMineResource:
+        # Never march straight back into the underground lava pocket that just burned us!
+        folk.task.mineDirX = -folk.task.mineDirX
+        folk.task.mineDirZ = -folk.task.mineDirZ
+        folk.task.mineAscending = true
+        folk.task.mineBypassSteps = 0
+        folk.task.mineTurns = 0
+        folk.task.minePhase = mnShaftCheck
+        folk.task.status = "retreating to surface after lava hazard"
       folks.setStatus(folk.name, folk.task.status)
       log(folk.name & ": resumed " & $folk.task.kind & " after " & $elapsed & " ticks (" & doneMsg & ")")
     else:
