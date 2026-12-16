@@ -24,6 +24,9 @@ const
   HarshDipFreqHz = 3200.0'f64
   HarshDipMaxCutDb = -4.0'f64
   HarshDipQ = 1.1'f64
+  ActiveSpeechFloor = 0.015'f64
+  TargetSpeechRms = 0.25'f64 ## ~ -12 dBFS active speech loudness target
+  MaxAutoGainDb = 18.0'f64
 
 proc readLe32(s: string, offset: int): int =
   int(uint8(s[offset])) or
@@ -90,9 +93,9 @@ proc applyBiquad(samples: var seq[float64], c: BiquadCoeffs) =
     samples[i] = y
 
 proc softLimitSample(x: float64): float64 {.inline.} =
-  ## Linear below 0.65, then C1-smooth tanh soft knee asymptotically capped at 0.98.
+  ## Linear below 0.70, then C1-smooth tanh soft knee asymptotically capped at 0.98.
   const
-    Knee = 0.65'f64
+    Knee = 0.70'f64
     Ceiling = 0.98'f64
     Headroom = Ceiling - Knee
   let a = abs(x)
@@ -102,13 +105,14 @@ proc softLimitSample(x: float64): float64 {.inline.} =
   if x < 0.0'f64: -limited else: limited
 
 proc shapeVoicePcm16*(pcm: string, sampleRate: int, pitch, warmth: float32, gainDb: float32 = 0.0'f32): string =
-  ## Apply zero-latency pitch resampling, warm RBJ EQ, and soft-limited loudness gain to 16-bit mono PCM.
+  ## Apply zero-latency pitch resampling, warm RBJ EQ, active-speech RMS loudness normalization,
+  ## and soft-limited loudness gain to 16-bit mono PCM.
   let inCount = pcm.len div 2
   if inCount < 2:
     return pcm
   let safePitch = clamp(if pitch > 0.0'f32: pitch else: 1.0'f32, 0.85'f32, 1.20'f32)
   let safeWarmth = clamp(warmth, 0.0'f32, 1.0'f32)
-  let safeGainDb = clamp(gainDb, -6.0'f32, 14.0'f32)
+  let safeGainDb = clamp(gainDb, -6.0'f32, 20.0'f32)
   if abs(safePitch - 1.0'f32) < 0.002'f32 and safeWarmth < 0.01'f32 and abs(safeGainDb) < 0.05'f32:
     return pcm
 
@@ -144,7 +148,23 @@ proc shapeVoicePcm16*(pcm: string, sampleRate: int, pitch, warmth: float32, gain
   else:
     outSamples = move(samples)
 
-  let linearGain = pow(10.0'f64, float64(safeGainDb) / 20.0'f64)
+  var linearGain = pow(10.0'f64, float64(safeGainDb) / 20.0'f64)
+  if safeGainDb > 0.0'f32:
+    # Auto-normalize active speech up to TargetSpeechRms (~-12 dBFS) so quiet TTS lines stay audible over game audio.
+    var activeSq = 0.0'f64
+    var activeCount = 0
+    for i in 0 ..< outSamples.len:
+      let s = outSamples[i]
+      if abs(s) >= ActiveSpeechFloor:
+        activeSq += s * s
+        inc activeCount
+    if activeCount >= 64:
+      let activeRms = sqrt(activeSq / float64(activeCount))
+      if activeRms > 0.004'f64:
+        let maxAutoGain = pow(10.0'f64, max(MaxAutoGainDb, float64(safeGainDb)) / 20.0'f64)
+        let normGain = TargetSpeechRms / activeRms
+        if normGain > linearGain:
+          linearGain = min(normGain, maxAutoGain)
   result = newString(outSamples.len * 2)
   for i in 0 ..< outSamples.len:
     let s = softLimitSample(outSamples[i] * linearGain)
@@ -169,7 +189,7 @@ proc resolveVoicePreset*(presetName: string): TtsProfile =
       temperature: 0.60'f32,
       pitch: 1.02'f32,
       warmth: 0.40'f32,
-      gainDb: 6.0'f32,
+      gainDb: 12.0'f32,
     )
   of "tw-jp-blend", "tw+jp-blend", "tw+jp":
     TtsProfile(
@@ -178,7 +198,7 @@ proc resolveVoicePreset*(presetName: string): TtsProfile =
       temperature: 0.50'f32,
       pitch: 1.00'f32,
       warmth: 0.45'f32,
-      gainDb: 6.0'f32,
+      gainDb: 12.0'f32,
     )
   of "soft-jp-ko", "soft-jp+ko":
     TtsProfile(
@@ -187,7 +207,7 @@ proc resolveVoicePreset*(presetName: string): TtsProfile =
       temperature: 0.50'f32,
       pitch: 1.00'f32,
       warmth: 0.45'f32,
-      gainDb: 6.0'f32,
+      gainDb: 12.0'f32,
     )
   of "sulafat-tw-en":
     TtsProfile(
@@ -196,7 +216,7 @@ proc resolveVoicePreset*(presetName: string): TtsProfile =
         "Down-to-earth, relaxed delivery matching the line's real mood without customer-service cheerfulness.",
       pitch: 1.01'f32,
       warmth: 0.10'f32,
-      gainDb: 0.0'f32,
+      gainDb: 4.0'f32,
     )
   else:
     TtsProfile()

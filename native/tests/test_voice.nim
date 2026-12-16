@@ -590,6 +590,12 @@ proc main() =
   doAssert isCoughOrFiller("[cough]")
   doAssert not isCoughOrFiller("hello")
   doAssert not isCoughOrFiller("do we have torches")
+  # Verify quiet TTS PCM is auto-normalized cleanly up toward target loudness without hard clipping.
+  let quietTts = speechPcm(4800, 1200'i16) # ~ -29 dBFS peak
+  let shapedTts = shapeVoicePcm16(quietTts, 24000, 1.0'f32, 0.4'f32, 12.0'f32)
+  let shapedStats = pcmSpeechStats(shapedTts)
+  doAssert shapedStats.rms >= 6000.0 and shapedStats.peak <= 32500,
+    "expected loud, soft-limited TTS output, got " & $shapedStats
 
 when isMainModule:
   main()

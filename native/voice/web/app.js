@@ -3,6 +3,8 @@
 // transcript display and ordered playback of the bot's spoken replies.
 
 const TokenKey = "wayfolkVoiceToken";
+const VolumeKey = "wayfolkVoiceVolume";
+const DefaultVolumePct = 150;
 const TargetRate = 16000;
 const SilenceCommitMs = 900;
 const MaxTurnMs = 28000;
@@ -29,6 +31,11 @@ let audioEpoch = -1;
 let audioFormat = "wav";
 let audioSampleRate = 24000;
 let audioCtx = null;
+let outputGain = null;
+let volumePct = (() => {
+  const saved = Number(localStorage.getItem(VolumeKey));
+  return Number.isFinite(saved) && saved >= 50 && saved <= 250 ? saved : DefaultVolumePct;
+})();
 let playAt = 0;
 let playing = [];
 // Local playback lifetime also guards async decode across Unpair/expiry and
@@ -101,9 +108,29 @@ function log(kind, text) {
 }
 
 function context() {
-  if (!audioCtx) audioCtx = new AudioContext();
+  if (!audioCtx) {
+    audioCtx = new AudioContext();
+    outputGain = audioCtx.createGain();
+    outputGain.gain.value = volumePct / 100;
+    const limiter = audioCtx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 6;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.1;
+    outputGain.connect(limiter);
+    limiter.connect(audioCtx.destination);
+  }
   if (audioCtx.state === "suspended") audioCtx.resume();
   return audioCtx;
+}
+
+function setVolumePct(pct) {
+  volumePct = Math.max(50, Math.min(250, Math.round(pct)));
+  localStorage.setItem(VolumeKey, String(volumePct));
+  if (outputGain && audioCtx) outputGain.gain.setValueAtTime(volumePct / 100, audioCtx.currentTime);
+  if ($("volume")) $("volume").value = String(volumePct);
+  if ($("volumeVal")) $("volumeVal").textContent = volumePct + "%";
 }
 
 function stopPlayback() {
@@ -128,7 +155,7 @@ function playWav(data, forEpoch) {
     if (forEpoch !== epoch || generation !== playbackGeneration) return;
     const source = audioCtx.createBufferSource();
     source.buffer = buffer;
-    source.connect(audioCtx.destination);
+    source.connect(outputGain || audioCtx.destination);
     playAt = Math.max(playAt, audioCtx.currentTime + 0.05);
     source.start(playAt);
     playAt += buffer.duration;
@@ -151,7 +178,7 @@ function playPcm(data, sampleRate, forEpoch) {
     for (let i = 0; i < count; i++) channel[i] = samples[i] / 32768;
     const source = audioCtx.createBufferSource();
     source.buffer = buffer;
-    source.connect(audioCtx.destination);
+    source.connect(outputGain || audioCtx.destination);
     playAt = Math.max(playAt, audioCtx.currentTime + 0.03);
     source.start(playAt);
     playAt += buffer.duration;
@@ -492,6 +519,10 @@ $("disconnect").onclick = async () => {
 
 $("newCode").onclick = () => { newSession(); };
 $("copy").onclick = () => { navigator.clipboard.writeText($("command").textContent); };
+if ($("volume")) {
+  setVolumePct(volumePct);
+  $("volume").oninput = (event) => { setVolumePct(Number(event.target.value)); };
+}
 
 setInterval(() => {
   if (state !== "waiting") return;

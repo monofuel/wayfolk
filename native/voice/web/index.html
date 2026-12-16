@@ -29,6 +29,9 @@
   .bars.gauge span.on { background: #8fd3a8; }
   .meter.off .bars span { background: #3a3f43; }
   .meter-state { color: #9aa5ad; font-size: .85rem; min-width: 6.5rem; text-align: right; white-space: nowrap; }
+  .volume-row { display: flex; align-items: center; gap: .6rem; margin-top: .7rem; color: #9aa5ad; font-size: .9rem; }
+  .volume-row input[type="range"] { flex: 1; padding: 0; accent-color: #8fd3a8; }
+  .volume-val { min-width: 3.2rem; text-align: right; font-variant-numeric: tabular-nums; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -51,6 +54,7 @@
     <div id="bars" class="bars" aria-hidden="true"></div>
     <span id="meterState" class="meter-state" aria-hidden="true">Mic off</span>
   </div>
+  <label class="volume-row" for="volume"><span>Bot volume</span><input id="volume" type="range" min="50" max="250" step="10" value="150"><span id="volumeVal" class="volume-val">150%</span></label>
   <form id="typed"><input id="text" maxlength="500" placeholder="Or type a message" autocomplete="off"><button type="submit">Send</button></form>
 </section>
 <p id="statusRow"><span id="spinner" class="spinner" hidden aria-hidden="true"></span><span id="status"></span></p>
