@@ -445,12 +445,12 @@ proc planTidyHoles(task: var BotTask) =
     -9999
 
   proc isMineOrEntranceNeighbor(x, z, refY: int): bool =
-    ## Protect intentional descending mine entrances (ladders/stairs), portals, and open doors.
-    for dy in -1 .. 2:
+    ## Protect intentional descending mine entrances (ladders/stairs/mine signs), portals, and open doors.
+    for dy in -4 .. 2:
       let b = blocks.getOrDefault((x, refY + dy, z))
       if b == "": continue
       if b in ["ladder", "nether_portal", "obsidian"] or
-          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed"):
+          b.endsWith("_door") or b.endsWith("_stairs") or b.endsWith("_bed") or b.endsWith("_sign"):
         return true
     false
 
@@ -505,6 +505,16 @@ proc planTidyHoles(task: var BotTask) =
         if isMineOrEntranceNeighbor(wx + nx, wz + nz, fillY):
           nearMine = true
           break
+      if not nearMine:
+        # Also protect signed mine entrances within 2 blocks horizontally (e.g. wide 2-block staircase with wall sign).
+        for nx in -2 .. 2:
+          if nearMine: break
+          for nz in -2 .. 2:
+            for dy in -4 .. 2:
+              let b = blocks.getOrDefault((wx + nx, fillY + dy, wz + nz))
+              if b.endsWith("_sign"):
+                nearMine = true
+                break
       if nearMine: continue
       # Confirm at least 3 solid cardinal walls at >= fillY, OR solid opposite walls (1-wide stray trench).
       var solidCard = 0
