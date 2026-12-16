@@ -1145,6 +1145,14 @@ local function startIdleDecision(stock)
     offered.rest = IDLE_ACTIONS.rest
   end
   local humanActiveRecently = (tick - idleLastHumanChatTick < 6000) or (players and #players > 0)
+  -- Don't leave urgent Diamond/Iron tool & armor upgrades to an LLM coin-flip when supplies are ready at base!
+  local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
+  local upkeepLast = cfg.lastRun["base_upkeep"]
+  if urgentGearUpgrade and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
+    log("idle: prioritizing base_upkeep for immediate tool/armor upgrade")
+    dispatchIdleChoice("base_upkeep", {})
+    return
+  end
   if not humanActiveRecently and cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, offered, actor) then
     idleDecisionKey = key
     idleDecisionSentTick = tick

@@ -195,13 +195,14 @@ proc isVaultChest*(c: ChestInfo): bool =
       return true
   false
 
-proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string): Option[BlockPos] =
+proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
+    skipped: seq[BlockPos] = @[]): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
   let cat = classifyItemCategory(item)
   let valuable = isValuableItem(item)
   var bestScore = -1
   for c in chests:
-    if c.pos == srcPos or isDropoffChest(c): continue
+    if c.pos == srcPos or isDropoffChest(c) or c.pos in skipped: continue
     # Skip partner half of the same Dropoff double chest.
     if c.pos.y == srcPos.y and abs(c.pos.x - srcPos.x) + abs(c.pos.z - srcPos.z) == 1: continue
     if c.items.len >= 26 and c.items.getOrDefault(item) <= 0: continue
@@ -248,10 +249,10 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
   # 1. Empty any chest labeled "Dropoff" by sorting items into matching labeled chests.
   for i in 0 ..< task.chests.len:
-    if not isDropoffChest(task.chests[i]): continue
+    if not isDropoffChest(task.chests[i]) or task.chests[i].pos in task.skippedTrees: continue
     for item, avail in task.chests[i].items:
       if avail <= 0: continue
-      let dest = findSortDestination(task.chests, task.chests[i].pos, item)
+      let dest = findSortDestination(task.chests, task.chests[i].pos, item, task.skippedTrees)
       if dest.isNone: continue
       let srcPos = task.chests[i].pos
       let take = min(64, avail)
@@ -269,12 +270,12 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
   if task.upkeepSortedItems < 256:
     for i in 0 ..< task.chests.len:
       let src = task.chests[i]
-      if src.labels.len == 0 or isDropoffChest(src) or isVaultChest(src): continue
+      if src.labels.len == 0 or isDropoffChest(src) or isVaultChest(src) or src.pos in task.skippedTrees: continue
       for item, avail in src.items:
         if avail <= 0: continue
         let cat = classifyItemCategory(item)
         if labelMatchesCategory(src.labels, cat) or labelMatchesCategory(src.labels, "Misc"): continue
-        let dest = findSortDestination(task.chests, src.pos, item)
+        let dest = findSortDestination(task.chests, src.pos, item, task.skippedTrees)
         if dest.isNone: continue
         # Only migrate when the destination is genuinely better (matching label, Vault, or unlabeled).
         var destMatches = false
@@ -765,9 +766,9 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         task.upkeepPhase = ukEquipGear
         return
 
-  # 5g. Inventory declutter: when carrying >= 16 slots, stash non-kit mining/building clutter into sorted base chests
-  #     so the bot always keeps free inventory slots for mining, harvesting, and explosion salvage.
-  if view.inventory.len >= 16 and task.chests.len > 0:
+  # 5g. Bank loose mined/smelted valuables safely into base chests (Vault / Ore & Stone) after kit crafting,
+  #     and when carrying >= 16 slots, also declutter non-kit mining/building blocks so inventory stays open.
+  if task.chests.len > 0:
     const clutterAll = [
       "calcite", "amethyst_block", "amethyst_shard", "smooth_basalt", "tuff", "diorite", "granite", "andesite",
       "clay_ball", "gravel", "sand", "red_sand", "dirt", "coarse_dirt", "cobbled_deepslate", "deepslate",
@@ -776,6 +777,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
       "moss_block", "lily_pad", "vine", "clay", "snowball", "stone"
     ]
+    const looseValuables = [
+      "diamond", "emerald", "raw_iron", "iron_ingot", "raw_gold", "gold_ingot",
+      "ancient_debris", "netherite_scrap", "netherite_ingot"
+    ]
+    let declutterMode = view.inventory.len >= 16
     var counts = initTable[string, int]()
     for e in view.inventory:
       if e.count > 0:
@@ -788,7 +794,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     for item, total in counts:
       if item in task.upkeepStashSkipped or total <= 0: continue
       var excess = 0
-      if item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
+      if item in looseValuables:
+        excess = total
+      elif not declutterMode:
+        continue
+      elif item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
           item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_door") or
           item.endsWith("_sign"):
         excess = total
@@ -815,7 +825,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       elif item.endsWith("_log") and total > 16:
         excess = total - 16
       if excess > 0:
-        let dest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2), item)
+        let dest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2), item, task.skippedTrees)
         if dest.isSome:
           stashItem = item
           stashAmt = min(64, excess)
@@ -1018,6 +1028,10 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.status = &"storing {moved} {task.upkeepSortItem} in sorted chest"
       task.upkeepPhase = ukWalkSortChest
     else:
+      # Could not withdraw (inventory full or chest blocked/empty) — skip this chest for this upkeep pass so
+      # sorting never loops forever and starves combat-kit / diamond-armor crafting!
+      if task.targetChest.isSome and task.targetChest.get() notin task.skippedTrees:
+        task.skippedTrees.add task.targetChest.get()
       planUpkeepStep(task, view)
 
   of ukDepositSort:
@@ -1034,9 +1048,12 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
           if task.chests[i].pos == dp:
             task.chests[i].items[task.upkeepSortItem] = task.chests[i].items.getOrDefault(task.upkeepSortItem) + moved
             break
-    elif task.targetChest.isNone and task.upkeepSortItem != "":
-      # Destination chest was full or rejected the stash — skip this item for the rest of this pass.
-      task.upkeepStashSkipped.add task.upkeepSortItem
+    else:
+      if task.upkeepSortDest.isSome and task.upkeepSortDest.get() notin task.skippedTrees:
+        task.skippedTrees.add task.upkeepSortDest.get()
+      if task.targetChest.isNone and task.upkeepSortItem != "":
+        # Destination chest was full or rejected the stash — skip this item for the rest of this pass.
+        task.upkeepStashSkipped.add task.upkeepSortItem
     planUpkeepStep(task, view)
 
   of ukWithdrawSign:
@@ -1175,6 +1192,8 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.upkeepPhase = ukTakeDropoff
     elif task.nav.failed:
+      if p notin task.skippedTrees:
+        task.skippedTrees.add p
       planUpkeepStep(task, view)
 
   of ukTakeDropoff:
@@ -1197,6 +1216,8 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.upkeepPhase = ukDepositSort
     elif task.nav.failed:
+      if p notin task.skippedTrees:
+        task.skippedTrees.add p
       if task.targetChest.isNone and task.upkeepSortItem != "":
         task.upkeepStashSkipped.add task.upkeepSortItem
       planUpkeepStep(task, view)
