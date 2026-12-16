@@ -14,7 +14,7 @@ local ACTIONS = {
   give_tour = "Lead the player on a guided walking tour stop-by-stop through the landmarks you built, waiting for them to catch up at each stop and explaining each build and its plaque.",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table/wooden_pickaxe as needed). Set items to [{item, count}]. Set destination to 'self' (keep in your own inventory, e.g. a pickaxe or hoe for yourself), 'place' (place crafted blocks like crafting_table, chest, furnace, or bed nearby/in the house), 'chest' (put crafted items into the base chest), or omit / pass a player name to bring and toss to the player.",
   smelt_item = "Smelt items in a furnace in the background (e.g. charcoal from logs using logs/planks as fuel, iron_ingot, glass, cooked_beef), automatically crafting/placing a furnace (mining 8 cobblestone if needed) or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
-  mine_resource = "Solo resource gathering: safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (auto-crafts a wooden_pickaxe if needed and digs its own new staircase if none is exposed). Do NOT use this when the player asks you to help dig/mine with them at their existing hole—use join_party (destination='mine_assist') or party_point (name='dig') instead. Set items to [{item, count}, ...] or name + count.",
+  mine_resource = "Solo resource gathering: safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (auto-crafts a wooden_pickaxe if needed and checks for a signed Mine before descending). Do NOT use this when the player asks you to help dig/mine with them at their existing hole—use join_party (destination='mine_assist') or party_point (name='dig') instead. Set items to [{item, count}, ...] or name + count.",
   tend_crops = "Harvest any nearby planted mature wheat, carrots, potatoes, or beetroots if a crop farm exists, replant immediately, and store extras in an ordinary chest.",
   enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
   light_portal = "Light or relight a nearby Nether portal frame with flint_and_steel (auto-finds the nearest obsidian portal frame, or uses optional x, y, z).",
@@ -1451,7 +1451,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     "If %s asks about Minecraft PC or Vivecraft VR controls (or Wayfolk voice controls), call lookup_minecraft_fact('VR controls') or lookup_minecraft_fact('flatscreen controls') so you give accurate bindings. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
     "Never assume a crop farm, furnace, Nether portal, or vault already exists unless you actually built, verified, or remembered it—just say you haven't built one yet if unsure. " ..
-    "Early-game survival basics: make your own tools as needed (wooden_pickaxe, wooden_axe, wooden_shovel, wooden_hoe, or stone upgrades) via craft_item with destination='self' instead of waiting for the player; mine_resource('cobblestone') auto-crafts a wooden_pickaxe and digs down to stone; smelt logs into charcoal using logs or planks as fuel (smelt_item('charcoal') auto-bootstraps a furnace), then craft torches from charcoal+sticks; for craft_item set destination='self' to keep tools, destination='place' to place chests/tables/furnaces, or destination='chest' to store in the base chest. " ..
+    "Early-game survival basics: make your own tools as needed (wooden_pickaxe, wooden_axe, wooden_shovel, wooden_hoe, or stone upgrades) via craft_item with destination='self' instead of waiting for the player; mine_resource('cobblestone') auto-crafts a wooden_pickaxe and seeks a safe mine; smelt logs into charcoal using logs or planks as fuel (smelt_item('charcoal') auto-bootstraps a furnace), then craft torches from charcoal+sticks; for craft_item set destination='self' to keep tools, destination='place' to place chests/tables/furnaces, or destination='chest' to store in the base chest. " ..
     "Players and bots are 1 block wide by 2 blocks tall: any doorway or room needs at least 1x2 clear air above the floor (3 blocks of interior height is best), and never place a new building on top of crops or farmland. " ..
     "Never use build_building to 'expand' or 'make an existing house bigger'—build_building always builds a brand-new separate structure; to edit/enlarge/mob-proof an existing house in place, use run_lua at its actual coordinates or ask first before building a new large_house. " ..
     "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
@@ -2628,6 +2628,27 @@ function update()
       saveIdleCfg(cfg)
     end
     local home = cfg.home
+    -- A shallow natural well has no route to walk. Only carve a single
+    -- step when the entire rim is visible and outside the settlement.
+    local away = not home or (home.x and home.z and
+      (math.abs(me.x - home.x) > 48 or math.abs(me.z - home.z) > 48))
+    if me.inPit and cfg.enabled and away and not me.nearStructure and blocks.name(0, 2, 0) == "air" then
+      local natural = {dirt=true, grass_block=true, coarse_dirt=true, podzol=true, stone=true}
+      local shallow = true
+      for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
+        if not natural[blocks.name(d[1], 0, d[2])] or not natural[blocks.name(d[1], 1, d[2])]
+            or blocks.name(d[1], 2, d[2]) ~= "air" then
+          shallow = false
+          break
+        end
+      end
+      if shallow then
+        idleTaskActive = true
+        idleCurrentChoice = "escape_pit"
+        bot.escape_pit()
+        return
+      end
+    end
     if cfg.enabled and type(home) == "table" and home.x and home.y and home.z
         and (me.inPit or me.y < home.y - 10)
         and (me.x - home.x)^2 + (me.z - home.z)^2 <= 200^2
@@ -2635,7 +2656,22 @@ function update()
       undergroundEscapeCooldownTick = tick
       local bx, by, bz = math.floor(me.x), math.floor(me.y), math.floor(me.z)
       local tx, ty, tz, radius = home.x, home.y, home.z, 2.5
+      local plan = memory.get("basePlan") or {}
+      local route = plan.mineSteps or {}
+      local nearest, best = nil, 36
+      for i, p in ipairs(route) do
+        local d = (p[1]-bx)^2 + (p[2]-by)^2 + (p[3]-bz)^2
+        if d < best then nearest, best = i, d end
+      end
+      if nearest and nearest > 1 then
+        local p = route[math.max(1, nearest - 4)]
+        tx, ty, tz, radius = p[1]+0.5, p[2], p[3]+0.5, 0.8
+      elseif plan.mineSign and not nearest then
+        local p = plan.mineSign
+        tx, ty, tz = p[1]+0.5, p[2], p[3]+0.5
+      end
       for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
+        if nearest or plan.mineSign then break end
         local x, z = bx + d[1], bz + d[2]
         if blocks.world_solid(x, by, z) and blocks.world_name(x, by + 1, z) == "air"
             and blocks.world_name(x, by + 2, z) == "air"

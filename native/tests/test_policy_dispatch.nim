@@ -178,6 +178,23 @@ blocks.world_name = function() return nil end
 tick = tick + 120
 update()
 assertLastCall("goto_pos", function(a) assert(a[2] == 71) end)
+memory.set("basePlan", {mineSteps={{4,36,0},{3,35,0},{2,34,0},{1,33,0},{0,32,0}}})
+tick = tick + 120
+update()
+assertLastCall("goto_pos", function(a) assert(a[1] == 4.5 and a[2] == 36) end)
+memory.set("basePlan", nil)
+me.nearStructure = false
+me.inPit = true
+blocks.name = function(x,y,z) return y == 2 and "air" or "dirt" end
+tick = tick + 120
+update()
+assertLastCall("goto_pos", function(a) assert(a[2] == 71) end)
+memory.set("idle", {enabled=true})
+local rescued = false
+bot.escape_pit = function() rescued = true end
+tick = tick + 120
+update()
+assert(rescued)
 """
 
 proc main() =

@@ -2,7 +2,10 @@
 
 import
   std/[math, options, strutils, tables],
-  ../bridge
+  ../bridge,
+  ./materials
+
+export materials
 
 type
   BlockPos* = tuple[x, y, z: int]
@@ -320,6 +323,10 @@ type
     mineStartCount*: int
     mineScanIdx*: int
     mineSignChecked*: bool
+    mineSign*, mineHome*: Option[BlockPos]
+    mineRoute*: seq[BlockPos]
+    minePlanLoaded*: bool
+    mineSavedLength*: int
     mineMinTier*: int
     mineTargetY*: int
     mineUnderground*: bool
@@ -951,7 +958,7 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
   # Detect being trapped in a >=2-block natural pit (all 4 cardinals blocked, at least 1 natural wall to stair out).
   proc naturalPitBlock(b: string): bool =
     b in ["dirt", "grass_block", "coarse_dirt", "podzol", "gravel", "sand", "red_sand", "clay",
-          "stone", "cobblestone", "andesite", "diorite", "granite", "deepslate", "cobbled_deepslate",
+          "stone", "andesite", "diorite", "granite", "deepslate",
           "netherrack", "snow_block"]
 
   if result.onGround and (not result.inWater) and (safeMask and 0b01010101'u8) == 0'u8:
@@ -1006,22 +1013,6 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
       )
       info.lookBlock = short(blockNames, world.read[:int32](p + PlayerLookBlock))
     result.players.add info
-
-proc isBuildingBlock*(name: string): bool =
-  ## Detect player-placed structural blocks so forestry, mining, and site selection protect player builds.
-  if name == "" or name in ["air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern"]:
-    return false
-  if name.endsWith("_planks") or name.endsWith("_stairs") or name.endsWith("_slab") or
-     name.endsWith("_door") or name.endsWith("_trapdoor") or name.endsWith("_fence") or
-     name.endsWith("_fence_gate") or name.endsWith("_wall") or name.endsWith("_glass") or
-     name.endsWith("_glass_pane") or name.endsWith("_bed") or name.endsWith("_sign") or
-     name.endsWith("_wall_sign") or name.endsWith("_wool") or name.endsWith("_carpet") or
-     name.startsWith("stripped_"):
-    return true
-  name in ["cobblestone", "mossy_cobblestone", "stone_bricks", "bricks", "glass", "glass_pane",
-    "crafting_table", "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
-    "torch", "wall_torch", "lantern", "soul_lantern", "bookshelf", "ladder", "campfire",
-    "anvil", "enchanting_table", "brewing_stand", "iron_bars"]
 
 proc findBestShovel*(view: ActorView): int =
   ## Return slot index of best carried shovel, or -1 if none.

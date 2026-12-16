@@ -5,8 +5,8 @@ import
   jsony,
   agent_reply, bridge, chattools, game_actions, lua53, lua_values, memories,
   ownership, policy_state,
-  bot/[lua_api, nav, runner, types],
-  policy/[actor_actions, actors, conversation_api, game_view, logging, lua_memory, memory_store,
+  bot/[lua_api, mining, nav, runner, types],
+  policy/[actor_actions, actors, conversation_api, game_view, logging, lua_memory, memory_store, mine_memory,
     observation_dispatch, query_answer_lua, world_queries]
 from folks import nil
 
@@ -638,27 +638,6 @@ proc prepare(L: PState, fn: string): bool =
     return false
   true
 
-proc applyActorInput(action: var Action, input: ActorInput) =
-  ## Copy Nim bot task controls into the actor's output frame.
-  action.forward = input.forward
-  action.strafe = input.strafe
-  action.yaw = input.yaw
-  action.pitch = input.pitch
-  action.jump = input.jump
-  action.sprint = input.sprint
-  action.sneak = input.sneak
-  action.mine = input.mine
-  action.use = input.use
-  action.deposit = input.deposit
-  action.withdraw = input.withdraw
-  action.craft = input.craft
-  action.selectSlot = input.selectSlot
-  action.swapFrom = input.swapFrom
-  action.swapTo = input.swapTo
-  action.depositItem = input.depositItem
-  action.withdrawItem = input.withdrawItem
-  action.craftItem = input.craftItem
-
 proc suspendCurrentTask(folk: Folk, reason: string) =
   ## Save the active non-combat task cleanly so combat, fire escape, or salvage can interrupt and resume it.
   if folk.task.kind == tkNone or folk.task.finished or folk.hasSuspendedTask:
@@ -913,7 +892,9 @@ proc runFolk(folk: Folk, playerCount: int) =
   if folk.task.kind != tkNone and not folk.task.finished:
     var input = neutralInput(folk.lastView.yaw, folk.lastView.pitch)
     timed(1):
+      folk.loadMinePlan()
       stepTask(folk.task, folk.lastView, input, taskQuery, itemIds)
+      folk.saveMinePlan()
     applyActorInput(folk.action, input)
     if taskQuery.isSome:
       let q = taskQuery.get()
@@ -966,14 +947,7 @@ proc runFolk(folk: Folk, playerCount: int) =
       folk.hasSuspendedTask = false
       prepareResumedTask(folk.task, elapsed)
       if wasExtinguish and folk.task.kind == tkMineResource:
-        # Never march straight back into the underground lava pocket that just burned us!
-        folk.task.mineDirX = -folk.task.mineDirX
-        folk.task.mineDirZ = -folk.task.mineDirZ
-        folk.task.mineAscending = true
-        folk.task.mineBypassSteps = 0
-        folk.task.mineTurns = 0
-        folk.task.minePhase = mnShaftCheck
-        folk.task.status = "retreating to surface after lava hazard"
+        transitionToSurfaceReturn(folk.task, folk.lastView, "retreating along the mine after lava")
       folks.setStatus(folk.name, folk.task.status)
       log(folk.name & ": resumed " & $folk.task.kind & " after " & $elapsed & " ticks (" & doneMsg & ")")
     else:

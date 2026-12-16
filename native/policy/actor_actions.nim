@@ -3,6 +3,7 @@
 import
   std/[math, tables],
   ../[bridge, lua53],
+  ../bot/types,
   ./actors
 
 const EyeHeight = 1.62
@@ -136,3 +137,24 @@ proc writeAction*(actions: Buffer, i: int, a: Action) =
   actions.write(s + ActionCraftItem, a.craftItem)
   actions.write(s + ActionSwapFrom, a.swapFrom)
   actions.write(s + ActionSwapTo, a.swapTo)
+
+proc applyActorInput*(action: var Action, input: ActorInput) =
+  ## Copy Nim bot task controls into the actor's output frame.
+  action.forward = input.forward
+  action.strafe = input.strafe
+  action.yaw = input.yaw
+  action.pitch = input.pitch
+  action.jump = input.jump
+  action.sprint = input.sprint
+  action.sneak = input.sneak
+  action.mine = input.mine
+  action.use = input.use
+  action.deposit = input.deposit
+  action.withdraw = input.withdraw
+  action.craft = input.craft
+  action.selectSlot = input.selectSlot
+  action.swapFrom = input.swapFrom
+  action.swapTo = input.swapTo
+  action.depositItem = input.depositItem
+  action.withdrawItem = input.withdrawItem
+  action.craftItem = input.craftItem

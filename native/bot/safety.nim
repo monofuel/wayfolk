@@ -403,7 +403,7 @@ proc isNaturalPitBlock(name: string): bool =
     "dirt", "grass_block", "coarse_dirt", "rooted_dirt", "podzol", "mycelium",
     "gravel", "sand", "red_sand", "clay", "snow_block", "snow", "mud",
     "stone", "andesite", "diorite", "granite", "deepslate", "tuff", "calcite",
-    "sandstone", "red_sandstone", "netherrack", "cobblestone"
+    "sandstone", "red_sandstone", "netherrack"
   ]
 
 proc startEscapePit*(task: var BotTask, view: ActorView, recipient = "") =
@@ -488,7 +488,7 @@ proc stepEscapePit*(task: var BotTask, view: ActorView, input: var ActorInput) =
     input.swapFrom = toolSlot.int8
     input.swapTo = 0
   inc task.chopTicks
-  if view.hasLook and isNaturalPitBlock(view.lookBlock) and
+  if view.hasLook and view.look == task.targetPos and isNaturalPitBlock(view.lookBlock) and
       dist3(view.x, view.y + EyeHeight, view.z, view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5) <= 4.2:
     input.mine = true
   else:
