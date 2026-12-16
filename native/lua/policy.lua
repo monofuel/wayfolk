@@ -729,9 +729,17 @@ local function dispatchIdleChoice(choice, args)
     local ironIngots = bot.count("iron_ingot") + (stock.iron_ingot or 0)
     local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
     local logs, planks = totalLogsAndPlanks(stock)
-    local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
+    local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")
+      + (stock.iron_pickaxe or 0) + (stock.diamond_pickaxe or 0) + (stock.netherite_pickaxe or 0)) > 0
+    local canMineDiamond = hasIronPick or ironIngots >= 3
     if want == "diamond" or want == "diamonds" then
-      bot.mine_resource("diamond", 6)
+      if canMineDiamond then
+        bot.mine_resource("diamond", 6)
+      elseif rawIron >= 3 then
+        bot.smelt("iron_ingot", math.min(16, rawIron))
+      else
+        bot.mine_resource("iron", 12)
+      end
       started = true
     elseif want == "iron" then
       if rawIron >= 6 then
@@ -749,16 +757,22 @@ local function dispatchIdleChoice(choice, args)
     elseif rawIron >= 6 and ironIngots < 32 then
       bot.smelt("iron_ingot", math.min(16, rawIron))
       started = true
-    elseif hasIronPick and (ironIngots + rawIron) >= 10 and diamonds < 16 then
-      -- Don't hoard 48 iron forever before ever touching diamonds: once we have an iron pickaxe and
-      -- solid iron reserves, push straight into the Diamond Age!
+    elseif canMineDiamond and (ironIngots + rawIron) >= 10 and diamonds < 16 then
+      -- Don't hoard 48 iron forever before ever touching diamonds: once we have an iron pickaxe (or ingots
+      -- to craft one) and solid iron reserves, push straight into the Diamond Age!
       bot.mine_resource("diamond", 6)
       started = true
     elseif (ironIngots + rawIron) < 32 then
       bot.mine_resource("iron", 12)
       started = true
     elseif diamonds < 24 then
-      bot.mine_resource("diamond", 6)
+      if canMineDiamond then
+        bot.mine_resource("diamond", 6)
+      elseif rawIron >= 3 then
+        bot.smelt("iron_ingot", math.min(16, rawIron))
+      else
+        bot.mine_resource("iron", 12)
+      end
       started = true
     elseif coalTotal < 24 then
       bot.mine_resource("coal", 16)
@@ -874,11 +888,12 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   end
 
   -- Push real survival tech progression: smelt raw iron -> mine diamonds once iron pickaxe is ready -> stock iron/coal.
-  local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
+  local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")
+    + (stock.iron_pickaxe or 0) + (stock.diamond_pickaxe or 0) + (stock.netherite_pickaxe or 0)) > 0
   if rawIron >= 6 and ready("smelt_item", 1800) then
     return "smelt_item", { name = "iron_ingot", count = math.min(16, rawIron) }
   end
-  if hasIronPick and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
+  if (hasIronPick or ironIngots >= 3) and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
     return "stockpile_resources", { name = "diamond" }
   end
   if (ironTotal < 32 or diamonds < 24 or coalTotal < 16) and ready("stockpile_resources", 4800) then
