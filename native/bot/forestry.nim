@@ -318,12 +318,15 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         inc task.chopTicks
         return
       if d > 5.4:
-        # Skip truly unreachable mega-canopy logs rather than hanging forever.
+        # Skip truly unreachable mega-canopy logs rather than hanging forever, and remember so fsScan doesn't re-pick this tree.
+        if cell notin task.skippedTrees: task.skippedTrees.add cell
+        if task.candidateIdx < task.candidates.len and task.candidates[task.candidateIdx] notin task.skippedTrees:
+          task.skippedTrees.add task.candidates[task.candidateIdx]
         inc task.trunkIdx
         task.chopTicks = 0
         continue
       aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
-      if d > 4.2 and view.onGround:
+      if d > 4.5 and view.onGround:
         input.jump = true
       inc task.chopTicks
       # Check if already broken or air.
@@ -334,9 +337,17 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         if view.hasLook and isLeaves(view.lookBlock):
           input.mine = true
         else:
+          if view.hasLook and view.look != cell and not isNaturalLog(view.lookBlock):
+            # Occluded by terrain/ledge (e.g. standing in a ditch below the tree) — skip this tree cleanly.
+            if cell notin task.skippedTrees: task.skippedTrees.add cell
+            if task.candidateIdx < task.candidates.len and task.candidates[task.candidateIdx] notin task.skippedTrees:
+              task.skippedTrees.add task.candidates[task.candidateIdx]
           inc task.trunkIdx
           task.chopTicks = 0
       if task.chopTicks > 110:
+        if cell notin task.skippedTrees: task.skippedTrees.add cell
+        if task.candidateIdx < task.candidates.len and task.candidates[task.candidateIdx] notin task.skippedTrees:
+          task.skippedTrees.add task.candidates[task.candidateIdx]
         inc task.trunkIdx
         task.chopTicks = 0
       return
