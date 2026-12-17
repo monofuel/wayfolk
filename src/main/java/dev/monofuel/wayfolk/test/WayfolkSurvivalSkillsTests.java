@@ -342,6 +342,11 @@ public final class WayfolkSurvivalSkillsTests {
             if (connected.getAsBoolean()) { helper.fail("accepted a 1.5 block rise"); return; }
             level.setBlock(lip,Blocks.AIR.defaultBlockState(),3);
             if (!connected.getAsBoolean()) { helper.fail("rejected level slab street"); return; }
+            level.setBlock(lip.below(),Blocks.COBBLESTONE.defaultBlockState(),3);
+            level.setBlock(lip,Blocks.RAIL.defaultBlockState(),3);
+            if (!level.getBlockState(lip).is(Blocks.RAIL) || !connected.getAsBoolean()) {
+                helper.fail("rejected supported rail crossing"); return;
+            }
             for (int y=-2; y<=4; y++) level.setBlock(lip.north().above(y),Blocks.AIR.defaultBlockState(),3);
             if (connected.getAsBoolean()) { helper.fail("accepted a drop beside the street"); return; }
         } finally {

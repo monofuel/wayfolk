@@ -249,6 +249,14 @@ public final class Queries {
                         && bz>=avoid.get("z0").getAsInt() && bz<=avoid.get("z1").getAsInt())
                         return net.minecraft.world.level.pathfinder.BlockPathTypes.BLOCKED;
                     var type=super.getBlockPathType(world,bx,by,bz,mob);
+                    // Vanilla prevents a villager from entering rails unless it starts on one.
+                    // On a pedestrian audit keep the player's actual clearance and floor checks.
+                    if (street && type==net.minecraft.world.level.pathfinder.BlockPathTypes.UNPASSABLE_RAIL) {
+                        var at=new BlockPos(bx,by,bz);
+                        if (world.getBlockState(at).is(net.minecraft.tags.BlockTags.RAILS)
+                                && world.getBlockState(at.above()).isAir())
+                            return net.minecraft.world.level.pathfinder.BlockPathTypes.RAIL;
+                    }
                     if(type==net.minecraft.world.level.pathfinder.BlockPathTypes.WATER) {
                         BlockPos at=new BlockPos(bx,by,bz);
                         if(!world.getFluidState(at.above()).isEmpty() || world.getBlockState(at.below()).getCollisionShape(world,at.below()).isEmpty())
