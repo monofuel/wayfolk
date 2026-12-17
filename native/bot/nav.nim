@@ -59,10 +59,19 @@ proc rememberOpenedDoor(view: ActorView, nav: var NavState, pos: BlockPos,
       return
   if nav.openedDoors.len >= MaxTrackedDoors:
     nav.openedDoors.delete(0)
+  # Against the far edge of a closed leaf the actor's center can already be
+  # beyond the door midpoint. Use the entry heading for this narrow case.
+  let
+    cx = pos.x.float64 + 0.5
+    cz = pos.z.float64 + 0.5
+    pressed = not isTrapdoor and view.lookBlock.endsWith("_door") and
+      dist2(view.x, view.z, cx, cz) < 0.8
+    heading = degToRad(view.yaw.float64)
   nav.openedDoors.add OpenedDoor(
     pos: pos,
-    startX: view.x,
-    startZ: view.z,
+    startX: if pressed: cx + sin(heading) else: view.x,
+    startZ: if pressed: cz - cos(heading) else: view.z,
+    woodenDoor: not isTrapdoor and view.lookBlock.endsWith("_door"),
     openedTick: view.tick,
     isTrapdoor: isTrapdoor,
     isCeiling: isCeiling
@@ -184,6 +193,11 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
     if door.closing:
       idx = i
       break
+    if door.woodenDoor:
+      for player in view.players:
+        if abs(player.y - door.pos.y.float64) <= 2 and
+            dist2(player.x, player.z, doorCx, doorCz) < 1.5:
+          return false
     let ready = if door.isCeiling:
         view.y >= door.pos.y.float64 + 0.8 and dDoor <= DoorCloseMaxDist
       else:
@@ -192,7 +206,9 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
           vz0 = door.startZ - doorCz
           vx1 = view.x - doorCx
           vz1 = view.z - doorCz
-        (vx0 * vx1 + vz0 * vz1) < -0.5 and dDoor >= DoorCloseMinDist and dDoor <= DoorCloseMaxDist
+        let clear = if door.woodenDoor: max(abs(vx1), abs(vz1)) >= 0.82
+          else: dDoor >= DoorCloseMinDist
+        (vx0 * vx1 + vz0 * vz1) < -0.5 and clear and dDoor <= DoorCloseMaxDist
     if ready and idx < 0:
       idx = i
     inc i
@@ -228,13 +244,9 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
     abs(view.look.y - door.pos.y) <= 1 and
     (isInteractiveDoorOrGate(view.lookBlock) or isWoodenTrapdoor(view.lookBlock))
 
-  let (ox, oy, oz) = if door.isTrapdoor:
-      TrapdoorAimOffsets[door.aimIdx mod TrapdoorAimOffsets.len]
-    else:
-      DoorCloseAimOffsets[door.aimIdx mod DoorCloseAimOffsets.len]
-
   if lockedOn and door.closingTicks >= 2:
-    aimAt(view, door.pos.x.float64 + ox, door.pos.y.float64 + oy, door.pos.z.float64 + oz, input)
+    input.yaw = view.yaw
+    input.pitch = view.pitch
     input.use = true
     nav.openedDoors.delete(idx)
     return true
@@ -260,7 +272,20 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   let dHoriz = dist2(view.x, view.z, nav.targetX, nav.targetZ)
   let dVert = if anyY: 0.0 else: abs(view.y - nav.targetY)
   if dHoriz <= nav.radius and (anyY or dVert <= max(2.2, nav.radius + 0.5)):
-    return true
+    # At a one-block landing arrival can precede body clearance by a tick.
+    var crossing = false
+    for door in nav.openedDoors:
+      if not door.woodenDoor: continue
+      let
+        cx = door.pos.x.float64 + 0.5
+        cz = door.pos.z.float64 + 0.5
+        dx = nav.targetX - cx
+        dz = nav.targetZ - cz
+      if (door.startX-cx)*dx + (door.startZ-cz)*dz < -0.5 and
+          max(abs(dx),abs(dz)) >= 0.9 and
+          max(abs(view.x-cx),abs(view.z-cz)) < 0.82:
+        crossing = true
+    if not crossing: return true
 
   # Request vanilla pathfinder periodically when farther than 2.5 blocks or blocked.
   # Queries.walkingPath is bounded to +-48 horizontally and +-12 vertically, so for long

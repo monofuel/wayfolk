@@ -106,3 +106,42 @@ block miningPickaxeAndAscent:
   stepMiningResource(ascTask, deepView, ascIn, ascQ, emptyItems)
   doAssert ascQ.isSome and ascQ.get().kind == "region",
     "bare-hand emergency ascent must scan the next ascending shaft step"
+
+block shortHallLanding:
+  # Softmax opens the far face from Z -352.5125. Arrival at -353.1394
+  # still straddles the block, while -353.37 clears the leaf.
+  var
+    actor = ActorView(x: -18.5, y: 67, z: -352.5125, yaw: 180, tick: 170384,
+      blocked: true, hasLook: true, look: (-19,68,-353), lookBlock: "oak_door")
+    walk = initNav(-18.5,67,-353.5,0.45)
+    action: ActorInput
+    request: Option[BotQueryReq]
+  doAssert not actor.stepNav(walk,action,request)
+  doAssert action.use and walk.openedDoors.len == 1
+  actor.blocked = false
+  actor.hasLook = false
+  actor.z = -353.1394
+  inc actor.tick
+  action = ActorInput()
+  doAssert not actor.stepNav(walk,action,request)
+  doAssert action.forward > 0 and not action.use
+  actor.z = -353.37
+  inc actor.tick
+  action = ActorInput()
+  for occupied in [true,false]:
+    var guarded = walk
+    if occupied: actor.players = @[PlayerInfo(x: -18.5,y: 67,z: -352.5)]
+    else:
+      actor.players.setLen(0)
+      actor.nearPressurePlates = @[(-19,67,-354)]
+    discard actor.stepNav(guarded,action,request)
+    doAssert not action.use and (guarded.openedDoors.len == 0 or not guarded.openedDoors[0].closing)
+  actor.nearPressurePlates.setLen(0)
+  doAssert not actor.stepNav(walk,action,request) and walk.openedDoors[0].closing
+  actor.hasLook = true
+  actor.yaw = action.yaw
+  actor.pitch = action.pitch
+  inc actor.tick
+  doAssert not actor.stepNav(walk,action,request)
+  doAssert action.use and action.yaw == actor.yaw and walk.openedDoors.len == 0
+  doAssert actor.stepNav(walk,action,request)

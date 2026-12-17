@@ -36,7 +36,7 @@ type
     pos*: BlockPos
     startX*, startZ*: float64
     openedTick*: int64
-    isTrapdoor*: bool
+    woodenDoor*, isTrapdoor*: bool
     isCeiling*: bool
     closing*: bool
     aimIdx*: int
