@@ -40,7 +40,7 @@ type
 
   RailPhase* = enum
     rlCheckChests, rlWalkChest, rlWithdraw, rlFindTable, rlWalkTable, rlCraft,
-    rlWalkCell, rlInspectCol, rlPlaceBase, rlClearSnow, rlPlaceRail, rlPlacePower
+    rlWalkCell, rlInspectCol, rlPlaceBase, rlClearSnow, rlPlaceRail, rlPlacePower, rlRemoveCorner, rlVerifyCorner
 
   DwarvenPhase* = enum
     dwCheckChests, dwWalkChest, dwWithdraw, dwWalkStart, dwScanSlice,

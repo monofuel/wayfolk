@@ -159,3 +159,17 @@ block portalRemnant:
   for x in 6..7: task.tidyBlocks[(x,73,8)] = "nether_portal"
   task.auditRemnants()
   doAssert "partial portal" notin task.message and "floating cobblestone" notin task.message
+
+block stationCorner:
+  var t = BotTask(kind:tkTidyBase,buildingKind:"rails",tidyCenter:(-5,71,12),tidyRadius:6)
+  t.tidyBlocks[(-5,71,13)] = "powered_rail"
+  t.tidyBlocks[(-5,70,13)] = "grass_block"
+  t.tidyBlocks[(-5,71,12)] = "rail"
+  t.tidyBlocks[(-4,71,13)] = "rail"
+  for y in 70..72: t.tidyLight[(-5,y,13)] = 12
+  var junction = t
+  junction.tidyBlocks[(-6,71,13)] = "rail"
+  junction.auditRemnants()
+  doAssert junction.railCells.len == 0
+  t.auditRemnants()
+  doAssert t.kind == tkLayRails and t.targetPos == (-5,71,13)

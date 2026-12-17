@@ -2,7 +2,7 @@
 
 import
   std/[algorithm, json, sets, strformat, strutils, tables],
-  ./[mine_routes, types]
+  ./[mine_routes, rail_audit, types]
 
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -146,7 +146,7 @@ proc yardScan*(task: BotTask): BotQueryReq =
     x2 = if (q and 1) == 0: c.x else: c.x + r
     z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     z2 = if (q and 2) == 0: c.z else: c.z + r
-    below = if task.buildingKind == "audit": 8 else: ScanBelow
+    below = if task.buildingKind in ["audit","rails"]: 8 else: ScanBelow
     bottom = max(-64, c.y - below)
     top = min(319, c.y + 15 - below)
     box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
@@ -171,10 +171,20 @@ proc auditRemnants*(task: var BotTask) =
         faults.add &"possible partial portal at {p.x},{p.y},{p.z}"
         break
     if isolated: faults.add &"floating {name} at {p.x},{p.y},{p.z}"
+  let track = task.railAudit()
+  if track.len > 0: faults.add track
+  if task.buildingKind == "rails" and task.railCells.len == 1:
+    task.targetPos = task.railCells[0]
+    task.railSurfaceY = task.targetPos.y
+    task.targetItem = "rail"
+    task.kind = tkLayRails
+    task.railPhase = rlRemoveCorner
+    task.status = &"replacing powered corner at {task.targetPos}"
+    return
   faults.sort()
   task.finished = true
   task.ok = faults.len == 0
-  task.message = if task.ok: "No isolated masonry or unsupported portal bars found in this survey."
+  task.message = if task.ok: "No isolated masonry, unsupported portal bars or track faults found in this survey."
     else: faults.join("; ")
 
 proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
