@@ -105,6 +105,27 @@ proc planPortalEdges(task: var BotTask) =
       if task.tidyBlocks.getOrDefault((p.x+dx,p.y,p.z+dz)) != "nether_portal": continue
       task.portalApron((p.x,p.y-1,p.z),dx,dz)
 
+proc pathStep(task: BotTask, x,y,z: int): bool =
+  ## Raise one lit drop beside a path, retaining the deeper mouth and a step out.
+  template at(dx,h,dz: int): string =
+    task.tidyBlocks.getOrDefault((x+dx,y+h,z+dz))
+  if task.tidyLight.getOrDefault((x,y-1,z),-1) < 8: return
+  for h in -4..2:
+    if h <= -2:
+      if not ground(at(0,h,0)): return
+    elif at(0,h,0) != "": return
+  for (dx,dz) in Directions:
+    if at(dx,0,dz) != "dirt_path" or not ground(at(dx,-1,dz)) or
+        not ground(at(-dx,0,-dz)) or not ground(at(-dx,-1,-dz)): continue
+    for side in [-1,1]:
+      let
+        a = side*dz
+        b = side*dx
+      if at(a,-1,b) == "grass_block" and at(a,0,b) == "" and at(a,1,b) == "" and
+          at(-a,-2,-b) == "grass_block" and at(-a,-1,-b) == "" and at(-a,0,-b) == "" and
+          at(a+dx,0,b+dz) == "dirt_path" and at(dx-a,0,dz-b) == "dirt_path":
+        return true
+
 proc planFootings*(task: var BotTask) =
   ## Work only from confirmed full footing to confirmed wall. Keep darkness,
   ## marked access, obstructed cuts and unknown subfloor out of the fill list.
@@ -118,6 +139,11 @@ proc planFootings*(task: var BotTask) =
   for x in c.x-r..c.x+r:
     for z in c.z-r..c.z+r:
       if task.mineAccess(x,z) or task.tidyBlocks.protected(x,c.y,z): continue
+      if task.pathStep(x,c.y-1,z):
+        let step: BlockPos = (x,c.y-2,z)
+        task.siteBlocks[step] = "dirt"
+        task.roadCells.add step
+        continue
       for y in c.y-1..c.y+2:
         let
           p: BlockPos = (x,y,z)
