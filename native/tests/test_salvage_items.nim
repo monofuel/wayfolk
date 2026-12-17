@@ -45,3 +45,15 @@ query = none(BotQueryReq)
 t.stepSalvageDrops(v, input, query, initTable[string, int32]())
 doAssert input.jump and input.forward > 0 and not input.mine
 doAssert t.salvagePhase == svSweep and not t.finished
+
+# Slow cargo recovery must not skip the spilled wood for the only lost chest.
+v = ActorView(onGround: true, inventory: @[InvItem(item: "diamond", count: 8)],
+  drops: @[DropInfo(x: 1.5, item: "oak_planks", count: 16)])
+t.startSalvageDrops(ActorView())
+t.salvageCenter = some((0, 0, 0))
+t.pickupTicks = 96
+t.stepSalvageDrops(v, input, query, initTable[string, int32]())
+doAssert t.salvagePhase == svSweep and t.targetPos == (1, 0, 0)
+v.inventory.add InvItem(item: "oak_planks", count: 12)
+t.stepSalvageDrops(v, input, query, initTable[string, int32]())
+doAssert t.salvagePhase == svFindChest

@@ -692,11 +692,19 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     var bestD = 18.0
     var hasValuableLeft = false
     var ignoredValuable = false
+    # Once a blast has spilled cargo, recover the materials for its replacement
+    # even if reaching the last valuable stack took longer than the debris sweep.
+    let needWood = task.salvageRepairCrater and task.salvageCenter.isSome and
+      view.countCarried("chest") == 0 and view.countCarried("*_planks") +
+        4 * view.countCarried("*_log") < (if view.countCarried("crafting_table") > 0: 8 else: 12)
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       # Salvage the cargo before chasing bounced containers or loose masonry.
-      let valuable = isSalvageValuable(d.item) and d.item notin ["chest","barrel","trapped_chest"]
+      let
+        wood = needWood and (d.item.endsWith("_planks") or d.item.endsWith("_log")) and
+          dist2(d.x, d.z, task.salvageCenter.get.x.float64 + 0.5, task.salvageCenter.get.z.float64 + 0.5) <= 6
+        valuable = wood or (isSalvageValuable(d.item) and d.item notin ["chest","barrel","trapped_chest"])
       if dp in task.clearCells:
         if valuable: ignoredValuable = true
         continue
@@ -706,7 +714,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
           task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       let bias =
-        if valuable: -18.0
+        if wood: -9.0
+        elif valuable: -18.0
         elif d.item in ["chest","barrel"] or d.item.endsWith("_planks") or d.item.endsWith("_log"): -4.0
         else: 2.0
       if dist <= 18 and dist + bias < bestD:
@@ -725,7 +734,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     if keepSweeping:
       let d = bestDrop.get()
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
-      let maxDropTicks = if isSalvageValuable(d.item): 95 else: 25
+      let maxDropTicks = if isSalvageValuable(d.item): 45 else: 25
       if dp != task.targetPos:
         task.targetPos = dp
         task.chopTicks = 0
@@ -740,6 +749,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       if (dist <= 2.4 and abs(d.y - view.y) <= 1.2) or overhead:
         aimAt(view, d.x, d.y, d.z, input)
         input.forward = 1.0'f32
+        if view.blocked and task.chopTicks >= 8:
+          input.strafe = if (task.chopTicks div 12) mod 2 == 0: 0.8 else: -0.8
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
           input.jump = true
         inc task.chopTicks
