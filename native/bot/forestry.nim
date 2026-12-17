@@ -551,13 +551,28 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     discard
 
   of fsFindChest:
+    # A scout can cut well beyond the 64-block delivery radius. Return
+    # toward the start before looking for loaded signs and surveying the room.
+    let p = task.forestOrigin
+    if not task.deliveryPending and task.chestHint in ["","wood","logs"] and
+        dist3(view.x,view.y,view.z,p.x.float+0.5,p.y.float,p.z.float+0.5) > 32:
+      task.status = "carrying logs back from the forest"
+      task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,12)
+      task.targetChest = none(BlockPos)
+      task.forestPhase = fsWalkChest
+      return
     task.status = "checking nearby chests"
     outQuery = some(task.deliveryQuery())
 
   of fsWalkChest:
-    if task.targetChest.isSome and task.stepToChest(task.targetChest.get,view,input,outQuery):
+    if task.targetChest.isNone:
+      if stepNav(view,task.nav,input,outQuery):
+        task.forestPhase = fsFindChest
+        return
+    elif task.stepToChest(task.targetChest.get,view,input,outQuery):
       task.forestPhase = fsDeposit
-    elif task.nav.failed:
+      return
+    if task.nav.failed:
       task.finished = true
       task.ok = true
       task.message = &"Harvested {task.logsGained} logs (couldn't reach the chest, so I'm carrying them)."

@@ -506,7 +506,8 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     # Leaves may not drop a sapling before pickup ends. Carry a spare from
     # the shared aisle for the local wood species and leave one in stock.
     let sapling = bestWood & "_sapling"
-    if view.inventory.len < 34 and view.countCarried(sapling) == 0:
+    # One slot for the spare and one for new drops.
+    if view.inventory.len <= 34 and view.countCarried(sapling) == 0:
       for c in task.chests:
         if c.aisle.isSome and c.labels == @["Wood"] and c.items.getOrDefault(sapling) >= 2:
           addCoalescedWithdraw(task.withdrawQueue,c.pos,sapling,1)

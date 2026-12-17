@@ -27,6 +27,9 @@ block splitRows:
   doAssert outputChest(rows,"cobblestone_slab",view) == some((2,65,0))
   doAssert outputChest(rows,"iron_ingot",view) == some((1,65,0))
   doAssert outputChest(rows,"wheat",view).isNone
+  let ranked = @[ChestInfo(pos:(0,64,0),labels: @["Ore & Stone"]),
+                 ChestInfo(pos:(64,64,0),labels: @["Stone & Building"])]
+  doAssert outputChest(ranked,"cobblestone",view) == some((64,64,0))
 
 block openedReserve:
   var full = ChestInfo(slots:54,occupied:54,labels: @["Stone & Building"])
@@ -210,6 +213,24 @@ block inaccessible:
   craft.stepCrafting(maker,input,transfer,initTable[string,int32]())
   doAssert parseJson(transfer.get.payload)["count"].getInt == 2
   transfer = none(BotQueryReq)
+  # The distant scout must walk back, then survey again without relaxing range.
+  let wood = @[ChestInfo(pos:(1,65,2), labels: @["Wood"])]
+  carrier.x = 65.5
+  doAssert outputChest(wood,"oak_log",carrier) == some((1,65,2))
+  carrier.x = 74
+  doAssert outputChest(wood,"oak_log",carrier).isNone
+  tree.stepForestry(carrier,input,transfer)
+  doAssert tree.forestPhase == fsWalkChest and tree.targetChest.isNone and transfer.isNone
+  var blocked = tree
+  blocked.nav.failed = true
+  blocked.stepForestry(carrier,input,transfer)
+  doAssert blocked.finished and blocked.message.contains("carrying") and blocked.targetChest.isNone
+  carrier.x = 3.5
+  transfer = none(BotQueryReq)
+  tree.stepForestry(carrier,input,transfer)
+  tree.stepForestry(carrier,input,transfer)
+  doAssert transfer.get.kind == "chestDestinations"
+  transfer = none(BotQueryReq)
   tree.handleForestryReply(carrier,"chestDestinations",labels)
   tree.handleForestryReply(carrier,"region",rows.join(";"))
   doAssert tree.targetChest == some((1,65,2))
@@ -241,6 +262,8 @@ block replantReserve:
       items: {"spruce_sapling": 2}.toTable)
     input: ActorInput
     query: Option[BotQueryReq]
+  for slot in 1..33:
+    actor.inventory.add InvItem(slot:slot,item:"stone_pickaxe",count:1)
   for supply in [2,1]:
     room.items["spruce_sapling"] = supply
     var task = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[room])
