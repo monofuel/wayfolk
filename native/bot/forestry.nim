@@ -137,6 +137,13 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
           task.ok = false
           task.message = &"Unfinished tree. Log remains at {p}."
           return
+      # A wall can now occupy the old stump even if the trunk is gone.
+      if task.stumpPos.isSome:
+        for dy in 0..4:
+          let b = blocks.getOrDefault((base.x,base.y+dy,base.z))
+          if b notin ["","air","snow","grass"] and not isLeaves(b):
+            task.stumpPos = none(BlockPos)
+            break
       task.pickupTicks = 0
       task.status = "picking up logs and saplings"
       task.forestPhase = fsPickup

@@ -18,7 +18,7 @@ proc isBuildingBlock*(name: string): bool =
      name.endsWith("_wall_sign") or name.endsWith("_wool") or name.endsWith("_carpet") or
      name.startsWith("stripped_"):
     return true
-  name in ["cobblestone", "mossy_cobblestone", "stone_bricks", "bricks", "glass", "glass_pane",
+  name in ["cobblestone", "cobbled_deepslate", "deepslate_bricks", "mossy_cobblestone", "stone_bricks", "bricks", "glass", "glass_pane",
     "crafting_table", "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
     "torch", "wall_torch", "lantern", "soul_lantern", "bookshelf", "ladder", "campfire",
     "anvil", "enchanting_table", "brewing_stand", "iron_bars"]

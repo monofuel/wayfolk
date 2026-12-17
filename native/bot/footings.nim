@@ -147,6 +147,21 @@ proc pathStep(task: BotTask, x,y,z: int): bool =
           at(a+dx,0,b+dz) == "dirt_path" and at(dx-a,0,dz-b) == "dirt_path":
         return true
 
+proc missingFooter(task: BotTask, p: BlockPos, wall: string): bool =
+  ## A single empty toe in a straight three-high wall, never a doorway or arch.
+  template at(dx,dy,dz: int): string =
+    task.tidyBlocks.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
+  if at(0,-1,0) notin ["dirt","grass_block"] or at(0,2,0) != wall: return false
+  for dy in [-2,-3]:
+    if not ground(at(0,dy,0)): return false
+  for (dx,dz) in [(0,1),(1,0)]:
+    var continuous = true
+    for sign in [-1,1]:
+      if at(sign*dz,-1,sign*dx) notin ["grass_block","dirt","stone"]: continuous = false
+      for dy in 0..2:
+        if at(sign*dx,dy,sign*dz) != wall: continuous = false
+    if continuous: return true
+
 proc planFootings*(task: var BotTask) =
   ## Work only from confirmed full footing to confirmed wall. Keep darkness,
   ## marked access, obstructed cuts and unknown subfloor out of the fill list.
@@ -189,6 +204,10 @@ proc planFootings*(task: var BotTask) =
             task.roadCells.add gap
           continue
         if wall notin Masonry: continue
+        if gap.y == c.y and task.tidyLight.getOrDefault(gap,-1) >= 8 and task.missingFooter(gap,wall):
+          task.siteBlocks[gap] = wall
+          task.roadCells.add gap
+          break
         var
           bottom = y-1
           dark = false

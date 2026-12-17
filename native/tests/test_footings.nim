@@ -105,3 +105,17 @@ block portalCorner:
       doAssert t.roadCells[0] == (-14,68,22)
       doAssert t.roadCells[^1] == (-14,72,23)
     else: doAssert t.roadCells.len == 0
+
+block wallGap:
+  for doorway in [false,true]:
+    var t = BotTask(kind:tkTidyBase,tidyCenter:(-24,71,-6),tidyRadius:4)
+    for z in -7.. -5:
+      for y in 71..73:
+        if z != -6 or y == 73 or (y == 72 and not doorway):
+          t.tidyBlocks[(-25,y,z)] = "cobbled_deepslate"
+    for x in -26.. -24:
+      for y in 68..70: t.tidyBlocks[(x,y,-6)] = "dirt"
+    t.tidyLight[(-25,71,-6)] = 8
+    t.planFootings()
+    if doorway: doAssert t.roadCells.len == 0
+    else: doAssert t.siteBlocks[(-25,71,-6)] == "cobbled_deepslate"
