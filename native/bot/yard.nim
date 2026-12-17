@@ -146,10 +146,36 @@ proc yardScan*(task: BotTask): BotQueryReq =
     x2 = if (q and 1) == 0: c.x else: c.x + r
     z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     z2 = if (q and 2) == 0: c.z else: c.z + r
-    bottom = max(-64, c.y - ScanBelow)
-    top = min(319, c.y + 3)
+    below = if task.buildingKind == "audit": 8 else: ScanBelow
+    bottom = max(-64, c.y - below)
+    top = min(319, c.y + 15 - below)
     box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
   BotQueryReq(kind: if q < 4: "region" else: "blockLightRegion", payload: box)
+
+proc auditRemnants*(task: var BotTask) =
+  ## Report suspended masonry and partial portal bars. Never infer permission to mine.
+  var faults: seq[string]
+  template empty(p: BlockPos): bool =
+    task.tidyLight.hasKey(p) and task.tidyBlocks.getOrDefault(p) in ["","air","snow"]
+  for p, name in task.tidyBlocks:
+    if name notin ["cobblestone","obsidian","dirt"]: continue
+    if not empty((p.x,p.y-1,p.z)): continue
+    var isolated = empty((p.x,p.y+1,p.z))
+    for (dx,dz) in Cardinal:
+      let q: BlockPos = (p.x+dx,p.y,p.z+dz)
+      if empty(q): continue
+      isolated = false
+      if name == "obsidian" and task.tidyBlocks.getOrDefault(q) == "obsidian" and
+          empty((p.x,p.y+1,p.z)) and empty((q.x,q.y+1,q.z)) and
+          empty((p.x,p.y+4,p.z)) and empty((q.x,q.y+4,q.z)):
+        faults.add &"possible partial portal at {p.x},{p.y},{p.z}"
+        break
+    if isolated: faults.add &"floating {name} at {p.x},{p.y},{p.z}"
+  faults.sort()
+  task.finished = true
+  task.ok = faults.len == 0
+  task.message = if task.ok: "No isolated masonry or unsupported portal bars found in this survey."
+    else: faults.join("; ")
 
 proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
   ## Missing light is never evidence that a cavity is safe to close.
@@ -184,6 +210,9 @@ proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
     for p, level in samples: task.tidyLight[p] = level
   inc task.tidyTileIdx
   if task.tidyTileIdx == 8:
+    if task.buildingKind == "audit":
+      task.auditRemnants()
+      return true
     task.roadPhase = rdYardSigns
     task.minePhase = mnFindMineSign
     task.candidates.setLen(0)

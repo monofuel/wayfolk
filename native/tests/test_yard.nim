@@ -144,3 +144,18 @@ block beyondMarker:
   for x in -26.. -22: task.tidyBlocks[(x,35-x,-325)] = "stone"
   doAssert task.mineAccess(-27,-325)
   doAssert not task.mineAccess(-27,-321)
+
+block portalRemnant:
+  var task: BotTask
+  for x in 4..9:
+    for y in 70..77:
+      for z in 7..9: task.tidyLight[(x,y,z)] = 12
+  for x in 6..7: task.tidyBlocks[(x,72,8)] = "obsidian"
+  task.tidyBlocks[(5,76,8)] = "cobblestone"
+  task.tidyBlocks[(5,77,8)] = "snow"
+  task.auditRemnants()
+  doAssert "partial portal" in task.message and "floating cobblestone" in task.message
+  task.tidyBlocks[(5,75,8)] = "obsidian"
+  for x in 6..7: task.tidyBlocks[(x,73,8)] = "nether_portal"
+  task.auditRemnants()
+  doAssert "partial portal" notin task.message and "floating cobblestone" notin task.message

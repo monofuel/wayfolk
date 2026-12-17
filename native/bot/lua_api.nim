@@ -514,9 +514,9 @@ proc luaBotTidyBase(L: PState): cint {.cdecl.} =
   let r = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   let mode = if L.gettop() >= 2: L.reqNonEmptyStr(2, "bot.tidy_base(radius, mode)", "mode") else: "yard"
-  if mode notin ["yard","foundations"]: raise newException(LuaError, "Expected yard or foundations")
+  if mode notin ["yard","foundations","audit"]: raise newException(LuaError, "Expected yard, foundations or audit")
   startTidyBase(cur.task, cur.lastView, r, recip)
-  if mode == "foundations": cur.task.buildingKind = mode
+  if mode != "yard": cur.task.buildingKind = mode
   L.pushbool(true)
   1
 
