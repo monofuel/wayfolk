@@ -118,8 +118,12 @@ proc collectTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     if drop.item == task.minePickup and drop.count == 1 and
         dist3(drop.x, drop.y, drop.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5) < 1.8 and
         abs(drop.y - view.y) < 0.6:
-      task.nav.targetX = drop.x
+      # Drops bounce against walls. Aim inside the cleared cell while the
+      # dropped stack is still in it, leaving room for the actor's hitbox.
+      let sameCell = drop.x >= p.x.float64 and drop.x < p.x.float64 + 1 and
+        drop.z >= p.z.float64 and drop.z < p.z.float64 + 1
+      task.nav.targetX = if sameCell: p.x.float64 + 0.5 else: drop.x
       task.nav.targetY = drop.y
-      task.nav.targetZ = drop.z
+      task.nav.targetZ = if sameCell: p.z.float64 + 0.5 else: drop.z
       discard stepNav(view, task.nav, input, query)
       return

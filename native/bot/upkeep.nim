@@ -250,6 +250,17 @@ proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "") =
     replyRecipient: recipient
   )
 
+proc startChestLabel*(task: var BotTask, view: ActorView, p: BlockPos, label, recipient: string): bool =
+  ## Limit an explicit label repair to one existing chest and one carried sign.
+  if task.kind != tkNone and not task.finished: return false
+  if label.len notin 1..28 or label.contains({'\0'..'\31'}): return false
+  for entry in view.inventory:
+    if entry.count > 0 and entry.item.endsWith("_sign") and not entry.item.endsWith("_hanging_sign"):
+      task = BotTask(kind: tkBaseUpkeep, startedTick: view.tick, deadlineTick: view.tick + 400,
+        labelOnly: true, targetChest: some(p), upkeepLabel: label, targetItem: entry.item,
+        replyRecipient: recipient, upkeepPhase: ukChestFace, status: "checking chest front")
+      return true
+
 proc finishUpkeep(task: var BotTask) =
   ## Complete the upkeep pass with an honest summary of actual changes made.
   task.finished = true
@@ -267,6 +278,11 @@ proc finishUpkeep(task: var BotTask) =
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
+  if task.labelOnly:
+    task.finished = true
+    task.ok = task.upkeepDoneNotes.len == 1
+    task.message = if task.ok: task.upkeepDoneNotes[0] else: "Couldn't verify the label on the chest front."
+    return
   # 1. Empty any chest labeled "Dropoff" by sorting items into matching labeled chests.
   for i in 0 ..< task.chests.len:
     if not isDropoffChest(task.chests[i]) or task.chests[i].pos in task.skippedTrees: continue
@@ -354,7 +370,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       task.upkeepLabel = unlabeledCat
       task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
       task.status = &"labeling chest at {p.x}, {p.y}, {p.z} as {unlabeledCat}"
-      task.upkeepPhase = ukWalkLabel
+      task.upkeepPhase = ukChestFace
       return
     elif not task.upkeepSignChecked:
       task.upkeepSignChecked = true
@@ -1226,31 +1242,54 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.upkeepNeedEquip = false
     planUpkeepStep(task, view)
 
-  of ukPlaceSign:
-    let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
-      task.upkeepPhase = ukWriteSign
+  of ukChestFace, ukLabelSpace, ukCheckMount, ukReadBack:
+    let doc = (try: parseJson(reply) except JsonParsingError: newJObject())
+    if kind != "inspect" or not doc{"ok"}.getBool() or task.targetChest.isNone:
+      planUpkeepStep(task, view)
+      return
+    let cp = task.targetChest.get()
+    if task.upkeepPhase == ukChestFace:
+      if doc{"block"}.getStr() != "chest" or doc{"containerSlots"}.getInt() notin [27,54]:
+        planUpkeepStep(task, view)
+        return
+      task.labelFacing = doc{"facing"}.getStr()
+      var p = cp
+      case task.labelFacing
+      of "north": dec p.z
+      of "south": inc p.z
+      of "west": dec p.x
+      of "east": inc p.x
+      else:
+        planUpkeepStep(task, view)
+        return
+      task.targetPos = p
+      task.nav = initNav(float(p.x + p.x - cp.x) + 0.5, float(p.y),
+        float(p.z + p.z - cp.z) + 0.5, 0.55)
+      task.upkeepPhase = ukLabelSpace
+    elif task.upkeepPhase == ukLabelSpace:
+      if doc{"block"}.getStr() == "air":
+        task.upkeepPhase = ukWalkLabel
+      else:
+        planUpkeepStep(task, view)
+    elif doc{"block"}.getStr() != task.targetItem.replace("_sign", "_wall_sign") or
+        doc{"facing"}.getStr() != task.labelFacing:
+      planUpkeepStep(task, view)
+    elif task.upkeepPhase == ukCheckMount:
+      if doc{"front"} == %["", "", "", ""]:
+        task.upkeepPhase = ukWriteSign
+      else:
+        planUpkeepStep(task, view)
+    elif doc{"front"} == %[task.upkeepLabel, "", "", ""]:
+      for chest in task.chests.mitems:
+        if chest.pos == cp: chest.labels.add task.upkeepLabel
+      task.upkeepDoneNotes.add &"labeled chest '{task.upkeepLabel}'"
+      task.placeRetries = 0
+      planUpkeepStep(task, view)
     else:
       planUpkeepStep(task, view)
 
   of ukWriteSign:
-    let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
-      if task.targetChest.isSome:
-        let cp = task.targetChest.get()
-        for i in 0 ..< task.chests.len:
-          if task.chests[i].pos == cp:
-            task.chests[i].labels.add task.upkeepLabel
-            break
-      task.upkeepDoneNotes.add &"labeled chest '{task.upkeepLabel}'"
-      task.placeRetries = 0
-      planUpkeepStep(task, view)
-    elif task.placeRetries < 6:
-      inc task.placeRetries
-      task.upkeepPhase = ukPlaceSign
-    else:
-      task.placeRetries = 0
-      planUpkeepStep(task, view)
+    task.upkeepPhase = ukReadBack
 
   of ukScanExpand:
     if task.targetChest.isNone:
@@ -1295,6 +1334,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Step the autonomous base upkeep pass by one game tick.
   if view.tick >= task.deadlineTick:
+    if task.labelOnly:
+      planUpkeepStep(task, view)
+      return
     finishUpkeep(task)
     return
   if task.waitingQueryId != 0: return
@@ -1435,22 +1477,12 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.craftQueue[0].count <= 0:
       task.craftQueue.delete(0)
 
+  of ukChestFace, ukLabelSpace, ukCheckMount, ukReadBack:
+    let p = if task.upkeepPhase == ukChestFace: task.targetChest.get() else: task.targetPos
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $(%*{"x": p.x, "y": p.y, "z": p.z})))
+
   of ukWalkLabel:
-    if task.targetChest.isNone:
-      planUpkeepStep(task, view)
-      return
-    let p = task.targetChest.get()
-    let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-    let hasLos = view.hasLook and view.look == p
-    if (d <= 2.6 and d >= 1.1 and hasLos) or stepNav(view, task.nav, input, outQuery):
-      # Place wall sign on the side of the chest facing toward the bot.
-      let dx = view.x - (p.x.float64 + 0.5)
-      let dz = view.z - (p.z.float64 + 0.5)
-      let signPos: BlockPos = if abs(dx) >= abs(dz):
-        (p.x + (if dx >= 0: 1 else: -1), p.y, p.z)
-      else:
-        (p.x, p.y, p.z + (if dz >= 0: 1 else: -1))
-      task.targetPos = signPos
+    if stepNav(view, task.nav, input, outQuery):
       task.placeRetries = 0
       task.upkeepPhase = ukPlaceSign
     elif task.nav.failed:
@@ -1492,11 +1524,13 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, fx, fy, fz, input)
     input.sneak = true
     inc task.placeRetries
-    if task.placeRetries >= 2 and view.hasLook and view.look == cp:
+    let face = if sp.x > cp.x: 5 elif sp.x < cp.x: 4 elif sp.z > cp.z: 3 else: 2
+    if task.placeRetries >= 2 and view.hasLook and view.look == cp and
+        view.lookBlock == "chest" and view.lookFace.int == face:
       input.use = true
-      task.upkeepPhase = ukWriteSign
+      task.upkeepPhase = ukCheckMount
     elif task.placeRetries > 14:
-      task.upkeepPhase = ukWriteSign
+      planUpkeepStep(task, view)
 
   of ukWriteSign:
     let p = task.targetPos

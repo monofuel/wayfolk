@@ -292,7 +292,8 @@ type
     tidyDark*, tidyUnresolved*: int
     # Base upkeep (#8)
     upkeepPhase*: UpkeepPhase
-    upkeepLabel*: string
+    upkeepLabel*, labelFacing*: string
+    labelOnly*: bool
     upkeepDoneNotes*: seq[string]
     upkeepCraftedTool*: bool
     upkeepOpenDoors*: seq[BlockPos]

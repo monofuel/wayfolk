@@ -95,7 +95,7 @@ type
     ukReadIngredients, ukReadLabels, ukScanOpenDoors, ukCheckGear,
     ukWalkDropoff, ukTakeDropoff, ukWalkSortChest, ukDepositSort,
     ukWalkWithdrawSign, ukWithdrawSign, ukFindTable, ukWalkTable, ukCraftSign,
-    ukWalkLabel, ukPlaceSign, ukWriteSign,
+    ukWalkLabel, ukPlaceSign, ukWriteSign, ukChestFace, ukLabelSpace, ukCheckMount, ukReadBack,
     ukScanExpand, ukWalkExpand, ukPlaceChest, ukCraftTool, ukEquipGear, ukEquipShieldGear,
     ukWalkCloseDoor, ukCloseDoor
 

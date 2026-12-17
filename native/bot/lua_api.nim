@@ -4,7 +4,7 @@ import
   std/[json, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../policy/actors,
-  ./[blueprints, restoration, runner, types]
+  ./[blueprints, restoration, runner, types, upkeep]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
   ## Require an integer Minecraft coordinate and name the exact signature on mismatch.
@@ -165,6 +165,7 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
 
 proc luaBotPlaceSign(L: PState): cint {.cdecl.} =
   ## bot.place_sign(x, y, z, line1, [line2], [line3], [line4]) -> obtain/craft a wooden sign, place it, and write a plaque.
+  ## An optional eighth argument "chest" mounts one carried label on the specified chest front.
   const Sig = "bot.place_sign(x, y, z, line1, [line2], [line3], [line4])"
   let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
   var lines: array[4, string]
@@ -173,6 +174,11 @@ proc luaBotPlaceSign(L: PState): cint {.cdecl.} =
     if L.gettop() >= argIdx and L.kind(argIdx) == TSTRING:
       lines[i] = L.toString(argIdx)
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  if L.gettop() == 8 and L.kind(8) == TSTRING and L.toString(8) == "chest":
+    if lines[1] != "" or lines[2] != "" or lines[3] != "":
+      raise newException(LuaError, "Chest categories use a single line.")
+    L.pushbool(startChestLabel(cur.task, cur.lastView, pos, lines[0], recip))
+    return 1
   startPlaceSign(cur.task, cur.lastView, pos, lines, recip)
   L.pushbool(true)
   1

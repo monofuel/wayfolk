@@ -60,9 +60,10 @@ doAssert packed.finished and not packed.ok
 var recovery = BotTask(kind: tkMine, mineCollecting: true, minePickup: "chest",
   mineCarried: 10, deadlineTick: 110)
 view.inventory = @[InvItem(item: "chest", count: 10)]
-view.drops = @[DropInfo(item: "chest", count: 1, x: 0.5, z: 0.5)]
+view.drops = @[DropInfo(item: "chest", count: 1, x: 0.28, z: 0.875)]
 recovery.collectTarget(view, input, query)
 doAssert not recovery.finished and not input.mine
+doAssert recovery.nav.targetX == 0.5 and recovery.nav.targetZ == 0.5
 view.inventory[0].count = 11
 recovery.collectTarget(view, input, query)
 doAssert recovery.finished and recovery.ok
