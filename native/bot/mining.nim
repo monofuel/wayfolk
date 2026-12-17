@@ -194,7 +194,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       discard
 
     # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 4 iron for deep ore runs; 1 for stone/cobble).
-    let wantedPicks = if task.mineUnderground and task.mineDropItem != "cobblestone":
+    let wantedPicks = if task.mineUnderground and task.targetCount > 1 and task.mineDropItem != "cobblestone":
       (if task.mineMinTier >= 2: 4 else: 5)
     else: 1
     var pickCount = 0
@@ -729,7 +729,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineTurns = 0
       task.mineBypassSteps = 0
       task.mineWaypoints = @[existingMinePos]
-      task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 0.35)
+      task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 0.18)
       task.minePhase = mnWalkShaft
       task.status = &"reusing existing mineshaft entrance at {existingMinePos.x}, {existingMinePos.y}, {existingMinePos.z}"
       return
@@ -963,7 +963,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.transitionToSurfaceReturn(view,"End of open marked stairs. Returning without digging.")
           return
       task.mineNextPos = (nx,ny,nz)
-      task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.32)
+      task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.18)
       task.minePhase = mnShaftStep
       task.status = &"walking the signed mine stairs to {nx},{ny},{nz}"
       return
@@ -1605,7 +1605,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       if task.mineSign.isSome and task.mineWaypoints.len > 0:
         if not view.onGround: return
         if abs(view.y-task.nav.targetY) > 0.5:
-          task.blockedMine("Could not reach the signed stair landing.")
+          task.blockedMine(&"Stair landing Y={task.nav.targetY} missed at {view.x},{view.y},{view.z}.")
           return
       task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
     elif task.nav.failed:
@@ -1924,6 +1924,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
 
   of mnFindChestOut:
+    if task.mineGained == 0 and task.mineDropItem != "surface":
+      task.blockedMine(&"Returned without {task.mineDropItem}. {task.status}")
+      return
     outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
 
   of mnWalkChestOut:
