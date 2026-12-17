@@ -733,7 +733,7 @@ local function dispatchIdleChoice(choice, args)
     local fx = args.x or math.floor(me.x or 0)
     local fy = args.y or math.floor(me.y or 64)
     local fz = args.z or math.floor(me.z or 0)
-    bot.build_farm(fx, fy, fz)
+    bot.build_farm(fx, fy, fz, true)
     started = true
   elseif choice == "stockpile_resources" then
     local stock = idleLastStock or {}

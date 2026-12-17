@@ -376,10 +376,10 @@ proc luaBotBuildRoad(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotBuildFarm(L: PState): cint {.cdecl.} =
-  ## bot.build_farm(x, y, z) -> resume the shared bed before starting a new unattended plot.
+  ## bot.build_farm(x, y, z[, preferExisting]) -> locate the shared bed first for idle work.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startBuildFarm(cur.task, cur.lastView, L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, recip,
-    preferExisting = not cur.inChat)
+    preferExisting = L.gettop() >= 4 and L.kind(4) == TBOOLEAN and L.toBool(4))
   L.pushbool(true)
   1
 
