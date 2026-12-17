@@ -162,9 +162,9 @@ block inaccessible:
   let labels = """{"ok":true,"chests":[{"x":3,"y":65,"z":2,"labels":["Wood"]},{"x":1,"y":65,"z":2,"labels":["Wood"]},{"x":-1,"y":65,"z":2,"labels":["Dropoff"]}]}"""
   # The same check must apply to supplies before a road or craft starts.
   let stock = """{"ok":true,"chests":[{"x":3,"y":65,"z":2,"items":{"oak_log":19}},{"x":1,"y":65,"z":2,"items":{"oak_log":2}},{"x":-1,"y":65,"z":2,"items":{"oak_log":30}}]}"""
-  let sources = parseJson(sharedIngredients(stock,labels,rows.join(";")))["chests"]
+  let sources = parseJson(sharedIngredients(stock,labels,rows.join(";"),carrier))["chests"]
   doAssert sources.len == 1 and sources[0]["x"].getInt == 1
-  doAssert parseJson(sharedIngredients(stock,labels,""))["chests"].len == 0
+  doAssert parseJson(sharedIngredients(stock,labels,"",carrier))["chests"].len == 0
   tree.handleForestryReply(carrier,"chestDestinations",labels)
   tree.handleForestryReply(carrier,"region",rows.join(";"))
   doAssert tree.targetChest == some((1,65,2))

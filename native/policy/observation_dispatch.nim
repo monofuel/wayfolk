@@ -178,7 +178,7 @@ proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
   var room: BotTask
   if pending.destinations.len > 0:
     folk.task.handleTaskReply(folk.lastView,id,
-      sharedIngredients(pending.stock,pending.destinations,reply))
+      sharedIngredients(pending.stock,pending.destinations,reply,folk.lastView))
     return
   let first = pending.stock.len == 0
   if reply.len > 0 and (first or room.locateInbox(reply)):
@@ -190,7 +190,7 @@ proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
       if not first: outstanding[next].destinations = reply
       folk.task.waitingQueryId = next
       return
-  folk.task.handleTaskReply(folk.lastView,id,"""{"ok":true,"chests":[]}""")
+  folk.task.handleTaskReply(folk.lastView,id,sharedIngredients(pending.stock,reply,"",folk.lastView))
 
 proc queryResult*(id: int, folkName, results: string) =
   ## Route Java's world-query reply to either Nim's bot task, an LLM observation, or Lua.
