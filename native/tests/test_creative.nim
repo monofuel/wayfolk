@@ -361,6 +361,19 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert ascDone.finished and ascDone.ok and "cobblestone" notin ascDone.message.toLowerAscii,
     "surface escape must never claim cobblestone mined: " & ascDone.message
 
+  # Direct tool calls must not start the old westward shaft below a known base.
+  block:
+    var
+      direct: BotTask
+      controls: ActorInput
+      request: Option[BotQueryReq]
+    startMiningResource(direct, surfView, "surface", 1)
+    direct.mineHome = some((0,85,0))
+    direct.mineRoute = @[(3,74,0),(2,73,0),(0,71,0)]
+    direct.stepMiningResource(surfView,controls,request,initTable[string,int32]())
+    doAssert direct.minePhase == mnReturnSurface and not controls.mine
+    doAssert direct.mineWaypoints == @[(0,85,0),(3,74,0),(2,73,0)]
+
   # 8. Dry ascending shaft hitting overhead water must bypass horizontally instead of digging into the aquifer.
   var ascTask: BotTask
   let dryDeep = ActorView(

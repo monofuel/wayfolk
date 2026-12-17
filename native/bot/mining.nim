@@ -145,7 +145,7 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
   let ascendingNow = resource.strip().toLowerAscii() in ["surface", "escape", "climb_out"]
   task = BotTask(
     kind: tkMineResource,
-    status: (if ascendingNow: "digging staircase back up to the surface"
+    status: (if ascendingNow: "checking the route back to the surface"
       elif not hasGoodPick: &"checking chests for a pickaxe to mine {spec.dropItem}"
       else: &"preparing to mine {spec.dropItem}"),
     startedTick: view.tick,
@@ -1329,6 +1329,30 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       &"Couldn't find enough {task.mineDropItem} before stopping."
     return
   if task.waitingQueryId != 0: return
+  # Tool callers can still request "surface" directly, bypassing the idle
+  # policy. With a known home, use the same navigation as a normal return.
+  if task.mineDropItem == "surface" and task.mineHome.isSome:
+    let home = task.mineHome.get()
+    if task.minePhase != mnReturnSurface:
+      task.mineWaypoints = @[home]
+      var nearest = -1
+      var best = 6.0
+      for i, p in task.mineRoute:
+        let d = dist3(view.x,view.y,view.z,p.x.float+0.5,p.y.float,p.z.float+0.5)
+        if d < best:
+          best = d
+          nearest = i
+      if nearest > 0:
+        task.mineWaypoints.add task.mineRoute[0..<nearest]
+      elif nearest < 0 and task.mineSign.isSome and view.y < home.y.float-2:
+        task.mineWaypoints.add task.mineSign.get()
+      task.transitionToSurfaceReturn(view,"Walking back along the existing route.")
+    if task.mineWaypoints.len == 0:
+      task.finished = true
+      task.ok = view.onGround and abs(view.y-home.y.float) <= 1.0 and
+        dist2(view.x,view.z,home.x.float+0.5,home.z.float+0.5) <= 1.8
+      task.message = if task.ok: "Walked back to the surface." else: "Could not confirm the surface landing."
+      return
   if task.needsLight(view, input, outQuery, itemIds): return
 
   case task.minePhase
