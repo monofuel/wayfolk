@@ -6,7 +6,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_light, mine_routes, nav, types]
+  ./[mine_light, mine_routes, nav, types, yard]
 
 export mine_routes.transitionToSurfaceReturn
 
@@ -710,7 +710,13 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                 break
             if skipped: continue
             let d = dist2(view.x, view.z, ox.float64 + 0.5, oz.float64 + 0.5)
-            let sc = d - carvedSteps.float64 * 12.0 - (if hasTorchOrStone: 10.0 else: 0.0)
+            var sc = d - carvedSteps.float64 * 12.0 - (if hasTorchOrStone: 10.0 else: 0.0)
+            if task.mineSign.isSome:
+              # Prefer the supported middle of a broad stair over its broken outer lip.
+              if isAirLike(blocks.getOrDefault((ox,gy-1,oz))): continue
+              for side in [-1,1]:
+                if not isAirLike(blocks.getOrDefault((ox+side*ddz,gy,oz+side*ddx))):
+                  sc -= 5
             if sc < existingMineScore:
               existingMineScore = sc
               existingMinePos = entryPos
@@ -723,7 +729,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineTurns = 0
       task.mineBypassSteps = 0
       task.mineWaypoints = @[existingMinePos]
-      task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 1.0)
+      task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 0.35)
       task.minePhase = mnWalkShaft
       task.status = &"reusing existing mineshaft entrance at {existingMinePos.x}, {existingMinePos.y}, {existingMinePos.z}"
       return
@@ -943,6 +949,24 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let nx = bx + task.mineDirX
     let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
+
+    if descending and task.mineSign.isSome and insideRamp(task.mineSign.get(),(nx,ny,nz)):
+      # A sign beside the tread is a hazard for cutting, not for walking.
+      # Never turn aside, bridge or clear a cell within the marked flight.
+      let floorBlock = blocks.getOrDefault((nx,ny-1,nz))
+      if not (ground(floorBlock) or floorBlock.endsWith("_stairs") or floorBlock.endsWith("_planks")) or
+          not ground(blocks.getOrDefault((nx,ny-2,nz))):
+        task.transitionToSurfaceReturn(view,"Unsupported marked stair. Returning without digging.")
+        return
+      for h in ny..ny+2:
+        if not isAirLike(blocks.getOrDefault((nx,h,nz))):
+          task.transitionToSurfaceReturn(view,"End of open marked stairs. Returning without digging.")
+          return
+      task.mineNextPos = (nx,ny,nz)
+      task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.32)
+      task.minePhase = mnShaftStep
+      task.status = &"walking the signed mine stairs to {nx},{ny},{nz}"
+      return
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
     # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
@@ -1573,11 +1597,16 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let by = floor(view.y).int
     let bz = floor(view.z).int
     # 15x9x15 box (span <= 14 < MAX_REGION_SIDE = 16).
-    let box = &"{bx - 7},{by - 3},{bz - 7},{bx + 7},{by + 4},{bz + 7}"
+    let box = &"{bx - 7},{by - 5},{bz - 7},{bx + 7},{by + 4},{bz + 7}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnWalkShaft:
     if stepNav(view, task.nav, input, outQuery):
+      if task.mineSign.isSome and task.mineWaypoints.len > 0:
+        if not view.onGround: return
+        if abs(view.y-task.nav.targetY) > 0.5:
+          task.blockedMine("Could not reach the signed stair landing.")
+          return
       task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
     elif task.nav.failed:
       if task.mineSign.isSome:
@@ -1672,7 +1701,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
     let topY = if task.mineAscending: ny + 8 else: ny + 3
-    let box = &"{nx - 2},{ny - 1},{nz - 2},{nx + 2},{topY},{nz + 2}"
+    let box = &"{nx - 2},{ny - 2},{nz - 2},{nx + 2},{topY},{nz + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnShaftBridge:
@@ -1771,6 +1800,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       transitionToSurfaceReturn(task, view, "fleeing underground hazard — retreating to surface")
       return
     if stepNav(view, task.nav, input, outQuery):
+      if task.mineSign.isSome and (not view.onGround or abs(view.y-task.mineNextPos.y.float64)>0.5):
+        if view.onGround: task.transitionToSurfaceReturn(view,"Missed signed stair landing.")
+        return
       inc task.mineSteps
       task.mineTurns = 0
       task.mineLastDirX = task.mineDirX
