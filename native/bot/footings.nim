@@ -114,6 +114,17 @@ proc pathStep(task: BotTask, x,y,z: int): bool =
     if h <= -2:
       if not ground(at(0,h,0)): return
     elif at(0,h,0) != "": return
+  # A level turf trench between banks can be raised by one without losing
+  # travel along it. Leave each end open at a roof, side opening or descent.
+  if at(0,-2,0) == "grass_block":
+    var high, low, steps: int
+    for (dx,dz) in Directions:
+      if at(dx,0,dz) == "grass_block" and at(dx,-1,dz) == "dirt":
+        inc high
+      elif at(dx,0,dz) == "" and at(dx,1,dz) == "" and at(dx,2,dz) == "":
+        if at(dx,-1,dz) == "grass_block": inc steps
+        elif at(dx,-1,dz) == "" and at(dx,-2,dz) == "grass_block": inc low
+    if high + low + steps == 4 and high in 1..2 and low in 1..2: return true
   # Two-block turf cuts can also end against a bank on three sides.
   # Step up at the blind end only, leaving the low opening reachable.
   var banks = 0
