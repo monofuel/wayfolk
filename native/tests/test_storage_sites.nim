@@ -209,3 +209,18 @@ block cliffPickup:
   tree.forestPhase = fsPickup
   tree.stepForestry(actor,input,query)
   doAssert input.forward == 0 and not input.jump
+
+block grassOnTemporaryStep:
+  # Snowhaven (-18,71,-34). Only the placed step may be removed.
+  var
+    actor = ActorView(x:0.5,y:72,z:0.5,onGround:true,hasLook:true,
+      look:(0,71,1),lookBlock:"grass_block")
+    tree = BotTask(forestPhase:fsDescend,treeSteps:1,treeStand:(0,71,0),
+      treeStepItem:"dirt",deadlineTick:4800)
+    input: ActorInput
+    query: Option[BotQueryReq]
+  tree.stepForestry(actor,input,query)
+  doAssert not input.mine
+  actor.look = tree.treeStand
+  tree.stepForestry(actor,input,query)
+  doAssert input.mine

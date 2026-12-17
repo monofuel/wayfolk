@@ -127,7 +127,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     if task.forestPhase == fsVerifyTree:
       let base = task.treeStand
       if not isGround(blocks.getOrDefault((base.x,base.y-1,base.z))) or
-          blocks.getOrDefault(base) in ["dirt","cobblestone"]:
+          blocks.getOrDefault(base) in ["dirt","grass_block","cobblestone"]:
         task.finished = true
         task.message = "Lost the tree survey."
         return
@@ -342,7 +342,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         outQuery = some(BotQueryReq(kind:"interact",payload: $req))
     elif view.onGround and abs(view.y-y.float) < 0.05:
       dec task.treeSteps
-    elif view.onGround and view.hasLook and view.look == cell and view.lookBlock == task.treeStepItem:
+    elif view.onGround and view.hasLook and view.look == cell and
+        (view.lookBlock == task.treeStepItem or
+          (task.treeStepItem == "dirt" and view.lookBlock == "grass_block")):
+      # Only a confirmed step in this climb. Grass can spread before descent.
       # A wood axe destroys the temporary masonry without dropping it.
       let pick = view.findBestPickaxe()
       if task.treeStepItem == "cobblestone" and pick >= 9:
