@@ -359,7 +359,7 @@ proc main() =
     if spokenTiming != nil: break
     sleep(10)
   doAssert spokenTiming != nil, "a spoken turn must leave one timing record"
-  for stage in ["recognition", "commit_order_wait", "server_pickup", "first_private_message", "first_message_audio"]:
+  for stage in ["worker_wait", "input_check", "asr_request", "after_asr", "recognition", "commit_order_wait", "server_pickup", "first_private_message", "first_message_audio"]:
     doAssert spokenTiming["stages_ms"][stage].kind == JInt, stage
   doAssert spokenTiming["first_message_after_input_ms"].getInt <= spokenTiming["first_message_audio_after_input_ms"].getInt
   doAssert spokenTiming["reply_matching"].getStr.startsWith("approximate")

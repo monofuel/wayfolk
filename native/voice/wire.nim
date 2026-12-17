@@ -84,6 +84,7 @@ type
     player*, message*: string
 
   TimingStages* = object
+    worker_wait*, input_check*, asr_request*, after_asr*: Option[int64]
     recognition*, commit_order_wait*, server_pickup*, first_private_message*, first_message_audio*: Option[int64]
 
   TimingCounters* = object

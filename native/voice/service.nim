@@ -13,7 +13,7 @@ import
   std/[locks, math, monotimes, options, os, strutils, tables, times, unicode],
   curly, jsony, mummy, openai_leap,
   ./[speech, wire],
-  service/[browser_http, pairing, session_store, timing]
+  service/[browser_http, pairing, recording, session_store, timing]
 
 export speech, wire
 
@@ -86,7 +86,7 @@ const
 
 var
   pairingSeconds* = PairingSeconds ## Pairing code lifetime; tests shorten it.
-  stateLock, lifecycleLock, recordLock: Lock
+  stateLock, lifecycleLock: Lock
   sessions: OrderedTable[string, Session]
   tokens: Table[string, string]
   sockets: Table[WebSocket, string]
@@ -112,7 +112,6 @@ var
 
 initLock(stateLock)
 initLock(lifecycleLock)
-initLock(recordLock)
 
 proc splitBotSpeaker(spec: string): tuple[bot, speaker: string] =
   ## Allow `sessionBot|SpeakerName` so a paired session can speak as another speaker (e.g. Racha).
@@ -121,51 +120,6 @@ proc splitBotSpeaker(spec: string): tuple[bot, speaker: string] =
     (spec[0 ..< bar], spec[bar + 1 .. ^1])
   else:
     (spec, "")
-
-proc saveVoiceRecording(sessionId: string, turn: int, playerUuid, playerName, bot, pcm, transcript: string,
-    failed: bool, recognitionMs: int64) =
-  ## Persist one raw 16 kHz mono PCM16 turn as WAV + manifest.jsonl when WAYFOLK_VOICE_RECORD_DIR is set.
-  let dir = recordDir
-  if dir.len == 0 or pcm.len == 0: return
-  try:
-    let nowTime = getTime()
-    let tsMs = nowTime.toUnix() * 1000 + (nowTime.nanosecond div 1_000_000)
-    let stamp = nowTime.utc().format("yyyyMMdd-HHmmss")
-    let shortSid = if sessionId.len >= 6: sessionId[0 ..< 6] else: sessionId
-    let fname = stamp & "-" & shortSid & "-t" & $turn & ".wav"
-    let wavPath = dir / fname
-    let tmpPath = wavPath & ".tmp"
-    let manifestPath = dir / "manifest.jsonl"
-    let durMs = (pcm.len * 1000) div (SampleRate * 2)
-    let meta = VoiceRecordingMeta(
-      file: fname,
-      ts_ms: tsMs,
-      session: shortSid,
-      turn: turn,
-      player_uuid: playerUuid,
-      player_name: playerName,
-      bot: bot,
-      sample_rate: SampleRate,
-      channels: 1,
-      bits_per_sample: 16,
-      bytes: pcm.len,
-      duration_ms: durMs,
-      asr_model: speechConfig.model,
-      transcript: transcript,
-      failed: failed,
-      recognition_ms: recognitionMs
-    )
-    let wavBytes = wav(pcm)
-    let line = toJson(meta) & "\n"
-    withLock recordLock:
-      createDir(dir)
-      writeFile(tmpPath, wavBytes)
-      moveFile(tmpPath, wavPath)
-      let f = open(manifestPath, fmAppend)
-      try: f.write(line)
-      finally: f.close()
-  except CatchableError as e:
-    stderr.writeLine("Wayfolk voice recording write failed: " & e.msg)
 
 proc now(): int64 =
   ## Read the wall clock for durable session expiry.
@@ -422,12 +376,13 @@ proc isCoughOrFiller*(text: string): bool =
     if w notin fillers: return false
   true
 
-proc deliverRecognized(id: string, result: Recognized) =
+proc deliverRecognized(id: string, result: Recognized, started, beforeAsr, afterAsr: int64) =
   ## Record one finished recognition and hand every turn that is next in
   ## commit order to the server thread; caller holds the lock.
   let recognizedTiming = commitTiming(id, result.turn)
   let recognizedIndex = sessions[id].timing.timingIndex(recognizedTiming)
-  if recognizedIndex >= 0: sessions[id].timing.open[recognizedIndex].recognizedAt = getMonoTime().ticks
+  if recognizedIndex >= 0:
+    sessions[id].timing.open[recognizedIndex].recognized(started, beforeAsr, afterAsr)
   sessions[id].recognized.add result
   var found = true
   while found:
@@ -662,6 +617,7 @@ proc workerLoop() {.thread.} =
       of jkStop: break
       of jkSpeak: speakSession(job.session)
       of jkTranscribe:
+        let started = getMonoTime().ticks
         var skip: bool
         var recPlayerUuid, recPlayerName, recBot: string
         withLock stateLock:
@@ -680,14 +636,15 @@ proc workerLoop() {.thread.} =
           except CatchableError as error:
             stderr.writeLine("Wayfolk voice recognition failed: " & error.msg)
             failed = true
-        let recMs = (getMonoTime().ticks - t0) div 1_000_000
-        saveVoiceRecording(job.session, job.turn, recPlayerUuid, recPlayerName, recBot,
+        let afterAsr = getMonoTime().ticks
+        let recMs = (afterAsr - t0) div 1_000_000
+        saveVoiceRecording(recordDir, speechConfig.model, job.session, job.turn, recPlayerUuid, recPlayerName, recBot,
           job.audio, text, failed, recMs)
         # Speech interruptions do not discard committed input; only a session
         # that ended (unpair, lost authority, shutdown) drops it.
         withLock stateLock:
           if not stopping and sessions.hasKey(job.session):
-            deliverRecognized(job.session, Recognized(turn: job.turn, failed: failed, text: text, rms: stats.rms))
+            deliverRecognized(job.session, Recognized(turn: job.turn, failed: failed, text: text, rms: stats.rms), started, t0, afterAsr)
 
 proc confirmWrite(written: int, error: string) =
   ## Settle pairings covered by a write; the caller holds the state lock. A

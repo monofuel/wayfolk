@@ -8,6 +8,7 @@ import
 type
   TurnTiming* = object
     id*, commit*, heldMs*: int
+    workerAt, beforeAsr, afterAsr: int64
     commitAt*, recognizedAt*, queuedAt*, takenAt*, replyAt*: int64
 
   TimingQueue* = object
@@ -18,6 +19,13 @@ const
   MaxOpenTimings = 8
   ReplyMatching = "approximate: first private message to this player after the server took the turn; " &
     "it may be a progress notice or another turn's reply rather than this turn's answer"
+
+proc recognized*(turn: var TurnTiming, started, beforeAsr, afterAsr: int64) =
+  ## The worker may wake before the commit lock is released.
+  turn.workerAt = max(turn.commitAt, started)
+  turn.beforeAsr = beforeAsr
+  turn.afterAsr = afterAsr
+  turn.recognizedAt = getMonoTime().ticks
 
 proc elapsedMs(fromNs, toNs: int64): Option[int64] =
   ## Return null if either timestamp was unavailable.
@@ -52,6 +60,8 @@ proc finishTiming*(queue: var TimingQueue, session: string, timing: int, outcome
   some(VoiceTiming(session: session, turn: turn.id, input: (if turn.commit >= 0: "speech" else: "typed"),
     outcome: outcome, browser_silence_hold_ms: (if turn.heldMs >= 0: some(turn.heldMs) else: none(int)),
     stages_ms: TimingStages(recognition: elapsedMs(turn.commitAt, turn.recognizedAt),
+      worker_wait: elapsedMs(turn.commitAt, turn.workerAt), input_check: elapsedMs(turn.workerAt, turn.beforeAsr),
+      asr_request: elapsedMs(turn.beforeAsr, turn.afterAsr), after_asr: elapsedMs(turn.afterAsr, turn.recognizedAt),
       commit_order_wait: elapsedMs(turn.recognizedAt, turn.queuedAt), server_pickup: elapsedMs(turn.queuedAt, turn.takenAt),
       first_private_message: elapsedMs(turn.takenAt, turn.replyAt), first_message_audio: elapsedMs(turn.replyAt, audioAt)),
     first_message_after_input_ms: elapsedMs(started, turn.replyAt),
