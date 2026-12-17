@@ -168,3 +168,8 @@ block occupiedPier:
         doAssert c.item in ["oak_door", "oak_fence", "oak_planks", "torch"]
     else:
       doAssert t.finished and not t.ok
+
+block deckSection:
+  var t: BotTask
+  doAssert t.restoreBuilding(view, (-44,63,-335), "pier_workshop", "oak", "cobblestone", "", 2)
+  doAssert (-48,48,-336) in t.buildTiles and (-48,64,-336) in t.buildTiles

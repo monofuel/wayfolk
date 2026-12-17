@@ -23,6 +23,13 @@ proc beginReview*(task: var BotTask) =
   template includePoint(p: BlockPos) =
     let tile: BlockPos = (p.x and not 15, p.y and not 15, p.z and not 15)
     if tile notin task.buildTiles: task.buildTiles.add tile
+  if task.restoring and task.buildingKind == "pier_workshop":
+    # This existing deck is validation-only, never a material replacement.
+    # Its Y section may be different from every planned block above it.
+    for x in 0..<task.blueprint.width:
+      for z in 0..<task.blueprint.depth:
+        let deck: BlockPos = (task.origin.x+x, task.origin.y, task.origin.z+z)
+        includePoint(deck)
   for cell in task.buildPlan:
     let p = task.world(cell)
     includePoint(p)
