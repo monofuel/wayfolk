@@ -36,3 +36,12 @@ v.inventory = @[InvItem(item:"diamond",count:8)]
 t.stepSalvageDrops(v,input,query,initTable[string,int32]())
 doAssert t.salvagePhase == svFindChest
 doAssert t.salvageItems == @["diamond"]
+
+# One block below the floor, a bounced stack can remain above ordinary pickup height.
+v = ActorView(onGround: true, drops: @[DropInfo(x: 0.5, y: 1.5, item: "diamond", count: 8)])
+t.startSalvageDrops(v)
+input = neutralInput(0, 0)
+query = none(BotQueryReq)
+t.stepSalvageDrops(v, input, query, initTable[string, int32]())
+doAssert input.jump and input.forward > 0 and not input.mine
+doAssert t.salvagePhase == svSweep and not t.finished

@@ -732,7 +732,12 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       if task.salvageCenter.isNone:
         task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
-      if dist <= 2.4 and abs(d.y - view.y) <= 1.2:
+      # A stack on the lip of a crater can be within the navigation radius
+      # horizontally but above pickup reach. Approach the real stack and jump
+      # instead of repeatedly "arriving" underneath it and resetting the timeout.
+      let overhead = d.y > view.y + 1.2 and d.y <= view.y + 2.2 and
+        dist2(view.x, view.z, d.x, d.z) <= 1.2
+      if (dist <= 2.4 and abs(d.y - view.y) <= 1.2) or overhead:
         aimAt(view, d.x, d.y, d.z, input)
         input.forward = 1.0'f32
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
@@ -745,9 +750,11 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         return
       if dist2(task.nav.targetX, task.nav.targetZ, d.x, d.z) > 1.2 or task.nav.radius == 0:
         task.nav = initNav(d.x, d.y, d.z, 1.0)
-        task.chopTicks = 0
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
+        if task.chopTicks > maxDropTicks:
+          task.clearCells.add dp
+          task.chopTicks = 0
         task.nav.radius = 0
       elif task.nav.failed:
         # Don't abandon valuable crater drops on a single A* failure—step directly into the crater toward the drop!
