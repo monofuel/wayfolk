@@ -269,13 +269,13 @@ proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool, storage: seq[C
       if n in queue: continue
       if low == "chest" and high == "":
         for c in storage:
-          if c.pos == n: known = true
+          if c.pos == n or c.peer == some(n): known = true
       if low.endsWith("_door") and high == low:
         if structural(tile(ox,-1,oz)) and tile(2*ox,0,2*oz) == "" and
             tile(2*ox,1,2*oz) == "" and tile(2*ox,-1,2*oz) != "": door = true
         continue
       if structural(low) and (structural(high) or high.endsWith("_fence") or high.endsWith("_pane")): continue
-      if not shell and (n == p or low notin ["","torch","wall_torch"] or
+      if not shell and (n == p or (low notin ["","torch","wall_torch"] and not low.endsWith("_wall_sign")) or
           high notin ["","torch","wall_torch"]): continue
       if low in ["torch","wall_torch","lantern"] or high in ["torch","wall_torch","lantern"]: lit = true
       queue.add n
@@ -298,10 +298,19 @@ proc bayFacing(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): string =
             name.endsWith("_stairs") or name.endsWith("_slab") or name.endsWith("rail") or
             name in ["dirt_path","obsidian"]): return ""
   for (dx,dz) in Cardinal:
-    if at(dx,0,dz) in ["chest","trapped_chest","barrel"]: return ""
+    if at(dx,0,dz) in ["trapped_chest","barrel"]: return ""
+    if at(dx,0,dz) != "chest": continue
+    # An observed double cannot merge again. Never touch lone or unknown boxes.
+    let neighbor: BlockPos = (p.x+dx,p.y,p.z+dz)
+    var paired = false
+    for c in storage:
+      if c.slots == 54 and c.peer.isSome and neighbor in [c.pos,c.peer.get] and
+          b.getOrDefault(c.pos) == "chest" and b.getOrDefault(c.peer.get) == "chest":
+        paired = true
+    if not paired: return ""
   for (dx,dz) in Cardinal:
     let wall = at(dx,0,dz)
-    if not (wall.endsWith("_planks") or wall.endsWith("_bricks") or wall.endsWith("_log")): continue
+    if not (wall == "cobblestone" or wall.endsWith("_planks") or wall.endsWith("_bricks") or wall.endsWith("_log")): continue
     if at(dx,1,dz) != wall: continue
     if at(-2*dx,0,-2*dz) != "" or at(-2*dx,1,-2*dz) != "" or
         not structural(at(-2*dx,-1,-2*dz)): continue
@@ -323,6 +332,18 @@ proc labelStand*(p: BlockPos, facing: string): BlockPos =
   of "west": dec result.x, 2
   else: discard
 
+proc roomCenter*(task: BotTask, fallback: BlockPos): BlockPos =
+  ## Center the bounded bay survey on the verified rows, including opposite walls.
+  var lo = fallback
+  var hi = fallback
+  for c in task.chests:
+    for p in [c.pos,c.peer.get(c.pos)]:
+      lo.x = min(lo.x,p.x)
+      hi.x = max(hi.x,p.x)
+      lo.z = min(lo.z,p.z)
+      hi.z = max(hi.z,p.z)
+  (lo.x+(hi.x-lo.x) div 2,fallback.y,lo.z+(hi.z-lo.z) div 2)
+
 proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[tuple[pos: BlockPos, facing: string]] =
   ## Reject incomplete replies and check the same safety envelope on arrival.
   var
@@ -336,11 +357,12 @@ proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[tuple[pos:
   except ValueError:
     return
   if task.chests.len == 0: return
+  let center = task.roomCenter(fp)
   for dx in -3..3:
     for dz in -3..3:
       let
-        p: BlockPos = (fp.x+dx,fp.y,fp.z+dz)
-        score = abs(dx)+abs(dz)
+        p: BlockPos = (center.x+dx,fp.y,center.z+dz)
+        score = abs(p.x-fp.x)+abs(p.z-fp.z)
       if score >= best or p in task.skippedTrees: continue
       let facing = blocks.bayFacing(p,task.chests)
       if facing.len == 0: continue

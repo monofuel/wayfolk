@@ -84,6 +84,14 @@ block bed:
   b.del((2,63,1))
   b[(1,65,0)] = "chest"
   doAssert not b.safeSite(p)
+  # A shared double cannot merge a third half. Missing peer data must still stop placement.
+  let pair = @[ChestInfo(pos:(1,65,0),peer:some((1,65,1)),slots:54)]
+  b[(0,65,-1)] = "cobblestone"
+  b[(0,66,-1)] = "cobblestone"
+  doAssert not b.safeSite(p,pair)
+  b[(1,65,1)] = "chest"
+  doAssert b.safeSite(p,pair)
+  doAssert not b.safeSite(p,@[ChestInfo(pos:(1,65,0))])
   doAssert BotTask().storageSite(p,"error: unloaded").isNone
 
 block inaccessible:

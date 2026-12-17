@@ -1418,7 +1418,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       planUpkeepStep(task, view)
       return
     let fp = task.targetChest.get()
-    outQuery = some(storageScan(fp))
+    outQuery = some(storageScan(task.roomCenter(fp)))
 
   of ukWalkExpand:
     if stepNav(view, task.nav, input, outQuery):
@@ -1426,7 +1426,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
         planUpkeepStep(task,view)
         return
       task.upkeepPhase = ukPlaceChest
-      outQuery = some(storageScan(task.targetPos))
+      outQuery = some(storageScan(task.roomCenter(task.targetPos)))
     elif task.nav.failed:
       planUpkeepStep(task, view)
 
