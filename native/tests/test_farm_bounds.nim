@@ -219,3 +219,16 @@ block lowered:
     t.handleFarmReply(hand,"interact","""{"ok":true}""")
     t.handleFarmReply(hand,"inspect","""{"ok":true,"block":"wheat","age":0,"maxAge":7}""")
     doAssert t.farmReplanted == 1
+
+# A bed crossing between watches lost the north row. A bare neighbor was never planted.
+block crossed:
+  let damaged = site.join(";").replace(";1,63,1,farmland;1,64,1,wheat;", ";1,63,1,grass_block;") &
+    ";0,63,0,water;1,62,1,dirt"
+  for known in [false,true]:
+    t = BotTask(kind:tkTendCrops,roadCenter:(0,64,0),farmChecking:true)
+    t.surveyRim(damaged)
+    if known: t.priorWheat = @[(1,64,1)]
+    t.farmPhase = fmAudit
+    t.handleFarmReply(farmer,"region",damaged)
+    if known: doAssert t.farmPhase == fmReturnCell and t.farmCropPos.get == (1,64,1)
+    else: doAssert t.finished and t.ok

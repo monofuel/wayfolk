@@ -204,6 +204,7 @@ type
     farmReserve*: Table[string,int]
     farmSilent*, farmChecking*: bool
     farmRestored*: int
+    priorWheat*: seq[BlockPos]
     # Enchanting
     enchantPhase*: EnchantPhase
     enchantTargets*: seq[string]

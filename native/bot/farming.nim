@@ -50,7 +50,7 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   ## Wrap up a farming pass and schedule the next background crop check in SQLite.
   discard upsertCropWatch(view.name, floor(view.x).int, floor(view.y).int, floor(view.z).int,
     getTime().toUnix() + 300, task.replyRecipient)
-  if task.farmBed.isSome and task.farmHarvested > 0 and not task.farmChecking and
+  if task.farmBed.isSome and (task.farmHarvested > 0 or task.priorWheat.len > 0) and not task.farmChecking and
       task.farmSurveyBlocks.getOrDefault((task.farmBed.get.x,task.farmBed.get.y-1,task.farmBed.get.z)) == "water":
     task.farmChecking = true
     if not depositedChest: task.farmDepositCount = 0
@@ -188,14 +188,22 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.finished = true
       task.message = "Could not verify the irrigated bed after harvest."
       return
-    for p,crop in task.farmSurveyBlocks:
+    # A separate trip to bed or storage can trample wheat between watches.
+    # Restore only the exact former crop over exposed dirt on the same plot.
+    var expected = task.farmSurveyBlocks
+    for p in task.priorWheat:
+      let soil: BlockPos = (p.x,p.y-1,p.z)
+      if task.farmSurveyBlocks.getOrDefault(p) == "" and
+          task.farmSurveyBlocks.getOrDefault(soil) in ["dirt","grass_block"]:
+        expected[p] = "wheat"
+    for p,crop in expected:
       if p.y != c.y or not c.inPlot(p) or crop notin ["wheat","potatoes","carrots","beetroots"]: continue
       if current.farmSurveyBlocks.getOrDefault(p) == crop: continue
       let soil: BlockPos = (p.x,p.y-1,p.z)
       if view.players.len > 0 or task.farmRestored >= 4 or
           current.farmSurveyBlocks.getOrDefault(p) != "" or
-          current.farmSurveyBlocks.getOrDefault(soil) != "dirt" or
-          task.farmSurveyBlocks.getOrDefault(soil) != "farmland" or
+          current.farmSurveyBlocks.getOrDefault(soil) notin ["dirt","grass_block"] or
+          (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland") or
           not current.farmSurveyBlocks.farmSupport(p) or view.findCarriedHoe() < 0 or
           view.countCarried(seedForCrop(crop)) == 0:
         task.finished = true

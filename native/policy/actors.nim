@@ -26,6 +26,8 @@ type
     memoryDirty*: bool
     hullQuery*, hullPage*: int
     nextHullScan*: int64
+    watchedWheat*: seq[BlockPos]
+    watchedCenter*: BlockPos
     staging*: bool
     activeChat*: Event
     inChat*: bool

@@ -824,6 +824,11 @@ proc runFolk(folk: Folk, playerCount: int) =
   let L = folk.L
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name, folk.entityId, blockNames, itemNames, playerNames)
   folk.observeBase()
+  # Never use old plant positions after another player could have edited them.
+  if playerCount > 0 or folk.lastView.nonOverworld:
+    folk.watchedWheat.setLen(0)
+    folk.task.priorWheat.setLen(0)
+    folk.suspendedTask.priorWheat.setLen(0)
   let tookDamageNow = folk.lastView.health < folk.lastHealth and folk.lastHealth > 0
   # Fast 20 Hz fire/lava reflex: suspend current task cleanly to flee lava/fire and extinguish.
   if folk.task.kind notin [tkExtinguish, tkCombat, tkDeathRecovery, tkNetherScout, tkVisitNether] and
@@ -900,6 +905,9 @@ proc runFolk(folk: Folk, playerCount: int) =
     var input = neutralInput(folk.lastView.yaw, folk.lastView.pitch)
     timed(1):
       folk.loadMinePlan()
+      if folk.task.kind == tkTendCrops and folk.task.farmPhase == fmScan and
+          folk.task.farmBed == some(folk.watchedCenter) and folk.watchedWheat.len > 0:
+        folk.task.priorWheat = move(folk.watchedWheat)
       stepTask(folk.task, folk.lastView, input, taskQuery, itemIds)
       folk.saveMinePlan()
     applyActorInput(folk.action, input)
@@ -912,6 +920,18 @@ proc runFolk(folk: Folk, playerCount: int) =
     folks.setStatus(folk.name, folk.task.status)
   if folk.task.kind != tkNone and folk.task.finished:
     taskDoneNow = true
+    if folk.task.kind == tkTendCrops and folk.task.farmBed.isSome and playerCount == 0 and
+        not folk.lastView.nonOverworld:
+      folk.watchedCenter = folk.task.farmBed.get
+      folk.watchedWheat = move(folk.task.priorWheat)
+      let c = folk.watchedCenter
+      for x in c.x-4..c.x+4:
+        for z in c.z-4..c.z+4:
+          let p: BlockPos = (x,c.y,z)
+          if folk.task.farmSurveyBlocks.getOrDefault(p) == "wheat" and
+              folk.task.farmSurveyBlocks.getOrDefault((x,c.y-1,z)) == "farmland" and
+              p notin folk.watchedWheat:
+            folk.watchedWheat.add p
 
   if L == nil:
     if taskDoneNow and folk.task.message != "" and not folk.memory{"__remote"}.getBool():
