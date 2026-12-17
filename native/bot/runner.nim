@@ -262,7 +262,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   of tkSmelt:
     if task.subHarvest:
       handleForestryReply(task, view, kind, reply)
-      if task.finished:
+      if task.finished and task.treeSteps == 0:
         task.finished = false
         task.subHarvest = false
         task.logsGained = max(1, task.logsGained)
@@ -282,7 +282,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   of tkBuild:
     if task.subHarvest:
       handleForestryReply(task, view, kind, reply)
-      if task.finished:
+      if task.finished and task.treeSteps == 0:
         # Sub-harvest completed or found no trees; avoid infinite bsGatherWood loop on failure.
         let subOk = task.ok and (task.logsGained > 0 or view.countCarried("*_log") > task.startLogs)
         task.finished = false
@@ -543,18 +543,13 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of tkSmelt:
     if task.subHarvest:
-      let gained = max(0, view.countCarried("*_log") - task.startLogs)
-      if gained >= task.logsWanted:
+      # Reaching the fuel count mid-climb must not skip descent or replanting.
+      stepForestry(task, view, input, outQuery)
+      if task.finished and task.treeSteps == 0:
+        task.finished = false
         task.subHarvest = false
-        task.logsGained = gained
+        task.logsGained = max(1, task.logsGained)
         task.smeltPhase = smCheckChests
-      else:
-        stepForestry(task, view, input, outQuery)
-        if task.finished:
-          task.finished = false
-          task.subHarvest = false
-          task.logsGained = max(1, gained)
-          task.smeltPhase = smCheckChests
     else:
       stepSmelting(task, view, input, outQuery)
 
@@ -612,7 +607,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   of tkBuild:
     if task.subHarvest:
       stepForestry(task, view, input, outQuery)
-      if task.finished:
+      if task.finished and task.treeSteps == 0:
         let subOk = task.ok and (task.logsGained > 0 or view.countCarried("*_log") > task.startLogs)
         task.finished = false
         task.subHarvest = false

@@ -712,6 +712,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local obsidianTotal = bot.count("obsidian") + (stock.obsidian or 0)
     local diamondsTotal = bot.count("diamond") + (stock.diamond or 0)
     local enchTables = bot.count("enchanting_table") + (stock.enchanting_table or 0)
+    local logs, planks = totalLogsAndPlanks(stock)
     if idleBuilt(bkind) or (tableScan and tableScan[1]) then
       log("idle: already have " .. bkind)
     elseif bkind == "enchanting_building" and not tableScan then
@@ -727,6 +728,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
       cfg.failedUntil["build_building"] = tick + 6000
       saveIdleCfg(cfg)
       log("idle: skipped build_building(enchanting_building) — missing enchanting table/obsidian/diamonds")
+    elseif (bkind == "large_house" or bkind == "pasture") and logs*4 + planks < 64 then
+      log("idle: not enough timber for " .. bkind)
     elseif not bkind:find("wall", 1, true) then
       if args.x and args.y and args.z then
         bot.build_near(bkind, args.x, args.y, args.z)
@@ -815,24 +818,23 @@ local function dispatchIdleChoice(choice, args, tableScan)
     if choice == "start_project" or type(proj) ~= "table" then
       local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
       if not CREATIVE_IDEAS[kind] then
-        local built = {}
-        for _, lm in ipairs(getLandmarks()) do built[lm.kind or ""] = true end
         for _, cand in ipairs({ "pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier" }) do
-          if not built[cand] then kind = cand; break end
+          if not idleBuilt(cand) then kind = cand; break end
         end
-        if not CREATIVE_IDEAS[kind] then kind = "monument" end
       end
-      local spec = CREATIVE_IDEAS[kind]
-      proj = {
+      local spec = not idleBuilt(kind) and CREATIVE_IDEAS[kind]
+      proj = spec and {
         name = spec.name,
         kind = kind,
         stage = "build",
         plaque = spec.plaque,
         blurb = spec.blurb
       }
-      memory.set("passion_project", proj)
+      if proj then memory.set("passion_project", proj) end
     end
-    if proj.stage == "plaque" and proj.signX and proj.signY and proj.signZ then
+    if not proj then
+      log("idle: no new landmark selected")
+    elseif proj.stage == "plaque" and proj.signX and proj.signY and proj.signZ then
       local pl = proj.plaque or { proj.name or "Landmark", "- Wayfarer", "", "" }
       bot.place_sign(proj.signX, proj.signY, proj.signZ, pl[1] or "", pl[2] or "", pl[3] or "", pl[4] or "")
       started = true
@@ -1000,6 +1002,19 @@ end
 local function startIdleDecision(stock)
   idleLastStock = stock or {}
   local cfg = getIdleCfg()
+  -- An empty hall survey says nothing about the yard. Return to the home
+  -- approach once, then survey from the new bank before asking for a project.
+  local home = cfg.home
+  if home and home.x and home.y and home.z and me.onGround and not me.inWater and
+      bot.count("dirt") > 0 and math.abs(me.y-home.y) <= 4 and
+      (me.x-home.x)^2 + (me.z-home.z)^2 > 100 and
+      (not me.canSleepNow or worldDifficulty == "peaceful") and
+      tick - (cfg.lastRun.yard_walk or -3600) >= 3600 then
+    recordIdleChoice("yard_walk")
+    idleCurrentChoice, idleTaskActive = "yard_walk", true
+    bot.goto_pos(home.x, home.y, home.z, 3.0)
+    return
+  end
   local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
   local recentChats = memory.get("recent_chats") or {}
 
@@ -2322,6 +2337,9 @@ function on_task_done(kind, ok, message)
     end
     idleTaskActive = false
     idleCurrentChoice = nil
+    if finishedChoice == "yard_walk" and ok then
+      idleLastActivityTick = tick - (getIdleCfg().quietDelayTicks or 400)
+    end
     if kind == "tkBaseUpkeep" or finishedChoice == "base_upkeep" then
       local cfg = getIdleCfg()
       cfg.lastRun["base_upkeep"] = tick

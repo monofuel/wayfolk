@@ -695,7 +695,6 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
 
     if kitItemsAdded > 0:
       task.upkeepCraftPurpose = "combat kit"
-      task.upkeepDoneNotes.add "equipped baseline combat kit"
       if task.withdrawQueue.len > 0:
         let w = task.withdrawQueue[0]
         task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
@@ -1005,6 +1004,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
       if moved > 0:
+        if task.upkeepCraftPurpose == "combat kit":
+          task.upkeepDoneNotes.add &"withdrew {moved} {w.item}"
         for i in 0 ..< task.chests.len:
           if task.chests[i].pos == w.pos:
             let cur = task.chests[i].items.getOrDefault(w.item)
@@ -1052,6 +1053,9 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         planUpkeepStep(task, view)
 
   of ukEquipGear:
+    let doc = (try: parseJson(reply) except JsonParsingError: newJObject())
+    let equipped = doc{"equipped"}.getInt()
+    if equipped > 0: task.upkeepDoneNotes.add &"equipped {equipped} armor pieces"
     let needShieldEquip = (task.upkeepOffhandItem != "shield" and not view.hasShieldOffhand) or
       (task.upkeepOffhandWorn and not task.upkeepOffhandEnchanted)
     if view.findSlot("shield") >= 0 and needShieldEquip:
@@ -1063,6 +1067,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
   of ukEquipShieldGear:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
+      task.upkeepDoneNotes.add "equipped shield"
       task.upkeepOffhandItem = "shield"
       task.upkeepOffhandWorn = false
     task.upkeepNeedEquip = false

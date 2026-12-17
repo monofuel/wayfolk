@@ -96,7 +96,12 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
         task.candidates.add pos
     if task.candidates.len == 0:
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
-      if gained > 0:
+      if task.subHarvest:
+        # Keep material at the worksite. Only standalone harvests have a scout origin.
+        task.finished = true
+        task.ok = gained > 0
+        task.logsGained = gained
+      elif gained > 0:
         task.forestPhase = fsFindChest
       elif task.forestScoutIdx < 4:
         const offsets = [(0, -56), (-56, 0), (0, 56), (56, 0)]

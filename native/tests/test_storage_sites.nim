@@ -224,3 +224,9 @@ block grassOnTemporaryStep:
   actor.look = tree.treeStand
   tree.stepForestry(actor,input,query)
   doAssert input.mine
+
+block localTimber:
+  # A furnace/build subtask has no scout origin. Never walk to (0,0,-56).
+  var tree = BotTask(subHarvest:true,forestPhase:fsScan)
+  tree.handleForestryReply(ActorView(x: -21,y:64,z: -326),"findBlocks","""{"rows":[]}""")
+  doAssert tree.finished and not tree.ok and tree.forestScoutIdx == 0
