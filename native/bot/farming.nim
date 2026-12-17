@@ -162,9 +162,22 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.farmPhase = fmPickup
 
   of fmReplant:
+    task.farmPhase = fmCheckCrop
+
+  of fmCheckCrop:
+    var replanted = false
     try:
-      if parseJson(reply){"ok"}.getBool(): inc task.farmReplanted
+      let crop = parseJson(reply)
+      replanted = kind == "inspect" and crop{"ok"}.getBool() and
+        crop{"block"}.getStr() == CropBlockTypes[task.mineScanIdx] and
+        crop{"age"}.getInt(-1) >= 0 and crop{"age"}.getInt() < crop{"maxAge"}.getInt()
     except CatchableError: discard
+    if not replanted:
+      task.finished = true
+      task.ok = false
+      task.message = &"Could not verify replanting at {task.farmCropPos.get()}. Check soil, light and seeds."
+      return
+    inc task.farmReplanted
     if task.farmCropPos.isSome:
       task.skippedTrees.add task.farmCropPos.get()
     inc task.candidateIdx
@@ -233,6 +246,17 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     finishFarming(task, view)
     return
   if task.waitingQueryId != 0: return
+
+  # The generic walker may jump on landing or while targeting a higher column.
+  # On the marked bed keep feet on the soil until a real rise blocks progress.
+  defer:
+    if task.farmBed.isSome and not (view.inWater or view.inLava or view.blocked or
+        view.inPowderSnow or view.iceOverhead):
+      let c = task.farmBed.get()
+      if abs(view.x-c.x.float64-0.5) < 5 and abs(view.z-c.z.float64-0.5) < 5 and
+          abs(view.y-c.y.float64) < 1.5:
+        input.jump = false
+        input.sprint = false
 
   case task.farmPhase
   of fmBed, fmRim:
@@ -323,8 +347,14 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.pickupTicks < 4: return
     task.farmPhase = fmReplant
 
+  of fmCheckCrop:
+    let p = task.farmCropPos.get()
+    outQuery = some(BotQueryReq(kind:"inspect",payload: $(%*{"x":p.x,"y":p.y,"z":p.z})))
   of fmReplant:
-    if task.farmCropPos.isNone or task.farmSeedItem == "" or view.countCarried(task.farmSeedItem) <= 0:
+    if task.farmCropPos.isSome and task.farmSeedItem != "" and view.countCarried(task.farmSeedItem) <= 0:
+      task.farmPhase = fmCheckCrop
+      return
+    if task.farmCropPos.isNone or task.farmSeedItem == "":
       if task.farmCropPos.isSome:
         task.skippedTrees.add task.farmCropPos.get()
       inc task.candidateIdx

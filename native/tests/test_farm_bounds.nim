@@ -105,3 +105,14 @@ view.drops.setLen(2)
 t.stepFarming(view,input,q)
 t.stepFarming(view,input,q)
 doAssert t.farmPhase == fmReplant
+
+for blockName in ["air","carrots","wheat"]:
+  t = BotTask(kind:tkTendCrops, farmPhase:fmReplant, farmCropPos:some((0,64,0)),
+    farmSeedItem:"wheat_seeds", farmHarvested:1, deadlineTick:100)
+  t.handleFarmReply(view,"interact","""{"ok":true}""")
+  doAssert t.farmReplanted == 0 and t.farmPhase == fmCheckCrop
+  t.stepFarming(view,input,q)
+  doAssert q.get().kind == "inspect"
+  t.handleFarmReply(view,"inspect",$(%*{"ok":true,"block":blockName,"age":0,"maxAge":7}))
+  if blockName == "wheat": doAssert t.farmReplanted == 1
+  else: doAssert t.finished and not t.ok and t.farmReplanted == 0
