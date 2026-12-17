@@ -416,11 +416,14 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       dx = ex
       dz = ez
       aligningDoor = true
-    elif abs(ez) > abs(ex) and ez*dz > 0 and abs(ex) < 0.55:
+    elif max(abs(ex),abs(ez)) < 0.55 and ty <= view.y+0.51:
+      # Keep moving through the leaf even after passing its centre.
+      aligningDoor = true
+    elif abs(ez) > abs(ex) and ez*dz > 0 and abs(dz) >= abs(dx) and abs(ex) < 0.55:
       dx = ex
       dz = ez*0.45
       aligningDoor = true
-    elif abs(ex) > abs(ez) and ex*dx > 0 and abs(ez) < 0.55:
+    elif abs(ex) > abs(ez) and ex*dx > 0 and abs(dx) >= abs(dz) and abs(ez) < 0.55:
       dz = ez
       dx = ex*0.45
       aligningDoor = true
@@ -520,7 +523,13 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
 
   # Automatically open closed wooden doors, fence gates, and non-floor wooden trapdoors blocking our path.
   if view.hasLook and (view.blocked or nav.stuckTicks >= 2):
-    let blockingDoorOrGate = isInteractiveDoorOrGate(view.lookBlock)
+    # The previous close can leave the camera on a door behind the next walk.
+    let
+      doorX = view.look.x.float+0.5-view.x
+      doorZ = view.look.z.float+0.5-view.z
+      blockingDoorOrGate = isInteractiveDoorOrGate(view.lookBlock) and
+        (max(abs(doorX),abs(doorZ)) < 0.55 or
+          doorX*dx + doorZ*dz > 0.5*hypot(doorX,doorZ)*hypot(dx,dz))
     # Never flip closed floor trapdoors underfoot (look.y < floor(view.y)), which are bridges/walkways.
     let blockingTrapdoor = isWoodenTrapdoor(view.lookBlock) and view.look.y >= floor(view.y).int
     if blockingDoorOrGate or blockingTrapdoor:

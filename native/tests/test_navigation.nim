@@ -174,3 +174,14 @@ block snowhavenFurnaceExit:
     request: Option[BotQueryReq]
   doAssert not actor.stepNav(walk,action,request)
   doAssert action.forward > 0 and not action.jump and action.yaw < 0
+
+block turnAlongLanding:
+  # A short walk parallel to the just-closed door must not open it again.
+  var
+    actor = ActorView(x:1.63,y:71,z:10.5,yaw:90,blocked:true,tick:16,
+      hasLook:true,look:(0,72,10),lookBlock:"spruce_door",nearWoodDoor:some((0,71,10)))
+    walk = initNav(1.5,71,8.5,0.4)
+    action: ActorInput
+    request: Option[BotQueryReq]
+  discard actor.stepNav(walk,action,request)
+  doAssert not action.use and walk.openedDoors.len == 0
