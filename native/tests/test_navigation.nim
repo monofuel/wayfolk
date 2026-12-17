@@ -185,3 +185,14 @@ block turnAlongLanding:
     request: Option[BotQueryReq]
   discard actor.stepNav(walk,action,request)
   doAssert not action.use and walk.openedDoors.len == 0
+
+block stopBeforeLeaf:
+  # A step up to the enchanting landing is not a request to open the room.
+  var
+    actor = ActorView(x: -2.5,y:70.5,z:44.5,tick:16,onGround:true,blocked:true,
+      hasLook:true,look:(-3,72,46),lookBlock:"spruce_door",nearWoodDoor:some((-3,71,46)))
+    walk = initNav(-2.5,71,45.5,0.35)
+    action: ActorInput
+    request: Option[BotQueryReq]
+  discard actor.stepNav(walk,action,request)
+  doAssert not action.use and walk.openedDoors.len == 0 and action.forward > 0

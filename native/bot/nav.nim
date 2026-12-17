@@ -551,7 +551,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     let
       doorX = view.look.x.float+0.5-view.x
       doorZ = view.look.z.float+0.5-view.z
-      blockingDoorOrGate = isInteractiveDoorOrGate(view.lookBlock) and
+      # A curb or slab can block a walk whose destination is still outside.
+      # Only interact with the leaf when the route actually reaches it.
+      stopsShort = dHoriz <= 2.5 and max(abs(doorX),abs(doorZ)) >= 0.8 and
+        doorX*(view.look.x.float+0.5-nav.targetX) +
+        doorZ*(view.look.z.float+0.5-nav.targetZ) >= 0.8*hypot(doorX,doorZ)
+      blockingDoorOrGate = not stopsShort and isInteractiveDoorOrGate(view.lookBlock) and
         (max(abs(doorX),abs(doorZ)) < 0.55 or
           doorX*dx + doorZ*dz > 0.5*hypot(doorX,doorZ)*hypot(dx,dz))
     # Never flip closed floor trapdoors underfoot (look.y < floor(view.y)), which are bridges/walkways.
