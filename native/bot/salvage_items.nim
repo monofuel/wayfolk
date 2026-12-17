@@ -1,6 +1,6 @@
 ## Distinguish ordinary pickups from post-combat blast recovery.
 import
-  std/tables,
+  std/[strutils, tables],
   ./types
 
 proc isSalvageStashTreasure(item: string): bool =
@@ -35,3 +35,15 @@ proc buildSalvageDepositList*(task: var BotTask, view: ActorView) =
       others.add e.item
   task.salvageItems = valuables & others
   task.salvageCollected = max(task.salvageCollected, gainedTotal)
+
+proc canCraftReplacementChest*(view: ActorView): bool =
+  ## True when we hold enough planks or logs to craft a replacement chest (8 planks, or 12 if also making a table).
+  view.countCarried("*_planks") + view.countCarried("*_log") * 4 >= 8
+
+proc findCarriedLogPlankPair*(view: ActorView): tuple[logItem, plankItem: string] =
+  ## Return (logName, plankName) for any carried log stack.
+  for e in view.inventory:
+    if e.item.endsWith("_log") and e.count > 0:
+      let prefix = e.item[0 ..< e.item.len - "_log".len]
+      return (e.item, prefix & "_planks")
+  ("", "")

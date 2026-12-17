@@ -408,7 +408,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
   of drClear:
     outQuery = some(BotQueryReq(kind: "clearLastDeath", payload: "", radius: 0))
 
-proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "", repairCrater = true) =
+proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "", repairCrater = false) =
   ## Sweep loose spilled items (e.g. from a creeper-destroyed chest) before 5-minute despawn,
   ## store them in a surviving or newly crafted chest, and optionally patch the blast crater floor.
   var startInv = initTable[string, int]()
@@ -453,18 +453,6 @@ proc finishSalvageSummary(task: var BotTask, msgOverride = "") =
   else:
     task.message = ""
 
-proc canCraftReplacementChest(view: ActorView): bool =
-  ## True when we hold enough planks or logs to craft a replacement chest (8 planks, or 12 if also making a table).
-  view.countCarried("*_planks") + view.countCarried("*_log") * 4 >= 8
-
-proc findCarriedLogPlankPair(view: ActorView): tuple[logItem, plankItem: string] =
-  ## Return (logName, plankName) for any carried log stack.
-  for e in view.inventory:
-    if e.item.endsWith("_log") and e.count > 0:
-      let prefix = e.item[0 ..< e.item.len - "_log".len]
-      return (e.item, prefix & "_planks")
-  ("", "")
-
 proc finishOrEquipSalvage(task: var BotTask, view: ActorView, msgOverride = "") =
   ## Equip salvaged armor before finishing when items are kept in inventory (e.g. rescued from a gear-stealing mob).
   if msgOverride == "" and task.targetChest.isNone and hasCarriedArmor(view) and task.salvagePhase != svEquipArmor:
@@ -491,6 +479,14 @@ proc handleSalvageReply*(task: var BotTask, view: ActorView, kind, reply: string
     return
 
   case task.salvagePhase
+  of svSweep:
+    # Lua can still have its startup difficulty when the first spill arrives.
+    let level = try: parseJson(reply){"difficulty"}.getStr except JsonParsingError: ""
+    if kind == "survival" and level in ["easy", "normal", "hard"]:
+      task.salvagePhase = svFindChest
+    else:
+      task.salvageRepairCrater = false
+      finishOrEquipSalvage(task, view)
   of svFindChest:
     var best: Option[BlockPos]
     var bestScore = 1e18
@@ -781,12 +777,12 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     if task.salvageCollected <= 0:
       finishSalvageSummary(task, "")
       return
-    if not task.salvageRepairCrater and task.replyRecipient == "":
-      # A routine pickup in Peaceful isn't evidence that a storage chest was lost.
+    if not task.salvageRepairCrater:
+      # A pickup request is not evidence that a storage chest was lost.
       # Keep custody on the actor until ordinary indoor storage can sort it.
       finishOrEquipSalvage(task,view)
       return
-    task.salvagePhase = svFindChest
+    outQuery = some(BotQueryReq(kind: "survival"))
     task.status = &"finding a safe chest for {task.salvageCollected} rescued item(s)"
 
   of svFindChest:

@@ -8,15 +8,18 @@ var
   query: Option[BotQueryReq]
   t: BotTask
   v = ActorView(inventory: @[InvItem(item:"lapis_lazuli",count:20), InvItem(item:"raw_iron",count:3)])
-t.startSalvageDrops(v,repairCrater=false)
-v.inventory.add InvItem(item:"chest",count:1)
-v.inventory.add InvItem(item:"oak_sign",count:1)
-for tick in 1..9:
-  v.tick = tick
-  t.stepSalvageDrops(v,input,query,initTable[string,int32]())
-  if t.finished: break
-doAssert t.finished and query.isNone and t.salvageCollected == 2
-doAssert "lapis_lazuli" notin t.salvageItems and "raw_iron" notin t.salvageItems
+for recipient in ["", "visitor"]:
+  let initial = v
+  t.startSalvageDrops(v, recipient = recipient)
+  v.inventory.add InvItem(item:"chest",count:1)
+  v.inventory.add InvItem(item:"oak_sign",count:1)
+  for tick in 1..9:
+    v.tick = tick
+    t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+    if t.finished: break
+  doAssert t.finished and query.isNone and t.salvageCollected == 2
+  doAssert "lapis_lazuli" notin t.salvageItems and "raw_iron" notin t.salvageItems
+  v = initial
 
 t.startSalvageDrops(v)
 v.drops = @[DropInfo(x:1,item:"dirt",count:5), DropInfo(x:6,item:"diamond",count:8)]
@@ -27,15 +30,28 @@ t.stepSalvageDrops(v,input,query,initTable[string,int32]())
 doAssert t.clearCells.len == 0 and t.salvagePhase == svSweep
 
 # A dropped container far behind the actor must not delay storing the recovered contents.
-t.startSalvageDrops(ActorView())
+t.startSalvageDrops(ActorView(), repairCrater = true)
 t.salvageCenter = some((0,0,0))
 t.pickupTicks = 60
 v.x = 8
 v.drops = @[DropInfo(x:0,item:"chest",count:1)]
 v.inventory = @[InvItem(item:"diamond",count:8)]
 t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+doAssert query.get.kind == "survival"
+query = none(BotQueryReq)
+t.handleSalvageReply(v, "survival", """{"difficulty":"normal"}""")
 doAssert t.salvagePhase == svFindChest
 doAssert t.salvageItems == @["diamond"]
+
+# A stale policy default must not allow a remote deposit before Peaceful is known.
+for reply in ["", """{"difficulty":"peaceful"}"""]:
+  t.startSalvageDrops(ActorView(), repairCrater = true)
+  t.pickupTicks = 60
+  t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+  doAssert query.get.kind == "survival"
+  query = none(BotQueryReq)
+  t.handleSalvageReply(v, "survival", reply)
+  doAssert t.finished and t.targetChest.isNone
 
 # One block below the floor, a bounced stack can remain above ordinary pickup height.
 v = ActorView(onGround: true, drops: @[DropInfo(x: 0.5, y: 1.5, item: "diamond", count: 8)])
@@ -49,13 +65,16 @@ doAssert t.salvagePhase == svSweep and not t.finished
 # Slow cargo recovery must not skip the spilled wood for the only lost chest.
 v = ActorView(onGround: true, inventory: @[InvItem(item: "diamond", count: 8)],
   drops: @[DropInfo(x: 1.5, item: "oak_planks", count: 16)])
-t.startSalvageDrops(ActorView())
+t.startSalvageDrops(ActorView(), repairCrater = true)
 t.salvageCenter = some((0, 0, 0))
 t.pickupTicks = 96
 t.stepSalvageDrops(v, input, query, initTable[string, int32]())
 doAssert t.salvagePhase == svSweep and t.targetPos == (1, 0, 0)
 v.inventory.add InvItem(item: "oak_planks", count: 12)
 t.stepSalvageDrops(v, input, query, initTable[string, int32]())
+doAssert query.get.kind == "survival"
+query = none(BotQueryReq)
+t.handleSalvageReply(v, "survival", """{"difficulty":"normal"}""")
 doAssert t.salvagePhase == svFindChest
 
 # TraderFolk kept three emeralds from a trade before unrelated drops appeared.

@@ -469,9 +469,9 @@ proc luaBotRecoverDeath(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotSalvageDrops(L: PState): cint {.cdecl.} =
-  ## bot.salvage_drops([repair_crater]) -> sweep loose spilled items (e.g. from a creeper-destroyed chest) and store them in a safe chest.
+  ## bot.salvage_drops([repair_crater]) -> keep pickups on hand unless explicitly recovering a blast site.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  let repairCrater = if L.gettop() >= 1 and L.kind(1) == TBOOLEAN: L.toBool(1) else: true
+  let repairCrater = if L.gettop() >= 1 and L.kind(1) == TBOOLEAN: L.toBool(1) else: false
   if cur.task.kind notin [tkNone, tkCombat, tkDeathRecovery, tkSalvageDrops, tkExtinguish] and
       not cur.task.finished and not cur.hasSuspendedTask:
     cur.suspendedTask = cur.task
