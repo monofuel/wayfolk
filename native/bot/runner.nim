@@ -3,7 +3,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, combat, crafting, creative, death_recovery, enchanting, endgame, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
@@ -165,6 +165,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   of tkNone: discard
   of tkGoto, tkFollow, tkMine:
     if kind == "path": applyPathReply(task.nav, reply, view.tick)
+    elif task.kind == tkMine and kind == "inspect": task.acceptTarget(reply)
   of tkPlace:
     if kind == "path":
       applyPathReply(task.nav, reply, view.tick)
@@ -421,6 +422,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
       aimAt(view, p.x, p.y + EyeHeight, p.z, input)
 
   of tkMine:
+    if task.waitingQueryId != 0: return
     if view.tick >= task.deadlineTick:
       task.finished = true
       task.ok = false
@@ -443,7 +445,9 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.ok = false
         task.message = "Could not reach that block."
       return
-    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    if task.targetItem.len == 0:
+      outQuery = some(task.inspectTarget())
+      return
     let isCobweb = view.hasLook and view.lookBlock == "cobweb"
     let softBlock = view.hasLook and view.lookBlock in ["dirt", "grass_block", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
     var toolSlot = -1
@@ -458,15 +462,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif toolSlot >= 9:
       input.swapFrom = toolSlot.int8
       input.swapTo = 0
-    inc task.chopTicks
-    let hitTargetOrCover = view.hasLook and view.lookBlock != "air" and
-      (view.look == p or view.lookBlock in ["wall_torch", "torch", "snow", "grass", "tall_grass", "fern", "vine"])
-    if hitTargetOrCover:
-      input.mine = true
-    elif task.chopTicks > 12:
-      task.finished = true
-      task.ok = true
-      task.message = &"Mined block at {p.x}, {p.y}, {p.z}."
+    task.alignTarget(view, input, outQuery)
 
   of tkPlace:
     if task.waitingQueryId != 0: return

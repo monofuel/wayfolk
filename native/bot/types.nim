@@ -140,6 +140,8 @@ type
     # Mine / Place / Craft / Transfer
     targetPos*: BlockPos
     targetItem*: string
+    mineFace*: string
+    mineAttempted*: bool
     targetCount*: int
     transferDeposit*: bool
     craftPhase*: CraftPhase

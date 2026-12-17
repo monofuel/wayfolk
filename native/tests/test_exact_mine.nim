@@ -1,0 +1,45 @@
+## Exercise observed removal, missed thin targets and occupied container protection.
+import
+  std/options,
+  bot/[exact_mine, types]
+
+const Sign = """{"ok":true,"block":"oak_wall_sign","facing":"north"}"""
+var
+  task = BotTask(kind: tkMine, targetPos: (0, 0, 0))
+  view = ActorView(x: 0.5, z: -1.5, hasLook: true, look: (0, 0, -1), lookBlock: "torch")
+  input: ActorInput
+  query: Option[BotQueryReq]
+task.acceptTarget(Sign)
+doAssert not task.finished
+for tick in 1..13:
+  task.alignTarget(view, input, query)
+  doAssert not input.mine
+doAssert query.get.kind == "inspect"
+task.acceptTarget(Sign)
+doAssert task.finished and not task.ok
+for reply in ["", "{}", """{"ok":true,"block":"chest"}""",
+    """{"ok":true,"block":"chest","containerSlots":54,"items":[{"slot":53}]}"""]:
+  var blocked = BotTask(kind: tkMine)
+  blocked.acceptTarget(reply)
+  doAssert blocked.finished and not blocked.ok
+var empty = BotTask(kind: tkMine)
+empty.acceptTarget("""{"ok":true,"block":"chest","containerSlots":54,"items":[]}""")
+doAssert not empty.finished
+task = BotTask(kind: tkMine)
+task.acceptTarget(Sign)
+view.look = task.targetPos
+view.lookBlock = "oak_wall_sign"
+view.pitch = input.pitch
+view.yaw = input.yaw
+query = none(BotQueryReq)
+task.alignTarget(view, input, query)
+doAssert input.mine and query.isNone
+view.hasLook = false
+input = ActorInput()
+task.alignTarget(view, input, query)
+doAssert not input.mine and query.get.kind == "inspect"
+var missed = task
+missed.acceptTarget(Sign)
+doAssert not missed.ok
+task.acceptTarget("""{"ok":true,"block":"air"}""")
+doAssert task.ok and task.finished
