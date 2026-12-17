@@ -531,7 +531,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.buildPhase = bsPlaceWalk
 
   of bsVerifyBuild: task.reviewReply(view,reply)
-  of bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: task.entryReply(reply)
+  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: task.entryReply(reply)
   else: discard
 
 proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facing: int): tuple[x, y, z: float64] =
@@ -855,7 +855,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of bsVerifyBuild: outQuery = some(task.reviewQuery())
-  of bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: outQuery = some(task.entryQuery())
+  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: outQuery = some(task.entryQuery())
 
   of bsIgnitePortal:
     let flintSlot = view.findSlot("flint_and_steel")

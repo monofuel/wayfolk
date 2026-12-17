@@ -57,6 +57,9 @@ proc outside(): BotTask =
   result.reviewReply(view,Wall)
   result.reviewReply(view,Step)
   result.stepEntry(view,input,q)
+  doAssert result.buildPhase == bsOpenEntry
+  doAssert "openDoor" in result.entryQuery().payload
+  result.entryReply("""{"ok":true}""")
   doAssert result.entryLeg == 1
 
 block nearby:
@@ -102,3 +105,10 @@ block coveredRamp:
     t.reviewReply(view,cells.join(";"))
     if broken == 0: doAssert not t.finished and t.buildPhase == bsExitBuilding
     else: doAssert t.finished and not t.ok
+
+block shallowCrossing:
+  var t = outside()
+  t.crossedEntry = true
+  var move: ActorInput
+  t.stepEntry(ActorView(onGround:true,x:1.5,y:0.5,z:1.22),move,q)
+  doAssert t.entryLeg == 1 and not move.jump and not t.finished

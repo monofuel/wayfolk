@@ -60,7 +60,9 @@ proc walkLeg(task: var BotTask, leg: int) =
   let p = task.entryPoint([1,-1,1][leg])
   task.entryLeg = leg
   task.crossedEntry = false
-  task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,0.38)
+  task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5)
+  # Normal waypoint tolerance (0.4) leaves a 0.6-wide body in the door cell.
+  task.nav.radius = 0.17
   task.status = &"checking entrance at {p.x},{p.y},{p.z}"
 
 proc passage(task: BotTask, p: BlockPos): bool =
@@ -189,7 +191,16 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
     hasDoor = task.entryDoor.item != ""
   if hasDoor and floor(view.x).int == door.x and floor(view.z).int == door.z and
       abs(view.y-door.y.float) < 0.15: task.crossedEntry = true
-  if stepNav(view,task.nav,input,query):
+  let reached = stepNav(view,task.nav,input,query)
+  # Verification must not clear obstructions or hop against a closed door.
+  if input.mine:
+    input.mine = false
+    task.stopBuild("The exit requires destructive clearing.")
+    return
+  if hasDoor and dist2(view.x,view.z,door.x.float+0.5,door.z.float+0.5) < 2.5:
+    input.jump = false
+    input.sprint = false
+  if reached:
     if not view.onGround: return
     if not hasDoor:
       if abs(view.y-task.nav.targetY) > 1.05:
@@ -204,7 +215,8 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
         offset < -0.1 or offset > (if leg == 1: 0.1 else: 0.6) or
         (leg > 0 and not task.crossedEntry):
       task.stopBuild(&"Could not cross the door to {target.x},{target.y},{target.z} on foot.")
-    elif leg < 2: task.walkLeg(leg+1)
+    elif leg == 0: task.buildPhase = bsOpenEntry
+    elif leg == 1: task.walkLeg(2)
     else: task.buildPhase = bsCloseEntry
   elif task.nav.failed:
     task.stopBuild("Unable to walk the entrance route. " & task.nav.failReason)
@@ -216,8 +228,8 @@ proc entryQuery*(task: BotTask): BotQueryReq =
     return BotQueryReq(kind:"blockLightRegion", payload: &"{p.x},{p.y},{p.z},{p.x},{p.y},{p.z}")
   let y = p.y+ord(task.buildPhase == bsReadLintel)
   var doc = %*{"x":p.x,"y":y,"z":p.z}
-  if task.buildPhase == bsCloseEntry:
-    doc["action"] = %"closeDoor"
+  if task.buildPhase in {bsOpenEntry,bsCloseEntry}:
+    doc["action"] = %(if task.buildPhase == bsOpenEntry: "openDoor" else: "closeDoor")
     return BotQueryReq(kind:"interact",payload: $doc)
   BotQueryReq(kind:"inspect",payload: $doc)
 
@@ -235,6 +247,9 @@ proc entryReply*(task: var BotTask, reply: string) =
     let doc = parseJson(reply)
     if not doc{"ok"}.getBool():
       task.stopBuild("Unable to close or inspect the door.")
+    elif task.buildPhase == bsOpenEntry:
+      task.buildPhase = bsExitBuilding
+      task.walkLeg(1)
     elif task.buildPhase == bsCloseEntry: task.buildPhase = bsReadEntry
     elif doc{"block"}.getStr() != task.entryDoor.item or doc{"open"}.getBool(true) or
         (task.entryDoor.facing != "" and doc{"facing"}.getStr() != task.entryDoor.facing):
