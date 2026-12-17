@@ -690,10 +690,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
       or item:find("_leggings$") or item:find("_boots$")
     local stringTotal = bot.count("string") + (stock.string or 0)
     local _, planksTotal = totalLogsAndPlanks(stock)
-    if item == "" then
-      -- nothing requested
-    elseif not itemId(item) or blueprintNames[item] then
-      log("idle: skipped a non-item crafting target")
+    if not itemId(item) or blueprintNames[item] then
+      log("idle: choosing another job after a non-item crafting target")
+      return false
     elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
       log("idle: leaving storage capacity to shared room upkeep")
     elseif isArmorPiece then
@@ -2241,14 +2240,11 @@ function on_goal(key, choice, args)
     local kind = tostring(args and (args.building or args.name) or ""):lower():gsub("%s+", "_")
     if not idleBuildings[kind] or idleBuilt(kind) then choice = nil end
   end
-  if choice and choice ~= "" then
-    dispatchIdleChoice(choice, args or {})
-  else
-    local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
-    local recentChats = memory.get("recent_chats") or {}
-    local fbChoice, fbArgs = pickFallbackIdle(idleLastStock, memFacts, recentChats)
-    dispatchIdleChoice(fbChoice, fbArgs)
-  end
+  if choice and choice ~= "" and dispatchIdleChoice(choice, args or {}) ~= false then return end
+  local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
+  local recentChats = memory.get("recent_chats") or {}
+  local fbChoice, fbArgs = pickFallbackIdle(idleLastStock, memFacts, recentChats)
+  dispatchIdleChoice(fbChoice, fbArgs)
 end
 
 function on_task_done(kind, ok, message)

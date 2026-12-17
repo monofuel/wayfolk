@@ -227,16 +227,19 @@ proc main() =
   let policySrc = readFile(policyPath)
   let policyErr = L.load(policySrc & """
 
-memory.set("built_landmarks", {{kind="stone_storage_hall"}})
-idleLastStock = {cobblestone=96,oak_log=12}
-idleDecisionKey = "agent:idle:test"
 bot.queued = function() return {} end
-on_goal(idleDecisionKey, "build_building", {building="enchanting_building"})
-local job = _TEST_RECORDED[#_TEST_RECORDED]
-assert(job.fn == "build" and job.args[1] == "watchtower")
-idleLastStock, idleTaskActive, idleCurrentChoice = {}, false, nil
-memory.set("idle", nil)
-_TEST_CLEAR()
+itemId = function() return nil end
+memory.set("built_landmarks", {{kind="stone_storage_hall"}})
+for _, choice in ipairs({"build_building","craft_item"}) do
+  idleLastStock = {cobblestone=96,oak_log=12}
+  idleDecisionKey = "agent:idle:test"
+  on_goal(idleDecisionKey, choice, {name="enchanting_building"})
+  local job = _TEST_RECORDED[#_TEST_RECORDED]
+  assert(job.fn == "build" and job.args[1] == "watchtower")
+  idleLastStock, idleTaskActive, idleCurrentChoice = {}, false, nil
+  memory.set("idle", nil)
+  _TEST_CLEAR()
+end
 for _, kind in ipairs({"pasture","large_house"}) do
   assert(not idleBuildReady(kind,96,12,0) and idleBuildReady(kind,96,12,16))
 end
