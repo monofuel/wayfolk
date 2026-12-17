@@ -270,7 +270,7 @@ local IDLE_ACTIONS = {
   light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
-  craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Set name and count.",
+  craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Leave storage to base_upkeep. Set name and count.",
   stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
   build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
@@ -694,6 +694,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
       -- nothing requested
     elseif not itemId(item) or blueprintNames[item] then
       log("idle: skipped a non-item crafting target")
+    elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
+      log("idle: leaving storage capacity to shared room upkeep")
     elseif isArmorPiece then
       log("idle: skipped crafting " .. item .. " directly (base_upkeep handles armor upgrades)")
     elseif item == "fishing_rod" and stringTotal < 2 then

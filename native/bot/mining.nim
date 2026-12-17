@@ -202,7 +202,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 4 iron for deep ore runs; 1 for stone/cobble).
     # Keep room for drops. A crowded pack needs a working pick, not a
     # second load of spares that upkeep just put away.
-    let crowded = estimatedSlotsUsed(view) >= 32
+    let crowded = max(view.inventory.len, estimatedSlotsUsed(view)) >= 28
     let wantedPicks = if not crowded and task.mineUnderground and task.targetCount > 1 and task.mineDropItem != "cobblestone":
       (if task.mineMinTier >= 2: 4 else: 5)
     else: 1
@@ -1781,7 +1781,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.minePhase = mnShaftCheck
       elif task.mineGained >= task.targetCount or task.mineSteps >= (if task.mineTargetY <= -40: 950 else: 450):
         transitionToSurfaceReturn(task, view)
-      elif estimatedSlotsUsed(view) >= 28 and pickShaftJunk(view, task.mineDropItem) != "":
+      elif task.mineSign.isNone and estimatedSlotsUsed(view) >= 28 and pickShaftJunk(view, task.mineDropItem) != "":
         # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
         task.minePhase = mnShaftDropJunk
       elif not task.markedFlight(curPos) and (curPos.y <= task.mineTargetY + 6 or "cobweb" in task.mineBlocks) and task.mineSteps mod 3 == 0:

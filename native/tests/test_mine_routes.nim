@@ -147,9 +147,9 @@ block markedHeadroom:
 
 block packedTools:
   var actor = view
-  for slot in 0..30:
+  for slot in 0..26:
     actor.inventory.add InvItem(slot: slot, item: "dirt", count: 64)
-  actor.inventory.add InvItem(slot: 31, item: "diamond_pickaxe", count: 1)
+  actor.inventory.add InvItem(slot: 27, item: "diamond_pickaxe", count: 1)
   for ore in ["iron", "diamond"]:
     var task: BotTask
     task.startMiningResource(actor,ore,8)
