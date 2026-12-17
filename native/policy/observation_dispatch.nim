@@ -144,6 +144,11 @@ proc observeBase*(folk: Folk) =
   let view = folk.lastView
   if view.nonOverworld or view.tick < folk.nextHullScan or folk.memory{"__remote"}.getBool or
       folk.memory{"idle","home"}.isNil: return
+  # A survey from a distant mine would join unrelated buildings to home.
+  # Keep the last home survey active throughout the trip.
+  let home = folk.memory{"idle","home"}
+  if abs(view.x-home{"x"}.getInt.float64) > 32 or
+      abs(view.z-home{"z"}.getInt.float64) > 32: return
   folk.hullPage = 0
   folk.hullQuery = enqueueBotQuery(folk.name,"findBlocks","*_door")
   folk.nextHullScan = view.tick + 1200

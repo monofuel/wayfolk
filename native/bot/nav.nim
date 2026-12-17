@@ -407,6 +407,24 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     elif abs(ez) > abs(ex) and abs(ex) > 0.14:
       dx = ex * 1.6
 
+  # A jump under a lintel pins the actor against the jamb. Recover along
+  # the center of the doorway while crossing on level ground.
+  var aligningDoor = false
+  if view.nearWoodDoor.isSome and not crossingIronDoor and not view.inWater and
+      abs(ty-view.y) < 0.4 and (view.blocked or nav.stuckTicks >= 2):
+    let
+      door = view.nearWoodDoor.get
+      ex = door.x.float64+0.5-view.x
+      ez = door.z.float64+0.5-view.z
+    if abs(ez) > abs(ex) and ez*dz > 0 and abs(ex) < 0.55:
+      dx = ex
+      dz = ez*0.45
+      aligningDoor = true
+    elif abs(ex) > abs(ez) and ex*dx > 0 and abs(ez) < 0.55:
+      dz = ez
+      dx = ex*0.45
+      aligningDoor = true
+
   # Reflexive lava avoidance: flee immediately if touching lava or approaching nearby lava flows
   # (extra cautious when carrying diamond/netherite gear since lava destroys dropped diamond gear).
   let lavaDotThresh = if view.carryingValuableGear: 0.05 else: 0.25
@@ -571,13 +589,15 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         input.forward = 1.0'f32
         input.strafe = 0.0'f32
         nav.waypoints.setLen(0)
+  elif aligningDoor:
+    input.jump = false
   elif not cliffAhead and not (view.hasLook and isIronPassage(view.lookBlock)) and
       (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
     input.jump = true
   elif not cliffAhead and not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
     input.jump = true
   # Gentle sidestep if wedged on a corner.
-  if (not view.inWater) and nav.stuckTicks > 14:
+  if not aligningDoor and not view.inWater and nav.stuckTicks > 14:
     input.strafe = if ((view.tick div 10) mod 2) == 0: 0.7'f32 else: -0.7'f32
   let stuckLimit = if view.inWater: MaxStuckTicks * 3 else: MaxStuckTicks
   let noProgLimit = if view.inWater: 160 else: 400

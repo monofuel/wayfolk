@@ -68,7 +68,7 @@ type
     ledgeCenterX*, ledgeCenterZ*: float64
     nearPressurePlates*: seq[BlockPos]
     nearRedstoneTriggers*: seq[RedstoneTrigger]
-    nearIronPassage*: Option[BlockPos]
+    nearWoodDoor*, nearIronPassage*: Option[BlockPos]
     ceilingTrapdoor*: Option[BlockPos]
     selectedSlot*: int
     hasLook*: bool
@@ -703,6 +703,9 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
             pos: (baseBx + dx, baseBy + dy, baseBz + dz),
             isLever: b == "lever"
           )
+        elif dy == 0 and abs(dx)+abs(dz) <= 1 and b.endsWith("_door") and b != "iron_door":
+          if result.nearWoodDoor.isNone or (dx == 0 and dz == 0):
+            result.nearWoodDoor = some((baseBx+dx,baseBy,baseBz+dz))
         elif (b == "iron_door" or b == "iron_trapdoor") and dy in 0 .. 1 and abs(dx) <= 2 and abs(dz) <= 2:
           let dIron = hypot(dx.float64, dz.float64) + (if dy == 0: 0.0 else: 0.25)
           if dIron < bestIronDist:
