@@ -242,16 +242,17 @@ proc enchantingBuildingBlueprint*(wood = "oak"): Blueprint =
   for dx in 0..6:
     for dz in 0..6:
       result.addCell(dx, 0, dz, planks)
-  # Walls (dy = 1..3) with wide 3-block front entrance (dz = 0, dx = 2..4, dy = 1..2) and windows
+  # Keep the center aisle clear from the door to the table.
   for dy in 1..3:
     for dx in 0..6:
       for dz in 0..6:
         let edge = dx == 0 or dx == 6 or dz == 0 or dz == 6
         if not edge: continue
-        if dz == 0 and dx in 2..4 and dy in 1..2: continue # 3-wide front doorway
-        if dy == 2 and (dx == 0 or dx == 6) and dz in [2, 4]: continue # side windows
-        if dy == 2 and dz == 6 and dx in [2, 4]: continue # back windows
-        result.addCell(dx, dy, dz, planks)
+        if dz == 0 and dx == 3 and dy in 1..2: continue
+        let window = dy == 2 and (((dx == 0 or dx == 6) and dz in [2, 4]) or
+          (dz == 6 and dx in [2, 4]))
+        result.addCell(dx, dy, dz, if window: wood & "_fence" else: planks)
+  result.addCell(3, 1, 0, wood & "_door", "south")
   # Solid roof (dy = 4)
   for dx in 0..6:
     for dz in 0..6:

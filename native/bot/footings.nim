@@ -1,12 +1,39 @@
 ## Detect unsupported masonry over an eroded exterior face in a bounded yard survey.
 
 import
-  std/[algorithm, math, strformat, tables],
+  std/[algorithm, math, strformat, strutils, tables],
   ./[types, yard]
 
 const
   Directions = [(0,1),(0,-1),(1,0),(-1,0)]
-  Masonry = ["cobblestone","stone_bricks","bricks","deepslate_bricks"]
+  Masonry = ["cobblestone","cobbled_deepslate","stone_bricks","bricks","deepslate_bricks"]
+
+proc accessLane(task: BotTask, top: BlockPos, floor: int): bool =
+  ## Preserve access hardware and paths on either side of the cut. A bank
+  ## behind an overhang does not exclude a passage parallel to the wall.
+  template at(x,y,z: int): string =
+    task.tidyBlocks.getOrDefault((x,y,z))
+  for x in top.x-1..top.x+1:
+    for z in top.z-1..top.z+1:
+      for y in floor-1..top.y:
+        let b = at(x,y,z)
+        if b in ["dirt_path","chest","trapped_chest","barrel"] or
+            b.endsWith("_sign") or b.endsWith("_door") or b.endsWith("_gate") or
+            b.endsWith("_slab") or b.endsWith("_planks"):
+          return true
+  for y in floor..top.y-3:
+    if not ground(at(top.x,y,top.z)) or at(top.x,y+1,top.z) != "" or
+        at(top.x,y+2,top.z) != "": continue
+    var exits = 0
+    for (dx,dz) in Directions:
+      let
+        x = top.x+dx
+        z = top.z+dz
+      for level in y-1..y+1:
+        if ground(at(x,level,z)) and at(x,level+1,z) == "" and at(x,level+2,z) == "":
+          inc exits
+          break
+    if exits >= 2 or at(top.x,y,top.z) in Masonry: return true
 
 proc exposedSupport(task: BotTask, top: BlockPos, floor: int): bool =
   ## Require a continuous wall line backed by solid terrain. A bridge or a
@@ -60,7 +87,7 @@ proc planFootings*(task: var BotTask) =
             if task.tidyLight.getOrDefault((x,bottom,z),-1) < 8: dark = true
           else: break
           dec bottom
-        if depth < 3 or
+        if depth < 3 or task.accessLane(p,bottom) or
             not task.exposedSupport(p,bottom):
           inc task.tidyUnresolved
           break

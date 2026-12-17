@@ -13,6 +13,7 @@ proc cut(): BotTask =
     for y in 62..65:
       result.tidyBlocks[(x,y,-346)] = "dirt"
       result.tidyLight[(x,y,-345)] = 10
+      if x != -18: result.tidyBlocks[(x,y,-345)] = "dirt"
 
 block support:
   var t = cut()
@@ -47,3 +48,29 @@ block missingLowerPlacement:
   let p: BlockPos = (-18,65,-345)
   doAssert not p.supportedFill("-18,64,-345,grass_block;-18,62,-345,dirt",3)
   doAssert p.supportedFill("-18,64,-345,grass_block;-18,63,-345,dirt;-18,62,-345,dirt",3)
+
+block signedWalkway:
+  for name in ["oak_wall_sign","oak_sign","oak_door","oak_fence_gate","dirt_path",
+      "spruce_slab","oak_planks","chest"]:
+    var t = cut()
+    t.tidyBlocks[(-17,63,-345)] = name
+    t.planFootings()
+    doAssert t.roadCells.len == 0
+
+block unsignedWalkway:
+  for surface in ["stone","grass_block","cobblestone","stone_bricks"]:
+    var t = cut()
+    for x in -19.. -17:
+      t.tidyBlocks[(x,63,-345)] = surface
+      t.tidyBlocks[(x,62,-345)] = "dirt"
+      for y in 64..65: t.tidyBlocks.del((x,y,-345))
+    t.planFootings()
+    doAssert t.roadCells.len == 0
+
+block deepslate:
+  var t = cut()
+  for x in -19.. -17:
+    for y in 66..67: t.tidyBlocks[(x,y,-345)] = "cobbled_deepslate"
+  t.planFootings()
+  doAssert t.roadCells.len == 4
+  doAssert t.siteBlocks[(-18,65,-345)] == "cobbled_deepslate"
