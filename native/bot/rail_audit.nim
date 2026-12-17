@@ -17,20 +17,10 @@ proc isRailTurn*(cells: seq[BlockPos], idx: int): bool =
   (dx1 != dx2) or (dz1 != dz2)
 
 proc isSolidRailBase*(name: string): bool =
-  ## True when a full solid terrain/stone block can support a rail directly on top
-  ## (never laying rails on roads, building roofs/planks, or furniture!).
-  if name in ["", "air", "cave_air", "void_air", "water", "flowing_water", "lava", "flowing_lava",
-      "snow", "grass", "tall_grass", "fern", "rail", "powered_rail", "dirt_path", "farmland",
-      "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace", "torch", "wall_torch",
-      "redstone_torch", "redstone_wall_torch", "stone_bricks", "copper_block", "bookshelf", "obsidian"]:
-    return false
-  if name.endsWith("_slab") or name.endsWith("_stairs") or name.endsWith("_door") or
-      name.endsWith("_trapdoor") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
-      name.endsWith("_sign") or name.endsWith("_wall_sign") or name.endsWith("_carpet") or
-      name.endsWith("_bed") or name.endsWith("_leaves") or name.endsWith("_planks") or
-      name.endsWith("_log"):
-    return false
-  true
+  ## Only route new track over natural full blocks. Laid stone and gravel
+  ## can be the streets themselves, even without a path block or a slab.
+  name in ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol",
+    "stone", "deepslate", "granite", "andesite", "diorite", "tuff", "netherrack"]
 
 proc findRailSupportBlock*(view: ActorView): string =
   ## Pick a carried full stone/earth block to bridge a rail dip or water gap.

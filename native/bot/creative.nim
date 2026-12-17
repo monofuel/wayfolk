@@ -592,7 +592,8 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       let ground = blocks.getOrDefault((c.x, gy - 1, c.z))
       let at = blocks.getOrDefault((c.x, gy, c.z))
       let head = blocks.getOrDefault((c.x, gy + 1, c.z))
-      if isSolidRailBase(ground) and isReplaceableSurface(at) and isReplaceableSurface(head):
+      if (isSolidRailBase(ground) or at in ["rail","powered_rail"]) and
+          isReplaceableSurface(at) and isReplaceableSurface(head):
         foundY = some(gy)
         break
     if foundY.isNone:
@@ -600,7 +601,7 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       let atTarget = blocks.getOrDefault((c.x, c.y, c.z))
       let headTarget = blocks.getOrDefault((c.x, c.y + 1, c.z))
       let belowTarget = blocks.getOrDefault((c.x, c.y - 1, c.z))
-      if isReplaceableSurface(atTarget) and isReplaceableSurface(headTarget) and
+      if atTarget notin ["rail","powered_rail"] and isReplaceableSurface(atTarget) and isReplaceableSurface(headTarget) and
           belowTarget in ["", "air", "cave_air", "water", "flowing_water", "snow", "grass"] and
           view.findRailSupportBlock() != "":
         needBridgeY = some(c.y)

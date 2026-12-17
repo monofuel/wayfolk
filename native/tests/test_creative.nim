@@ -249,6 +249,11 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert unpowTask.targetItem == "rail",
     "straight powered_rail without redstone_torch must fall back to regular rail, got: " & unpowTask.targetItem
 
+  for street in ["cobblestone", "bricks", "cobbled_deepslate", "gravel", "dirt_path", "spruce_planks"]:
+    var crossing = BotTask(kind: tkLayRails, railPhase: rlInspectCol, railCells: lCells, railIdx: 2)
+    crossing.handleLayRailsReply(railView, "region", "2,70,0," & street)
+    doAssert crossing.finished and not crossing.ok and crossing.railIdx == 2
+
   # Short dead-end rail stub (< 6 blocks) must be refused upfront.
   var stubRail: BotTask
   startLayRails(stubRail, railView, 0, 71, 0, 3, 71, 0)
