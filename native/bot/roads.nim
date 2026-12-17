@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, nav, types, yard]
+  ./[cavity_light, footings, nav, types, yard]
 
 const
   MaxRoadLength = 256
@@ -387,13 +387,7 @@ proc finishRoadOrFarm(task: var BotTask) =
   ## Finish road, village road, base-tidying, or farm-plot construction with an honest summary.
   task.finished = true
   if task.kind == tkTidyBase:
-    let remaining = task.roadCells.len - task.tidyFilled
-    task.ok = task.tidyTileIdx >= 8 and remaining == 0 and task.tidyDark + task.tidyUnresolved == 0
-    task.message = if task.tidyTileIdx < 8: "The yard survey was interrupted."
-      elif task.tidyDark + task.tidyUnresolved > 0:
-        &"Verified {task.tidyFilled} fills. {remaining} pending, {task.tidyDark} dark and {task.tidyUnresolved} open or protected depressions deferred."
-      elif task.roadCells.len == 0: "No enclosed pits identified in the surveyed yard."
-      else: &"Verified {task.tidyFilled} fill blocks. {remaining} planned blocks remain."
+    task.reportSurvey()
     return
   let totalFarmTiles = task.roadPlaced + task.farmAlreadyPlanted
   task.ok = (if task.roadIsFarm: totalFarmTiles > 0 else: task.roadPlaced > 0)
@@ -484,8 +478,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
   of rdTidyScan, rdYardSigns, rdYardLabel:
     if task.yardReady(kind, reply):
-      task.planCavityLights()
-      planTidyHoles(task)
+      if task.buildingKind == "foundations": task.planFootings()
+      else:
+        task.planCavityLights()
+        planTidyHoles(task)
       if task.nextCavity(view): return
       if task.roadCells.len == 0:
         finishRoadOrFarm(task)
@@ -520,8 +516,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             task.chests[i].items[wantItem] = avail - take
             rem -= take
     if task.kind == tkTidyBase:
-      pullWanted("dirt", min(64, task.roadCells.len))
-      if view.countCarried("dirt") + task.withdrawQueue.len == 0:
+      if task.buildingKind == "foundations":
+        var need: CountTable[string]
+        for item in task.siteBlocks.values: need.inc item
+        for item, n in need: pullWanted(item, n)
+      else: pullWanted("dirt", min(64, task.roadCells.len))
+      if task.buildingKind != "foundations" and view.countCarried("dirt") + task.withdrawQueue.len == 0:
         pullWanted("cobblestone", min(64, task.roadCells.len))
     elif task.roadIsFarm:
       if findCarriedHoe(view) < 0:
@@ -815,7 +815,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of rdCavityCheck, rdCavityPlace, rdCavityVerify:
     task.cavityReply(view,reply)
   of rdTidySupport:
-    if supportedFill(task.targetPos, reply):
+    if supportedFill(task.targetPos, reply, if task.buildingKind == "foundations": 3 else: 1):
       task.roadPhase = rdTidyFill
     else:
       advanceRoadCell(task, view)
@@ -1121,18 +1121,14 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify:
     task.stepCavity(view,input,outQuery)
-  of rdTidySupport:
-    let p = task.targetPos
-    let box = &"{p.x},{p.y - 1},{p.z},{p.x},{p.y},{p.z}"
-    outQuery = some(BotQueryReq(kind: "region", payload: box))
-  of rdTidyVerify:
-    let
-      p = task.targetPos
-      req = %*{"x":p.x, "y":p.y, "z":p.z}
-    outQuery = some(BotQueryReq(kind: "inspect", payload: $req))
+  of rdTidySupport: outQuery = some(task.checkFill())
+  of rdTidyVerify: outQuery = some(task.verifyFill())
   of rdTidyFill:
-    let fill = findFillBlock(view)
-    if fill == "":
+    if view.workOccupied(task.targetPos):
+      advanceRoadCell(task,view)
+      return
+    let fill = task.siteBlocks.getOrDefault(task.targetPos,findFillBlock(view))
+    if fill == "" or view.countCarried(fill) == 0:
       finishRoadOrFarm(task)
       return
     let p = task.targetPos

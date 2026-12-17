@@ -1,0 +1,110 @@
+## Detect unsupported masonry over an eroded exterior face in a bounded yard survey.
+
+import
+  std/[algorithm, math, strformat, tables],
+  ./[types, yard]
+
+const
+  Directions = [(0,1),(0,-1),(1,0),(-1,0)]
+  Masonry = ["cobblestone","stone_bricks","bricks","deepslate_bricks"]
+
+proc exposedSupport(task: BotTask, top: BlockPos, floor: int): bool =
+  ## Require a continuous wall line backed by solid terrain. A bridge or a
+  ## through passage has open space behind it and must remain untouched.
+  template cell(rx,ry,rz: int): string =
+    task.tidyBlocks.getOrDefault((top.x+rx,ry,top.z+rz))
+  for (dx,dz) in Directions:
+    var supported = true
+    for i in -1..1:
+      if cell(i*dz,top.y+1,-i*dx) notin Masonry: supported = false
+    if cell(dz,top.y,-dx) notin Masonry and cell(-dz,top.y,dx) notin Masonry: continue
+    if not supported: continue
+    if cell(-dx,top.y-1,-dz) != "": continue
+    for y in floor+1..<top.y:
+      if not ground(cell(dx,y,dz)) or
+          (cell(-dx,y,-dz) != "" and not ground(cell(-dx,y,-dz))):
+        supported = false
+    if supported: return true
+
+proc planFootings*(task: var BotTask) =
+  ## Work only from confirmed full footing to confirmed wall. Keep darkness,
+  ## marked access, obstructed cuts and unknown subfloor out of the fill list.
+  let
+    c = task.tidyCenter
+    r = task.tidyRadius-1
+  task.roadCells.setLen(0)
+  task.siteBlocks.clear()
+  task.roadIdx = 0
+  for x in c.x-r..c.x+r:
+    for z in c.z-r..c.z+r:
+      if task.mineAccess(x,z) or task.tidyBlocks.protected(x,c.y,z): continue
+      for y in c.y-1..c.y+2:
+        let
+          p: BlockPos = (x,y,z)
+          wall = task.tidyBlocks.getOrDefault(p)
+        if wall notin Masonry or task.tidyBlocks.getOrDefault((x,y-1,z)) != "": continue
+        var
+          bottom = y-1
+          dark = false
+          depth = 0
+        # Continue past a floating dirt cap. Do not infer support from one tile.
+        while bottom >= c.y-ScanBelow:
+          let blockName = task.tidyBlocks.getOrDefault((x,bottom,z))
+          if ground(blockName):
+            inc depth
+            if depth == 3:
+              bottom += 2
+              break
+          elif blockName == "":
+            depth = 0
+            if task.tidyLight.getOrDefault((x,bottom,z),-1) < 8: dark = true
+          else: break
+          dec bottom
+        if depth < 3 or
+            not task.exposedSupport(p,bottom):
+          inc task.tidyUnresolved
+          break
+        if dark:
+          inc task.tidyDark
+          break
+        for level in bottom+1..<y:
+          let target: BlockPos = (x,level,z)
+          if task.tidyBlocks.hasKey(target): continue
+          task.siteBlocks[target] = if level == y-1: wall else: "dirt"
+          task.roadCells.add target
+        break
+  task.roadCells.sort(proc(a,b: BlockPos): int =
+    ## Recheck every individual support after preceding lower placements.
+    cmp((a.y,a.x,a.z),(b.y,b.x,b.z)))
+  task.tidyBlocks.clear()
+  task.tidyLight.clear()
+
+proc workOccupied*(view: ActorView, p: BlockPos): bool =
+  ## Avoid placing near or below a player using the work area.
+  for player in view.players:
+    if abs(player.x-(p.x.float+0.5)) < 2 and abs(player.z-(p.z.float+0.5)) < 2: return true
+  floor(view.x).int == p.x and floor(view.z).int == p.z and p.y <= floor(view.y).int+1
+
+proc checkFill*(task: BotTask): BotQueryReq =
+  ## Read the planned target and its exact floor again at placement range.
+  let
+    p = task.targetPos
+    low = if task.buildingKind == "foundations": p.y-3 else: p.y-1
+  BotQueryReq(kind: "region",payload: &"{p.x},{low},{p.z},{p.x},{p.y},{p.z}")
+
+proc verifyFill*(task: BotTask): BotQueryReq =
+  ## Confirm the observed material after a survival placement.
+  let p = task.targetPos
+  BotQueryReq(kind: "inspect",payload: &"{{\"x\":{p.x},\"y\":{p.y},\"z\":{p.z}}}")
+
+proc reportSurvey*(task: var BotTask) =
+  ## Report only directly checked blocks and distinguish skipped or dark work.
+  let remaining = task.roadCells.len - task.tidyFilled
+  task.ok = task.tidyTileIdx >= 8 and task.roadPhase notin {rdYardSigns, rdYardLabel} and remaining == 0 and task.tidyDark + task.tidyUnresolved == 0
+  task.message = if task.tidyTileIdx < 8: "The yard survey was interrupted."
+    elif task.tidyDark + task.tidyUnresolved > 0:
+      &"Verified {task.tidyFilled} fills. {remaining} pending, {task.tidyDark} dark and {task.tidyUnresolved} open or protected depressions deferred."
+    elif task.buildingKind == "foundations":
+      &"Verified {task.tidyFilled} support blocks. {remaining} still pending. Other structures not assessed."
+    elif task.roadCells.len == 0: "No enclosed pits identified in the surveyed yard."
+    else: &"Verified {task.tidyFilled} fill blocks. {remaining} planned blocks remain."

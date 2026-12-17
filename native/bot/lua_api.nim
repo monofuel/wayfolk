@@ -492,10 +492,13 @@ proc luaBotEatFood(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotTidyBase(L: PState): cint {.cdecl.} =
-  ## bot.tidy_base([radius]) -> fill stray 1-2 block surface pits around base while protecting buildings, crops, water, and mines.
+  ## Survey yard damage or isolate structural foundation work under existing walls.
   let r = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  let mode = if L.gettop() >= 2: L.reqNonEmptyStr(2, "bot.tidy_base(radius, mode)", "mode") else: "yard"
+  if mode notin ["yard","foundations"]: raise newException(LuaError, "Expected yard or foundations")
   startTidyBase(cur.task, cur.lastView, r, recip)
+  if mode == "foundations": cur.task.buildingKind = mode
   L.pushbool(true)
   1
 

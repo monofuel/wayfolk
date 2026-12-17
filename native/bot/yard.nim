@@ -222,14 +222,15 @@ proc yardReady*(task: var BotTask, kind, reply: string): bool =
   task.ok = false
   task.message = "Incomplete yard, light or sign survey. No blocks changed."
 
-proc supportedFill*(p: BlockPos, reply: string): bool =
+proc supportedFill*(p: BlockPos, reply: string, depth = 1): bool =
   ## Recheck the exact supporting block and target before each survival placement.
   if reply.startsWith("error:"): return false
-  var supported = false
+  var supports: HashSet[int]
   for row in reply.split(';'):
     let fields = row.split(',')
     if fields.len != 4: return false
     let pos: BlockPos = (parseInt(fields[0]),parseInt(fields[1]),parseInt(fields[2]))
     if pos == p and not open(fields[3]): return false
-    if pos == (p.x,p.y-1,p.z) and ground(fields[3]): supported = true
-  supported
+    if pos.x == p.x and pos.z == p.z and pos.y in p.y-depth..<p.y and ground(fields[3]):
+      supports.incl pos.y
+  supports.len == depth
