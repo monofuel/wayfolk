@@ -238,7 +238,7 @@ public final class Queries {
                         // Stay within the existing player's tested one-block jumps
                         // and two-block descents, including fractional chest tops.
                         if (street && (Math.abs(node.x-from.x)+Math.abs(node.z-from.z)!=1
-                                || start-height>1.001 || !streetCells.computeIfAbsent(node.asBlockPos(), p -> safeStreet(level,p,height)))) continue;
+                                || start-height>1.001 || !streetCells.computeIfAbsent(node.asBlockPos(), p -> safeStreet(folk.serverLevel(),p,height)))) continue;
                         if(height-start<=1.001 && start-height<=2.001) neighbors[kept++]=node;
                     }
                     return kept;
