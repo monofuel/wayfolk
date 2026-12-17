@@ -141,24 +141,6 @@ proc isVaultChest*(c: ChestInfo): bool =
       return true
   false
 
-proc estChestUsedSlots(c: ChestInfo): int =
-  ## Estimate how many of a chest's slots are occupied (tools/armor/weapons = 1/stack, most items = 64/stack).
-  for itName, cnt in c.items:
-    if cnt <= 0: continue
-    let clean = itName.toLowerAscii()
-    let maxStack =
-      if clean.endsWith("_pickaxe") or clean.endsWith("_axe") or clean.endsWith("_shovel") or
-          clean.endsWith("_sword") or clean.endsWith("_hoe") or clean.endsWith("_helmet") or
-          clean.endsWith("_chestplate") or clean.endsWith("_leggings") or clean.endsWith("_boots") or
-          clean in ["shield", "bow", "crossbow", "trident", "fishing_rod", "shears", "flint_and_steel",
-            "water_bucket", "lava_bucket", "milk_bucket", "saddle", "totem_of_undying", "enchanted_book"]:
-        1
-      elif clean in ["ender_pearl", "egg", "snowball", "bucket", "honey_bottle"] or clean.endsWith("_sign"):
-        16
-      else:
-        64
-    result += (cnt + maxStack - 1) div maxStack
-
 proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
     skipped: seq[BlockPos] = @[]): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
@@ -166,11 +148,7 @@ proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string
   var bestScore = -1
   for c in chests:
     if c.pos == srcPos or isDropoffChest(c) or c.pos in skipped: continue
-    # Skip partner half of the same Dropoff double chest.
-    if c.pos.y == srcPos.y and abs(c.pos.x - srcPos.x) + abs(c.pos.z - srcPos.z) == 1: continue
-    let usedSlots = estChestUsedSlots(c)
-    if (c.items.len >= 26 or usedSlots >= 26) and c.items.getOrDefault(item) <= 0: continue
-    if usedSlots >= 53: continue  # Even a double chest (54 slots) is full.
+    if c.transferSpace(item) <= 0: continue
     var sc = 1
     if valuable and isVaultChest(c): sc = 160
     elif c.matchRank(item) > 0: sc = 90 + 10*c.matchRank(item)
@@ -211,7 +189,7 @@ proc finishUpkeep(task: var BotTask) =
   task.finished = true
   task.ok = true
   if task.upkeepSortedItems > 0:
-    task.upkeepDoneNotes.add &"sorted {task.upkeepSortedItems} item(s) from Dropoff"
+    task.upkeepDoneNotes.add &"sorted {task.upkeepSortedItems} item(s) in shared storage"
   if task.upkeepStashedItems > 0:
     task.upkeepDoneNotes.add &"stashed {task.upkeepStashedItems} excess item(s) into base chests"
   if task.upkeepClosedDoors > 0:
@@ -379,22 +357,21 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepPhase = ukFindTable
         return
 
-  # 3. Expand storage if any chest is getting full (>= 18 distinct types, >= 22 slots, or >= 1000 items) and
+  # 3. Expand if a verified inventory has five or fewer spare slots and
   #    no mostly-empty unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood,
   #    then scans real air floor cells via ukScanExpand so we never place onto an existing double-chest half!
   var hasSpareChest = false
   for c in task.chests:
     if not c.isDropoffChest and not c.isVaultChest and
-        (c.items.len == 0 or c.labels.len == 0) and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
+        (c.items.len == 0 or c.labels.len == 0) and c.occupied <= 12:
       hasSpareChest = true
       break
   if not hasSpareChest and task.chests.len > 0 and task.chests[0].labels != @["Supplies"]:
     var fullChestPos = none(BlockPos)
     for i in 0 ..< task.chests.len:
-      var total = 0
-      for _, cnt in task.chests[i].items: total += cnt
-      if (task.chests[i].items.len >= 18 or estChestUsedSlots(task.chests[i]) >= 22 or total >= 1000) and
-          task.chests[i].pos notin task.skippedTrees:
+      let c = task.chests[i]
+      if c.slots > 0 and c.slots - c.occupied <= 5 and not c.isDropoffChest and
+          not c.isVaultChest and c.pos notin task.skippedTrees:
         fullChestPos = some(task.chests[i].pos)
         break
     if fullChestPos.isSome:
@@ -972,9 +949,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if task.candidateIdx >= task.candidates.len:
       # Never plan against an
       # inaccessible chest, unrolled loot, or unobserved contents.
-      for i in countdown(task.chests.high,0):
-        if task.chests[i].pos in task.skippedTrees:
-          task.chests.delete(i)
+      task.joinPairs()
       var found = false
       for c in task.chests:
         if not c.isDropoffChest: continue
@@ -1108,7 +1083,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         let dp = task.upkeepSortDest.get()
         for i in 0 ..< task.chests.len:
           if task.chests[i].pos == dp:
-            task.chests[i].items[task.upkeepSortItem] = task.chests[i].items.getOrDefault(task.upkeepSortItem) + moved
+            task.chests[i].recordDeposit(task.upkeepSortItem,moved)
             break
     else:
       if task.upkeepSortDest.isSome and task.upkeepSortDest.get() notin task.skippedTrees:
@@ -1334,6 +1309,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let p = task.targetChest.get()
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    for c in task.chests:
+      if some(c.pos) == task.upkeepSortDest:
+        task.upkeepSortCount = min(task.upkeepSortCount,c.transferSpace(task.upkeepSortItem))
     let req = %*{"action": "transfer", "direction": "withdraw",
       "x": p.x, "y": p.y, "z": p.z,
       "item": "minecraft:" & task.upkeepSortItem, "count": task.upkeepSortCount}

@@ -124,6 +124,16 @@ proc inheritPeerLabel*(task: var BotTask, reply: string): bool =
       if item{"custom"}.getBool:
         task.skippedTrees.add p
         return true
+    for c in task.chests.mitems:
+      if c.pos != p: continue
+      c.slots = slots
+      c.occupied = items.len
+      for stack in items:
+        let
+          item = stack{"item"}.getStr
+          room = stack{"maxCount"}.getInt - stack{"count"}.getInt
+        if room > 0: c.space[item] = c.space.getOrDefault(item) + room
+      break
     if slots == 27:
       for c in task.chests:
         if c.pos == p and c.items.len == 0 and items.len != 0:
@@ -139,6 +149,7 @@ proc inheritPeerLabel*(task: var BotTask, reply: string): bool =
       if c.pos != peer: continue
       for i in 0..<task.chests.len:
         if task.chests[i].pos != p: continue
+        task.chests[i].peer = some(peer)
         if items.len > 0 and task.chests[i].items.len == 0 and c.items.len == 0:
           task.skippedTrees.add p
         for label in c.labels:
@@ -148,6 +159,37 @@ proc inheritPeerLabel*(task: var BotTask, reply: string): bool =
     return true
   except JsonParsingError:
     return false
+
+proc joinPairs*(task: var BotTask) =
+  ## Plan transfers once per connected inventory, only if both halves were observed.
+  var joined: seq[ChestInfo]
+  for c in task.chests:
+    if c.pos in task.skippedTrees: continue
+    if c.peer.isNone:
+      joined.add c
+      continue
+    let other = c.peer.get
+    if other in task.skippedTrees or other < c.pos: continue
+    for half in task.chests:
+      if half.pos != other or half.peer != some(c.pos): continue
+      if c.labels != half.labels or c.occupied != half.occupied: break
+      var pair = c
+      for item,n in half.items: pair.items[item] = pair.items.getOrDefault(item) + n
+      joined.add pair
+      break
+  task.chests = joined
+
+proc transferSpace*(chest: ChestInfo, item: string): int =
+  ## Use actual empty slots and partial stacks. Carry only one stack per trip.
+  if chest.slots == 0 or chest.occupied < chest.slots: return 64
+  min(64,chest.space.getOrDefault(item))
+
+proc recordDeposit*(chest: var ChestInfo, item: string, moved: int) =
+  ## Reserve the newly occupied slot before planning another transfer.
+  let partial = chest.space.getOrDefault(item)
+  if moved > partial: inc chest.occupied
+  chest.space[item] = max(0,partial-moved)
+  chest.items[item] = chest.items.getOrDefault(item) + moved
 
 proc storageScan*(p: BlockPos): BotQueryReq =
   ## Include lower beds, the path buffer and the backing of each candidate.

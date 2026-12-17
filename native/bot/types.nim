@@ -119,6 +119,9 @@ type
 
   ChestInfo* = object
     pos*: BlockPos
+    peer*: Option[BlockPos]
+    slots*, occupied*: int
+    space*: Table[string,int]
     labels*: seq[string]
     items*: Table[string, int]
 

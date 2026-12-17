@@ -1,7 +1,7 @@
 ## Exercise expansion decisions against the split field and labeled double chests.
 
 import
-  std/[options, strformat, strutils, tables],
+  std/[json, options, strformat, strutils, tables],
   bot/[types, storage_sites, upkeep]
 
 let
@@ -16,6 +16,14 @@ block splitRows:
   doAssert outputChest(rows,"cobblestone_slab",view) == some((2,65,0))
   doAssert outputChest(rows,"iron_ingot",view) == some((1,65,0))
   doAssert outputChest(rows,"wheat",view).isNone
+
+block partialStacks:
+  var pair = ChestInfo(slots:54,occupied:54)
+  pair.space["cobbled_deepslate"] = 18
+  doAssert pair.transferSpace("cobbled_deepslate") == 18
+  pair.recordDeposit("cobbled_deepslate",18)
+  doAssert pair.transferSpace("cobbled_deepslate") == 0
+  doAssert pair.transferSpace("cobblestone_slab") == 0
 
 block overlooked:
   var task: BotTask
@@ -81,7 +89,9 @@ block inaccessible:
   task.startBaseUpkeep(view)
   task.handleUpkeepReply(view,"craftIngredients","""{"ok":true,"chests":[{"x":1,"y":65,"z":2,"items":{"stone":1200}}]}""")
   task.handleUpkeepReply(view,"chestDestinations","""{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":[]},{"x":1,"y":65,"z":2,"labels":["Ore & Stone"]},{"x":-1,"y":65,"z":2,"labels":["Dropoff"]}]}""")
-  task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[{"item":"stone"}]}""")
+  var full = %*{"ok":true,"containerSlots":27,"block":"chest","items":[]}
+  for i in 0..<24: full["items"].add %*{"item":"stone","slot":i,"count":50,"maxCount":64}
+  task.handleUpkeepReply(view,"inspect",$full)
   task.handleUpkeepReply(view,"inspect","""{"ok":true,"block":"chest"}""")
   task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[]}""")
   doAssert task.chests.len == 2 and task.chests[0].items["stone"] == 1200
