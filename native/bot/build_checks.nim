@@ -214,7 +214,10 @@ proc approachStep(task: var BotTask) =
       if at(h) != "": return
     let step = BlueprintCell(dx:p.x-task.origin.x,dy:p.y-1-task.origin.y,
       dz:p.z-task.origin.z,item:"cobblestone_slab")
-    if step notin task.buildPlan: task.buildPlan.add step
+    # A tower already specifies a full landing. Never schedule a slab in the same cell.
+    for cell in task.buildPlan:
+      if (cell.dx,cell.dy,cell.dz) == (step.dx,step.dy,step.dz): return
+    task.buildPlan.add step
     return
 
 proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
