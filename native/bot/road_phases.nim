@@ -10,4 +10,4 @@ type
     rdFarmTorchWalk, rdFarmTorchPlace,
     rdWalkRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor, rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
     rdTidyScan, rdTidySupport, rdTidyFill, rdTidyVerify,
-    rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify, rdYardSigns, rdYardLabel, rdReviewFarm, rdCutBasin, rdBedSupport, rdHarvestTerrace, rdCollectTerrace
+    rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify, rdYardSigns, rdYardLabel, rdReviewFarm, rdCutBasin, rdBedSupport, rdHarvestTerrace, rdCollectTerrace, rdFindBed

@@ -376,9 +376,10 @@ proc luaBotBuildRoad(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotBuildFarm(L: PState): cint {.cdecl.} =
-  ## bot.build_farm(x, y, z) -> till and plant a 5x5 irrigated survival crop plot centered at (x, y, z).
+  ## bot.build_farm(x, y, z) -> resume the shared bed before starting a new unattended plot.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  startBuildFarm(cur.task, cur.lastView, L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, recip)
+  startBuildFarm(cur.task, cur.lastView, L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, recip,
+    preferExisting = not cur.inChat)
   L.pushbool(true)
   1
 

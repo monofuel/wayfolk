@@ -40,6 +40,13 @@ view.inventory[0].count = 45
 t.stepFarming(view,input,q)
 doAssert parseJson(q.get().payload)["count"].getInt() == 2
 
+startBuildFarm(t,view,14,64,0,preferExisting=true)
+t.handleRoadReply(view,"findBlocks",$(%*{"rows":rows}))
+t.handleRoadReply(view,"region",site.join(";"))
+doAssert t.roadCenter == (0,64,0) and t.roadPhase == rdFarmSurvey
+startBuildFarm(t,view,14,64,0,preferExisting=true)
+t.handleRoadReply(view,"findBlocks","""{"rows":[{"x":9,"y":63,"z":0}]}""")
+doAssert t.finished and not t.ok
 startBuildFarm(t,view,0,64,0)
 for i in 0..3:
   t.handleRoadReply(view,"region",site.join(";"))

@@ -32,10 +32,11 @@ proc markedPlot*(blocks: Table[BlockPos,string], near: BlockPos): Option[BlockPo
           result = some((x,y,z))
           best = soil
 
-proc bedPage*(task: var BotTask, reply: string) =
+proc bedPage*(task: var BotTask, reply: string): bool {.discardable.} =
   ## Discovery rotates after sixteen results. Stop on wrap or a bounded scan.
   let page = parseJson(reply)
   if page{"rows"} == nil or page{"rows"}.kind != JArray: raise newException(ValueError, "missing soil")
+  result = task.candidates.len == 0 and page["rows"].len == 0 and page{"complete"}.getBool()
   var wrapped = false
   for row in page["rows"]:
     let p: BlockPos = (row["x"].getInt(),row["y"].getInt()+1,row["z"].getInt())
@@ -77,6 +78,27 @@ proc surveyRim*(task: var BotTask, reply: string) =
   if task.farmBed.isSome:
     task.farmSurveyBlocks = blocks
   task.farmPhase = fmScan
+
+proc findSharedBed*(task: var BotTask, kind, reply: string) =
+  ## Use tending's rotating survey before an unattended build. Never move a
+  ## partial bed to a new site simply because the actor walked away.
+  try:
+    if task.farmPhase == fmBed and kind == "findBlocks":
+      let empty = task.bedPage(reply)
+      if task.farmPhase != fmScan: return
+      if empty:
+        task.roadPhase = rdFarmSurvey
+        return
+    elif task.farmPhase == fmRim and kind == "region":
+      task.surveyRim(reply)
+      if task.farmBed.isSome:
+        task.farmSurveyBlocks.clear()
+        task.roadCenter = task.farmBed.get()
+        task.roadPhase = rdFarmSurvey
+        return
+  except CatchableError: discard
+  task.finished = true
+  task.message = "Could not confirm a shared farm. Left existing planting alone."
 
 proc farmSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
   ## A one-deep pond with a solid bottom can support an irrigated bed.
