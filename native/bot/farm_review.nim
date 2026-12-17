@@ -1,7 +1,7 @@
 ## Check the observed bed, including existing crops and the central irrigation tile.
 import
   std/[strformat, strutils, tables],
-  ./types
+  ./[farm_bounds, types]
 
 proc isFarmCropBlock*(name: string): bool =
   ## Recognize the four plants accepted by the farm tool.
@@ -10,7 +10,7 @@ proc isFarmCropBlock*(name: string): bool =
 proc farmReviewQuery*(task: BotTask): BotQueryReq =
   ## Include support below the bed and planted cells above the soil.
   let c = task.roadCenter
-  BotQueryReq(kind:"region",payload: &"{c.x-4},{c.y-2},{c.z-4},{c.x+4},{c.y},{c.z+4}")
+  BotQueryReq(kind:"region",payload: &"{c.x-4},{c.y-3},{c.z-4},{c.x+4},{c.y},{c.z+4}")
 
 proc reviewFarm*(task: var BotTask, kind, reply: string) =
   ## Placement totals cannot detect trampled soil, missing water or a split level.
@@ -25,7 +25,7 @@ proc reviewFarm*(task: var BotTask, kind, reply: string) =
       let f = entry.split(',')
       if f.len != 4: return
       let p: BlockPos = (parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))
-      if p in blocks or abs(p.x-c.x)>4 or abs(p.z-c.z)>4 or p.y notin c.y-2..c.y: return
+      if p in blocks or abs(p.x-c.x)>4 or abs(p.z-c.z)>4 or p.y notin c.y-3..c.y: return
       blocks[p] = f[3]
   except ValueError: return
   var planted = 0
@@ -33,10 +33,9 @@ proc reviewFarm*(task: var BotTask, kind, reply: string) =
   for x in c.x-4..c.x+4:
     for z in c.z-4..c.z+4:
       let
-        below = blocks.getOrDefault((x,c.y-2,z))
         soil = blocks.getOrDefault((x,c.y-1,z))
         crop = blocks.getOrDefault((x,c.y,z))
-      if below in ["","air","water","lava","torch","wall_torch"] or below.endsWith("_sign"):
+      if not blocks.farmSupport((x,c.y,z)):
         task.message = &"Unsupported farm bed at {x},{c.y-1},{z}."
         return
       if x == c.x and z == c.z:

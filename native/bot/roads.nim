@@ -997,7 +997,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of rdDigCenter:
     let c = task.roadCenter
-    outQuery = some(BotQueryReq(kind:"region",payload: &"{c.x-1},{c.y-2},{c.z-1},{c.x+1},{c.y},{c.z+1}"))
+    outQuery = some(BotQueryReq(kind:"region",payload: &"{c.x-1},{c.y-3},{c.z-1},{c.x+1},{c.y},{c.z+1}"))
 
   of rdCutBasin:
     let c = task.roadCenter

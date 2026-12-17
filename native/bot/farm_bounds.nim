@@ -78,6 +78,15 @@ proc surveyRim*(task: var BotTask, reply: string) =
     task.farmSurveyBlocks = blocks
   task.farmPhase = fmScan
 
+proc farmSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
+  ## A one-deep pond with a solid bottom can support an irrigated bed.
+  let p: BlockPos = (crop.x,crop.y-2,crop.z)
+  let below = blocks.getOrDefault(p)
+  const solid = ["grass_block","dirt","stone","cobblestone","deepslate","coarse_dirt",
+    "sand","gravel","clay","sandstone","bedrock","cobbled_deepslate","andesite","granite","diorite"]
+  if below in solid or below.endsWith("_planks"): return true
+  below == "water" and blocks.getOrDefault((p.x,p.y-1,p.z)) in solid
+
 proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
   ## Cut just the center soil. A hole below or at either side would drain the bed.
   result = rdReviewFarm
@@ -89,7 +98,8 @@ proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
       if f.len != 4: return
       blocks[(parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))] = f[3]
   except ValueError: return
-  for (dx,dy,dz) in [(0,-2,0), (1,-1,0), (-1,-1,0), (0,-1,1), (0,-1,-1)]:
+  if not blocks.farmSupport(c): return
+  for (dx,dy,dz) in [(1,-1,0), (-1,-1,0), (0,-1,1), (0,-1,-1)]:
     if blocks.getOrDefault((c.x+dx,c.y+dy,c.z+dz)) notin
         ["grass_block","dirt","farmland","stone","cobblestone","deepslate","coarse_dirt"]:
       return

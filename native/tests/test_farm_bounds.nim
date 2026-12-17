@@ -66,3 +66,8 @@ for pos in [(0,62,0),(1,63,0),(0,63,0)]:
   input = ActorInput()
   t.stepRoadOrFarm(ActorView(x:2.0,y:64.0,hasLook:true,look:pos,lookBlock:"dirt"),input,q)
   doAssert input.mine == (pos == (0,63,0))
+
+let pond = basin.replace("0,62,0,dirt","0,62,0,water")
+doAssert t.basinPhase(pond) == rdReviewFarm
+doAssert t.basinPhase(pond & ";0,61,0,dirt") == rdPourWater
+doAssert t.basinPhase(pond & ";0,61,0,water") == rdReviewFarm
