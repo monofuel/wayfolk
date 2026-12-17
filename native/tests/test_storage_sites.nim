@@ -1,7 +1,7 @@
 ## Exercise expansion decisions against the split field and labeled double chests.
 
 import
-  std/[tables, options],
+  std/[options, strformat, strutils, tables],
   bot/[types, storage_sites, upkeep]
 
 let
@@ -15,20 +15,45 @@ block overlooked:
   task.handleUpkeepReply(view,"chestDestinations","""{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":["Dropoff"]},{"x":1,"y":65,"z":0,"labels":[]},{"x":33,"y":65,"z":0,"labels":[]}]}""")
   doAssert task.chests.len == 2 and task.chests[1].labels == @["Dropoff"]
   doAssert task.upkeepPhase == ukReadLabels
-  task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27}""")
+  task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[{"item":"stone"}]}""")
+  task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[]}""")
   doAssert task.chests[0].labels.len == 0 and task.upkeepPhase == ukScanOpenDoors
   task.candidateIdx = 0
-  doAssert task.inheritPeerLabel("""{"ok":true,"containerSlots":54,"chestPeer":{"x":0,"y":65,"z":0}}""")
+  doAssert task.inheritPeerLabel("""{"ok":true,"containerSlots":54,"block":"chest","items":[],"chestPeer":{"x":0,"y":65,"z":0}}""")
   doAssert task.chests[0].labels == @["Dropoff"]
   doAssert not task.mergeStorage(view,"")
 
-block bed:
+proc room(): Table[BlockPos,string] =
+  ## Construct a lit and roofed storage room with a clear street entrance.
   var b: Table[BlockPos,string]
   b[(0,64,0)] = "oak_planks"
   b[(0,64,1)] = "oak_planks"
   b[(0,65,-1)] = "oak_planks"
   b[(0,66,-1)] = "oak_planks"
+  doAssert not b.safeSite(p)
+  for x in -2..2:
+    for z in -1..3:
+      b[(x,64,z)] = "oak_planks"
+      b[(x,68,z)] = "oak_planks"
+      if abs(x) == 2 or z in [-1,3]:
+        for y in 65..67: b[(x,y,z)] = "oak_planks"
+  b[(0,65,3)] = "oak_door"
+  b[(0,66,3)] = "oak_door"
+  b[(0,64,4)] = "dirt_path"
+  b[(1,67,1)] = "wall_torch"
+  result = b
+
+block bed:
+  var b = room()
   doAssert b.safeSite(p)
+  for hole in [(1,68,2),(2,65,1),(0,68,0),(1,67,1)]:
+    let name = b[hole]
+    b.del(hole)
+    doAssert not b.safeSite(p)
+    b[hole] = name
+  b[(0,65,2)] = "chest"
+  doAssert not b.safeSite(p)
+  b.del((0,65,2))
   for name in ["wheat","torch","grass_block","farmland","dirt_path","oak_stairs","rail"]:
     b[(0,64,0)] = name
     doAssert not b.safeSite(p)
@@ -40,3 +65,32 @@ block bed:
   b[(1,65,0)] = "chest"
   doAssert not b.safeSite(p)
   doAssert BotTask().storageSite(p,"error: unloaded").isNone
+
+block inaccessible:
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.handleUpkeepReply(view,"craftIngredients","""{"ok":true,"chests":[{"x":1,"y":65,"z":2,"items":{"stone":1200}}]}""")
+  task.handleUpkeepReply(view,"chestDestinations","""{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":[]},{"x":1,"y":65,"z":2,"labels":[]}]}""")
+  task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[{"item":"stone"}]}""")
+  task.handleUpkeepReply(view,"inspect","""{"ok":true,"block":"chest"}""")
+  doAssert task.chests.len == 1 and task.chests[0].items["stone"] == 1200
+
+  let worker = ActorView(x: 0.5,y: 64,z: 0.5, inventory: @[InvItem(item: "chest",count: 1)])
+  task.handleUpkeepReply(worker,"findDarkSpots","{}")
+  task.handleUpkeepReply(worker,"survival","{}")
+  doAssert task.upkeepPhase == ukScanExpand
+  var
+    b = room()
+    rows: seq[string]
+  b[(1,65,2)] = "chest"
+  for k,name in b: rows.add &"{k.x},{k.y},{k.z},{name}"
+  task.handleUpkeepReply(worker,"region",rows.join(";"))
+  doAssert task.upkeepPhase == ukWalkExpand and b.safeSite(task.targetPos)
+  var
+    input: ActorInput
+    query: Option[BotQueryReq]
+  task.stepUpkeep(worker,input,query,initTable[string,int32]())
+  doAssert query.get.kind == "region"
+  task.handleUpkeepReply(worker,"region",rows.join(";"))
+  task.stepUpkeep(worker,input,query,initTable[string,int32]())
+  doAssert query.get.kind == "interact" and "placeBlock" in query.get.payload

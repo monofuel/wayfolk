@@ -322,7 +322,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       break
   var unlabeledIdx = -1
   var unlabeledCat = ""
-  if not hasAnyDropoff and task.chests.len >= 3:
+  if not hasAnyDropoff and task.chests.len >= 3 and task.skippedTrees.len == 0:
     for i in 0 ..< task.chests.len:
       let p = task.chests[i].pos
       if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
@@ -1028,6 +1028,11 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       return
     if kind == "inspect": inc task.candidateIdx
     if task.candidateIdx >= task.candidates.len:
+      # Never plan against an
+      # inaccessible chest, unrolled loot, or unobserved contents.
+      for i in countdown(task.chests.high,0):
+        if task.chests[i].pos in task.skippedTrees:
+          task.chests.delete(i)
       task.upkeepPhase = ukScanOpenDoors
 
   of ukScanOpenDoors:
