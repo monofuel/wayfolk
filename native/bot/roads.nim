@@ -428,7 +428,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let by = parseInt(parts[1])
             let bz = parseInt(parts[2])
             let bn = parts[3]
-            if task.roadIsFarm: support[(bx,by,bz)] = bn
+            support[(bx,by,bz)] = bn
             if bx == p.x and bz == p.z:
               colBlocks[by] = bn
             elif abs(bx - p.x) <= 1 and abs(bz - p.z) <= 1 and
@@ -512,10 +512,11 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let b = task.roadCenter
       let center = (p.z == a.z and p.x in min(a.x,b.x)..max(a.x,b.x)) or
         (p.x == b.x and p.z in min(a.z,b.z)..max(a.z,b.z))
-      if nearDoor or (besideRoad and not center) or view.occupiedCrop((p.x,groundY,p.z)):
+      task.targetPos = (p.x, groundY, p.z)
+      if nearDoor or view.occupiedCrop(task.targetPos) or
+          (besideRoad and not center and not support.missingShoulder(task.targetPos)):
         advanceRoadCell(task, view)
         return
-      task.targetPos = (p.x, groundY, p.z)
       if surf in ["water", "flowing_water"]:
         # Bridge flush across water at groundY (never stacked above ground!).
         if view.countCarried("cobblestone") > 0 and isAirOrPlant(above):

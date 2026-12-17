@@ -326,6 +326,17 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert bend.verge.get == (1,63,2)
   doAssert bend.verge.get.clearVerge("1,63,2,grass_block;1,62,2,stone;2,63,2,water",ActorView())
 
+  # Snowhaven turn. Keep a plain verge and crops, join the missing inside tile.
+  var shoulder: Table[BlockPos,string]
+  shoulder[(-6,69,34)] = "grass_block"
+  shoulder[(-6,68,34)] = "dirt"
+  shoulder[(-7,69,34)] = "dirt_path"
+  doAssert not shoulder.missingShoulder((-6,69,34))
+  shoulder[(-6,69,35)] = "dirt_path"
+  doAssert shoulder.missingShoulder((-6,69,34))
+  shoulder[(-5,69,34)] = "farmland"
+  doAssert not shoulder.missingShoulder((-6,69,34))
+
   # A partial road that times out after a skipped door is not a finished route.
   var partial: BotTask
   var roadInput: ActorInput

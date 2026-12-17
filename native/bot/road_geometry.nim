@@ -138,3 +138,16 @@ proc clearVerge*(p: BlockPos, reply: string, view: ActorView): bool =
   for pos, name in blocks:
     if pos.y > p.y or name.endsWith("_door") or name == "farmland": return
   true
+
+proc missingShoulder*(blocks: Table[BlockPos,string], p: BlockPos): bool =
+  ## Only join a corner between paved neighbors on firm soil. A single road
+  ## edge beside an unpaved verge or growing area is not a missing tile.
+  if blocks.getOrDefault(p) notin ["grass_block","dirt"] or
+      blocks.getOrDefault((p.x,p.y-1,p.z)) notin ["dirt","stone","grass_block"]: return
+  var across, along = false
+  for q,b in blocks:
+    if b in ["farmland","water","sugar_cane"] or b.endsWith("_slab"): return false
+    if b == "dirt_path" and q.y == p.y:
+      if q.x == p.x and abs(q.z-p.z) == 1: along = true
+      if q.z == p.z and abs(q.x-p.x) == 1: across = true
+  across and along
