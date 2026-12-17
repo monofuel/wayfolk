@@ -145,7 +145,8 @@ public final class WayfolkLivestockTests {
         if (folk == null) return;
         // Put feed directly in chest; bot withdraws and breeds cows + chickens.
         helper.runAfterDelay(5, () -> {
-            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.breed_animals()");
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.breed_animals('', %d, %d, %d)".formatted(
+                chestPos.getX(), chestPos.getY(), chestPos.getZ()));
             if (!"true".equals(res)) {
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("bot.breed_animals failed: " + res);

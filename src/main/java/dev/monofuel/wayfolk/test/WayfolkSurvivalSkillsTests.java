@@ -122,7 +122,8 @@ public final class WayfolkSurvivalSkillsTests {
         if (folk == null) return;
 
         helper.runAfterDelay(5, () -> {
-            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.trade_villager('bread', 1)");
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.trade_villager('bread', 1, %d, %d, %d)".formatted(
+                chestPos.getX(), chestPos.getY(), chestPos.getZ()));
             if (!"true".equals(res)) {
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("bot.trade_villager failed: " + res);

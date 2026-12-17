@@ -352,7 +352,8 @@ public final class WayfolkDemoTests {
         folk.experienceProgress = 0;
         folk.giveExperienceLevels(6);
         helper.runAfterDelay(5, () -> {
-            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.enchant_gear('iron_pickaxe')");
+            String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.enchant_gear('iron_pickaxe', '', %d, %d, %d)".formatted(
+                chestPos.getX(), chestPos.getY(), chestPos.getZ()));
             if (!res.equals("true")) {
                 Folks.despawn(helper.getLevel().getServer(), name);
                 helper.fail("bot.enchant_gear failed: " + res);

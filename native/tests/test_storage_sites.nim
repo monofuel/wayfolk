@@ -11,6 +11,15 @@ let
 doAssert classifyItemCategory("cobblestone_slab") == "Ore & Stone"
 doAssert classifyItemCategory("spruce_stairs") == "Wood"
 
+block unknownStock:
+  # A single unmarked stack beside a remote job is not a request to use it.
+  let
+    stock = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"items":{"dirt":21}}]}"""
+    nearby = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":[]}]}"""
+  doAssert parseJson(sharedIngredients(stock,nearby,"",view))["chests"].len == 0
+  doAssert parseJson(sharedIngredients(stock,nearby,"",view,some((1,64,0))))["chests"].len == 1
+  doAssert parseJson(sharedIngredients(stock,nearby,"",view,some((2,64,0))))["chests"].len == 0
+
 block splitRows:
   let rows = @[ChestInfo(pos:(0,65,0),labels: @["Wood"]),
     ChestInfo(pos:(1,65,0),labels: @["Ores & Metals"]),

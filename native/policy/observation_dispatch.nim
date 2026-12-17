@@ -175,6 +175,10 @@ proc recordDoors(folk: Folk, results: string) =
 proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
   ## Hold the task at its supply step while matching available stacks to the
   ## confirmed room. A failed survey leaves only carried materials available.
+  if folk.task.supplyAt.isSome:
+    folk.task.handleTaskReply(folk.lastView,id,
+      sharedIngredients(reply,"","",folk.lastView,folk.task.supplyAt))
+    return
   var room: BotTask
   if pending.destinations.len > 0:
     folk.task.handleTaskReply(folk.lastView,id,

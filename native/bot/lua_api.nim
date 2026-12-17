@@ -265,12 +265,21 @@ proc luaBotTendCrops(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc supplyPosition(L: PState, first: cint): Option[BlockPos] =
+  ## Only explicit job coordinates select standalone stock. Validate before starting.
+  if L.gettop() < first: return none(BlockPos)
+  const sig = "supply chest (x, y, z)"
+  some((L.reqCoordInt(first,sig,"x"), L.reqCoordInt(first+1,sig,"y"),
+        L.reqCoordInt(first+2,sig,"z")))
+
 proc luaBotEnchantGear(L: PState): cint {.cdecl.} =
-  ## bot.enchant_gear([target], [deliver_to]) -> build/use enchanting table, enchant gear, equip or deliver.
+  ## bot.enchant_gear([target], [deliver_to], [supply_x, y, z]) -> build/use enchanting table, enchant gear, equip or deliver.
   let target = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: "gear"
   let deliver = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  let source = L.supplyPosition(3)
   startEnchanting(cur.task, cur.lastView, target, deliver, recip)
+  cur.task.supplyAt = source
   L.pushbool(true)
   1
 
@@ -363,10 +372,12 @@ proc luaBotVisitNether(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotBreedAnimals(L: PState): cint {.cdecl.} =
-  ## bot.breed_animals([species]) -> feed eligible livestock pairs below the population cap and shear sheep.
+  ## bot.breed_animals([species], [supply_x, y, z]) -> feed eligible livestock pairs below the population cap and shear sheep.
   let species = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  let source = L.supplyPosition(2)
   startLivestockCare(cur.task, cur.lastView, species, none(BlockPos), recip)
+  cur.task.supplyAt = source
   L.pushbool(true)
   1
 
@@ -402,11 +413,13 @@ proc luaBotBaseUpkeep(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotTradeVillager(L: PState): cint {.cdecl.} =
-  ## bot.trade_villager([item], [count]) -> inspect nearby villager offers and complete legitimate trades.
+  ## bot.trade_villager([item], [count], [supply_x, y, z]) -> inspect nearby villager offers and complete legitimate trades.
   let item = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
   let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 1
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  let source = L.supplyPosition(3)
   startTrading(cur.task, cur.lastView, item, count, recip)
+  cur.task.supplyAt = source
   L.pushbool(true)
   1
 

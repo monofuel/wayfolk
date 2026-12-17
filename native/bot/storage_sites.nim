@@ -495,39 +495,19 @@ proc locateInbox*(task: var BotTask, reply: string): bool =
   task.targetPos = inbox.get
   true
 
-proc localSupply(labels: string, view: ActorView): Option[BlockPos] =
-  ## Standalone work sites can have one ordinary supply chest within reach.
-  ## Never treat a failed hall survey or ambiguous stock as a standalone site.
-  try:
-    let doc = parseJson(labels)
-    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray:
-      return none(BlockPos)
-    for c in doc["chests"]:
-      for k in ["x","y","z"]:
-        if c{k}.isNil or c[k].kind != JInt: return none(BlockPos)
-      let p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
-      let distance = hypot(view.x-p.x.float-0.5,view.z-p.z.float-0.5)
-      # The bridge reports all loaded chunks, including unrelated settlements.
-      if distance > 32: continue
-      if c{"labels"}.isNil or c["labels"].kind != JArray or c["labels"].len != 0:
-        return none(BlockPos)
-      if distance > 8: continue
-      if result.isSome or abs(view.y-p.y.float) > 0.5 or distance > 4: return none(BlockPos)
-      result = some(p)
-  except JsonParsingError: return none(BlockPos)
-
-proc sharedIngredients*(stock, labels, region: string, view: ActorView): string =
+proc sharedIngredients*(stock, labels, region: string, view: ActorView,
+                        supplyAt = none(BlockPos)): string =
   ## A category label outside the shared room does not authorize borrowing.
   ## Keep the bridge's inventory exclusions and never draw from an inbox or vault.
   result = """{"ok":true,"chests":[]}"""
   var room: BotTask
-  if room.locateInbox(labels) and
+  if supplyAt.isSome:
+    room.chests = @[ChestInfo(pos: supplyAt.get)]
+  elif room.locateInbox(labels) and
       hypot(view.x-room.targetPos.x.float-0.5,view.z-room.targetPos.z.float-0.5) <= 32:
     if not room.sharedRows(region): return
   else:
-    let source = localSupply(labels,view)
-    if source.isNone: return
-    room.chests = @[ChestInfo(pos:source.get)]
+    return
   try:
     let doc = parseJson(stock)
     if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return

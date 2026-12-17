@@ -233,6 +233,7 @@ type
     chopTicks*: int
     pickupTicks*: int
     targetChest*: Option[BlockPos]
+    supplyAt*: Option[BlockPos] # Explicit source for this job only.
     # Builder
     buildPhase*: BuildPhase
     buildHasExplicitOrigin*: bool
