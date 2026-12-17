@@ -3,7 +3,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, build_checks, builder, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, build_checks, builder, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farm_terrace, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
@@ -492,6 +492,11 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.ok = false
         task.message = &"Could not walk within reach of {p.x}, {p.y}, {p.z}."
       return
+    if task.targetItem == "bone_meal" and task.targetCount > 0:
+      task.finished = true
+      task.ok = view.countCarried("bone_meal") == task.targetCount-1
+      task.message = if task.ok: "Used one bone meal on the wheat." else: "The wheat did not take the bone meal."
+      return
     let slot = view.findSlot(task.targetItem)
     if slot < 0:
       task.finished = true
@@ -522,6 +527,15 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     inc task.chopTicks
     if task.chopTicks < 4:
+      return
+    if task.targetItem == "bone_meal":
+      if view.selectedSlot == slot and view.aligned(input,p) and
+          view.lookBlock == "wheat" and not view.occupiedCrop(p):
+        task.targetCount = view.countCarried("bone_meal")
+        input.use = true
+      elif task.chopTicks >= 10:
+        task.finished = true
+        task.message = "No clear view of the wheat."
       return
     let req = %*{"slot": slot, "item": task.targetItem}
     outQuery = some(BotQueryReq(kind: "useHeld", payload: $req, radius: 0))
