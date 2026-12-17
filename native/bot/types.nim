@@ -237,7 +237,7 @@ type
     buildPhase*: BuildPhase
     buildHasExplicitOrigin*: bool
     buildAnchorPlayer*: string
-    buildAnchorPos*: Option[BlockPos]
+    buildAnchorPos*, buildHome*: Option[BlockPos]
     buildFacing*: int
     siteTileIdx*: int
     siteBlocks*: Table[BlockPos, string]

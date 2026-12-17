@@ -94,6 +94,12 @@ proc beginReview*(task: var BotTask) =
       let above: BlockPos = (p.x,p.y+1,p.z)
       includePoint(above)
       if task.entryDoor.item == "": task.entryDoor = cell
+      if task.restoring:
+        let d = entranceDir(task.buildFacing)
+        for i in 1..2:
+          for h in -4..2:
+            let lane: BlockPos = (p.x+i*d.dx,p.y+h,p.z+i*d.dz)
+            includePoint(lane)
   if task.buildTiles.len == 0:
     task.stopBuild("No planned cells to verify.")
     return
@@ -178,6 +184,25 @@ proc workshopReady(task: BotTask): bool =
       return false
   true
 
+proc approachStep(task: var BotTask) =
+  ## Restore a missing landing, or ease a full rise on an existing masonry approach.
+  ## Never pave bare terrain beyond the landing or cover an unobserved gap.
+  if task.entryDoor.item == "" or not task.restoring: return
+  for i in 1..2:
+    let p = task.entryPoint(i)
+    template at(h: int): string =
+      task.siteBlocks.getOrDefault((p.x,p.y+h,p.z))
+    if i == 1 and at(-1) in ["cobblestone","stone_bricks","cobbled_deepslate"]: continue
+    if i == 2 and at(-2) notin ["cobblestone","stone_bricks","cobbled_deepslate"]: return
+    for h in -4.. -2:
+      if not ground(at(h)): return
+    for h in -1..2:
+      if at(h) != "": return
+    let step = BlueprintCell(dx:p.x-task.origin.x,dy:p.y-1-task.origin.y,
+      dz:p.z-task.origin.z,item:"cobblestone_slab")
+    if step notin task.buildPlan: task.buildPlan.add step
+    return
+
 proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   ## Repair only genuinely missing cells. An unexpected solid is never a license to mine.
   if reply.startsWith("error:"):
@@ -202,6 +227,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if task.restoring and task.buildingKind == "pier_workshop" and not task.workshopReady():
     task.stopBuild("Existing workshop floor, frame, stations or chest clearance not confirmed.")
     return
+  task.approachStep()
   var
     repairs: seq[BlueprintCell]
     matched = 0

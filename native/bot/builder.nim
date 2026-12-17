@@ -284,11 +284,12 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
                     conn.add (cx + perpX, maxGround, cz + perpZ)
               break
 
-          # When no road is directly ahead, prefer facing the entrance toward the player.
-          let toPlayerX = ax.float64 - cx
-          let toPlayerZ = az.float64 - cz
-          let toLen = max(0.01, sqrt(toPlayerX * toPlayerX + toPlayerZ * toPlayerZ))
-          let faceDot = (toPlayerX / toLen) * ed.dx.float64 + (toPlayerZ / toLen) * ed.dz.float64
+          # When no road is visible, prefer the settlement over a temporary anchor.
+          let home = task.buildHome.get(anchor)
+          let toHomeX = home.x.float64 - cx
+          let toHomeZ = home.z.float64 - cz
+          let toLen = max(0.01, sqrt(toHomeX * toHomeX + toHomeZ * toHomeZ))
+          let faceDot = (toHomeX / toLen) * ed.dx.float64 + (toHomeZ / toLen) * ed.dz.float64
           let faceBonus = if roadBonus < 0.0: 0.0 else: -faceDot * 12.0
 
           let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus
@@ -538,6 +539,11 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         if view.countCarried("cobblestone") > reqMap.getOrDefault("cobblestone"): stepMat = "cobblestone"
         elif view.countCarried(task.woodPrefix & "_planks") > reqMap.getOrDefault(task.woodPrefix & "_planks"):
           stepMat = task.woodPrefix & "_planks"
+        if stepMat == "":
+          for cell in task.blueprint.cells:
+            if cell.item.endsWith("_door"):
+              task.stopBuild("Need one more cobblestone or plank for the entrance landing.")
+              return
         if stepMat != "":
           task.blueprint.cells.insert(BlueprintCell(
             dx: stepPos.x - task.origin.x, dy: 0, dz: stepPos.z - task.origin.z, item: stepMat
