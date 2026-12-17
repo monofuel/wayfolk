@@ -4,7 +4,7 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and water (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, enlarge, wall off, or add a door to an EXISTING house—that would build a second separate house; instead use run_lua to modify the existing structure in-place, or tell the player and ask before building a separate new large_house. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and roads. Keep the footprint dry. A fishing_pier requires a walkable shore with open casting water beside the entrance (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, enlarge, wall off, or add a door to an EXISTING house—that would build a second separate house; instead use run_lua to modify the existing structure in-place, or tell the player and ask before building a separate new large_house. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
   place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
@@ -662,8 +662,7 @@ local function dispatchIdleChoice(choice, args)
     if item == "" then
       -- nothing requested
     elseif blueprintNames[item] then
-      bot.build(item)
-      started = true
+      log("idle: a building needs its own site check, skipping craft_item")
     elseif isArmorPiece then
       log("idle: skipped crafting " .. item .. " directly (base_upkeep handles armor upgrades)")
     elseif item == "fishing_rod" and stringTotal < 2 then
@@ -679,9 +678,12 @@ local function dispatchIdleChoice(choice, args)
       if rawIron >= 3 then
         bot.smelt("iron_ingot", math.min(16, rawIron))
         log("idle: smelting raw_iron first before crafting " .. item)
-      else
+      elseif (memory.get("basePlan") or {}).mineSign then
         bot.mine_resource("iron", 12)
         log("idle: mining iron first before crafting " .. item)
+      else
+        recordIdleChoice("craft_item")
+        return
       end
       started = true
     else
@@ -734,7 +736,7 @@ local function dispatchIdleChoice(choice, args)
     local fz = args.z or math.floor(me.z or 0)
     bot.build_farm(fx, fy, fz, true)
     started = true
-  elseif choice == "stockpile_resources" then
+  elseif choice == "stockpile_resources" and (memory.get("basePlan") or {}).mineSign then
     local stock = idleLastStock or {}
     local want = tostring(args.name or ""):lower():gsub("%s+", "_")
     local diamonds = bot.count("diamond") + (stock.diamond or 0)
@@ -845,6 +847,7 @@ end
 local function pickFallbackIdle(stock, memFacts, recentChats)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
+    if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
@@ -1122,6 +1125,8 @@ local function startIdleDecision(stock)
             end
           end
         end
+      elseif name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then
+        -- An idle supply run must not search for new shafts around the settlement.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
       elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table") then
@@ -1162,7 +1167,8 @@ local function startIdleDecision(stock)
   local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
   local upkeepLast = cfg.lastRun["base_upkeep"]
   local inventoryFull = (type(inventory) == "table" and #inventory >= 30)
-  if (urgentGearUpgrade or inventoryFull) and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
+  local needsFill = bot.count("dirt") < 4 and (idleLastStock.dirt or 0) > 16
+  if (urgentGearUpgrade or inventoryFull or needsFill) and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local hdx = cfg.home.x - (me.x or cfg.home.x)
       local hdz = cfg.home.z - (me.z or cfg.home.z)
@@ -1175,7 +1181,8 @@ local function startIdleDecision(stock)
         return
       end
     end
-    log(inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory & expand storage"
+    log(needsFill and "idle: restocking carried yard supplies from shared storage"
+      or inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory & expand storage"
       or "idle: prioritizing base_upkeep for immediate tool/armor upgrade")
     dispatchIdleChoice("base_upkeep", {})
     return

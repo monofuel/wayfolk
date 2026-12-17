@@ -239,6 +239,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
         # Score all 4 entrance orientations (0=N, 1=E, 2=S, 3=W).
         for facing in 0 .. 3:
           if w != d and facing mod 2 != turn: continue
+          if baseBp.name == "fishing_pier" and not blocks.fishingShore((ox,originY,oz),facing): continue
           let rotBp = rotateBlueprint(baseBp, facing)
           var apronBad = false
           for (adx, adz) in entranceApron(rotBp, facing):
@@ -429,6 +430,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     var existing: Table[BlockPos, string]
     if kind != "region" or not readSite(reply,existing):
       task.stopBuild("Site and support survey unavailable.")
+      return
+    if task.buildingKind == "fishing_pier" and not task.restoring and
+        not existing.fishingShore(task.origin,task.buildFacing):
+      task.stopBuild("No safe bank with open casting water at this pier.")
       return
     for p,b in existing:
       if p.x-task.origin.x in 0..<task.blueprint.width and

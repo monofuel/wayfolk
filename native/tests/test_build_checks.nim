@@ -3,6 +3,17 @@ import
   std/[options, strutils, tables],
   bot/[blueprints, build_checks, builder, restoration, types]
 
+block pierShore:
+  var bank: Table[BlockPos,string]
+  for z in 5..6:
+    for x in -3..3: bank[(x,70,z)] = "grass_block"
+  doAssert not bank.fishingShore((-3,71,7),0)
+  for z in 5..6:
+    for x in 2..3: bank[(x,70,z)] = "water"
+  doAssert bank.fishingShore((-3,71,7),0)
+  bank[(1,71,5)] = "spruce_fence"
+  doAssert not bank.fishingShore((-3,71,7),0)
+
 proc start(): BotTask =
   ## Plan a minimal doorway with one missing roof block and a step in a second chunk.
   result = BotTask(kind: tkBuild, buildingKind:"entrance",deadlineTick:100)

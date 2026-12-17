@@ -64,6 +64,27 @@ proc world(task: BotTask, cell: BlueprintCell): BlockPos =
   ## Convert the rotated design to absolute coordinates.
   (task.origin.x+cell.dx, task.origin.y+cell.dy, task.origin.z+cell.dz)
 
+proc fishingShore*(blocks: Table[BlockPos,string], origin: BlockPos, facing: int): bool =
+  ## The seven-wide pier opens onto a dry apron. Match the fishing skill's
+  ## level bank and two-block cast, with open water beside the walkway.
+  let d = entranceDir(facing)
+  template at(step,side,height: int): string =
+    blocks.getOrDefault((origin.x+3+step*d.dx-side*d.dz,origin.y+height,
+      origin.z+3+step*d.dz+side*d.dx))
+  for step in 4..5:
+    if not ground(at(step,0,-1)) and at(step,0,-1) != "dirt_path": return false
+    for h in 0..2:
+      if at(step,0,h) notin ["","snow","grass"]: return false
+  for side in [-1,1]:
+    var clear = true
+    for step in 4..5:
+      if not ground(at(step,side,-1)): clear = false
+      for i in 1..3:
+        if i >= 2 and at(step,i*side,-1) != "water": clear = false
+        for h in 0..2:
+          if at(step,i*side,h) != "": clear = false
+    if clear: return true
+
 proc beginReview*(task: var BotTask) =
   ## Freeze the complete design, including steps, road connectors and foundations.
   if task.buildPlan.len == 0: task.buildPlan = task.blueprint.cells
@@ -73,6 +94,14 @@ proc beginReview*(task: var BotTask) =
   template includePoint(p: BlockPos) =
     let tile: BlockPos = (p.x and not 15, p.y and not 15, p.z and not 15)
     if tile notin task.buildTiles: task.buildTiles.add tile
+  if task.buildingKind == "fishing_pier" and not task.restoring:
+    let d = entranceDir(task.buildFacing)
+    for step in 4..5:
+      for side in -3..3:
+        for h in -1..2:
+          let p: BlockPos = (task.origin.x+3+step*d.dx-side*d.dz,task.origin.y+h,
+            task.origin.z+3+step*d.dz+side*d.dx)
+          includePoint(p)
   if task.restoring and task.buildingKind == "pier_workshop":
     # This existing deck is validation-only, never a material replacement.
     # Its Y section may be different from every planned block above it.
@@ -241,6 +270,10 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     return
   inc task.siteTileIdx
   if task.siteTileIdx < task.buildTiles.len: return
+  if task.buildingKind == "fishing_pier" and not task.restoring and
+      not task.siteBlocks.fishingShore(task.origin,task.buildFacing):
+    task.stopBuild("No safe bank with open casting water at this pier.")
+    return
   if task.restoring and task.buildingKind == "pier_workshop" and not task.workshopReady():
     task.stopBuild("Existing workshop floor, frame, stations or chest clearance not confirmed.")
     return
