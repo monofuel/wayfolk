@@ -116,3 +116,27 @@ for blockName in ["air","carrots","wheat"]:
   t.handleFarmReply(view,"inspect",$(%*{"ok":true,"block":blockName,"age":0,"maxAge":7}))
   if blockName == "wheat": doAssert t.farmReplanted == 1
   else: doAssert t.finished and not t.ok and t.farmReplanted == 0
+
+let farmer = ActorView(inventory: @[InvItem(item:"stone_hoe",count:1),
+  InvItem(item:"wheat_seeds",count:80)])
+startBuildFarm(t,farmer,0,64,0)
+for i in 0..3: t.handleRoadReply(farmer,"region",site.join(";") & ";0,63,0,water")
+doAssert t.roadPhase == rdWalkCell and t.withdrawQueue.len == 0
+let raised = "1,62,0,dirt;1,63,0,dirt;1,64,0,farmland;1,65,0,wheat"
+for col in [raised,raised.replace("1,62,0,dirt","1,62,0,air"),
+    raised.replace("1,63,0,dirt","1,63,0,air"),raised.replace("wheat","chest")]:
+  t = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadCenter:(0,64,0),roadPhase:rdInspectCol,
+    roadCells: @[(1,64,0)],farmWaterPlaced:true,farmBed:some((0,64,0)),deadlineTick:100)
+  t.handleRoadReply(farmer,"region",col)
+  if col == raised:
+    doAssert t.roadPhase == rdHarvestTerrace
+    t.stepRoadOrFarm(farmer,input,q)
+    doAssert parseJson(q.get().payload)["y"].getInt() == 65
+    t.handleRoadReply(farmer,"interact","""{"ok":false}""")
+    doAssert t.roadPhase == rdReviewFarm
+  else: doAssert t.roadPhase == rdReviewFarm
+
+t = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadPhase:rdShaveDirt,targetPos:(0,64,0),deadlineTick:100)
+input = ActorInput()
+t.stepRoadOrFarm(ActorView(players: @[PlayerInfo(x:0.5,y:65,z:0.5)]),input,q)
+doAssert not input.mine and t.finished and not t.ok

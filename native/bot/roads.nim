@@ -299,6 +299,7 @@ proc pickBestFarmSite(task: var BotTask) =
   let existing = blocks.markedPlot(req)
   if existing.isSome:
     let c = existing.get()
+    task.farmBed = existing
     bestX = c.x
     bestZ = c.z
     bestEval.farmY = c.y - 1
@@ -477,7 +478,11 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if task.farmSurveyQuadrant >= 4:
       pickBestFarmSite(task)
       task.status = &"checking supplies for 9x9 farm at ({task.roadCenter.x}, {task.roadCenter.y}, {task.roadCenter.z})"
-      task.roadPhase = rdCheckChests
+      if task.farmBed.isSome and task.farmWaterPlaced and findCarriedHoe(view) >= 0 and
+          totalCarriedSeeds(view) >= 80 and task.farmTorchCells.len == 0:
+        enterNextFarmStage(task, view)
+      else:
+        task.roadPhase = rdCheckChests
 
   of rdTidyScan, rdYardSigns, rdYardLabel:
     if task.yardReady(kind, reply):
@@ -683,6 +688,15 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.ok = false
       task.message = &"Could not place water at {task.roadCenter}."
 
+  of rdHarvestTerrace:
+    # Vanilla refuses immature crops. In that case leave both plant and soil.
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if kind == "interact" and doc{"ok"}.getBool() and doc{"harvested"}.getInt() == 1:
+      task.pickupTicks = 0
+      task.roadPhase = rdCollectTerrace
+    else:
+      advanceRoadCell(task,view)
+
   of rdInspectCol:
     if task.roadIdx >= task.roadCells.len:
       finishRoadOrFarm(task)
@@ -723,7 +737,14 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let above = colBlocks.getOrDefault(groundY + 1)
     if task.roadIsFarm:
       let farmY = task.roadCenter.y - 1
-      # Protect buildings, chests, doors, slabs, cobble roads — but NEVER skip existing farmland!
+      # Do not uncover a void or convert a covered shaft into cultivated soil.
+      if task.farmBed.isSome:
+        var support: Table[BlockPos,string]
+        for y in farmY-2..farmY-1:
+          support[(p.x,y,p.z)] = colBlocks.getOrDefault(y)
+        if not support.farmSupport((p.x,farmY+1,p.z)):
+          advanceRoadCell(task,view)
+          return
       if isFarmStructureBlock(surf) or isFarmStructureBlock(above):
         advanceRoadCell(task, view)
         return
@@ -739,7 +760,15 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       elif groundY == farmY and isGroundDirt(surf) and isAirOrPlant(above):
         task.targetPos = (p.x, groundY, p.z)
         task.roadPhase = rdTillGround
-      elif groundY == farmY + 1 and isGroundDirt(surf) and isAirOrPlant(above):
+      elif task.farmBed.isSome and task.farmWaterPlaced and groundY == farmY+1 and
+          surf == "farmland" and isGroundDirt(colBlocks.getOrDefault(farmY)) and
+          above in ["","air","wheat"] and view.countCarried("wheat_seeds") > 0 and
+          findCarriedHoe(view) >= 0:
+        task.targetPos = (p.x,groundY,p.z)
+        task.chopTicks = 0
+        task.roadPhase = if above == "wheat": rdHarvestTerrace else: rdShaveDirt
+      elif groundY == farmY + 1 and isGroundDirt(surf) and isAirOrPlant(above) and
+          isGroundDirt(colBlocks.getOrDefault(farmY)):
         # Flatten 1-block dirt/grass mounds down to farmY so the entire 9x9 farm is one clean uniform level!
         task.targetPos = (p.x, groundY, p.z)
         task.chopTicks = 0
@@ -848,6 +877,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   else:
     discard
 
+proc occupiedCrop(view: ActorView, p: BlockPos): bool =
+  ## Leave an active player's planting or footing alone.
+  for player in view.players:
+    if abs(player.x-p.x.float64-0.5) < 1.4 and abs(player.z-p.z.float64-0.5) < 1.4 and
+        abs(player.y-p.y.float64-1) < 2.1: return true
+
 proc aligned(view: ActorView, input: ActorInput, pos: BlockPos): bool =
   ## The ray belongs to the previous actor tick. Never swing through a turn.
   view.hasLook and view.look == pos and abs(input.pitch-view.pitch) < 0.1 and
@@ -867,6 +902,15 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
   if task.waitingQueryId != 0: return
   if view.headInWater:
     input.jump = true
+
+  if task.roadIsFarm and task.roadPhase in {rdHarvestTerrace,rdShaveDirt,rdTillGround,
+      rdPlantSeed,rdPlaceDirt,rdCutBasin,rdPourWater,rdBedSupport}:
+    let p = if task.roadPhase in {rdCutBasin,rdPourWater,rdBedSupport}: task.roadCenter else: task.targetPos
+    if view.occupiedCrop(p):
+      task.finished = true
+      task.ok = false
+      task.message = &"Someone is working at {p}. I left the cell alone."
+      return
 
   case task.roadPhase
   of rdLocateVillage:
@@ -1077,6 +1121,22 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let box = &"{p.x - 1},{cy - 3},{p.z - 1},{p.x + 1},{cy + 4},{p.z + 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
+  of rdHarvestTerrace:
+    let p = task.targetPos
+    let req = %*{"action":"harvest","x":p.x,"y":p.y+1,"z":p.z}
+    outQuery = some(BotQueryReq(kind:"interact",payload: $req))
+  of rdCollectTerrace:
+    let p = task.targetPos
+    inc task.pickupTicks
+    if task.pickupTicks == 1:
+      task.nav = initNav(p.x.float64+0.5,p.y.float64+1,p.z.float64+0.5,0.83)
+    if task.pickupTicks < 45:
+      for d in view.drops:
+        if d.item in ["wheat","wheat_seeds"] and
+            dist3(p.x.float64+0.5,p.y.float64+1,p.z.float64+0.5,d.x,d.y,d.z) < 1.6:
+          discard stepNav(view, task.nav, input, outQuery)
+          return
+    if task.pickupTicks >= 6: task.roadPhase = rdInspectCol
   of rdShaveDirt:
     let p = task.targetPos
     let sh = findCarriedShovel(view)
@@ -1087,8 +1147,9 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     elif sh >= 0 and view.selectedSlot != sh:
       input.selectSlot = sh.int8
-    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.98, p.z.float64 + 0.5, input)
-    input.mine = view.aligned(input,p) and isGroundDirt(view.lookBlock)
+    let terrace = task.farmBed.isSome and task.farmWaterPlaced and view.lookBlock == "farmland"
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.92, p.z.float64 + 0.5, input)
+    input.mine = view.aligned(input,p) and (isGroundDirt(view.lookBlock) or terrace)
     inc task.chopTicks
     let cleared = view.hasLook and (
       (view.look == p and isAirOrPlant(view.lookBlock)) or
