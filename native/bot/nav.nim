@@ -218,7 +218,7 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
         hasAdjacentPressurePlate(view, door.pos):
       nav.openedDoors.delete(i)
       continue
-    if door.woodenDoor:
+    if door.woodenDoor or door.isCeiling:
       for player in view.players:
         if abs(player.y - door.pos.y.float64) <= 2 and
             dist2(player.x, player.z, doorCx, doorCz) < 1.5:
@@ -227,7 +227,8 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
       idx = i
       break
     let ready = if door.isCeiling:
-        view.y >= door.pos.y.float64 + 0.8 and dDoor <= DoorCloseMaxDist
+        (view.y <= door.pos.y.float64 - 2.1 and nav.targetY <= door.pos.y.float64 - 2.1) or
+          (view.y >= door.pos.y.float64 and dDoor in 0.85..DoorCloseMaxDist and view.onGround)
       else:
         let
           vx0 = door.startX - doorCx
@@ -668,13 +669,27 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
   let
     rise = task.nav.targetY - view.y
     offset = abs(floor(view.x)-floor(task.nav.targetX)) + abs(floor(view.z)-floor(task.nav.targetZ))
-    climbing = rise > 0.05 and view.onLadder and offset <= 1 and view.ceilingTrapdoor.isNone
+    climbing = rise > 0.05 and view.onLadder and offset <= 1
     descending = rise < -0.4 and offset == 0 and view.ladderBelow
   if not task.nav.failed and (climbing or descending) and task.nav.targetY > -900 and
       not view.inWater and not view.inLava and not view.nearLava:
     let
       dx = floor(view.x)+0.5-view.x
       dz = floor(view.z)+0.5-view.z
+    # Use only a wooden hatch in this ladder column, on explicit vertical travel.
+    # A ray through the center misses the upright leaf once it is open.
+    let downHatch = descending and view.onGround and rise < -2 and
+      abs(view.y-floor(view.y)-0.1875) < 0.01
+    if (downHatch or (climbing and view.ceilingTrapdoor.isSome)) and hypot(dx,dz) < 0.18:
+      let hatch = if downHatch: (floor(view.x).int,floor(view.y).int,floor(view.z).int)
+                  else: view.ceilingTrapdoor.get()
+      aimAt(view,view.x+dx,hatch[1].float+0.1,view.z+dz,input)
+      if view.hasLook and view.look == hatch and isWoodenTrapdoor(view.lookBlock) and
+          abs(view.pitch) > 70 and view.tick mod 8 == 0:
+        for player in view.players:
+          if dist2(player.x,player.z,view.x,view.z) < 1.6: return
+        input.use = true
+        rememberOpenedDoor(view,task.nav,hatch,isTrapdoor=true,isCeiling=true)
     input.jump = climbing
     if task.nav.bestDist <= 0 or abs(rise) < task.nav.bestDist - 0.2:
       task.nav.bestDist = abs(rise)
@@ -686,7 +701,7 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif climbing and offset == 1 and rise < 0.65:
       input.yaw = radToDeg(arctan2(view.x-task.nav.targetX,task.nav.targetZ-view.z)).float32
       input.forward = 1
-    elif hypot(dx,dz) > 0.03 and hypot(view.vx,view.vz) < 0.04:
+    elif hypot(dx,dz) > 0.03 and hypot(view.vx,view.vz) < 0.04 and not input.use:
       input.yaw = radToDeg(arctan2(-dx,dz)).float32
       input.forward = 0.25
     return

@@ -218,3 +218,17 @@ block turningLadder:
   action = ActorInput()
   task.stepGoto(actor,action,request)
   doAssert action.forward > 0 and action.jump and not task.finished
+
+block ladderHatch:
+  var
+    actor = ActorView(x:4.5,y:71.1875,z:13.5,onGround:true,ladderBelow:true,
+      hasLook:true,look:(4,71,13),pitch:90,lookBlock:"spruce_trapdoor")
+    task = BotTask(kind:tkGoto,deadlineTick:100,nav:initNav(4.5,67,13.5,0.35))
+    action: ActorInput
+    request: Option[BotQueryReq]
+  task.stepGoto(actor,action,request)
+  doAssert action.use and not action.mine and task.nav.openedDoors.len == 1
+  task.nav = initNav(4.5,71,14.5,0.35)
+  action = ActorInput()
+  task.stepGoto(actor,action,request)
+  doAssert not action.use
