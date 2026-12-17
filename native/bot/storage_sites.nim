@@ -470,6 +470,53 @@ proc deliveryQuery*(task: BotTask): BotQueryReq =
   if task.deliveryPending: storageScan(task.targetPos)
   else: BotQueryReq(kind:"chestDestinations",payload:"{}")
 
+proc locateInbox*(task: var BotTask, reply: string): bool =
+  ## Require exactly one marked inbox before surveying the surrounding storage room.
+  task.chests.setLen(0)
+  var inbox: Option[BlockPos]
+  try:
+    let doc = parseJson(reply)
+    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return false
+    for c in doc["chests"]:
+      for key in ["x","y","z"]:
+        if c{key}.isNil or c[key].kind != JInt: return false
+      if c{"labels"}.isNil or c["labels"].kind != JArray: return false
+      if c["labels"].len != 1: continue
+      let
+        p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
+        label = c["labels"][0].getStr
+      if label == "Dropoff":
+        if inbox.isSome: return false
+        inbox = some(p)
+      task.chests.add ChestInfo(pos:p,labels: @[label])
+  except JsonParsingError:
+    return false
+  if inbox.isNone: return false
+  task.targetPos = inbox.get
+  true
+
+proc sharedIngredients*(stock, labels, region: string): string =
+  ## A category label outside the shared room does not authorize borrowing.
+  ## Keep the bridge's inventory exclusions and never draw from an inbox or vault.
+  result = """{"ok":true,"chests":[]}"""
+  var room: BotTask
+  if not room.locateInbox(labels) or not room.sharedRows(region): return
+  try:
+    let doc = parseJson(stock)
+    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return
+    let allowed = newJArray()
+    for c in doc["chests"]:
+      for key in ["x","y","z"]:
+        if c{key}.isNil or c[key].kind != JInt: return
+      let p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
+      for row in room.chests:
+        if row.pos == p and not row.isDropoffChest and not row.isVaultChest:
+          allowed.add c
+          break
+    doc["chests"] = allowed
+    result = $doc
+  except JsonParsingError: discard
+
 proc deliveryReady*(task: var BotTask, view: ActorView, kind, reply, item: string): bool =
   ## Return false only while waiting for the follow-up room survey.
   task.targetChest = none(BlockPos)
@@ -478,26 +525,5 @@ proc deliveryReady*(task: var BotTask, view: ActorView, kind, reply, item: strin
     if kind == "region" and task.sharedRows(reply):
       task.targetChest = outputChest(task.chests,item,view)
     return true
-  task.chests.setLen(0)
-  var inbox: Option[BlockPos]
-  if kind != "chestDestinations" or item == "": return true
-  try:
-    let doc = parseJson(reply)
-    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return true
-    for c in doc["chests"]:
-      for key in ["x","y","z"]:
-        if c{key}.isNil or c[key].kind != JInt: return true
-      if c{"labels"}.isNil or c["labels"].kind != JArray: return true
-      if c["labels"].len != 1: continue
-      let
-        p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
-        label = c["labels"][0].getStr
-      if label == "Dropoff":
-        if inbox.isSome: return true
-        inbox = some(p)
-      task.chests.add ChestInfo(pos:p,labels: @[label])
-  except JsonParsingError:
-    return true
-  if inbox.isNone: return true
-  task.targetPos = inbox.get
+  if kind != "chestDestinations" or item == "" or not task.locateInbox(reply): return true
   task.deliveryPending = true

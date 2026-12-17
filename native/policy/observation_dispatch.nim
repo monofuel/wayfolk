@@ -4,7 +4,7 @@ import
   std/[json, locks, monotimes, options, sequtils, tables],
   jsony,
   ../[chattools, game_actions, observations, policy_state],
-  ../bot/runner,
+  ../bot/[runner, storage_sites],
   ../observations/outcomes,
   ./[actors, game_view, logging, mine_memory, query_answers, world_queries]
 
@@ -172,6 +172,26 @@ proc recordDoors(folk: Folk, results: string) =
   except JsonParsingError:
     log("Door survey unavailable. Kept the previous base boundary.")
 
+proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
+  ## Hold the task at its supply step while matching available stacks to the
+  ## confirmed room. A failed survey leaves only carried materials available.
+  var room: BotTask
+  if pending.destinations.len > 0:
+    folk.task.handleTaskReply(folk.lastView,id,
+      sharedIngredients(pending.stock,pending.destinations,reply))
+    return
+  let first = pending.stock.len == 0
+  if reply.len > 0 and (first or room.locateInbox(reply)):
+    let q = if first: BotQueryReq(kind:"chestDestinations",payload:"{}")
+            else: storageScan(room.targetPos)
+    let next = enqueueBotQuery(folk.name,q.kind,q.payload)
+    if next > 0:
+      outstanding[next].stock = if first: reply else: pending.stock
+      if not first: outstanding[next].destinations = reply
+      folk.task.waitingQueryId = next
+      return
+  folk.task.handleTaskReply(folk.lastView,id,"""{"ok":true,"chests":[]}""")
+
 proc queryResult*(id: int, folkName, results: string) =
   ## Route Java's world-query reply to either Nim's bot task, an LLM observation, or Lua.
   let awaiting = outstanding.getOrDefault(id)
@@ -183,6 +203,11 @@ proc queryResult*(id: int, folkName, results: string) =
     folk.recordDoors(results)
     return
   if awaiting.forBotTask:
+    if id != folk.task.waitingQueryId: return
+    # Upkeep already verifies physical pairs and the aisle before sorting.
+    if folk.task.waitingQueryKind == "craftIngredients" and folk.task.kind != tkBaseUpkeep:
+      folk.supplyReply(id,awaiting,results)
+      return
     handleTaskReply(folk.task, folk.lastView, id, results)
     return
   if id in chatQueryIds:

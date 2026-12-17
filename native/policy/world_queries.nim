@@ -13,6 +13,7 @@ type
     folk*: string
     response*: WorldReplyKind
     forBotTask*: bool
+    stock*, destinations*: string  ## Pending ingredients until the shared aisle is verified.
 
 var
   worldRequests*: seq[QueryReq]
