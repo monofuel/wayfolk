@@ -413,6 +413,15 @@ proc entryQuery*(task: BotTask): BotQueryReq =
       p = task.entryPoint(1)
       req = %*{"streetFrom":{"x":h.x,"y":h.y,"z":h.z},
         "x":p.x.float+0.5,"targetY":p.y,"z":p.z.float+0.5,"radius":0.2}
+    # Prove the exterior approach without exiting through a window or back door.
+    let
+      x0 = task.origin.x
+      z0 = task.origin.z
+      x1 = x0+task.blueprint.width-1
+      z1 = z0+task.blueprint.depth-1
+    if (p.x notin x0..x1 or p.z notin z0..z1) and
+        (h.x notin x0..x1 or h.z notin z0..z1):
+      req["avoid"] = %*{"x0":x0,"z0":z0,"x1":x1,"z1":z1}
     return BotQueryReq(kind:"path", payload: $req)
   let p = task.entryPoint(if task.buildPhase == bsReadLight: -1 else: 0)
   if task.buildPhase == bsReadLight:

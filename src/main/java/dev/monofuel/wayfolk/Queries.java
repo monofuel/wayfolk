@@ -195,9 +195,10 @@ public final class Queries {
             double x=args.get("x").getAsDouble(), z=args.get("z").getAsDouble();
             double radius=args.get("radius").getAsDouble();
             double targetY=args.has("targetY")?args.get("targetY").getAsDouble():folk.getY();
+            boolean street = args.has("streetFrom");
             if(!Double.isFinite(x) || !Double.isFinite(z) || !Double.isFinite(radius) || radius<0.1 || radius>5
-                || Math.abs(x-folk.getX())>48 || Math.abs(z-folk.getZ())>48
-                || !Double.isFinite(targetY) || Math.abs(targetY-folk.getY())>12)
+                || (!street && (Math.abs(x-folk.getX())>48 || Math.abs(z-folk.getZ())>48))
+                || !Double.isFinite(targetY) || (!street && Math.abs(targetY-folk.getY())>12))
                 throw new IllegalArgumentException("walking target is outside the bounded search");
             var level=folk.serverLevel();
             // A non-spawned vanilla navigation context supplies player-sized geometry.
@@ -207,12 +208,11 @@ public final class Queries {
                     return net.minecraft.world.entity.EntityDimensions.fixed(0.6F,1.8F);
                 }
             };
-            boolean street = args.has("streetFrom");
             BlockPos origin = folk.blockPosition();
             if (street) {
                 var from = args.getAsJsonObject("streetFrom");
                 origin = new BlockPos(from.get("x").getAsInt(), from.get("y").getAsInt(), from.get("z").getAsInt());
-                if (!args.has("targetY") || radius > 0.5 || !origin.closerThan(folk.blockPosition(), 64)
+                if (!args.has("targetY") || radius > 0.5 || !origin.closerThan(folk.blockPosition(), 64) || !BlockPos.containing(x,targetY,z).closerThan(folk.blockPosition(), 64)
                         || Math.hypot(origin.getX()+0.5-x, origin.getZ()+0.5-z) > 60
                         || Math.abs(origin.getY()-targetY) > 12 || !level.hasChunkAt(origin))
                     throw new IllegalArgumentException("street outside loaded survey");
@@ -226,7 +226,7 @@ public final class Queries {
             JsonObject support=args.has("avoidSupport")?args.getAsJsonObject("avoidSupport"):null;
             BlockPos excludedFeet=support==null?null:new BlockPos(support.get("x").getAsInt(),support.get("y").getAsInt()+1,support.get("z").getAsInt());
             var evaluator=new net.minecraft.world.level.pathfinder.WalkNodeEvaluator() {
-                private final java.util.Map<BlockPos,Boolean> streetCells = new java.util.HashMap<>();
+                private final java.util.Map<BlockPos,Boolean> streetCells = street ? new java.util.HashMap<>() : null;
                 @Override public int getNeighbors(net.minecraft.world.level.pathfinder.Node[] neighbors,
                     net.minecraft.world.level.pathfinder.Node from) {
                     int count=super.getNeighbors(neighbors,from), kept=0;
