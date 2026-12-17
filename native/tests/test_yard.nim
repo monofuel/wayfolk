@@ -159,6 +159,16 @@ block ladderFoot:
   doAssert t.lightSpots == @[(3,65,49)]
   doAssert t.roadCells == @[(3,66,48),(3,65,49)]
 
+for lid in ["spruce_trapdoor", "iron_trapdoor", "stone"]:
+  var t = BotTask(tidyCenter:(4,67,13),tidyRadius:4,buildingKind:"ascent",goalY:71)
+  t.tidyBlocks[(4,66,13)] = "stone"
+  for y in 67..70: t.tidyBlocks[(4,y,13)] = "ladder"
+  t.tidyBlocks[(4,71,13)] = lid
+  t.tidyBlocks[(4,70,14)] = "grass_block"
+  t.planCavityLights()
+  if lid == "spruce_trapdoor": doAssert t.roadCells == @[(4,71,14)]
+  else: doAssert t.roadCells.len == 0
+
 block marker:
   var task = basin()
   task.tidyTileIdx = 8

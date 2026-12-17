@@ -603,7 +603,16 @@ local function dispatchIdleChoice(choice, args, tableScan)
   if not choice or choice == "" or choice == "rest" then
     recordIdleChoice("rest")
     idleLastActivityTick = tick
-    -- Gentle relaxed stroll near base home when resting.
+    -- A stroll from a mine landing can follow a tunnel far below the yard.
+    local home = cfg.home
+    if home and home.y and me.y and me.y < home.y - 2 then
+      if home.x and home.z and not me.inWater and not me.nonOverworld and
+          tick >= (cfg.failedUntil.return_up or 0) then
+        returnHomeHops, idleCurrentChoice, idleTaskActive = 1, "return_up", true
+        bot.goto_pos(home.x, home.y, home.z, 0.18, true)
+      end
+      return
+    end
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local dx = ((tick * 3) % 11) - 5
       local dz = ((math.floor(tick / 5) * 3) % 11) - 5

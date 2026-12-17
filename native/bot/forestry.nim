@@ -232,7 +232,14 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.trunkCells = trunk
       task.trunkIdx = 0
       task.stumpPos = if rooted: some(stand) else: none(BlockPos)
-      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, if rooted: 2.6 else: 0.2)
+      # A low crown two blocks out stops the player's centre at 2.8.
+      # Start the existing aimed leaf clearing there, before navigation stalls.
+      var radius = if rooted: 2.6 else: 0.2
+      if rooted:
+        for (dx,dz) in [(2,0),(-2,0),(0,2),(0,-2)]:
+          if isLeaves(blocks.getOrDefault((stand.x+dx,stand.y+1,stand.z+dz))):
+            radius = 2.95
+      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, radius)
       task.status = &"walking to tree at {base.x} {base.y} {base.z}"
       task.forestPhase = fsWalk
   of "chestDestinations":

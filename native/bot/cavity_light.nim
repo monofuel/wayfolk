@@ -64,8 +64,11 @@ proc planCavityLights*(task: var BotTask) =
     for (dx,dz) in Directions:
       if ascending and task.tidyBlocks.getOrDefault(p) == "ladder":
         for h in p.y+1..c.y+10:
-          if task.tidyBlocks.getOrDefault((p.x,h-1,p.z)) != "ladder" or
-              not passable(task.tidyBlocks.getOrDefault((p.x,h+1,p.z))): break
+          if task.tidyBlocks.getOrDefault((p.x,h-1,p.z)) != "ladder": break
+          let tread = task.tidyBlocks.getOrDefault((p.x,h,p.z))
+          if not (passable(tread) or tread.isWoodenTrapdoor): break
+          # The hatch above the last rung opens at the exit, one level later.
+          if not passable(task.tidyBlocks.getOrDefault((p.x,h+1,p.z))): continue
           let exit: BlockPos = (p.x+dx,h,p.z+dz)
           if exit notin seen and task.walkable(exit):
             parent[exit] = p
