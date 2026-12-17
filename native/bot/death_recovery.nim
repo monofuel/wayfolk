@@ -695,7 +695,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
-      let valuable = isSalvageValuable(d.item)
+      # Salvage the cargo before chasing bounced containers or loose masonry.
+      let valuable = isSalvageValuable(d.item) and d.item notin ["chest","barrel","trapped_chest"]
       if dp in task.clearCells:
         if valuable: ignoredValuable = true
         continue
@@ -706,7 +707,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       let bias =
         if valuable: -18.0
-        elif d.item.endsWith("_planks") or d.item.endsWith("_log"): -4.0
+        elif d.item in ["chest","barrel"] or d.item.endsWith("_planks") or d.item.endsWith("_log"): -4.0
         else: 2.0
       if dist <= 18 and dist + bias < bestD:
         bestD = dist + bias
@@ -765,7 +766,8 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         task.nav.radius = 0
       return
     # If combat kiting pulled us away from the blast site, walk back to salvageCenter to catch remaining drops.
-    if task.salvageCenter.isSome and task.pickupTicks < 200:
+    if task.salvageCenter.isSome and task.pickupTicks < 200 and
+        (hasValuableLeft or totalCarriedItems(view) <= task.deathStartInvCount):
       let sc = task.salvageCenter.get()
       let dCenter = dist2(view.x, view.z, sc.x.float64 + 0.5, sc.z.float64 + 0.5)
       if dCenter > 5.0:

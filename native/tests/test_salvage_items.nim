@@ -25,3 +25,14 @@ doAssert t.targetPos == (6,0,0)
 t.clearCells = @[(6,0,0)]
 t.stepSalvageDrops(v,input,query,initTable[string,int32]())
 doAssert t.clearCells.len == 0 and t.salvagePhase == svSweep
+
+# A dropped container far behind the actor must not delay storing the recovered contents.
+t.startSalvageDrops(ActorView())
+t.salvageCenter = some((0,0,0))
+t.pickupTicks = 60
+v.x = 8
+v.drops = @[DropInfo(x:0,item:"chest",count:1)]
+v.inventory = @[InvItem(item:"diamond",count:8)]
+t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+doAssert t.salvagePhase == svFindChest
+doAssert t.salvageItems == @["diamond"]
