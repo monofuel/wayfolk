@@ -278,6 +278,7 @@ type
     roadCenter*, roadStart*: BlockPos
     roadReturn*, roadRetried*: bool
     roadHeight*: float64
+    roadDoor*: Option[BlockPos]
     farmWaterPlaced*: bool
     farmWaterSource*: BlockPos
     farmTorchCells*: seq[BlockPos]
