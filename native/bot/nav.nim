@@ -410,7 +410,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # A jump under a lintel pins the actor against the jamb. Recover along
   # the center of the doorway while crossing on level ground.
   var aligningDoor = false
-  if view.nearWoodDoor.isSome and not crossingIronDoor and not view.inWater and
+  if view.nearWoodDoor.isSome and not view.hasAdjacentPressurePlate(view.nearWoodDoor.get) and
+      not crossingIronDoor and not view.inWater and
       abs(ty-view.y) < 0.4 and (view.blocked or nav.stuckTicks >= 2):
     let
       door = view.nearWoodDoor.get
@@ -527,8 +528,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       let dDoor = dist3(view.x, view.y + EyeHeight, view.z,
         view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5)
       if dDoor <= 2.6:
-        # If a pressure plate sits directly adjacent, let walking onto the plate open it unless genuinely stuck.
-        if not hasAdjacentPressurePlate(view, view.look) or nav.stuckTicks >= 8:
+        # A manually toggled leaf can stay open after power falls.
+        if not hasAdjacentPressurePlate(view, view.look):
           # Preserve the already-locked-on ray that hits the door leaf; aiming at block center (+0.5)
           # can spin 180 degrees away when pressed against a far-edge door leaf inside the door cell.
           input.yaw = view.yaw

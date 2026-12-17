@@ -314,6 +314,12 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
   of fmBed, fmRim:
     outQuery = some(task.bedQuery())
   of fmScan:
+    # A single player seedling is not a shared farm. Keep the small-garden
+    # fallback for an explicit request, never for the recurring crop watch.
+    if task.farmBed.isNone and (task.farmSilent or task.replyRecipient.len == 0):
+      task.finished = true
+      task.message = "No marked crop bed found. Left scattered plants alone."
+      return
     if task.mineScanIdx >= CropBlockTypes.len:
       if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
       else: finishFarming(task, view)

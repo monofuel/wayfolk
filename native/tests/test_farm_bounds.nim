@@ -50,6 +50,11 @@ t.handleFarmReply(view,"findBlocks","""{"rows":[{"x":9,"y":63,"z":0}]}""")
 doAssert t.farmPhase == fmScan and t.farmBed.isNone
 t.handleFarmReply(view,"findBlocks","""{"rows":[{"x":9,"y":64,"z":0}]}""")
 doAssert t.candidates == @[(9,64,0)]
+startFarming(t,view,silent=true)
+t.handleFarmReply(view,"findBlocks","""{"rows":[{"x":9,"y":63,"z":0}]}""")
+q = none(BotQueryReq)
+t.stepFarming(view,input,q)
+doAssert t.finished and not t.ok and q.isNone
 startFarming(t,view)
 t.handleFarmReply(view,"findBlocks","")
 doAssert t.finished and not t.ok
