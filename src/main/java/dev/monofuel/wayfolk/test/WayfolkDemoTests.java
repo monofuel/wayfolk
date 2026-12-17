@@ -103,7 +103,7 @@ public final class WayfolkDemoTests {
     }
 
     @GameTest(template = "empty16", timeoutTicks = 600)
-    public static void bareHandTreeHarvestIntoUnlabeledChest(GameTestHelper helper) {
+    public static void bareHandTreeHarvestKeepsLogsWhenOnlyChestIsUnverified(GameTestHelper helper) {
         var level = helper.getLevel();
         long prevTime = level.getDayTime();
         level.setDayTime(1000L);
@@ -175,8 +175,9 @@ public final class WayfolkDemoTests {
                 helper.fail("bot with no axe failed to chop any trunk logs by hand; task=" + taskState);
                 return;
             }
-            if (logsInChest <= 0) {
-                helper.fail("expected logs deposited into ordinary unlabeled chest, got chest=" + logsInChest
+            // Nearby alone is not evidence that this chest belongs to the settlement.
+            if (logsInChest != 0 || logsCarried != 4 || remainingStanding != 0) {
+                helper.fail("expected all four logs retained and the unverified chest untouched, got chest=" + logsInChest
                     + " carried=" + logsCarried + " remaining=" + remainingStanding + " task=" + taskState);
                 return;
             }

@@ -173,3 +173,13 @@ block deckSection:
   var t: BotTask
   doAssert t.restoreBuilding(view, (-44,63,-335), "pier_workshop", "oak", "cobblestone", "", 2)
   doAssert (-48,48,-336) in t.buildTiles and (-48,64,-336) in t.buildTiles
+
+block failedLowerCourse:
+  var t = start()
+  t.buildPhase = bsPlaceBlock
+  t.placeRetries = 2
+  t.handleBuildReply(view,"interact","""{"ok":false}""")
+  doAssert t.buildPhase == bsVerifyBuild and t.placeIdx == 0
+  t.reviewReply(view,Door)
+  t.reviewReply(view,"")
+  doAssert t.finished and not t.ok and "cobblestone" in t.message

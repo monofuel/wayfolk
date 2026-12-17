@@ -144,6 +144,12 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     let
       p = task.world(cell)
       got = task.siteBlocks.getOrDefault(p,"air")
+    # Existing timber towers can retain their brick trim and wooden slit inserts.
+    if task.restoring and task.buildingKind == "watchtower" and
+        ((cell.item == "cobblestone" and cell.dy in 1..3 and got == "stone_bricks") or
+        (cell.item.endsWith("_fence") and got.endsWith("_fence") and got != "nether_brick_fence")):
+      inc matched
+      continue
     if task.restoring and task.buildingKind == "stone_storage_hall" and
         cell.item.endsWith("_fence") and got in ["stone_bricks", "cobblestone", "glass"]:
       inc matched
@@ -165,7 +171,11 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     if got != "air":
       task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
       return
-    if view.countCarried(cell.item) > 0: repairs.add cell
+    if view.countCarried(cell.item) > 0:
+      repairs.add cell
+    elif cell.item != "torch":
+      task.stopBuild(&"Need {cell.item} at {p.x},{p.y},{p.z} before continuing.")
+      return
   if task.restoring and matched*4 < task.buildPlan.len*3:
     task.stopBuild("Too few matching blocks to safely identify this structure.")
     return

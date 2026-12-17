@@ -523,8 +523,8 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     else:
       inc task.placeRetries
       if task.placeRetries >= 3:
-        inc task.placeIdx
-        task.placeRetries = 0
+        task.beginReview()
+        return
       else:
         # Force a closer reposition instead of retrying from an out-of-reach spot.
         task.nav.radius = 0
@@ -767,12 +767,9 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.buildPhase = bsPlaceWalk
 
   of bsPlaceWalk:
-    # Skip any blueprint cell for which we don't carry the material (e.g. optional torch/furnace).
-    while task.placeIdx < task.blueprint.cells.len:
-      let cell = task.blueprint.cells[task.placeIdx]
-      if view.countCarried(cell.item) > 0: break
-      inc task.placeIdx
-    if task.placeIdx >= task.blueprint.cells.len:
+    # Check the actual lower layer before continuing past a failed placement.
+    if task.placeIdx >= task.blueprint.cells.len or
+        view.countCarried(task.blueprint.cells[task.placeIdx].item) == 0:
       task.beginReview()
       return
     let cell = task.blueprint.cells[task.placeIdx]
@@ -810,17 +807,17 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       elif mustStepOut or feetInside:
         inc task.placeRetries
         if task.placeRetries >= 4:
-          inc task.placeIdx
-          task.placeRetries = 0
+          task.beginReview()
+          return
         else:
           task.nav = initNav(stand.x, stand.y, stand.z, 0.5)
       else:
         # Still out of reach from stand — increment placeRetries so goalX/goalZ switches cleanly to (wx, wz)
-        # without ping-ponging back to stand, and skip after 3 attempts if permanently out of vertical reach.
+        # without ping-ponging back to stand, and review after 3 attempts if permanently out of vertical reach.
         inc task.placeRetries
         if task.placeRetries >= 3:
-          inc task.placeIdx
-          task.placeRetries = 0
+          task.beginReview()
+          return
         else:
           task.nav = initNav(wx, stand.y, wz, 1.5)
     elif task.nav.failed:
@@ -839,8 +836,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
             else:
               &"Couldn't reach the build site for {task.buildingKind}."
             return
-        inc task.placeIdx
-        task.placeRetries = 0
+        task.beginReview()
 
   of bsPlaceBlock:
     if task.placeIdx >= task.blueprint.cells.len:
