@@ -182,6 +182,13 @@ memory.set("basePlan", {mineSteps={{4,36,0},{3,35,0},{2,34,0},{1,33,0},{0,32,0}}
 tick = tick + 120
 update()
 assertLastCall("goto_pos", function(a) assert(a[1] == 4.5 and a[2] == 36) end)
+-- The last landing can be just five blocks below the street but still underground.
+on_task_done("tkGoto", true, "")
+me.y = 66
+_TEST_CLEAR()
+on_task_done("tkGoto", true, "")
+assertLastCall("goto_pos", function(a) assert(a[2] == 71 and a[5] == true) end)
+me.y = 32
 memory.set("basePlan", nil)
 me.nearStructure = false
 me.inPit = true

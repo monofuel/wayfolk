@@ -2289,7 +2289,8 @@ function on_task_done(kind, ok, message)
     -- Keep the route bounded even when the navigator keeps changing X/Z.
     local home = getIdleCfg().home
     if type(home) == "table" and home.x and home.y and home.z and me.y
-        and me.y < home.y - 6 and not me.inWater and not me.nonOverworld then
+        and (me.y < home.y - 6 or (finishedChoice == "return_up" and me.y < home.y - 0.5))
+        and not me.inWater and not me.nonOverworld then
       if finishedChoice == "return_up" and (not ok or returnHomeHops >= 6) then
         returnHomeHops = 0
         return
