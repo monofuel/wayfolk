@@ -71,23 +71,31 @@ proc planBank(task: var BotTask, y: int) =
   let c = task.tidyCenter
   if c.y != y+1: return
   template at(x,h,z: int): string = task.tidyBlocks.getOrDefault((x,h,z))
-  for x in c.x-3..c.x+3:
-    for z in c.z-3..c.z+3:
+  let r = task.tidyRadius - 1
+  for x in c.x-r..c.x+r:
+    for z in c.z-r..c.z+r:
       if task.mineAccess(x,z) or task.tidyBlocks.protected(x,y,z): continue
       if at(x,y,z) notin ["","snow"] or not open(at(x,y+1,z)) or not open(at(x,y+2,z)): continue
       let floor = if at(x,y-1,z) in ["","snow"]: y-2 else: y-1
       if at(x,floor,z) notin ["grass_block","dirt","stone"] or
           not ground(at(x,floor-1,z)) or not ground(at(x,floor-2,z)): continue
       var banks = 0
+      var landing: BlockPos
       for (dx,dz) in Cardinal:
         let a = x+dx
         let b = z+dz
         if at(a,y,b) in ["grass_block","dirt","dirt_path"] and ground(at(a,y-1,b)) and
-            ground(at(a,floor,b)) and open(at(a,y+1,b)): inc banks
+            ground(at(a,floor,b)) and open(at(a,y+1,b)) and open(at(a,y+2,b)):
+          if banks == 0 or abs(a-c.x)+abs(b-c.z) < abs(landing.x-c.x)+abs(landing.z-c.z):
+            landing = (a,y+1,b)
+          inc banks
         elif at(a,y,b) notin ["","snow"] or not ground(at(a,floor,b)) or
             (floor == y-2 and at(a,y-1,b) notin ["","snow"]): banks = -4
       if banks >= 3:
-        for h in floor+1..y: task.roadCells.add (x,h,z)
+        # Walk only to the surveyed rim. Keep both layers of a column together.
+        for h in floor+1..y:
+          task.roadCells.add (x,h,z)
+          task.surfaceBanks.add landing
 
 proc planTidyHoles*(task: var BotTask) =
   ## Flood outward across each depression. Reject open slopes, shafts, underground
@@ -101,6 +109,7 @@ proc planTidyHoles*(task: var BotTask) =
   task.roadCells.setLen(0)
   task.roadIdx = 0
   if task.buildingKind == "surface":
+    task.surfaceBanks.setLen(0)
     task.planBank(y)
     return
   for x in c.x-r..c.x+r:

@@ -303,6 +303,7 @@ type
     farmGrassDone*: bool
     farmWaterDone*: bool
     tidyCenter*: BlockPos
+    surfaceBanks*: seq[BlockPos]
     tidyRadius*, tidyTileIdx*, tidyFilled*: int
     tidyBlocks*: Table[BlockPos, string]
     tidyLight*: Table[BlockPos, int]

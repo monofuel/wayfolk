@@ -93,6 +93,7 @@ local idleLastHumanChatTick = -99999
 local idleGlanceTick = -999
 local idleTriggerNow = false
 local idleLastStock = {}
+local idleTableQuery
 local idleCurrentChoice = nil
 local returnHomeHops = 0
 local returnHomeRot = 0
@@ -590,7 +591,13 @@ local function recordIdleChoice(choice)
   saveIdleCfg(cfg)
 end
 
-local function dispatchIdleChoice(choice, args)
+local function idleBuilt(kind)
+  if (memory.get("base_milestones") or {})[kind] then return true end
+  for _, lm in ipairs(getLandmarks()) do if lm.kind == kind then return true end end
+  return false
+end
+
+local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
   if not choice or choice == "" or choice == "rest" then
@@ -623,7 +630,7 @@ local function dispatchIdleChoice(choice, args)
     bot.base_upkeep()
     started = true
   elseif choice == "tidy_base" then
-    bot.tidy_base(8, "surface")
+    bot.tidy_base(12, "surface")
     started = true
   elseif choice == "light_base" then
     bot.light_base(args.count or 14)
@@ -705,7 +712,14 @@ local function dispatchIdleChoice(choice, args)
     local obsidianTotal = bot.count("obsidian") + (stock.obsidian or 0)
     local diamondsTotal = bot.count("diamond") + (stock.diamond or 0)
     local enchTables = bot.count("enchanting_table") + (stock.enchanting_table or 0)
-    if bkind == "nether_portal" and obsidianTotal < 10 then
+    if idleBuilt(bkind) or (tableScan and tableScan[1]) then
+      log("idle: already have " .. bkind)
+    elseif bkind == "enchanting_building" and not tableScan then
+      idleTableQuery = query.findBlocks("enchanting_table", 64)
+      return
+    elseif tableScan and not tableScan.complete then
+      log("idle: enchanting table survey incomplete")
+    elseif bkind == "nether_portal" and obsidianTotal < 10 then
       cfg.failedUntil["build_building"] = tick + 6000
       saveIdleCfg(cfg)
       log("idle: skipped build_building(nether_portal) — need 10 obsidian, have " .. tostring(obsidianTotal))
@@ -832,6 +846,18 @@ local function dispatchIdleChoice(choice, args)
     end
   end
 
+  if not started then
+    cfg.failedUntil[choice] = math.max(cfg.failedUntil[choice] or 0, tick + 1200)
+    saveIdleCfg(cfg)
+    if choice ~= "tend_crops" and idleBuilt("farm_9x9") and
+        tick >= (cfg.failedUntil.tend_crops or 0) and tick - (cfg.lastRun.tend_crops or -2400) >= 2400 then
+      return dispatchIdleChoice("tend_crops", {})
+    end
+    if choice ~= "light_base" and bot.count("torch") > 0 and tick >= (cfg.failedUntil.light_base or 0)
+        and tick - (cfg.lastRun.light_base or -3600) >= 3600 then
+      return dispatchIdleChoice("light_base", {})
+    end
+  end
   recordIdleChoice(started and choice or "rest")
   idleLastActivityTick = tick
   if started then
@@ -1116,30 +1142,16 @@ local function startIdleDecision(stock)
     end
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
       if name == "tidy_base" then
-        -- Work from the lip before projects. Never descend for an idle repair.
+        -- Include supported banks beyond the local block grid.
         local home = cfg.home
-        if home and home.y and me.onGround and math.abs(me.y-home.y) < 1.1 and
-            bot.count("dirt") > 0 and (not isNight or worldDifficulty == "peaceful") then
-          local y = math.floor(me.y)-1
-          for x = math.floor(me.x)-3, math.floor(me.x)+3 do
-            for z = math.floor(me.z)-3, math.floor(me.z)+3 do
-              local gap = blocks.world_name(x,y,z)
-              if (gap == "air" or gap == "snow") and blocks.world_name(x,y+1,z) == "air" then
-                local banks = 0
-                for _, d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-                  local floor = blocks.world_name(x+d[1],y,z+d[2])
-                  if floor == "grass_block" or floor == "dirt" or floor == "dirt_path" then banks = banks + 1 end
-                end
-                if banks >= 3 then
-                  cfg.checkedBank = {x=me.x,z=me.z}
-                  cfg.failedUntil.tidy_base = nil
-                  saveIdleCfg(cfg)
-                  dispatchIdleChoice("tidy_base", {})
-                  return
-                end
-              end
-            end
-          end
+        if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
+            and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and bot.count("dirt") > 0
+            and (not isNight or worldDifficulty == "peaceful") then
+          cfg.checkedBank = {x=me.x,z=me.z}
+          cfg.failedUntil.tidy_base = nil
+          saveIdleCfg(cfg)
+          dispatchIdleChoice("tidy_base", {})
+          return
         end
       elseif name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then
         -- An idle supply run must not search for new shafts around the settlement.
@@ -1169,8 +1181,13 @@ local function startIdleDecision(stock)
         if obsidianTotal >= 10 then
           bopts[#bopts + 1] = "nether_portal"
         end
-        offered[name] = "Expand the base with a real survival structure on clear ground: " .. table.concat(bopts, ", ") .. ". Set building to the kind."
-        offeredNonRest = offeredNonRest + 1
+        for i = #bopts, 1, -1 do
+          if idleBuilt(bopts[i]) then table.remove(bopts, i) end
+        end
+        if #bopts > 0 then
+          offered[name] = "Expand the base with a real survival structure on clear ground: " .. table.concat(bopts, ", ") .. ". Set building to the kind."
+          offeredNonRest = offeredNonRest + 1
+        end
       else
         offered[name] = desc
         offeredNonRest = offeredNonRest + 1
@@ -2311,6 +2328,7 @@ function on_task_done(kind, ok, message)
       if type(message) == "string" and (message:find("No changes made", 1, true) or
           message:lower():find("everything looks in good shape", 1, true)) then
         cfg.failedUntil["base_upkeep"] = tick + 6000
+        idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
       end
       saveIdleCfg(cfg)
     end
@@ -2495,6 +2513,13 @@ end
 
 function on_query(id, reply)
   if type(reply) ~= "table" then return end
+  if id == idleTableQuery and id ~= nil then
+    idleTableQuery = nil
+    if getIdleCfg().enabled and not bot.task().active and #bot.queued() == 0 and not me.nonOverworld then
+      dispatchIdleChoice("build_building", {building="enchanting_building"}, reply)
+    end
+    return
+  end
   if idleStockQueryId ~= nil and id == idleStockQueryId then
     idleStockQueryId = nil
     local curTask = bot.task()

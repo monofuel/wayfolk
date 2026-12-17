@@ -117,12 +117,20 @@ proc finishRoadOrFarm(task: var BotTask) =
     return
   task.beginRoadReview()
 
+proc approachBank(task: var BotTask) =
+  ## Stop on supported ground beside the repair, never target the hole itself.
+  let bank = task.surfaceBanks[task.roadIdx]
+  task.nav = initNav(bank.x.float+0.5, bank.y.float, bank.z.float+0.5, 0.6)
+  task.roadPhase = rdWalkCell
+
 proc advanceRoadCell(task: var BotTask, view: ActorView) =
   ## Move to the next road/farm cell or finish when done; gather wild grass seeds mid-farm if we run dry.
   task.mineAttempted = false
   inc task.roadIdx
   if task.roadIdx >= task.roadCells.len:
     finishRoadOrFarm(task)
+  elif task.buildingKind == "surface":
+    task.approachBank()
   elif task.roadIsFarm and totalCarriedSeeds(view) == 0 and not task.farmGrassDone:
     task.status = "gathering more wheat seeds from nearby wild grass"
     task.roadPhase = rdScanGrass
@@ -216,8 +224,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if task.roadCells.len == 0:
         finishRoadOrFarm(task)
       elif task.buildingKind == "surface":
-        # Work from the bank with carried supplies only. Never walk into a cut.
-        task.roadPhase = rdWalkCell
+        task.approachBank()
       else:
         task.status = &"found {task.roadCells.len} stray hole(s); checking chests for dirt/cobblestone"
         task.roadPhase = rdCheckChests
@@ -839,8 +846,15 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let p = task.roadCells[task.roadIdx]
     let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-    if task.buildingKind == "surface" and (d > 3.5 or hypot(d,view.y+1.12-p.y.float) > 4.4):
-      advanceRoadCell(task,view)
+    if task.buildingKind == "surface":
+      let near = d <= 3.5 and hypot(d,view.y+1.12-p.y.float) <= 4.4
+      if view.countCarried("dirt") == 0 or view.y < task.tidyCenter.y.float - 1:
+        finishRoadOrFarm(task)
+      elif near and view.onGround and task.nav.openedDoors.len == 0:
+        task.targetPos = p
+        task.roadPhase = rdTidySupport
+      elif stepNav(view,task.nav,input,outQuery) or task.nav.failed:
+        advanceRoadCell(task,view)
       return
     if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
       if task.kind == tkTidyBase:

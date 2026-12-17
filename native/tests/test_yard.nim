@@ -27,6 +27,11 @@ block surfaceBank:
   task.tidyBlocks.del((2,67,0))
   task.planTidyHoles()
   doAssert task.roadCells == @[(1,69,0),(1,70,0)]
+  task.tidyCenter.x = -3
+  task.tidyRadius = 7
+  task.planTidyHoles()
+  doAssert task.roadCells == @[(1,69,0),(1,70,0)]
+  doAssert task.surfaceBanks == @[(0,71,0),(0,71,0)]
   task.tidyMines.add (2,70,0)
   task.planTidyHoles()
   doAssert task.roadCells.len == 0
