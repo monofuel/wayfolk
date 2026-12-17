@@ -97,7 +97,9 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     of "east": x -= offset
     of "west": x += offset
     else: discard
-  aimAt(view, x, p.y.float64 + 0.5, z, input)
+  # Aim inside even a single eighth-block snow layer, never at its support.
+  let height = if task.targetItem == "snow": 0.0625 else: 0.5
+  aimAt(view, x, p.y.float64 + height, z, input)
   inc task.chopTicks
   if view.hasLook and view.look == p and view.lookBlock == task.targetItem and
       abs(input.pitch - view.pitch) < AlignmentDegrees and abs(input.yaw - view.yaw) < AlignmentDegrees:
