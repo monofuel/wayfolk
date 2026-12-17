@@ -118,11 +118,8 @@ proc isTreeBlock(name: string): bool =
   isTreeTrunk(name) or isSoftFoliage(name)
 
 proc isRoadSurface(name: string): bool =
-  ## Identify common Minecraft road/path/boardwalk surface blocks.
-  name in ["dirt_path", "gravel", "cobblestone", "mossy_cobblestone", "stone_bricks",
-    "cracked_stone_bricks", "mossy_stone_bricks", "coarse_dirt", "polished_andesite",
-    "andesite", "cobbled_deepslate", "deepslate_bricks", "bricks", "mud_bricks",
-    "packed_mud", "smooth_stone", "sandstone"] or name.endsWith("_slab") or name.endsWith("_planks")
+  ## Also avoid potential gravel-track margins in natural terrain.
+  roadTile(name) or name in ["coarse_dirt","andesite"]
 
 proc isOpenRoad(blocks: Table[BlockPos, string], x, y, z: int): bool =
   ## True when (x, y, z) is a road/path surface with 2 blocks of open headroom above it.
@@ -150,6 +147,12 @@ proc groundAt(blocks: Table[BlockPos, string], x, z, ay: int): int =
     if b != "" and not isReplaceable(b) and not isTreeBlock(b):
       return y
 
+iterator siteOrigins(ax, az, width, depth: int): tuple[x,z:int] =
+  ## Keep the checked footprint within the tiled survey.
+  for x in ax-13..ax+13-width:
+    for z in az-13..az+13-depth:
+      yield (x,z)
+
 proc pickFlatClearSite(task: var BotTask, view: ActorView) =
   ## Score candidate footprints and facings around the anchor, avoiding trees/buildings/water
   ## and attaching the entrance to any nearby road (or facing the requesting player).
@@ -168,8 +171,11 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
   # 1-block dead-end alleys and floating slope corners), relaxing slope/margin only when needed.
   for (maxSlope, allowFoliage, margin) in [(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]:
     if foundAny: break
-    for ox in (ax - 13) .. (ax + 13 - baseBp.width):
-      for oz in (az - 13) .. (az + 13 - baseBp.depth):
+    for turn in 0..ord(baseBp.width != baseBp.depth):
+      let
+        w = if turn == 0: baseBp.width else: baseBp.depth
+        d = if turn == 0: baseBp.depth else: baseBp.width
+      for (ox,oz) in siteOrigins(ax,az,w,d):
         var blocked = false
         var minGround = 99999
         var maxGround = -99999
@@ -178,11 +184,11 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
         # never build on or blocking an existing road/slab, and keep a 3-block clearance
         # in front of any existing building's doors/gates so no doorway is ever walled off!
         let checkM = max(margin, 3)
-        for dx in -checkM .. (baseBp.width - 1 + checkM):
+        for dx in -checkM .. (w - 1 + checkM):
           if blocked: break
-          for dz in -checkM .. (baseBp.depth - 1 + checkM):
-            let inside = dx in 0 ..< baseBp.width and dz in 0 ..< baseBp.depth
-            let inMargin = dx in -margin .. (baseBp.width - 1 + margin) and dz in -margin .. (baseBp.depth - 1 + margin)
+          for dz in -checkM .. (d - 1 + checkM):
+            let inside = dx in 0 ..< w and dz in 0 ..< d
+            let inMargin = dx in -margin .. (w - 1 + margin) and dz in -margin .. (d - 1 + margin)
             for y in (ay - 3) .. (ay + 6):
               let b = blocks.getOrDefault((ox + dx, y, oz + dz))
               if b == "": continue
@@ -204,13 +210,13 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
                 break
               if (not inside) and (b.endsWith("_slab") or isOpenRoad(blocks, ox + dx, y, oz + dz)):
                 # Keep a 1-block road clearance around footprints so buildings/walls never block or sit on half-slab roads!
-                if dx in -1 .. baseBp.width and dz in -1 .. baseBp.depth:
+                if dx in -1 .. w and dz in -1 .. d:
                   blocked = true
                   break
         if blocked: continue
 
-        for dx in 0 ..< baseBp.width:
-          for dz in 0 ..< baseBp.depth:
+        for dx in 0 ..< w:
+          for dz in 0 ..< d:
             let gy = groundAt(blocks, ox + dx, oz + dz, ay)
             minGround = min(minGround, gy)
             maxGround = max(maxGround, gy)
@@ -224,14 +230,15 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
         let slope = maxGround - minGround
         if slope > maxSlope: continue
         let originY = maxGround + 1
-        let cx = ox.float64 + baseBp.width.float64 * 0.5
-        let cz = oz.float64 + baseBp.depth.float64 * 0.5
+        let cx = ox.float64 + w.float64 * 0.5
+        let cz = oz.float64 + d.float64 * 0.5
         let dPlayer = dist2(ax.float64, az.float64, cx, cz)
         # Prefer 3..9 blocks from where the player is standing (not right on top of them).
         let distPen = if dPlayer < 3.0: (3.0 - dPlayer) * 10.0 else: dPlayer * 1.2
 
         # Score all 4 entrance orientations (0=N, 1=E, 2=S, 3=W).
         for facing in 0 .. 3:
+          if w != d and facing mod 2 != turn: continue
           let rotBp = rotateBlueprint(baseBp, facing)
           var apronBad = false
           for (adx, adz) in entranceApron(rotBp, facing):
@@ -352,14 +359,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   case task.buildPhase
   of bsPickSite:
-    if not reply.startsWith("error:") and reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len == 4:
-          try:
-            task.siteBlocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
+    if kind != "region" or not readSite(reply,task.siteBlocks):
+      task.stopBuild("Missing footprint survey.")
+      return
     inc task.siteTileIdx
     if task.siteTileIdx >= 4:
       pickFlatClearSite(task, view)
@@ -428,6 +430,18 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     if kind != "region" or not readSite(reply,existing):
       task.stopBuild("Site and support survey unavailable.")
       return
+    for p,b in existing:
+      if p.x-task.origin.x in 0..<task.blueprint.width and
+          p.z-task.origin.z in 0..<task.blueprint.depth and p.y in task.origin.y-1..task.origin.y and
+          (b in ["rail","dirt_path","farmland"] or b.endsWith("_rail") or
+           b.endsWith("_slab") or b.endsWith("_stairs")):
+        var matches = false
+        for cell in task.blueprint.cells:
+          if cell.item == b and (cell.dx,cell.dy,cell.dz) ==
+              (p.x-task.origin.x,p.y-task.origin.y,p.z-task.origin.z): matches = true
+        if matches: continue
+        task.stopBuild(&"Keep {b} clear at {p.x},{p.y},{p.z}.")
+        return
     task.clearCells.setLen(0)
     task.clearIdx = 0
     if task.buildingKind == "fortress_wall":

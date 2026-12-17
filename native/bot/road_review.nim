@@ -57,7 +57,7 @@ proc walkRoad*(task: var BotTask, view: ActorView, input: var ActorInput,
     query = some(BotQueryReq(kind:"interact",payload: $req))
   elif task.roadPhase == rdReadRoad:
     let y = floor(view.y).int
-    query = some(BotQueryReq(kind:"region",payload: &"{p.x - 1},{y - 3},{p.z - 1},{p.x + 1},{y + 3},{p.z + 1}"))
+    query = some(BotQueryReq(kind:"region",payload: &"{p.x - 1},{y - 3},{p.z - 1},{p.x + 1},{y + 4},{p.z + 1}"))
   else:
     let reached = stepNav(view,task.nav,input,query)
     input.sprint = false
@@ -70,6 +70,30 @@ proc walkRoad*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.roadPhase = if task.roadDoor.isSome: rdShutRoadDoor else: rdReadRoad
     else:
       task.pickupTicks = 0
+
+proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool): string =
+  ## Check a measured road cross-section. A pass along the middle alone misses
+  ## the absent slab and the cobble shelf at the west shop.
+  let
+    dx = ord(not alongX)
+    dz = ord(alongX)
+  for lane in -1..1:
+    let
+      x = p.x+dx*lane
+      z = p.z+dz*lane
+    var y = p.y
+    if lane != 0 and not blocks.getOrDefault((x,y,z)).roadTile:
+      if blocks.getOrDefault((x,y+1,z)).roadTile: inc y
+      elif blocks.getOrDefault((x,y-1,z)).roadTile: dec y
+    let tile = blocks.getOrDefault((x,y,z))
+    if y != p.y and tile.endsWith("_slab"):
+      return &"Missing or uneven slab near {p.x},{p.y},{p.z}."
+    if not tile.roadTile and not blocks.getOrDefault((x,y+1,z)).endsWith("rail"):
+      return &"Missing road tile at {x},{y},{z}."
+    for h in y+1..y+3:
+      let b = blocks.getOrDefault((x,h,z))
+      if b in ["","air","snow","grass","vine"] or (h == y+1 and b.endsWith("rail")): continue
+      return &"{b} obstructs the road at {x},{h},{z}."
 
 proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Read back even a successful shovel action. Retry only a bare, supported gap once.
@@ -116,11 +140,23 @@ proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
     else:
       task.roadBlocked(&"Unpaved gap at {ground}.")
     return
-  if surface notin ["cobblestone","cobbled_deepslate","dirt_path","stone_bricks","gravel","bricks"] and
-      not (surface.endsWith("_slab") or surface.endsWith("_stairs") or
-        surface.endsWith("_planks") or feet.endsWith("rail") or door):
+  if not (surface.roadTile or feet.endsWith("rail") or door):
     task.roadBlocked(&"Unverified road surface at {p.x}, {y - 1}, {p.z}.")
     return
+  # A one-wide door and the extra step indoors are not outdoor paving.
+  let
+    a = task.roadStart
+    b = task.roadCenter
+    bend = abs(a.x-b.x)
+    last = bend + abs(a.z-b.z)
+  if not door and i <= last:
+    for alongX in [true,false]:
+      if alongX and (bend == 0 or i > bend): continue
+      if not alongX and (bend == last or i < bend): continue
+      let defect = blocks.roadDefect((p.x,y-1,p.z),alongX)
+      if defect != "":
+        task.roadBlocked(defect)
+        return
   if feet.endsWith("_door"):
     task.roadDoor = some((p.x,y,p.z))
   task.roadHeight = view.y

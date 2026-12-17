@@ -41,7 +41,7 @@ proc wallBase*(task: var BotTask, terrain: Table[BlockPos,string]): seq[Blueprin
   for p,b in terrain:
     if p.x-task.origin.x notin 0..<task.blueprint.width or
         p.z-task.origin.z notin 0..<task.blueprint.depth: continue
-    if b.endsWith("_sign") or b.endsWith("_stairs") or b.endsWith("_rail") or
+    if b.endsWith("_sign") or b.endsWith("_slab") or b.endsWith("_stairs") or b.endsWith("_rail") or
         b in ["rail","ladder","dirt_path","nether_portal","obsidian","farmland"]:
       task.stopBuild(&"Keep existing {b} clear at {p.x},{p.y},{p.z}.")
       return

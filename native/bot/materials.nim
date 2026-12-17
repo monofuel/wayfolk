@@ -7,6 +7,13 @@ const
   SurfaceFill* = ["dirt", "cobblestone", "stone_bricks"]
   TrackFill* = ["cobblestone", "stone_bricks", "dirt"]
 
+proc roadTile*(name: string): bool =
+  ## Visible paving shared by the builder and the on-foot route check.
+  name in ["dirt_path", "gravel", "cobblestone", "mossy_cobblestone", "stone_bricks",
+    "cracked_stone_bricks", "mossy_stone_bricks", "polished_andesite", "cobbled_deepslate",
+    "deepslate_bricks", "bricks", "mud_bricks", "packed_mud", "smooth_stone", "sandstone"] or
+    name.endsWith("_slab") or name.endsWith("_stairs") or name.endsWith("_planks")
+
 proc isBuildingBlock*(name: string): bool =
   ## Detect player-placed structural blocks so forestry, mining, and site selection protect player builds.
   if name == "" or name in ["air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern"]:

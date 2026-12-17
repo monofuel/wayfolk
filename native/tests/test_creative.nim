@@ -4,7 +4,7 @@ import
   std/[json, options, strutils, tables],
   jsony,
   minecraftfacts,
-  bot/[blueprints, builder, crafting, creative, mining, roads, runner, smelting, types, upkeep],
+  bot/[blueprints, builder, crafting, creative, mining, road_review, roads, runner, smelting, types, upkeep],
   voice/speech
 
 block creativeBlueprints:
@@ -188,12 +188,13 @@ block earlySurvivalAndSttPayloads:
   var farmBuild: BotTask
   let farmView = ActorView(tick: 300, name: "Racha", x: 0.5, y: 64.0, z: 0.5)
   startBuild(farmBuild, farmView, "house", none(int), none(int), none(int), "")
-  var farmReply = ""
+  var quadrants: array[4,string]
   for x in -12..12:
     for z in -12..12:
-      if farmReply.len > 0: farmReply.add ';'
-      farmReply.add $x & ",63," & $z & ",farmland"
-  for _ in 0..3:
+      let index = ord(x > 0) + 2*ord(z > 0)
+      if quadrants[index].len > 0: quadrants[index].add ';'
+      quadrants[index].add $x & ",63," & $z & ",farmland"
+  for farmReply in quadrants:
     handleBuildReply(farmBuild, farmView, "region", farmReply)
   doAssert farmBuild.finished and not farmBuild.ok and "crops" in farmBuild.message
 
@@ -305,6 +306,16 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert backFences == 5, "fishing_pier back edge must be fully fenced, got " & $backFences
 
   # 5. Roads are 3 blocks wide with clean corner junctions.
+  var shop = initTable[BlockPos,string]()
+  for x in -19.. -17: shop[(x,71,10)] = "spruce_slab"
+  doAssert shop.roadDefect((-18,71,10),false) == ""
+  shop[(-19,72,10)] = "cobblestone"
+  doAssert "obstructs" in shop.roadDefect((-18,71,10),false)
+  shop.del((-19,72,10))
+  shop.del((-18,71,10))
+  shop[(-18,70,10)] = "spruce_slab"
+  doAssert "Missing" in shop.roadDefect((-18,70,10),false)
+
   let road = buildRoadCells(0, 0, 5, 0, 64)
   var laneNeg, laneZero, lanePos = 0
   for cell in road:
