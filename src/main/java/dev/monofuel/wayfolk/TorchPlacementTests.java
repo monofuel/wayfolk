@@ -101,7 +101,7 @@ public final class TorchPlacementTests {
                     + level.getBrightness(LightLayer.BLOCK,p) + ", stair=" + level.getBlockState(p.below()));
                 return;
             }
-            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,"return bot.mine_resource('coal',1)");
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,"memory.set('idle',{enabled=false,home={x=math.floor(me.x)+64,y=math.floor(me.y),z=math.floor(me.z)}}); return bot.mine_resource('coal',1)");
         });
         helper.runAfterDelay(230, () -> {
             try {

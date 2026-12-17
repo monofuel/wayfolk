@@ -101,7 +101,7 @@ block miningPickaxeAndAscent:
     if step.item == "stone_pickaxe": craftedStonePicks += step.count
   doAssert craftedStonePicks == 2, "expected 2 stone pickaxes queued from 5 sticks, got " & $craftedStonePicks
 
-  # 2. Pickaxe-less underground emergency ascent must NOT abort to mnFindChestOut at Y=52.
+  # An unmarked pit cannot authorize excavation. A saved return remains usable bare-handed.
   let deepView = ActorView(tick: 201, x: -33.3, y: 52.0, z: -349.3, onGround: true)
   var ascTask: BotTask
   startMiningResource(ascTask, deepView, "surface", 1, "")
@@ -109,14 +109,11 @@ block miningPickaxeAndAscent:
   var ascQ: Option[BotQueryReq]
   var emptyItems = initTable[string, int32]()
   stepMiningResource(ascTask, deepView, ascIn, ascQ, emptyItems)
-  doAssert ascTask.mineAscending and ascTask.minePhase == mnShaftCheck,
-    "bare-hand emergency ascent must stay ascending underground"
-  doAssert ascQ.isSome and ascQ.get().kind == "survival"
-  handleMineReply(ascTask, deepView, "survival", """{"blockLight":8}""")
-  ascQ = none(BotQueryReq)
+  doAssert ascTask.finished and not ascTask.ok and not ascIn.mine and ascQ.isNone
+  startMiningResource(ascTask, deepView, "surface", 1, "")
+  ascTask.mineRoute = @[(-36,54,-350),(-35,53,-350),(-34,52,-350)]
   stepMiningResource(ascTask, deepView, ascIn, ascQ, emptyItems)
-  doAssert ascQ.isSome and ascQ.get().kind == "region",
-    "bare-hand emergency ascent must scan the next ascending shaft step"
+  doAssert not ascTask.finished and ascTask.minePhase == mnReturnSurface and not ascIn.mine
 
 block shortHallLanding:
   # Softmax opens the far face from Z -352.5125. Arrival at -353.1394

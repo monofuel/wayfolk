@@ -297,6 +297,9 @@ public final class WayfolkSurvivalSkillsTests {
         if (folk == null) return;
         folk.getInventory().add(new ItemStack(Items.IRON_SHOVEL, 1));
 
+        // The pit is in wilderness. The bot must first try the ordinary route home.
+        helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+            "memory.set('idle',{enabled=true,home={x=math.floor(me.x)+64,y=math.floor(me.y)+2,z=math.floor(me.z)}}); return true"));
         double surfaceY = origin.getY() + 2.0;
         AtomicBoolean escaped = new AtomicBoolean(false);
 

@@ -693,7 +693,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             elif abs(bx - p.x) <= 1 and abs(bz - p.z) <= 1 and
                 (bn.endsWith("_door") or bn.endsWith("_fence_gate")):
               nearDoor = true
-            elif abs(by-floor(view.y).int) <= 2 and (bn == "dirt_path" or bn.endsWith("_slab")):
+            elif abs(by-floor(view.y).int) <= 2 and (bn.endsWith("_slab") or
+                (bn == "dirt_path" and not task.siteBlocks.hasKey((bx,by,bz)))):
               besideRoad = true
           except ValueError:
             discard
@@ -822,6 +823,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       inc task.roadPlaced
+      if task.roadPhase == rdFlattenPath: task.siteBlocks[task.targetPos] = "dirt_path"
       let onEdgeLane = (task.roadIdx mod 3) == 2
       if not task.roadIsFarm and task.roadPhase != rdPlantSeed and onEdgeLane and view.countCarried("torch") > 0 and
           (task.roadPlaced mod TorchRoadStride == 0 or (task.roadPhase == rdPlaceCobble and task.roadTorchesPlaced == 0)):

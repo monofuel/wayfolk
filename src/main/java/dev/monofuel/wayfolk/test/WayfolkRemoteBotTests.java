@@ -91,6 +91,7 @@ public final class WayfolkRemoteBotTests {
                     }
                     continue;
                 }
+                level.setBlock(origin.offset(dx, -2, dz), Blocks.DIRT.defaultBlockState(), 3);
                 level.setBlock(origin.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 for (int dy = 0; dy < 5; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);

@@ -27,7 +27,12 @@ proc guardExcavation*(folk: Folk) =
   ## The bridge casts again after turning. Only swing along the checked ray.
   if not folk.action.mine or folk.task.kind notin {tkMineResource,tkEscapePit}: return
   let v = folk.lastView
-  if not v.hasLook or (not v.nonOverworld and folk.task.mineHome.isNone) or
+  if not v.nonOverworld and folk.task.mineHome.isNone:
+    folk.action.mine = false
+    if v.headInWater: folk.action.jump = true
+    folk.task.blockedMine("No home available to check the dig boundary. Stopped without digging.")
+    return
+  if not v.hasLook or
       folk.task.protectedDig(v.look,v.lookBlock) or
       abs(folk.action.yaw-v.yaw) > 0.1 or abs(folk.action.pitch-v.pitch) > 0.1:
     folk.action.mine = false

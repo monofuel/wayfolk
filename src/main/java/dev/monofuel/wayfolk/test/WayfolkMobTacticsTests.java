@@ -2307,7 +2307,7 @@ public final class WayfolkMobTacticsTests {
         folk.getInventory().add(new ItemStack(Items.COOKED_BEEF, 8));
 
         helper.runAfterDelay(5, () -> {
-            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.mine_resource('coal', 6)");
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "memory.set('idle',{enabled=false,home={x=math.floor(me.x)+64,y=math.floor(me.y),z=math.floor(me.z)}}); return bot.mine_resource('coal', 6)");
         });
 
         final Skeleton[] ambusher = {null};

@@ -75,6 +75,10 @@ public final class WayfolkTownUpkeepTests {
     public static void buildConnectingRoadInSurvival(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 12, 10);
+        // Provide the continuous subgrade required for a road over the empty template.
+        for (int x = 1; x <= 10; x++) for (int z = 3; z <= 5; z++) {
+            helper.getLevel().setBlock(origin.offset(x, -2, z), Blocks.DIRT.defaultBlockState(), 3);
+        }
         // Place a protected oak plank block right next to the path to confirm preservation.
         BlockPos houseBlock = origin.offset(4, 0, 2);
         helper.getLevel().setBlock(houseBlock, Blocks.OAK_PLANKS.defaultBlockState(), 3);

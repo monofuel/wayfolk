@@ -148,7 +148,9 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     var sawLeaves = false
     var nearBuilding = false
     for pos,name in blocks:
-      if isBuildingBlock(name) or name.endsWith("rail") or name in ["farmland","nether_portal","obsidian"]:
+      # Guard the tree and its footing, not an unrelated ceiling above its crown.
+      if pos.y <= base.y + 5 and (isBuildingBlock(name) or name.endsWith("rail") or
+          name in ["farmland","nether_portal","obsidian"]):
         nearBuilding = true
     for dy in 0..8:
       for dx in -2..2:
