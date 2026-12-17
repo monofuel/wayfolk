@@ -181,7 +181,7 @@ block inaccessible:
   # A closer Wood chest outside the hall must not receive logs or carried stock.
   var
     tree: BotTask
-    carrier = ActorView(x:3.5,y:65,z:2.5, inventory: @[InvItem(item:"oak_log",count:4)])
+    carrier = ActorView(onGround:true,x:3.5,y:65,z:2.5, inventory: @[InvItem(item:"oak_log",count:4)])
     transfer: Option[BotQueryReq]
   tree.startForestry(carrier,2,"oak","","")
   carrier.inventory[0].count += 2
@@ -204,7 +204,7 @@ block inaccessible:
   craft.handleCraftReply(carrier,"chestDestinations",labels)
   craft.handleCraftReply(carrier,"region",rows.join(";"))
   doAssert craft.targetChest == some((1,65,2))
-  var maker = ActorView(x:0.5,y:65,z:2.5, inventory: @[InvItem(item:"oak_sign",count:7)])
+  var maker = ActorView(onGround:true,x:0.5,y:65,z:2.5, inventory: @[InvItem(item:"oak_sign",count:7)])
   craft.stepCrafting(maker,input,transfer,initTable[string,int32]())
   doAssert craft.craftPhase == cfDepositOut
   craft.stepCrafting(maker,input,transfer,initTable[string,int32]())
@@ -267,3 +267,17 @@ block floodedStump:
   tree.stepForestry(view,controls,scan)
   doAssert scan.get.kind == "findBlocks"
   doAssert parseJson(scan.get.payload)["after"].getStr == "-73,62,-343"
+
+block aisleLanding:
+  let tools: BlockPos = (-16,67,-348)
+  var
+    task = BotTask(chests: @[ChestInfo(pos: tools, aisle: some((-16,67,-349)))])
+    actor = ActorView(x: -15.75,y:67.7966,z: -348.598,vy: -0.08)
+    input: ActorInput
+    request: Option[BotQueryReq]
+  doAssert not task.stepToChest(tools,actor,input,request) and not task.nav.failed
+  actor.onGround = true
+  actor.y = 67
+  doAssert task.stepToChest(tools,actor,input,request)
+  actor.y = 68
+  doAssert not task.stepToChest(tools,actor,input,request) and task.nav.failed

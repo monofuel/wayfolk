@@ -393,8 +393,10 @@ proc stepToChest*(task: var BotTask, p: BlockPos, view: ActorView,
     if c.pos != p or c.aisle.isNone: continue
     let a = c.aisle.get
     if task.nav.targetX != a.x.float+0.5 or task.nav.targetZ != a.z.float+0.5:
-      task.nav = initNav(a.x.float+0.5,a.y.float,a.z.float+0.5,0.45)
+      task.nav = initNav(a.x.float+0.5,a.y.float,a.z.float+0.5,0.30)
     if not view.stepNav(task.nav,input,query): return false
+    # Crossing the lid can put the center inside the aisle before the feet land.
+    if not view.onGround: return false
     if abs(view.y-a.y.float) > 0.2:
       task.nav.failed = true
       return false
