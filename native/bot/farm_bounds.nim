@@ -61,7 +61,7 @@ proc bedQuery*(task: BotTask): BotQueryReq =
   ## Only query the neighborhood of the densest planted area.
   if task.farmPhase == fmRim:
     let c = task.roadCenter
-    return BotQueryReq(kind:"region",payload: &"{c.x-7},{c.y-3},{c.z-7},{c.x+7},{c.y+2},{c.z+7}")
+    return BotQueryReq(kind:"region",payload: &"{c.x-7},{c.y-4},{c.z-7},{c.x+7},{c.y+2},{c.z+7}")
   result = BotQueryReq(kind:"findBlocks",payload:"farmland",radius:32)
   if task.candidates.len > 0:
     let p = task.candidates[^1]
@@ -108,6 +108,23 @@ proc farmSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
     "sand","gravel","clay","sandstone","bedrock","cobbled_deepslate","andesite","granite","diorite"]
   if below in solid or below.endsWith("_planks"): return true
   below == "water" and blocks.getOrDefault((p.x,p.y-1,p.z)) in solid
+
+proc plantingSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
+  ## Till an existing roof across a one-wide lit passage without filling it.
+  ## Excavating an irrigation basin still requires direct support.
+  if blocks.farmSupport(crop): return true
+  let (x,y,z) = crop
+  if blocks.getOrDefault((x,y-1,z)) notin ["farmland","dirt","grass_block"] or
+      blocks.getOrDefault((x,y-2,z)) notin ["","air","vine"]: return false
+  for (dx,dz) in [(1,0),(0,1)]:
+    if blocks.getOrDefault((x-dz,y-2,z-dx)) notin ["dirt","stone","cobblestone"] or
+        blocks.getOrDefault((x+dz,y-2,z+dx)) notin ["dirt","stone","cobblestone"]: continue
+    for sign in [-1,0,1]:
+      let (a,b) = (x+dx*sign,z+dz*sign)
+      if blocks.getOrDefault((a,y-1,b)) == "farmland" and
+          blocks.getOrDefault((a,y-2,b)) in ["","air","vine"] and
+          blocks.getOrDefault((a,y-3,b)) in ["","air","vine"] and
+          blocks.getOrDefault((a,y-4,b)) in ["torch","wall_torch"]: return true
 
 proc basinPhase*(task: var BotTask, reply: string, hasDirt = false): RoadPhase =
   ## Cut just the center soil. A hole below or at either side would drain the bed.

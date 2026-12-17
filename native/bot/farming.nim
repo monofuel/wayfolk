@@ -204,7 +204,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           current.farmSurveyBlocks.getOrDefault(p) != "" or
           current.farmSurveyBlocks.getOrDefault(soil) notin ["dirt","grass_block"] or
           (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland") or
-          not current.farmSurveyBlocks.farmSupport(p) or view.findCarriedHoe() < 0 or
+          not current.farmSurveyBlocks.plantingSupport(p) or view.findCarriedHoe() < 0 or
           view.countCarried(seedForCrop(crop)) == 0:
         task.finished = true
         task.message = &"Crop missing at {p}. Could not safely replant."

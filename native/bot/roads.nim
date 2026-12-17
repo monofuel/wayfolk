@@ -521,6 +521,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       finishRoadOrFarm(task)
       return
     let p = task.roadCells[task.roadIdx]
+    var support: Table[BlockPos,string]
     var colBlocks = initTable[int, string]()
     var nearDoor, besideRoad = false
     if not reply.startsWith("error:"):
@@ -532,6 +533,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let by = parseInt(parts[1])
             let bz = parseInt(parts[2])
             let bn = parts[3]
+            if task.roadIsFarm: support[(bx,by,bz)] = bn
             if bx == p.x and bz == p.z:
               colBlocks[by] = bn
             elif abs(bx - p.x) <= 1 and abs(bz - p.z) <= 1 and
@@ -559,14 +561,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let above = colBlocks.getOrDefault(groundY + 1)
     if task.roadIsFarm:
       let farmY = task.roadCenter.y - 1
-      # Do not uncover a void or convert a covered shaft into cultivated soil.
-      if task.farmBed.isSome:
-        var support: Table[BlockPos,string]
-        for y in farmY-2..farmY-1:
-          support[(p.x,y,p.z)] = colBlocks.getOrDefault(y)
-        if not support.farmSupport((p.x,farmY+1,p.z)):
-          advanceRoadCell(task,view)
-          return
+      if task.farmBed.isSome and not support.plantingSupport((p.x,farmY+1,p.z)):
+        advanceRoadCell(task,view)
+        return
       # A lost ray after starting a cut can also mean the block is still there.
       if task.mineAttempted and groundY >= farmY + 1:
         advanceRoadCell(task, view)
