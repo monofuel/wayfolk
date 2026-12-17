@@ -514,9 +514,22 @@ proc luaBotTidyBase(L: PState): cint {.cdecl.} =
   let r = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   let mode = if L.gettop() >= 2: L.reqNonEmptyStr(2, "bot.tidy_base(radius, mode)", "mode") else: "yard"
-  if mode notin ["yard","foundations","audit","rails"]: raise newException(LuaError, "Expected yard, foundations, audit or rails")
+  var placed: Table[BlockPos, string]
+  if mode == "reclaim":
+    # One survey only. Require exact historical placement evidence for every member.
+    const sig = "bot.tidy_base(radius, reclaim, x,y,z,railKind, ...)"
+    if L.gettop() notin [6.cint,10,14,18,22]: raise newException(LuaError, sig)
+    var i = 3.cint
+    while i < L.gettop():
+      let p: BlockPos = (L.reqCoordInt(i,sig,"x"),L.reqCoordInt(i+1,sig,"y"),L.reqCoordInt(i+2,sig,"z"))
+      let item = L.reqNonEmptyStr(i+3,sig,"railKind")
+      if item notin ["rail","powered_rail"] or p in placed: raise newException(LuaError, sig)
+      placed[p] = item
+      inc i,4
+  elif mode notin ["yard","foundations","audit","rails"]: raise newException(LuaError, "Unknown survey mode")
   startTidyBase(cur.task, cur.lastView, r, recip)
   if mode != "yard": cur.task.buildingKind = mode
+  cur.task.placedRails = move(placed)
   L.pushbool(true)
   1
 

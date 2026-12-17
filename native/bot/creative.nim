@@ -5,9 +5,9 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[exact_mine, nav, rail_audit, types, yard]
+  ./[exact_mine, nav, rail_audit, roads, types, yard]
 
-export rail_audit.isRailTurn
+export rail_audit.isRailTurn, rail_audit.startLayRails
 
 proc isReplaceableSurface(b: string): bool =
   b in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern",
@@ -415,51 +415,6 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
 # 2. Minecart Rail Laying (`tkLayRails`)
 # ---------------------------------------------------------------------------
 
-proc buildRailPath(x1, y1, z1, x2, y2, z2: int): seq[BlockPos] =
-  ## Generate an axis-aligned L-shaped path of up to 48 track cells (rails connect cleanly on orthogonal runs).
-  const MaxCells = 48
-  var cx = x1
-  var cz = z1
-  let totalSteps = max(1, abs(x2 - x1) + abs(z2 - z1))
-  var step = 0
-  template addPt(x, z: int) =
-    if result.len < MaxCells:
-      let interpY = y1 + ((y2 - y1) * step) div totalSteps
-      result.add (x, interpY, z)
-  addPt(cx, cz)
-  while cx != x2 and result.len < MaxCells:
-    cx += (if x2 > cx: 1 else: -1)
-    inc step
-    addPt(cx, cz)
-  while cz != z2 and result.len < MaxCells:
-    cz += (if z2 > cz: 1 else: -1)
-    inc step
-    addPt(cx, cz)
-
-proc startLayRails*(task: var BotTask, view: ActorView, x1, y1, z1, x2, y2, z2: int, recipient = "") =
-  ## Lay a powered minecart rail track between two points, pulling/crafting rails and redstone torches from chests.
-  let cells = buildRailPath(x1, y1, z1, x2, y2, z2)
-  if cells.len < 6:
-    task = BotTask(
-      kind: tkLayRails,
-      finished: true,
-      ok: false,
-      message: "Refused to lay a tiny dead-end rail stub—give me two real destinations at least 6 blocks apart.",
-      replyRecipient: recipient
-    )
-    return
-  task = BotTask(
-    kind: tkLayRails,
-    status: &"planning {cells.len}-block minecart track",
-    startedTick: view.tick,
-    deadlineTick: view.tick + 4800,
-    railPhase: rlCheckChests,
-    railCells: cells,
-    railIdx: 0,
-    railSurfaceY: y1,
-    replyRecipient: recipient
-  )
-
 proc advanceRailCell(task: var BotTask, view: ActorView) =
   inc task.railIdx
   if task.railIdx >= task.railCells.len or
@@ -475,11 +430,26 @@ proc advanceRailCell(task: var BotTask, view: ActorView) =
     task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.8)
     task.railPhase = rlWalkCell
 
+proc reclaimPartial(task: var BotTask, view: ActorView) =
+  ## A failed new line may leave only a short, isolated run. Recheck its entire
+  ## component against this task's successful placements before taking it up.
+  if not task.finished or task.ok or task.buildingKind != "" or
+      task.placedRails.len notin 1..5 or view.players.len != 0: return
+  let
+    placed = move(task.placedRails)
+    reason = task.message
+    recipient = task.replyRecipient
+  startTidyBase(task, view, 6, recipient)
+  task.buildingKind = "reclaim"
+  task.placedRails = placed
+  task.message = reason
+
 proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
 
+  defer: task.reclaimPartial(view)
   case task.railPhase
   of rlCheckChests:
     task.chests = parseChestsReply(reply, view)
@@ -597,20 +567,27 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
   of rlRemoveCorner, rlVerifyCorner: task.inspectCorner(kind,reply)
 
   of rlInspectCol:
+    if kind != "region" or reply.len == 0 or reply.startsWith("error:"):
+      task.finished = true
+      task.message = "Track incomplete. Missing terrain survey."
+      return
     var blocks = initTable[BlockPos, string]()
-    if not reply.startsWith("error:") and reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len == 4:
-          try:
-            blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
+    for entry in reply.split(';'):
+      let parts = entry.split(',')
+      if parts.len == 4:
+        try:
+          blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+          continue
+        except ValueError: discard
+      task.finished = true
+      task.message = "Track incomplete. Invalid terrain survey."
+      return
     let c = task.railCells[task.railIdx]
-    # Find the solid surface block closest to c.y (within +-3) with air/snow directly above.
+    # Do not climb walls or skip onto a roof behind an obstruction.
     var foundY = none(int)
     var needBridgeY = none(int)
-    for dy in [0, -1, 1, -2, 2, -3, 3]:
+    for dy in [0, -1, 1]:
+      if task.railPlaced > 0 and abs(c.y+dy-task.railSurfaceY) > 1: continue
       let gy = c.y + dy
       let ground = blocks.getOrDefault((c.x, gy - 1, c.z))
       let at = blocks.getOrDefault((c.x, gy, c.z))
@@ -628,23 +605,17 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
           view.findRailSupportBlock() != "":
         needBridgeY = some(c.y)
       else:
-        inc task.placeRetries
-        if task.placeRetries >= 2:
-          # Never hop over a building wall or road leaving broken isolated rail fragments—stop cleanly!
-          task.finished = true
-          task.ok = false
-          task.message = if task.railPlaced > 0:
-            &"Laid {task.railPlaced} rails—stopped before a building/wall/road obstruction so the track stays clean."
-          else:
-            "Stopped laying rails—the path is blocked by a building, road, or wall."
-          return
-        advanceRailCell(task, view)
+        task.finished = true
+        task.message = "Track incomplete. Stopped before an obstruction."
         return
-    task.placeRetries = 0
     let ry = if foundY.isSome: foundY.get() else: needBridgeY.get()
     task.railSurfaceY = ry
     let curBlock = blocks.getOrDefault((c.x, ry, c.z))
     if curBlock in ["rail", "powered_rail"]:
+      if curBlock == "powered_rail" and isRailTurn(task.railCells, task.railIdx):
+        task.finished = true
+        task.message = "Track incomplete. Existing powered rail cannot turn."
+        return
       advanceRailCell(task, view)
       return
     # Determine optional side spot for redstone torch when placing powered_rail every 8th straight cell.
@@ -706,7 +677,9 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.railPhase = rlVerifyCorner
       return
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
+    if kind == "interact" and doc{"ok"}.getBool():
+      let c = task.railCells[task.railIdx]
+      task.placedRails[(c.x,task.railSurfaceY,c.z)] = task.targetItem
       inc task.railPlaced
       if task.targetItem == "powered_rail":
         inc task.railPoweredPlaced
@@ -721,6 +694,7 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
 proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   if task.waitingQueryId != 0: return
+  defer: task.reclaimPartial(view)
   if view.tick >= task.deadlineTick:
     task.finished = true
     task.ok = false
@@ -797,7 +771,8 @@ proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.railPhase = rlInspectCol
       task.status = &"laying minecart rails ({task.railPlaced}/{task.railCells.len})"
     elif task.nav.failed:
-      advanceRailCell(task, view)
+      task.finished = true
+      task.message = "Track incomplete. Cannot reach the next cell."
 
   of rlRemoveCorner: task.aimAtCorner(view,input,outQuery)
   of rlVerifyCorner: outQuery = some(task.inspectTarget())
@@ -811,7 +786,8 @@ proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
     let by = task.railSurfaceY - 1
     let sup = view.findRailSupportBlock()
     if sup == "":
-      advanceRailCell(task, view)
+      task.finished = true
+      task.message = "Track incomplete. Missing support."
       return
     aimAt(view, c.x.float64 + 0.5, by.float64 + 0.5, c.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": c.x, "y": by, "z": c.z, "item": sup}
@@ -829,7 +805,8 @@ proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of rlPlacePower:
     if task.railPowerPos.isNone:
-      advanceRailCell(task, view)
+      task.finished = true
+      task.message = "Track incomplete. Missing torch position."
       return
     let pp = task.railPowerPos.get()
     aimAt(view, pp.x.float64 + 0.5, pp.y.float64 + 0.4, pp.z.float64 + 0.5, input)

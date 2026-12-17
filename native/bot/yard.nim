@@ -146,7 +146,7 @@ proc yardScan*(task: BotTask): BotQueryReq =
     x2 = if (q and 1) == 0: c.x else: c.x + r
     z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     z2 = if (q and 2) == 0: c.z else: c.z + r
-    below = if task.buildingKind in ["audit","rails"]: 8 else: ScanBelow
+    below = if task.buildingKind in ["audit","rails","reclaim"]: 8 else: ScanBelow
     bottom = max(-64, c.y - below)
     top = min(319, c.y + 15 - below)
     box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
@@ -173,6 +173,16 @@ proc auditRemnants*(task: var BotTask) =
     if isolated: faults.add &"floating {name} at {p.x},{p.y},{p.z}"
   let track = task.railAudit()
   if track.len > 0: faults.add track
+  if task.buildingKind == "reclaim":
+    if task.railCells.len == 0:
+      task.finished = true
+      task.message = "No complete nearby stub matches the placement record."
+      return
+    task.kind = tkLayRails
+    task.railPhase = rlRemoveCorner
+    task.targetPos = task.railCells[0]
+    task.status = "recovering isolated track from interrupted line"
+    return
   if task.buildingKind == "rails" and task.railCells.len == 1:
     task.targetPos = task.railCells[0]
     task.railSurfaceY = task.targetPos.y
@@ -220,7 +230,7 @@ proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
     for p, level in samples: task.tidyLight[p] = level
   inc task.tidyTileIdx
   if task.tidyTileIdx == 8:
-    if task.buildingKind in ["audit","rails"]:
+    if task.buildingKind in ["audit","rails","reclaim"]:
       task.auditRemnants()
       return true
     task.roadPhase = rdYardSigns

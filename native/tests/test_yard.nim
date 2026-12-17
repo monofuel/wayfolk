@@ -178,3 +178,17 @@ block stationCorner:
       for z in 13..18: light.add [$x,$y,$z,"12"].join(",")
   doAssert t.acceptYardScan("blockLightRegion",light.join(";"))
   doAssert t.kind == tkLayRails and t.targetPos == (-5,71,13)
+
+block exactStub:
+  var t = BotTask(kind:tkTidyBase,buildingKind:"reclaim",tidyCenter:(-1,70,21),tidyRadius:6)
+  for x in -2..0:
+    for y in 69..71:
+      for z in 20..23: t.tidyLight[(x,y,z)] = 11
+  for z in 21..22: t.tidyBlocks[(-1,70,z)] = "rail"
+  t.placedRails[(-1,70,21)] = "rail"
+  var unknown = t
+  unknown.auditRemnants()
+  doAssert unknown.finished and not unknown.ok and unknown.railCells.len == 0
+  t.placedRails[(-1,70,22)] = "rail"
+  t.auditRemnants()
+  doAssert t.kind == tkLayRails and t.railCells.len == 2

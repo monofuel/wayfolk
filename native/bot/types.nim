@@ -482,6 +482,7 @@ type
     signLines*: array[4, string]
     railPhase*: RailPhase
     railCells*: seq[BlockPos]
+    placedRails*: Table[BlockPos, string] # confirmed for this job only
     railIdx*, railPlaced*, railPoweredPlaced*: int
     railSurfaceY*: int
     railPowerPos*: Option[BlockPos]
