@@ -629,3 +629,95 @@ proc readRoomLabels*(task: var BotTask, view: ActorView, kind,reply: string) =
       for i in countdown(task.chests.high,0):
         if task.chests[i].labels != @["Supplies"]: task.chests.delete(i)
       task.upkeepPhase = ukScanOpenDoors
+
+proc carriedSign*(view: ActorView): string =
+  for entry in view.inventory:
+    if entry.count > 0 and entry.item.endsWith("_sign") and not entry.item.endsWith("_hanging_sign"):
+      return entry.item
+
+proc prepareExpansion*(task: var BotTask, view: ActorView, label = false): bool =
+  ## Secure one chest or its sign only after confirming an indoor bay.
+  if label:
+    if task.upkeepSignChecked: return false
+    task.upkeepSignChecked = true
+  else:
+    task.upkeepExpandChecked = true
+  task.withdrawQueue.setLen(0)
+  task.craftQueue.setLen(0)
+  for c in task.chests:
+    for item, cnt in c.items:
+      let matches = if label: item.endsWith("_sign") and not item.endsWith("_hanging_sign") else: item == "chest"
+      if cnt > 0 and matches:
+        task.withdrawQueue.add (c.pos, item, 1)
+        break
+    if task.withdrawQueue.len > 0: break
+  if task.withdrawQueue.len > 0:
+    let w = task.withdrawQueue[0]
+    task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+    task.status = &"fetching {w.item} for the storage bay"
+    task.upkeepPhase = ukWalkWithdrawSign
+    return true
+  # Craft the missing part from carried or shared materials.
+  const woodKinds = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
+  for wood in woodKinds:
+    let planks = wood & "_planks"
+    let logs = wood & "_log"
+    let output = if label: wood & "_sign" else: "chest"
+    var havePlanks = view.countCarried(planks)
+    var haveLogs = view.countCarried(logs)
+    var haveSticks = view.countCarried("stick")
+    var chestPlanks = 0
+    var chestLogs = 0
+    var chestSticks = 0
+    for c in task.chests:
+      chestPlanks += c.items.getOrDefault(planks)
+      chestLogs += c.items.getOrDefault(logs)
+      chestSticks += c.items.getOrDefault("stick")
+    let needSticks = label and haveSticks + chestSticks < 1
+    let needPlanksTotal = if label and not needSticks: 6 else: 8
+    if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < needPlanksTotal:
+      continue
+    # Pull sticks if needed and in chests.
+    if label and haveSticks < 1 and chestSticks >= 1:
+      for c in task.chests:
+        if c.items.getOrDefault("stick") > 0:
+          task.withdrawQueue.add (c.pos, "stick", min(4, c.items.getOrDefault("stick")))
+          haveSticks += min(4, c.items.getOrDefault("stick"))
+          break
+    # Pull planks from chests.
+    var remPlanks = max(0, needPlanksTotal - havePlanks)
+    if remPlanks > 0:
+      for c in task.chests:
+        if remPlanks <= 0: break
+        let avail = c.items.getOrDefault(planks)
+        if avail > 0:
+          let take = min(remPlanks, avail)
+          task.withdrawQueue.add (c.pos, planks, take)
+          havePlanks += take
+          remPlanks -= take
+    # Pull logs if planks are still short.
+    let logsNeeded = if remPlanks > 0: (remPlanks + 3) div 4 else: 0
+    var remLogs = max(0, logsNeeded - haveLogs)
+    if remLogs > 0:
+      for c in task.chests:
+        if remLogs <= 0: break
+        let avail = c.items.getOrDefault(logs)
+        if avail > 0:
+          let take = min(remLogs, avail)
+          task.withdrawQueue.add (c.pos, logs, take)
+          remLogs -= take
+    if logsNeeded > 0:
+      task.craftQueue.add (planks, logsNeeded)
+    if needSticks:
+      task.craftQueue.add ("stick", 1)
+    task.craftQueue.add (output, 1)
+    task.tablePos = none(BlockPos)
+    if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+      task.status = &"fetching {w.item} to craft {output}"
+      task.upkeepPhase = ukWalkWithdrawSign
+    else:
+      task.status = &"finding crafting table to make {output}"
+      task.upkeepPhase = ukFindTable
+    return true

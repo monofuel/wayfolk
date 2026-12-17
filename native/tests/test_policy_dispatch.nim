@@ -240,6 +240,8 @@ _TEST_CLEAR()
 for _, kind in ipairs({"pasture","large_house"}) do
   assert(not idleBuildReady(kind,96,12,0) and idleBuildReady(kind,96,12,16))
 end
+memory.set("built_landmarks", {{kind="pyramid"},{kind="monument"},{kind="hanging_garden"},{kind="watchtower"},{kind="fishing_pier"}})
+assert(nextLandmark() == nil)
 memory.set("built_landmarks", nil)
 """, "policy.lua")
   doAssert policyErr == "", "policy.lua load failed: " & policyErr

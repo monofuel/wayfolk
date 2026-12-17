@@ -598,6 +598,12 @@ local function idleBuilt(kind)
   return false
 end
 
+local function nextLandmark()
+  for _, kind in ipairs({"pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"}) do
+    if not idleBuilt(kind) then return kind end
+  end
+end
+
 local function idleBuildReady(kind, stone, logs, planks)
   if idleBuilt(kind) then return false end
   if kind == "stone_storage_hall" then return stone >= 96 end
@@ -838,11 +844,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local proj = memory.get("passion_project")
     if choice == "start_project" or type(proj) ~= "table" then
       local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
-      if not CREATIVE_IDEAS[kind] then
-        for _, cand in ipairs({ "pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier" }) do
-          if not idleBuilt(cand) then kind = cand; break end
-        end
-      end
+      if not CREATIVE_IDEAS[kind] then kind = nextLandmark() or "" end
       local spec = not idleBuilt(kind) and CREATIVE_IDEAS[kind]
       proj = spec and {
         name = spec.name,
@@ -898,7 +900,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
     if name == "tend_crops" and me.cropBacklog then return false end
-    if name == "start_project" and cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200 then return false end
+    if name == "start_project" and (not nextLandmark() or (cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200)) then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
@@ -1216,7 +1218,7 @@ local function startIdleDecision(stock)
         -- An idle supply run must not search for new shafts around the settlement.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
-      elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table" or
+      elseif name == "start_project" and (not nextLandmark() or cfg.mood == "chill" or type(activeProj) == "table" or
           (cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200) or
           (copperTotal < 180 and cobbleTotal + stoneBricksTotal < 120)) then
         -- only pitch a new creative project when mood allows and no project is already active
@@ -2230,6 +2232,7 @@ function on_goal(key, choice, args)
     return
   end
   if choice == "tend_crops" and me.cropBacklog then choice = nil end
+  if choice == "start_project" and not nextLandmark() then choice = nil end
   -- A model can name a building outside the offered list. Fall through
   -- without putting eligible builds on cooldown for that suggestion.
   if choice == "build_building" then

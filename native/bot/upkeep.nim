@@ -106,10 +106,6 @@ proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "", expand
     replyRecipient: recipient
   )
 
-proc carriedSign(view: ActorView): string =
-  for entry in view.inventory:
-    if entry.count > 0 and entry.item.endsWith("_sign") and not entry.item.endsWith("_hanging_sign"):
-      return entry.item
 
 proc startChestLabel*(task: var BotTask, view: ActorView, p: BlockPos, label, recipient: string): bool =
   ## Limit an explicit label repair to one existing chest and one carried sign.
@@ -136,71 +132,6 @@ proc finishUpkeep(task: var BotTask) =
     task.message = "Base upkeep done: " & task.upkeepDoneNotes.join("; ") & "."
   else:
     task.message = "Checked the shared room. No changes made."
-
-proc prepareExpansion(task: var BotTask, view: ActorView): bool =
-  ## Fetch materials only once a usable bay has actually been found.
-  task.upkeepExpandChecked = true
-  task.withdrawQueue.setLen(0)
-  task.craftQueue.setLen(0)
-  for c in task.chests:
-    if c.items.getOrDefault("chest") > 0:
-      task.withdrawQueue.add (c.pos, "chest", 1)
-      break
-  if task.withdrawQueue.len > 0:
-    let w = task.withdrawQueue[0]
-    task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-    task.status = "fetching a spare chest to expand base storage"
-    task.upkeepPhase = ukWalkWithdrawSign
-    return true
-  # Otherwise craft 1 chest (8 planks) from carried or chest wood.
-  const expandWoods = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
-  for wood in expandWoods:
-    let planks = wood & "_planks"
-    let logs = wood & "_log"
-    var havePlanks = view.countCarried(planks)
-    var haveLogs = view.countCarried(logs)
-    var chestPlanks = 0
-    var chestLogs = 0
-    for c in task.chests:
-      chestPlanks += c.items.getOrDefault(planks)
-      chestLogs += c.items.getOrDefault(logs)
-    if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < 8:
-      continue
-    var remPlanks = max(0, 8 - havePlanks)
-    if remPlanks > 0:
-      for c in task.chests:
-        if remPlanks <= 0: break
-        let avail = c.items.getOrDefault(planks)
-        if avail > 0:
-          let take = min(remPlanks, avail)
-          task.withdrawQueue.add (c.pos, planks, take)
-          havePlanks += take
-          remPlanks -= take
-    let planksNeededFromLogs = max(0, 8 - havePlanks)
-    let logsNeeded = (planksNeededFromLogs + 3) div 4
-    var remLogs = max(0, logsNeeded - haveLogs)
-    if remLogs > 0:
-      for c in task.chests:
-        if remLogs <= 0: break
-        let avail = c.items.getOrDefault(logs)
-        if avail > 0:
-          let take = min(remLogs, avail)
-          task.withdrawQueue.add (c.pos, logs, take)
-          haveLogs += take
-          remLogs -= take
-    for _ in 0 ..< logsNeeded:
-      task.craftQueue.add (planks, 4)
-    task.craftQueue.add ("chest", 1)
-    task.tablePos = none(BlockPos)
-    if task.withdrawQueue.len > 0:
-      let w = task.withdrawQueue[0]
-      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-      task.status = &"fetching {w.item} to craft an expansion chest"
-      task.upkeepPhase = ukWalkWithdrawSign
-    else:
-      task.status = "finding crafting table to craft an expansion chest"
-      task.upkeepPhase = ukFindTable
-    return true
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
@@ -1044,87 +975,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       return
     # Secure the label before creating an otherwise unidentifiable inventory.
     if bestCand.isSome and task.buildingKind != "craftedChest" and view.carriedSign() == "":
-      if not task.upkeepSignChecked:
-        task.upkeepSignChecked = true
-        task.withdrawQueue.setLen(0)
-        task.craftQueue.setLen(0)
-        # 2a. Check if any chest already stores a wooden sign.
-        for c in task.chests:
-          for item, cnt in c.items:
-            if cnt > 0 and item.endsWith("_sign") and not item.endsWith("_hanging_sign"):
-              task.withdrawQueue.add (c.pos, item, 1)
-              break
-          if task.withdrawQueue.len > 0: break
-        if task.withdrawQueue.len > 0:
-          let w = task.withdrawQueue[0]
-          task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-          task.status = &"fetching {w.item} to label chests"
-          task.upkeepPhase = ukWalkWithdrawSign
-          return
-        # 2b. Otherwise craft 3 wooden signs (6 planks + 1 stick) from carried or chest wood.
-        const woodKinds = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
-        for wood in woodKinds:
-          let planks = wood & "_planks"
-          let logs = wood & "_log"
-          let signItem = wood & "_sign"
-          var havePlanks = view.countCarried(planks)
-          var haveLogs = view.countCarried(logs)
-          var haveSticks = view.countCarried("stick")
-          var chestPlanks = 0
-          var chestLogs = 0
-          var chestSticks = 0
-          for c in task.chests:
-            chestPlanks += c.items.getOrDefault(planks)
-            chestLogs += c.items.getOrDefault(logs)
-            chestSticks += c.items.getOrDefault("stick")
-          let needSticks = if haveSticks + chestSticks >= 1: 0 else: 1
-          let needPlanksTotal = 6 + (if needSticks > 0: 2 else: 0)
-          if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < needPlanksTotal:
-            continue
-          # Pull sticks if needed and in chests.
-          if haveSticks < 1 and chestSticks >= 1:
-            for c in task.chests:
-              if c.items.getOrDefault("stick") > 0:
-                task.withdrawQueue.add (c.pos, "stick", min(4, c.items.getOrDefault("stick")))
-                haveSticks += min(4, c.items.getOrDefault("stick"))
-                break
-          # Pull planks from chests.
-          var remPlanks = max(0, needPlanksTotal - havePlanks)
-          if remPlanks > 0:
-            for c in task.chests:
-              if remPlanks <= 0: break
-              let avail = c.items.getOrDefault(planks)
-              if avail > 0:
-                let take = min(remPlanks, avail)
-                task.withdrawQueue.add (c.pos, planks, take)
-                havePlanks += take
-                remPlanks -= take
-          # Pull logs if planks are still short.
-          let logsNeeded = if remPlanks > 0: (remPlanks + 3) div 4 else: 0
-          var remLogs = max(0, logsNeeded - haveLogs)
-          if remLogs > 0:
-            for c in task.chests:
-              if remLogs <= 0: break
-              let avail = c.items.getOrDefault(logs)
-              if avail > 0:
-                let take = min(remLogs, avail)
-                task.withdrawQueue.add (c.pos, logs, take)
-                remLogs -= take
-          if logsNeeded > 0:
-            task.craftQueue.add (planks, logsNeeded)
-          if haveSticks < 1:
-            task.craftQueue.add ("stick", 1)
-          task.craftQueue.add (signItem, 1)
-          task.tablePos = none(BlockPos)
-          if task.withdrawQueue.len > 0:
-            let w = task.withdrawQueue[0]
-            task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-            task.status = &"fetching {w.item} to craft {signItem}"
-            task.upkeepPhase = ukWalkWithdrawSign
-          else:
-            task.status = &"finding crafting table to make {signItem}"
-            task.upkeepPhase = ukFindTable
-          return
+      if task.prepareExpansion(view, label = true): return
       task.upkeepBayChecked = true
       planUpkeepStep(task,view)
       return
