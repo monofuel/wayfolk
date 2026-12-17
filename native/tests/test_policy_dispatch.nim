@@ -198,6 +198,10 @@ assert(not rescued)
 memory.set("idle", {enabled=true,home={x=90,y=71,z=0}})
 tick = tick + 120
 update()
+assert(not rescued)
+on_task_done("tkGoto", false, "blocked")
+tick = tick + 120
+update()
 assert(rescued)
 """
 

@@ -79,6 +79,7 @@ local waterEscapeCooldownTick = -999
 local waterEscapeAttempts = 0
 local waterEscapeLastX, waterEscapeLastZ = nil, nil
 local undergroundEscapeCooldownTick = -999
+local failedPitReturn
 local partyWarnTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
@@ -2253,6 +2254,10 @@ function on_task_done(kind, ok, message)
   end
   if idleTaskActive then
     local finishedChoice = idleCurrentChoice
+    if kind == "tkGoto" and finishedChoice == "return_home" then
+      failedPitReturn = not ok and me.inPit and
+        {x=math.floor(me.x), y=math.floor(me.y), z=math.floor(me.z), tick=tick} or nil
+    end
     idleTaskActive = false
     idleCurrentChoice = nil
     if kind == "tkBaseUpkeep" or finishedChoice == "base_upkeep" then
@@ -2641,7 +2646,11 @@ function update()
     end
     local away = type(home) == "table" and home.y and (home.x and home.z and
       (math.abs(me.x - home.x) > 48 or math.abs(me.z - home.z) > 48))
-    if me.inPit and cfg.enabled and away and not me.nearStructure and blocks.name(0, 2, 0) == "air" then
+    if me.inPit and cfg.enabled and away and not me.nearStructure and failedPitReturn
+        and tick - failedPitReturn.tick <= 400 and failedPitReturn.x == math.floor(me.x)
+        and failedPitReturn.y == math.floor(me.y) and failedPitReturn.z == math.floor(me.z)
+        and blocks.name(0, 2, 0) == "air" then
+      failedPitReturn = nil
       local natural = {dirt=true, grass_block=true, coarse_dirt=true, podzol=true, stone=true}
       local shallow = true
       for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
