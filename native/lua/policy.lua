@@ -2630,7 +2630,16 @@ function update()
     local home = cfg.home
     -- A shallow natural well has no route to walk. Only carve a single
     -- step when the entire rim is visible and outside the settlement.
-    local away = not home or (home.x and home.z and
+    if cfg.enabled and me.inPit and not home then
+      local plan = memory.get("basePlan") or {}
+      local p = (plan.mineSteps or {})[1] or plan.mineSign
+      if p and tick - undergroundEscapeCooldownTick >= 100 then
+        undergroundEscapeCooldownTick = tick
+        bot.goto_pos(p[1]+0.5, p[2], p[3]+0.5, 0.8)
+      end
+      return
+    end
+    local away = type(home) == "table" and home.y and (home.x and home.z and
       (math.abs(me.x - home.x) > 48 or math.abs(me.z - home.z) > 48))
     if me.inPit and cfg.enabled and away and not me.nearStructure and blocks.name(0, 2, 0) == "air" then
       local natural = {dirt=true, grass_block=true, coarse_dirt=true, podzol=true, stone=true}

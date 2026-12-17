@@ -68,3 +68,34 @@ block signedGrade:
   doAssert not task.protectedDig((-11,47,-320),"stone")
   task.mineSign = none(BlockPos)
   doAssert not task.protectedDig((-11,47,-325),"stone")
+
+block returnWithoutHome:
+  var
+    task: BotTask
+    controls: ActorInput
+    req: Option[BotQueryReq]
+  task.startMiningResource(view,"surface",1)
+  task.mineSign = some((5,73,0))
+  task.stepMiningResource(view,controls,req,initTable[string,int32]())
+  doAssert task.minePhase == mnReturnSurface and not controls.mine
+  task.startMiningResource(view,"surface",1)
+  task.stepMiningResource(view,controls,req,initTable[string,int32]())
+  doAssert task.finished and not controls.mine
+
+block wetRoof:
+  let folk = Folk(task: BotTask(kind: tkMineResource,minePhase: mnShaftDig),
+    lastView: ActorView(headInWater: true,hasLook: true,look: (0,32,0),lookBlock: "stone"))
+  for i in 0..3:
+    folk.action.mine = true
+    if i > 0: folk.task.mineHome = some((0,71,0))
+    if i == 2: folk.action.pitch = -90
+    if i == 3: folk.lastView.lookBlock = "cobbled_deepslate"
+    folk.guardExcavation()
+    doAssert folk.action.mine == (i == 1)
+  for roof in ["water","cobblestone"]:
+    var t = BotTask(kind: tkMineResource,minePhase: mnShaftCheck,
+      mineHome: some((0,71,0)),mineWaypoints: @[(0,71,0)],mineDirX: 1)
+    let swimmer = ActorView(x: 0.5,y: 60,z: 0.5,headInWater: true,inWater: true)
+    t.handleMineReply(swimmer,"region","0,62,0," & roof & ";0,63,0,air")
+    doAssert t.clearCells.len == 0
+    if roof == "water": doAssert t.minePhase == mnShaftStep and t.mineNextPos.y > 60

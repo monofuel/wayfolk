@@ -1134,6 +1134,7 @@ proc tick*(worldBuf, actions: Buffer) =
         except CatchableError as e:
           folk.fail(e.msg)
           folk.action = action
+        folk.guardExcavation()
         action = folk.action
         break
     writeAction(actions, i, action)

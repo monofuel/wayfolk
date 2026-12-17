@@ -858,7 +858,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           break
         elif isWaterFluid(ub):
           continue
-        elif ub == "bedrock" or isLavaFluid(ub):
+        elif task.protectedDig(upPos,ub) or isLavaFluid(ub):
           blockedByDeepRock = true
           break
         else:
@@ -873,13 +873,13 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.chopTicks = 0
         for selfPos in [(bx, by + 1, bz), (bx, by, bz)]:
           let sb = blocks.getOrDefault(selfPos)
-          if not isAirLike(sb) and not isWaterFluid(sb):
+          if not isAirLike(sb) and not isWaterFluid(sb) and not task.protectedDig(selfPos,sb):
             task.clearCells.add selfPos
         for rp in roofBlocks:
           if rp notin task.clearCells:
             task.clearCells.add rp
         if task.clearCells.len == 0:
-          let surfY = min(63, by + 4)
+          let surfY = by + 4
           task.mineNextPos = (bx, surfY, bz)
           task.nav = initNav(bx.float64 + 0.5, surfY.float64, bz.float64 + 0.5, 0.8)
           task.minePhase = mnShaftStep
@@ -896,7 +896,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         let ceilPos: BlockPos = (bx, by + 2, bz)
         let cb = blocks.getOrDefault(ceilPos)
         if not isAirLike(cb) and not isWaterFluid(cb) and cb != "bedrock" and not isLavaFluid(cb):
-          var bubbleSafe = true
+          var bubbleSafe = not task.protectedDig(ceilPos,cb)
           for (ddx, ddy, ddz) in [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]:
             if isUnsafeFluid(blocks.getOrDefault((ceilPos.x + ddx, ceilPos.y + ddy, ceilPos.z + ddz))):
               bubbleSafe = false
@@ -1074,14 +1074,6 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let sb = blocks.getOrDefault(selfPos)
       if not isAirLike(sb) and not isWaterFluid(sb):
         task.clearCells.add selfPos
-    if task.mineAscending and view.headInWater and by >= 52:
-      # Emergency lakebed punch-out: if submerged directly beneath a shallow swamp/river ceiling,
-      # punch straight UP through the overhead roof to air before carving sideways!
-      for dy in 2..3:
-        let upPos: BlockPos = (bx, by + dy, bz)
-        let ub = blocks.getOrDefault(upPos)
-        if not isAirLike(ub) and not isWaterFluid(ub) and ub != "bedrock" and upPos notin task.clearCells:
-          task.clearCells.add upPos
     if ascendingStep or steppingUp:
       let headAbove: BlockPos = (bx, by + 2, bz)
       let hb = blocks.getOrDefault(headAbove)
@@ -1142,6 +1134,11 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                 isCollectibleOre(blocks.getOrDefault(np)):
               veinQueue.add np
 
+    for p in task.clearCells:
+      if task.protectedDig(p,blocks.getOrDefault(p)):
+        task.clearCells.setLen(0)
+        task.transitionToSurfaceReturn(view,"protected block in proposed shaft")
+        return
     task.mineNextPos = (nx, ny, nz)
     if task.clearCells.len > 0:
       task.mineEmptySteps = 0
@@ -1330,9 +1327,16 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     return
   if task.waitingQueryId != 0: return
   # Tool callers can still request "surface" directly, bypassing the idle
-  # policy. With a known home, use the same navigation as a normal return.
-  if task.mineDropItem == "surface" and task.mineHome.isSome:
-    let home = task.mineHome.get()
+  # policy. Missing home must never enable blind ascent.
+  if task.mineDropItem == "surface":
+    if view.headInWater: input.jump = true
+    var landing = task.mineHome
+    if landing.isNone and task.mineRoute.len > 0: landing = some(task.mineRoute[0])
+    if landing.isNone: landing = task.mineSign
+    if landing.isNone:
+      task.blockedMine("No home or marked return route. No shaft was dug.")
+      return
+    let home = landing.get()
     if task.minePhase != mnReturnSurface:
       task.mineWaypoints = @[home]
       var nearest = -1
@@ -1343,15 +1347,16 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
           best = d
           nearest = i
       if nearest > 0:
-        task.mineWaypoints.add task.mineRoute[0..<nearest]
-      elif nearest < 0 and task.mineSign.isSome and view.y < home.y.float-2:
+        task.mineWaypoints.add task.mineRoute[ord(task.mineRoute[0] == home)..<nearest]
+      elif nearest < 0 and task.mineSign.isSome and task.mineSign.get() != home and view.y < home.y.float-2:
         task.mineWaypoints.add task.mineSign.get()
       task.transitionToSurfaceReturn(view,"Walking back along the existing route.")
     if task.mineWaypoints.len == 0:
       task.finished = true
       task.ok = view.onGround and abs(view.y-home.y.float) <= 1.0 and
         dist2(view.x,view.z,home.x.float+0.5,home.z.float+0.5) <= 1.8
-      task.message = if task.ok: "Walked back to the surface." else: "Could not confirm the surface landing."
+      task.message = if task.ok and task.mineHome.isNone: "Reached the marked route. Surface unconfirmed."
+        elif task.ok: "Walked back to the surface." else: "Could not confirm the surface landing."
       return
   if task.needsLight(view, input, outQuery, itemIds): return
 
