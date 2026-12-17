@@ -317,9 +317,12 @@ block missedStump:
   tree.stepForestry(ActorView(x:20.5,y:66,z: -306.5),controls,request)
   doAssert tree.forestPhase == fsCheckStump and not controls.mine
   var clear = tree
+  var partial = tree
   const site = "21,65,-307,dirt;21,67,-307,oak_log"
   tree.handleForestryReply(view,"region",site & ";21,66,-307,oak_log")
-  doAssert tree.finished and not tree.ok
+  doAssert tree.forestPhase == fsScan and tree.skippedTrees == tree.trunkCells
+  partial.handleForestryReply(view,"region","21,65,-307,dirt;21,66,-307,oak_log")
+  doAssert partial.finished and not partial.ok
   clear.handleForestryReply(view,"region",site)
   doAssert clear.forestPhase == fsChop and clear.trunkIdx == 1
 

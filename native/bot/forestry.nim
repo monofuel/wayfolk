@@ -82,6 +82,12 @@ proc startForestry*(task: var BotTask, view: ActorView, count: int, species, che
   for entry in view.inventory:
     if isNaturalLog(entry.item): task.carriedLogs.mgetOrPut(entry.item, 0) += entry.count
 
+proc skipStand(task: var BotTask) =
+  ## All seeds in this intact trunk lead to the same blocked stand.
+  task.skippedTrees.add task.trunkCells
+  inc task.candidateIdx
+  task.forestPhase = if task.candidateIdx < task.candidates.len: fsInspectTrunk else: fsScan
+
 proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async Minecraft query reply for the active forestry job.
   case kind
@@ -150,9 +156,16 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
         return
       # A missed ray can mean an occluded stump. Confirm the footing
       # before cutting higher logs or trying to climb through the stump.
-      if task.forestPhase == fsCheckStump and blocks.getOrDefault(base) in ["", "air"]:
-        task.forestPhase = fsChop
-        return
+      if task.forestPhase == fsCheckStump:
+        if blocks.getOrDefault(base) in ["", "air"]:
+          task.forestPhase = fsChop
+          return
+        var intact = true
+        for p in task.trunkCells:
+          if not isNaturalLog(blocks.getOrDefault(p)): intact = false
+        if intact:
+          task.skipStand()
+          return
       for p in task.trunkCells:
         if isNaturalLog(blocks.getOrDefault(p)):
           task.finished = true
@@ -369,10 +382,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsChop
     elif task.nav.failed or (task.nav.noProgressTicks >= 120 and task.nav.openedDoors.len == 0):
       # A vine can keep the actor bouncing without closing the distance.
-      # Every log in this survey leads to the same blocked stand.
-      task.skippedTrees.add task.trunkCells
-      inc task.candidateIdx
-      task.forestPhase = if task.candidateIdx < task.candidates.len: fsInspectTrunk else: fsScan
+      task.skipStand()
 
   of fsClimb, fsDescend:
     let
