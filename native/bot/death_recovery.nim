@@ -14,11 +14,6 @@ const
     "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
     "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
   ]
-  CraterFillers = [
-    "dirt", "coarse_dirt", "cobblestone", "cobbled_deepslate", "stone", "deepslate",
-    "oak_planks", "spruce_planks", "birch_planks", "jungle_planks",
-    "acacia_planks", "dark_oak_planks", "mangrove_planks", "cherry_planks"
-  ]
   WallFillers = [
     "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
     "dark_oak_planks", "mangrove_planks", "cherry_planks", "cobblestone", "stone_bricks",
@@ -54,7 +49,7 @@ proc hasCarriedArmor(view: ActorView): bool =
 
 proc findCarriedCraterFiller(view: ActorView): string =
   ## Pick the best carried block to patch a blast crater floor.
-  for item in CraterFillers:
+  for item in SurfaceFill:
     if view.countCarried(item) > 0:
       return item
   ""

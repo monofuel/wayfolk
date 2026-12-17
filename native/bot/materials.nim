@@ -3,6 +3,10 @@
 import
   std/strutils
 
+const
+  SurfaceFill* = ["dirt", "cobblestone", "stone_bricks"]
+  TrackFill* = ["cobblestone", "stone_bricks", "dirt"]
+
 proc isBuildingBlock*(name: string): bool =
   ## Detect player-placed structural blocks so forestry, mining, and site selection protect player builds.
   if name == "" or name in ["air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern"]:

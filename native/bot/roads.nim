@@ -28,7 +28,7 @@ proc isProtectedRoadCell(name: string): bool =
 
 proc findFillBlock(view: ActorView): string =
   ## Prefer natural dirt first when filling stray base holes, falling back to cobblestone.
-  for item in ["dirt", "coarse_dirt", "cobblestone", "cobbled_deepslate"]:
+  for item in SurfaceFill:
     if view.countCarried(item) > 0:
       return item
   ""
