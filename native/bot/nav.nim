@@ -719,6 +719,9 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
     # Crossing the height of an open hatch is not a landing. A centered
     # climb ends back at the foot unless the goal is on the adjacent rim.
     if task.buildingKind != "ascent" and task.nav.radius < 0.5 and task.nav.targetY > -900 and not view.inWater:
+      # The center can cross the lip while the trailing foot still has support.
+      if offset == 0 and rise < -0.55 and view.onGround and
+          (task.nav.targetX-view.x)*view.vx + (task.nav.targetZ-view.z)*view.vz > 0.002: return
       if offset == 0 and rise < 0 and view.vy < 0 and not view.onGround: return
       if not view.onGround and not (view.ladderBelow or view.onLadder): return
       if not view.onGround or abs(rise) > 0.55:

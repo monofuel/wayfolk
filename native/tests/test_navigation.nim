@@ -242,3 +242,17 @@ block ladderHatch:
     action = ActorInput()
     task.stepGoto(actor,action,request)
     doAssert task.finished and task.ok == (height == 65.1875) and not action.mine
+
+block downStep:
+  # Softmax north bank. The center arrives before the actor drops to the tread.
+  var
+    actor = ActorView(x: -26.5, y:65, z: -361.8, vz:0.2, onGround:true)
+    task = BotTask(kind:tkGoto,deadlineTick:100,nav:initNav(-26.5,64,-361.5,0.35))
+    action: ActorInput
+    request: Option[BotQueryReq]
+  task.stepGoto(actor,action,request)
+  doAssert not task.finished
+  actor.y = 64
+  actor.z = -361.5
+  task.stepGoto(actor,action,request)
+  doAssert task.finished and task.ok
