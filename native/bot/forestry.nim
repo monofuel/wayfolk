@@ -271,6 +271,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.trunkCells = trunk
       task.trunkIdx = 0
       task.stumpPos = if rooted: some(stand) else: none(BlockPos)
+      task.treeSapling = species.replace("_log", "_sapling")
       # A low crown two blocks out stops the player's centre at 2.8.
       # Start the existing aimed leaf clearing there, before navigation stalls.
       var radius = if rooted: 2.6 else: 0.2
@@ -528,9 +529,8 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     # The last crown drop can still be above pickup height when the stump
     # clears. Let it fall before ending collection on an empty ground scan.
     if task.pickupTicks < 16: return
-    # Replant a sapling if we have one and know the stump.
-    let sapling = view.findAnySapling()
-    if sapling != "" and task.stumpPos.isSome:
+    let sapling = task.treeSapling
+    if task.stumpPos.isSome and sapling.endsWith("_sapling") and view.countCarried(sapling) > 0:
       let s = task.stumpPos.get()
       if dist3(view.x, view.y + EyeHeight, view.z, s.x.float64 + 0.5, s.y.float64 + 0.5, s.z.float64 + 0.5) <= 4.5:
         task.forestPhase = fsReplant

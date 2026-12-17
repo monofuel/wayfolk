@@ -493,6 +493,16 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       if pullWithReserve("dirt", YardReserve - view.countCarried("dirt"), 16) > 0:
         inc kitItemsAdded
 
+    # Leaves may not drop a sapling before pickup ends. Carry a spare from
+    # the shared aisle for the local wood species and leave one in stock.
+    let sapling = bestWood & "_sapling"
+    if view.inventory.len < 34 and view.countCarried(sapling) == 0:
+      for c in task.chests:
+        if c.aisle.isSome and c.labels == @["Wood"] and c.items.getOrDefault(sapling) >= 2:
+          addCoalescedWithdraw(task.withdrawQueue,c.pos,sapling,1)
+          inc kitItemsAdded
+          break
+
     # 5f. Ranged combat kit: withdraw or craft a healthy bow (replacing worn unenchanted bows) and stock arrows.
     var haveBow = if task.upkeepHasGearAudit: task.upkeepHasHealthyBow else: view.countCarried("bow") > 0
     if not haveBow:
@@ -583,6 +593,8 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         continue
       elif item == "dirt":
         excess = total - YardReserve
+      elif item.endsWith("_sapling"):
+        excess = total - 1
       elif item.storageClutter:
         excess = total
       elif item in ["wooden_pickaxe", "stone_pickaxe"] and hasIronPlusPick:

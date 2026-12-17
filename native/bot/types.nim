@@ -225,7 +225,7 @@ type
     trunkCells*: seq[BlockPos]
     trunkIdx*, treeSteps*, treeScanBelow*: int
     treeStand*: BlockPos
-    treeStepItem*: string
+    treeStepItem*, treeSapling*: string
     stumpPos*: Option[BlockPos]
     candidates*: seq[BlockPos]
     candidateIdx*: int
@@ -545,13 +545,6 @@ proc findPickaxeOfTier*(view: ActorView, minTier: int): int =
       let slot = view.findSlot(pick)
       if slot >= 0: return slot
   -1
-
-proc findAnySapling*(view: ActorView): string =
-  ## Return the item name of any carried sapling, or empty if none.
-  for entry in view.inventory:
-    if entry.item.endsWith("_sapling") and entry.count > 0:
-      return entry.item
-  ""
 
 proc findAnyWoodPrefix*(view: ActorView): string =
   ## Detect the most abundant wood species prefix (e.g. "oak", "spruce") in plank-equivalents, defaulting to "oak".

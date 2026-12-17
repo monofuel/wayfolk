@@ -234,6 +234,20 @@ block cliffPickup:
   tree.stepForestry(actor,input,query)
   doAssert input.forward == 0 and not input.jump
 
+block replantReserve:
+  var
+    actor = ActorView(inventory: @[InvItem(item:"spruce_log", count:15)])
+    room = ChestInfo(pos:p, labels: @["Wood"], aisle:some((1,65,0)),
+      items: {"spruce_sapling": 2}.toTable)
+    input: ActorInput
+    query: Option[BotQueryReq]
+  for supply in [2,1]:
+    room.items["spruce_sapling"] = supply
+    var task = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[room])
+    task.stepUpkeep(actor,input,query,initTable[string,int32]())
+    doAssert task.withdrawQueue.len == supply-1
+    if supply == 2: doAssert task.withdrawQueue[0] == (p,"spruce_sapling",1)
+
 block grassOnTemporaryStep:
   # Snowhaven (-18,71,-34). Only the placed step may be removed.
   var
