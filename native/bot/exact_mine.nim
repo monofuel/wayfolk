@@ -5,6 +5,7 @@ import
 
 const
   WallSignOffset = 0.44
+  WallTorchOffset = 0.32
   AlignmentDegrees = 0.1
   AimTicks = 12
   PickupTicks = 100
@@ -62,6 +63,8 @@ proc acceptTarget*(task: var BotTask, reply: string, view = ActorView()) =
       task.minePickup = name
     elif name.endsWith("_wall_sign"):
       task.minePickup = name.replace("_wall_sign", "_sign")
+    elif name == "wall_torch":
+      task.minePickup = "torch"
     if task.minePickup.len > 0:
       if not view.pickupFits(task.minePickup):
         task.message = "No room to collect " & task.minePickup & "."
@@ -81,17 +84,18 @@ proc acceptTarget*(task: var BotTask, reply: string, view = ActorView()) =
 
 proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     query: var Option[BotQueryReq]) =
-  ## Aim into the thin backing edge of a wall sign. Never swing through adjacent cover.
+  ## Aim into the backing edge of thin mounted blocks. Never swing through adjacent cover.
   let p = task.targetPos
   var
     x = p.x.float64 + 0.5
     z = p.z.float64 + 0.5
-  if task.targetItem.endsWith("_wall_sign"):
+  if task.targetItem.endsWith("_wall_sign") or task.targetItem == "wall_torch":
+    let offset = if task.targetItem == "wall_torch": WallTorchOffset else: WallSignOffset
     case task.mineFace
-    of "north": z += WallSignOffset
-    of "south": z -= WallSignOffset
-    of "east": x -= WallSignOffset
-    of "west": x += WallSignOffset
+    of "north": z += offset
+    of "south": z -= offset
+    of "east": x -= offset
+    of "west": x += offset
     else: discard
   aimAt(view, x, p.y.float64 + 0.5, z, input)
   inc task.chopTicks

@@ -1,7 +1,7 @@
 ## Exercise observed removal, missed thin targets and occupied container protection.
 import
   std/options,
-  bot/[exact_mine, types]
+  bot/[exact_mine, nav, types]
 
 const Sign = """{"ok":true,"block":"oak_wall_sign","facing":"north"}"""
 var
@@ -67,3 +67,26 @@ doAssert recovery.nav.targetX == 0.5 and recovery.nav.targetZ == 0.5
 view.inventory[0].count = 11
 recovery.collectTarget(view, input, query)
 doAssert recovery.finished and recovery.ok
+
+block mountedLight:
+  let p: BlockPos = (-44,65,-330)
+  var
+    repair = BotTask(kind: tkMine, targetPos: p)
+    actor = ActorView(x: -41.504, y: 64, z: -331.458, hasLook: true,
+      look: (-44,65,-329), lookBlock: "oak_log")
+    aim, expected: ActorInput
+    q: Option[BotQueryReq]
+  repair.acceptTarget("""{"ok":true,"block":"wall_torch","facing":"north"}""", actor)
+  doAssert repair.minePickup == "torch"
+  repair.alignTarget(actor, aim, q)
+  doAssert not aim.mine
+  actor.aimAt(-43.5,65.5,-329.18,expected)
+  doAssert abs(aim.yaw-expected.yaw) < 0.01
+  actor.yaw = aim.yaw
+  actor.pitch = aim.pitch
+  actor.look = p
+  actor.lookBlock = "wall_torch"
+  repair.alignTarget(actor, aim, q)
+  doAssert aim.mine
+  repair.acceptTarget("""{"ok":true,"block":"air"}""", actor)
+  doAssert repair.mineCollecting and not repair.finished

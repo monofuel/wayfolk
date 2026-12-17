@@ -31,6 +31,8 @@ proc tile(v: View, p: Pos, name,shape: string): string =
     c = z+1
   let colors = case name
     of "cobblestone","cobblestone_slab": ["#a9b0b9","#838c9a","#656e7f"]
+    of "oak_planks","oak_fence": ["#ceb17e","#b89460","#8b7049"]
+    of "crafting_table": ["#be8650","#955d33","#704120"]
     of "oak_log","spruce_log": ["#b48b58","#765339","#523c31"]
     of "oak_door","spruce_door": ["#f5bf74","#cc883e","#9e642c"]
     of "grass_block": ["#7da259","#856043","#694a39"]
@@ -126,7 +128,7 @@ proc main() =
     svg.add &"""<text fill="#aff3d6" font-size="20" x="{x}" y="30">{caption}</text><svg x="{x}" y="44" width="800" height="514" overflow="hidden"><rect width="100%" height="100%" fill="#aec7dc"/>"""
     svg.add v.render(doc)
     svg.add "</svg>"
-  svg.add &"""<text fill="#deecff" font-size="17" x="16" y="590">Eye {v.eye.x}, {v.eye.y}, {v.eye.z}   ·   Matched block geometry   ·   Simplified fixtures and snow depth   ·   Plain blue beyond survey</text></svg>"""
+  svg.add &"""<text fill="#deecff" font-size="17" x="16" y="590">Eye {v.eye.x}, {v.eye.y}, {v.eye.z}   ·   Matched block geometry   ·   Fence posts only, simplified fixtures and snow depth   ·   Plain blue beyond survey</text></svg>"""
   writeFile(paramStr(7),svg)
 
 when isMainModule: main()
