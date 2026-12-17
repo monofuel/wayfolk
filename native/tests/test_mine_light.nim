@@ -35,10 +35,22 @@ for phase in [mnShaftCheck, mnShaftDig, mnBranchScan, mnReturnSurface, mnMine]:
     doAssert refusal.mineLight.phase == mlRetreat
     task.handleMineReply(view, "interact", """{"ok":true}""")
     doAssert task.sample(view) == "survival"
-    var dark = task
-    dark.handleMineReply(view, "survival", """{"blockLight":0}""")
+    var
+      dark = task
+      invalid = task
+      later = view
+    invalid.handleMineReply(view, "survival", "{}")
+    doAssert invalid.mineLight.phase == mlRetreat
+    for offset in 1..<LightPropagationTicks:
+      later.tick = view.tick + offset
+      dark.handleMineReply(later, "survival", """{"blockLight":0}""")
+      doAssert dark.mineLight.phase == mlConfirm
+      doAssert dark.sample(later) == "survival"
+    task = dark
+    inc later.tick
+    dark.handleMineReply(later, "survival", """{"blockLight":0}""")
     doAssert dark.mineLight.phase == mlRetreat
-    task.handleMineReply(view, "survival", """{"blockLight":14}""")
+    task.handleMineReply(later, "survival", """{"blockLight":14}""")
     doAssert task.minePhase == phase and task.mineLight.phase == mlReady
     var moved = view
     moved.x += 1

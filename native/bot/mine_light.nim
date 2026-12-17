@@ -5,6 +5,8 @@ import
   std/[json, math, options, strformat, strutils, tables],
   ./[mine_routes, nav, types]
 
+const LightPropagationTicks* = 10
+
 proc feet(view: ActorView): BlockPos =
   ## Match the block sampled by Survival on the server.
   (floor(view.x).int, floor(view.y).int, floor(view.z).int)
@@ -71,8 +73,12 @@ proc acceptLightReply*(task: var BotTask, view: ActorView, kind, reply: string):
       if level > 2 and level <= 15:
         task.mineLight.phase = mlReady
         task.mineLight.checked = view.tick
-      elif level < 0 or phase == mlConfirm:
+      elif level notin 0..15:
         task.retreat(view)
+      elif phase == mlConfirm:
+        # Lighting runs asynchronously. Hold the dig and sample again without placing twice.
+        if view.tick - task.mineLight.checked >= LightPropagationTicks:
+          task.retreat(view)
       else:
         task.mineLight.phase = mlCraft
     of mlFloor:
@@ -84,6 +90,7 @@ proc acceptLightReply*(task: var BotTask, view: ActorView, kind, reply: string):
     of mlPlace:
       if kind == "interact" and parseJson(reply){"ok"}.getBool():
         task.mineLight.phase = mlConfirm
+        task.mineLight.checked = view.tick
       elif task.mineLight.targets.len > 1 and view.countCarried("torch") > 0:
         task.mineLight.targets.delete(0)
       else:
