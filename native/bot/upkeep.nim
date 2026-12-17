@@ -642,6 +642,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       if pullWithReserve("torch", 16 - curTorches, UpkeepTorchReserve) > 0:
         inc kitItemsAdded
 
+    # Keep one small repair stack from the verified shared aisle.
+    if view.countCarried("dirt") < 4 and task.chests.len > 0 and task.chests[0].aisle.isSome:
+      if pullWithReserve("dirt", YardReserve - view.countCarried("dirt"), 16) > 0:
+        inc kitItemsAdded
+
     # 5f. Ranged combat kit: withdraw or craft a healthy bow (replacing worn unenchanted bows) and stock arrows.
     var haveBow = if task.upkeepHasGearAudit: task.upkeepHasHealthyBow else: view.countCarried("bow") > 0
     if not haveBow:
@@ -710,14 +715,6 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
   # 5g. Bank loose mined/smelted valuables safely into base chests (Vault / Ore & Stone) after kit crafting,
   #     and when carrying >= 16 slots, also declutter non-kit mining/building blocks so inventory stays open.
   if task.chests.len > 0:
-    const clutterAll = [
-      "calcite", "amethyst_block", "amethyst_shard", "smooth_basalt", "tuff", "diorite", "granite", "andesite",
-      "clay_ball", "gravel", "sand", "red_sand", "dirt", "coarse_dirt", "cobbled_deepslate", "deepslate",
-      "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "redstone_torch",
-      "raw_iron_block", "raw_copper", "copper_ingot", "lapis_lazuli", "redstone", "sugar_cane",
-      "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
-      "moss_block", "lily_pad", "vine", "clay", "snowball", "stone"
-    ]
     const looseValuables = [
       "diamond", "emerald", "raw_iron", "iron_ingot", "raw_gold", "gold_ingot",
       "ancient_debris", "netherite_scrap", "netherite_ingot"
@@ -739,9 +736,9 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         excess = total
       elif not declutterMode:
         continue
-      elif item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
-          item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_door") or
-          item.endsWith("_sign"):
+      elif item == "dirt":
+        excess = total - YardReserve
+      elif item.storageClutter:
         excess = total
       elif item == "wooden_pickaxe" and hasIronPlusPick:
         excess = total

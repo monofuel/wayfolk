@@ -1114,7 +1114,8 @@ local function startIdleDecision(stock)
           local y = math.floor(me.y)-1
           for x = math.floor(me.x)-3, math.floor(me.x)+3 do
             for z = math.floor(me.z)-3, math.floor(me.z)+3 do
-              if blocks.world_name(x,y,z) == "air" and blocks.world_name(x,y+1,z) == "air" then
+              local gap = blocks.world_name(x,y,z)
+              if (gap == "air" or gap == "snow") and blocks.world_name(x,y+1,z) == "air" then
                 dispatchIdleChoice("tidy_base", {})
                 return
               end
@@ -2282,7 +2283,8 @@ function on_task_done(kind, ok, message)
     if kind == "tkBaseUpkeep" or finishedChoice == "base_upkeep" then
       local cfg = getIdleCfg()
       cfg.lastRun["base_upkeep"] = tick
-      if type(message) == "string" and message:lower():find("everything looks in good shape", 1, true) then
+      if type(message) == "string" and (message:find("No changes made", 1, true) or
+          message:lower():find("everything looks in good shape", 1, true)) then
         cfg.failedUntil["base_upkeep"] = tick + 6000
       end
       saveIdleCfg(cfg)

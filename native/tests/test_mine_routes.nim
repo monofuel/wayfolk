@@ -69,6 +69,13 @@ block reversal:
   task.handleMineReply(view, "region", "-1,69,0,stone")
   doAssert task.minePhase == mnReturnSurface and task.clearCells.len == 0
 
+block unsignedYard:
+  var task = BotTask(kind: tkMineResource, mineHome: some((0,71,10)))
+  doAssert not task.reusableEntrance((7,72,10))
+  doAssert task.reusableEntrance((70,72,10))
+  task.mineSign = some((10,71,10))
+  doAssert task.reusableEntrance((7,72,10))
+
 block signedGrade:
   var task = BotTask(kind: tkMineResource, mineSign: some((-21,59,-326)))
   for x in -28.. -13:

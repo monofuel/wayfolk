@@ -115,6 +115,12 @@ proc nearMineMarker*(sign: BlockPos, x,z: int): bool =
   ## The same horizontal opening can be approached from any of four diagonal quadrants.
   abs(sign.x-x) <= 4 and abs(sign.z-z) <= 4
 
+proc reusableEntrance*(task: BotTask, p: BlockPos): bool =
+  ## Two drops beside a torch can be yard damage. Require the actual
+  ## mine marker inside the settlement, even when no new shaft is needed.
+  if task.mineSign.isSome: return nearMineMarker(task.mineSign.get(),p.x,p.z)
+  task.mineHome.isSome and not task.inYard(p)
+
 proc mineLabel*(doc: JsonNode): bool =
   ## Read either side, excluding minecart stations and unrelated labels.
   for side in ["front", "back"]:

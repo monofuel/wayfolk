@@ -74,18 +74,18 @@ proc planBank(task: var BotTask, y: int) =
   for x in c.x-3..c.x+3:
     for z in c.z-3..c.z+3:
       if task.mineAccess(x,z) or task.tidyBlocks.protected(x,y,z): continue
-      if at(x,y,z) != "" or not open(at(x,y+1,z)) or not open(at(x,y+2,z)): continue
-      let floor = if at(x,y-1,z) == "": y-2 else: y-1
+      if at(x,y,z) notin ["","snow"] or not open(at(x,y+1,z)) or not open(at(x,y+2,z)): continue
+      let floor = if at(x,y-1,z) in ["","snow"]: y-2 else: y-1
       if at(x,floor,z) notin ["grass_block","dirt","stone"] or
           not ground(at(x,floor-1,z)) or not ground(at(x,floor-2,z)): continue
       var banks = 0
       for (dx,dz) in Cardinal:
         let a = x+dx
         let b = z+dz
-        if at(a,y,b) in ["grass_block","dirt"] and ground(at(a,y-1,b)) and
+        if at(a,y,b) in ["grass_block","dirt","dirt_path"] and ground(at(a,y-1,b)) and
             ground(at(a,floor,b)) and open(at(a,y+1,b)): inc banks
-        elif at(a,y,b) != "" or not ground(at(a,floor,b)) or
-            (floor == y-2 and at(a,y-1,b) != ""): banks = -4
+        elif at(a,y,b) notin ["","snow"] or not ground(at(a,floor,b)) or
+            (floor == y-2 and at(a,y-1,b) notin ["","snow"]): banks = -4
       if banks >= 3:
         for h in floor+1..y: task.roadCells.add (x,h,z)
 

@@ -435,6 +435,22 @@ proc isVaultChest*(c: ChestInfo): bool =
       return true
   false
 
+const YardReserve* = 16
+
+proc storageClutter*(item: string): bool =
+  ## Return common surplus materials, excluding the carried repair kit.
+  const clutterAll = [
+    "calcite", "amethyst_block", "amethyst_shard", "smooth_basalt", "tuff", "diorite", "granite", "andesite",
+    "clay_ball", "gravel", "sand", "red_sand", "coarse_dirt", "cobbled_deepslate", "deepslate",
+    "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "redstone_torch",
+    "raw_iron_block", "raw_copper", "copper_ingot", "lapis_lazuli", "redstone", "sugar_cane",
+    "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
+    "moss_block", "lily_pad", "vine", "clay", "snowball", "stone"
+  ]
+  item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
+    item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_door") or
+    item.endsWith("_sign")
+
 proc needsExpansion*(rows: seq[ChestInfo], source: ChestInfo): bool =
   ## A matching reserve still counts after its first deposit.
   if source.slots == 0 or source.slots-source.occupied > 5 or

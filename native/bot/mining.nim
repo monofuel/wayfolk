@@ -680,7 +680,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             gy = y
             hasSolid = true
             break
-        if not hasSolid or abs((gy + 1) - by) > 2: continue
+        if not hasSolid or abs((gy + 1) - by) > 2 or not task.reusableEntrance((ox,gy+1,oz)): continue
         for (ddx, ddz) in dirs:
           # Check if (ox, gy+1, oz) leads straight down >=2 already-carved descending steps
           # (open air at (s, -s) and (s, -s+1) with solid step floor at (s, -s-1) and zero water/lava).
@@ -704,9 +704,6 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
                 hasTorchOrStone = true
             else:
               break
-          if task.mineSign.isSome:
-            let sign = task.mineSign.get()
-            if not nearMineMarker(sign, ox, oz): continue
           if not hazard and carvedSteps >= 2:
             let entryPos: BlockPos = (ox, gy + 1, oz)
             var skipped = false
