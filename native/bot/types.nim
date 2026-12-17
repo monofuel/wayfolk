@@ -709,10 +709,11 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
             pos: (baseBx + dx, baseBy + dy, baseBz + dz),
             isLever: b == "lever"
           )
-        elif dy == 0 and max(abs(dx),abs(dz)) <= 1 and b.endsWith("_door") and b != "iron_door":
+        elif (dy == 0 or (dy == 1 and result.y-baseBy.float64 >= 0.49)) and
+            max(abs(dx),abs(dz)) <= 1 and b.endsWith("_door") and b != "iron_door":
           if abs(dx)+abs(dz) < woodDistance:
             woodDistance = abs(dx)+abs(dz)
-            result.nearWoodDoor = some((baseBx+dx,baseBy,baseBz+dz))
+            result.nearWoodDoor = some((baseBx+dx,baseBy+dy,baseBz+dz))
         elif (b == "iron_door" or b == "iron_trapdoor") and dy in 0 .. 1 and abs(dx) <= 2 and abs(dz) <= 2:
           let dIron = hypot(dx.float64, dz.float64) + (if dy == 0: 0.0 else: 0.25)
           if dIron < bestIronDist:

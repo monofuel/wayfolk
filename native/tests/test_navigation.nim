@@ -145,6 +145,12 @@ block shortHallLanding:
     discard actor.stepNav(guarded,action,request)
     doAssert not action.use and (guarded.openedDoors.len == 0 or not guarded.openedDoors[0].closing)
   actor.nearPressurePlates.setLen(0)
+  actor.vz = -0.10
+  request = none(BotQueryReq)
+  doAssert not actor.stepNav(walk,action,request)
+  doAssert request.isNone and not action.use and action.forward == 0
+  actor.vz = 0
+  inc actor.tick
   doAssert not actor.stepNav(walk,action,request) and walk.openedDoors[0].closing
   doAssert not action.use and request.get.kind == "navClose"
   walk.acceptDoorReply("navClose", """{"ok":true}""")

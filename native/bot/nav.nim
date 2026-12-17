@@ -244,6 +244,12 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
 
   if door.woodenDoor:
     let p = door.pos
+    # On one-block landings the open leaf can still be behind a moving
+    # actor. Turn and let the last step settle before the close interaction.
+    if door.aimIdx == 0 and door.closingTicks <= 2 and hypot(view.vx,view.vz) > 0.025:
+      nav.openedDoors[idx] = door
+      aimAt(view,doorCx,p.y.float64+0.5,doorCz,input)
+      return true
     var request = %*{"x": p.x, "y": p.y, "z": p.z}
     if door.aimIdx == 0: request["action"] = %"closeDoor"
     nav.openedDoors[idx] = door
@@ -399,7 +405,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   var aligningDoor = false
   if view.nearWoodDoor.isSome and not view.hasAdjacentPressurePlate(view.nearWoodDoor.get) and
       not crossingIronDoor and not view.inWater and
-      ty-view.y in -1.1..0.39 and (view.blocked or nav.stuckTicks >= 2):
+      ty-view.y in -1.1..0.51 and (view.blocked or nav.stuckTicks >= 2):
     let
       door = view.nearWoodDoor.get
       ex = door.x.float64+0.5-view.x
@@ -624,4 +630,4 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
   elif task.nav.failed:
     task.finished = true
     task.ok = false
-    task.message = if task.replyRecipient != "": task.nav.failReason else: ""
+    task.message = task.nav.failReason
