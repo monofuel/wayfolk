@@ -503,13 +503,16 @@ proc localSupply(labels: string, view: ActorView): Option[BlockPos] =
     if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray:
       return none(BlockPos)
     for c in doc["chests"]:
-      if c{"labels"}.isNil or c["labels"].kind != JArray or c["labels"].len != 0:
-        return none(BlockPos)
       for k in ["x","y","z"]:
         if c{k}.isNil or c[k].kind != JInt: return none(BlockPos)
       let p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
-      if abs(view.y-p.y.float) > 0.5 or hypot(view.x-p.x.float-0.5,view.z-p.z.float-0.5) > 4: continue
-      if result.isSome: return none(BlockPos)
+      let distance = hypot(view.x-p.x.float-0.5,view.z-p.z.float-0.5)
+      # The bridge reports all loaded chunks, including unrelated settlements.
+      if distance > 32: continue
+      if c{"labels"}.isNil or c["labels"].kind != JArray or c["labels"].len != 0:
+        return none(BlockPos)
+      if distance > 8: continue
+      if result.isSome or abs(view.y-p.y.float) > 0.5 or distance > 4: return none(BlockPos)
       result = some(p)
   except JsonParsingError: return none(BlockPos)
 
@@ -518,7 +521,8 @@ proc sharedIngredients*(stock, labels, region: string, view: ActorView): string 
   ## Keep the bridge's inventory exclusions and never draw from an inbox or vault.
   result = """{"ok":true,"chests":[]}"""
   var room: BotTask
-  if room.locateInbox(labels):
+  if room.locateInbox(labels) and
+      hypot(view.x-room.targetPos.x.float-0.5,view.z-room.targetPos.z.float-0.5) <= 32:
     if not room.sharedRows(region): return
   else:
     let source = localSupply(labels,view)
