@@ -200,7 +200,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       discard
 
     # 1. Ensure we carry enough pickaxes meeting mineMinTier (5 stone or 4 iron for deep ore runs; 1 for stone/cobble).
-    let wantedPicks = if task.mineUnderground and task.targetCount > 1 and task.mineDropItem != "cobblestone":
+    # Keep room for drops. A crowded pack needs a working pick, not a
+    # second load of spares that upkeep just put away.
+    let crowded = estimatedSlotsUsed(view) >= 32
+    let wantedPicks = if not crowded and task.mineUnderground and task.targetCount > 1 and task.mineDropItem != "cobblestone":
       (if task.mineMinTier >= 2: 4 else: 5)
     else: 1
     var pickCount = 0
@@ -370,7 +373,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
     # 2. For deep high-tier runs (e.g. diamond), also prepare up to 5 cheap stone pickaxes
     #    so equipDigTool burns stone pickaxes on plain stone/deepslate and saves iron+ for rare ore.
-    if task.mineUnderground and task.mineMinTier >= 2:
+    if not crowded and task.mineUnderground and task.mineMinTier >= 2:
       var stonePicks = view.countCarried("stone_pickaxe")
       if stonePicks < 5:
         for c in chests:

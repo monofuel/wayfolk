@@ -144,3 +144,15 @@ block markedHeadroom:
     else:
       doAssert task.minePhase == mnReturnSurface and task.nav.radius < 1
       doAssert task.mineWaypoints[0] == task.mineHome.get()
+
+block packedTools:
+  var actor = view
+  for slot in 0..30:
+    actor.inventory.add InvItem(slot: slot, item: "dirt", count: 64)
+  actor.inventory.add InvItem(slot: 31, item: "diamond_pickaxe", count: 1)
+  for ore in ["iron", "diamond"]:
+    var task: BotTask
+    task.startMiningResource(actor,ore,8)
+    task.handleMineReply(actor,"craftIngredients",
+      """{"ok":true,"chests":[{"x":0,"y":71,"z":1,"items":{"iron_pickaxe":3,"stone_pickaxe":5}}]}""")
+    doAssert not task.finished and task.withdrawQueue.len == 0

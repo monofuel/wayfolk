@@ -129,12 +129,17 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.message = "I kept the logs. I couldn't verify the shared Wood aisle."
       return
     let blocks = parseRegionBlocks(reply)
-    if task.forestPhase == fsVerifyTree:
+    if task.forestPhase in {fsCheckStump, fsVerifyTree}:
       let base = task.treeStand
       if not isGround(blocks.getOrDefault((base.x,base.y-1,base.z))) or
           blocks.getOrDefault(base) in ["dirt","grass_block","cobblestone"]:
         task.finished = true
         task.message = "Lost the tree survey."
+        return
+      # A missed ray can mean an occluded stump. Confirm the footing
+      # before cutting higher logs or trying to climb through the stump.
+      if task.forestPhase == fsCheckStump and blocks.getOrDefault(base) in ["", "air"]:
+        task.forestPhase = fsChop
         return
       for p in task.trunkCells:
         if isNaturalLog(blocks.getOrDefault(p)):
@@ -320,7 +325,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
       task.forestPhase = fsScan
 
-  of fsInspectTrunk, fsVerifyTree:
+  of fsInspectTrunk, fsCheckStump, fsVerifyTree:
     while task.forestPhase == fsInspectTrunk and task.candidateIdx < task.candidates.len and
         task.candidates[task.candidateIdx] in task.skippedTrees:
       inc task.candidateIdx
@@ -422,9 +427,13 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       if d > 5.6 or (task.treeSteps > 0 and horiz > 4.6):
         task.forestPhase = fsDescend
         return
-      aimAt(view, clamp(view.x,cell.x.float+0.01,cell.x.float+0.99),
-        clamp(view.y+EyeHeight,cell.y.float+0.01,cell.y.float+0.99),
-        clamp(view.z,cell.z.float+0.01,cell.z.float+0.99), input)
+      let stump = task.stumpPos == some(cell)
+      if stump:
+        aimAt(view,cell.x.float+0.5,cell.y.float+0.5,cell.z.float+0.5,input)
+      else:
+        aimAt(view, clamp(view.x,cell.x.float+0.01,cell.x.float+0.99),
+          clamp(view.y+EyeHeight,cell.y.float+0.01,cell.y.float+0.99),
+          clamp(view.z,cell.z.float+0.01,cell.z.float+0.99), input)
       inc task.chopTicks
       # Check if already broken or air.
       if view.hasLook and view.look == cell and isNaturalLog(view.lookBlock):
@@ -448,6 +457,8 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
           task.skippedTrees.add task.candidates[task.candidateIdx]
         inc task.trunkIdx
         task.chopTicks = 0
+      if stump and task.chopTicks == 0:
+        task.forestPhase = fsCheckStump
       return
 
     task.forestPhase = fsDescend

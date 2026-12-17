@@ -281,3 +281,19 @@ block aisleLanding:
   doAssert task.stepToChest(tools,actor,input,request)
   actor.y = 68
   doAssert not task.stepToChest(tools,actor,input,request) and task.nav.failed
+
+block missedStump:
+  let root: BlockPos = (21,66,-307)
+  var
+    tree = BotTask(forestPhase: fsChop, treeStand: root, stumpPos: some(root),
+      trunkCells: @[root, (21,67,-307)], deadlineTick: 1000, chopTicks: 6)
+    controls: ActorInput
+    request: Option[BotQueryReq]
+  tree.stepForestry(ActorView(x:20.5,y:66,z: -306.5),controls,request)
+  doAssert tree.forestPhase == fsCheckStump and not controls.mine
+  var clear = tree
+  const site = "21,65,-307,dirt;21,67,-307,oak_log"
+  tree.handleForestryReply(view,"region",site & ";21,66,-307,oak_log")
+  doAssert tree.finished and not tree.ok
+  clear.handleForestryReply(view,"region",site)
+  doAssert clear.forestPhase == fsChop and clear.trunkIdx == 1
