@@ -65,6 +65,30 @@ proc grade(b: Survey, c: BlockPos, r: int): int =
   heights.sort()
   heights[heights.len div 2]
 
+proc planBank(task: var BotTask, y: int) =
+  ## Trim blind turf notches from the lip, even beside a larger open cut.
+  ## Require an exit at the same grade on the low side, never a descending step.
+  let c = task.tidyCenter
+  if c.y != y+1: return
+  template at(x,h,z: int): string = task.tidyBlocks.getOrDefault((x,h,z))
+  for x in c.x-3..c.x+3:
+    for z in c.z-3..c.z+3:
+      if task.mineAccess(x,z) or task.tidyBlocks.protected(x,y,z): continue
+      if at(x,y,z) != "" or not open(at(x,y+1,z)) or not open(at(x,y+2,z)): continue
+      let floor = if at(x,y-1,z) == "": y-2 else: y-1
+      if at(x,floor,z) notin ["grass_block","dirt","stone"] or
+          not ground(at(x,floor-1,z)) or not ground(at(x,floor-2,z)): continue
+      var banks = 0
+      for (dx,dz) in Cardinal:
+        let a = x+dx
+        let b = z+dz
+        if at(a,y,b) in ["grass_block","dirt"] and ground(at(a,y-1,b)) and
+            ground(at(a,floor,b)) and open(at(a,y+1,b)): inc banks
+        elif at(a,y,b) != "" or not ground(at(a,floor,b)) or
+            (floor == y-2 and at(a,y-1,b) != ""): banks = -4
+      if banks >= 3:
+        for h in floor+1..y: task.roadCells.add (x,h,z)
+
 proc planTidyHoles*(task: var BotTask) =
   ## Flood outward across each depression. Reject open slopes, shafts, underground
   ## side passages and incomplete floors as a unit before scheduling any top tile.
@@ -76,6 +100,9 @@ proc planTidyHoles*(task: var BotTask) =
   var seen: HashSet[Column]
   task.roadCells.setLen(0)
   task.roadIdx = 0
+  if task.buildingKind == "surface":
+    task.planBank(y)
+    return
   for x in c.x-r..c.x+r:
     for z in c.z-r..c.z+r:
       if (x,z) in seen or not open(b.getOrDefault((x,y,z))): continue

@@ -623,7 +623,7 @@ local function dispatchIdleChoice(choice, args)
     bot.base_upkeep()
     started = true
   elseif choice == "tidy_base" then
-    bot.tidy_base(args.count or 16)
+    bot.tidy_base(8, "surface")
     started = true
   elseif choice == "light_base" then
     bot.light_base(args.count or 14)
@@ -846,7 +846,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
     local prev = cfg.lastRun[name]
-    return (prev == nil) or (tick - prev >= cooldown)
+    return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
 
   local combined = {}
@@ -962,7 +962,6 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   if ready("tend_crops", 6000) then return "tend_crops", {} end
   if ready("breed_animals", 6000) then return "breed_animals", {} end
   if ready("base_upkeep", 7200) then return "base_upkeep", {} end
-  if ready("tidy_base", 6000) then return "tidy_base", { count = 16 } end
   if bot.count("torch") > 0 and ready("light_base", 6000) then return "light_base", { count = 14 } end
   if logs < 32 and planks < 64 and ready("harvest_trees", 9600) then return "harvest_trees", { count = 6 } end
   return "rest", {}
@@ -1097,7 +1096,7 @@ local function startIdleDecision(stock)
     base_upkeep = urgentGearUpgrade and 400 or 3600,
     light_base = 3600,
     craft_item = 1200,
-    tidy_base = 3600,
+    tidy_base = 1200,
     breed_animals = 3600,
     tend_crops = 2400
   }
@@ -1107,7 +1106,22 @@ local function startIdleDecision(stock)
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
-      if isNight and nightUnsafe[name] then
+      if name == "tidy_base" then
+        -- Work from the lip before projects. Never descend for an idle repair.
+        local home = cfg.home
+        if home and home.y and me.onGround and math.abs(me.y-home.y) < 1.1 and
+            bot.count("dirt") > 0 and (not isNight or worldDifficulty == "peaceful") then
+          local y = math.floor(me.y)-1
+          for x = math.floor(me.x)-3, math.floor(me.x)+3 do
+            for z = math.floor(me.z)-3, math.floor(me.z)+3 do
+              if blocks.world_name(x,y,z) == "air" and blocks.world_name(x,y+1,z) == "air" then
+                dispatchIdleChoice("tidy_base", {})
+                return
+              end
+            end
+          end
+        end
+      elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
       elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table") then
         -- only pitch a new creative project when mood allows and no project is already active
@@ -2109,7 +2123,7 @@ function on_goal(key, choice, args)
   local curTask = bot.task()
   local busy = curTask and curTask.active and curTask.kind ~= "tkNone"
   local queued = bot.queued() or {}
-  if busy or #queued > 0 or me.nonOverworld then
+  if busy or #queued > 0 or me.nonOverworld or not getIdleCfg().enabled then
     return
   end
   if choice and choice ~= "" then
@@ -2273,7 +2287,12 @@ function on_task_done(kind, ok, message)
       end
       saveIdleCfg(cfg)
     end
-    if not ok and finishedChoice then
+    if finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then
+      local cfg = getIdleCfg()
+      cfg.failedUntil.tidy_base = tick + 3600
+      saveIdleCfg(cfg)
+      idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
+    elseif not ok and finishedChoice then
       local cfg = getIdleCfg()
       cfg.failedUntil[finishedChoice] = tick + 6000
       saveIdleCfg(cfg)
@@ -2290,6 +2309,7 @@ function on_task_done(kind, ok, message)
     local home = getIdleCfg().home
     if type(home) == "table" and home.x and home.y and home.z and me.y
         and (me.y < home.y - 6 or (finishedChoice == "return_up" and me.y < home.y - 0.5))
+        and (finishedChoice == "return_up" or tick >= (getIdleCfg().failedUntil.return_up or 0))
         and not me.inWater and not me.nonOverworld then
       if finishedChoice == "return_up" and (not ok or returnHomeHops >= 6) then
         returnHomeHops = 0
@@ -2453,7 +2473,7 @@ function on_query(id, reply)
     local curTask = bot.task()
     local idleNow = not curTask or not curTask.active or curTask.kind == "tkNone"
     local queued = bot.queued() or {}
-    if idleNow and #queued == 0 and not me.nonOverworld then
+    if idleNow and #queued == 0 and not me.nonOverworld and getIdleCfg().enabled then
       startIdleDecision(summarizeChestStock(reply))
     end
     return
@@ -2559,7 +2579,7 @@ function update()
       end
     end
     for k, v in pairs(cfg.failedUntil) do
-      if type(v) ~= "number" or v > tick + 24000 then
+      if type(v) ~= "number" or v > tick + 6000 then
         cfg.failedUntil[k] = nil
         pruned = pruned + 1
       end

@@ -477,7 +477,9 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # Sneak (vanilla edge-clamp) when stepping toward an unintended sheer cliff drop (>=2 blocks)
   # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
-  let intentionalSafeDrop = (not view.nearLava) and nav.waypoints.len > 0 and ty < view.y - 0.5 and ty >= view.y - 2.2
+  # A lower waypoint on a level trip can be a shortcut into a trench.
+  let intentionalSafeDrop = (not view.nearLava) and nav.waypointIdx < nav.waypoints.len and
+    ty < view.y - 0.5 and ty >= view.y - (if not anyY and nav.targetY >= view.y-0.5: 1.2 else: 2.2)
   if cliffAhead and view.onGround and nav.stuckTicks < 12 and view.overTread and not view.nearLava and not anyY and ty < view.y-0.5:
     # The cliff mask looks one column beyond the tread already under our center.
     # Settle onto this block before considering another forward step.

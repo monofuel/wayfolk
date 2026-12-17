@@ -14,6 +14,23 @@ proc basin(): BotTask =
         result.tidyBlocks[(x,69,z)] = "dirt"
         result.tidyBlocks[(x,70,z)] = "grass_block"
 
+block surfaceBank:
+  var task = basin()
+  task.buildingKind = "surface"
+  for x in -2..2:
+    for z in -1..1:
+      task.tidyBlocks[(x,67,z)] = "stone"
+      task.tidyBlocks[(x,66,z)] = "stone"
+      if x < 1 or z != 0:
+        task.tidyBlocks[(x,69,z)] = "dirt"
+        task.tidyBlocks[(x,70,z)] = "grass_block"
+  task.tidyBlocks.del((2,67,0))
+  task.planTidyHoles()
+  doAssert task.roadCells == @[(1,69,0),(1,70,0)]
+  task.tidyMines.add (2,70,0)
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 0
+
 block layers:
   var task = basin()
   task.planTidyHoles()

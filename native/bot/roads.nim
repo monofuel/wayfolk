@@ -202,7 +202,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if task.yardReady(kind, reply):
       if task.buildingKind == "foundations": task.planFootings()
       else:
-        task.planCavityLights()
+        if task.buildingKind != "surface": task.planCavityLights()
         if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder":
           # A ladder landing is not surface grade. Never bury a passage here.
           if not task.nextCavity(view):
@@ -215,6 +215,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if task.nextCavity(view): return
       if task.roadCells.len == 0:
         finishRoadOrFarm(task)
+      elif task.buildingKind == "surface":
+        # Work from the bank with carried supplies only. Never walk into a cut.
+        task.roadPhase = rdWalkCell
       else:
         task.status = &"found {task.roadCells.len} stray hole(s); checking chests for dirt/cobblestone"
         task.roadPhase = rdCheckChests
@@ -603,7 +606,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of rdCavityCheck, rdCavityPlace, rdCavityVerify:
     task.cavityReply(view,reply)
   of rdTidySupport:
-    if supportedFill(task.targetPos, reply, if task.buildingKind == "foundations": 3 else: 1):
+    if supportedFill(task.targetPos, reply, if task.buildingKind in ["foundations","surface"]: 3 else: 1):
       task.roadPhase = rdTidyFill
     else:
       advanceRoadCell(task, view)
@@ -836,6 +839,9 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let p = task.roadCells[task.roadIdx]
     let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+    if task.buildingKind == "surface" and (d > 3.5 or hypot(d,view.y+1.12-p.y.float) > 4.4):
+      advanceRoadCell(task,view)
+      return
     if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
       if task.kind == tkTidyBase:
         task.targetPos = p

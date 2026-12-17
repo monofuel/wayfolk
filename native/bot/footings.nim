@@ -254,7 +254,7 @@ proc checkFill*(task: BotTask): BotQueryReq =
   ## Read the planned target and its exact floor again at placement range.
   let
     p = task.targetPos
-    low = if task.buildingKind == "foundations": p.y-3 else: p.y-1
+    low = if task.buildingKind in ["foundations","surface"]: p.y-3 else: p.y-1
   BotQueryReq(kind: "region",payload: &"{p.x},{low},{p.z},{p.x},{p.y},{p.z}")
 
 proc verifyFill*(task: BotTask): BotQueryReq =
@@ -267,6 +267,8 @@ proc reportSurvey*(task: var BotTask) =
   let remaining = task.roadCells.len - task.tidyFilled
   task.ok = task.tidyTileIdx >= 8 and task.roadPhase notin {rdYardSigns, rdYardLabel} and remaining == 0 and task.tidyDark + task.tidyUnresolved == 0
   task.message = if task.tidyTileIdx < 8: "The yard survey was interrupted."
+    elif task.buildingKind == "surface":
+      &"Verified {task.tidyFilled} bank fills within reach. {remaining} pending."
     elif task.tidyDark + task.tidyUnresolved > 0:
       &"Verified {task.tidyFilled} fills. {remaining} pending, {task.tidyDark} dark and {task.tidyUnresolved} open or protected depressions deferred."
     elif task.buildingKind == "foundations":
