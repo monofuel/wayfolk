@@ -5,7 +5,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables, times],
-  ./[farm_bounds, job_store, nav, types]
+  ./[farm_bounds, farm_terrace, job_store, nav, types]
 
 const
   CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
@@ -161,6 +161,10 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.pickupTicks = 0
     task.farmPhase = fmPickup
 
+  of fmSurveyLevel, fmCheckLevel:
+    task.checkTerrace(view, if kind == "region": reply else: "")
+  of fmTillLevel:
+    task.farmPhase = fmReplant
   of fmReplant:
     task.farmPhase = fmCheckCrop
 
@@ -243,7 +247,11 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Advance crop tending by one game tick.
   if view.tick >= task.deadlineTick:
-    finishFarming(task, view)
+    if task.farmPhase in {fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel, fmReplant, fmCheckCrop, fmPickup}:
+      task.finished = true
+      task.ok = false
+      task.message = &"Harvest timed out before replant verification at {task.farmCropPos}."
+    else: finishFarming(task, view)
     return
   if task.waitingQueryId != 0: return
 
@@ -308,6 +316,11 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of fmHarvest:
     let p = task.farmCropPos.get()
+    if view.occupiedCrop((p.x,p.y-1,p.z)):
+      task.skippedTrees.add p
+      inc task.candidateIdx
+      task.farmPhase = fmInspect
+      return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     if task.targetItem == "sugar_cane":
       inc task.chopTicks
@@ -345,7 +358,22 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       if view.onGround and not view.blocked and not view.inLava: input.jump = false
       return
     if task.pickupTicks < 4: return
-    task.farmPhase = fmReplant
+    task.farmPhase = if task.raisedWheat(view): fmSurveyLevel else: fmReplant
+
+  of fmSurveyLevel, fmCheckLevel:
+    outQuery = some(task.terraceQuery())
+  of fmLowerLevel:
+    if view.occupiedCrop(task.targetPos) or (view.hasLook and view.look == task.targetPos and
+        view.lookBlock != "farmland") or not task.shaveTerrace(view, input) or
+        task.roadPhase == rdInspectCol:
+      task.farmPhase = fmCheckLevel
+  of fmTillLevel:
+    let p = task.farmCropPos.get()
+    if view.occupiedCrop(p):
+      task.farmPhase = fmCheckCrop
+      return
+    outQuery = some(BotQueryReq(kind: "interact",
+      payload: $(%*{"action":"till","x":p.x,"y":p.y-1,"z":p.z})))
 
   of fmCheckCrop:
     let p = task.farmCropPos.get()
@@ -361,6 +389,9 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.farmPhase = if task.candidateIdx < task.candidates.len: fmInspect else: fmScan
       return
     let p = task.farmCropPos.get()
+    if view.occupiedCrop((p.x,p.y-1,p.z)):
+      task.farmPhase = fmCheckCrop
+      return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.2, p.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": task.farmSeedItem}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

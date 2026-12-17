@@ -61,13 +61,6 @@ proc isFarmStructureBlock(name: string): bool =
     name.endsWith("_fence_gate") or name.endsWith("_sign") or name.endsWith("_bed") or
     name.endsWith("_stairs") or name.endsWith("_trapdoor") or name.endsWith("_wall")
 
-proc findCarriedHoe(view: ActorView): int =
-  ## Return inventory slot of the best carried hoe, or -1.
-  for hoe in ["netherite_hoe", "diamond_hoe", "iron_hoe", "stone_hoe", "golden_hoe", "wooden_hoe"]:
-    let s = view.findSlot(hoe)
-    if s >= 0: return s
-  -1
-
 proc buildRoadCells*(x1, z1, x2, z2, yHint: int): seq[BlockPos] =
   ## Plan a clean 3-wide L-shaped connecting road from (x1, z1) to (x2, z2), bounded to MaxRoadLength steps.
   ## Uses snake-ordered cross-sections (-1, 0, +1) so the bot walks smoothly along the corridor without zig-zagging.
@@ -872,12 +865,6 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
   else:
     discard
-
-proc occupiedCrop(view: ActorView, p: BlockPos): bool =
-  ## Leave an active player's planting or footing alone.
-  for player in view.players:
-    if abs(player.x-p.x.float64-0.5) < 1.4 and abs(player.z-p.z.float64-0.5) < 1.4 and
-        abs(player.y-p.y.float64-1) < 2.1: return true
 
 proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =

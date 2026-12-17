@@ -167,3 +167,50 @@ doAssert t.roadPhase == rdInspectCol and not input.mine
 t.handleRoadReply(approach, "region",
   "-17,62,-334,dirt;-17,63,-334,dirt;-17,64,-334,grass_block")
 doAssert t.roadPhase == rdReviewFarm and not t.ok
+
+# A normal tending pass used to replant every harvested terrace at the old height.
+block lowered:
+  var hand = ActorView(x: 0.5, y: 64, z: -2.5, inventory: @[
+    InvItem(item: "stone_hoe", count: 1), InvItem(item: "wheat_seeds", count: 2)])
+  let
+    irrigated = site.join(";") & ";0,63,0,water;1,63,-3,dirt;1,62,-3,stone"
+    stubble = irrigated.replace(";1,65,-3,wheat;", ";")
+    cleared = stubble.replace(";1,64,-3,farmland;", ";")
+  for sample in [stubble.replace("1,62,-3,stone","1,62,-3,air"),
+      stubble.replace("0,63,0,water","0,63,0,dirt"), irrigated,
+      stubble.replace("1,63,-3,dirt","1,63,-3,chest"), "", stubble]:
+    t = BotTask(kind: tkTendCrops, farmPhase: fmRim, roadCenter: (0,64,0),
+      targetItem: "wheat", farmSeedItem: "wheat_seeds", pickupTicks: 4,
+      farmCropPos: some((1,65,-3)), deadlineTick: 100)
+    t.handleFarmReply(hand,"region",irrigated)
+    t.farmPhase = fmPickup
+    t.stepFarming(hand,input,q)
+    doAssert t.farmPhase == fmSurveyLevel
+    t.handleFarmReply(hand,"region",sample)
+    if sample != stubble:
+      doAssert t.farmPhase == fmReplant
+      continue
+    doAssert t.farmPhase == fmLowerLevel and t.targetPos == (1,64,-3)
+    hand.hasLook = true
+    hand.look = t.targetPos
+    hand.lookBlock = "farmland"
+    input = ActorInput()
+    t.stepFarming(hand,input,q)
+    hand.yaw = input.yaw
+    hand.pitch = input.pitch
+    t.stepFarming(hand,input,q)
+    doAssert input.mine
+    hand.hasLook = false
+    input = ActorInput()
+    t.stepFarming(hand,input,q)
+    doAssert not input.mine and t.farmPhase == fmCheckLevel
+    t.handleFarmReply(hand,"region",cleared)
+    doAssert t.farmPhase == fmTillLevel and t.farmCropPos.get() == (1,64,-3)
+    t.stepFarming(hand,input,q)
+    doAssert parseJson(q.get().payload)["y"].getInt == 63
+    t.handleFarmReply(hand,"interact","""{"ok":true}""")
+    t.stepFarming(hand,input,q)
+    doAssert parseJson(q.get().payload)["y"].getInt == 64
+    t.handleFarmReply(hand,"interact","""{"ok":true}""")
+    t.handleFarmReply(hand,"inspect","""{"ok":true,"block":"wheat","age":0,"maxAge":7}""")
+    doAssert t.farmReplanted == 1
