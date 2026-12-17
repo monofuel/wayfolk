@@ -668,8 +668,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local _, planksTotal = totalLogsAndPlanks(stock)
     if item == "" then
       -- nothing requested
-    elseif blueprintNames[item] then
-      log("idle: a building needs its own site check, skipping craft_item")
+    elseif not itemId(item) or blueprintNames[item] then
+      log("idle: skipped a non-item crafting target")
     elseif isArmorPiece then
       log("idle: skipped crafting " .. item .. " directly (base_upkeep handles armor upgrades)")
     elseif item == "fishing_rod" and stringTotal < 2 then
@@ -713,6 +713,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local diamondsTotal = bot.count("diamond") + (stock.diamond or 0)
     local enchTables = bot.count("enchanting_table") + (stock.enchanting_table or 0)
     local logs, planks = totalLogsAndPlanks(stock)
+    if bkind == "storage_building" then bkind = "stone_storage_hall" end
     if idleBuilt(bkind) or (tableScan and tableScan[1]) then
       log("idle: already have " .. bkind)
     elseif bkind == "enchanting_building" and not tableScan then
@@ -784,8 +785,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
       bot.mine_resource("coal", 16)
       started = true
     elseif want == "wood" or want == "logs" then
-      bot.harvest_trees(12, "", "")
-      started = true
+      if tick >= (cfg.failedUntil.harvest_trees or 0) and logs < 24 and planks < 48 then
+        return dispatchIdleChoice("harvest_trees", {count=6})
+      end
     elseif rawIron >= 6 and ironIngots < 32 then
       bot.smelt("iron_ingot", math.min(16, rawIron))
       started = true
@@ -809,9 +811,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
     elseif coalTotal < 24 then
       bot.mine_resource("coal", 16)
       started = true
-    elseif logs < 24 and planks < 48 then
-      bot.harvest_trees(12, "", "")
-      started = true
+    elseif logs < 24 and planks < 48 and tick >= (cfg.failedUntil.harvest_trees or 0) then
+      return dispatchIdleChoice("harvest_trees", {count=6})
     end
   elseif choice == "start_project" or choice == "advance_project" then
     local proj = memory.get("passion_project")
@@ -1151,7 +1152,9 @@ local function startIdleDecision(stock)
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
     if name == "tidy_base" and cfg.checkedBank and
-        (cfg.checkedBank.x-me.x)^2 + (cfg.checkedBank.z-me.z)^2 >= 49 then
+        (cfg.checkedBank.x-me.x)^2 + (cfg.checkedBank.z-me.z)^2 >= 49 and
+        (not cfg.priorBank or tick - cfg.priorBank.tick >= 3600 or
+          (cfg.priorBank.x-me.x)^2 + (cfg.priorBank.z-me.z)^2 >= 49) then
       blockedUntil = 0
       onCooldown = false
     end
@@ -1162,7 +1165,9 @@ local function startIdleDecision(stock)
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
             and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and bot.count("dirt") > 0
             and (not isNight or worldDifficulty == "peaceful") then
-          cfg.checkedBank = {x=me.x,z=me.z}
+          cfg.priorBank = cfg.checkedBank
+          if cfg.priorBank then cfg.priorBank.tick = cfg.priorBank.tick or tick end
+          cfg.checkedBank = {x=me.x,z=me.z,tick=tick}
           cfg.failedUntil.tidy_base = nil
           saveIdleCfg(cfg)
           dispatchIdleChoice("tidy_base", {})
@@ -2350,7 +2355,15 @@ function on_task_done(kind, ok, message)
       end
       saveIdleCfg(cfg)
     end
-    if finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then
+    local empty = (message or ""):find("No marked crop bed", 1, true) or
+      (message or ""):find("No dark tiles", 1, true) or
+      (message or ""):find("none needed breeding", 1, true)
+    if finishedChoice and (empty or (not ok and kind == "tkBuild")) then
+      local cfg = getIdleCfg()
+      cfg.failedUntil[finishedChoice] = tick + 6000
+      saveIdleCfg(cfg)
+      idleLastActivityTick = tick - cfg.quietDelayTicks
+    elseif finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then
       local cfg = getIdleCfg()
       cfg.failedUntil.tidy_base = tick + 3600
       saveIdleCfg(cfg)
