@@ -133,6 +133,16 @@ proc finishUpkeep(task: var BotTask) =
   else:
     task.message = "Checked the shared room. No changes made."
 
+proc walkToSupply(task: var BotTask) =
+  ## The same queue can fetch gear, food and a spare sapling.
+  let w = task.withdrawQueue[0]
+  task.nav = initNav(w.pos.x.float + 0.5, w.pos.y.float, w.pos.z.float + 0.5, 3.0)
+  task.status =
+    if w.item.endsWith("_sapling"): &"fetching {w.item} for replanting"
+    elif task.upkeepCraftPurpose == "bread": &"fetching {w.count} wheat to bake bread"
+    else: &"fetching {w.item}"
+  task.upkeepPhase = ukWalkWithdrawSign
+
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
   if task.buildingKind == "craftedChest":
@@ -552,10 +562,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     if kitItemsAdded > 0:
       task.upkeepCraftPurpose = "combat kit"
       if task.withdrawQueue.len > 0:
-        let w = task.withdrawQueue[0]
-        task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-        task.status = &"fetching {w.item} for combat readiness"
-        task.upkeepPhase = ukWalkWithdrawSign
+        task.walkToSupply()
         return
       elif task.craftQueue.len > 0:
         task.tablePos = none(BlockPos)
@@ -668,10 +675,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepCraftPurpose = "bread"
           task.upkeepDoneNotes.add &"baked {loaves} bread from surplus wheat"
           if task.withdrawQueue.len > 0:
-            let w = task.withdrawQueue[0]
-            task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-            task.status = &"fetching {w.count} wheat to bake bread"
-            task.upkeepPhase = ukWalkWithdrawSign
+            task.walkToSupply()
             return
           else:
             task.tablePos = none(BlockPos)
@@ -872,9 +876,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
             break
       task.withdrawQueue.delete(0)
     if task.withdrawQueue.len > 0:
-      let w = task.withdrawQueue[0]
-      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-      task.upkeepPhase = ukWalkWithdrawSign
+      task.walkToSupply()
     elif task.craftQueue.len > 0:
       task.upkeepPhase = ukFindTable
     elif task.upkeepNeedEquip:
@@ -1146,8 +1148,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed:
       task.withdrawQueue.delete(0)
       if task.withdrawQueue.len > 0:
-        let p = task.withdrawQueue[0].pos
-        task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,3.0)
+        task.walkToSupply()
 
   of ukWithdrawSign:
     if task.withdrawQueue.len == 0:

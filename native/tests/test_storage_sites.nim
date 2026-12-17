@@ -246,7 +246,9 @@ block replantReserve:
     var task = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[room])
     task.stepUpkeep(actor,input,query,initTable[string,int32]())
     doAssert task.withdrawQueue.len == supply-1
-    if supply == 2: doAssert task.withdrawQueue[0] == (p,"spruce_sapling",1)
+    if supply == 2:
+      doAssert task.withdrawQueue[0] == (p,"spruce_sapling",1)
+      doAssert task.status == "fetching spruce_sapling for replanting"
 
 block grassOnTemporaryStep:
   # Snowhaven (-18,71,-34). Only the placed step may be removed.
