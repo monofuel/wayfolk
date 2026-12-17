@@ -70,7 +70,7 @@ proc startForestry*(task: var BotTask, view: ActorView, count: int, species, che
     status: "looking for trees",
     startedTick: view.tick,
     deadlineTick: view.tick + 4800,
-    forestPhase: fsScan,
+    forestPhase: fsOverhead,
     species: cleanSpecies,
     chestHint: chestHint.strip().toLowerAscii(),
     logsWanted: clamp(if count <= 0: 8 else: count, 1, 64),
@@ -92,12 +92,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     task.candidates.setLen(0)
     task.candidateIdx = 0
     for pos in found:
-      if pos in task.skippedTrees: continue
-      # Recover a hanging crown directly overhead before felling another tree.
-      if pos.x == floor(view.x).int and pos.z == floor(view.z).int and pos.y.float-view.y >= 6:
-        task.candidates.insert(pos, 0)
-      else:
-        task.candidates.add pos
+      if pos notin task.skippedTrees: task.candidates.add pos
     if task.candidates.len == 0:
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
       if task.subHarvest:
@@ -133,6 +128,19 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.message = "I kept the logs. I couldn't verify the shared Wood aisle."
       return
     let blocks = parseRegionBlocks(reply)
+    if task.forestPhase == fsOverhead:
+      # Sixteen nearer logs can hide the crown even directly under it.
+      task.forestPhase = fsScan
+      let origin = task.forestOrigin
+      for dy in 6..9:
+        let
+          p: BlockPos = (origin.x,origin.y+dy,origin.z)
+          name = blocks.getOrDefault(p)
+        if isNaturalLog(name) and (task.species == "" or name == task.species):
+          task.candidates = @[p]
+          task.forestPhase = fsInspectTrunk
+          break
+      return
     if task.forestPhase in {fsCheckStump, fsVerifyTree}:
       let base = task.treeStand
       if not isGround(blocks.getOrDefault((base.x,base.y-1,base.z))) or
@@ -313,6 +321,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.logsGained = max(task.logsGained, carriedNow - task.startLogs)
 
   case task.forestPhase
+  of fsOverhead:
+    let p = task.forestOrigin
+    outQuery = some(BotQueryReq(kind:"region", payload: &"{p.x},{p.y+6},{p.z},{p.x},{p.y+9},{p.z}"))
+
   of fsScan:
     if task.logsGained >= task.logsWanted:
       if task.subHarvest:

@@ -313,7 +313,9 @@ block upperSurveyEdge:
   tree.handleForestryReply(actor,"region",rows)
   doAssert tree.forestPhase == fsScan
   tree.startForestry(actor,1,"spruce","","")
-  tree.handleForestryReply(actor,"findBlocks","""{"rows":[{"x":-62,"y":78,"z":17},{"x":-59,"y":87,"z":17}]}""")
+  tree.stepForestry(actor,controls,request)
+  doAssert request.get.payload == "-59,84,17,-59,87,17"
+  tree.handleForestryReply(actor,"region","-59,87,17,spruce_log")
   tree.stepForestry(actor,controls,request)
   doAssert request.get.payload == "-65,77,11,-53,92,23"
   tree.handleForestryReply(actor,"region","-59,77,17,dirt;-59,87,17,spruce_log;-59,88,17,spruce_leaves")
