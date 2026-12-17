@@ -230,3 +230,16 @@ block localTimber:
   var tree = BotTask(subHarvest:true,forestPhase:fsScan)
   tree.handleForestryReply(ActorView(x: -21,y:64,z: -326),"findBlocks","""{"rows":[]}""")
   doAssert tree.finished and not tree.ok and tree.forestScoutIdx == 0
+
+block floodedStump:
+  var
+    tree: BotTask
+    controls: ActorInput
+    scan: Option[BotQueryReq]
+  tree.startForestry(view,4,"oak","","")
+  tree.handleForestryReply(view,"findBlocks","""{"rows":[{"x":-73,"y":62,"z":-343}]}""")
+  tree.handleForestryReply(view,"region",
+    "-73,61,-343,dirt;-73,62,-343,oak_log;-73,63,-343,oak_leaves;-72,62,-343,water")
+  tree.stepForestry(view,controls,scan)
+  doAssert scan.get.kind == "findBlocks"
+  doAssert parseJson(scan.get.payload)["after"].getStr == "-73,62,-343"

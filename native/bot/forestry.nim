@@ -189,6 +189,10 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
             if isBuildingBlock(name) or name.endsWith("rail") or
                 name in ["farmland","nether_portal","obsidian","dirt_path"]: unsafe = true
     if rooted:
+      # Cutting a submerged stump floods the footing used to climb and replant.
+      for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)]:
+        if blocks.getOrDefault((stand.x+dx,stand.y,stand.z+dz)) == "water":
+          unsafe = true
       for pos,name in blocks:
         if abs(pos.x-stand.x) <= 2 and abs(pos.z-stand.z) <= 2 and pos.y <= stand.y+5 and
             (isBuildingBlock(name) or name.endsWith("rail") or
@@ -297,13 +301,22 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsFindChest
       return
     task.status = "scanning for nearby trees"
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: pattern, radius: 64))
+    var payload = pattern
+    # Page past rejected building logs before walking out to scout.
+    if task.candidates.len > 0 and task.candidateIdx >= task.candidates.len and
+        task.skippedTrees.len < 128:
+      let p = task.candidates[^1]
+      payload = $(%*{"pattern":pattern,"after": &"{p.x},{p.y},{p.z}"})
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: payload, radius: 64))
 
   of fsScout:
     if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
       task.forestPhase = fsScan
 
   of fsInspectTrunk, fsVerifyTree:
+    while task.forestPhase == fsInspectTrunk and task.candidateIdx < task.candidates.len and
+        task.candidates[task.candidateIdx] in task.skippedTrees:
+      inc task.candidateIdx
     if task.candidateIdx >= task.candidates.len:
       task.forestPhase = fsScan
       return
