@@ -2,7 +2,7 @@
 
 import
   std/[strformat, strutils, tables],
-  ./[blueprints, nav, types]
+  ./[blueprints, build_checks, nav, types]
 
 proc planSupplies*(task: var BotTask, view: ActorView) =
   ## Determine withdrawals from ordinary chests and crafting steps needed for the blueprint.
@@ -43,6 +43,15 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
     if bestWood != task.woodPrefix and bestEquiv >= 8:
       task.woodPrefix = bestWood
       task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, bestWood), task.buildFacing)
+
+  if task.buildingKind == "fortress_wall":
+    # A wood-gathering pass may have changed the rotated door design.
+    task.blueprint = rotateBlueprint(fortressWallBlueprint(task.woodPrefix),task.buildFacing)
+    let footers = task.wallBase(task.siteBlocks)
+    task.siteBlocks.clear()
+    if task.finished: return
+    task.blueprint.cells.add footers
+    task.blueprint.sortBlueprint()
 
   # Adapt stone_bricks -> cobblestone when chests/inventory hold plenty of raw cobblestone
   # but lack smelted stone_bricks, so survival stone halls/walls/towers build solid instead of skeletal.

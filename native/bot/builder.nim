@@ -316,6 +316,32 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
   task.status = &"planning {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z} facing {facingName}"
   task.buildPhase = bsCheckChests
 
+proc siteSurvey(task: BotTask): BotQueryReq =
+  ## Use identical bounds for the initial masonry budget and pre-placement check.
+  let
+    o = task.origin
+    bp = task.blueprint
+    ed = entranceDir(task.buildFacing)
+    minX = o.x + min(0, ed.dx * 2)
+    maxX = o.x + bp.width - 1 + max(0, ed.dx * 2)
+    minZ = o.z + min(0, ed.dz * 2)
+    maxZ = o.z + bp.depth - 1 + max(0, ed.dz * 2)
+    depth = if task.buildingKind == "fortress_wall": WallDepth else: 1
+  BotQueryReq(kind:"region", payload: &"{minX},{o.y-depth},{minZ},{maxX},{o.y+bp.height-1},{maxZ}")
+
+proc readSite(reply: string, terrain: var Table[BlockPos,string]): bool =
+  ## A malformed survey cannot be interpreted as empty space.
+  if reply.len == 0 or reply.startsWith("error:"): return false
+  try:
+    for entry in reply.split(';'):
+      let parts = entry.split(',')
+      if parts.len != 4 or parts[3].len == 0: return false
+      let p: BlockPos = (parseInt(parts[0]),parseInt(parts[1]),parseInt(parts[2]))
+      if p in terrain: return false
+      terrain[p] = parts[3]
+    return true
+  except ValueError: return false
+
 proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active construction job.
   if kind == "path":
@@ -337,6 +363,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       pickFlatClearSite(task, view)
 
   of bsCheckChests:
+    if task.buildingKind == "fortress_wall" and task.siteBlocks.len == 0:
+      if kind != "region" or not readSite(reply,task.siteBlocks):
+        task.stopBuild("Missing wall terrain survey.")
+      return
     task.chests.setLen(0)
     try:
       let doc = parseJson(reply)
@@ -392,21 +422,25 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsCraftMissing
 
   of bsSurveySite:
-    if kind != "region" or reply.len == 0 or reply.startsWith("error:"):
+    var existing: Table[BlockPos, string]
+    if kind != "region" or not readSite(reply,existing):
       task.stopBuild("Site and support survey unavailable.")
       return
-    # Identify any solid obstructions inside the blueprint interior (dy >= 1) that need clearing.
     task.clearCells.setLen(0)
     task.clearIdx = 0
-    var existing: Table[BlockPos, string]
-    if not reply.startsWith("error:") and reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len == 4:
-          try:
-            existing[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
+    if task.buildingKind == "fortress_wall":
+      let current = task.wallBase(existing)
+      if task.finished: return
+      var planned: seq[BlueprintCell]
+      for cell in task.blueprint.cells:
+        if cell.dy < 0: planned.add cell
+      if planned.len != current.len:
+        task.stopBuild("Wall foundation depth changed.")
+        return
+      for cell in current:
+        if cell notin planned:
+          task.stopBuild("Wall support moved during gathering.")
+          return
     for dy in 1 ..< task.blueprint.height:
       for dx in 0 ..< task.blueprint.width:
         for dz in 0 ..< task.blueprint.depth:
@@ -436,6 +470,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     # Fill 1-block slope gaps directly underneath the floor (dy = -1) without stealing planks needed for walls/roof.
     var foundations: seq[BlueprintCell]
     for dx in 0 ..< task.blueprint.width:
+      if task.buildingKind == "fortress_wall": break
       for dz in 0 ..< task.blueprint.depth:
         let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
         let b = existing.getOrDefault(below)
@@ -632,7 +667,10 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsCheckChests:
-    outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
+    if task.buildingKind == "fortress_wall" and task.siteBlocks.len == 0:
+      outQuery = some(task.siteSurvey())
+    else:
+      outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
   of bsGatherWood:
     # Sub-phase: chop trees until we have enough logs, then re-plan supplies.
@@ -732,15 +770,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.craftQueue.delete(0)
 
   of bsSurveySite:
-    let o = task.origin
-    let bp = task.blueprint
-    let ed = entranceDir(task.buildFacing)
-    let minX = o.x + min(0, ed.dx * 2)
-    let maxX = o.x + bp.width - 1 + max(0, ed.dx * 2)
-    let minZ = o.z + min(0, ed.dz * 2)
-    let maxZ = o.z + bp.depth - 1 + max(0, ed.dz * 2)
-    let box = &"{minX},{o.y - 1},{minZ},{maxX},{o.y + bp.height - 1},{maxZ}"
-    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+    outQuery = some(task.siteSurvey())
 
   of bsClearWalk:
     if task.clearIdx >= task.clearCells.len:

@@ -198,3 +198,27 @@ block portalExit:
       task.reviewReply(ActorView(),if tile == (0,0,0): rows.join(";") else: "")
     if lit == 6: doAssert task.buildPhase == bsExitBuilding and not task.finished
     else: doAssert task.finished and not task.ok and "Portal inactive" in task.message
+
+block wallOverStream:
+  var
+    t: BotTask
+    actor = ActorView(inventory: @[InvItem(item:"cobblestone",count:100),
+      InvItem(item:"stone_bricks",count:80), InvItem(item:"oak_door",count:1),
+      InvItem(item:"torch",count:8)])
+    rows: seq[string]
+  for x in 0..8:
+    for z in 0..2:
+      let depth = if x == 4: 4 else: 1
+      for y in [-depth,-depth-1]:
+        rows.add [$x,$y,$z,"stone"].join(",")
+  rows.add "4,-3,1,water"
+  t.startBuild(actor,"perimeter_wall",some(0),some(0),some(0),"")
+  let before = materialCounts(t.blueprint)["cobblestone"]
+  t.stepBuild(actor,input,q,initTable[string,int32]())
+  doAssert q.get().kind == "region" and ",-11," in q.get().payload
+  t.handleBuildReply(actor,"region",rows.join(";"))
+  t.handleBuildReply(actor,"craftIngredients","""{"ok":true,"chests":[]}""")
+  doAssert materialCounts(t.blueprint)["cobblestone"] == before + 9
+  doAssert t.blueprint.cells[0].dy == -3 and t.buildPhase == bsSurveySite
+  t.handleBuildReply(actor,"region",rows.join(";") & ";4,-1,1,ladder")
+  doAssert t.finished and not t.ok and "ladder" in t.message
