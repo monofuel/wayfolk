@@ -22,6 +22,11 @@ doAssert tooHigh.finished and not tooHigh.ok and q.isNone
 view.y = 64
 task.stepPlacement(view,input,q)
 doAssert q.get().kind == "interact" and "dirt" in q.get().payload
+for (item, facing) in [("chest","west"), ("oak_door","east")]:
+  task.targetItem = item
+  q = none(BotQueryReq)
+  task.stepPlacement(view,input,q)
+  doAssert facing in q.get().payload
 view.tick = 401
 q = none(BotQueryReq)
 task.stepPlacement(view,input,q)

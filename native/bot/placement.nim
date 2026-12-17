@@ -35,10 +35,14 @@ proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     return
   aimAt(view,x,y,z,input)
   var req = %*{"action":"placeBlock","x":p.x,"y":p.y,"z":p.z,"item":task.targetItem}
-  if task.targetItem.endsWith("_door"):
-    # Set direction on the placement tick, before the next actor look update.
-    let facing = if abs(x-view.x) > abs(z-view.z):
-        (if x > view.x: "east" else: "west")
-      else: (if z > view.z: "south" else: "north")
+  if task.targetItem.endsWith("_door") or task.targetItem == "chest":
+    # Chest latches face the builder. Doors face away. Don't use last tick's yaw.
+    let
+      toward = if task.targetItem == "chest": -1.0 else: 1.0
+      dx = (x-view.x)*toward
+      dz = (z-view.z)*toward
+      facing = if abs(dx) > abs(dz):
+          (if dx > 0: "east" else: "west")
+        else: (if dz > 0: "south" else: "north")
     req["facing"] = %facing
   outQuery = some(BotQueryReq(kind:"interact",payload: $req))
