@@ -138,4 +138,4 @@ type
 
 
   FarmPhase* = enum
-    fmScan, fmInspect, fmWalk, fmHarvest, fmPickup, fmReplant, fmFindChestOut, fmWalkChestOut, fmDepositOut
+    fmScan, fmInspect, fmWalk, fmHarvest, fmPickup, fmReplant, fmFindChestOut, fmWalkChestOut, fmDepositOut, fmBed, fmRim

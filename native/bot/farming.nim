@@ -4,8 +4,8 @@
 ## and schedules a periodic background check in SQLite.
 
 import
-  std/[json, math, options, strformat, strutils, times],
-  ./[job_store, nav, types]
+  std/[json, math, options, strformat, strutils, tables, times],
+  ./[farm_bounds, job_store, nav, types]
 
 const
   CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
@@ -37,12 +37,14 @@ proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = 
     status: "checking nearby crops",
     startedTick: view.tick,
     deadlineTick: view.tick + 4800,
-    farmPhase: fmScan,
+    farmPhase: fmBed,
     mineScanIdx: 0,
     farmHarvested: 0,
     farmSilent: silent,
     replyRecipient: recipient
   )
+  for item in view.inventory:
+    task.farmReserve.mgetOrPut(item.item, 0) += item.count
 
 proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   ## Wrap up a farming pass and schedule the next background crop check in SQLite.
@@ -53,10 +55,8 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   if task.farmSilent and task.farmHarvested == 0:
     task.message = ""
   elif task.farmHarvested > 0:
-    task.message = if depositedChest:
-      &"Harvested and replanted {task.farmHarvested} mature crops and put the extras in the chest."
-    else:
-      &"Harvested and replanted {task.farmHarvested} mature crops."
+    task.message = &"Harvested {task.farmHarvested} and replanted {task.farmReplanted}."
+    if depositedChest: task.message.add &" Stored {task.farmDepositCount} surplus items."
   else:
     task.message = "Checked the farm—no crops are ripe yet. I'll keep an eye on them."
 
@@ -67,6 +67,14 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     return
 
   case task.farmPhase
+  of fmBed, fmRim:
+    try:
+      if task.farmPhase == fmBed: task.bedPage(reply)
+      else: task.surveyRim(reply)
+    except CatchableError:
+      task.finished = true
+      task.ok = false
+      task.message = "Could not survey the crop bed."
   of fmScan:
     task.candidates.setLen(0)
     task.candidateIdx = 0
@@ -81,6 +89,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       discard
     for p in allFound:
       if p in task.skippedTrees: continue
+      if not scanningCane and task.farmBed.isSome and not task.farmBed.get().inPlot(p): continue
       if scanningCane:
         # Harvest only the 2nd stalk from the ground so the base block regrows and top stalk drops too.
         let hasBelow = (p.x, p.y - 1, p.z) in allFound
@@ -118,7 +127,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           mature = age >= 0 and maxAge > 0 and age >= maxAge
     except CatchableError:
       discard
-    if mature:
+    if mature and blk == CropBlockTypes[task.mineScanIdx]:
       task.farmCropPos = some(pos)
       task.farmSeedItem = seedForCrop(blk)
       task.targetItem = harvestItemForCrop(blk)
@@ -149,6 +158,9 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.farmPhase = fmPickup
 
   of fmReplant:
+    try:
+      if parseJson(reply){"ok"}.getBool(): inc task.farmReplanted
+    except CatchableError: discard
     if task.farmCropPos.isSome:
       task.skippedTrees.add task.farmCropPos.get()
     inc task.candidateIdx
@@ -198,7 +210,14 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       finishFarming(task, view, depositedChest = false)
 
   of fmDepositOut:
-    finishFarming(task, view, depositedChest = true)
+    var moved = 0
+    try:
+      let response = parseJson(reply)
+      if response{"ok"}.getBool(): moved = response{"moved"}.getInt()
+    except CatchableError: discard
+    if moved notin 1..task.farmDepositCount: moved = 0
+    task.farmDepositCount = moved
+    finishFarming(task, view, depositedChest = moved > 0)
 
   else:
     discard
@@ -212,12 +231,30 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
   if task.waitingQueryId != 0: return
 
   case task.farmPhase
+  of fmBed, fmRim:
+    outQuery = some(task.bedQuery())
   of fmScan:
     if task.mineScanIdx >= CropBlockTypes.len:
       if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
       else: finishFarming(task, view)
       return
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: CropBlockTypes[task.mineScanIdx], radius: 32))
+    let crop = CropBlockTypes[task.mineScanIdx]
+    if task.farmBed.isSome and crop != "sugar_cane":
+      # Read the verified bed directly. The nearest discovery page can consist
+      # entirely of outlying crops or previously checked immature plants.
+      let c = task.farmBed.get()
+      task.candidates.setLen(0)
+      task.candidateIdx = 0
+      for x in c.x-4..c.x+4:
+        for z in c.z-4..c.z+4:
+          for y in c.y-1..c.y+1:
+            let p: BlockPos = (x,y,z)
+            if task.farmSurveyBlocks.getOrDefault(p) == crop and p notin task.skippedTrees:
+              task.candidates.add p
+      if task.candidates.len > 0: task.farmPhase = fmInspect
+      else: inc task.mineScanIdx
+      return
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: crop, radius: 32))
 
   of fmInspect:
     if task.candidateIdx >= task.candidates.len:
@@ -308,13 +345,14 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     var depositCount = 0
     for item in ["wheat", "beetroot", "carrot", "potato", "sugar_cane"]:
       let have = view.countCarried(item)
-      let keep = if item in ["carrot", "potato"]: 8 else: 0
+      let keep = max(task.farmReserve.getOrDefault(item), (if item in ["carrot", "potato"]: 8 else: 0))
       if have - keep > depositCount:
         depositItem = item
         depositCount = clamp(have - keep, 1, 64)
     if depositCount <= 0:
       finishFarming(task, view, depositedChest = false)
       return
+    task.farmDepositCount = depositCount
     let req = %*{
       "action": "transfer", "direction": "deposit",
       "x": cp.x, "y": cp.y, "z": cp.z,

@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_review, footings, nav, types, yard]
+  ./[cavity_light, farm_bounds, farm_review, footings, nav, types, yard]
 
 const
   MaxRoadLength = 256
@@ -215,11 +215,7 @@ proc buildFarmCellsAndTorches(task: var BotTask, cx, farmY, cz: int) =
   for o in offsets:
     task.roadCells.add (cx + o.dx, farmY + 1, cz + o.dz)
   task.farmTorchCells.setLen(0)
-  const rimOffsets = [
-    (-5, -5), (0, -5), (5, -5), (5, 0),
-    (5, 5), (0, 5), (-5, 5), (-5, 0)
-  ]
-  for (rx, rz) in rimOffsets:
+  for (rx, rz) in FarmRim:
     let wx = cx + rx
     let wz = cz + rz
     var groundY = -9999
@@ -300,7 +296,14 @@ proc pickBestFarmSite(task: var BotTask) =
   var bestZ = req.z
   var bestEval = reqEval
   # Keep exact requested center when it is already clean and has plenty of tillable ground.
-  if reqEval.blocked > 0 or reqEval.usable < 96:
+  let existing = blocks.markedPlot(req)
+  if existing.isSome:
+    let c = existing.get()
+    bestX = c.x
+    bestZ = c.z
+    bestEval.farmY = c.y - 1
+    bestEval.hasWater = blocks.getOrDefault((c.x,c.y-1,c.z)) == "water"
+  elif reqEval.blocked > 0 or reqEval.usable < 96:
     const offsets = [-10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10]
     for ox in offsets:
       for oz in offsets:
@@ -653,18 +656,23 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmGrassDone = true
       enterNextFarmStage(task, view)
 
+  of rdDigCenter:
+    task.roadPhase = if kind == "region": task.basinPhase(reply) else: rdReviewFarm
+    if task.roadPhase == rdReviewFarm:
+      task.finished = true
+      task.ok = false
+      task.message = &"Cannot safely irrigate the obstructed or unsupported farm at {task.roadCenter}."
+
   of rdPourWater:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       task.farmWaterPlaced = true
       task.farmWaterDone = true
       enterNextFarmStage(task, view)
-    elif task.farmCenterDigTicks < 120:
-      # Center column may have had a 1-block grass terrace above farmY; keep mining until farmY is open.
-      task.roadPhase = rdDigCenter
     else:
-      task.farmWaterDone = true
-      enterNextFarmStage(task, view)
+      task.finished = true
+      task.ok = false
+      task.message = &"Could not place water at {task.roadCenter}."
 
   of rdInspectCol:
     if task.roadIdx >= task.roadCells.len:
@@ -960,7 +968,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let g = task.farmGrassCandidates[task.farmGrassIdx]
     aimAt(view, g.x.float64 + 0.5, g.y.float64 + 0.35, g.z.float64 + 0.5, input)
     if task.pickupTicks <= 5:
-      input.mine = true
+      input.mine = view.hasLook and view.look == g and view.lookBlock == "grass"
     else:
       inc task.farmGrassIdx
       if totalCarriedSeeds(view) >= 64 or task.farmGrassTicks >= 360 or task.farmGrassIdx >= task.farmGrassCandidates.len:
@@ -989,7 +997,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of rdDigCenter:
     let c = task.roadCenter
-    let farmY = c.y - 1
+    outQuery = some(BotQueryReq(kind:"region",payload: &"{c.x-1},{c.y-2},{c.z-1},{c.x+1},{c.y},{c.z+1}"))
+
+  of rdCutBasin:
+    let c = task.roadCenter
+    let farmY = task.targetPos.y
     let d = dist2(view.x, view.z, c.x.float64 + 0.5, c.z.float64 + 0.5)
     if d < 1.05:
       aimAt(view, c.x.float64 + 0.5, farmY.float64 + 0.5, c.z.float64 + 0.5, input)
@@ -1004,14 +1016,15 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif sh >= 0 and view.selectedSlot != sh:
       input.selectSlot = sh.int8
     aimAt(view, c.x.float64 + 0.5, farmY.float64 + 0.5, c.z.float64 + 0.5, input)
-    input.mine = true
     inc task.farmCenterDigTicks
-    let alreadyOpen = view.hasLook and (
-      (view.look == (c.x, farmY, c.z) and view.lookBlock in ["air", "cave_air", "water"]) or
-      (view.look.x == c.x and view.look.z == c.z and view.look.y < farmY)
-    )
-    if alreadyOpen or (task.farmCenterDigTicks mod 22 == 0):
-      task.roadPhase = rdPourWater
+    if task.farmCenterDigTicks > 100:
+      task.finished = true
+      task.ok = false
+      task.message = &"Couldn't reach the irrigation tile at {c}."
+    elif view.hasLook and view.look == task.targetPos and view.lookBlock in ["grass_block","dirt"]:
+      input.mine = true
+    else:
+      task.roadPhase = rdDigCenter
 
   of rdPourWater:
     let c = task.roadCenter
@@ -1055,15 +1068,14 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif sh >= 0 and view.selectedSlot != sh:
       input.selectSlot = sh.int8
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    input.mine = true
+    input.mine = view.hasLook and view.look == p and isGroundDirt(view.lookBlock)
     inc task.chopTicks
     let cleared = view.hasLook and (
       (view.look == p and isAirOrPlant(view.lookBlock)) or
       (view.look.x == p.x and view.look.z == p.z and view.look.y < p.y)
     )
-    if cleared or task.chopTicks >= 32:
-      task.targetPos = (p.x, p.y - 1, p.z)
-      task.roadPhase = rdTillGround
+    if cleared: task.roadPhase = rdInspectCol
+    elif task.chopTicks >= 32: advanceRoadCell(task, view)
 
   of rdPlaceDirt:
     let p = task.targetPos

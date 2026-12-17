@@ -1,0 +1,105 @@
+## Recover the existing planting boundary from the same rim the builder lights.
+import
+  std/[json, options, strformat, strutils, tables],
+  ./types
+
+const FarmRim* = [(-5,-5), (0,-5), (5,-5), (5,0), (5,5), (0,5), (-5,5), (-5,0)]
+
+proc inPlot*(center, p: BlockPos): bool =
+  ## Include both levels of a bed awaiting leveling, excluding stacked rooms.
+  abs(center.x-p.x) <= 4 and abs(center.z-p.z) <= 4 and abs(center.y-p.y) <= 1
+
+proc markedPlot*(blocks: Table[BlockPos,string], near: BlockPos): Option[BlockPos] =
+  ## A partially lit rectangle alone is insufficient. Require real tilled soil.
+  var best = 0
+  for dx in -2..2:
+    for dz in -2..2:
+      let x = near.x+dx
+      let z = near.z+dz
+      var lights = 0
+      for (rx,rz) in FarmRim:
+        for y in near.y-2..near.y+2:
+          if blocks.getOrDefault((x+rx,y,z+rz)) == "torch":
+            inc lights
+            break
+      if lights < 6: continue
+      for y in near.y-2..near.y+2:
+        var soil = 0
+        for i in x-4..x+4:
+          for j in z-4..z+4:
+            if blocks.getOrDefault((i,y-1,j)) == "farmland": inc soil
+        if soil >= 12 and soil > best:
+          result = some((x,y,z))
+          best = soil
+
+proc bedPage*(task: var BotTask, reply: string) =
+  ## Discovery rotates after sixteen results. Stop on wrap or a bounded scan.
+  let page = parseJson(reply)
+  if page{"rows"} == nil or page{"rows"}.kind != JArray: raise newException(ValueError, "missing soil")
+  var wrapped = false
+  for row in page["rows"]:
+    let p: BlockPos = (row["x"].getInt(),row["y"].getInt()+1,row["z"].getInt())
+    if p in task.candidates:
+      wrapped = true
+      break
+    task.candidates.add p
+  if not wrapped and task.candidates.len in 1..127 and page{"truncated"}.getBool() and page["rows"].len > 0:
+    return
+  var best = 11
+  for p in task.candidates:
+    var count = 0
+    for other in task.candidates:
+      if p.inPlot(other): inc count
+    if count > best:
+      task.roadCenter = p
+      best = count
+  task.candidates.setLen(0)
+  task.farmPhase = if best >= 12: fmRim else: fmScan
+
+proc bedQuery*(task: BotTask): BotQueryReq =
+  ## Only query the neighborhood of the densest planted area.
+  if task.farmPhase == fmRim:
+    let c = task.roadCenter
+    return BotQueryReq(kind:"region",payload: &"{c.x-7},{c.y-3},{c.z-7},{c.x+7},{c.y+2},{c.z+7}")
+  result = BotQueryReq(kind:"findBlocks",payload:"farmland",radius:32)
+  if task.candidates.len > 0:
+    let p = task.candidates[^1]
+    result.payload = $(%*{"pattern":"farmland","after": &"{p.x},{p.y-1},{p.z}"})
+
+proc surveyRim*(task: var BotTask, reply: string) =
+  ## Never infer an empty plot from a failed region query.
+  var blocks: Table[BlockPos,string]
+  for entry in reply.split(';'):
+    let f = entry.split(',')
+    if f.len != 4: raise newException(ValueError,"missing rim")
+    blocks[(parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))] = f[3]
+  task.farmBed = blocks.markedPlot(task.roadCenter)
+  if task.farmBed.isSome:
+    task.farmSurveyBlocks = blocks
+  task.farmPhase = fmScan
+
+proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
+  ## Cut just the center soil. A hole below or at either side would drain the bed.
+  result = rdReviewFarm
+  let c = task.roadCenter
+  var blocks: Table[BlockPos,string]
+  try:
+    for entry in reply.split(';'):
+      let f = entry.split(',')
+      if f.len != 4: return
+      blocks[(parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))] = f[3]
+  except ValueError: return
+  for (dx,dy,dz) in [(0,-2,0), (1,-1,0), (-1,-1,0), (0,-1,1), (0,-1,-1)]:
+    if blocks.getOrDefault((c.x+dx,c.y+dy,c.z+dz)) notin
+        ["grass_block","dirt","farmland","stone","cobblestone","deepslate","coarse_dirt"]:
+      return
+  let p: BlockPos = (c.x,c.y-1,c.z)
+  let base = blocks.getOrDefault(p)
+  let top = blocks.getOrDefault(c)
+  if base notin ["","air","dirt","grass_block"] or top notin ["","air","dirt","grass_block"]: return
+  if top in ["dirt","grass_block"]:
+    if base in ["","air"]: return
+    task.targetPos = c
+  elif base in ["","air"]: return rdPourWater
+  else: task.targetPos = p
+  result = rdCutBasin

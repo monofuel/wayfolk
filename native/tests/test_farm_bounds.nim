@@ -1,0 +1,68 @@
+## A split bed with a blocked edge must not move, absorb stray wheat or unload cargo.
+import
+  std/[json, options, strformat, strutils],
+  bot/[farm_bounds, farming, roads, types]
+
+var
+  rows = newJArray()
+  site: seq[string]
+  t: BotTask
+  input: ActorInput
+  q: Option[BotQueryReq]
+  view = ActorView(inventory: @[InvItem(item:"wheat",count:43)])
+
+for (x,z) in FarmRim:
+  site.add &"{x},64,{z},torch"
+for x in -4..4:
+  for z in -4..4:
+    if x == 0 and z == 0: continue
+    let y = if z < -2: 64 else: 63
+    rows.add %*{"x":x,"y":y,"z":z}
+    site.add &"{x},{y},{z},farmland"
+    site.add &"{x},{y+1},{z},wheat"
+site.add "5,64,1,wheat"
+site.add "-4,65,4,chest"
+startFarming(t,view,silent=true)
+for i in 0..5:
+  var page = newJArray()
+  for j in 0..15: page.add rows[(16*i+j) mod rows.len]
+  t.handleFarmReply(view,"findBlocks",$(%*{"rows":page,"truncated":true}))
+  if i == 0: doAssert "after" in t.bedQuery.payload
+doAssert t.farmPhase == fmRim
+t.handleFarmReply(view,"region",site.join(";"))
+doAssert t.farmBed.get() == (0,64,0)
+t.stepFarming(view,input,q)
+doAssert t.candidates.len == 80 and (5,64,1) notin t.candidates
+doAssert (4,65,-4) in t.candidates
+t.farmPhase = fmDepositOut
+t.targetChest = some((0,64,0))
+view.inventory[0].count = 45
+t.stepFarming(view,input,q)
+doAssert parseJson(q.get().payload)["count"].getInt() == 2
+
+startBuildFarm(t,view,0,64,0)
+for i in 0..3:
+  t.handleRoadReply(view,"region",site.join(";"))
+doAssert t.roadCenter == (0,64,0)
+
+startFarming(t,view)
+t.handleFarmReply(view,"findBlocks","""{"rows":[{"x":9,"y":63,"z":0}]}""")
+doAssert t.farmPhase == fmScan and t.farmBed.isNone
+t.handleFarmReply(view,"findBlocks","""{"rows":[{"x":9,"y":64,"z":0}]}""")
+doAssert t.candidates == @[(9,64,0)]
+startFarming(t,view)
+t.handleFarmReply(view,"findBlocks","")
+doAssert t.finished and not t.ok
+
+let basin = "0,62,0,dirt;1,63,0,dirt;-1,63,0,dirt;0,63,1,dirt;0,63,-1,dirt"
+t.roadCenter = (0,64,0)
+doAssert t.basinPhase(basin) == rdPourWater
+doAssert t.basinPhase(basin & ";0,63,0,cobblestone;0,64,0,grass_block") == rdReviewFarm
+doAssert t.basinPhase(basin.replace("0,62,0,dirt","0,62,0,air")) == rdReviewFarm
+doAssert t.basinPhase(basin & ";0,63,0,dirt") == rdCutBasin
+for pos in [(0,62,0),(1,63,0),(0,63,0)]:
+  t = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadPhase:rdCutBasin,roadCenter:(0,64,0),
+    targetPos:(0,63,0),deadlineTick:100)
+  input = ActorInput()
+  t.stepRoadOrFarm(ActorView(x:2.0,y:64.0,hasLook:true,look:pos,lookBlock:"dirt"),input,q)
+  doAssert input.mine == (pos == (0,63,0))

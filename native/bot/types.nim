@@ -195,7 +195,9 @@ type
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string
-    farmHarvested*: int
+    farmHarvested*, farmReplanted*, farmDepositCount*: int
+    farmBed*: Option[BlockPos]
+    farmReserve*: Table[string,int]
     farmSilent*: bool
     # Enchanting
     enchantPhase*: EnchantPhase
