@@ -223,7 +223,7 @@ type
     forestScoutIdx*: int
     forestOrigin*: BlockPos
     trunkCells*: seq[BlockPos]
-    trunkIdx*, treeSteps*: int
+    trunkIdx*, treeSteps*, treeScanBelow*: int
     treeStand*: BlockPos
     treeStepItem*: string
     stumpPos*: Option[BlockPos]

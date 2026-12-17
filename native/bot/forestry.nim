@@ -39,12 +39,12 @@ proc parseRegionBlocks(raw: string): Table[BlockPos, string] =
       except ValueError:
         discard
 
-proc crownDistance(p, stand: BlockPos): float =
-  ## Distance to a reachable face after climbing at most two temporary steps.
+proc crownDistance(p, stand: BlockPos, steps = 2): float =
+  ## Distance to a reachable face after climbing the temporary steps.
   let
     dx = max(0.0, abs(p.x-stand.x).float - 0.49)
     dz = max(0.0, abs(p.z-stand.z).float - 0.49)
-    dy = max(0.0, (p.y-stand.y).float + 0.01 - EyeHeight - 2)
+    dy = max(0.0, (p.y-stand.y).float + 0.01 - EyeHeight - steps.float)
   sqrt(dx*dx + dy*dy + dz*dz)
 
 proc normalizeLogSpecies(raw: string): string =
@@ -75,7 +75,7 @@ proc startForestry*(task: var BotTask, view: ActorView, count: int, species, che
     chestHint: chestHint.strip().toLowerAscii(),
     logsWanted: clamp(if count <= 0: 8 else: count, 1, 64),
     startLogs: view.countCarried(if cleanSpecies == "": "*_log" else: cleanSpecies),
-    forestScoutIdx: 0,
+    forestScoutIdx: 0, treeScanBelow: 6,
     forestOrigin: (floor(view.x).int, floor(view.y).int, floor(view.z).int),
     replyRecipient: recipient
   )
@@ -92,7 +92,11 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     task.candidates.setLen(0)
     task.candidateIdx = 0
     for pos in found:
-      if pos notin task.skippedTrees:
+      if pos in task.skippedTrees: continue
+      # Recover a hanging crown directly overhead before felling another tree.
+      if pos.x == floor(view.x).int and pos.z == floor(view.z).int and pos.y.float-view.y >= 6:
+        task.candidates.insert(pos, 0)
+      else:
         task.candidates.add pos
     if task.candidates.len == 0:
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
@@ -175,7 +179,8 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     while i < trunk.len:
       let a = trunk[i]
       inc i
-      if abs(a.x-seed.x) >= 6 or abs(a.z-seed.z) >= 6 or a.y <= seed.y-7:
+      let bottom = seed.y - task.treeScanBelow
+      if abs(a.x-seed.x) >= 6 or abs(a.z-seed.z) >= 6 or a.y <= bottom or a.y >= bottom+15:
         unsafe = true
         break
       if a.y < base.y: base = a
@@ -193,6 +198,10 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
             if isLeaves(name): sawLeaves = true
             if isBuildingBlock(name) or name.endsWith("rail") or
                 name in ["farmland","nether_portal","obsidian","dirt_path"]: unsafe = true
+    # Only a detached single log can need a third step. Never start a
+    # rooted tree that extends beyond the normal two-step reach.
+    let steps = if not rooted and trunk.len == 1 and task.treeScanBelow == 10 and
+        view.countCarried("dirt") >= 3: 3 else: 2
     if rooted:
       # Cutting a submerged stump floods the footing used to climb and replant.
       for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)]:
@@ -209,17 +218,17 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       for dx in -2..2:
         for dz in -2..2:
           var p: BlockPos = (base.x+dx,base.y,base.z+dz)
-          while p.y > seed.y-6 and blocks.getOrDefault((p.x,p.y-1,p.z)) == "": dec p.y
+          while p.y > seed.y-task.treeScanBelow+1 and blocks.getOrDefault((p.x,p.y-1,p.z)) == "": dec p.y
           if p.y > base.y-3 or not isGround(blocks.getOrDefault((p.x,p.y-1,p.z))): continue
           if blocks.getOrDefault((p.x,p.y+3,p.z)) notin ["",species]: continue
           var reach = 0.0
-          for log in trunk: reach = max(reach, crownDistance(log,p))
+          for log in trunk: reach = max(reach, crownDistance(log,p,steps))
           if reach < best or (reach == best and dx == 0 and dz == 0):
             stand = p
             best = reach
       if best > 4.45: unsafe = true
     for p in trunk:
-      if p.y-stand.y > 8 or crownDistance(p,stand) > 4.45 or (p.y-stand.y >= 6 and
+      if crownDistance(p,stand,steps) > 4.45 or (p.y-stand.y >= 6 and
           view.countCarried("dirt") < 2 and (view.countCarried("cobblestone") < 2 or view.findBestPickaxe() < 0)):
         unsafe = true
     if trunk.len == 0 or not sawLeaves or unsafe:
@@ -333,7 +342,12 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsScan
       return
     let c = task.candidates[task.candidateIdx]
-    let box = &"{c.x - 6},{c.y - 7},{c.z - 6},{c.x + 6},{c.y + 8},{c.z + 6}"
+    # Keep a margin above the highest usable log in the 16-layer query.
+    # Verify with the same box even after the actor changes elevation.
+    if task.forestPhase == fsInspectTrunk:
+      task.treeScanBelow = if c.y.float-view.y >= 6: 10 else: 6
+    let bottom = c.y-task.treeScanBelow
+    let box = &"{c.x - 6},{bottom},{c.z - 6},{c.x + 6},{bottom+15},{c.z + 6}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of fsWalk:
@@ -416,7 +430,8 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       let cell = task.trunkCells[task.trunkIdx]
       let d = dist3(view.x, view.y + EyeHeight, view.z, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5)
       let horiz = dist2(view.x, view.z, cell.x.float64 + 0.5, cell.z.float64 + 0.5)
-      if d > 4.45 and cell.y.float-view.y >= 4.0 and task.treeSteps < 2 and
+      let steps = if cell.y-task.treeStand.y == 9: 3 else: 2
+      if d > 4.45 and cell.y.float-view.y >= 4.0 and task.treeSteps < steps and
           task.treeStand.y + task.treeSteps < cell.y - 2 and task.deadlineTick-view.tick > 320:
         let p = task.treeStand
         task.nav = initNav(p.x.float+0.5,(p.y+task.treeSteps).float,p.z.float+0.5,0.4)

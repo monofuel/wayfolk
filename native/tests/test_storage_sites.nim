@@ -297,3 +297,24 @@ block missedStump:
   doAssert tree.finished and not tree.ok
   clear.handleForestryReply(view,"region",site)
   doAssert clear.forestPhase == fsChop and clear.trunkIdx == 1
+
+block upperSurveyEdge:
+  var
+    actor = ActorView(x: -58.5,y:78,z:17.5,onGround:true,inventory: @[InvItem(item:"dirt",count:16)])
+    tree: BotTask
+    controls: ActorInput
+    request: Option[BotQueryReq]
+    rows = "-59,77,17,dirt;-58,85,17,spruce_leaves"
+  for y in 78..87: rows.add &";-59,{y},17,spruce_log"
+  tree.startForestry(actor,1,"spruce","","")
+  tree.handleForestryReply(actor,"findBlocks","""{"rows":[{"x":-59,"y":78,"z":17}]}""")
+  tree.stepForestry(actor,controls,request)
+  doAssert request.get.payload == "-65,72,11,-53,87,23"
+  tree.handleForestryReply(actor,"region",rows)
+  doAssert tree.forestPhase == fsScan
+  tree.startForestry(actor,1,"spruce","","")
+  tree.handleForestryReply(actor,"findBlocks","""{"rows":[{"x":-62,"y":78,"z":17},{"x":-59,"y":87,"z":17}]}""")
+  tree.stepForestry(actor,controls,request)
+  doAssert request.get.payload == "-65,77,11,-53,92,23"
+  tree.handleForestryReply(actor,"region","-59,77,17,dirt;-59,87,17,spruce_log;-59,88,17,spruce_leaves")
+  doAssert tree.forestPhase == fsWalk and tree.treeStand == (-59,78,17)
