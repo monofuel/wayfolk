@@ -114,6 +114,16 @@ proc pathStep(task: BotTask, x,y,z: int): bool =
     if h <= -2:
       if not ground(at(0,h,0)): return
     elif at(0,h,0) != "": return
+  # Two-block turf cuts can also end against a bank on three sides.
+  # Step up at the blind end only, leaving the low opening reachable.
+  var banks = 0
+  var mouth = false
+  for (dx,dz) in Directions:
+    if at(dx,0,dz) == "grass_block" and at(dx,-1,dz) == "dirt": inc banks
+    elif at(dx,-2,dz) == "grass_block" and at(dx,-1,dz) == "" and
+        at(dx,0,dz) == "" and at(dx,1,dz) == "" and
+        at(dx*2,-1,dz*2) == "" and at(dx*2,0,dz*2) == "grass_block": mouth = true
+  if banks == 3 and mouth and at(0,-2,0) == "grass_block": return true
   for (dx,dz) in Directions:
     if at(dx,0,dz) != "dirt_path" or not ground(at(dx,-1,dz)) or
         not ground(at(-dx,0,-dz)) or not ground(at(-dx,-1,-dz)): continue
