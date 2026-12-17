@@ -330,8 +330,7 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
     task.lightPhase = lbWalk
 
   of lbCloseDoor:
-    let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
+    if verifiedClosed(reply):
       inc task.lightClosedDoors
     inc task.lightDoorIdx
     advanceLightDoors(task, view)
@@ -392,10 +391,9 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.lightDoorIdx >= task.lightDoors.len:
       finishLightBaseSummary(task, task.lightPlaced > 0 or task.lightClosedDoors > 0)
       return
-    let dp = task.lightDoors[task.lightDoorIdx]
-    aimAt(view, dp.x.float64 + 0.5, dp.y.float64 + 0.5, dp.z.float64 + 0.5, input)
-    let req = %*{"action": "closeDoor", "x": dp.x, "y": dp.y, "z": dp.z}
-    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+    if not view.requestCloseDoor(task.lightDoors[task.lightDoorIdx], input, outQuery):
+      inc task.lightDoorIdx
+      advanceLightDoors(task, view)
 
 proc isNaturalPitBlock(name: string): bool =
   ## Natural terrain blocks safe to carve when escaping a pit or ravine (never player buildings).

@@ -87,6 +87,32 @@ proc aimAt*(view: ActorView, x, y, z: float64, input: var ActorInput) =
   input.yaw = radToDeg(arctan2(-dx, dz)).float32
   input.pitch = clamp(-radToDeg(arctan2(dy, max(horiz, 1e-6))), -90.0, 90.0).float32
 
+proc requestCloseDoor*(view: ActorView, pos: BlockPos, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]): bool =
+  ## Close only the surveyed leaf, without toggling it if another task beat us.
+  let x = pos.x.float64 + 0.5
+  let z = pos.z.float64 + 0.5
+  if view.hasAdjacentPressurePlate(pos) or dist2(view.x, view.z, x, z) < 0.9:
+    return false
+  for player in view.players:
+    if abs(player.y - pos.y.float64) <= 2 and dist2(player.x, player.z, x, z) < 1.5:
+      return false
+  aimAt(view, x, pos.y.float64 + 0.5, z, input)
+  let req = %*{"action": "closeDoor", "x": pos.x, "y": pos.y, "z": pos.z}
+  outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+  true
+
+proc verifiedClosed(doc: JsonNode): bool =
+  ## Require a closed wooden door in the post-interaction block state.
+  let name = doc{"block"}.getStr()
+  doc{"ok"}.getBool() and name.endsWith("_door") and name != "iron_door" and
+    not doc{"open"}.getBool(true)
+
+proc verifiedClosed*(reply: string): bool =
+  ## Reject missing or malformed interaction results.
+  try: verifiedClosed(parseJson(reply))
+  except ValueError: false
+
 proc initNav*(x, y, z: float64, radius = 1.5): NavState =
   ## Initialize a fresh navigation state toward a target position.
   NavState(targetX: x, targetY: y, targetZ: z, radius: max(radius, 0.4), repathAt: 0,
@@ -167,9 +193,7 @@ proc acceptDoorReply*(nav: var NavState, kind, reply: string) =
     if kind == "navClose" and doc{"ok"}.getBool():
       nav.openedDoors[i].aimIdx = 1
       return
-    let name = doc{"block"}.getStr()
-    if kind != "navRead" or not doc{"ok"}.getBool() or not name.endsWith("_door") or
-        name == "iron_door" or doc{"open"}.getBool(true):
+    if kind != "navRead" or not verifiedClosed(doc):
       nav.failed = true
       nav.failReason = "Could not verify the door closed behind me."
     nav.openedDoors.delete(i)

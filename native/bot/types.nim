@@ -315,7 +315,6 @@ type
     upkeepCraftedTool*: bool
     upkeepOpenDoors*: seq[BlockPos]
     upkeepClosedDoors*: int
-    upkeepDoorAimIdx*, upkeepDoorTicks*: int
     upkeepSortItem*: string
     upkeepSortCount*: int
     upkeepSortDest*: Option[BlockPos]

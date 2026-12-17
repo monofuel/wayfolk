@@ -836,8 +836,6 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
     if dp in task.skippedTrees: continue
     task.skippedTrees.add dp
     task.targetPos = dp
-    task.upkeepDoorAimIdx = 0
-    task.upkeepDoorTicks = 0
     task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.2)
     task.status = &"closing open door at {dp.x}, {dp.y}, {dp.z}"
     task.upkeepPhase = ukWalkCloseDoor
@@ -1192,6 +1190,11 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.upkeepStashSkipped.setLen(0)
     planUpkeepStep(task, view)
 
+  of ukCloseDoor:
+    if kind == "interact" and verifiedClosed(reply):
+      inc task.upkeepClosedDoors
+    planUpkeepStep(task, view)
+
   else:
     discard
 
@@ -1469,35 +1472,10 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     let dp = task.targetPos
     let d = dist2(view.x, view.z, dp.x.float64 + 0.5, dp.z.float64 + 0.5)
     if (d <= 2.6 and d >= 0.9) or stepNav(view, task.nav, input, outQuery):
-      task.upkeepDoorAimIdx = 0
-      task.upkeepDoorTicks = 0
       task.upkeepPhase = ukCloseDoor
     elif task.nav.failed:
       planUpkeepStep(task, view)
 
   of ukCloseDoor:
-    let dp = task.targetPos
-    if hasAdjacentPressurePlate(view, dp):
+    if not view.requestCloseDoor(task.targetPos, input, outQuery):
       planUpkeepStep(task, view)
-      return
-    inc task.upkeepDoorTicks
-    if task.upkeepDoorTicks > DoorCloseAimOffsets.len * 2 + 2:
-      planUpkeepStep(task, view)
-      return
-    input.forward = 0.0'f32
-    input.strafe = 0.0'f32
-    input.sneak = false
-    input.sprint = false
-    let lockedOn = view.hasLook and view.look.x == dp.x and view.look.z == dp.z and
-      abs(view.look.y - dp.y) <= 1 and isInteractiveDoorOrGate(view.lookBlock)
-    if lockedOn and task.upkeepDoorTicks >= 2:
-      let (ox, oy, oz) = DoorCloseAimOffsets[task.upkeepDoorAimIdx mod DoorCloseAimOffsets.len]
-      aimAt(view, dp.x.float64 + ox, dp.y.float64 + oy, dp.z.float64 + oz, input)
-      input.use = true
-      inc task.upkeepClosedDoors
-      planUpkeepStep(task, view)
-      return
-    if task.upkeepDoorTicks >= 2:
-      inc task.upkeepDoorAimIdx
-    let (ox, oy, oz) = DoorCloseAimOffsets[task.upkeepDoorAimIdx mod DoorCloseAimOffsets.len]
-    aimAt(view, dp.x.float64 + ox, dp.y.float64 + oy, dp.z.float64 + oz, input)
