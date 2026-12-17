@@ -452,6 +452,9 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.forward = 1.0'f32
       input.sneak = true
       return
+    # The last crown drop can still be above pickup height when the stump
+    # clears. Let it fall before ending collection on an empty ground scan.
+    if task.pickupTicks < 16: return
     # Replant a sapling if we have one and know the stump.
     let sapling = view.findAnySapling()
     if sapling != "" and task.stumpPos.isSome:
