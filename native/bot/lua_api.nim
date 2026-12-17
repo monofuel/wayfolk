@@ -4,7 +4,7 @@ import
   std/[json, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../policy/actors,
-  ./[blueprints, runner, types]
+  ./[blueprints, restoration, runner, types]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
   ## Require an integer Minecraft coordinate and name the exact signature on mismatch.
@@ -80,6 +80,13 @@ proc luaBotBuild(L: PState): cint {.cdecl.} =
   let anchor = if ox.isNone and L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   if L.kind(1) == TSTRING:
+    # Existing designs use the same construction checks, with no site clearing.
+    if L.gettop() >= 5 and L.kind(5) == TSTRING and L.toString(5) == "repair":
+      let valid = ox.isSome and oy.isSome and oz.isSome and L.gettop() == 8 and
+        L.kind(6) == TNUMBER and L.kind(7) == TSTRING and L.kind(8) == TSTRING
+      L.pushbool(valid and cur.task.restoreBuilding(cur.lastView,(ox.get(),oy.get(),oz.get()),
+        L.toString(1),L.toString(7),L.toString(8),recip,L.toInt(6).int))
+      return 1
     startBuilding(cur.task, cur.lastView, L.toString(1), ox, oy, oz, recip, anchorPlayer = anchor)
     L.pushbool(true)
     return 1

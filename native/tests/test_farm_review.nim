@@ -1,0 +1,31 @@
+## Exercise final farm inspection independently of unreliable action counts.
+import
+  std/[options,strformat,strutils],
+  bot/[roads,types]
+
+var samples: seq[string]
+for x in -4..4:
+  for z in -4..4:
+    samples.add &"{x},62,{z},dirt"
+    if x == 0 and z == 0: samples.add "0,63,0,water"
+    else:
+      samples.add &"{x},63,{z},farmland"
+      samples.add &"{x},64,{z},wheat"
+
+let complete = samples.join(";")
+for region in [complete,"","error: chunk unavailable",complete.replace("0,63,0,water","0,63,0,dirt"),
+    complete.replace("4,64,4,wheat","4,64,4,chest"),
+    complete.replace("2,63,2,farmland","2,63,2,dirt"),
+    complete.replace("2,62,2,dirt","2,62,2,air")]:
+  var t = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadCenter:(0,64,0),
+    roadPhase:rdReviewFarm,roadPlaced:80,deadlineTick:100)
+  t.handleRoadReply(ActorView(),"region",region)
+  doAssert t.finished and t.ok == (region == complete)
+  if not t.ok: doAssert "9x9 farm" notin t.message
+
+var
+  task = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadPlaced:1)
+  input: ActorInput
+  query: Option[BotQueryReq]
+task.stepRoadOrFarm(ActorView(),input,query)
+doAssert task.finished and not task.ok

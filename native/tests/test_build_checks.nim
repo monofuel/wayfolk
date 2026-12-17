@@ -1,0 +1,104 @@
+## Verify repair scope, exact threshold traversal and failed postconditions.
+import
+  std/[options, strutils, tables],
+  bot/[build_checks, builder, types]
+
+proc start(): BotTask =
+  ## Plan a minimal doorway with one missing roof block and a step in a second chunk.
+  result = BotTask(kind: tkBuild, buildingKind:"entrance",deadlineTick:100)
+  result.blueprint.cells = @[
+    BlueprintCell(dx:1,dy:1,dz:0,item:"oak_door",facing:"south"),
+    BlueprintCell(dx:1,dy:3,dz:0,item:"oak_planks"),
+    BlueprintCell(dx:1,dy:0,dz: -1,item:"cobblestone")]
+  result.beginReview()
+
+const
+  Door = "1,1,0,oak_door;1,2,0,oak_door"
+  Wall = Door & ";1,3,0,oak_planks"
+  Step = "1,0,-1,cobblestone"
+  State = """{"ok":true,"block":"oak_door","facing":"south","open":false}"""
+
+var
+  view = ActorView(onGround:true,x:1.5,y:1,z: -0.5,inventory: @[InvItem(item:"oak_planks",count:3)])
+  input: ActorInput
+  q: Option[BotQueryReq]
+
+block retry:
+  var t = start()
+  for i in 1..2:
+    t.reviewReply(view,Door)
+    t.reviewReply(view,Step)
+    doAssert t.buildPhase == bsPlaceWalk and t.blueprint.cells.len == 1
+    doAssert t.buildPlan.len == 3
+    t.placeIdx = 1
+    t.stepBuild(view,input,q,initTable[string,int32]())
+    doAssert t.buildPhase == bsVerifyBuild
+  t.reviewReply(view,Wall)
+  t.reviewReply(view,"")
+  doAssert t.finished and not t.ok and "cobblestone" in t.message
+
+block timeout:
+  var t = start()
+  t.placedCount = 90
+  t.deadlineTick = 0
+  t.stepBuild(view,input,q,initTable[string,int32]())
+  doAssert t.finished and not t.ok
+
+block bad:
+  for reply in ["error: missing chunk","1,1,0,oak_door","1,1,0,chest",Door & ";1,3,0,stone"]:
+    var t = start()
+    t.reviewReply(view,reply)
+    if not t.finished: t.reviewReply(view,Step)
+    doAssert t.finished and not t.ok
+
+proc outside(): BotTask =
+  ## Start the actual walk from an observed complete shell.
+  result = start()
+  result.reviewReply(view,Wall)
+  result.reviewReply(view,Step)
+  result.stepEntry(view,input,q)
+  doAssert result.entryLeg == 1
+
+block nearby:
+  for y in [1.0,2.0]:
+    var t = outside()
+    t.crossedEntry = y != 1.0
+    t.stepEntry(ActorView(onGround:true,x:1.5,y:y,z:1.5),input,q)
+    doAssert t.finished and not t.ok
+
+block crossed:
+  var t = outside()
+  for z in [0.5,1.5,0.5,-0.5]:
+    t.stepEntry(ActorView(onGround:true,x:1.5,y:1,z:z),input,q)
+  doAssert not t.finished and t.buildPhase == bsCloseEntry
+  t.entryReply("""{"ok":true}""")
+  var badDoor = t
+  badDoor.entryReply(State.replace("false","true"))
+  doAssert badDoor.finished and not badDoor.ok
+  t.entryReply(State)
+  t.entryReply(State)
+  doAssert t.buildPhase == bsReadLight
+  var dark = t
+  dark.entryReply("1,1,1,0")
+  doAssert dark.finished and not dark.ok
+  t.entryReply("1,1,1,9")
+  doAssert t.finished and t.ok
+
+block coveredRamp:
+  # A closed wall spans a real three-high route rising toward the west.
+  for broken in 0..2:
+    var t = BotTask(kind:tkBuild,restoring:true,buildingKind:"tower",origin:(4,8,4))
+    t.blueprint = Blueprint(width:5,height:6,depth:5)
+    for z in 4..6:
+      t.blueprint.cells.add BlueprintCell(dz:z-4,item:"cobblestone")
+    t.blueprint.cells.add BlueprintCell(dz:1,dy:1,item:"cobblestone")
+    var cells = @["4,9,5,cobblestone","4,8,4,cobblestone","4,8,6,cobblestone",
+      "3,6,5,grass_block","4,5,5,dirt","5,4,5,dirt"]
+    for z in [4,6]:
+      for y in 5..7: cells.add "4," & $y & "," & $z & ",stone"
+    if broken == 1: cells.add "3,8,5,cobblestone"
+    if broken == 2: discard cells.pop()
+    t.beginReview()
+    t.reviewReply(view,cells.join(";"))
+    if broken == 0: doAssert not t.finished and t.buildPhase == bsExitBuilding
+    else: doAssert t.finished and not t.ok

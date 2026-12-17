@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, footings, nav, types, yard]
+  ./[cavity_light, farm_review, footings, nav, types, yard]
 
 const
   MaxRoadLength = 256
@@ -64,10 +64,6 @@ proc isFarmStructureBlock(name: string): bool =
     name.endsWith("_door") or name.endsWith("_slab") or name.endsWith("_fence") or
     name.endsWith("_fence_gate") or name.endsWith("_sign") or name.endsWith("_bed") or
     name.endsWith("_stairs") or name.endsWith("_trapdoor") or name.endsWith("_wall")
-
-proc isFarmCropBlock(name: string): bool =
-  ## True for planted farmland crops we must preserve when expanding or finishing a farm.
-  name in ["wheat", "carrots", "potatoes", "beetroots"]
 
 proc findCarriedHoe(view: ActorView): int =
   ## Return inventory slot of the best carried hoe, or -1.
@@ -389,16 +385,13 @@ proc finishRoadOrFarm(task: var BotTask) =
   if task.kind == tkTidyBase:
     task.reportSurvey()
     return
-  let totalFarmTiles = task.roadPlaced + task.farmAlreadyPlanted
-  task.ok = (if task.roadIsFarm: totalFarmTiles > 0 else: task.roadPlaced > 0)
   if task.roadIsFarm:
-    if totalFarmTiles > 0:
-      let waterNote = if task.farmWaterPlaced: " with center water irrigation" else: ""
-      let torchNote = if task.roadTorchesPlaced > 0: &" and {task.roadTorchesPlaced} perimeter torches" else: ""
-      task.message = &"Built a 9x9 farm at ({task.roadCenter.x}, {task.roadCenter.y}, {task.roadCenter.z}) with {totalFarmTiles} tilled/planted tiles{waterNote}{torchNote}."
-    else:
-      task.message = "Couldn't build the farm plot—need a hoe and seeds (or open lit grass/dirt ground)."
-  elif task.roadIsVillage:
+    task.finished = false
+    task.roadPhase = rdReviewFarm
+    task.status = "checking the crop bed and irrigation"
+    return
+  task.ok = task.roadPlaced > 0
+  if task.roadIsVillage:
     if task.roadPlaced > 0:
       let torchNote = if task.roadTorchesPlaced > 0: &" and {task.roadTorchesPlaced} roadside torches" else: ""
       task.message = &"Built the village road toward ({task.roadCenter.x}, {task.roadCenter.z}) ({task.roadPlaced} road/bridge tiles laid{torchNote})."
@@ -461,8 +454,15 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.status = &"located village at ({vx}, {vz}); checking supplies for {task.roadCells.len} road tiles"
     task.roadPhase = rdCheckChests
 
+  of rdReviewFarm:
+    task.reviewFarm(kind,reply)
   of rdFarmSurvey:
-    if not reply.startsWith("error:") and reply.len > 0:
+    if kind != "region" or reply.startsWith("error:"):
+      task.finished = true
+      task.ok = false
+      task.message = "Could not inspect the farm site."
+      return
+    if reply.len > 0:
       for entry in reply.split(';'):
         let parts = entry.split(',')
         if parts.len >= 4:
@@ -694,7 +694,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     var groundY = -9999
     for y in countdown(cy + 3, cy - 3):
       let b = colBlocks.getOrDefault(y)
-      if b != "" and not isAirOrPlant(b) and b notin ["torch", "wall_torch", "lily_pad", "vine"] and
+      if b != "" and not isAirOrPlant(b) and not (task.roadIsFarm and isFarmCropBlock(b)) and
+          b notin ["torch", "wall_torch", "lily_pad", "vine"] and
           not b.endsWith("_leaves"):
         groundY = y
         break
@@ -834,6 +835,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Step road or farm-plot construction by one game tick.
   if view.tick >= task.deadlineTick:
+    if task.roadIsFarm:
+      task.finished = true
+      task.ok = false
+      task.message = "Farm deadline reached before the full bed and water could be verified."
+      return
     finishRoadOrFarm(task)
     return
   if task.waitingQueryId != 0: return
@@ -844,6 +850,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
   of rdLocateVillage:
     outQuery = some(BotQueryReq(kind: "locateVillage", payload: "", radius: 0))
 
+  of rdReviewFarm: outQuery = some(task.farmReviewQuery())
   of rdFarmSurvey:
     let c = task.roadCenter
     let q = task.farmSurveyQuadrant

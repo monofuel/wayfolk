@@ -4,8 +4,10 @@
 ## automatically harvests nearby trees if short on wood, clears site, places layer by layer.
 
 import
-  std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_supplies, nav, types]
+  std/[json, math, options, strformat, strutils, tables],
+  ./[blueprints, build_checks, build_supplies, demolition, nav, types]
+
+export demolition
 
 proc isCropOrFarmBlock(blockName: string): bool =
   ## Farmland and planted crops that a new building must never overwrite.
@@ -13,10 +15,10 @@ proc isCropOrFarmBlock(blockName: string): bool =
     "melon_stem", "pumpkin_stem", "attached_melon_stem", "attached_pumpkin_stem",
     "sweet_berry_bush", "nether_wart", "cocoa", "bamboo"]
 
-proc isReplaceable(blockName: string): bool =
-  ## Blocks that can be placed into directly without mining.
-  blockName in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern",
-    "snow", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "dead_bush"]
+proc preserveSite(name: string): bool =
+  ## Neither planned work nor late changes justify dismantling an unrelated structure.
+  isBuildingBlock(name) or isCropOrFarmBlock(name) or name in ["dirt_path","nether_portal",
+    "obsidian","cobbled_deepslate","rail","ladder"] or name.endsWith("_rail")
 
 proc chooseOrigin(view: ActorView, explicitX, explicitY, explicitZ: Option[int],
     bp: Blueprint): BlockPos =
@@ -87,167 +89,6 @@ proc startBuildNear*(task: var BotTask, view: ActorView, kind: string,
     task.buildPhase = bsApproachAnchor
     task.nav = initNav(ax.float64 + 0.5, ay.float64, az.float64 + 0.5, 5.0)
     task.status = &"walking to {ax}, {ay}, {az} to pick a build site"
-
-proc startDemolish*(task: var BotTask, view: ActorView, minPos, maxPos: BlockPos, recipient: string) =
-  ## Dismantle placed building blocks inside a box (leaving natural trees and terrain intact).
-  let lo: BlockPos = (min(minPos.x, maxPos.x), min(minPos.y, maxPos.y), min(minPos.z, maxPos.z))
-  let hi: BlockPos = (max(minPos.x, maxPos.x), max(minPos.y, maxPos.y), max(minPos.z, maxPos.z))
-  task = BotTask(
-    kind: tkDemolish,
-    status: &"dismantling building at {lo.x}, {lo.y}, {lo.z}",
-    startedTick: view.tick,
-    deadlineTick: view.tick + 6000,
-    buildPhase: bsSurveySite,
-    targetPos: lo,
-    origin: hi,
-    replyRecipient: recipient
-  )
-
-proc inBox(p, lo, hi: BlockPos): bool =
-  p.x >= lo.x and p.x <= hi.x and p.y >= lo.y and p.y <= hi.y and p.z >= lo.z and p.z <= hi.z
-
-proc handleDemolishReply*(task: var BotTask, view: ActorView, kind, reply: string) =
-  ## Parse region blocks to dismantle only building materials (never trees or dirt).
-  if kind == "path":
-    applyPathReply(task.nav, reply, view.tick)
-    return
-  if task.buildPhase != bsSurveySite: return
-  task.clearCells.setLen(0)
-  task.clearIdx = 0
-  task.placedCount = 0
-  if not reply.startsWith("error:") and reply.len > 0:
-    for entry in reply.split(';'):
-      let parts = entry.split(',')
-      if parts.len == 4:
-        try:
-          let p: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
-          if isBuildingBlock(parts[3]):
-            task.clearCells.add p
-        except ValueError:
-          discard
-  if task.clearCells.len == 0:
-    task.finished = true
-    task.ok = true
-    task.message = "No building blocks left to dismantle there."
-    return
-  let botY = floor(view.y).int
-  # Break eye-level/above blocks nearest the bot first (frees bot if trapped), then top-down.
-  task.clearCells.sort(proc(a, b: BlockPos): int =
-    let da = dist3(view.x, view.y + 1.0, view.z, a.x.float64 + 0.5, a.y.float64 + 0.5, a.z.float64 + 0.5)
-    let db = dist3(view.x, view.y + 1.0, view.z, b.x.float64 + 0.5, b.y.float64 + 0.5, b.z.float64 + 0.5)
-    let aNear = a.y >= botY and da <= 4.0
-    let bNear = b.y >= botY and db <= 4.0
-    if aNear != bNear: return (if aNear: -1 else: 1)
-    result = cmp(b.y, a.y)
-    if result != 0: return
-    return cmp(da, db)
-  )
-  let c = task.clearCells[0]
-  task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 3.2)
-  task.buildPhase = bsClearWalk
-
-proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
-    outQuery: var Option[BotQueryReq]) =
-  ## Advance survival dismantling by one tick.
-  if view.tick >= task.deadlineTick:
-    task.finished = true
-    task.ok = task.placedCount > 0
-    task.message = &"Dismantled {task.placedCount} blocks before hitting the time limit."
-    return
-  if task.waitingQueryId != 0: return
-
-  case task.buildPhase
-  of bsSurveySite:
-    let lo = task.targetPos
-    let hi = task.origin
-    let box = &"{lo.x},{lo.y},{lo.z},{hi.x},{hi.y},{hi.z}"
-    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
-
-  of bsClearWalk:
-    if task.clearIdx >= task.clearCells.len:
-      task.pickupTicks = 0
-      task.buildPhase = bsPickupDrops
-      task.status = &"picking up salvaged materials"
-      return
-    let c = task.clearCells[task.clearIdx]
-    let d = dist3(view.x, view.y + EyeHeight, view.z,
-      c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5)
-    if d <= 4.2:
-      task.chopTicks = 0
-      task.buildPhase = bsClearMine
-      return
-    if stepNav(view, task.nav, input, outQuery):
-      task.chopTicks = 0
-      task.buildPhase = bsClearMine
-    elif task.nav.failed:
-      if d <= 4.6:
-        task.chopTicks = 0
-        task.buildPhase = bsClearMine
-      else:
-        inc task.clearIdx
-        if task.clearIdx < task.clearCells.len:
-          let nc = task.clearCells[task.clearIdx]
-          task.nav = initNav(nc.x.float64 + 0.5, nc.y.float64, nc.z.float64 + 0.5, 3.2)
-
-  of bsClearMine:
-    if task.clearIdx >= task.clearCells.len:
-      task.buildPhase = bsClearWalk
-      return
-    let stoneTarget = view.hasLook and view.lookBlock in [
-      "cobblestone", "mossy_cobblestone", "stone", "stone_bricks", "bricks", "furnace",
-      "blast_furnace", "smoker", "obsidian", "cobbled_deepslate", "deepslate_bricks",
-      "anvil", "enchanting_table", "iron_bars"
-    ]
-    let tool = if stoneTarget: view.findBestPickaxe() else: view.findBestAxe()
-    if tool >= 0 and tool < 9 and view.selectedSlot != tool:
-      input.selectSlot = tool.int8
-    elif tool >= 9:
-      input.swapFrom = tool.int8
-      input.swapTo = 0
-    let c = task.clearCells[task.clearIdx]
-    aimAt(view, c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5, input)
-    inc task.chopTicks
-    let hitTarget = view.hasLook and view.look == c and not isReplaceable(view.lookBlock)
-    let hitBoxBlock = view.hasLook and inBox(view.look, task.targetPos, task.origin) and
-      isBuildingBlock(view.lookBlock)
-    if hitTarget or hitBoxBlock:
-      input.mine = true
-      if task.chopTicks > 110:
-        inc task.clearIdx
-        task.buildPhase = bsClearWalk
-    elif task.chopTicks > 5:
-      inc task.placedCount
-      inc task.clearIdx
-      if task.clearIdx < task.clearCells.len:
-        let nc = task.clearCells[task.clearIdx]
-        task.nav = initNav(nc.x.float64 + 0.5, nc.y.float64, nc.z.float64 + 0.5, 3.2)
-      task.buildPhase = bsClearWalk
-
-  of bsPickupDrops:
-    inc task.pickupTicks
-    let cx = (task.targetPos.x + task.origin.x).float64 * 0.5 + 0.5
-    let cz = (task.targetPos.z + task.origin.z).float64 * 0.5 + 0.5
-    var nearestDist = 1e18
-    var targetDrop = none(DropInfo)
-    for d in view.drops:
-      if dist2(cx, cz, d.x, d.z) <= 10.0:
-        let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
-        if dist < nearestDist:
-          nearestDist = dist
-          targetDrop = some(d)
-    if targetDrop.isNone or task.pickupTicks > 120:
-      task.finished = true
-      task.ok = true
-      task.message = &"Dismantled {task.placedCount} building blocks and picked up salvaged items."
-      return
-    let d = targetDrop.get()
-    if dist2(task.nav.targetX, task.nav.targetZ, d.x, d.z) > 0.8 or task.nav.radius == 0:
-      task.nav = initNav(d.x, d.y, d.z, 0.8)
-    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
-      task.nav.radius = 0
-
-  else:
-    task.buildPhase = bsSurveySite
 
 proc isHazardFluid(name: string): bool =
   ## Identify water/lava/crop blocks that shouldn't be built on top of.
@@ -541,6 +382,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsCraftMissing
 
   of bsSurveySite:
+    if kind != "region" or reply.len == 0 or reply.startsWith("error:"):
+      task.stopBuild("Site and support survey unavailable.")
+      return
     # Identify any solid obstructions inside the blueprint interior (dy >= 1) that need clearing.
     task.clearCells.setLen(0)
     task.clearIdx = 0
@@ -562,17 +406,22 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             # Don't clear blocks that already match the blueprint cell.
             var matches = false
             for cell in task.blueprint.cells:
-              if cell.dx == dx and cell.dy == dy and cell.dz == dz and cell.item == b:
+              if cell.dx == dx and cell.dz == dz and
+                  (cell.dy == dy or (cell.item.endsWith("_door") and cell.dy+1 == dy)) and
+                  (cell.item == b or (cell.item == "torch" and b == "wall_torch")):
                 matches = true
                 break
             if not matches:
+              if preserveSite(b):
+                task.stopBuild(&"Existing {b} at {p.x},{p.y},{p.z} conflicts with the plan.")
+                return
               task.clearCells.add p
     # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
     for (adx, adz) in entranceApron(task.blueprint, task.buildFacing):
       for dy in 1 .. 3:
         let p: BlockPos = (task.origin.x + adx, task.origin.y + dy, task.origin.z + adz)
         let b = existing.getOrDefault(p)
-        if b != "" and not isReplaceable(b) and not isBuildingBlock(b) and not isHazardFluid(b):
+        if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
           task.clearCells.add p
     # Fill 1-block slope gaps directly underneath the floor (dy = -1) without stealing planks needed for walls/roof.
     var foundations: seq[BlueprintCell]
@@ -681,62 +530,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.nav.radius = 0
     task.buildPhase = bsPlaceWalk
 
-  of bsVerifyBuild:
-    var existing: Table[BlockPos, string]
-    if not reply.startsWith("error:") and reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len == 4:
-          try:
-            existing[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
-    var missing: seq[BlueprintCell]
-    var missingStructural = 0
-    for cell in task.blueprint.cells:
-      if cell.dy < 0: continue
-      let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
-      let b = existing.getOrDefault(p)
-      if b == "" or isReplaceable(b):
-        if cell.item notin ["torch", "wall_torch", "furnace", "bookshelf"]:
-          inc missingStructural
-        if view.countCarried(cell.item) > 0:
-          missing.add cell
-    if missing.len > 0 and task.buildVerifyPasses < 2:
-      inc task.buildVerifyPasses
-      task.blueprint.cells = missing
-      task.blueprint.sortBlueprint()
-      task.placeIdx = 0
-      task.placeRetries = 0
-      task.chopTicks = 0
-      task.buildPhase = bsPlaceWalk
-      task.status = &"finishing {missing.len} remaining blocks on {task.buildingKind}"
-    else:
-      if missingStructural >= 6:
-        # Never mark a seriously incomplete shell as finished or place a landmark plaque in front of it!
-        task.finished = true
-        task.ok = false
-        task.message = &"Stopped building {task.buildingKind}—{missingStructural} structural blocks were still missing."
-        return
-      if task.buildingKind == "nether_portal" and view.findSlot("flint_and_steel") >= 0:
-        let ec = entranceCenter(task.blueprint, task.buildFacing)
-        let ix = (task.origin.x + ec.dx).float64 + 0.5
-        let iz = (task.origin.z + ec.dz).float64 + 0.5
-        task.nav = initNav(ix, float64(task.origin.y + 1), iz, 0.7)
-        task.chopTicks = 0
-        task.buildPhase = bsIgnitePortal
-        task.status = "igniting the Nether portal"
-      else:
-        let ec = entranceCenter(task.blueprint, task.buildFacing)
-        let ed = entranceDir(task.buildFacing)
-        let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
-        let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
-        task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
-        task.buildPhase = bsExitBuilding
-        task.status = &"stepping outside {task.buildingKind}"
-
-  else:
-    discard
+  of bsVerifyBuild: task.reviewReply(view,reply)
+  of bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: task.entryReply(reply)
+  else: discard
 
 proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facing: int): tuple[x, y, z: float64] =
   ## Pick a close, reachable standing point so every wall, chest, roof, and portal cell stays inside 4.2-block reach.
@@ -791,8 +587,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
   ## Advance blueprint construction by one game tick.
   if view.tick >= task.deadlineTick:
     task.finished = true
-    task.ok = task.placedCount > 0
-    task.message = &"Built {task.placedCount}/{task.blueprint.cells.len} blocks of {task.buildingKind} before hitting the time limit."
+    task.stopBuild(&"Time limit reached after {task.placedCount} placements.")
     return
   if task.waitingQueryId != 0: return
 
@@ -953,6 +748,9 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5, input)
     inc task.chopTicks
     if view.hasLook and view.look == c and not isReplaceable(view.lookBlock):
+      if preserveSite(view.lookBlock):
+        task.stopBuild(&"Protected {view.lookBlock} at {c.x},{c.y},{c.z}.")
+        return
       input.mine = true
     if task.chopTicks > 80 or (task.chopTicks > 5 and (not view.hasLook or view.look != c)):
       inc task.clearIdx
@@ -975,22 +773,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       if view.countCarried(cell.item) > 0: break
       inc task.placeIdx
     if task.placeIdx >= task.blueprint.cells.len:
-      if task.placedCount > 0:
-        if task.buildVerifyPasses < 2:
-          task.buildPhase = bsVerifyBuild
-          task.status = &"verifying {task.buildingKind} for any missing blocks"
-        else:
-          let ec = entranceCenter(task.blueprint, task.buildFacing)
-          let ed = entranceDir(task.buildFacing)
-          let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
-          let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
-          task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
-          task.buildPhase = bsExitBuilding
-          task.status = &"stepping outside {task.buildingKind}"
-      else:
-        task.finished = true
-        task.ok = false
-        task.message = &"Couldn't build the {task.buildingKind}: couldn't reach or place the required blocks."
+      task.beginReview()
       return
     let cell = task.blueprint.cells[task.placeIdx]
     let wx = (task.origin.x + cell.dx).float64 + 0.5
@@ -1050,7 +833,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
           if task.chopTicks >= 5:
             # Don't waste 12 minutes failing A* on all 200+ blueprint cells when the build site is unreachable!
             task.finished = true
-            task.ok = task.placedCount > 0
+            task.ok = false
             task.message = if task.placedCount > 0:
               &"Stopped building {task.buildingKind} after placing {task.placedCount} block(s)—couldn't reach the site."
             else:
@@ -1071,11 +854,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": cell.item, "facing": cell.facing}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
-  of bsVerifyBuild:
-    let o = task.origin
-    let bp = task.blueprint
-    let box = &"{o.x},{o.y},{o.z},{o.x + bp.width - 1},{o.y + bp.height - 1},{o.z + bp.depth - 1}"
-    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+  of bsVerifyBuild: outQuery = some(task.reviewQuery())
+  of bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: outQuery = some(task.entryQuery())
 
   of bsIgnitePortal:
     let flintSlot = view.findSlot("flint_and_steel")
@@ -1114,14 +894,4 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
       task.buildPhase = bsExitBuilding
 
-  of bsExitBuilding:
-    if stepNav(view, task.nav, input, outQuery):
-      let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
-      task.finished = true
-      task.ok = true
-      task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facingName} ({task.placedCount} blocks placed)."
-    elif task.nav.failed:
-      let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
-      task.finished = true
-      task.ok = true
-      task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facingName} ({task.placedCount} blocks placed), though I couldn't walk out of the doorway on my own."
+  of bsExitBuilding: task.stepEntry(view,input,outQuery)

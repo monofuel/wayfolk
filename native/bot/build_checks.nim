@@ -1,0 +1,245 @@
+## Completion checks for the existing survival builder, including retry passes.
+import
+  std/[json, math, options, strformat, strutils, tables],
+  ./[blueprints, nav, types, yard]
+
+proc stopBuild*(task: var BotTask, reason: string) =
+  ## Partial progress is never a completed building.
+  task.finished = true
+  task.ok = false
+  task.message = &"Unfinished {task.buildingKind} at {task.origin.x},{task.origin.y},{task.origin.z}. {reason}"
+  task.status = task.message
+
+proc world(task: BotTask, cell: BlueprintCell): BlockPos =
+  ## Convert the rotated design to absolute coordinates.
+  (task.origin.x+cell.dx, task.origin.y+cell.dy, task.origin.z+cell.dz)
+
+proc beginReview*(task: var BotTask) =
+  ## Freeze the complete design, including steps, road connectors and foundations.
+  if task.buildPlan.len == 0: task.buildPlan = task.blueprint.cells
+  task.siteBlocks.clear()
+  task.buildTiles.setLen(0)
+  task.siteTileIdx = 0
+  template includePoint(p: BlockPos) =
+    let tile: BlockPos = (p.x and not 15, p.y and not 15, p.z and not 15)
+    if tile notin task.buildTiles: task.buildTiles.add tile
+  for cell in task.buildPlan:
+    let p = task.world(cell)
+    includePoint(p)
+    if cell.dy == 0 and task.restoring:
+      for dx in -1..1:
+        for dz in -1..1:
+          let below: BlockPos = (p.x+dx,p.y-5,p.z+dz)
+          let beam: BlockPos = (p.x+dx,p.y+1,p.z+dz)
+          includePoint(below)
+          includePoint(beam)
+    if cell.item.endsWith("_door"):
+      let above: BlockPos = (p.x,p.y+1,p.z)
+      includePoint(above)
+      if task.entryDoor.item == "": task.entryDoor = cell
+  if task.buildTiles.len == 0:
+    task.stopBuild("No planned cells to verify.")
+    return
+  task.buildPhase = bsVerifyBuild
+  task.status = &"checking every planned block of {task.buildingKind}"
+
+proc reviewQuery*(task: BotTask): BotQueryReq =
+  ## Each bounded query fits the bridge's 16-block side limit.
+  let p = task.buildTiles[task.siteTileIdx]
+  BotQueryReq(kind:"region", payload: &"{p.x},{p.y},{p.z},{p.x+15},{p.y+15},{p.z+15}")
+
+proc entryPoint(task: BotTask, offset: int): BlockPos =
+  ## Use the actual rotated doorway, including inset door designs.
+  let
+    p = task.world(task.entryDoor)
+    d = entranceDir(task.buildFacing)
+  (p.x+d.dx*offset,p.y,p.z+d.dz*offset)
+
+proc walkLeg(task: var BotTask, leg: int) =
+  ## Visit the exterior, interior and exterior again via the same threshold.
+  let p = task.entryPoint([1,-1,1][leg])
+  task.entryLeg = leg
+  task.crossedEntry = false
+  task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,0.38)
+  task.status = &"checking entrance at {p.x},{p.y},{p.z}"
+
+proc passage(task: BotTask, p: BlockPos): bool =
+  ## A doorway-sized passage below a masonry lintel can be an intentional
+  ## departure from the original plan. Require intact piers and a rising exit
+  ## to the exterior. Never plug the third air cell needed by a player jumping.
+  template at(dx,dy,dz:int):string =
+    task.siteBlocks.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
+  if at(0,1,0) notin ["cobblestone","stone_bricks","cobbled_deepslate"]: return false
+  for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)]:
+    if p.x+dx in task.origin.x..<task.origin.x+task.blueprint.width and
+        p.z+dz in task.origin.z..<task.origin.z+task.blueprint.depth: continue
+    var valid = true
+    for side in [-1,1]:
+      for y in -3..0:
+        if not ground(at(side*dz,y,side*dx)): valid = false
+    for i in -1..1:
+      let base = i-3
+      if not ground(at(i*dx,base,i*dz)): valid = false
+      for y in base+1..base+3:
+        if at(i*dx,y,i*dz) notin ["","torch","wall_torch"]: valid = false
+    if valid: return true
+
+proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
+  ## Repair only genuinely missing cells. An unexpected solid is never a license to mine.
+  if reply.startsWith("error:"):
+    task.stopBuild("Survey failed. " & reply)
+    return
+  let tile = task.buildTiles[task.siteTileIdx]
+  try:
+    if reply.len > 0:
+      for row in reply.split(';'):
+        let parts = row.split(',')
+        if parts.len != 4: raise newException(ValueError,"invalid region")
+        let p: BlockPos = (parseInt(parts[0]),parseInt(parts[1]),parseInt(parts[2]))
+        if p.x notin tile.x..tile.x+15 or p.y notin tile.y..tile.y+15 or
+            p.z notin tile.z..tile.z+15 or parts[3].len == 0 or p in task.siteBlocks:
+          raise newException(ValueError,"invalid sample")
+        task.siteBlocks[p] = parts[3]
+  except ValueError:
+    task.stopBuild("Invalid construction survey.")
+    return
+  inc task.siteTileIdx
+  if task.siteTileIdx < task.buildTiles.len: return
+  var
+    repairs: seq[BlueprintCell]
+    matched = 0
+    issue = ""
+  for cell in task.buildPlan:
+    let
+      p = task.world(cell)
+      got = task.siteBlocks.getOrDefault(p,"air")
+    if got == cell.item or (cell.item == "torch" and got == "wall_torch"):
+      inc matched
+      if cell.item.endsWith("_door") and task.siteBlocks.getOrDefault((p.x,p.y+1,p.z)) != cell.item:
+        task.stopBuild(&"Missing upper door at {p.x},{p.y+1},{p.z}.")
+        return
+      continue
+    if task.restoring and cell.dy == 0 and got == "air":
+      if task.passage(p): continue
+      for depth in 1..3:
+        let b = task.siteBlocks.getOrDefault((p.x,p.y-depth,p.z))
+        if not ground(b):
+          task.stopBuild(&"Floor gap at {p.x},{p.y},{p.z} above an unverified cavity.")
+          return
+    if issue.len == 0: issue = &"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}."
+    if got != "air":
+      task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
+      return
+    if view.countCarried(cell.item) > 0: repairs.add cell
+  if task.restoring and matched*4 < task.buildPlan.len*3:
+    task.stopBuild("Too few matching blocks to safely identify this structure.")
+    return
+  if task.restoring and repairs.len > 0:
+    for player in view.players:
+      if player.x >= float(task.origin.x-2) and player.x <= float(task.origin.x+task.blueprint.width+2) and
+          player.z >= float(task.origin.z-2) and player.z <= float(task.origin.z+task.blueprint.depth+2):
+        task.stopBuild("Player using the repair site.")
+        return
+  if repairs.len > 0 and task.buildVerifyPasses < 2:
+    inc task.buildVerifyPasses
+    task.blueprint.cells = repairs
+    task.blueprint.sortBlueprint()
+    task.placeIdx = 0
+    task.placeRetries = 0
+    task.chopTicks = 0
+    task.buildPhase = bsPlaceWalk
+    task.status = &"repairing {repairs.len} missing blocks"
+    return
+  task.blueprint.cells = task.buildPlan
+  if issue != "":
+    task.stopBuild(issue)
+    return
+  if task.entryDoor.item != "":
+    task.buildPhase = bsExitBuilding
+    task.walkLeg(0)
+  elif task.buildingKind == "nether_portal" and view.findSlot("flint_and_steel") >= 0:
+    let ec = entranceCenter(task.blueprint, task.buildFacing)
+    task.nav = initNav(float(task.origin.x+ec.dx)+0.5,float(task.origin.y+1),float(task.origin.z+ec.dz)+0.5,0.7)
+    task.chopTicks = 0
+    task.buildPhase = bsIgnitePortal
+    task.status = "igniting the Nether portal"
+  else:
+    let
+      ec = entranceCenter(task.blueprint, task.buildFacing)
+      ed = entranceDir(task.buildFacing)
+    task.nav = initNav(float(task.origin.x+ec.dx+ed.dx*2)+0.5,task.origin.y.float,
+      float(task.origin.z+ec.dz+ed.dz*2)+0.5,0.4)
+    task.buildPhase = bsExitBuilding
+
+proc verified(task: var BotTask) =
+  ## Report only after the checks for this type have returned.
+  let facing = ["north","east","south","west"][task.buildFacing mod 4]
+  task.finished = true
+  task.ok = true
+  if task.restoring:
+    task.message = &"Checked {task.buildingKind} shell, door, entry light and two-way crossing. {task.placedCount} placements. Road and visual review separate."
+    return
+  task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facing} ({task.placedCount} blocks placed)."
+
+proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
+    query: var Option[BotQueryReq]) =
+  ## Reject the navigator's loose vertical tolerance and paths going around the door.
+  let
+    door = task.entryPoint(0)
+    hasDoor = task.entryDoor.item != ""
+  if hasDoor and floor(view.x).int == door.x and floor(view.z).int == door.z and
+      abs(view.y-door.y.float) < 0.15: task.crossedEntry = true
+  if stepNav(view,task.nav,input,query):
+    if not view.onGround: return
+    if not hasDoor:
+      if abs(view.y-task.nav.targetY) > 1.05:
+        task.stopBuild("Exit reached at the wrong elevation.")
+      else: task.verified()
+      return
+    let
+      leg = task.entryLeg
+      target = task.entryPoint([1,-1,1][leg])
+      offset = target.y.float-view.y
+    if floor(view.x).int != target.x or floor(view.z).int != target.z or
+        offset < -0.1 or offset > (if leg == 1: 0.1 else: 0.6) or
+        (leg > 0 and not task.crossedEntry):
+      task.stopBuild(&"Could not cross the door to {target.x},{target.y},{target.z} on foot.")
+    elif leg < 2: task.walkLeg(leg+1)
+    else: task.buildPhase = bsCloseEntry
+  elif task.nav.failed:
+    task.stopBuild("Unable to walk the entrance route. " & task.nav.failReason)
+
+proc entryQuery*(task: BotTask): BotQueryReq =
+  ## Close the door from outside and read back both halves and the indoor light.
+  let p = task.entryPoint(if task.buildPhase == bsReadLight: -1 else: 0)
+  if task.buildPhase == bsReadLight:
+    return BotQueryReq(kind:"blockLightRegion", payload: &"{p.x},{p.y},{p.z},{p.x},{p.y},{p.z}")
+  let y = p.y+ord(task.buildPhase == bsReadLintel)
+  var doc = %*{"x":p.x,"y":y,"z":p.z}
+  if task.buildPhase == bsCloseEntry:
+    doc["action"] = %"closeDoor"
+    return BotQueryReq(kind:"interact",payload: $doc)
+  BotQueryReq(kind:"inspect",payload: $doc)
+
+proc entryReply*(task: var BotTask, reply: string) =
+  ## A missing state or rejected query cannot satisfy the postcondition.
+  try:
+    if task.buildPhase == bsReadLight:
+      let
+        p = task.entryPoint(-1)
+        parts = reply.split(',')
+      if parts.len == 4 and parts[0..2] == @[$p.x,$p.y,$p.z] and parseInt(parts[3]) in 1..15:
+        task.verified()
+      else: task.stopBuild(&"Indoor light unverified or dark at {p.x},{p.y},{p.z}.")
+      return
+    let doc = parseJson(reply)
+    if not doc{"ok"}.getBool():
+      task.stopBuild("Unable to close or inspect the door.")
+    elif task.buildPhase == bsCloseEntry: task.buildPhase = bsReadEntry
+    elif doc{"block"}.getStr() != task.entryDoor.item or doc{"open"}.getBool(true) or
+        (task.entryDoor.facing != "" and doc{"facing"}.getStr() != task.entryDoor.facing):
+      task.stopBuild("Door orientation or closure did not match the design.")
+    elif task.buildPhase == bsReadEntry: task.buildPhase = bsReadLintel
+    else: task.buildPhase = bsReadLight
+  except CatchableError:
+    task.stopBuild("Invalid entrance observation.")
