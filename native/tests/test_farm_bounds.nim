@@ -71,3 +71,9 @@ let pond = basin.replace("0,62,0,dirt","0,62,0,water")
 doAssert t.basinPhase(pond) == rdReviewFarm
 doAssert t.basinPhase(pond & ";0,61,0,dirt") == rdPourWater
 doAssert t.basinPhase(pond & ";0,61,0,water") == rdReviewFarm
+
+let gap = basin.replace("0,62,0,dirt","0,61,0,dirt")
+doAssert t.basinPhase(gap) == rdReviewFarm
+doAssert t.basinPhase(gap, true) == rdBedSupport
+doAssert t.basinPhase(gap & ";0,63,0,grass_block", true) == rdCutBasin
+doAssert t.basinPhase(gap.replace("0,61,0,dirt","0,60,0,dirt"), true) == rdReviewFarm

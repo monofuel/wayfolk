@@ -656,8 +656,17 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmGrassDone = true
       enterNextFarmStage(task, view)
 
+  of rdBedSupport:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      task.roadPhase = rdDigCenter
+    else:
+      task.finished = true
+      task.ok = false
+      task.message = &"Could not line the irrigation basin at {task.roadCenter}."
+
   of rdDigCenter:
-    task.roadPhase = if kind == "region": task.basinPhase(reply) else: rdReviewFarm
+    task.roadPhase = if kind == "region": task.basinPhase(reply, view.countCarried("dirt") > 0) else: rdReviewFarm
     if task.roadPhase == rdReviewFarm:
       task.finished = true
       task.ok = false
@@ -994,6 +1003,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed:
       task.farmWaterDone = true
       enterNextFarmStage(task, view)
+
+  of rdBedSupport:
+    let c = task.roadCenter
+    let req = %*{"action":"placeBlock","x":c.x,"y":c.y-2,"z":c.z,"item":"dirt"}
+    outQuery = some(BotQueryReq(kind:"interact",payload: $req))
 
   of rdDigCenter:
     let c = task.roadCenter

@@ -87,7 +87,7 @@ proc farmSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
   if below in solid or below.endsWith("_planks"): return true
   below == "water" and blocks.getOrDefault((p.x,p.y-1,p.z)) in solid
 
-proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
+proc basinPhase*(task: var BotTask, reply: string, hasDirt = false): RoadPhase =
   ## Cut just the center soil. A hole below or at either side would drain the bed.
   result = rdReviewFarm
   task.message = &"No complete irrigation survey at {task.roadCenter}."
@@ -99,7 +99,12 @@ proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
       if f.len != 4: return
       blocks[(parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))] = f[3]
   except ValueError: return
-  if not blocks.farmSupport(c):
+  let patch = blocks.getOrDefault((c.x,c.y-2,c.z)) in ["","air"] and
+    blocks.getOrDefault((c.x,c.y-3,c.z)) in ["dirt","grass_block","stone","deepslate"]
+  if patch and not hasDirt:
+    task.message = &"Need dirt to support irrigation at {c}."
+    return
+  if not patch and not blocks.farmSupport(c):
     let below = blocks.getOrDefault((c.x,c.y-2,c.z),"air")
     let bottom = blocks.getOrDefault((c.x,c.y-3,c.z),"air")
     task.message = &"Irrigation at {c} needs solid support. Found {below} over {bottom}."
@@ -121,7 +126,7 @@ proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
     task.targetPos = c
   elif base in ["","air"]:
     task.message = ""
-    return rdPourWater
+    return if patch: rdBedSupport else: rdPourWater
   else: task.targetPos = p
   task.message = ""
   result = rdCutBasin

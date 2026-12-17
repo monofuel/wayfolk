@@ -708,7 +708,7 @@ proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
         let p = task.roadCells[task.roadIdx]
         let navY = if task.kind == tkBuildRoad and not task.roadIsFarm: -999.0 else: p.y.float64
         task.nav = initNav(p.x.float64 + 0.5, navY, p.z.float64 + 0.5, 3.4)
-    elif task.roadPhase in [rdWalkCenter, rdDigCenter, rdCutBasin, rdPourWater]:
+    elif task.roadPhase in [rdWalkCenter, rdDigCenter, rdCutBasin, rdBedSupport, rdPourWater]:
       let c = task.roadCenter
       task.roadPhase = rdWalkCenter
       task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.8)
