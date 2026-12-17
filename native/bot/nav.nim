@@ -285,7 +285,8 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
     view.look.x == door.pos.x and
     view.look.z == door.pos.z and
     abs(view.look.y - door.pos.y) <= 1 and
-    (isInteractiveDoorOrGate(view.lookBlock) or isWoodenTrapdoor(view.lookBlock))
+    (if door.isCeiling: view.look == door.pos and isWoodenTrapdoor(view.lookBlock)
+     else: isInteractiveDoorOrGate(view.lookBlock) or isWoodenTrapdoor(view.lookBlock))
 
   if lockedOn and door.closingTicks >= 2:
     input.yaw = view.yaw
@@ -318,6 +319,9 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
     # At a one-block landing arrival can precede body clearance by a tick.
     var crossing = false
     for door in nav.openedDoors:
+      if door.isCeiling and nav.targetY >= door.pos.y.float and
+          dist2(nav.targetX,nav.targetZ,door.pos.x.float+0.5,door.pos.z.float+0.5) >= 0.9:
+        crossing = true
       if not door.woodenDoor: continue
       let
         cx = door.pos.x.float64 + 0.5
@@ -680,6 +684,10 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
     # A ray through the center misses the upright leaf once it is open.
     let downHatch = descending and view.onGround and rise < -2 and
       abs(view.y-floor(view.y)-0.1875) < 0.01
+    if climbing and view.ceilingTrapdoor.isSome and view.y+1.75 > view.ceilingTrapdoor.get.y.float:
+      # The body has passed the lower leaf. Track the exit even if a previous
+      # descent opened it and navigation restarted inside the passage.
+      rememberOpenedDoor(view,task.nav,view.ceilingTrapdoor.get,isTrapdoor=true,isCeiling=true)
     if (downHatch or (climbing and view.ceilingTrapdoor.isSome)) and hypot(dx,dz) < 0.18:
       let hatch = if downHatch: (floor(view.x).int,floor(view.y).int,floor(view.z).int)
                   else: view.ceilingTrapdoor.get()
@@ -701,9 +709,11 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif climbing and offset == 1 and rise < 0.65:
       input.yaw = radToDeg(arctan2(view.x-task.nav.targetX,task.nav.targetZ-view.z)).float32
       input.forward = 1
-    elif hypot(dx,dz) > 0.03 and hypot(view.vx,view.vz) < 0.04 and not input.use:
+    elif hypot(dx,dz) > 0.01 and hypot(view.vx,view.vz) < 0.04 and not input.use:
       input.yaw = radToDeg(arctan2(-dx,dz)).float32
-      input.forward = 0.25
+      # A ladder projects 3/16. With a 0.6-wide actor the last 0.0125
+      # matters at a change of wall. Ease off as the center approaches.
+      input.forward = min(0.25, hypot(dx,dz)*2).float32
     return
   if not task.nav.failed and stepNav(view, task.nav, input, outQuery):
     task.finished = true
