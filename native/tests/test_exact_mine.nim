@@ -1,7 +1,7 @@
 ## Exercise observed removal, missed thin targets and occupied container protection.
 import
   std/options,
-  bot/[exact_mine, nav, types]
+  bot/[exact_mine, nav, safety, types]
 
 const Sign = """{"ok":true,"block":"oak_wall_sign","facing":"north"}"""
 var
@@ -111,3 +111,28 @@ block hangingVine:
   aim = ActorInput()
   trim.alignTarget(observer, aim, check)
   doAssert not aim.mine and check.get.kind == "inspect"
+
+block well:
+  # A missed ray must settle on the original wall, never chase a jump or the next column.
+  var
+    v = ActorView(x: 0.5, y: -58, z: 0.5, inPit: true, onGround: true, pitEscapeDz: -1)
+    t: BotTask
+    a: ActorInput
+  t.startEscapePit(v)
+  t.stepEscapePit(v, a)
+  doAssert not a.jump and not a.mine
+  v.hasLook = true
+  v.look = (0,-57,-1)
+  v.lookBlock = "dirt"
+  t.stepEscapePit(v, a)
+  doAssert a.mine
+  v.inPit = false
+  v.z = -0.5
+  v.y = -57
+  v.look = (0,-56,-2)
+  a = ActorInput()
+  t.stepEscapePit(v, a)
+  doAssert not t.finished and not a.mine and a.jump
+  v.tick = t.deadlineTick
+  t.stepEscapePit(v, a)
+  doAssert t.finished and not t.ok
