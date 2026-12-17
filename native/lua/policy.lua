@@ -687,8 +687,10 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: skipped crafting bow (need 3 string, have " .. tostring(stringTotal) .. ")")
     elseif item:find("_planks$") and planksTotal >= 64 then
       log("idle: skipped crafting redundant " .. item .. " (already have " .. tostring(planksTotal) .. " planks)")
-    elseif isUniqueTool and bot.count(item) >= 1 then
-      log("idle: skipped crafting duplicate " .. item .. " (already carrying one)")
+    elseif isUniqueTool and (bot.count(item) >= 1 or
+        (item:find("_pickaxe$") and (bot.count("netherite_pickaxe") > 0 or
+          (item ~= "netherite_pickaxe" and bot.count("diamond_pickaxe") > 0)))) then
+      log("idle: skipped redundant tool " .. item)
     elseif item:find("^iron_") and (bot.count("iron_ingot") + (stock.iron_ingot or 0)) < 3 then
       local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
       if rawIron >= 3 then
@@ -703,7 +705,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       end
       started = true
     else
-      bot.craft(item, count, "")
+      bot.craft(item, isUniqueTool and 1 or count, "")
       started = true
     end
   elseif choice == "village_road" then
@@ -723,13 +725,14 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local enchTables = bot.count("enchanting_table") + (stock.enchanting_table or 0)
     local logs, planks = totalLogsAndPlanks(stock)
     if bkind == "storage_building" then bkind = "stone_storage_hall" end
-    if idleBuilt(bkind) or (tableScan and tableScan[1]) then
+    local station = ({enchanting_building="enchanting_table", crafting_building="crafting_table"})[bkind]
+    if idleBuilt(bkind) then
       log("idle: already have " .. bkind)
-    elseif bkind == "enchanting_building" and not tableScan then
-      idleTableQuery = query.findBlocks("enchanting_table", 64)
+    elseif station and not tableScan then
+      idleTableQuery = {id=query.findBlocks(station, 64), args=args}
       return
-    elseif tableScan and not tableScan.complete then
-      log("idle: enchanting table survey incomplete")
+    elseif station and (tableScan[1] or not tableScan.complete) then
+      log("idle: skipped " .. bkind .. (tableScan[1] and " (station nearby)" or " (incomplete survey)"))
     elseif bkind == "nether_portal" and obsidianTotal < 10 then
       cfg.failedUntil["build_building"] = tick + 6000
       saveIdleCfg(cfg)
@@ -2553,10 +2556,11 @@ end
 
 function on_query(id, reply)
   if type(reply) ~= "table" then return end
-  if id == idleTableQuery and id ~= nil then
+  if idleTableQuery and id == idleTableQuery.id then
+    local args = idleTableQuery.args
     idleTableQuery = nil
     if getIdleCfg().enabled and not bot.task().active and #bot.queued() == 0 and not me.nonOverworld then
-      dispatchIdleChoice("build_building", {building="enchanting_building"}, reply)
+      dispatchIdleChoice("build_building", args, reply)
     end
     return
   end
