@@ -225,7 +225,16 @@ proc main() =
   doAssert harnessErr == "", "harness failed: " & harnessErr
   let policyPath = currentSourcePath().parentDir().parentDir() / "lua" / "policy.lua"
   let policySrc = readFile(policyPath)
-  let policyErr = L.load(policySrc, "policy.lua")
+  let policyErr = L.load(policySrc & """
+
+memory.set("built_landmarks", {{kind="stone_storage_hall"}})
+local choice, args = pickFallbackIdle({cobblestone=96,oak_log=12})
+assert(choice == "build_building" and args.building == "watchtower")
+for _, kind in ipairs({"pasture","large_house"}) do
+  assert(not idleBuildReady(kind,96,12,0) and idleBuildReady(kind,96,12,16))
+end
+memory.set("built_landmarks", nil)
+""", "policy.lua")
   doAssert policyErr == "", "policy.lua load failed: " & policyErr
   let verifyErr = L.load(VerifyLua, "verify")
   doAssert verifyErr == "", "policy dispatch verify failed: " & verifyErr

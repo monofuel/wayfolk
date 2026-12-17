@@ -169,6 +169,15 @@ for lid in ["spruce_trapdoor", "iron_trapdoor", "stone"]:
   if lid == "spruce_trapdoor": doAssert t.roadCells == @[(4,71,14)]
   else: doAssert t.roadCells.len == 0
 
+block chasm:
+  var t = BotTask(tidyCenter:(-29,57,-357),tidyRadius:12,buildingKind:"ascent",goalY:64)
+  t.tidyBlocks[(-29,57,-357)] = "vine"
+  for y in 58..63: t.tidyBlocks[(-29,y,-357)] = "ladder"
+  t.tidyBlocks[(-29,64,-357)] = "oak_trapdoor"
+  t.tidyBlocks[(-28,63,-357)] = "dirt"
+  t.planCavityLights()
+  doAssert t.roadCells == @[(-28,64,-357)]
+
 block marker:
   var task = basin()
   task.tidyTileIdx = 8

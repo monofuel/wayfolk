@@ -597,6 +597,14 @@ local function idleBuilt(kind)
   return false
 end
 
+local function idleBuildReady(kind, stone, logs, planks)
+  if idleBuilt(kind) then return false end
+  if kind == "stone_storage_hall" then return stone >= 96 end
+  if kind == "watchtower" then return stone >= 48 and logs >= 12 end
+  if kind == "large_house" or kind == "pasture" then return logs*4 + planks >= 64 end
+  return true
+end
+
 local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
@@ -726,8 +734,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local logs, planks = totalLogsAndPlanks(stock)
     if bkind == "storage_building" then bkind = "stone_storage_hall" end
     local station = ({enchanting_building="enchanting_table", crafting_building="crafting_table"})[bkind]
-    if idleBuilt(bkind) then
-      log("idle: already have " .. bkind)
+    local stone = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
+    if not idleBuildReady(bkind, stone, logs, planks) then
+      log("idle: already built or short on supplies for " .. bkind)
     elseif station and not tableScan then
       idleTableQuery = {id=query.findBlocks(station, 64), args=args}
       return
@@ -741,8 +750,6 @@ local function dispatchIdleChoice(choice, args, tableScan)
       cfg.failedUntil["build_building"] = tick + 6000
       saveIdleCfg(cfg)
       log("idle: skipped build_building(enchanting_building) — missing enchanting table/obsidian/diamonds")
-    elseif (bkind == "large_house" or bkind == "pasture") and logs*4 + planks < 64 then
-      log("idle: not enough timber for " .. bkind)
     elseif not bkind:find("wall", 1, true) then
       if args.x and args.y and args.z then
         bot.build_near(bkind, args.x, args.y, args.z)
@@ -957,13 +964,13 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   end
 
   -- Visible base expansion milestones (stone storage hall, watchtower) when supplies exist.
-  local milestones = memory.get("base_milestones") or {}
   local cobbleAvail = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
-  if (not milestones.stone_storage_hall) and cobbleAvail >= 96 and ready("build_building", 4800) then
-    return "build_building", { building = "stone_storage_hall" }
-  end
-  if (not milestones.watchtower) and cobbleAvail >= 48 and logs >= 12 and ready("build_building", 4800) then
-    return "build_building", { building = "watchtower" }
+  if ready("build_building", 4800) then
+    for _, kind in ipairs({"stone_storage_hall", "watchtower"}) do
+      if idleBuildReady(kind, cobbleAvail, logs, planks) then
+        return "build_building", { building = kind }
+      end
+    end
   end
 
   -- Push real survival tech progression: smelt raw iron -> mine diamonds once iron pickaxe is ready -> stock iron/coal.
@@ -1012,9 +1019,25 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   return "rest", {}
 end
 
+-- Reach the surveyed rim before walking horizontally toward home or a mine.
+local function leaveLadder(cfg)
+  local home = cfg.home
+  if not cfg.enabled or not home or not home.x or not home.y or not home.z or
+      me.inWater or me.nonOverworld or me.y >= home.y then return false end
+  local x,y,z = math.floor(me.x),math.floor(me.y),math.floor(me.z)
+  if blocks.world_name(x,y,z) ~= "ladder" and blocks.world_name(x,y+1,z) ~= "ladder" then return false end
+  if tick - undergroundEscapeCooldownTick >= 100 and tick >= (cfg.failedUntil.return_up or 0) then
+    undergroundEscapeCooldownTick = tick
+    returnHomeHops, idleCurrentChoice, idleTaskActive = 1, "return_up", true
+    bot.goto_pos(home.x, home.y, home.z, 0.18, true)
+  end
+  return true
+end
+
 local function startIdleDecision(stock)
   idleLastStock = stock or {}
   local cfg = getIdleCfg()
+  if leaveLadder(cfg) then return end
   -- An empty hall survey says nothing about the yard. Return to the home
   -- approach once, then survey from the new bank before asking for a project.
   local home = cfg.home
@@ -1122,13 +1145,13 @@ local function startIdleDecision(stock)
     nextGoal = "run base_upkeep to craft & equip diamond armor (chestplate/leggings/helmet/boots)"
   elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) or needsIronArmorUpgrade then
     nextGoal = "run base_upkeep to craft & equip iron/diamond sword, diamond pickaxe, and armor"
-  elseif (not milestones.stone_storage_hall) and (cobbleTotal + stoneBricksTotal) >= 96 then
+  elseif idleBuildReady("stone_storage_hall", cobbleTotal + stoneBricksTotal, logs, planks) then
     nextGoal = "expand base by building a stone_storage_hall (build_building)"
   elseif hasIronPick and (diamondTotal < 16 or diamArmorPieces < 4) then
     nextGoal = "mine diamonds for diamond tools & armor (stockpile_resources name='diamond')"
   elseif ironTotal < 24 then
     nextGoal = "mine iron for armor & tools (stockpile_resources name='iron')"
-  elseif not milestones.watchtower and cobbleTotal >= 48 then
+  elseif idleBuildReady("watchtower", cobbleTotal + stoneBricksTotal, logs, planks) then
     nextGoal = "build a base watchtower (build_building building='watchtower')"
   end
 
@@ -1214,7 +1237,7 @@ local function startIdleDecision(stock)
           bopts[#bopts + 1] = "nether_portal"
         end
         for i = #bopts, 1, -1 do
-          if idleBuilt(bopts[i]) then table.remove(bopts, i) end
+          if not idleBuildReady(bopts[i], cobbleTotal + stoneBricksTotal, logs, planks) then table.remove(bopts, i) end
         end
         if #bopts > 0 then
           offered[name] = "Expand the base with a real survival structure on clear ground: " .. table.concat(bopts, ", ") .. ". Set building to the kind."
@@ -2418,6 +2441,7 @@ function on_task_done(kind, ok, message)
     -- spot (e.g. trapped below a shoreline cliff or walled-off pocket), run a rotating lateral detour
     -- or climb-out instead of spinning indefinitely in one spot.
     if (kind == "tkGoto" or kind == "tkSleep") and (not ok) and (not me.nonOverworld) then
+      if leaveLadder(getIdleCfg()) then return end
       local sx, sy, sz = me.x or 0, me.y or 64, me.z or 0
       if navStuckLastX and ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) <= 36.0 then
         navStuckFails = (navStuckFails or 0) + 1
@@ -2786,6 +2810,7 @@ function update()
       end
       return
     end
+    if me.inPit and leaveLadder(cfg) then return end
     local away = type(home) == "table" and home.y and (home.x and home.z and
       (math.abs(me.x - home.x) > 48 or math.abs(me.z - home.z) > 48))
     if me.inPit and cfg.enabled and away and not me.nearStructure and failedPitReturn

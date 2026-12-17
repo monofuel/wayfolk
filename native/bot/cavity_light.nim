@@ -43,7 +43,9 @@ proc planCavityLights*(task: var BotTask) =
       seen.incl start
       break
   # At a ledge the actor can still be grounded on the adjacent tread.
-  if ascending and pending.len == 0 and passable(task.tidyBlocks.getOrDefault(c)):
+  let vineFoot = ascending and task.tidyBlocks.getOrDefault(c) == "vine" and
+    task.tidyBlocks.getOrDefault((c.x,c.y+1,c.z)) == "ladder"
+  if ascending and pending.len == 0 and (vineFoot or passable(task.tidyBlocks.getOrDefault(c))):
     pending.add c
     seen.incl c
   while idx < pending.len:
@@ -62,8 +64,9 @@ proc planCavityLights*(task: var BotTask) =
           choices.add (level,idx,p)
           break
     for (dx,dz) in Directions:
-      if ascending and task.tidyBlocks.getOrDefault(p) == "ladder":
-        for h in p.y+1..c.y+10:
+      if ascending and (task.tidyBlocks.getOrDefault(p) == "ladder" or (vineFoot and p == c)):
+        let first = if vineFoot and p == c: p.y+2 else: p.y+1
+        for h in first..c.y+10:
           if task.tidyBlocks.getOrDefault((p.x,h-1,p.z)) != "ladder": break
           let tread = task.tidyBlocks.getOrDefault((p.x,h,p.z))
           if not (passable(tread) or tread.isWoodenTrapdoor): break
