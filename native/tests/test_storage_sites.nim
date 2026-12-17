@@ -146,6 +146,10 @@ block inaccessible:
   task.handleUpkeepReply(worker,"findDarkSpots","{}")
   task.handleUpkeepReply(worker,"survival","{}")
   doAssert task.upkeepPhase == ukScanExpand
+  var crowded = task
+  crowded.handleUpkeepReply(worker,"region","error: unavailable")
+  doAssert crowded.expansionSource.isNone
+  doAssert findSortDestination(crowded.chests,(-1,65,2),"stone",crowded.skippedTrees) == some((1,65,2))
   task.handleUpkeepReply(worker,"region",rows.join(";"))
   doAssert task.upkeepPhase == ukWalkExpand and b.safeSite(task.targetPos)
   doAssert task.targetPos == (1,65,0) and task.labelFacing == "west"

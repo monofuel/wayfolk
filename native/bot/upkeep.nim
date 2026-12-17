@@ -361,19 +361,13 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         return
 
   # 3. Only expand a full category without usable room in another shared row.
-  if task.upkeepLabel.len == 0 and task.chests.len > 0 and task.chests[0].labels != @["Supplies"]:
-    var fullChestPos = none(BlockPos)
-    for c in task.chests:
-      if c.pos notin task.skippedTrees and task.chests.needsExpansion(c):
-        fullChestPos = some(c.pos)
-        break
+  if view.countCarried("chest") > 0 or not task.upkeepExpandChecked:
+    let fullChestPos = task.expansionSource()
     if fullChestPos.isSome:
-      let fp = fullChestPos.get()
-      if view.countCarried("chest") > 0 or not task.upkeepExpandChecked:
-        task.targetChest = some(fp)
-        task.status = "scanning for an open floor spot to place expansion chest"
-        task.upkeepPhase = ukScanExpand
-        return
+      task.targetChest = fullChestPos
+      task.status = "scanning for an open floor spot to place expansion chest"
+      task.upkeepPhase = ukScanExpand
+      return
 
   # 4. Replenish pickaxe if none carried and none in chests, using carried cobblestone/iron + sticks.
   var totalPicks = 0
@@ -739,7 +733,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         excess = total - YardReserve
       elif item.storageClutter:
         excess = total
-      elif item == "wooden_pickaxe" and hasIronPlusPick:
+      elif item in ["wooden_pickaxe", "stone_pickaxe"] and hasIronPlusPick:
         excess = total
       elif item == "iron_pickaxe":
         let hasDiamondPick = view.countCarried("diamond_pickaxe") > 0 or view.countCarried("netherite_pickaxe") > 0
@@ -1125,10 +1119,9 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if bestCand.isSome and view.countCarried("chest") == 0:
       if task.buildingKind == "craftedChest": planUpkeepStep(task,view); return
       if not task.upkeepExpandChecked and task.prepareExpansion(view): return
-      task.skippedTrees.add fp
       planUpkeepStep(task,view)
       return
-    if fp notin task.skippedTrees: task.skippedTrees.add fp
+    task.upkeepBayChecked = true
     if bestCand.isSome:
       let (ep, facing) = bestCand.get()
       let stand = labelStand(ep, facing)

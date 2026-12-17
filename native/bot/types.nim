@@ -324,7 +324,7 @@ type
     upkeepStashedItems*: int
     upkeepStashSkipped*: seq[string]
     upkeepSignChecked*: bool
-    upkeepExpandChecked*: bool
+    upkeepExpandChecked*, upkeepBayChecked*: bool
     upkeepKitChecked*: bool
     upkeepBreadChecked*: bool
     upkeepArmorTier*: array[4, int]

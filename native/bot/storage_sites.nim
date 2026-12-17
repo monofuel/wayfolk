@@ -462,6 +462,15 @@ proc needsExpansion*(rows: seq[ChestInfo], source: ChestInfo): bool =
       if c.matchRank(item) > 0: return false
   true
 
+proc expansionSource*(task: BotTask): Option[BlockPos] =
+  ## All rows share the same indoor survey. A rejected bay does not make
+  ## a nearly full chest unusable for sorting or filling partial stacks.
+  if task.upkeepBayChecked or task.upkeepLabel.len > 0 or task.chests.len == 0 or
+      task.chests[0].labels == @["Supplies"]: return
+  for c in task.chests:
+    if c.pos notin task.skippedTrees and task.chests.needsExpansion(c):
+      return some(c.pos)
+
 proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
     skipped: seq[BlockPos] = @[]): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
