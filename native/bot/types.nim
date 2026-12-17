@@ -3,9 +3,9 @@
 import
   std/[math, options, strutils, tables],
   ../bridge,
-  ./[materials, mine_types, road_phases, task_phases]
+  ./[compass, materials, mine_types, road_phases, task_phases]
 
-export materials, mine_types, road_phases, task_phases
+export compass, materials, mine_types, road_phases, task_phases
 
 type
 
@@ -695,6 +695,7 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
       break
   var structCount = 0
   var bestIronDist = 1e9
+  var woodDistance = 3
   for dy in -1 .. 2:
     for dx in -4 .. 4:
       for dz in -4 .. 4:
@@ -708,8 +709,9 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
             pos: (baseBx + dx, baseBy + dy, baseBz + dz),
             isLever: b == "lever"
           )
-        elif dy == 0 and abs(dx)+abs(dz) <= 1 and b.endsWith("_door") and b != "iron_door":
-          if result.nearWoodDoor.isNone or (dx == 0 and dz == 0):
+        elif dy == 0 and max(abs(dx),abs(dz)) <= 1 and b.endsWith("_door") and b != "iron_door":
+          if abs(dx)+abs(dz) < woodDistance:
+            woodDistance = abs(dx)+abs(dz)
             result.nearWoodDoor = some((baseBx+dx,baseBy,baseBz+dz))
         elif (b == "iron_door" or b == "iron_trapdoor") and dy in 0 .. 1 and abs(dx) <= 2 and abs(dz) <= 2:
           let dIron = hypot(dx.float64, dz.float64) + (if dy == 0: 0.0 else: 0.25)
@@ -886,22 +888,6 @@ proc findBestSword*(view: ActorView): int =
     for entry in view.inventory:
       if entry.item == t: return entry.slot
   -1
-
-const CompassDirVecs* = [
-  (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
-  (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
-]
-
-proc nearestCompassIdx*(dx, dz: float64): int =
-  ## Map a horizontal direction vector (dx, dz) to the nearest 8-way compass bit index (0..7).
-  var bestIdx = 0
-  var bestDot = -2.0
-  for i, d in CompassDirVecs:
-    let dot = d[0] * dx + d[1] * dz
-    if dot > bestDot:
-      bestDot = dot
-      bestIdx = i
-  bestIdx
 
 proc isStrafeDirSafe*(view: ActorView, yawDeg: float32, strafeSign: float64): bool =
   ## True when strafing laterally (strafeSign > 0 = left, < 0 = right) stays safely inside walkable ground with 2-block drop/lava clearance.

@@ -115,20 +115,7 @@ proc isCliffDirection*(view: ActorView, dx, dz: float64): bool =
   let norm = hypot(dx, dz)
   if norm < 0.05 or view.cliffDirMask == 0'u8:
     return false
-  let ux = dx / norm
-  let uz = dz / norm
-  const compassDirs = [
-    (0.0, 1.0), (-0.7071, 0.7071), (-1.0, 0.0), (-0.7071, -0.7071),
-    (0.0, -1.0), (0.7071, -0.7071), (1.0, 0.0), (0.7071, 0.7071)
-  ]
-  var bestIdx = 0
-  var bestDot = -2.0
-  for i, d in compassDirs:
-    let dot = d[0] * ux + d[1] * uz
-    if dot > bestDot:
-      bestDot = dot
-      bestIdx = i
-  (view.cliffDirMask and (1'u8 shl bestIdx)) != 0'u8
+  (view.cliffDirMask and (1'u8 shl nearestCompassIdx(dx/norm,dz/norm))) != 0'u8
 
 proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInput): bool =
   ## Aim at and press a nearby button or lever to open a blocking iron door or trapdoor.
@@ -412,12 +399,18 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   var aligningDoor = false
   if view.nearWoodDoor.isSome and not view.hasAdjacentPressurePlate(view.nearWoodDoor.get) and
       not crossingIronDoor and not view.inWater and
-      abs(ty-view.y) < 0.4 and (view.blocked or nav.stuckTicks >= 2):
+      ty-view.y in -1.1..0.39 and (view.blocked or nav.stuckTicks >= 2):
     let
       door = view.nearWoodDoor.get
       ex = door.x.float64+0.5-view.x
       ez = door.z.float64+0.5-view.z
-    if abs(ez) > abs(ex) and ez*dz > 0 and abs(ex) < 0.55:
+    # A bench beside the exit can leave the actor one block high and
+    # diagonally against the jamb. Step off toward the aisle before turning.
+    if view.blocked and ty < view.y-0.5 and min(abs(ex),abs(ez)) > 0.55 and (ex*dx > 0 or ez*dz > 0):
+      dx = ex
+      dz = ez
+      aligningDoor = true
+    elif abs(ez) > abs(ex) and ez*dz > 0 and abs(ex) < 0.55:
       dx = ex
       dz = ez*0.45
       aligningDoor = true

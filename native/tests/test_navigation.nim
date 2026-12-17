@@ -158,3 +158,13 @@ block shortHallLanding:
   walk.acceptDoorReply("navRead", """{"ok":true,"block":"oak_door","open":false}""")
   doAssert not walk.failed and walk.openedDoors.len == 0
   doAssert actor.stepNav(walk,action,request)
+
+block snowhavenFurnaceExit:
+  var
+    actor = ActorView(x: 6.3, y: 72, z: -6.3, blocked: true, onGround: true,
+      nearWoodDoor: some((7,72,-6)))
+    walk = initNav(-11.5,71,3.5,0.45)
+    action: ActorInput
+    request: Option[BotQueryReq]
+  doAssert not actor.stepNav(walk,action,request)
+  doAssert action.forward > 0 and not action.jump and action.yaw < 0
