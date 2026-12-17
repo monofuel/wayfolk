@@ -50,12 +50,19 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   ## Wrap up a farming pass and schedule the next background crop check in SQLite.
   discard upsertCropWatch(view.name, floor(view.x).int, floor(view.y).int, floor(view.z).int,
     getTime().toUnix() + 300, task.replyRecipient)
+  if task.farmBed.isSome and task.farmHarvested > 0 and not task.farmChecking and
+      task.farmSurveyBlocks.getOrDefault((task.farmBed.get.x,task.farmBed.get.y-1,task.farmBed.get.z)) == "water":
+    task.farmChecking = true
+    if not depositedChest: task.farmDepositCount = 0
+    task.farmPhase = fmAudit
+    return
   task.finished = true
   task.ok = true
   if task.farmSilent and task.farmHarvested == 0:
     task.message = ""
   elif task.farmHarvested > 0:
     task.message = &"Harvested {task.farmHarvested} and replanted {task.farmReplanted}."
+    if task.farmRestored > 0: task.message.add &" Restored {task.farmRestored} trampled cells."
     if depositedChest: task.message.add &" Stored {task.farmDepositCount} surplus items."
   else:
     task.message = "Checked the farm—no crops are ripe yet. I'll keep an eye on them."
@@ -168,6 +175,41 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of fmReplant:
     task.farmPhase = fmCheckCrop
 
+  of fmAudit:
+    # A later pickup or the walk to storage can undo an earlier replant.
+    # Compare only plants seen on this pass. Never infer crops from bare dirt.
+    let c = task.farmBed.get()
+    var current = BotTask(roadCenter:c)
+    try:
+      if kind == "region": current.surveyRim(reply)
+    except ValueError: discard
+    if current.farmBed != task.farmBed or
+        current.farmSurveyBlocks.getOrDefault((c.x,c.y-1,c.z)) != "water":
+      task.finished = true
+      task.message = "Could not verify the irrigated bed after harvest."
+      return
+    for p,crop in task.farmSurveyBlocks:
+      if p.y != c.y or not c.inPlot(p) or crop notin ["wheat","potatoes","carrots","beetroots"]: continue
+      if current.farmSurveyBlocks.getOrDefault(p) == crop: continue
+      let soil: BlockPos = (p.x,p.y-1,p.z)
+      if view.players.len > 0 or task.farmRestored >= 4 or
+          current.farmSurveyBlocks.getOrDefault(p) != "" or
+          current.farmSurveyBlocks.getOrDefault(soil) != "dirt" or
+          task.farmSurveyBlocks.getOrDefault(soil) != "farmland" or
+          not current.farmSurveyBlocks.farmSupport(p) or view.findCarriedHoe() < 0 or
+          view.countCarried(seedForCrop(crop)) == 0:
+        task.finished = true
+        task.message = &"Crop missing at {p}. Could not safely replant."
+        return
+      task.farmCropPos = some(p)
+      task.mineScanIdx = CropBlockTypes.find(crop)
+      task.farmSeedItem = seedForCrop(crop)
+      task.nav = initNav(p.x.float64+0.5,p.y.float64,p.z.float64+0.5,2.5)
+      task.farmPhase = if dist3(view.x,view.y,view.z,p.x.float64+0.5,p.y.float64,p.z.float64+0.5) <= 3.0:
+          fmTillLevel
+        else: fmReturnCell
+      return
+    finishFarming(task,view,task.farmDepositCount>0)
   of fmCheckCrop:
     var replanted = false
     try:
@@ -181,7 +223,15 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.ok = false
       task.message = &"Could not verify replanting at {task.farmCropPos.get()}. Check soil, light and seeds."
       return
+    if task.farmChecking:
+      inc task.farmRestored
+      task.farmPhase = fmAudit
+      return
     inc task.farmReplanted
+    if task.farmBed.isSome:
+      let p = task.farmCropPos.get()
+      task.farmSurveyBlocks[p] = CropBlockTypes[task.mineScanIdx]
+      task.farmSurveyBlocks[(p.x,p.y-1,p.z)] = "farmland"
     if task.farmCropPos.isSome:
       task.skippedTrees.add task.farmCropPos.get()
     inc task.candidateIdx
@@ -241,7 +291,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Advance crop tending by one game tick.
   if view.tick >= task.deadlineTick:
-    if task.farmPhase in {fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel, fmReplant, fmCheckCrop, fmPickup}:
+    if task.farmChecking or task.farmPhase in {fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel, fmReplant, fmCheckCrop, fmPickup}:
       task.finished = true
       task.ok = false
       task.message = &"Harvest timed out before replant verification at {task.farmCropPos}."
@@ -354,6 +404,14 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.pickupTicks < 4: return
     task.farmPhase = if task.raisedWheat(view): fmSurveyLevel else: fmReplant
 
+  of fmAudit:
+    outQuery = some(task.terraceQuery())
+  of fmReturnCell:
+    if view.players.len > 0 or task.nav.failed:
+      task.finished = true
+      task.message = &"Could not safely reach {task.farmCropPos} to replant."
+    elif stepNav(view,task.nav,input,outQuery):
+      task.farmPhase = fmAudit
   of fmSurveyLevel, fmCheckLevel:
     outQuery = some(task.terraceQuery())
   of fmLowerLevel:

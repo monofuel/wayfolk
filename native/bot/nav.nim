@@ -589,7 +589,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         input.forward = 1.0'f32
         input.strafe = 0.0'f32
         nav.waypoints.setLen(0)
-  elif aligningDoor:
+  elif aligningDoor or (view.nearBedSoil and not view.inLava and
+      (not view.blocked or ty <= view.y+0.4)):
     input.jump = false
   elif not cliffAhead and not (view.hasLook and isIronPassage(view.lookBlock)) and
       (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:

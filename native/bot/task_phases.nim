@@ -139,4 +139,4 @@ type
 
   FarmPhase* = enum
     fmScan, fmInspect, fmWalk, fmHarvest, fmPickup, fmReplant, fmFindChestOut, fmWalkChestOut, fmDepositOut, fmBed, fmRim, fmCheckCrop,
-    fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel
+    fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel, fmAudit, fmReturnCell

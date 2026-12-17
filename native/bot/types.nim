@@ -49,7 +49,7 @@ type
     x*, y*, z*: float64
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
-    onGround*, blocked*, overTread*: bool
+    onGround*, blocked*, overTread*, nearBedSoil*: bool
     inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*, onLadder*, inCobweb*, inPowderSnow*: bool
     cobwebPos*, powderSnowPos*: Option[BlockPos]
     lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
@@ -202,7 +202,8 @@ type
     farmHarvested*, farmReplanted*, farmDepositCount*: int
     farmBed*: Option[BlockPos]
     farmReserve*: Table[string,int]
-    farmSilent*: bool
+    farmSilent*, farmChecking*: bool
+    farmRestored*: int
     # Enchanting
     enchantPhase*: EnchantPhase
     enchantTargets*: seq[string]
@@ -696,6 +697,8 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     for dx in -4 .. 4:
       for dz in -4 .. 4:
         let b = gridBlock(dx, dy, dz)
+        if b == "farmland" and abs(dx) <= 1 and abs(dz) <= 1 and dy <= 0:
+          result.nearBedSoil = true
         if b.endsWith("_pressure_plate"):
           result.nearPressurePlates.add (baseBx + dx, baseBy + dy, baseBz + dz)
         elif b.endsWith("_button") or b == "lever":
