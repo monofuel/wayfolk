@@ -2487,7 +2487,7 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos chestPos = origin.offset(2, 0, 2);
         BlockPos tablePos = origin.offset(4, 0, 2);
-        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        WayfolkTownUpkeepTests.sharedSupplies(helper, chestPos);
         level.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
         level.setBlock(origin.offset(3, 0, 2), Blocks.TORCH.defaultBlockState(), 3);
         if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
@@ -3155,7 +3155,7 @@ public final class WayfolkMobTacticsTests {
 
         BlockPos chestPos = origin.offset(4, 0, 4);
         BlockPos tablePos = origin.offset(5, 0, 4);
-        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        WayfolkTownUpkeepTests.sharedSupplies(helper, chestPos);
         level.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
         if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
             chest.setItem(0, new ItemStack(Items.IRON_INGOT, 24));

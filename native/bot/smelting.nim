@@ -5,7 +5,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables, times],
-  ./[job_store, nav, types]
+  ./[job_store, nav, storage_sites, types]
 
 proc normalizeSmeltTarget(raw: string): string =
   ## Normalize a requested smelt output name.
@@ -480,50 +480,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         ""
 
   of smFindChestOut:
-    var best: Option[BlockPos]
-    var bestScore = 1e18
-    let isValuable = task.targetItem in ["iron_ingot", "gold_ingot", "diamond", "emerald", "netherite_scrap"]
-    let isFoodOut = task.targetItem in ["cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
-      "cooked_cod", "cooked_salmon", "baked_potato", "cooked_rabbit", "dried_kelp"]
-    try:
-      let doc = parseJson(reply)
-      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-        for c in doc["chests"]:
-          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
-          if d > 64.0: continue
-          var bonus = 0.0
-          var hasLabel = false
-          if c{"labels"} != nil and c["labels"].kind == JArray:
-            for l in c["labels"]:
-              let low = l.getStr().toLowerAscii()
-              if low.len > 0: hasLabel = true
-              if isFoodOut:
-                if "food" in low or "crop" in low or "farm" in low:
-                  bonus = min(bonus, -80.0)
-                elif "wood" in low or "ore" in low or "stone" in low or "vault" in low or "tool" in low:
-                  bonus = max(bonus, 90.0)
-              elif isValuable:
-                if "vault" in low or "valuab" in low or "diamond" in low:
-                  bonus = min(bonus, -120.0)
-                elif "ore" in low or "mineral" in low or "metal" in low:
-                  bonus = min(bonus, -60.0)
-                elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "dropoff" in low or "drop off" in low or "dump" in low:
-                  bonus = max(bonus, 90.0)
-              elif "dropoff" in low or "drop off" in low or "dump" in low:
-                bonus = max(bonus, 40.0)
-              elif "ore" in low or "stone" in low or "building" in low:
-                bonus = min(bonus, -35.0)
-              elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "tool" in low:
-                bonus = max(bonus, 90.0)
-          if isValuable and not hasLabel:
-            bonus += 25.0
-          let sc = d + bonus
-          if sc < bestScore:
-            bestScore = sc
-            best = some(p)
-    except CatchableError:
-      discard
+    let best = outputChest(reply,task.targetItem,view)
     if best.isSome:
       let cp = best.get()
       task.targetChest = best

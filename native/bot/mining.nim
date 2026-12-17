@@ -6,9 +6,25 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_light, mine_routes, nav, types, yard]
+  ./[mine_light, mine_routes, nav, storage_sites, types, yard]
 
 export mine_routes.transitionToSurfaceReturn
+
+proc miningOutput(task: BotTask, view: ActorView): tuple[item:string,count:int] =
+  ## Select the same carried stack for routing and for the next transfer.
+  for candidate in [task.mineDropItem, "raw_iron", "diamond", "lapis_lazuli", "coal", "redstone", "obsidian", "raw_gold", "raw_copper"]:
+    let c = view.countCarried(candidate)
+    if c > 0:
+      result.item = candidate
+      result.count = min(64, c)
+      break
+  if result.item == "":
+    for stone in ["cobbled_deepslate", "cobblestone"]:
+      let c = view.countCarried(stone)
+      if c > 64:
+        result.item = stone
+        result.count = min(64, c - 64)
+        break
 
 proc resolveMineTarget*(raw: string): tuple[blocks: seq[string], dropItem: string,
     needsPick: bool, minTier: int, targetY: int, underground: bool] =
@@ -1254,44 +1270,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.minePhase = mnShaftCheck
 
   of mnFindChestOut:
-    var best: Option[BlockPos]
-    var bestScore = 1e18
-    let isValuable = task.mineDropItem in ["diamond", "raw_iron", "iron_ingot", "raw_gold", "gold_ingot",
-      "lapis_lazuli", "redstone", "emerald", "ancient_debris", "obsidian"] or
-      view.countCarried("diamond") > 0 or view.countCarried("raw_iron") > 0 or view.countCarried("raw_gold") > 0
-    try:
-      let doc = parseJson(reply)
-      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-        for c in doc["chests"]:
-          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
-          if d > 64.0: continue
-          var bonus = 0.0
-          var hasLabel = false
-          if c{"labels"} != nil and c["labels"].kind == JArray:
-            for l in c["labels"]:
-              let low = l.getStr().toLowerAscii()
-              if low.len > 0: hasLabel = true
-              if isValuable:
-                if "vault" in low or "valuab" in low or "diamond" in low:
-                  bonus = min(bonus, -120.0)
-                elif "ore" in low or "mineral" in low or "metal" in low:
-                  bonus = min(bonus, -60.0)
-                elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "dropoff" in low or "drop off" in low or "dump" in low:
-                  bonus = max(bonus, 90.0)
-              else:
-                if "ore" in low or "stone" in low or "building" in low:
-                  bonus = min(bonus, -45.0)
-                elif "wood" in low or "food" in low or "crop" in low or "farm" in low or "tool" in low or "gear" in low:
-                  bonus = max(bonus, 90.0)
-          if isValuable and not hasLabel:
-            bonus += 25.0
-          let sc = d + bonus
-          if sc < bestScore:
-            bestScore = sc
-            best = some(p)
-    except CatchableError:
-      discard
+    let best = if task.mineDropItem == "surface": none(BlockPos)
+      else: outputChest(reply,task.miningOutput(view).item,view)
     if best.isSome:
       let cp = best.get()
       task.targetChest = best
@@ -1310,22 +1290,15 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         else: &"Didn't find any {task.mineDropItem} in that shaft."
 
   of mnDepositOut:
-    # Check if there is still bonus ore or excess stone (>64) to deposit before finishing.
-    let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
-    var moreToDrop = false
-    for extra in [task.mineDropItem, "raw_iron", "diamond"]:
-      if view.countCarried(extra) > 0:
-        moreToDrop = true
-        break
-    if not moreToDrop and (view.countCarried("cobblestone") > 64 or view.countCarried("cobbled_deepslate") > 64):
-      moreToDrop = true
-    if moreToDrop and task.placeRetries < 8:
+    let moved = (try: parseJson(reply){"moved"}.getInt except JsonParsingError: 0)
+    if moved > 0 and task.miningOutput(view).count > 0 and task.placeRetries < 8:
       inc task.placeRetries
+      task.minePhase = mnFindChestOut
       return
     task.finished = true
-    task.ok = gained > 0
-    task.message = if gained > 0: &"Mined {gained} {task.mineDropItem} and put it in the chest!"
-      else: &"Finished checking underground—didn't hit a {task.mineDropItem} vein yet."
+    task.ok = task.mineGained > 0 and moved > 0
+    task.message = if task.ok: &"Mined {task.mineGained} {task.mineDropItem} and stored the last stack."
+      else: "Couldn't verify the mining deposit. I kept the remaining items."
 
   else:
     discard
@@ -1962,21 +1935,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
   of mnDepositOut:
     let cp = task.targetChest.get()
     aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
-    var dropItem = ""
-    var dropCount = 0
-    for candidate in [task.mineDropItem, "raw_iron", "diamond", "lapis_lazuli", "coal", "redstone", "obsidian", "raw_gold", "raw_copper"]:
-      let c = view.countCarried(candidate)
-      if c > 0:
-        dropItem = candidate
-        dropCount = min(64, c)
-        break
-    if dropItem == "":
-      for stone in ["cobbled_deepslate", "cobblestone"]:
-        let c = view.countCarried(stone)
-        if c > 64:
-          dropItem = stone
-          dropCount = min(64, c - 64)
-          break
+    let (dropItem,dropCount) = task.miningOutput(view)
     if dropItem == "":
       task.finished = true
       task.ok = task.mineGained > 0

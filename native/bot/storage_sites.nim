@@ -30,12 +30,12 @@ proc classifyItemCategory*(item: string): string =
       "raw_iron", "iron_ingot", "iron_nugget", "raw_copper", "copper_ingot", "raw_gold", "gold_ingot",
       "gold_nugget", "diamond", "emerald", "lapis_lazuli", "redstone", "obsidian", "flint",
       "dirt", "coarse_dirt", "gravel", "sand", "red_sand", "clay_ball", "andesite", "diorite",
-      "granite", "tuff", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
+      "granite", "tuff", "calcite", "smooth_basalt", "amethyst_block", "emerald", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
     "Ore & Stone"
   elif clean in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds",
       "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
       "cooked_porkchop", "chicken", "cooked_chicken", "cod", "cooked_cod", "salmon",
-      "cooked_salmon", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
+      "cooked_salmon", "cooked_rabbit", "baked_potato", "dried_kelp", "brown_mushroom", "red_mushroom", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
       "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh"] or
       clean.endsWith("_wool"):
     "Food & Crops"
@@ -48,6 +48,42 @@ proc classifyItemCategory*(item: string): string =
     "Tools & Gear"
   else:
     "Misc"
+
+proc storageMatch*(label, item: string): int =
+  ## Prefer a dedicated row to combined stock. Zero means never deposit there.
+  let
+    name = label.toLowerAscii
+    category = classifyItemCategory(item).toLowerAscii
+  if category == "ore & stone":
+    let mineral = item in ["coal","charcoal","diamond","emerald","lapis_lazuli","redstone",
+      "amethyst_shard","amethyst_block","quartz","iron_nugget","gold_nugget"] or
+      item.startsWith("raw_") or item.endsWith("_ingot") or item.endsWith("_ore")
+    if mineral and name == "ores & metals": return 2
+    if not mineral and name in ["stone & building","stone & soil"]: return 2
+  if name == category or (category == "food & crops" and name == "food & seeds") or
+      (category == "tools & gear" and name == "tools"): return 1
+
+proc outputChest*(reply, item: string, view: ActorView): Option[BlockPos] =
+  ## Match the actual output, without falling back to unrelated or unmarked storage.
+  var best = Inf
+  try:
+    let doc = parseJson(reply)
+    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return
+    for c in doc["chests"]:
+      if c{"labels"}.isNil or c["labels"].kind != JArray: continue
+      let
+        p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
+        d = hypot(hypot(view.x-p.x.float-0.5,view.z-p.z.float-0.5),view.y-p.y.float)
+      if d > 64: continue
+      for label in c["labels"]:
+        let
+          rank = storageMatch(label.getStr,item)
+          cost = d - 65 * rank.float
+        if rank > 0 and cost < best:
+          best = cost
+          result = some(p)
+  except JsonParsingError, KeyError:
+    return none(BlockPos)
 
 proc mergeStorage*(task: var BotTask, view: ActorView, reply: string): bool =
   ## Join physical inventories to sign observations and queue each for verification.

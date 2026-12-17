@@ -11,6 +11,12 @@ let
 doAssert classifyItemCategory("cobblestone_slab") == "Ore & Stone"
 doAssert classifyItemCategory("spruce_stairs") == "Wood"
 
+block splitRows:
+  let rows = """{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":["Wood"]},{"x":1,"y":65,"z":0,"labels":["Ores & Metals"]},{"x":2,"y":65,"z":0,"labels":["Stone & Building"]}]}"""
+  doAssert outputChest(rows,"cobblestone_slab",view) == some((2,65,0))
+  doAssert outputChest(rows,"iron_ingot",view) == some((1,65,0))
+  doAssert outputChest(rows,"wheat",view).isNone
+
 block overlooked:
   var task: BotTask
   task.startBaseUpkeep(view)

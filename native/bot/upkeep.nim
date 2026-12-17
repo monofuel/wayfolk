@@ -121,25 +121,9 @@ proc isDropoffChest(c: ChestInfo): bool =
       return true
   false
 
-proc labelMatchesCategory(labels: seq[string], cat: string): bool =
-  ## Return true when any chest sign label matches the target storage category.
-  let catLow = cat.toLowerAscii()
-  for l in labels:
-    let low = l.toLowerAscii()
-    if catLow in low: return true
-    case cat
-    of "Wood":
-      if "wood" in low or "log" in low or "plank" in low: return true
-    of "Ore & Stone":
-      if "ore" in low or "stone" in low or "mineral" in low or "cobble" in low: return true
-    of "Food & Crops":
-      if "food" in low or "crop" in low or "farm" in low or "fish" in low: return true
-    of "Tools & Gear":
-      if "tool" in low or "gear" in low or "armor" in low or "weapon" in low: return true
-    of "Misc":
-      if "misc" in low or "general" in low or "other" in low: return true
-    else: discard
-  false
+proc matchRank(c: ChestInfo, item: string): int =
+  ## Rank the actual stack against this physical inventory's category.
+  for label in c.labels: result = max(result, storageMatch(label,item))
 
 proc isValuableItem*(item: string): bool =
   ## Return true when an item belongs in the enclosed Stone Vault rather than outdoor chests.
@@ -178,7 +162,6 @@ proc estChestUsedSlots(c: ChestInfo): int =
 proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
     skipped: seq[BlockPos] = @[]): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
-  let cat = classifyItemCategory(item)
   let valuable = isValuableItem(item)
   var bestScore = -1
   for c in chests:
@@ -190,9 +173,9 @@ proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string
     if usedSlots >= 53: continue  # Even a double chest (54 slots) is full.
     var sc = 1
     if valuable and isVaultChest(c): sc = 160
-    elif labelMatchesCategory(c.labels, cat): sc = 100
+    elif c.matchRank(item) > 0: sc = 90 + 10*c.matchRank(item)
     elif c.labels.len == 0 and c.items.getOrDefault(item) > 0: sc = 70
-    elif labelMatchesCategory(c.labels, "Misc"): sc = 40
+    elif "Misc" in c.labels: sc = 40
     elif c.labels.len == 0: sc = 25
     elif c.labels.len > 0: sc = -10  # Never dump items into a chest explicitly labeled for another category!
     if sc > bestScore:
@@ -271,15 +254,14 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       if src.labels.len == 0 or isDropoffChest(src) or isVaultChest(src) or src.pos in task.skippedTrees: continue
       for item, avail in src.items:
         if avail <= 0: continue
-        let cat = classifyItemCategory(item)
-        if labelMatchesCategory(src.labels, cat) or labelMatchesCategory(src.labels, "Misc"): continue
+        if src.matchRank(item) > 0 or "Misc" in src.labels: continue
         let dest = findSortDestination(task.chests, src.pos, item, task.skippedTrees)
         if dest.isNone: continue
         # Only migrate when the destination is genuinely better (matching label or Vault).
         var destMatches = false
         for dc in task.chests:
           if dc.pos == dest.get():
-            destMatches = (isValuableItem(item) and isVaultChest(dc)) or labelMatchesCategory(dc.labels, cat)
+            destMatches = (isValuableItem(item) and isVaultChest(dc)) or dc.matchRank(item) > 0
             break
         if not destMatches: continue
         let take = min(64, avail)
@@ -406,7 +388,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         (c.items.len == 0 or c.labels.len == 0) and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
       hasSpareChest = true
       break
-  if not hasSpareChest:
+  if not hasSpareChest and task.chests.len > 0 and task.chests[0].labels != @["Supplies"]:
     var fullChestPos = none(BlockPos)
     for i in 0 ..< task.chests.len:
       var total = 0
@@ -1002,11 +984,13 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
           return
         task.targetPos = c.pos
         found = true
-      if not found:
-        task.finished = true
-        task.message = "No verified Dropoff. I left storage alone."
-        return
-      task.upkeepPhase = ukStorageRoom
+      if found:
+        task.upkeepPhase = ukStorageRoom
+      else:
+        # Without a hall, still close doors and use explicitly marked kit supplies.
+        for i in countdown(task.chests.high,0):
+          if task.chests[i].labels != @["Supplies"]: task.chests.delete(i)
+        task.upkeepPhase = ukScanOpenDoors
 
   of ukStorageRoom:
     if kind != "region" or not task.sharedRows(reply):

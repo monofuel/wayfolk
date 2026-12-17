@@ -28,6 +28,17 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class WayfolkTownUpkeepTests {
     private WayfolkTownUpkeepTests() {}
 
+    static void sharedSupplies(GameTestHelper helper, BlockPos chestPos) {
+        var level = helper.getLevel();
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+        var signPos = chestPos.west();
+        level.setBlock(signPos, Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.WEST), 3);
+        if (level.getBlockEntity(signPos) instanceof SignBlockEntity sign) {
+            sign.setText(sign.getFrontText().setMessage(0, net.minecraft.network.chat.Component.literal("Supplies")), true);
+            sign.setChanged();
+        }
+    }
+
     private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
         Folks.despawn(server, name);
@@ -237,7 +248,7 @@ public final class WayfolkTownUpkeepTests {
     }
 
     @GameTest(template = "empty16", batch = "town", timeoutTicks = 250)
-    public static void baseUpkeepLabelsUnlabeledChest(GameTestHelper helper) {
+    public static void baseUpkeepLeavesUnmarkedChestUntilDirected(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 10, 10);
         BlockPos woodChest = origin.offset(4, 0, 4);
@@ -260,7 +271,18 @@ public final class WayfolkTownUpkeepTests {
             }
         });
 
-        helper.runAfterDelay(180, () -> {
+        helper.runAfterDelay(75, () -> {
+            if (helper.getLevel().getBlockEntity(woodChest.north()) instanceof SignBlockEntity
+                    || folk.getInventory().countItem(Items.OAK_SIGN) != 2) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("upkeep claimed independent storage");
+                return;
+            }
+            String label = "return bot.place_sign(" + woodChest.getX() + "," + woodChest.getY() + ","
+                + woodChest.getZ() + ",'Wood','','','','chest')";
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, label);
+        });
+        helper.runAfterDelay(220, () -> {
             boolean foundWoodSign = false;
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
@@ -273,7 +295,7 @@ public final class WayfolkTownUpkeepTests {
             }
             Folks.despawn(helper.getLevel().getServer(), name);
             if (!foundWoodSign) {
-                helper.fail("expected base_upkeep to place and label a 'Wood' sign on the unlabeled wood chest");
+                helper.fail("expected explicit placement of a 'Wood' sign on the unlabeled wood chest");
                 return;
             }
             helper.succeed();
@@ -392,15 +414,8 @@ public final class WayfolkTownUpkeepTests {
         flatFloor(helper, origin, 10, 10);
 
         BlockPos chestPos = origin.offset(5, 0, 4);
-        BlockPos signPos = origin.offset(4, 0, 4);
         BlockPos tablePos = origin.offset(5, 0, 6);
-        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
-        level.setBlock(signPos, Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.WEST), 3);
-        if (level.getBlockEntity(signPos) instanceof SignBlockEntity sign) {
-            var text = sign.getFrontText().setMessage(0, net.minecraft.network.chat.Component.literal("Supplies"));
-            sign.setText(text, true);
-            sign.setChanged();
-        }
+        sharedSupplies(helper, chestPos);
         level.setBlock(tablePos, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
         if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity c) {
             c.setItem(0, new ItemStack(Items.IRON_INGOT, 30));
