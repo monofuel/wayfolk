@@ -729,7 +729,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineTurns = 0
       task.mineBypassSteps = 0
       task.mineWaypoints = @[existingMinePos]
-      task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 0.18)
+      task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 1.0)
+      if task.mineSign.isSome: task.nav.radius = 0.18 # Clear the 0.30 trailing edge.
       task.minePhase = mnWalkShaft
       task.status = &"reusing existing mineshaft entrance at {existingMinePos.x}, {existingMinePos.y}, {existingMinePos.z}"
       return
@@ -963,7 +964,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.transitionToSurfaceReturn(view,"End of open marked stairs. Returning without digging.")
           return
       task.mineNextPos = (nx,ny,nz)
-      task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.18)
+      task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.4)
+      task.nav.radius = 0.18
       task.minePhase = mnShaftStep
       task.status = &"walking the signed mine stairs to {nx},{ny},{nz}"
       return
