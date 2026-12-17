@@ -1,6 +1,6 @@
 ## Approach a single survival placement using real eye reach.
 import
-  std/[json, math, options, strformat],
+  std/[json, math, options, strformat, strutils],
   ./[nav, slab_join, types]
 
 proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
@@ -34,5 +34,11 @@ proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.stepJoin(view,input,outQuery)
     return
   aimAt(view,x,y,z,input)
-  let req = %*{"action":"placeBlock","x":p.x,"y":p.y,"z":p.z,"item":task.targetItem}
+  var req = %*{"action":"placeBlock","x":p.x,"y":p.y,"z":p.z,"item":task.targetItem}
+  if task.targetItem.endsWith("_door"):
+    # Set direction on the placement tick, before the next actor look update.
+    let facing = if abs(x-view.x) > abs(z-view.z):
+        (if x > view.x: "east" else: "west")
+      else: (if z > view.z: "south" else: "north")
+    req["facing"] = %facing
   outQuery = some(BotQueryReq(kind:"interact",payload: $req))

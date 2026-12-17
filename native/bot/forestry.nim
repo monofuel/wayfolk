@@ -119,6 +119,23 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.forestPhase = fsInspectTrunk
   of "region":
     let blocks = parseRegionBlocks(reply)
+    if task.forestPhase == fsVerifyTree:
+      let base = task.treeStand
+      if not isGround(blocks.getOrDefault((base.x,base.y-1,base.z))) or
+          blocks.getOrDefault(base) in ["dirt","cobblestone"]:
+        task.finished = true
+        task.message = "Lost the tree survey."
+        return
+      for p in task.trunkCells:
+        if isNaturalLog(blocks.getOrDefault(p)):
+          task.finished = true
+          task.ok = false
+          task.message = &"Unfinished tree. Log remains at {p}."
+          return
+      task.pickupTicks = 0
+      task.status = "picking up logs and saplings"
+      task.forestPhase = fsPickup
+      return
     let seed = task.candidates[task.candidateIdx]
     # Find the lowest connected log in this column/cluster.
     var base = seed
@@ -127,25 +144,46 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     let below = blocks.getOrDefault((base.x, base.y - 1, base.z))
     var trunk: seq[BlockPos]
     var allClusterLogs: seq[BlockPos]
+    let species = blocks.getOrDefault(base)
     var sawLeaves = false
     var nearBuilding = false
+    for pos,name in blocks:
+      if isBuildingBlock(name) or name.endsWith("rail") or name in ["farmland","nether_portal","obsidian"]:
+        nearBuilding = true
     for dy in 0..8:
       for dx in -2..2:
         for dz in -2..2:
           let p: BlockPos = (base.x + dx, base.y + dy, base.z + dz)
           let b = blocks.getOrDefault(p)
-          if isBuildingBlock(b) and dy <= 5:
-            nearBuilding = true
-          elif isNaturalLog(b):
+          if isNaturalLog(b):
             allClusterLogs.add p
-            if (task.species == "" or b == task.species) and
-                ((dx == 0 and dz == 0) or (abs(dx) <= 1 and abs(dz) <= 1 and dy <= 7)):
-              trunk.add p
           elif isLeaves(b) and abs(dx) <= 2 and abs(dz) <= 2:
             sawLeaves = true
+    # Diagonal branches belong only to the connected crown of this species.
+    if isNaturalLog(species) and (task.species == "" or species == task.species):
+      trunk.add base
+      var i = 0
+      while i < trunk.len:
+        let a = trunk[i]
+        inc i
+        for p in allClusterLogs:
+          if p notin trunk and blocks[p] == species and abs(p.x-a.x) <= 1 and
+              abs(p.z-a.z) <= 1 and abs(p.y-a.y) <= 1:
+            if p.y == base.y and isGround(blocks.getOrDefault((p.x,p.y-1,p.z))):
+              nearBuilding = true # adjoining grounded trunk, ambiguous ownership
+            trunk.add p
+    var stand = base
+    if not isGround(below):
+      # Only revisit a suspended crown with an air column down to natural soil.
+      while stand.y > seed.y-7 and blocks.getOrDefault((stand.x,stand.y-1,stand.z)) == "":
+        dec stand.y
+    for p in trunk:
+      if p.y-stand.y > 8 or (p.y-stand.y >= 6 and
+          view.countCarried("dirt") < 2 and view.countCarried("cobblestone") < 2):
+        nearBuilding = true
     # Protect player builds: require BOTH natural soil below AND attached leaves,
     # and reject any log column adjacent to building blocks (planks, cobble, glass, doors, etc.).
-    if trunk.len == 0 or not isGround(below) or not sawLeaves or nearBuilding:
+    if trunk.len == 0 or not isGround(blocks.getOrDefault((stand.x,stand.y-1,stand.z))) or not sawLeaves or nearBuilding:
       task.skippedTrees.add seed
       for p in allClusterLogs:
         if p notin task.skippedTrees:
@@ -155,10 +193,13 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
         task.forestPhase = fsScan
     else:
       trunk.sort(proc(a, b: BlockPos): int = cmp(a.y, b.y))
+      task.treeStand = stand
+      task.treeSteps = 0
+      task.treeStepItem = if view.countCarried("dirt") >= 2: "dirt" else: "cobblestone"
       task.trunkCells = trunk
       task.trunkIdx = 0
       task.stumpPos = if isGround(below): some(base) else: none(BlockPos)
-      task.nav = initNav(base.x.float64 + 0.5, base.y.float64, base.z.float64 + 0.5, 2.6)
+      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, 2.6)
       task.status = &"walking to tree at {base.x} {base.y} {base.z}"
       task.forestPhase = fsWalk
   of "chestDestinations":
@@ -194,6 +235,14 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.message = &"Harvested {gained} logs (keeping them in my inventory since there's no nearby chest)."
   of "interact":
     case task.forestPhase
+    of fsClimb:
+      let doc = (try: parseJson(reply) except JsonParsingError: newJObject())
+      if doc{"ok"}.getBool():
+        inc task.treeSteps
+        task.chopTicks = 0
+        task.forestPhase = fsCrown
+      else:
+        task.forestPhase = fsDescend
     of fsReplant:
       let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
       if gained >= task.logsWanted:
@@ -229,12 +278,13 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
 proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Advance tree harvesting by one game tick.
+  if task.treeSteps > 0 and view.tick >= task.deadlineTick - 240 and task.waitingQueryId == 0:
+    task.forestPhase = fsDescend
   if view.tick >= task.deadlineTick:
     let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
     task.finished = true
-    task.ok = gained > 0
-    task.message = if gained > 0: &"Harvested {gained} logs before reaching the time limit."
-      else: "Could not reach a tree to harvest in time."
+    task.ok = false
+    task.message = &"Tree harvest incomplete at timeout. {gained} logs collected, {task.treeSteps} temporary blocks remaining."
     return
 
   if task.waitingQueryId != 0: return
@@ -260,12 +310,12 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
       task.forestPhase = fsScan
 
-  of fsInspectTrunk:
+  of fsInspectTrunk, fsVerifyTree:
     if task.candidateIdx >= task.candidates.len:
       task.forestPhase = fsScan
       return
     let c = task.candidates[task.candidateIdx]
-    let box = &"{c.x - 2},{c.y - 3},{c.z - 2},{c.x + 2},{c.y + 8},{c.z + 2}"
+    let box = &"{c.x - 2},{c.y - 7},{c.z - 2},{c.x + 2},{c.y + 8},{c.z + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of fsWalk:
@@ -279,7 +329,36 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       inc task.candidateIdx
       task.forestPhase = if task.candidateIdx < task.candidates.len: fsInspectTrunk else: fsScan
 
-  of fsChop:
+  of fsClimb, fsDescend:
+    let
+      up = task.forestPhase == fsClimb
+      p = task.treeStand
+      y = p.y + task.treeSteps - ord(not up)
+      cell: BlockPos = (p.x,y,p.z)
+    if not up and task.treeSteps == 0:
+      task.forestPhase = fsVerifyTree
+      return
+    if dist2(view.x,view.z,p.x.float+0.5,p.z.float+0.5) > 0.24:
+      discard stepNav(view,task.nav,input,outQuery)
+      input.mine = false
+      return
+    aimAt(view,p.x.float+0.5,y.float+0.5,p.z.float+0.5,input)
+    if up:
+      inc task.chopTicks
+      if task.chopTicks > 70:
+        task.forestPhase = fsDescend
+      elif view.onGround and abs(view.y-y.float) < 0.05:
+        input.jump = true
+      elif view.y > y.float+1 and view.y < y.float+1.3 and view.vy > 0:
+        let req = %*{"action":"placeBlock","x":p.x,"y":y,"z":p.z,"item":task.treeStepItem}
+        outQuery = some(BotQueryReq(kind:"interact",payload: $req))
+    elif view.onGround and abs(view.y-y.float) < 0.05:
+      dec task.treeSteps
+    elif view.onGround and view.hasLook and view.look == cell and view.lookBlock == task.treeStepItem:
+      input.mine = true
+
+  of fsChop, fsCrown:
+    if task.treeSteps > 0 and not view.onGround: return
     # Equip best axe if available; otherwise punch by hand (preferring an empty/non-tool hotbar slot).
     let axe = view.findBestAxe()
     if axe >= 0 and axe < 9 and view.selectedSlot != axe:
@@ -308,25 +387,19 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       let cell = task.trunkCells[task.trunkIdx]
       let d = dist3(view.x, view.y + EyeHeight, view.z, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5)
       let horiz = dist2(view.x, view.z, cell.x.float64 + 0.5, cell.z.float64 + 0.5)
-      if d > 4.4 and horiz > 0.75 and task.chopTicks < 45:
-        # Step right under the trunk so tall swamp-oak upper logs stay within vertical reach instead of leaving floating tree tops.
-        let dx = cell.x.float64 + 0.5 - view.x
-        let dz = cell.z.float64 + 0.5 - view.z
-        input.yaw = radToDeg(arctan2(-dx, dz)).float32
-        input.forward = 0.85'f32
-        if view.blocked and view.onGround: input.jump = true
-        inc task.chopTicks
-        return
-      if d > 5.4:
-        # Skip truly unreachable mega-canopy logs rather than hanging forever, and remember so fsScan doesn't re-pick this tree.
-        if cell notin task.skippedTrees: task.skippedTrees.add cell
-        if task.candidateIdx < task.candidates.len and task.candidates[task.candidateIdx] notin task.skippedTrees:
-          task.skippedTrees.add task.candidates[task.candidateIdx]
-        inc task.trunkIdx
+      if d > 4.45 and cell.y.float-view.y > 4.0 and task.treeSteps < 2 and
+          task.treeStand.y + task.treeSteps < cell.y - 2 and task.deadlineTick-view.tick > 320:
+        let p = task.treeStand
+        task.nav = initNav(p.x.float+0.5,(p.y+task.treeSteps).float,p.z.float+0.5,0.4)
+        task.nav.radius = 0.2
         task.chopTicks = 0
-        continue
+        task.forestPhase = fsClimb
+        return
+      if d > 5.4 or (task.treeSteps > 0 and horiz > 3.1):
+        task.forestPhase = fsDescend
+        return
       aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
-      if d > 4.5 and view.onGround:
+      if d > 4.45 and view.onGround:
         input.jump = true
       inc task.chopTicks
       # Check if already broken or air.
@@ -334,7 +407,8 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         input.mine = true
       elif task.chopTicks > 6 and (not view.hasLook or view.look != cell or not isNaturalLog(view.lookBlock)):
         # Either broken or occluded; advance if broken, otherwise mine blocking leaves.
-        if view.hasLook and isLeaves(view.lookBlock):
+        if view.hasLook and isLeaves(view.lookBlock) and abs(view.look.x-cell.x) <= 2 and
+            abs(view.look.z-cell.z) <= 2:
           input.mine = true
         else:
           if view.hasLook and view.look != cell and not isNaturalLog(view.lookBlock):
@@ -352,10 +426,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.chopTicks = 0
       return
 
-    # Finished trunk — sweep nearby drops.
-    task.pickupTicks = 0
-    task.status = "picking up logs and saplings"
-    task.forestPhase = fsPickup
+    task.forestPhase = fsDescend
 
   of fsPickup:
     inc task.pickupTicks

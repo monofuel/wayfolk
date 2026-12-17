@@ -12,6 +12,43 @@ const
     "polished_andesite", "polished_diorite", "polished_granite", "deepslate_tiles"]
   Cardinal = [(1,0),(-1,0),(0,1),(0,-1)]
 
+proc classifyItemCategory*(item: string): string =
+  ## Map one Minecraft item ID to its base storage chest category label.
+  var clean = item.strip().toLowerAscii()
+  clean.removePrefix("minecraft:")
+  if clean.endsWith("_slab") or clean.endsWith("_stairs"):
+    for wood in ["oak","spruce","birch","dark_oak","jungle","acacia","mangrove","cherry",
+        "bamboo","bamboo_mosaic","warped","crimson"]:
+      if clean.startsWith(wood & "_"): return "Wood"
+    return "Ore & Stone"
+  if clean.endsWith("_log") or clean.endsWith("_planks") or clean.endsWith("_sapling") or
+      clean.endsWith("_fence") or
+      clean.endsWith("_fence_gate") or clean.endsWith("_door") or clean.endsWith("_sign") or
+      clean in ["stick", "chest", "crafting_table", "barrel", "bamboo", "ladder"]:
+    "Wood"
+  elif clean in ["cobblestone", "stone", "stone_bricks", "deepslate", "cobbled_deepslate", "coal", "charcoal",
+      "raw_iron", "iron_ingot", "iron_nugget", "raw_copper", "copper_ingot", "raw_gold", "gold_ingot",
+      "gold_nugget", "diamond", "emerald", "lapis_lazuli", "redstone", "obsidian", "flint",
+      "dirt", "coarse_dirt", "gravel", "sand", "red_sand", "clay_ball", "andesite", "diorite",
+      "granite", "tuff", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
+    "Ore & Stone"
+  elif clean in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds",
+      "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
+      "cooked_porkchop", "chicken", "cooked_chicken", "cod", "cooked_cod", "salmon",
+      "cooked_salmon", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
+      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh"] or
+      clean.endsWith("_wool"):
+    "Food & Crops"
+  elif clean.endsWith("_pickaxe") or clean.endsWith("_axe") or clean.endsWith("_shovel") or
+      clean.endsWith("_sword") or clean.endsWith("_hoe") or clean.endsWith("_helmet") or
+      clean.endsWith("_chestplate") or clean.endsWith("_leggings") or clean.endsWith("_boots") or
+      clean in ["torch", "bucket", "water_bucket", "lava_bucket", "flint_and_steel", "shears",
+      "fishing_rod", "shield", "bow", "arrow", "lead", "saddle", "name_tag", "compass",
+      "clock", "book", "enchanted_book", "ender_pearl", "blaze_rod", "string"]:
+    "Tools & Gear"
+  else:
+    "Misc"
+
 proc mergeStorage*(task: var BotTask, view: ActorView, reply: string): bool =
   ## Join physical inventories to sign observations and queue each for verification.
   try:
@@ -86,7 +123,7 @@ proc structural(name: string): bool =
   name in Support or name.endsWith("_planks") or name.endsWith("_log") or
     name.endsWith("_bricks") or name == "glass"
 
-proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool): bool =
+proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool, storage: seq[ChestInfo]): bool =
   ## Walk from the opening side to a door after treating the new chest as solid.
   ## Reject open faces, a missing ceiling, unlit rooms and blind corners.
   let start: BlockPos = (p.x-dx,p.y,p.z-dz)
@@ -95,6 +132,7 @@ proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool): bool =
     index = 0
     door = false
     lit = false
+    known = storage.len == 0
   while index < queue.len:
     let a = queue[index]
     inc index
@@ -114,6 +152,9 @@ proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool): bool =
         low = tile(ox,0,oz)
         high = tile(ox,1,oz)
       if n in queue: continue
+      if low == "chest" and high == "":
+        for c in storage:
+          if c.pos == n: known = true
       if low.endsWith("_door") and high == low:
         if structural(tile(ox,-1,oz)) and tile(2*ox,0,2*oz) == "" and
             tile(2*ox,1,2*oz) == "" and tile(2*ox,-1,2*oz) != "": door = true
@@ -123,9 +164,9 @@ proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool): bool =
           high notin ["","torch","wall_torch"]): continue
       if low in ["torch","wall_torch","lantern"] or high in ["torch","wall_torch","lantern"]: lit = true
       queue.add n
-  door and (lit or not shell)
+  door and (lit or not shell) and known
 
-proc safeSite*(b: Terrain, p: BlockPos): bool =
+proc safeSite*(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): bool =
   ## Require a supported wall bay with an open aisle. Never take a plot gap.
   template at(dx,dy,dz: int): string =
     b.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
@@ -148,7 +189,7 @@ proc safeSite*(b: Terrain, p: BlockPos): bool =
     if not (wall.endsWith("_planks") or wall.endsWith("_bricks") or wall.endsWith("_log")): continue
     if at(dx,1,dz) != wall: continue
     if at(-dx,0,-dz) == "" and at(-dx,1,-dz) == "" and at(-dx,-1,-dz) == floor:
-      if b.surveyRoom(p,dx,dz,true) and b.surveyRoom(p,dx,dz,false): return true
+      if b.surveyRoom(p,dx,dz,true,storage) and b.surveyRoom(p,dx,dz,false,storage): return true
 
 proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[BlockPos] =
   ## Reject incomplete replies and check the same safety envelope on arrival.
@@ -162,11 +203,12 @@ proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[BlockPos] 
       blocks[(parseInt(parts[0]),parseInt(parts[1]),parseInt(parts[2]))] = parts[3]
   except ValueError:
     return
+  if task.chests.len == 0: return
   for dx in -3..3:
     for dz in -3..3:
       let
         p: BlockPos = (fp.x+dx,fp.y,fp.z+dz)
         score = abs(dx)+abs(dz)
-      if score >= best or p in task.skippedTrees or not blocks.safeSite(p): continue
+      if score >= best or p in task.skippedTrees or not blocks.safeSite(p,task.chests): continue
       best = score
       result = some(p)

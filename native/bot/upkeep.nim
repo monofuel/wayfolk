@@ -11,6 +11,7 @@
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[nav, storage_sites, types]
+export storage_sites.classifyItemCategory
 
 const
   UpkeepCookedFoods = [
@@ -89,38 +90,6 @@ proc addCoalescedWithdraw(queue: var seq[tuple[pos: BlockPos, item: string, coun
       queue[i].count += count
       return
   queue.add (pos, item, count)
-
-proc classifyItemCategory*(item: string): string =
-  ## Map one Minecraft item ID to its base storage chest category label.
-  var clean = item.strip().toLowerAscii()
-  clean.removePrefix("minecraft:")
-  if clean.endsWith("_log") or clean.endsWith("_planks") or clean.endsWith("_sapling") or
-      clean.endsWith("_slab") or clean.endsWith("_stairs") or clean.endsWith("_fence") or
-      clean.endsWith("_fence_gate") or clean.endsWith("_door") or clean.endsWith("_sign") or
-      clean in ["stick", "chest", "crafting_table", "barrel", "bamboo", "ladder"]:
-    "Wood"
-  elif clean in ["cobblestone", "stone", "stone_bricks", "deepslate", "cobbled_deepslate", "coal", "charcoal",
-      "raw_iron", "iron_ingot", "iron_nugget", "raw_copper", "copper_ingot", "raw_gold", "gold_ingot",
-      "gold_nugget", "diamond", "emerald", "lapis_lazuli", "redstone", "obsidian", "flint",
-      "dirt", "coarse_dirt", "gravel", "sand", "red_sand", "clay_ball", "andesite", "diorite",
-      "granite", "tuff", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
-    "Ore & Stone"
-  elif clean in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds",
-      "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
-      "cooked_porkchop", "chicken", "cooked_chicken", "cod", "cooked_cod", "salmon",
-      "cooked_salmon", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
-      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh"] or
-      clean.endsWith("_wool"):
-    "Food & Crops"
-  elif clean.endsWith("_pickaxe") or clean.endsWith("_axe") or clean.endsWith("_shovel") or
-      clean.endsWith("_sword") or clean.endsWith("_hoe") or clean.endsWith("_helmet") or
-      clean.endsWith("_chestplate") or clean.endsWith("_leggings") or clean.endsWith("_boots") or
-      clean in ["torch", "bucket", "water_bucket", "lava_bucket", "flint_and_steel", "shears",
-      "fishing_rod", "shield", "bow", "arrow", "lead", "saddle", "name_tag", "compass",
-      "clock", "book", "enchanted_book", "ender_pearl", "blaze_rod", "string"]:
-    "Tools & Gear"
-  else:
-    "Misc"
 
 proc inferChestCategory*(items: Table[string, int]): string =
   ## Classify an unlabeled chest's dominant contents into a concise sign label, or "" if empty.
@@ -313,11 +282,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         if labelMatchesCategory(src.labels, cat) or labelMatchesCategory(src.labels, "Misc"): continue
         let dest = findSortDestination(task.chests, src.pos, item, task.skippedTrees)
         if dest.isNone: continue
-        # Only migrate when the destination is genuinely better (matching label, Vault, or unlabeled).
+        # Only migrate when the destination is genuinely better (matching label or Vault).
         var destMatches = false
         for dc in task.chests:
           if dc.pos == dest.get():
-            destMatches = (isValuableItem(item) and isVaultChest(dc)) or labelMatchesCategory(dc.labels, cat) or dc.labels.len == 0
+            destMatches = (isValuableItem(item) and isVaultChest(dc)) or labelMatchesCategory(dc.labels, cat)
             break
         if not destMatches: continue
         let take = min(64, avail)
@@ -459,7 +428,8 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
   #    then scans real air floor cells via ukScanExpand so we never place onto an existing double-chest half!
   var hasSpareChest = false
   for c in task.chests:
-    if (c.items.len == 0 or c.labels.len == 0 or c.isDropoffChest) and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
+    if not c.isDropoffChest and not c.isVaultChest and
+        (c.items.len == 0 or c.labels.len == 0) and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
       hasSpareChest = true
       break
   if not hasSpareChest:

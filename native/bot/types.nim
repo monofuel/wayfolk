@@ -215,7 +215,9 @@ type
     forestScoutIdx*: int
     forestOrigin*: BlockPos
     trunkCells*: seq[BlockPos]
-    trunkIdx*: int
+    trunkIdx*, treeSteps*: int
+    treeStand*: BlockPos
+    treeStepItem*: string
     stumpPos*: Option[BlockPos]
     candidates*: seq[BlockPos]
     candidateIdx*: int

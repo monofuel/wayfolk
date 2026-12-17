@@ -8,6 +8,9 @@ let
   view = ActorView(x: 0.5,y: 64,z: 0.5)
   p: BlockPos = (0,65,0)
 
+doAssert classifyItemCategory("cobblestone_slab") == "Ore & Stone"
+doAssert classifyItemCategory("spruce_stairs") == "Wood"
+
 block overlooked:
   var task: BotTask
   task.startBaseUpkeep(view)
@@ -46,6 +49,7 @@ proc room(): Table[BlockPos,string] =
 block bed:
   var b = room()
   doAssert b.safeSite(p)
+  doAssert not b.safeSite(p, @[ChestInfo(pos:(5,65,2))])
   for hole in [(1,68,2),(2,65,1),(0,68,0),(1,67,1)]:
     let name = b[hole]
     b.del(hole)
