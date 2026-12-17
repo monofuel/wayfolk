@@ -124,6 +124,18 @@ block cavern:
   task.cavityReply(actor,"5,69,0,14")
   doAssert task.finished and task.lightPlaced == 1
 
+block ladderFoot:
+  # East of the enchanting room the first covered step is below a higher roof.
+  var t = BotTask(tidyCenter:(4,67,48),tidyRadius:4)
+  for y in 67..69: t.tidyBlocks[(4,y,48)] = "ladder"
+  t.tidyBlocks[(4,66,48)] = "grass_block"
+  t.tidyBlocks[(3,65,48)] = "diorite"
+  t.tidyBlocks[(3,64,49)] = "diorite"
+  t.tidyLight[(3,65,49)] = 5
+  t.tidyBlocks[(3,68,49)] = "stone"
+  t.planCavityLights()
+  doAssert t.lightSpots == @[(3,65,49)]
+
 block marker:
   var task = basin()
   task.tidyTileIdx = 8

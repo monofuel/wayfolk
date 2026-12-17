@@ -10,7 +10,7 @@ const
 
 proc passable(name: string): bool =
   ## Require open head and foot space along the return walk.
-  name in ["", "air", "cave_air", "snow", "torch", "wall_torch", "grass", "fern"]
+  name in ["", "air", "cave_air", "snow", "ladder", "torch", "wall_torch", "grass", "fern"]
 
 proc walkable(task: BotTask, p: BlockPos): bool =
   ## Exclude drops, water, and occupied cells. Stairs and slabs permit access only.
@@ -23,7 +23,10 @@ proc walkable(task: BotTask, p: BlockPos): bool =
 
 proc planCavityLights*(task: var BotTask) =
   ## Follow reversible one-block steps, avoiding inaccessible caves through walls.
-  let c = task.tidyCenter
+  let
+    c = task.tidyCenter
+    # A ladder foot can be below the roof of the passage it serves.
+    ceiling = if task.tidyBlocks.getOrDefault(c) == "ladder": c.y+3 else: c.y
   var
     pending: seq[BlockPos]
     seen: HashSet[BlockPos]
@@ -39,11 +42,11 @@ proc planCavityLights*(task: var BotTask) =
     let p = pending[idx]
     inc idx
     let level = task.tidyLight.getOrDefault(p, -1)
-    if level in 0..7 and not task.mineAccess(p.x,p.z) and p.y <= c.y-2 and
+    if level in 0..7 and not task.mineAccess(p.x,p.z) and p.y <= ceiling-2 and
         ground(task.tidyBlocks.getOrDefault((p.x,p.y-1,p.z))) and
         task.tidyBlocks.getOrDefault(p) == "" and not task.tidyBlocks.protected(p.x,p.y,p.z):
       # Keep a torch out of the column that must itself be solid-filled.
-      for h in p.y+2..c.y:
+      for h in p.y+2..ceiling:
         if ground(task.tidyBlocks.getOrDefault((p.x,h,p.z))):
           choices.add (level,idx,p)
           break
