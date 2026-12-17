@@ -119,7 +119,7 @@ type
 
   ChestInfo* = object
     pos*: BlockPos
-    peer*: Option[BlockPos]
+    peer*, aisle*: Option[BlockPos]
     slots*, occupied*: int
     space*: Table[string,int]
     labels*: seq[string]
@@ -164,7 +164,8 @@ type
     smeltFuelCount*: int
     smeltStaleOut*: string
     smeltLoaded*: int
-    smeltCollected*: int
+    smeltCollected*, smeltBatch*: int
+    deliveryPending*: bool
     smeltJobDone*: bool
     asyncJobId*: int
     furnacePos*: Option[BlockPos]

@@ -12,7 +12,9 @@ doAssert classifyItemCategory("cobblestone_slab") == "Ore & Stone"
 doAssert classifyItemCategory("spruce_stairs") == "Wood"
 
 block splitRows:
-  let rows = """{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":["Wood"]},{"x":1,"y":65,"z":0,"labels":["Ores & Metals"]},{"x":2,"y":65,"z":0,"labels":["Stone & Building"]}]}"""
+  let rows = @[ChestInfo(pos:(0,65,0),labels: @["Wood"]),
+    ChestInfo(pos:(1,65,0),labels: @["Ores & Metals"]),
+    ChestInfo(pos:(2,65,0),labels: @["Stone & Building"])]
   doAssert outputChest(rows,"cobblestone_slab",view) == some((2,65,0))
   doAssert outputChest(rows,"iron_ingot",view) == some((1,65,0))
   doAssert outputChest(rows,"wheat",view).isNone
@@ -135,7 +137,11 @@ block inaccessible:
   tree.handleForestryReply(carrier,"chestDestinations","""{"ok":true,"chests":[{"x":3,"y":65,"z":2,"labels":["Wood"]},{"x":1,"y":65,"z":2,"labels":["Wood"]},{"x":-1,"y":65,"z":2,"labels":["Dropoff"]}]}""")
   tree.handleForestryReply(carrier,"region",rows.join(";"))
   doAssert tree.targetChest == some((1,65,2))
-  tree.forestPhase = fsDeposit
+  tree.stepForestry(carrier,input,transfer)
+  doAssert tree.forestPhase == fsWalkChest and tree.nav.targetX == 0.5
+  carrier.x = 0.5
+  tree.stepForestry(carrier,input,transfer)
+  doAssert tree.forestPhase == fsDeposit
   tree.stepForestry(carrier,input,transfer)
   doAssert parseJson(transfer.get.payload)["count"].getInt == 2
 

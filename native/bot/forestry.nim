@@ -39,19 +39,6 @@ proc parseRegionBlocks(raw: string): Table[BlockPos, string] =
       except ValueError:
         discard
 
-proc parseChestList(rawJson: string): seq[tuple[pos: BlockPos, labels: seq[string]]] =
-  ## Parse LoadedChests.destinations JSON response.
-  try:
-    let doc = parseJson(rawJson)
-    if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-      for c in doc["chests"]:
-        var labels: seq[string]
-        if c{"labels"} != nil and c["labels"].kind == JArray:
-          for l in c["labels"]: labels.add l.getStr()
-        result.add ((c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt()), labels)
-  except CatchableError:
-    discard
-
 proc crownDistance(p, stand: BlockPos): float =
   ## Distance to a reachable face after climbing at most two temporary steps.
   let
@@ -128,15 +115,10 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.forestPhase = fsInspectTrunk
   of "region":
     if task.forestPhase == fsFindChest:
-      if task.sharedRows(reply):
-        for c in task.chests:
-          if c.labels != @["Wood"]: continue
-          let p = c.pos
-          task.targetChest = some(p)
-          task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,3.0)
-          task.status = &"bringing new logs to Wood at {p}"
-          task.forestPhase = fsWalkChest
-          return
+      if task.deliveryReady(view,kind,reply,"oak_log") and task.targetChest.isSome:
+        task.status = &"bringing new logs to Wood at {task.targetChest.get}"
+        task.forestPhase = fsWalkChest
+        return
       task.finished = true
       task.ok = true
       task.message = "I kept the logs. I couldn't verify the shared Wood aisle."
@@ -238,18 +220,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.status = &"walking to tree at {base.x} {base.y} {base.z}"
       task.forestPhase = fsWalk
   of "chestDestinations":
-    task.chests.setLen(0)
-    var inbox: Option[BlockPos]
-    for c in parseChestList(reply):
-      if c.labels == @["Dropoff"]:
-        if inbox.isSome:
-          inbox = none(BlockPos)
-          break
-        inbox = some(c.pos)
-      task.chests.add ChestInfo(pos:c.pos, labels:c.labels)
-    if inbox.isSome and task.chestHint in ["","wood","logs"]:
-      task.targetPos = inbox.get
-    else:
+    if task.chestHint notin ["","wood","logs"] or task.deliveryReady(view,kind,reply,"oak_log"):
       task.finished = true
       task.ok = true
       task.message = "I kept the logs. I couldn't identify a unique shared destination."
@@ -490,13 +461,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of fsFindChest:
     task.status = "checking nearby chests"
-    if task.chests.len == 0:
-      outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
-    else:
-      outQuery = some(storageScan(task.targetPos))
+    outQuery = some(task.deliveryQuery())
 
   of fsWalkChest:
-    if stepNav(view, task.nav, input, outQuery):
+    if task.targetChest.isSome and task.stepToChest(task.targetChest.get,view,input,outQuery):
       task.forestPhase = fsDeposit
     elif task.nav.failed:
       task.finished = true

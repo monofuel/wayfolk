@@ -467,8 +467,8 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.smeltCollected += moved
       task.smeltJobDone = true
 
-    let carriedOut = view.countCarried(task.targetItem) + moved
-    if carriedOut > 0 and (task.smeltJobDone or carriedOut >= 16):
+    task.smeltBatch = moved
+    if moved > 0:
       task.smeltPhase = smFindChestOut
       task.status = &"storing {task.targetItem} in chest"
     else:
@@ -480,11 +480,8 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         ""
 
   of smFindChestOut:
-    let best = outputChest(reply,task.targetItem,view)
-    if best.isSome:
-      let cp = best.get()
-      task.targetChest = best
-      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+    if not task.deliveryReady(view,kind,reply,task.targetItem): return
+    if task.targetChest.isSome:
       task.smeltPhase = smWalkChestOut
     else:
       task.finished = true
@@ -495,13 +492,11 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         ""
 
   of smDepositOut:
+    let moved = try: parseJson(reply){"moved"}.getInt except JsonParsingError: 0
     task.finished = true
-    task.ok = true
-    task.message = if task.smeltJobDone:
-      let cp = task.targetChest.get()
-      &"Finished smelting {task.smeltCollected} {task.targetItem} and stored it in the chest at {cp.x}, {cp.y}, {cp.z}!"
-    else:
-      ""
+    task.ok = moved == task.smeltBatch and moved > 0
+    if not task.ok: task.message = "Couldn't verify the full furnace delivery."
+    elif task.smeltJobDone: task.message = &"Stored {moved} {task.targetItem} from the furnace."
 
   else:
     discard
@@ -677,7 +672,7 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of smFindChestOut:
-    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+    outQuery = some(task.deliveryQuery())
 
   of smWalkChestOut:
     if task.targetChest.isNone:
@@ -685,9 +680,7 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.ok = true
       return
     let cp = task.targetChest.get()
-    let d = dist3(view.x, view.y + EyeHeight, view.z,
-      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
-    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+    if task.stepToChest(cp,view,input,outQuery):
       task.smeltPhase = smDepositOut
     elif task.nav.failed:
       task.finished = true
@@ -699,7 +692,11 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
   of smDepositOut:
     let cp = task.targetChest.get()
     aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
-    let count = clamp(view.countCarried(task.targetItem), 1, 64)
+    let count = min(view.countCarried(task.targetItem), task.smeltBatch)
+    if count <= 0:
+      task.finished = true
+      task.message = "No collected output left to deliver."
+      return
     let req = %*{
       "action": "transfer", "direction": "deposit",
       "x": cp.x, "y": cp.y, "z": cp.z,

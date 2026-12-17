@@ -11,20 +11,10 @@ import
 export mine_routes.transitionToSurfaceReturn
 
 proc miningOutput(task: BotTask, view: ActorView): tuple[item:string,count:int] =
-  ## Select the same carried stack for routing and for the next transfer.
-  for candidate in [task.mineDropItem, "raw_iron", "diamond", "lapis_lazuli", "coal", "redstone", "obsidian", "raw_gold", "raw_copper"]:
-    let c = view.countCarried(candidate)
-    if c > 0:
-      result.item = candidate
-      result.count = min(64, c)
-      break
-  if result.item == "":
-    for stone in ["cobbled_deepslate", "cobblestone"]:
-      let c = view.countCarried(stone)
-      if c > 64:
-        result.item = stone
-        result.count = min(64, c - 64)
-        break
+  ## Preserve the kit and pre-existing stock when delivering the requested ore.
+  let gained = view.countCarried(task.mineDropItem) - task.mineStartCount
+  if gained > 0 and task.mineDropItem != "surface":
+    return (task.mineDropItem,min(64,gained))
 
 proc resolveMineTarget*(raw: string): tuple[blocks: seq[string], dropItem: string,
     needsPick: bool, minTier: int, targetY: int, underground: bool] =
@@ -1270,12 +1260,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.minePhase = mnShaftCheck
 
   of mnFindChestOut:
-    let best = if task.mineDropItem == "surface": none(BlockPos)
-      else: outputChest(reply,task.miningOutput(view).item,view)
-    if best.isSome:
-      let cp = best.get()
-      task.targetChest = best
-      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+    if not task.deliveryReady(view,kind,reply,task.miningOutput(view).item): return
+    if task.targetChest.isSome:
       task.minePhase = mnWalkChestOut
     else:
       if task.mineDropItem == "surface":
@@ -1296,7 +1282,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.minePhase = mnFindChestOut
       return
     task.finished = true
-    task.ok = task.mineGained > 0 and moved > 0
+    task.ok = task.mineGained > 0 and moved > 0 and task.miningOutput(view).count == 0
     task.message = if task.ok: &"Mined {task.mineGained} {task.mineDropItem} and stored the last stack."
       else: "Couldn't verify the mining deposit. I kept the remaining items."
 
@@ -1902,7 +1888,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if task.mineGained == 0 and task.mineDropItem != "surface":
       task.blockedMine(&"Returned without {task.mineDropItem}. {task.status}")
       return
-    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+    outQuery = some(task.deliveryQuery())
 
   of mnWalkChestOut:
     if task.targetChest.isNone:
@@ -1917,9 +1903,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.message = &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
       return
     let cp = task.targetChest.get()
-    let d = dist3(view.x, view.y + EyeHeight, view.z,
-      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
-    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+    if task.stepToChest(cp,view,input,outQuery):
       task.minePhase = mnDepositOut
     elif task.nav.failed:
       if task.mineDropItem == "surface":

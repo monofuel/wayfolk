@@ -4,8 +4,8 @@
 ## and schedules a periodic background check in SQLite.
 
 import
-  std/[json, math, options, strformat, strutils, tables, times],
-  ./[farm_bounds, farm_terrace, job_store, nav, types]
+  std/[json, math, options, strformat, tables, times],
+  ./[farm_bounds, farm_terrace, job_store, nav, storage_sites, types]
 
 const
   CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
@@ -256,28 +256,8 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.farmPhase = fmScan
 
   of fmFindChestOut:
-    var best: Option[BlockPos]
-    var bestScore = 1e18
-    try:
-      let doc = parseJson(reply)
-      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-        for c in doc["chests"]:
-          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
-          if d > 48.0: continue
-          var food = false
-          if not c{"labels"}.isNil and c["labels"].kind == JArray:
-            for label in c["labels"]:
-              if label.getStr.toLowerAscii in ["food & crops","food & seeds"]: food = true
-          if food and d < bestScore:
-            bestScore = d
-            best = some(p)
-    except CatchableError:
-      discard
-    if best.isSome:
-      let cp = best.get()
-      task.targetChest = best
-      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+    if not task.deliveryReady(view,kind,reply,"wheat"): return
+    if task.targetChest.isSome:
       task.farmPhase = fmWalkChestOut
     else:
       finishFarming(task, view, depositedChest = false)
@@ -463,16 +443,14 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of fmFindChestOut:
-    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+    outQuery = some(task.deliveryQuery())
 
   of fmWalkChestOut:
     if task.targetChest.isNone:
       finishFarming(task, view, depositedChest = false)
       return
     let cp = task.targetChest.get()
-    let d = dist3(view.x, view.y + EyeHeight, view.z,
-      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
-    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+    if task.stepToChest(cp,view,input,outQuery):
       task.farmPhase = fmDepositOut
     elif task.nav.failed:
       finishFarming(task, view, depositedChest = false)

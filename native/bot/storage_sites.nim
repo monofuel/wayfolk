@@ -2,7 +2,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./types
+  ./[nav, types]
 
 type
   Terrain = Table[BlockPos, string]
@@ -63,27 +63,19 @@ proc storageMatch*(label, item: string): int =
   if name == category or (category == "food & crops" and name == "food & seeds") or
       (category == "tools & gear" and name == "tools"): return 1
 
-proc outputChest*(reply, item: string, view: ActorView): Option[BlockPos] =
-  ## Match the actual output, without falling back to unrelated or unmarked storage.
+proc outputChest*(rows: seq[ChestInfo], item: string, view: ActorView): Option[BlockPos] =
+  ## Rank only confirmed rows, never an unrelated category or ambiguous sign.
   var best = Inf
-  try:
-    let doc = parseJson(reply)
-    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return
-    for c in doc["chests"]:
-      if c{"labels"}.isNil or c["labels"].kind != JArray: continue
-      let
-        p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
-        d = hypot(hypot(view.x-p.x.float-0.5,view.z-p.z.float-0.5),view.y-p.y.float)
-      if d > 64: continue
-      for label in c["labels"]:
-        let
-          rank = storageMatch(label.getStr,item)
-          cost = d - 65 * rank.float
-        if rank > 0 and cost < best:
-          best = cost
-          result = some(p)
-  except JsonParsingError, KeyError:
-    return none(BlockPos)
+  for c in rows:
+    if c.labels.len != 1: continue
+    let
+      p = c.pos
+      d = hypot(hypot(view.x-p.x.float-0.5,view.z-p.z.float-0.5),view.y-p.y.float)
+      rank = storageMatch(c.labels[0],item)
+      cost = d - 65 * rank.float
+    if d <= 64 and rank > 0 and cost < best:
+      best = cost
+      result = some(p)
 
 proc mergeStorage*(task: var BotTask, view: ActorView, reply: string): bool =
   ## Join physical inventories to sign observations and queue each for verification.
@@ -208,7 +200,7 @@ proc sharedRows*(task: var BotTask, reply: string): bool =
   var
     blocks: Terrain
     aisle = @[inbox]
-    rows: seq[BlockPos]
+    rows: Table[BlockPos,BlockPos]
     door = false
     index = 0
   try:
@@ -228,7 +220,7 @@ proc sharedRows*(task: var BotTask, reply: string): bool =
         low = blocks.getOrDefault(p)
         high = blocks.getOrDefault((p.x,p.y+1,p.z))
       if low == "chest":
-        if a != inbox and high == "" and p notin rows: rows.add p
+        if a != inbox and high == "" and p notin rows: rows[p] = a
         continue
       if low.endsWith("_door") and high == low:
         if a != inbox: door = true
@@ -242,7 +234,8 @@ proc sharedRows*(task: var BotTask, reply: string): bool =
   if not door or inbox notin rows: return false
   for i in countdown(task.chests.high,0):
     let c = task.chests[i]
-    if c.labels.len == 0 or c.pos notin rows: task.chests.delete(i)
+    if c.labels.len != 1 or c.pos notin rows: task.chests.delete(i)
+    else: task.chests[i].aisle = some(rows[c.pos])
   task.chests.len >= 2
 
 proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool, storage: seq[ChestInfo]): bool =
@@ -334,3 +327,125 @@ proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[BlockPos] 
       if score >= best or p in task.skippedTrees or not blocks.safeSite(p,task.chests): continue
       best = score
       result = some(p)
+
+proc stepToChest*(task: var BotTask, p: BlockPos, view: ActorView,
+    input: var ActorInput, query: var Option[BotQueryReq]): bool =
+  ## A chest within reach through a wall still requires walking into its aisle.
+  for c in task.chests:
+    if c.pos != p or c.aisle.isNone: continue
+    let a = c.aisle.get
+    if task.nav.targetX != a.x.float+0.5 or task.nav.targetZ != a.z.float+0.5:
+      task.nav = initNav(a.x.float+0.5,a.y.float,a.z.float+0.5,0.45)
+    if not view.stepNav(task.nav,input,query): return false
+    if abs(view.y-a.y.float) > 0.2:
+      task.nav.failed = true
+      return false
+    return true
+  # Preserve standalone supply runs without a storage hall.
+  view.stepNav(task.nav,input,query)
+
+proc inferChestCategory*(items: Table[string, int]): string =
+  ## Classify an unlabeled chest's dominant contents into a concise sign label, or "" if empty.
+  var wood, ore, food, tools, misc = 0
+  for item, cnt in items:
+    if cnt <= 0: continue
+    case classifyItemCategory(item)
+    of "Wood": wood += cnt
+    of "Ore & Stone": ore += cnt
+    of "Food & Crops": food += cnt
+    of "Tools & Gear": tools += cnt
+    else: misc += cnt
+  let best = max(max(wood, ore), max(food, tools))
+  if best > 0:
+    if best == wood: "Wood"
+    elif best == ore: "Ore & Stone"
+    elif best == food: "Food & Crops"
+    else: "Tools & Gear"
+  elif misc > 0:
+    "Misc"
+  else:
+    ""
+
+proc isDropoffChest*(c: ChestInfo): bool =
+  ## Return true when a chest has a sign label marking it as the player dropoff inbox.
+  for l in c.labels:
+    let low = l.toLowerAscii()
+    if "dropoff" in low or "drop off" in low or "drop-off" in low:
+      return true
+  false
+
+proc matchRank*(c: ChestInfo, item: string): int =
+  ## Rank the actual stack against this physical inventory's category.
+  for label in c.labels: result = max(result, storageMatch(label,item))
+
+proc isValuableItem*(item: string): bool =
+  ## Return true when an item belongs in the enclosed Stone Vault rather than outdoor chests.
+  var clean = item.strip().toLowerAscii()
+  clean.removePrefix("minecraft:")
+  clean in ["diamond", "diamond_block", "emerald", "emerald_block", "raw_iron", "iron_ingot", "iron_block",
+    "raw_gold", "gold_ingot", "gold_block", "lapis_lazuli", "redstone", "obsidian", "ancient_debris",
+    "netherite_scrap", "netherite_ingot"] or clean.startsWith("diamond_") or clean.startsWith("netherite_")
+
+proc isVaultChest*(c: ChestInfo): bool =
+  ## Return true when a chest has a sign label marking it as the secure valuables vault.
+  for l in c.labels:
+    let low = l.toLowerAscii()
+    if "vault" in low or "valuab" in low or "diamond" in low:
+      return true
+  false
+
+proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
+    skipped: seq[BlockPos] = @[]): Option[BlockPos] =
+  ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.
+  let valuable = isValuableItem(item)
+  var bestScore = -1
+  for c in chests:
+    if c.pos == srcPos or isDropoffChest(c) or c.pos in skipped: continue
+    if c.transferSpace(item) <= 0: continue
+    var sc = 1
+    if valuable and isVaultChest(c): sc = 160
+    elif c.matchRank(item) > 0: sc = 90 + 10*c.matchRank(item)
+    elif c.labels.len == 0 and c.items.getOrDefault(item) > 0: sc = 70
+    elif "Misc" in c.labels: sc = 40
+    elif c.labels.len == 0: sc = 25
+    elif c.labels.len > 0: sc = -10  # Never dump items into a chest explicitly labeled for another category!
+    if sc > bestScore:
+      bestScore = sc
+      result = some(c.pos)
+
+proc deliveryQuery*(task: BotTask): BotQueryReq =
+  ## Check the room around the single inbox before choosing an output row.
+  if task.deliveryPending: storageScan(task.targetPos)
+  else: BotQueryReq(kind:"chestDestinations",payload:"{}")
+
+proc deliveryReady*(task: var BotTask, view: ActorView, kind, reply, item: string): bool =
+  ## Return false only while waiting for the follow-up room survey.
+  task.targetChest = none(BlockPos)
+  if task.deliveryPending:
+    task.deliveryPending = false
+    if kind == "region" and task.sharedRows(reply):
+      task.targetChest = outputChest(task.chests,item,view)
+    return true
+  task.chests.setLen(0)
+  var inbox: Option[BlockPos]
+  if kind != "chestDestinations" or item == "": return true
+  try:
+    let doc = parseJson(reply)
+    if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return true
+    for c in doc["chests"]:
+      for key in ["x","y","z"]:
+        if c{key}.isNil or c[key].kind != JInt: return true
+      if c{"labels"}.isNil or c["labels"].kind != JArray: return true
+      if c["labels"].len != 1: continue
+      let
+        p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
+        label = c["labels"][0].getStr
+      if label == "Dropoff":
+        if inbox.isSome: return true
+        inbox = some(p)
+      task.chests.add ChestInfo(pos:p,labels: @[label])
+  except JsonParsingError:
+    return true
+  if inbox.isNone: return true
+  task.targetPos = inbox.get
+  task.deliveryPending = true
