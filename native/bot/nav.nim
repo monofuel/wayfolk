@@ -716,6 +716,15 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.forward = min(0.25, hypot(dx,dz)*2).float32
     return
   if not task.nav.failed and stepNav(view, task.nav, input, outQuery):
+    # Crossing the height of an open hatch is not a landing. A centered
+    # climb ends back at the foot unless the goal is on the adjacent rim.
+    if task.nav.radius < 0.5 and task.nav.targetY > -900 and not view.inWater:
+      if not view.onGround and not (view.ladderBelow or view.onLadder): return
+      if not view.onGround or abs(rise) > 0.55:
+        task.finished = true
+        task.ok = false
+        task.message = "I couldn't reach a solid landing at that height."
+        return
     task.finished = true
     task.ok = true
     task.message = if task.replyRecipient != "": "Made it over." else: ""

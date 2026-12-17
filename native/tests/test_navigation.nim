@@ -232,3 +232,13 @@ block ladderHatch:
   action = ActorInput()
   task.stepGoto(actor,action,request)
   doAssert not action.use
+
+  # Softmax hall: crossing Y65 in the air or standing atop the upright
+  # hatch at Y66 cannot satisfy the exact Y65 walk.
+  for height in [65.01, 66.0, 65.1875]:
+    actor = ActorView(x: -21.5,y:height,z: -353.5,onGround:height != 65.01,
+      ladderBelow:height < 66)
+    task = BotTask(kind:tkGoto,deadlineTick:100,nav:initNav(-21.5,65,-353.5,0.35))
+    action = ActorInput()
+    task.stepGoto(actor,action,request)
+    doAssert task.finished and task.ok == (height == 65.1875) and not action.mine
