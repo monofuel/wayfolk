@@ -90,3 +90,24 @@ block mountedLight:
   doAssert aim.mine
   repair.acceptTarget("""{"ok":true,"block":"air"}""", actor)
   doAssert repair.mineCollecting and not repair.finished
+
+block hangingVine:
+  var
+    trim = BotTask(targetPos:(34,65,-343), targetItem:"vine", chopTicks:3)
+    observer = ActorView(x:34.39, y:63.9375, z: -341.5)
+    aim: ActorInput
+    check: Option[BotQueryReq]
+  trim.alignTarget(observer, aim, check)
+  observer.yaw = aim.yaw
+  observer.pitch = aim.pitch
+  observer.hasLook = true
+  observer.look = trim.targetPos
+  observer.lookBlock = "vine"
+  for swing in 1..8:
+    aim = ActorInput()
+    trim.alignTarget(observer, aim, check)
+    doAssert aim.mine and check.isNone
+  observer.lookBlock = "spruce_planks"
+  aim = ActorInput()
+  trim.alignTarget(observer, aim, check)
+  doAssert not aim.mine and check.get.kind == "inspect"

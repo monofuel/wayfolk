@@ -112,6 +112,8 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
   inc task.chopTicks
   if view.hasLook and view.look == p and view.lookBlock == task.targetItem and
       abs(input.pitch - view.pitch) < AlignmentDegrees and abs(input.yaw - view.yaw) < AlignmentDegrees:
+    # A vine takes several survival swings. Hold the face until the ray changes.
+    if task.targetItem == "vine": dec task.chopTicks
     task.mineAttempted = true
     input.mine = true
   elif task.mineAttempted or task.chopTicks > AimTicks:
