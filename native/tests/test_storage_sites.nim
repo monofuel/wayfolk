@@ -138,3 +138,16 @@ block inaccessible:
   tree.forestPhase = fsDeposit
   tree.stepForestry(carrier,input,transfer)
   doAssert parseJson(transfer.get.payload)["count"].getInt == 2
+
+block cliffPickup:
+  # Softmax (-30,64,-357) has a seven-block cut directly east of the stump.
+  var
+    actor = ActorView(x:0.5,y:64,z:0.5,onGround:true,cliffDirMask:64,
+      drops: @[DropInfo(item:"oak_sapling",x:1.5,y:64,z:0.5)])
+    tree: BotTask
+    input: ActorInput
+    query: Option[BotQueryReq]
+  tree.startForestry(actor,1,"oak","","")
+  tree.forestPhase = fsPickup
+  tree.stepForestry(actor,input,query)
+  doAssert input.forward == 0 and not input.jump

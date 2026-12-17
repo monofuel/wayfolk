@@ -196,7 +196,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
         dec stand.y
     for p in trunk:
       if p.y-stand.y > 8 or (p.y-stand.y >= 6 and
-          view.countCarried("dirt") < 2 and view.countCarried("cobblestone") < 2):
+          view.countCarried("dirt") < 2 and (view.countCarried("cobblestone") < 2 or view.findBestPickaxe() < 0)):
         nearBuilding = true
     # Protect player builds: require BOTH natural soil below AND attached leaves,
     # and reject any log column adjacent to building blocks (planks, cobble, glass, doors, etc.).
@@ -347,7 +347,15 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif view.onGround and abs(view.y-y.float) < 0.05:
       dec task.treeSteps
     elif view.onGround and view.hasLook and view.look == cell and view.lookBlock == task.treeStepItem:
-      input.mine = true
+      # A wood axe destroys the temporary masonry without dropping it.
+      let pick = view.findBestPickaxe()
+      if task.treeStepItem == "cobblestone" and pick >= 9:
+        input.swapFrom = pick.int8
+        input.swapTo = 0
+      elif task.treeStepItem == "cobblestone" and pick >= 0 and pick != view.selectedSlot:
+        input.selectSlot = pick.int8
+      else:
+        input.mine = true
 
   of fsChop, fsCrown:
     if task.treeSteps > 0 and not view.onGround: return
@@ -427,7 +435,8 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     for d in view.drops:
       if isNaturalLog(d.item) or d.item.endsWith("_sapling"):
         let dist = dist2(view.x, view.z, d.x, d.z)
-        if dist < bestDist:
+        let yaw = radToDeg(arctan2(view.x-d.x, d.z-view.z)).float32
+        if dist < bestDist and view.isForwardDirSafe(yaw) and abs(d.y-view.y) <= 1.5:
           bestDist = dist
           bestDrop = some(d)
     if bestDrop.isSome and task.pickupTicks < 80:
@@ -437,7 +446,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       input.yaw = radToDeg(arctan2(-dx, dz)).float32
       input.pitch = 0.0'f32
       input.forward = 1.0'f32
-      if view.blocked and view.onGround: input.jump = true
+      input.sneak = true
       return
     # Replant a sapling if we have one and know the stump.
     let sapling = view.findAnySapling()
