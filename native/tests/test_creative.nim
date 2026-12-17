@@ -308,6 +308,15 @@ block railTurnsPortalSuppliesAndAquiferAscent:
     elif cell.z == 1: inc lanePos
   doAssert laneNeg >= 5 and laneZero >= 5 and lanePos >= 5, "road must be 3 blocks wide"
 
+  # A partial road that times out after a skipped door is not a finished route.
+  var partial: BotTask
+  var roadInput: ActorInput
+  var roadQuery: Option[BotQueryReq]
+  partial.startBuildRoad(ActorView(y:64),0,0,5,0)
+  partial.roadPlaced = 1
+  partial.stepRoadOrFarm(ActorView(tick:partial.deadlineTick),roadInput,roadQuery)
+  doAssert partial.finished and not partial.ok and "Deadline" in partial.message
+
   # 6. Standing sign overhead-clearance check nudges out from under overhanging stone_bricks.
   var signTask: BotTask
   let signView = ActorView(tick: 450, x: 5.5, y: 71.0, z: 5.5,

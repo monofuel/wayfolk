@@ -275,7 +275,9 @@ type
     roadIsVillage*: bool
     roadCells*: seq[BlockPos]
     roadIdx*, roadPlaced*, roadTorchesPlaced*: int
-    roadCenter*: BlockPos
+    roadCenter*, roadStart*: BlockPos
+    roadReturn*, roadRetried*: bool
+    roadHeight*: float64
     farmWaterPlaced*: bool
     farmWaterSource*: BlockPos
     farmTorchCells*: seq[BlockPos]

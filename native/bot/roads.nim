@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_bounds, farm_review, farm_terrace, footings, nav, types, yard]
+  ./[cavity_light, farm_bounds, farm_review, farm_terrace, footings, nav, road_review, types, yard]
 
 const
   MaxRoadLength = 256
@@ -20,7 +20,7 @@ proc isProtectedRoadCell(name: string): bool =
     "smoker", "enchanting_table", "bookshelf", "farmland", "wheat", "carrots", "potatoes",
     "beetroots", "sugar_cane", "obsidian", "nether_portal", "bed", "cobblestone", "mossy_cobblestone",
     "stone_bricks", "bricks", "dirt_path", "gravel", "polished_andesite", "torch", "wall_torch"
-  ] or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
+  ] or name.endsWith("rail") or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
     name.endsWith("_slab") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
     name.endsWith("_sign") or name.endsWith("_bed") or name.endsWith("_stairs")
 
@@ -120,6 +120,7 @@ proc startBuildRoad*(task: var BotTask, view: ActorView, x1, z1, x2, z2: int, re
     roadIdx: 0,
     roadPlaced: 0,
     roadTorchesPlaced: 0,
+    roadStart: (x1, yHint, z1),
     roadCenter: (x2, yHint, z2),
     replyRecipient: recipient
   )
@@ -147,6 +148,7 @@ proc startVillageRoad*(task: var BotTask, view: ActorView, explicitX = none(int)
       roadIdx: 0,
       roadPlaced: 0,
       roadTorchesPlaced: 0,
+      roadStart: (bx, by, bz),
       roadCenter: (vx, by, vz),
       replyRecipient: recipient
     )
@@ -376,19 +378,7 @@ proc finishRoadOrFarm(task: var BotTask) =
     task.roadPhase = rdReviewFarm
     task.status = "checking the crop bed and irrigation"
     return
-  task.ok = task.roadPlaced > 0
-  if task.roadIsVillage:
-    if task.roadPlaced > 0:
-      let torchNote = if task.roadTorchesPlaced > 0: &" and {task.roadTorchesPlaced} roadside torches" else: ""
-      task.message = &"Built the village road toward ({task.roadCenter.x}, {task.roadCenter.z}) ({task.roadPlaced} road/bridge tiles laid{torchNote})."
-    else:
-      task.message = &"Couldn't lay village road tiles toward ({task.roadCenter.x}, {task.roadCenter.z})—need cobblestone or a shovel."
-  else:
-    if task.roadPlaced > 0:
-      let torchNote = if task.roadTorchesPlaced > 0: &" and {task.roadTorchesPlaced} torches" else: ""
-      task.message = &"Built a connecting road ({task.roadPlaced} road tiles laid{torchNote})."
-    else:
-      task.message = "Couldn't lay road tiles—need cobblestone or a shovel and clear ground."
+  task.beginRoadReview()
 
 proc advanceRoadCell(task: var BotTask, view: ActorView) =
   ## Move to the next road/farm cell or finish when done; gather wild grass seeds mid-farm if we run dry.
@@ -422,6 +412,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     return
 
   case task.roadPhase
+  of rdReadRoad, rdRetryPath: task.readRoad(view, kind, reply)
   of rdLocateVillage:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if not doc{"ok"}.getBool():
@@ -435,6 +426,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let by = floor(view.y).int
     let bz = floor(view.z).int
     task.roadCells = buildRoadCells(bx, bz, vx, vz, by)
+    task.roadStart = (bx, by, bz)
     task.roadCenter = (vx, by, vz)
     task.roadIdx = 0
     task.deadlineTick = view.tick + max(4800'i64, int64(task.roadCells.len * 45))
@@ -686,7 +678,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     let p = task.roadCells[task.roadIdx]
     var colBlocks = initTable[int, string]()
-    var nearDoor = false
+    var nearDoor, besideRoad = false
     if not reply.startsWith("error:"):
       for entry in reply.split(';'):
         let parts = entry.split(',')
@@ -701,6 +693,8 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             elif abs(bx - p.x) <= 1 and abs(bz - p.z) <= 1 and
                 (bn.endsWith("_door") or bn.endsWith("_fence_gate")):
               nearDoor = true
+            elif abs(by-floor(view.y).int) <= 2 and (bn == "dirt_path" or bn.endsWith("_slab")):
+              besideRoad = true
           except ValueError:
             discard
     # Locate the top solid ground Y near the farm plane (or bot elevation for roads).
@@ -776,7 +770,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if isProtectedRoadCell(surf) or isProtectedRoadCell(above):
         advanceRoadCell(task, view)
         return
-      if nearDoor:
+      # Repair an existing strip without widening it into the verge or farm.
+      let a = task.roadStart
+      let b = task.roadCenter
+      let center = (p.z == a.z and p.x in min(a.x,b.x)..max(a.x,b.x)) or
+        (p.x == b.x and p.z in min(a.z,b.z)..max(a.z,b.z))
+      if nearDoor or (besideRoad and not center) or view.occupiedCrop((p.x,groundY,p.z)):
         advanceRoadCell(task, view)
         return
       task.targetPos = (p.x, groundY, p.z)
@@ -787,15 +786,14 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           task.roadPhase = rdPlaceCobble
         else:
           advanceRoadCell(task, view)
-      elif groundY == cy - 2 and isAirOrPlant(above) and isAirOrPlant(colBlocks.getOrDefault(groundY + 2)) and
+      elif groundY == cy - 2 and isGroundDirt(surf) and isAirOrPlant(above) and isAirOrPlant(colBlocks.getOrDefault(groundY + 2)) and
           view.countCarried("dirt") > 0:
         # Level minor 1-block potholes along the 3-wide road flush with grade, then flatten to dirt_path.
         task.targetPos = (p.x, groundY + 1, p.z)
         task.roadPhase = rdPlaceDirt
-      elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above):
+      elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above) and
+          colBlocks.getOrDefault(groundY - 1) != "":
         task.roadPhase = rdFlattenPath
-      elif view.countCarried("cobblestone") <= 0 and findCarriedShovel(view) < 0:
-        finishRoadOrFarm(task)
       else:
         advanceRoadCell(task, view)
 
@@ -875,7 +873,8 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.ok = false
       task.message = "Farm deadline reached before the full bed and water could be verified."
       return
-    finishRoadOrFarm(task)
+    if task.kind == tkTidyBase: finishRoadOrFarm(task)
+    else: task.roadBlocked("Deadline before a verified round trip.")
     return
   if task.waitingQueryId != 0: return
   if view.headInWater:
@@ -891,6 +890,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
 
   case task.roadPhase
+  of rdWalkRoad, rdReadRoad, rdRetryPath: task.walkRoad(view,input,outQuery)
   of rdLocateVillage:
     outQuery = some(BotQueryReq(kind: "locateVillage", payload: "", radius: 0))
 
