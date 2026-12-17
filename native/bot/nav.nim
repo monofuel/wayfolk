@@ -433,6 +433,17 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
   let intentionalSafeDrop = (not view.nearLava) and nav.waypoints.len > 0 and ty < view.y - 0.5 and ty >= view.y - 2.2
+  if cliffAhead and view.onGround and nav.stuckTicks < 12 and view.overTread and not view.nearLava and not anyY and ty < view.y-0.5:
+    # The cliff mask looks one column beyond the tread already under our center.
+    # Settle onto this block before considering another forward step.
+    let
+      cx = floor(view.x)+0.5-view.x
+      cz = floor(view.z)+0.5-view.z
+    input.yaw = radToDeg(arctan2(-cx,cz)).float32
+    input.forward = if hypot(cx,cz)>0.12: 0.55'f32 else: 0'f32
+    input.sprint = false
+    input.sneak = false
+    return false
   if cliffAhead and (not intentionalSafeDrop) and view.onGround:
     input.sneak = true
     input.sprint = false

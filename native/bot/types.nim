@@ -49,7 +49,7 @@ type
     x*, y*, z*: float64
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
-    onGround*, blocked*: bool
+    onGround*, blocked*, overTread*: bool
     inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*, onLadder*, inCobweb*, inPowderSnow*: bool
     cobwebPos*, powderSnowPos*: Option[BlockPos]
     lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
@@ -603,6 +603,10 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
     let idx = (dx + 4) + (dz + 4) * GridWidth + (dy + 2) * GridWidth * GridDepth
     short(blockNames, world.read[:int32](slot + FolkGrid + idx * 4))
 
+  # Feet may still overlap the previous stair after the center crossed the edge.
+  result.overTread = gridBlock(0,-1,0) in ["air","cave_air"] and
+    gridBlock(0,-2,0) in ["stone","andesite","granite","diorite","cobblestone",
+      "deepslate","cobbled_deepslate","tuff","dirt","grass_block"]
   result.headInWater = gridBlock(0, 1, 0) == "water"
   result.inWater = gridBlock(0, 0, 0) == "water" or result.headInWater or
     ((not result.onGround) and gridBlock(0, -1, 0) == "water")

@@ -59,6 +59,17 @@ block unifiedActionDispatch:
   discard stepNav(stairView, stairNav, stairIn, stairQ)
   doAssert not stairIn.sneak and stairIn.forward > 0.5'f32, "stair descent must not edge-clamp sneak"
 
+  # At Softmax X=-14.70 the old tread still supports the trailing edge.
+  for tread in [false,true]:
+    var
+      descent = initNav(-13.5,50,-324.5,0.35)
+      move = neutralInput(0,0)
+    let edge = ActorView(tick: 10, x: -14.70, y: 52, z: -324.5, onGround: true,
+      cliffDirMask: 1'u8 shl 6, overTread: tread)
+    discard stepNav(edge,descent,move,stairQ)
+    doAssert move.sneak != tread
+    if tread: doAssert move.forward > 0 and not move.sprint
+
   # Swimming sideways back-and-forth below a sheer cliff target must NOT loop forever even when
   # lateral drift > 0.8 blocks resets stuckTicks.
   var cliffWaterNav = initNav(29.5, 67.0, -8.5, 1.0)
