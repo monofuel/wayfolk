@@ -13,6 +13,10 @@ type
     payload*: string
     updatedAt*: int64
 
+  UnfinishedBuild = ref object
+    id: int
+    site, payload: string
+
   AsyncJobRow* = ref object
     id*: int
     folk*: string
@@ -57,6 +61,8 @@ proc openJobStore*(baseDir: string) =
   discard db.query("PRAGMA busy_timeout=3000;")
   if not db.tableExists(ActiveTaskRow):
     db.createTable(ActiveTaskRow)
+  if not db.tableExists(UnfinishedBuild):
+    db.createTable(UnfinishedBuild)
   if not db.tableExists(AsyncJobRow):
     db.createTable(AsyncJobRow)
   if not db.tableExists(QueuedTaskRow):
@@ -100,6 +106,19 @@ proc loadActiveTask*(folk: string): string =
   if not dbOpen or folk == "": return ""
   let rows = db.filter(ActiveTaskRow, it.folk == folk)
   if rows.len > 0: rows[0].payload else: ""
+
+proc unfinishedPlan*(key: string): string =
+  ## Look up a placed shell independently of the currently active job.
+  if not dbOpen: return
+  for row in db.filter(UnfinishedBuild, it.site == key): return row.payload
+
+proc saveUnfinishedPlan*(key, payload: string) =
+  ## Keep the original plan until the builder verifies this exact site.
+  if not dbOpen: return
+  if payload.len == 0:
+    for row in db.filter(UnfinishedBuild, it.site == key): db.delete(row)
+  elif unfinishedPlan(key).len == 0:
+    db.insert(UnfinishedBuild(site: key, payload: payload))
 
 proc upsertFurnaceJob*(folk: string, x, y, z: int, inputItem, outputItem, fuelItem: string,
     targetCount, loadedCount: int, nextCheckAt: int64, recipient: string): int =

@@ -69,6 +69,12 @@ proc main() =
   doAssert again.buildPlan == design
   again.reviewReply(view,placed.join(";") & ";6,5,4,chest")
   doAssert again.finished and not again.ok and again.clearCells.len == 0
+  clearActiveTask("Builder")
+  var retry: BotTask
+  doAssert retry.dispatchActionJson(view,
+    """{"action":"build_crafting","x":4,"y":4,"z":4}""", "Visitor").ok
+  doAssert retry.buildPhase == bsVerifyBuild and retry.buildPlan == design
+  doAssert retry.clearCells.len == 0
   var pier: BotTask
   doAssert pier.restoreBuilding(view,(-44,63,-335),"pier_workshop","oak","cobblestone","Visitor",2)
   var recovered = restart(pier,view,dir)

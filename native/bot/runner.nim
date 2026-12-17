@@ -1007,23 +1007,7 @@ proc serializeTask*(task: BotTask): JsonNode =
     %*{"kind": "harvest_trees", "count": remaining, "species": task.species,
        "chestHint": task.chestHint, "recipient": task.replyRecipient}
   of tkBuild:
-    if (task.restoring or task.buildingKind == "crafting_building") and
-        task.buildPhase >= bsPlaceWalk:
-      # Placement can narrow cells to one repair pass. Keep the complete rotated
-      # design and material choices, including steps added by the site survey.
-      var design = task.blueprint
-      if task.buildPlan.len > 0: design.cells = task.buildPlan
-      %*{"kind": "build", "building": task.buildingKind, "design": design,
-         "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
-         "wood": task.woodPrefix, "repair": task.restoring,
-         "facing": task.buildFacing, "recipient": task.replyRecipient}
-    elif task.buildPhase in [bsApproachAnchor, bsPickSite] and not task.buildHasExplicitOrigin:
-      %*{"kind": "build", "building": task.buildingKind,
-         "anchorPlayer": task.buildAnchorPlayer, "recipient": task.replyRecipient}
-    else:
-      %*{"kind": "build", "building": task.buildingKind,
-         "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
-         "facing": task.buildFacing, "recipient": task.replyRecipient}
+    task.buildSnapshot()
   of tkCraft:
     %*{"kind": "craft", "item": task.targetItem, "count": task.targetCount,
        "deliverPlayer": task.deliverPlayer, "recipient": task.replyRecipient}
@@ -1075,25 +1059,18 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
     let anchor = saved{"anchorPlayer"}.getStr()
     if saved.hasKey("design"):
       if ox.isNone or oy.isNone or oz.isNone: return false
-      let
-        facing = saved{"facing"}.getInt(-1)
-        name = saved{"building"}.getStr()
-      var design: Blueprint
-      try: design = saved["design"].to(Blueprint)
-      except CatchableError: return false
-      if design.name != name or design.cells.len == 0 or facing notin 0..3: return false
-      startBuilding(task, view, name, ox, oy, oz, recip, some(design))
-      task.woodPrefix = saved{"wood"}.getStr()
-      task.restoring = saved{"repair"}.getBool()
-      task.buildFacing = facing
-      task.beginReview()
+      let name = saved{"building"}.getStr()
+      var candidate: BotTask
+      startBuilding(candidate, view, name, ox, oy, oz, recip, some(Blueprint(name: name)))
+      if not candidate.reviewDesign(saved): return false
+      task = move(candidate)
       return true
     if saved{"building"}.getStr() == "pier_workshop":
       # A legacy record lacks the repair palette. Never expand it to a new shop.
       return false
     startBuilding(task, view, saved{"building"}.getStr("house"), ox, oy, oz, recip, none(Blueprint), anchor)
     let f = saved{"facing"}.getInt(0)
-    if f != 0 and ox.isSome:
+    if f != 0 and ox.isSome and task.buildPhase != bsVerifyBuild:
       task.buildFacing = f
       task.blueprint = rotateBlueprint(task.blueprint, f)
     true

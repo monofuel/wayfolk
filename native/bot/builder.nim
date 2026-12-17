@@ -5,7 +5,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_supplies, demolition, nav, types]
+  ./[blueprints, build_checks, build_supplies, demolition, job_store, nav, types]
 
 export demolition
 
@@ -79,6 +79,16 @@ proc startBuild*(task: var BotTask, view: ActorView, kind: string,
     woodPrefix: wood,
     replyRecipient: recipient
   )
+
+  # A later request for this same site must not clear the partial shell.
+  if hasExplicit and customBlueprint.isNone and not view.nonOverworld:
+    let raw = unfinishedPlan(task.siteKey(view.name))
+    if raw.len > 0:
+      try:
+        if not task.reviewDesign(parseJson(raw)):
+          task.stopBuild("Unrecognized unfinished design.")
+      except ValueError:
+        task.stopBuild("Cannot read the unfinished design.")
 
 proc startBuildNear*(task: var BotTask, view: ActorView, kind: string,
     ax, ay, az: int, recipient: string) =
@@ -517,6 +527,8 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     except CatchableError:
       discard
     if ok:
+      if task.placedCount == 0 and not view.nonOverworld:
+        saveUnfinishedPlan(task.siteKey(view.name), $task.buildSnapshot())
       inc task.placedCount
       inc task.placeIdx
       task.placeRetries = 0
@@ -531,7 +543,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.buildPhase = bsPlaceWalk
 
   of bsVerifyBuild: task.reviewReply(view,reply)
-  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: task.entryReply(reply)
+  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight:
+    task.entryReply(reply)
+    if task.finished and task.ok and not view.nonOverworld:
+      saveUnfinishedPlan(task.siteKey(view.name), "")
   else: discard
 
 proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facing: int): tuple[x, y, z: float64] =
@@ -890,4 +905,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
       task.buildPhase = bsExitBuilding
 
-  of bsExitBuilding: task.stepEntry(view,input,outQuery)
+  of bsExitBuilding:
+    task.stepEntry(view,input,outQuery)
+    if task.finished and task.ok and not view.nonOverworld:
+      saveUnfinishedPlan(task.siteKey(view.name), "")

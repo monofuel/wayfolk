@@ -3,6 +3,29 @@ import
   std/[json, math, options, strformat, strutils, tables],
   ./[blueprints, nav, types, yard]
 
+proc buildSnapshot*(task: BotTask): JsonNode =
+  ## Preserve the exact rotated design once construction has started.
+  if task.buildPhase >= bsPlaceWalk:
+    # Placement can narrow cells to one repair pass. Keep the complete rotated
+    # design and material choices, including steps added by the site survey.
+    var design = task.blueprint
+    if task.buildPlan.len > 0: design.cells = task.buildPlan
+    %*{"kind": "build", "building": task.buildingKind, "design": design,
+       "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
+       "wood": task.woodPrefix, "repair": task.restoring,
+       "facing": task.buildFacing, "recipient": task.replyRecipient}
+  elif task.buildPhase in [bsApproachAnchor, bsPickSite] and not task.buildHasExplicitOrigin:
+    %*{"kind": "build", "building": task.buildingKind,
+       "anchorPlayer": task.buildAnchorPlayer, "recipient": task.replyRecipient}
+  else:
+    %*{"kind": "build", "building": task.buildingKind,
+       "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
+       "facing": task.buildFacing, "recipient": task.replyRecipient}
+
+proc siteKey*(task: BotTask, actor: string): string =
+  ## Scope the unfinished plan to this builder, design and world location.
+  &"{actor}/{task.buildingKind}/{task.origin.x},{task.origin.y},{task.origin.z}"
+
 proc stopBuild*(task: var BotTask, reason: string) =
   ## Partial progress is never a completed building.
   task.finished = true
@@ -49,6 +72,22 @@ proc beginReview*(task: var BotTask) =
     return
   task.buildPhase = bsVerifyBuild
   task.status = &"checking every planned block of {task.buildingKind}"
+
+proc reviewDesign*(task: var BotTask, saved: JsonNode): bool =
+  ## Resume from a stored shell without clearing or rotating it a second time.
+  let facing = saved{"facing"}.getInt(-1)
+  var design: Blueprint
+  try: design = saved["design"].to(Blueprint)
+  except CatchableError: return false
+  if design.name != task.buildingKind or design.cells.len == 0 or facing notin 0..3:
+    return false
+  task.blueprint = design
+  if design.cells.len >= 150: task.deadlineTick = task.startedTick + 14400
+  task.buildFacing = facing
+  task.woodPrefix = saved{"wood"}.getStr()
+  task.restoring = saved{"repair"}.getBool()
+  task.beginReview()
+  true
 
 proc reviewQuery*(task: BotTask): BotQueryReq =
   ## Each bounded query fits the bridge's 16-block side limit.
