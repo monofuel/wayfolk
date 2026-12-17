@@ -135,7 +135,11 @@ final class PlacementInteraction {
             BlockHitResult hit = null;
             for (Direction dir : order) {
                 BlockPos support = pos.relative(dir);
-                if (!level.getBlockState(support).isAir()) {
+                var supportState = level.getBlockState(support);
+                // Clicking the top half of a door toggles it instead of placing
+                // the lintel. Use the adjacent jamb or roof as the support.
+                if (supportState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) continue;
+                if (!supportState.isAir()) {
                     Direction face = dir.getOpposite();
                     net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
                         .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);

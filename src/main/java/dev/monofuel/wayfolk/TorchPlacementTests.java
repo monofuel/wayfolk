@@ -23,6 +23,44 @@ public final class TorchPlacementTests {
         return JsonParser.parseString(folk.worldRequest("interact", body)).getAsJsonObject().get("ok").getAsBoolean();
     }
 
+    @GameTest(template = "empty16", batch = "entry_header", timeoutTicks = 60)
+    public static void repairLintelWithoutMovingDoor(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var foot = helper.absolutePos(new BlockPos(7, 3, 7));
+        var door = Blocks.OAK_DOOR.defaultBlockState();
+        var upper = door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        var header = foot.above(2);
+        level.setBlock(foot.below(), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        level.setBlock(foot.south().below(), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        level.setBlock(foot, door, 2);
+        level.setBlock(foot.above(), upper, 2);
+        level.setBlock(header.west(), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        String name = "LintelFolk";
+        Folks.despawn(server,name);
+        if (!Folks.spawn(server,name)) { helper.fail("could not spawn the builder"); return; }
+        var folk = Folks.get(name);
+        try {
+            folk.getInventory().clearContent();
+            folk.getInventory().add(new ItemStack(Items.COBBLESTONE,2));
+            folk.teleportTo(level,foot.getX()+0.5,foot.getY(),foot.getZ()+1.5,0f,0f);
+            String body = "{\"action\":\"placeBlock\",\"item\":\"cobblestone\",\"x\":" + header.getX()
+                + ",\"y\":" + header.getY() + ",\"z\":" + header.getZ() + "}";
+            if (folk.isCreative() || !JsonParser.parseString(folk.worldRequest("interact", body))
+                    .getAsJsonObject().get("ok").getAsBoolean()
+                    || !level.getBlockState(header).is(Blocks.COBBLESTONE)
+                    || level.getBlockState(foot) != door || level.getBlockState(foot.above()) != upper
+                    || folk.getInventory().countItem(Items.COBBLESTONE) != 1) {
+                helper.fail("lintel must use the jamb without toggling the door");
+                return;
+            }
+            helper.succeed();
+        } finally {
+            Folks.despawn(server,name);
+        }
+    }
+
     @GameTest(template = "empty16", batch = "mine_torch_faces", timeoutTicks = 320)
     public static void lightStairAndProceed(GameTestHelper helper) {
         var level = helper.getLevel();
@@ -36,6 +74,14 @@ public final class TorchPlacementTests {
                 for (int dy = 0; dy <= 3; dy++) level.setBlock(p.offset(dx,dy,dz), Blocks.AIR.defaultBlockState(), 3);
             }
         }
+        // Keep incidental light from generated terrain outside the test room.
+        for (int dx = -5; dx <= 5; dx++) for (int dz = -5; dz <= 5; dz++) {
+            for (int dy = 0; dy <= 4; dy++) {
+                if (dy == 4 || Math.abs(dx) == 5 || Math.abs(dz) == 5) {
+                    level.setBlock(p.offset(dx, dy, dz), Blocks.STONE.defaultBlockState(), 3);
+                }
+            }
+        }
         level.setBlock(p.below(), stair, 3);
         level.setBlock(p.west(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(ore, Blocks.COAL_ORE.defaultBlockState(), 3);
@@ -47,11 +93,12 @@ public final class TorchPlacementTests {
         folk.getInventory().add(new ItemStack(Items.TORCH,3));
         folk.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
         folk.teleportTo(level,p.getX()+0.5,p.getY(),p.getZ()+0.5,0f,0f);
-        helper.runAfterDelay(6, () -> {
+        helper.runAfterDelay(20, () -> {
             if (folk.isCreative() || level.getBrightness(LightLayer.BLOCK,p)>2
                     || Blocks.TORCH.defaultBlockState().canSurvive(level,p)) {
                 Folks.despawn(server,name);
-                helper.fail("expected a dark survival miner with side support only");
+                helper.fail("expected a dark survival miner with side support only, block light="
+                    + level.getBrightness(LightLayer.BLOCK,p) + ", stair=" + level.getBlockState(p.below()));
                 return;
             }
             dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,"return bot.mine_resource('coal',1)");

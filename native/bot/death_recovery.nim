@@ -7,7 +7,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[crater, nav, types]
+  ./[crater, nav, salvage_items, types]
 
 const
   DeathWeapons = [
@@ -457,35 +457,6 @@ proc startSalvageDrops*(task: var BotTask, view: ActorView, recipient = "", repa
     replyRecipient: recipient
   )
 
-proc isSalvageStashTreasure(item: string): bool =
-  ## Raw gems, ingots, and ore treasure that should always be safely stashed into a chest during
-  ## post-explosion salvage even if the bot accidentally walked over them while fighting a surviving mob.
-  item in [
-    "diamond", "iron_ingot", "gold_ingot", "emerald", "netherite_ingot", "netherite_scrap",
-    "raw_iron", "raw_gold", "lapis_lazuli", "redstone", "ancient_debris"
-  ]
-
-proc buildSalvageDepositList(task: var BotTask, view: ActorView) =
-  ## Identify every item stack gained during salvage (valuable loot first, keeping a small crater-filler reserve),
-  ## plus any loose raw treasure/ingots/gems auto-picked up while fighting beside an exploded chest.
-  task.salvageItems.setLen(0)
-  var valuables: seq[string]
-  var others: seq[string]
-  var treasureTotal = 0
-  for e in view.inventory:
-    let baseKeep = if isSalvageStashTreasure(e.item): 0 else: task.barterStartItems.getOrDefault(e.item)
-    let gained = view.countCarried(e.item) - baseKeep
-    if gained <= 0: continue
-    if e.item in valuables or e.item in others: continue
-    if isSalvageStashTreasure(e.item):
-      treasureTotal += gained
-    if isSalvageValuable(e.item):
-      valuables.add e.item
-    else:
-      others.add e.item
-  task.salvageItems = valuables & others
-  task.salvageCollected = max(task.salvageCollected, max(treasureTotal, max(0, totalCarriedItems(view) - task.deathStartInvCount)))
-
 proc finishSalvageSummary(task: var BotTask, msgOverride = "") =
   ## Complete spilled-loot salvage with an honest summary of rescued items, chest storage, and crater repairs.
   task.finished = true
@@ -720,23 +691,33 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     var bestDrop: Option[DropInfo]
     var bestD = 18.0
     var hasValuableLeft = false
+    var ignoredValuable = false
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
-      if dp in task.clearCells: continue
       let valuable = isSalvageValuable(d.item)
+      if dp in task.clearCells:
+        if valuable: ignoredValuable = true
+        continue
       if valuable:
         hasValuableLeft = true
         if task.salvageCenter.isNone:
           task.salvageCenter = some(dp)
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       let bias =
-        if valuable: 0.0
-        elif d.item.endsWith("_planks") or d.item.endsWith("_log"): 0.5
+        if valuable: -18.0
+        elif d.item.endsWith("_planks") or d.item.endsWith("_log"): -4.0
         else: 2.0
-      if dist + bias < bestD:
+      if dist <= 18 and dist + bias < bestD:
         bestD = dist + bias
         bestDrop = some(d)
+    # Revisit a blocked stack from a new angle before leaving the site.
+    if ignoredValuable and not hasValuableLeft and task.pickupTicks < 205:
+      task.clearCells.setLen(0)
+      task.nav.radius = 0
+      task.chopTicks = 0
+      input.strafe = if (task.pickupTicks div 20) mod 2 == 0: 0.8 else: -0.8
+      return
     # Once all valuable drops are rescued, don't spend 200 ticks chasing stray dirt/cobble drops before depositing!
     let keepSweeping = bestDrop.isSome and task.pickupTicks < 240 and
       (hasValuableLeft or task.pickupTicks < 55)
@@ -797,6 +778,11 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     buildSalvageDepositList(task, view)
     if task.salvageCollected <= 0:
       finishSalvageSummary(task, "")
+      return
+    if not task.salvageRepairCrater and task.replyRecipient == "":
+      # A routine pickup in Peaceful isn't evidence that a storage chest was lost.
+      # Keep custody on the actor until ordinary indoor storage can sort it.
+      finishOrEquipSalvage(task,view)
       return
     task.salvagePhase = svFindChest
     task.status = &"finding a safe chest for {task.salvageCollected} rescued item(s)"
@@ -927,7 +913,7 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         elif item in ["dirt", "cobblestone"]: 40
         elif item.endsWith("_planks"): 24
         else: 0
-      let baseKeep = if isSalvageStashTreasure(item): 0 else: task.barterStartItems.getOrDefault(item)
+      let baseKeep = task.salvageReserve(item)
       let toDrop = view.countCarried(item) - max(reserve, baseKeep)
       if toDrop <= 0:
         task.salvageItems.delete(0)

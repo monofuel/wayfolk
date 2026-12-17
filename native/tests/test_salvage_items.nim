@@ -1,0 +1,27 @@
+## Do not deposit pre-carried ore or create replacement chests after routine pickups.
+import
+  std/[options,tables],
+  bot/[death_recovery,types]
+
+var
+  input: ActorInput
+  query: Option[BotQueryReq]
+  t: BotTask
+  v = ActorView(inventory: @[InvItem(item:"lapis_lazuli",count:20), InvItem(item:"raw_iron",count:3)])
+t.startSalvageDrops(v,repairCrater=false)
+v.inventory.add InvItem(item:"chest",count:1)
+v.inventory.add InvItem(item:"oak_sign",count:1)
+for tick in 1..9:
+  v.tick = tick
+  t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+  if t.finished: break
+doAssert t.finished and query.isNone and t.salvageCollected == 2
+doAssert "lapis_lazuli" notin t.salvageItems and "raw_iron" notin t.salvageItems
+
+t.startSalvageDrops(v)
+v.drops = @[DropInfo(x:1,item:"dirt",count:5), DropInfo(x:6,item:"diamond",count:8)]
+t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+doAssert t.targetPos == (6,0,0)
+t.clearCells = @[(6,0,0)]
+t.stepSalvageDrops(v,input,query,initTable[string,int32]())
+doAssert t.clearCells.len == 0 and t.salvagePhase == svSweep
