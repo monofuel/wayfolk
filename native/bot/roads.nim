@@ -661,7 +661,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if task.roadPhase == rdReviewFarm:
       task.finished = true
       task.ok = false
-      task.message = &"Cannot safely irrigate the obstructed or unsupported farm at {task.roadCenter}."
+      if kind != "region": task.message = &"Missing irrigation survey at {task.roadCenter} ({kind})."
 
   of rdPourWater:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())

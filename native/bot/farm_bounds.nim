@@ -90,6 +90,7 @@ proc farmSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
 proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
   ## Cut just the center soil. A hole below or at either side would drain the bed.
   result = rdReviewFarm
+  task.message = &"No complete irrigation survey at {task.roadCenter}."
   let c = task.roadCenter
   var blocks: Table[BlockPos,string]
   try:
@@ -98,18 +99,29 @@ proc basinPhase*(task: var BotTask, reply: string): RoadPhase =
       if f.len != 4: return
       blocks[(parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))] = f[3]
   except ValueError: return
-  if not blocks.farmSupport(c): return
+  if not blocks.farmSupport(c):
+    let below = blocks.getOrDefault((c.x,c.y-2,c.z),"air")
+    let bottom = blocks.getOrDefault((c.x,c.y-3,c.z),"air")
+    task.message = &"Irrigation at {c} needs solid support. Found {below} over {bottom}."
+    return
   for (dx,dy,dz) in [(1,-1,0), (-1,-1,0), (0,-1,1), (0,-1,-1)]:
     if blocks.getOrDefault((c.x+dx,c.y+dy,c.z+dz)) notin
         ["grass_block","dirt","farmland","stone","cobblestone","deepslate","coarse_dirt"]:
+      let edge: BlockPos = (c.x+dx,c.y+dy,c.z+dz)
+      let material = blocks.getOrDefault(edge,"air")
+      task.message = &"Irrigation needs a retaining edge at {edge}. Found {material}."
       return
   let p: BlockPos = (c.x,c.y-1,c.z)
   let base = blocks.getOrDefault(p)
   let top = blocks.getOrDefault(c)
+  task.message = &"Irrigation blocked at {p} by {base} with {top} above."
   if base notin ["","air","dirt","grass_block"] or top notin ["","air","dirt","grass_block"]: return
   if top in ["dirt","grass_block"]:
     if base in ["","air"]: return
     task.targetPos = c
-  elif base in ["","air"]: return rdPourWater
+  elif base in ["","air"]:
+    task.message = ""
+    return rdPourWater
   else: task.targetPos = p
+  task.message = ""
   result = rdCutBasin
