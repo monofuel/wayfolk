@@ -282,6 +282,31 @@ block aisleLanding:
   actor.y = 68
   doAssert not task.stepToChest(tools,actor,input,request) and task.nav.failed
 
+block blockedTrunk:
+  let
+    actor = ActorView(x: -45.5, y: 68, z: -274.5, onGround: true)
+    root: BlockPos = (-46,66,-271)
+    other: BlockPos = (-40,66,-271)
+  var
+    tree: BotTask
+    controls: ActorInput
+    request: Option[BotQueryReq]
+  tree.startForestry(actor,6,"oak","","")
+  tree.forestPhase = fsInspectTrunk
+  tree.candidates = @[root, (-46,67,-271), other]
+  tree.handleForestryReply(actor,"region",
+    "-46,65,-271,dirt;-46,66,-271,oak_log;-46,67,-271,oak_log;-45,67,-271,oak_leaves")
+  doAssert tree.forestPhase == fsWalk
+  for failed in [true,false]:
+    var walk = tree
+    walk.nav.failed = failed
+    for tick in 1..125:
+      if walk.forestPhase != fsWalk: break
+      walk.stepForestry(actor,controls,request)
+      doAssert not controls.mine
+    walk.stepForestry(actor,controls,request)
+    doAssert walk.candidates[walk.candidateIdx] == other
+
 block missedStump:
   let root: BlockPos = (21,66,-307)
   var

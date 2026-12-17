@@ -367,9 +367,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.chopTicks = 0
       task.status = "chopping tree"
       task.forestPhase = fsChop
-    elif task.nav.failed:
-      if task.candidateIdx < task.candidates.len:
-        task.skippedTrees.add task.candidates[task.candidateIdx]
+    elif task.nav.failed or (task.nav.noProgressTicks >= 120 and task.nav.openedDoors.len == 0):
+      # A vine can keep the actor bouncing without closing the distance.
+      # Every log in this survey leads to the same blocked stand.
+      task.skippedTrees.add task.trunkCells
       inc task.candidateIdx
       task.forestPhase = if task.candidateIdx < task.candidates.len: fsInspectTrunk else: fsScan
 
