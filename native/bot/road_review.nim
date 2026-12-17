@@ -1,7 +1,7 @@
 ## Prove the requested L route on foot after laying the three-wide road.
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[farm_terrace, nav, types]
+  ./[exact_mine, farm_terrace, nav, types]
 from ./mine_routes import parseRegionMap
 
 proc roadBlocked*(task: var BotTask, reason: string) =
@@ -51,6 +51,8 @@ proc walkRoad*(task: var BotTask, view: ActorView, input: var ActorInput,
       req["action"] = %"closeDoor"
       query = some(BotQueryReq(kind:"interact",payload: $req))
     else: query = some(BotQueryReq(kind:"inspect",payload: $req))
+  elif task.roadPhase == rdTrimRoad:
+    task.alignTarget(view,input,query)
   elif task.roadPhase == rdRetryPath:
     let g = task.targetPos
     let req = %*{"action":"path","x":g.x,"y":g.y,"z":g.z}
@@ -71,7 +73,8 @@ proc walkRoad*(task: var BotTask, view: ActorView, input: var ActorInput,
     else:
       task.pickupTicks = 0
 
-proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool): string =
+proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool,
+                 obstacle: var BlockPos): string =
   ## Check a measured road cross-section. A pass along the middle alone misses
   ## the absent slab and the cobble shelf at the west shop.
   let
@@ -90,13 +93,21 @@ proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool): str
       return &"Missing or uneven slab near {p.x},{p.y},{p.z}."
     if not tile.roadTile and not blocks.getOrDefault((x,y+1,z)).endsWith("rail"):
       return &"Missing road tile at {x},{y},{z}."
-    for h in y+1..y+3:
+    for h in countdown(y+3,y+1):
       let b = blocks.getOrDefault((x,h,z))
-      if b in ["","air","snow","grass","vine"] or (h == y+1 and b.endsWith("rail")): continue
+      if b in ["","air","snow"] or (h == y+1 and b.endsWith("rail")): continue
+      obstacle = (x,h,z)
       return &"{b} obstructs the road at {x},{h},{z}."
 
 proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Read back even a successful shovel action. Retry only a bare, supported gap once.
+  if task.roadPhase == rdTrimRoad:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if kind == "inspect" and doc{"ok"}.getBool and doc{"block"}.getStr == "air":
+      task.roadPhase = rdReadRoad
+    else:
+      task.roadBlocked(&"Could not clear {task.targetItem} at {task.targetPos}.")
+    return
   if task.roadPhase == rdShutRoadDoor:
     task.roadPhase = rdCheckRoadDoor
     return
@@ -153,9 +164,18 @@ proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
     for alongX in [true,false]:
       if alongX and (bend == 0 or i > bend): continue
       if not alongX and (bend == last or i < bend): continue
-      let defect = blocks.roadDefect((p.x,y-1,p.z),alongX)
+      var obstacle: BlockPos = (p.x,y-1,p.z)
+      let defect = blocks.roadDefect((p.x,y-1,p.z),alongX,obstacle)
       if defect != "":
-        task.roadBlocked(defect)
+        let plant = blocks.getOrDefault(obstacle)
+        if plant in ["vine","grass","tall_grass"]:
+          task.targetPos = obstacle
+          task.targetItem = plant
+          task.mineAttempted = false
+          task.chopTicks = 0
+          task.roadPhase = rdTrimRoad
+        else:
+          task.roadBlocked(defect)
         return
   if feet.endsWith("_door"):
     task.roadDoor = some((p.x,y,p.z))

@@ -306,15 +306,19 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert backFences == 5, "fishing_pier back edge must be fully fenced, got " & $backFences
 
   # 5. Roads are 3 blocks wide with clean corner junctions.
+  var obstacle: BlockPos
   var shop = initTable[BlockPos,string]()
   for x in -19.. -17: shop[(x,71,10)] = "spruce_slab"
-  doAssert shop.roadDefect((-18,71,10),false) == ""
+  doAssert shop.roadDefect((-18,71,10),false,obstacle) == ""
   shop[(-19,72,10)] = "cobblestone"
-  doAssert "obstructs" in shop.roadDefect((-18,71,10),false)
+  doAssert "obstructs" in shop.roadDefect((-18,71,10),false,obstacle)
   shop.del((-19,72,10))
+  shop[(-17,74,10)] = "vine"
+  doAssert "vine" in shop.roadDefect((-18,71,10),false,obstacle) and obstacle == (-17,74,10)
+  shop.del((-17,74,10))
   shop.del((-18,71,10))
   shop[(-18,70,10)] = "spruce_slab"
-  doAssert "Missing" in shop.roadDefect((-18,70,10),false)
+  doAssert "Missing" in shop.roadDefect((-18,70,10),false,obstacle)
 
   let road = buildRoadCells(0, 0, 5, 0, 64)
   var laneNeg, laneZero, lanePos = 0

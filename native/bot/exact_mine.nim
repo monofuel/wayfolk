@@ -89,6 +89,15 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
   var
     x = p.x.float64 + 0.5
     z = p.z.float64 + 0.5
+  if task.targetItem == "vine":
+    # A hanging vine can have only a one-pixel outline on one side.
+    # Try the faces without swinging unless the actual ray confirms the vine.
+    case task.chopTicks div 3
+    of 0: x -= 0.47
+    of 1: x += 0.47
+    of 2: z -= 0.47
+    of 3: z += 0.47
+    else: discard
   if task.targetItem.endsWith("_wall_sign") or task.targetItem == "wall_torch":
     let offset = if task.targetItem == "wall_torch": WallTorchOffset else: WallSignOffset
     case task.mineFace

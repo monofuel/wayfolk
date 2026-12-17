@@ -149,7 +149,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     return
 
   case task.roadPhase
-  of rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor: task.readRoad(view, kind, reply)
+  of rdTrimRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor: task.readRoad(view, kind, reply)
   of rdLocateVillage:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if not doc{"ok"}.getBool():
@@ -636,7 +636,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
 
   case task.roadPhase
-  of rdWalkRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor: task.walkRoad(view,input,outQuery)
+  of rdWalkRoad, rdTrimRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor: task.walkRoad(view,input,outQuery)
   of rdLocateVillage:
     outQuery = some(BotQueryReq(kind: "locateVillage", payload: "", radius: 0))
 
