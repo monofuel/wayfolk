@@ -217,6 +217,7 @@ type
     forestPhase*: ForestryPhase
     species*: string
     chestHint*: string
+    carriedLogs*: Table[string,int]
     logsWanted*, logsGained*, startLogs*: int
     forestScoutIdx*: int
     forestOrigin*: BlockPos

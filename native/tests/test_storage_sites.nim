@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[types, storage_sites, upkeep]
+  bot/[forestry, types, storage_sites, upkeep]
 
 let
   view = ActorView(x: 0.5,y: 64,z: 0.5)
@@ -123,3 +123,18 @@ block inaccessible:
   task.handleUpkeepReply(worker,"region",rows.join(";"))
   task.stepUpkeep(worker,input,query,initTable[string,int32]())
   doAssert query.get.kind == "interact" and "placeBlock" in query.get.payload
+
+  # A closer Wood chest outside the hall must not receive logs or carried stock.
+  var
+    tree: BotTask
+    carrier = ActorView(x:3.5,y:65,z:2.5, inventory: @[InvItem(item:"oak_log",count:4)])
+    transfer: Option[BotQueryReq]
+  tree.startForestry(carrier,2,"oak","","")
+  carrier.inventory[0].count += 2
+  tree.forestPhase = fsFindChest
+  tree.handleForestryReply(carrier,"chestDestinations","""{"ok":true,"chests":[{"x":3,"y":65,"z":2,"labels":["Wood"]},{"x":1,"y":65,"z":2,"labels":["Wood"]},{"x":-1,"y":65,"z":2,"labels":["Dropoff"]}]}""")
+  tree.handleForestryReply(carrier,"region",rows.join(";"))
+  doAssert tree.targetChest == some((1,65,2))
+  tree.forestPhase = fsDeposit
+  tree.stepForestry(carrier,input,transfer)
+  doAssert parseJson(transfer.get.payload)["count"].getInt == 2

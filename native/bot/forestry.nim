@@ -1,10 +1,9 @@
 ## Clean survival tree-harvesting skill in Nim.
-## Zero chest permissions or registration: uses ordinary nearby chests if present,
-## otherwise keeps harvested logs in inventory without blocking.
+## Return only new logs to the marked wood aisle or carry them home.
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, types]
+  ./[nav, storage_sites, types]
 
 proc isNaturalLog(name: string): bool =
   ## Identify natural overworld/nether tree trunk blocks.
@@ -85,6 +84,8 @@ proc startForestry*(task: var BotTask, view: ActorView, count: int, species, che
     forestOrigin: (floor(view.x).int, floor(view.y).int, floor(view.z).int),
     replyRecipient: recipient
   )
+  for entry in view.inventory:
+    if isNaturalLog(entry.item): task.carriedLogs.mgetOrPut(entry.item, 0) += entry.count
 
 proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async Minecraft query reply for the active forestry job.
@@ -118,6 +119,20 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
     else:
       task.forestPhase = fsInspectTrunk
   of "region":
+    if task.forestPhase == fsFindChest:
+      if task.sharedRows(reply):
+        for c in task.chests:
+          if c.labels != @["Wood"]: continue
+          let p = c.pos
+          task.targetChest = some(p)
+          task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,3.0)
+          task.status = &"bringing new logs to Wood at {p}"
+          task.forestPhase = fsWalkChest
+          return
+      task.finished = true
+      task.ok = true
+      task.message = "I kept the logs. I couldn't verify the shared Wood aisle."
+      return
     let blocks = parseRegionBlocks(reply)
     if task.forestPhase == fsVerifyTree:
       let base = task.treeStand
@@ -205,36 +220,21 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.status = &"walking to tree at {base.x} {base.y} {base.z}"
       task.forestPhase = fsWalk
   of "chestDestinations":
-    let chests = parseChestList(reply)
-    var best: Option[BlockPos]
-    var bestScore = 1e18
-    for c in chests:
-      if abs(c.pos.y.float64 - view.y) > 12.0: continue
-      let d = dist3(view.x, view.y, view.z, c.pos.x.float64 + 0.5, c.pos.y.float64, c.pos.z.float64 + 0.5)
-      if d > 64.0: continue
-      var score = d
-      for lbl in c.labels:
-        let low = lbl.toLowerAscii()
-        if task.chestHint != "" and task.chestHint in low:
-          score -= 100.0
-        elif task.chestHint == "" and ("wood" in low or "log" in low):
-          score -= 35.0
-        elif task.chestHint == "" and "drop" in low:
-          score += 20.0
-      if score < bestScore:
-        bestScore = score
-        best = some(c.pos)
-    if best.isSome:
-      task.targetChest = best
-      let p = best.get()
-      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
-      task.status = &"depositing logs into chest at {p.x} {p.y} {p.z}"
-      task.forestPhase = fsWalkChest
+    task.chests.setLen(0)
+    var inbox: Option[BlockPos]
+    for c in parseChestList(reply):
+      if c.labels == @["Dropoff"]:
+        if inbox.isSome:
+          inbox = none(BlockPos)
+          break
+        inbox = some(c.pos)
+      task.chests.add ChestInfo(pos:c.pos, labels:c.labels)
+    if inbox.isSome and task.chestHint in ["","wood","logs"]:
+      task.targetPos = inbox.get
     else:
-      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
       task.finished = true
       task.ok = true
-      task.message = &"Harvested {gained} logs (keeping them in my inventory since there's no nearby chest)."
+      task.message = "I kept the logs. I couldn't identify a unique shared destination."
   of "interact":
     case task.forestPhase
     of fsClimb:
@@ -256,22 +256,12 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       else:
         task.forestPhase = fsScan
     of fsDeposit:
-      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
-      # Deposit any remaining log species carried (bounded to 8 transfers so it never loops).
-      var moreLog = ""
-      for entry in view.inventory:
-        if isNaturalLog(entry.item) and (task.species == "" or entry.item == task.species):
-          moreLog = entry.item
-          break
-      if moreLog != "" and task.targetChest.isSome and task.placeRetries < 8:
-        let doc = (try: parseJson(reply) except CatchableError: newJObject())
-        if doc{"moved"}.getInt(0) > 0:
-          inc task.placeRetries
-          return
-      let p = task.targetChest.get()
-      task.finished = true
-      task.ok = true
-      task.message = &"Harvested {max(gained, task.logsGained)} logs and dropped them in the chest at {p.x}, {p.y}, {p.z}."
+      let doc = (try: parseJson(reply) except JsonParsingError: newJObject())
+      if doc{"moved"}.getInt(0) <= 0 or task.placeRetries >= 8:
+        task.finished = true
+        task.message = "Wood transfer incomplete. I'm carrying the remaining logs."
+      else:
+        inc task.placeRetries
     else:
       discard
   else:
@@ -473,7 +463,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of fsFindChest:
     task.status = "checking nearby chests"
-    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+    if task.chests.len == 0:
+      outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+    else:
+      outQuery = some(storageScan(task.targetPos))
 
   of fsWalkChest:
     if stepNav(view, task.nav, input, outQuery):
@@ -494,8 +487,10 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     var logCount = 0
     for entry in view.inventory:
       if isNaturalLog(entry.item) and (task.species == "" or entry.item == task.species):
+        let gained = view.countCarried(entry.item) - task.carriedLogs.getOrDefault(entry.item)
+        if gained <= 0: continue
         logItem = entry.item
-        logCount = min(64, entry.count)
+        logCount = min(64, gained)
         break
     if logItem == "":
       task.finished = true
