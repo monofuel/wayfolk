@@ -451,6 +451,7 @@ proc luaBotSalvageDrops(L: PState): cint {.cdecl.} =
     cur.hasSuspendedTask = true
     cur.suspendedAtTick = tickNow
   startSalvageDrops(cur.task, cur.lastView, recip, repairCrater)
+  cur.task.salvagePostCombat = cur.lastCombatEndTick > 0 and tickNow - cur.lastCombatEndTick in 0..120
   L.pushbool(true)
   1
 

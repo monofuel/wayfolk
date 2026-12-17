@@ -403,7 +403,7 @@ type
     deathSummary*: string
     salvagePhase*: SalvagePhase
     salvageCollected*, salvageFilled*, salvageSurfaceY*: int
-    salvageCraftedChest*, salvageRepairCrater*: bool
+    salvageCraftedChest*, salvageRepairCrater*, salvagePostCombat*: bool
     salvagePlacedTable*, salvagePlacedChest*: bool
     salvageCenter*: Option[BlockPos]
     salvageCraterCells*: seq[BlockPos]

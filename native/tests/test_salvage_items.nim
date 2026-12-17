@@ -1,6 +1,6 @@
 ## Do not deposit pre-carried ore or create replacement chests after routine pickups.
 import
-  std/[options,tables],
+  std/[json,options,tables],
   bot/[death_recovery,types]
 
 var
@@ -57,3 +57,14 @@ doAssert t.salvagePhase == svSweep and t.targetPos == (1, 0, 0)
 v.inventory.add InvItem(item: "oak_planks", count: 12)
 t.stepSalvageDrops(v, input, query, initTable[string, int32]())
 doAssert t.salvagePhase == svFindChest
+
+# TraderFolk kept three emeralds from a trade before unrelated drops appeared.
+v = ActorView(inventory: @[InvItem(item: "emerald", count: 3)])
+t.startSalvageDrops(v)
+v.inventory.add InvItem(item: "emerald", count: 2)
+t.targetChest = some((1, 0, 0))
+t.salvagePhase = svDeposit
+t.salvageItems = @["emerald"]
+query = none(BotQueryReq)
+t.stepSalvageDrops(v, input, query, initTable[string, int32]())
+doAssert parseJson(query.get().payload)["count"].getInt == 2

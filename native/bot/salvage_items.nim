@@ -12,8 +12,8 @@ proc isSalvageStashTreasure(item: string): bool =
   ]
 
 proc salvageReserve*(task: BotTask, item: string): int =
-  ## Reserve unrelated cargo during peaceful incidental salvage.
-  if task.salvageRepairCrater and isSalvageStashTreasure(item): return 0
+  ## A non-Peaceful world alone does not turn trade change into combat loot.
+  if task.salvageRepairCrater and task.salvagePostCombat and isSalvageStashTreasure(item): return 0
   task.barterStartItems.getOrDefault(item)
 
 proc buildSalvageDepositList*(task: var BotTask, view: ActorView) =
