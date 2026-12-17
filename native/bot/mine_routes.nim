@@ -1,7 +1,7 @@
 ## Discover marked mine access and protect the way back at the point of excavation.
 
 import
-  std/[json, options, strformat, strutils, tables],
+  std/[json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
 const
@@ -144,11 +144,24 @@ proc readMineSign*(task: var BotTask, reply: string) =
     else:
       task.minePhase = mnScan
 
+proc markedFlight*(task: BotTask, p: BlockPos): bool =
+  ## Stay on the existing grade until the marked flight ends.
+  task.mineSign.isSome and insideRamp(task.mineSign.get(),p)
+
+proc nextReturnStep(task: var BotTask) =
+  ## A wide arrival radius can consume two adjacent steps without climbing either.
+  let
+    wp = task.mineWaypoints[^1]
+    narrow = task.mineDropItem != "surface" and task.markedFlight(wp)
+  task.nav = initNav(wp.x.float+0.5,wp.y.float,wp.z.float+0.5,if narrow: 0.4 else: 1.8)
+
 proc transitionToSurfaceReturn*(task: var BotTask, view: ActorView, reason = "") =
   ## Climb back up saved shaft waypoints to the surface entrance, then deposit in a chest.
   if task.mineWaypoints.len > 0:
-    let wp = task.mineWaypoints[^1]
-    task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
+    if task.mineDropItem != "surface" and task.mineSign.isSome and task.mineHome.isSome and
+        task.mineWaypoints[0] != task.mineHome.get():
+      task.mineWaypoints.insert(task.mineHome.get(),0)
+    task.nextReturnStep()
     task.minePhase = mnReturnSurface
     task.chopTicks = 0
     task.status = if reason != "": reason else: &"climbing back up with {task.mineGained} {task.mineDropItem}"
@@ -191,3 +204,29 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.status = &"climbing out of water to find dry mine ground ({task.mineShaftRetries}/6)"
     else:
       task.minePhase = mnPickShaft
+
+proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Retrace the marked grade without abandoning a missed tread.
+  if task.mineWaypoints.len == 0:
+    if floor(view.y).int < 56:
+      task.blockedMine("The return route ended underground. No new shaft was dug.")
+      return
+    task.minePhase = mnFindChestOut
+    return
+  if view.headInWater or (not view.onGround and view.vy < 0.05): input.jump = true
+  if stepNav(view,task.nav,input,outQuery):
+    if task.nav.radius < 1.0:
+      if not view.onGround: return
+      if abs(view.y-task.nav.targetY) > 0.5:
+        task.blockedMine("Missed the marked return tread. No new shaft was dug.")
+        return
+    task.chopTicks = 0
+  elif task.nav.failed:
+    inc task.chopTicks
+    if task.nav.radius < 1.0 or task.mineWaypoints.len <= 1 or task.chopTicks >= 3:
+      task.blockedMine("The return stairs are obstructed. No new shaft was dug.")
+      return
+  else: return
+  discard task.mineWaypoints.pop()
+  if task.mineWaypoints.len > 0: task.nextReturnStep()

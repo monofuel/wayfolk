@@ -966,7 +966,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.transitionToSurfaceReturn(view,"Unsupported marked stair. Returning without digging.")
         return
       for h in ny..ny+2:
-        if not isAirLike(blocks.getOrDefault((nx,h,nz))):
+        let cell = blocks.getOrDefault((nx,h,nz))
+        if (nx,h,nz) == task.mineSign.get() and cell.endsWith("_sign"): continue
+        if not isAirLike(cell):
           task.transitionToSurfaceReturn(view,"End of open marked stairs. Returning without digging.")
           return
       task.mineNextPos = (nx,ny,nz)
@@ -1769,7 +1771,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         elif curPos.z == task.targetPos.z and task.mineDirZ != 0 and curPos.x != task.targetPos.x:
           task.mineDirX = (if task.targetPos.x > curPos.x: 1 else: -1)
           task.mineDirZ = 0
-      if shouldTurn:
+      if shouldTurn and not task.markedFlight(curPos):
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
         task.mineDirZ = oldX
@@ -1782,7 +1784,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       elif estimatedSlotsUsed(view) >= 28 and pickShaftJunk(view, task.mineDropItem) != "":
         # Keep >= 8 free inventory slots underground so diamonds/ores never get left on the floor!
         task.minePhase = mnShaftDropJunk
-      elif (curPos.y <= task.mineTargetY + 6 or "cobweb" in task.mineBlocks) and task.mineSteps mod 3 == 0:
+      elif not task.markedFlight(curPos) and (curPos.y <= task.mineTargetY + 6 or "cobweb" in task.mineBlocks) and task.mineSteps mod 3 == 0:
         task.mineScanIdx = 0
         task.minePhase = mnBranchScan
       else:
@@ -1836,32 +1838,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "findBlocks", payload: blockId, radius: scanRadius))
 
   of mnReturnSurface:
-    if task.mineWaypoints.len == 0:
-      if floor(view.y).int < 56:
-        task.blockedMine("The return route ended underground. No new shaft was dug.")
-        return
-      task.minePhase = mnFindChestOut
-      return
-    if view.headInWater: input.jump = true
-    # Always swim upward if in water while climbing back up!
-    if not view.onGround and view.vy < 0.05:
-      input.jump = true
-    if stepNav(view, task.nav, input, outQuery):
-      task.chopTicks = 0
-      discard task.mineWaypoints.pop()
-      if task.mineWaypoints.len > 0:
-        let wp = task.mineWaypoints[^1]
-        task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
-      else:
-        task.minePhase = mnReturnSurface
-    elif task.nav.failed:
-      inc task.chopTicks
-      if task.mineWaypoints.len <= 1 or task.chopTicks >= 3:
-        task.blockedMine("The return stairs are obstructed. No new shaft was dug.")
-        return
-      discard task.mineWaypoints.pop()
-      let wp = task.mineWaypoints[^1]
-      task.nav = initNav(wp.x.float64 + 0.5, wp.y.float64, wp.z.float64 + 0.5, 1.8)
+    task.walkBack(view,input,outQuery)
 
   of mnFindChestOut:
     if task.mineGained == 0 and task.mineDropItem != "surface":

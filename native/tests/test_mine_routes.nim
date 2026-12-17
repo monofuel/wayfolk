@@ -123,3 +123,17 @@ block signedLanding:
   doAssert task.minePhase == mnShaftStep and task.onLanding(ActorView(y: 58,onGround: true),58)
   for i in 1..12: doAssert not task.onLanding(lip,58)
   doAssert task.minePhase == mnReturnSurface
+
+block markedHeadroom:
+  for name in ["oak_wall_sign","oak_planks"]:
+    var task = BotTask(kind: tkMineResource,minePhase: mnShaftCheck,mineDirX: 1,
+      mineHome: some((-30,64,-340)),mineSign: some((-21,59,-326)),mineTargetY: 48,
+      mineWaypoints: @[(-23,59,-326),(-22,58,-326)])
+    let step = ActorView(x: -21.5,y: 58,z: -325.5,onGround: true)
+    task.handleMineReply(step,"region","-21,55,-326,stone;-21,56,-326,stone;-21,59,-326," & name)
+    doAssert task.clearCells.len == 0
+    if name == "oak_wall_sign":
+      doAssert task.minePhase == mnShaftStep and task.mineNextPos == (-21,57,-326)
+    else:
+      doAssert task.minePhase == mnReturnSurface and task.nav.radius < 1
+      doAssert task.mineWaypoints[0] == task.mineHome.get()
