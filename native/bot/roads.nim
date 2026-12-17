@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_bounds, farm_review, footings, nav, types, yard]
+  ./[cavity_light, farm_bounds, farm_review, farm_terrace, footings, nav, types, yard]
 
 const
   MaxRoadLength = 256
@@ -35,10 +35,6 @@ proc findFillBlock(view: ActorView): string =
     if view.countCarried(item) > 0:
       return item
   ""
-
-proc isGroundDirt(name: string): bool =
-  ## Return true when a block can be tilled into farmland or flattened into dirt_path.
-  name in ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium"]
 
 proc findCarriedSeed(view: ActorView): string =
   ## Return the first carried plantable crop seed item, or "".
@@ -69,13 +65,6 @@ proc findCarriedHoe(view: ActorView): int =
   ## Return inventory slot of the best carried hoe, or -1.
   for hoe in ["netherite_hoe", "diamond_hoe", "iron_hoe", "stone_hoe", "golden_hoe", "wooden_hoe"]:
     let s = view.findSlot(hoe)
-    if s >= 0: return s
-  -1
-
-proc findCarriedShovel(view: ActorView): int =
-  ## Return inventory slot of the best carried shovel, or -1.
-  for sh in ["netherite_shovel", "diamond_shovel", "iron_shovel", "stone_shovel", "golden_shovel", "wooden_shovel"]:
-    let s = view.findSlot(sh)
     if s >= 0: return s
   -1
 
@@ -410,6 +399,7 @@ proc finishRoadOrFarm(task: var BotTask) =
 
 proc advanceRoadCell(task: var BotTask, view: ActorView) =
   ## Move to the next road/farm cell or finish when done; gather wild grass seeds mid-farm if we run dry.
+  task.mineAttempted = false
   inc task.roadIdx
   if task.roadIdx >= task.roadCells.len:
     finishRoadOrFarm(task)
@@ -745,6 +735,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if not support.farmSupport((p.x,farmY+1,p.z)):
           advanceRoadCell(task,view)
           return
+      # A lost ray after starting a cut can also mean the block is still there.
+      if task.mineAttempted and groundY >= farmY + 1:
+        advanceRoadCell(task, view)
+        return
       if isFarmStructureBlock(surf) or isFarmStructureBlock(above):
         advanceRoadCell(task, view)
         return
@@ -884,11 +878,6 @@ proc occupiedCrop(view: ActorView, p: BlockPos): bool =
   for player in view.players:
     if abs(player.x-p.x.float64-0.5) < 1.4 and abs(player.z-p.z.float64-0.5) < 1.4 and
         abs(player.y-p.y.float64-1) < 2.1: return true
-
-proc aligned(view: ActorView, input: ActorInput, pos: BlockPos): bool =
-  ## The ray belongs to the previous actor tick. Never swing through a turn.
-  view.hasLook and view.look == pos and abs(input.pitch-view.pitch) < 0.1 and
-    abs(input.yaw-view.yaw) < 0.1
 
 proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
@@ -1140,25 +1129,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
           return
     if task.pickupTicks >= 6: task.roadPhase = rdInspectCol
   of rdShaveDirt:
-    let p = task.targetPos
-    let sh = findCarriedShovel(view)
-    if sh >= 9:
-      input.swapFrom = sh.int8
-      input.swapTo = 0'i8
-      input.selectSlot = 0'i8
-      return
-    elif sh >= 0 and view.selectedSlot != sh:
-      input.selectSlot = sh.int8
-    let terrace = task.farmBed.isSome and task.farmWaterPlaced and view.lookBlock == "farmland"
-    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.92, p.z.float64 + 0.5, input)
-    input.mine = view.aligned(input,p) and (isGroundDirt(view.lookBlock) or terrace)
-    inc task.chopTicks
-    if input.mine: task.mineAttempted = true
-    # The ray can land on a neighboring tile rather than the bottom of the cut.
-    # Reinspect the actual column before tilling.
-    if task.mineAttempted and not input.mine:
-      task.roadPhase = rdInspectCol
-    elif task.chopTicks >= 32: advanceRoadCell(task, view)
+    if not task.shaveTerrace(view, input): advanceRoadCell(task, view)
 
   of rdPlaceDirt:
     let p = task.targetPos

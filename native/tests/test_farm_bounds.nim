@@ -140,3 +140,30 @@ t = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadPhase:rdShaveDirt,targetPos:(0,
 input = ActorInput()
 t.stepRoadOrFarm(ActorView(players: @[PlayerInfo(x:0.5,y:65,z:0.5)]),input,q)
 doAssert not input.mine and t.finished and not t.ok
+
+# The previous approach to (-17,64,-334) stopped behind the crop in front.
+var approach = ActorView(x: -16.59, y: 63.9375, z: -335.53, onGround: true,
+  hasLook: true, look: (-17,64,-335), lookBlock: "wheat")
+t = BotTask(kind: tkBuildRoad, roadIsFarm: true, farmWaterPlaced: true,
+  roadCenter: (-20,64,-335), farmBed: some((-20,64,-335)), roadPhase: rdShaveDirt,
+  targetPos: (-17,64,-334), roadCells: @[(-17,64,-334)], deadlineTick: 100, chopTicks: 4)
+for mask in [255'u8, 0'u8]:
+  approach.cliffDirMask = mask
+  input = ActorInput()
+  t.stepRoadOrFarm(approach, input, q)
+  doAssert not input.mine and not input.jump and (input.forward > 0) == (mask == 0)
+approach.look = t.targetPos
+approach.yaw = input.yaw
+approach.pitch = input.pitch
+for name in ["chest", "grass_block"]:
+  approach.lookBlock = name
+  input = ActorInput()
+  t.stepRoadOrFarm(approach, input, q)
+  doAssert input.mine == (name == "grass_block")
+approach.hasLook = false
+input = ActorInput()
+t.stepRoadOrFarm(approach, input, q)
+doAssert t.roadPhase == rdInspectCol and not input.mine
+t.handleRoadReply(approach, "region",
+  "-17,62,-334,dirt;-17,63,-334,dirt;-17,64,-334,grass_block")
+doAssert t.roadPhase == rdReviewFarm and not t.ok
