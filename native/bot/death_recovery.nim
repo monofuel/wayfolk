@@ -14,11 +14,6 @@ const
     "netherite_sword", "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
     "netherite_axe", "diamond_axe", "iron_axe", "stone_axe", "wooden_axe", "trident"
   ]
-  WallFillers = [
-    "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
-    "dark_oak_planks", "mangrove_planks", "cherry_planks", "cobblestone", "stone_bricks",
-    "cobbled_deepslate", "stone", "dirt", "coarse_dirt"
-  ]
   SalvagePlaceOffsets = [
     (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
     (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
@@ -47,19 +42,6 @@ proc hasCarriedArmor(view: ActorView): bool =
       return true
   false
 
-proc findCarriedCraterFiller(view: ActorView): string =
-  ## Pick the best carried block to patch a blast crater floor.
-  for item in SurfaceFill:
-    if view.countCarried(item) > 0:
-      return item
-  ""
-
-proc findCarriedWallFiller(view: ActorView): string =
-  ## Prefer planks/cobblestone over dirt when patching a blown-out exterior wall breach.
-  for item in WallFillers:
-    if view.countCarried(item) > 0:
-      return item
-  findCarriedCraterFiller(view)
 
 proc chooseSafeLureYaw(view: ActorView, wantX, wantZ: float64): float32 =
   ## Pick a walkable lure/kite heading using `safeDirMask` so we never sprint into lava or cliffs.
@@ -686,19 +668,22 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
     var bestDrop: Option[DropInfo]
     var bestD = 18.0
     var hasValuableLeft = false
-    var ignoredValuable = false
+    var ignoredValuable, foundFill: bool
     # Once a blast has spilled cargo, recover the materials for its replacement
     # even if reaching the last valuable stack took longer than the debris sweep.
     let needWood = task.salvageRepairCrater and task.salvageCenter.isSome and
       view.countCarried("chest") == 0 and view.countCarried("*_planks") +
         4 * view.countCarried("*_log") < (if view.countCarried("crafting_table") > 0: 8 else: 12)
+    let needFill = task.salvageRepairCrater and task.salvageCenter.isSome and
+      task.pickupTicks < 95 and findCarriedCraterFiller(view) == ""
     for d in view.drops:
       if abs(d.y - view.y) > 3.5: continue
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)
       # Salvage the cargo before chasing bounced containers or loose masonry.
       let
-        wood = needWood and (d.item.endsWith("_planks") or d.item.endsWith("_log")) and
-          dist2(d.x, d.z, task.salvageCenter.get.x.float64 + 0.5, task.salvageCenter.get.z.float64 + 0.5) <= 6
+        nearby = (needWood or needFill) and dist2(d.x, d.z, task.salvageCenter.get.x.float64 + 0.5, task.salvageCenter.get.z.float64 + 0.5) <= 6
+        wood = nearby and needWood and (d.item.endsWith("_planks") or d.item.endsWith("_log"))
+        filler = nearby and needFill and d.item in SurfaceFill
         valuable = wood or (isSalvageValuable(d.item) and d.item notin ["chest","barrel","trapped_chest"])
       if dp in task.clearCells:
         if valuable: ignoredValuable = true
@@ -707,9 +692,11 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         hasValuableLeft = true
         if task.salvageCenter.isNone:
           task.salvageCenter = some(dp)
+      if filler: foundFill = true
       let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
       let bias =
-        if wood: -9.0
+        if filler: -2.0
+        elif wood: -9.0
         elif valuable: -18.0
         elif d.item in ["chest","barrel"] or d.item.endsWith("_planks") or d.item.endsWith("_log"): -4.0
         else: 2.0
@@ -723,9 +710,9 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       task.chopTicks = 0
       input.strafe = if (task.pickupTicks div 20) mod 2 == 0: 0.8 else: -0.8
       return
-    # Once all valuable drops are rescued, don't spend 200 ticks chasing stray dirt/cobble drops before depositing!
+    # Allow one short extra sweep for missing repair material after the cargo is safe.
     let keepSweeping = bestDrop.isSome and task.pickupTicks < 240 and
-      (hasValuableLeft or task.pickupTicks < 55)
+      (hasValuableLeft or foundFill or task.pickupTicks < 55)
     if keepSweeping:
       let d = bestDrop.get()
       let dp: BlockPos = (floor(d.x).int, floor(d.y).int, floor(d.z).int)

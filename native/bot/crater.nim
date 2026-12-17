@@ -4,6 +4,27 @@ import
   std/[algorithm, options, strutils, tables],
   ./types
 
+const
+  WallFillers = [
+    "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
+    "dark_oak_planks", "mangrove_planks", "cherry_planks", "cobblestone", "stone_bricks",
+    "cobbled_deepslate", "stone", "dirt", "coarse_dirt"
+  ]
+
+proc findCarriedCraterFiller*(view: ActorView): string =
+  ## Pick the best carried block to patch a blast crater floor.
+  for item in SurfaceFill:
+    if view.countCarried(item) > 0:
+      return item
+  ""
+
+proc findCarriedWallFiller*(view: ActorView): string =
+  ## Prefer planks/cobblestone over dirt when patching a blown-out exterior wall breach.
+  for item in WallFillers:
+    if view.countCarried(item) > 0:
+      return item
+  findCarriedCraterFiller(view)
+
 proc isWallStructureBlock(b: string): bool =
   ## True for solid building wall/roof blocks (excluding doors, chests, torches, and terrain dirt).
   if b == "" or b.endsWith("_door") or b in ["air", "cave_air", "void_air", "grass_block", "dirt",
