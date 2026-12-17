@@ -83,3 +83,25 @@ doAssert t.basinPhase(gap) == rdReviewFarm
 doAssert t.basinPhase(gap, true) == rdBedSupport
 doAssert t.basinPhase(gap & ";0,63,0,grass_block", true) == rdCutBasin
 doAssert t.basinPhase(gap.replace("0,61,0,dirt","0,60,0,dirt"), true) == rdReviewFarm
+
+# A path to the dropped wheat must survive the asynchronous reply. Ignore
+# unrelated produce under the actor and a distant stack of the same item.
+t = BotTask(kind:tkTendCrops, farmPhase:fmPickup, farmCropPos:some((3,64,0)),
+  farmSeedItem:"wheat_seeds", targetItem:"wheat", deadlineTick:100)
+view = ActorView(x:0.5,y:64.0,z:0.5,drops: @[
+  DropInfo(item:"potato",x:0.5,y:64,z:0.5),
+  DropInfo(item:"wheat",x:0.6,y:64,z:0.5),
+  DropInfo(item:"wheat",x:3.125,y:63.9375,z:0.6)])
+q = none(BotQueryReq)
+t.stepFarming(view,input,q)
+doAssert q.get().kind == "path" and t.nav.targetX == 3.5
+t.nav.waitingPath = false
+t.nav.waypoints = @[PathPoint(x:1.5,y:64,z:0.5)]
+t.nav.repathAt = 40
+q = none(BotQueryReq)
+t.stepFarming(view,input,q)
+doAssert q.isNone and input.forward > 0
+view.drops.setLen(2)
+t.stepFarming(view,input,q)
+t.stepFarming(view,input,q)
+doAssert t.farmPhase == fmReplant

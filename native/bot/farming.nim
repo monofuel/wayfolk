@@ -152,8 +152,12 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       ok = parseJson(reply){"ok"}.getBool()
     except CatchableError:
       discard
-    if ok:
-      inc task.farmHarvested
+    if not ok:
+      if task.farmCropPos.isSome: task.skippedTrees.add task.farmCropPos.get()
+      inc task.candidateIdx
+      task.farmPhase = if task.candidateIdx < task.candidates.len: fmInspect else: fmScan
+      return
+    inc task.farmHarvested
     task.pickupTicks = 0
     task.farmPhase = fmPickup
 
@@ -295,19 +299,28 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of fmPickup:
     inc task.pickupTicks
+    let p = task.farmCropPos.get()
     var bestDrop: Option[DropInfo]
-    var bestDist = 5.0
+    var bestDist = 2.4
     for d in view.drops:
-      if d.item in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds", "sugar_cane"]:
-        let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
-        if dist < bestDist:
-          bestDist = dist
-          bestDrop = some(d)
-    if bestDrop.isSome and task.pickupTicks < 30:
+      if d.item != task.targetItem and d.item != task.farmSeedItem: continue
+      let dist = dist3(p.x.float64+0.5, p.y.float64, p.z.float64+0.5, d.x, d.y, d.z)
+      if dist < bestDist:
+        bestDist = dist
+        bestDrop = some(d)
+    if bestDrop.isSome and task.pickupTicks < 60:
       let d = bestDrop.get()
-      task.nav = initNav(d.x, d.y, d.z, 0.8)
+      # Keep the path reply across ticks. A wall or terrace can push the drop to
+      # a block edge, where stopping above it leaves the item out of reach.
+      let x = floor(d.x) + 0.5
+      let z = floor(d.z) + 0.5
+      if task.nav.radius != 0.4 or task.nav.targetX != x or task.nav.targetZ != z or
+          abs(task.nav.targetY-d.y) > 0.8:
+        task.nav = initNav(x, d.y, z, 0.4)
       discard stepNav(view, task.nav, input, outQuery)
+      if view.onGround and not view.blocked and not view.inLava: input.jump = false
       return
+    if task.pickupTicks < 4: return
     task.farmPhase = fmReplant
 
   of fmReplant:
