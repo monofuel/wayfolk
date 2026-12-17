@@ -86,6 +86,25 @@ proc passage(task: BotTask, p: BlockPos): bool =
         if at(i*dx,y,i*dz) notin ["","torch","wall_torch"]: valid = false
     if valid: return true
 
+proc workshopReady(task: BotTask): bool =
+  ## Only enclose an occupied, floored pier with intact posts, rails and roof.
+  ## Existing workstations are anchors, never replacement or expansion targets.
+  for x in 0..6:
+    for z in 0..6:
+      let floor = task.siteBlocks.getOrDefault((task.origin.x+x,task.origin.y,task.origin.z+z))
+      if not ground(floor) and floor notin [task.woodPrefix & "_planks",task.woodPrefix & "_log"]:
+        return false
+  for cell in task.buildPlan:
+    let
+      p = task.world(cell)
+      got = task.siteBlocks.getOrDefault(p)
+    if cell.item in ["chest", "crafting_table", "furnace"] or cell.dy == 3 or
+        cell.item.endsWith("_log") or (cell.dy == 1 and cell.item.endsWith("_fence")):
+      if got != cell.item: return false
+    if cell.item == "chest" and task.siteBlocks.getOrDefault((p.x,p.y+1,p.z)) != "":
+      return false
+  true
+
 proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   ## Repair only genuinely missing cells. An unexpected solid is never a license to mine.
   if reply.startsWith("error:"):
@@ -107,6 +126,9 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     return
   inc task.siteTileIdx
   if task.siteTileIdx < task.buildTiles.len: return
+  if task.restoring and task.buildingKind == "pier_workshop" and not task.workshopReady():
+    task.stopBuild("Existing workshop floor, frame, stations or chest clearance not confirmed.")
+    return
   var
     repairs: seq[BlueprintCell]
     matched = 0
@@ -115,6 +137,10 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     let
       p = task.world(cell)
       got = task.siteBlocks.getOrDefault(p,"air")
+    if task.restoring and task.buildingKind == "stone_storage_hall" and
+        cell.item.endsWith("_fence") and got in ["stone_bricks", "cobblestone", "glass"]:
+      inc matched
+      continue
     if got == cell.item or (cell.item == "torch" and got == "wall_torch"):
       inc matched
       if cell.item.endsWith("_door") and task.siteBlocks.getOrDefault((p.x,p.y+1,p.z)) != cell.item:

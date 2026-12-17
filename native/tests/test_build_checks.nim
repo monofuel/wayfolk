@@ -138,3 +138,33 @@ block storageWindows:
       hall.reviewReply(supplies, if tile == (0,0,0): rows.join(";") else: "")
     doAssert hall.buildPhase == bsPlaceWalk and hall.blueprint.cells.len == 6
     for cell in hall.blueprint.cells: doAssert cell.item == "oak_fence"
+
+block occupiedPier:
+  let supplies = ActorView(inventory: @[
+    InvItem(item: "oak_fence", count: 14), InvItem(item: "oak_planks", count: 4),
+    InvItem(item: "oak_door", count: 1), InvItem(item: "torch", count: 2)])
+  for missing in ["", "furnace", "floor", "blocked_lid", "occupied", "partial"]:
+    var t: BotTask
+    doAssert t.restoreBuilding(supplies, (2,2,2), "pier_workshop", "oak", "cobblestone", "", 2)
+    var rows: seq[string]
+    for x in 2..8:
+      for z in 2..8:
+        if missing == "floor" and x == 5 and z == 8: continue
+        rows.add $x & ",2," & $z & ",oak_planks"
+    for c in t.buildPlan:
+      let pos = $(c.dx+2) & "," & $(c.dy+2) & "," & $(c.dz+2) & ","
+      if c.item == missing or c.item in ["torch","oak_door"]: continue
+      if c.dy == 2 and c.item == "oak_fence" and missing != "partial": continue
+      if c.dz == 6 and c.item == "oak_planks" and c.dy < 3: continue
+      rows.add pos & c.item
+    if missing == "blocked_lid": rows.add "3,4,5,stone"
+    if missing == "occupied": rows.add "5,3,8,barrel"
+    for tile in t.buildTiles:
+      t.reviewReply(supplies, if tile == (0,0,0): rows.join(";") else: "")
+    if missing in ["", "partial"]:
+      doAssert t.buildPhase == bsPlaceWalk
+      doAssert t.blueprint.cells.len == (if missing == "partial": 7 else: 21)
+      for c in t.blueprint.cells:
+        doAssert c.item in ["oak_door", "oak_fence", "oak_planks", "torch"]
+    else:
+      doAssert t.finished and not t.ok

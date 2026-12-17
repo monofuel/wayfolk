@@ -24,6 +24,36 @@ proc lookout(wood,masonry: string): Blueprint =
   result.cells.add BlueprintCell(dx:2,dy:1,dz:0,item:wood & "_door",facing:"south")
   result.sortBlueprint()
 
+proc pierWorkshop(wood, masonry: string): Blueprint =
+  ## Retain a converted seven-wide pier's roof, rails, rear infill and stations.
+  ## Face the surviving opening. Do not use this plan for new fishing piers.
+  result = Blueprint(name: "pier_workshop", width: 7, height: 4, depth: 7)
+  template put(x, y, z: int, material: string) =
+    result.cells.add BlueprintCell(dx: x, dy: y, dz: z, item: material)
+  for x in 0..6:
+    for z in 0..6:
+      put(x, 3, z, wood & "_planks")
+      if x notin [0, 6] and z notin [0, 6]: continue
+      if z == 0 and x == 3: continue
+      for y in 1..2:
+        if x in [0, 6] and z in [0, 6]:
+          put(x, y, z, wood & "_log")
+        elif z == 0 and x in [2, 4]:
+          put(x, y, z, wood & "_planks")
+        elif z == 6 and x in 2..4:
+          put(x, y, z, if y == 2 or x == 2: masonry else: wood & "_planks")
+        else:
+          put(x, y, z, wood & "_fence")
+  result.cells.add BlueprintCell(dx: 3, dy: 1, dz: 0, item: wood & "_door", facing: "south")
+  put(5, 1, 1, "crafting_table")
+  put(5, 1, 3, "chest")
+  put(5, 1, 4, "furnace")
+  put(1, 1, 3, "chest")
+  put(1, 1, 2, "chest")
+  put(4, 1, 1, "torch")
+  put(2, 1, 5, "torch")
+  result.sortBlueprint()
+
 proc restoreBuilding*(task: var BotTask, view: ActorView, origin: BlockPos,
     kind, wood, masonry, recipient: string, facing: int): bool =
   ## Only named building designs with a known orientation may enter the repair pass.
@@ -33,6 +63,7 @@ proc restoreBuilding*(task: var BotTask, view: ActorView, origin: BlockPos,
     return false
   var bp: Blueprint
   case kind
+  of "pier_workshop": bp = pierWorkshop(wood, masonry)
   of "watchtower_5x5": bp = lookout(wood,masonry)
   of "enchanting_building","crafting_building","storage_building","stone_storage_hall",
       "watchtower","house","large_house":
