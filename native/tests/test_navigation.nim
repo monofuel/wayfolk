@@ -206,3 +206,11 @@ block turningLadder:
     request: Option[BotQueryReq]
   task.stepGoto(actor,action,request)
   doAssert not task.finished and action.forward > 0 and not action.jump and not action.mine
+
+  # Softmax east shaft. Rising three blocks without moving sideways is progress.
+  task.nav = initNav(-9.5,65,-353.5,0.35)
+  for y in 58..64:
+    actor = ActorView(x: -9.5,y:y.float,z: -353.5,onLadder:true)
+    action = ActorInput()
+    task.stepGoto(actor,action,request)
+    doAssert not task.finished and action.jump and action.strafe == 0 and not action.mine

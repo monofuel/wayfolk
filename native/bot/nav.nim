@@ -661,19 +661,26 @@ proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.ok = false
     task.message = if task.replyRecipient != "": "Couldn't make it over there in time." else: ""
     return
-  # Center on the next rung instead of jumping at a lip when the ladder
-  # changes walls. Horizontal proximity alone is not a completed descent.
-  if not task.nav.failed and view.ladderBelow and not view.inWater and not view.inLava and not view.nearLava and
-      task.nav.targetY > -900 and view.y > task.nav.targetY + 0.4 and
+  # Keep centered across changes of wall. A vertical climb has no X/Z
+  # progress, so the normal stuck strafe would knock us off the rungs.
+  let
+    rise = task.nav.targetY - view.y
+    climbing = rise > 0.4 and view.onLadder and view.ceilingTrapdoor.isNone
+    descending = rise < -0.4 and view.ladderBelow
+  if not task.nav.failed and (climbing or descending) and task.nav.targetY > -900 and
+      not view.inWater and not view.inLava and not view.nearLava and
       floor(view.x) == floor(task.nav.targetX) and floor(view.z) == floor(task.nav.targetZ):
     let
       dx = floor(view.x)+0.5-view.x
       dz = floor(view.z)+0.5-view.z
-    if view.vy < -0.01: task.nav.stuckTicks = 0
+    input.jump = climbing
+    if task.nav.bestDist <= 0 or abs(rise) < task.nav.bestDist - 0.2:
+      task.nav.bestDist = abs(rise)
+      task.nav.stuckTicks = 0
     else: inc task.nav.stuckTicks
     if task.nav.stuckTicks > MaxStuckTicks:
       task.nav.failed = true
-      task.nav.failReason = "Could not descend the next ladder rung."
+      task.nav.failReason = "Could not reach the next ladder rung."
     elif hypot(dx,dz) > 0.03 and hypot(view.vx,view.vz) < 0.04:
       input.yaw = radToDeg(arctan2(-dx,dz)).float32
       input.forward = 0.25
