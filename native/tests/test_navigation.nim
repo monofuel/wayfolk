@@ -196,3 +196,13 @@ block stopBeforeLeaf:
     request: Option[BotQueryReq]
   discard actor.stepNav(walk,action,request)
   doAssert not action.use and walk.openedDoors.len == 0 and action.forward > 0
+
+block turningLadder:
+  # Snowhaven, two rungs short and resting on a change of wall.
+  var
+    actor = ActorView(x: -16.318,y:68,z:47.49,onGround:true,ladderBelow:true)
+    task = BotTask(kind:tkGoto,deadlineTick:100,nav:initNav(-16.5,66,47.5,0.35))
+    action: ActorInput
+    request: Option[BotQueryReq]
+  task.stepGoto(actor,action,request)
+  doAssert not task.finished and action.forward > 0 and not action.jump and not action.mine
