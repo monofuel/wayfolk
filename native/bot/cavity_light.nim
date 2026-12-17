@@ -85,7 +85,10 @@ proc planCavityLights*(task: var BotTask) =
 
 proc nextTread(task: var BotTask) =
   let p = task.roadCells[task.roadIdx]
-  task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,0.4)
+  task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5)
+  # Clear the 0.3-block half-width from the lip before expecting a drop.
+  task.nav.radius = 0.18
+  task.pickupTicks = 0
 
 proc nextCavity*(task: var BotTask, view: ActorView): bool =
   ## Select a reachable dark floor without losing the survey origin.
@@ -157,9 +160,9 @@ proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
   of rdCavityWalk:
     if stepNav(view,task.nav,input,query):
       if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder":
-        if not view.onGround: return
-        if abs(task.nav.targetY-view.y) > 0.55:
-          task.completeCavity(view)
+        if not view.onGround or abs(task.nav.targetY-view.y) > 0.55:
+          inc task.pickupTicks
+          if task.pickupTicks >= 16: task.completeCavity(view)
           return
         inc task.roadIdx
         if task.roadIdx < task.roadCells.len:
