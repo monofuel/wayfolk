@@ -322,6 +322,10 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert bend.verge.get == (2,63,2)
   doAssert not bend.verge.get.clearVerge("2,63,2,grass_block;2,62,2,dirt;2,64,3,oak_door",ActorView())
 
+  bend.roadPhase = rdPlaceCobble
+  doAssert bend.verge.get == (1,63,2)
+  doAssert bend.verge.get.clearVerge("1,63,2,grass_block;1,62,2,stone;2,63,2,water",ActorView())
+
   # A partial road that times out after a skipped door is not a finished route.
   var partial: BotTask
   var roadInput: ActorInput

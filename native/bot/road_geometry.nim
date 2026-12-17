@@ -116,11 +116,14 @@ proc verge*(task: BotTask): Option[BlockPos] =
     p = task.targetPos
     a = task.roadStart
     b = task.roadCenter
+  # On a bridge the lateral neighbor is also water. Light the approach bank.
   var q = p
   if p.x in min(a.x,b.x)..max(a.x,b.x) and abs(p.z-a.z) == 1:
     q.z += p.z-a.z
+    if task.roadPhase == rdPlaceCobble: q.x -= cmp(b.x,a.x)
   elif p.z in min(a.z,b.z)..max(a.z,b.z) and abs(p.x-b.x) == 1:
     q.x += p.x-b.x
+    if task.roadPhase == rdPlaceCobble: q.z -= cmp(b.z,a.z)
   else:
     return
   for cell in task.roadCells:
@@ -133,5 +136,5 @@ proc clearVerge*(p: BlockPos, reply: string, view: ActorView): bool =
   if view.occupiedCrop(p) or blocks.getOrDefault(p) != "grass_block" or
       blocks.getOrDefault((p.x,p.y-1,p.z)) notin ["stone","dirt","grass_block"]: return
   for pos, name in blocks:
-    if pos.y > p.y or name.endsWith("_door") or name in ["farmland","water"]: return
+    if pos.y > p.y or name.endsWith("_door") or name == "farmland": return
   true
