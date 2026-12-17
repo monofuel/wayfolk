@@ -766,12 +766,14 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           findCarriedHoe(view) >= 0:
         task.targetPos = (p.x,groundY,p.z)
         task.chopTicks = 0
+        task.mineAttempted = false
         task.roadPhase = if above == "wheat": rdHarvestTerrace else: rdShaveDirt
       elif groundY == farmY + 1 and isGroundDirt(surf) and isAirOrPlant(above) and
           isGroundDirt(colBlocks.getOrDefault(farmY)):
         # Flatten 1-block dirt/grass mounds down to farmY so the entire 9x9 farm is one clean uniform level!
         task.targetPos = (p.x, groundY, p.z)
         task.chopTicks = 0
+        task.mineAttempted = false
         task.roadPhase = rdShaveDirt
       elif (colBlocks.getOrDefault(farmY) in ["", "air", "cave_air", "water", "flowing_water"] or
             isAirOrPlant(colBlocks.getOrDefault(farmY))) and
@@ -1151,11 +1153,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.92, p.z.float64 + 0.5, input)
     input.mine = view.aligned(input,p) and (isGroundDirt(view.lookBlock) or terrace)
     inc task.chopTicks
-    let cleared = view.hasLook and (
-      (view.look == p and isAirOrPlant(view.lookBlock)) or
-      (view.look.x == p.x and view.look.z == p.z and view.look.y < p.y)
-    )
-    if cleared: task.roadPhase = rdInspectCol
+    if input.mine: task.mineAttempted = true
+    # The ray can land on a neighboring tile rather than the bottom of the cut.
+    # Reinspect the actual column before tilling.
+    if task.mineAttempted and not input.mine:
+      task.roadPhase = rdInspectCol
     elif task.chopTicks >= 32: advanceRoadCell(task, view)
 
   of rdPlaceDirt:
