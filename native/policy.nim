@@ -883,6 +883,10 @@ proc runFolk(folk: Folk, playerCount: int) =
       if job.kind == "furnace_smelt":
         startCollectFurnace(folk.task, folk.lastView, job)
       elif job.kind == "crop_tend":
+        # Reserve the next window even when no marked plot is visible or
+        # a safety check stops the pass before normal completion.
+        job.nextCheckAt = getTime().toUnix() + 300
+        updateAsyncJob(job)
         startFarming(folk.task, folk.lastView, job.recipient, silent = true)
   folk.action = Action(
     yaw: folk.lastView.yaw,
