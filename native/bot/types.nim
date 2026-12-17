@@ -181,7 +181,7 @@ type
     mineRoute*: seq[BlockPos]
     minePlanLoaded*: bool
     mineHull*: Option[BaseHull]
-    mineSavedLength*: int
+    mineSavedLength*, mineLandingTicks*: int
     mineMinTier*: int
     mineTargetY*: int
     mineUnderground*: bool

@@ -155,3 +155,39 @@ proc transitionToSurfaceReturn*(task: var BotTask, view: ActorView, reason = "")
   else:
     task.minePhase = mnFindChestOut
     task.status = &"depositing {task.mineGained} {task.mineDropItem}"
+
+proc onLanding*(task: var BotTask, view: ActorView, y: float64): bool =
+  ## Horizontal arrival can precede the first falling tick. Only record a grounded tread.
+  if view.onGround and abs(view.y-y) <= 0.5:
+    task.mineLandingTicks = 0
+    return true
+  inc task.mineLandingTicks
+  if task.mineLandingTicks >= 12:
+    if task.minePhase == mnWalkShaft:
+      task.blockedMine(&"Stair landing Y={y} missed at {view.x},{view.y},{view.z}.")
+    else:
+      task.transitionToSurfaceReturn(view,"Missed signed stair landing.")
+
+proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Approach the marked flight without replacing an unreachable entrance.
+  if stepNav(view, task.nav, input, outQuery):
+    if task.mineSign.isSome and task.mineWaypoints.len > 0:
+      if not task.onLanding(view,task.nav.targetY): return
+    task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
+  elif task.nav.failed:
+    if task.mineSign.isSome:
+      task.blockedMine("The signed mine entrance is unreachable.")
+      return
+    if task.mineWaypoints.len > 0:
+      # Couldn't reach the chosen mine entrance (e.g. riverbank cliff) — mark it skipped and search elsewhere!
+      task.skippedTrees.add task.mineWaypoints[0]
+      task.mineWaypoints.setLen(0)
+    if view.inWater and task.mineShaftRetries < 6:
+      const offsets = [(18, 0), (0, -22), (18, 18), (-36, 0), (0, 26), (24, -24)]
+      let (ox, oz) = offsets[task.mineShaftRetries mod 6]
+      inc task.mineShaftRetries
+      task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 2.5)
+      task.status = &"climbing out of water to find dry mine ground ({task.mineShaftRetries}/6)"
+    else:
+      task.minePhase = mnPickShaft

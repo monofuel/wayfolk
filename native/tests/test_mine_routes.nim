@@ -113,3 +113,13 @@ block wetRoof:
     t.handleMineReply(swimmer,"region","0,62,0," & roof & ";0,63,0,air")
     doAssert t.clearCells.len == 0
     if roof == "water": doAssert t.minePhase == mnShaftStep and t.mineNextPos.y > 60
+
+block signedLanding:
+  var task = BotTask(kind: tkMineResource, minePhase: mnShaftStep,
+    mineSign: some((-21,59,-326)), mineWaypoints: @[(-23,59,-326)])
+  let lip = ActorView(y: 59, onGround: true)
+  doAssert not task.onLanding(lip,58)
+  doAssert not task.onLanding(ActorView(y: 58.53584),58)
+  doAssert task.minePhase == mnShaftStep and task.onLanding(ActorView(y: 58,onGround: true),58)
+  for i in 1..12: doAssert not task.onLanding(lip,58)
+  doAssert task.minePhase == mnReturnSurface

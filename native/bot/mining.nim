@@ -1562,29 +1562,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnWalkShaft:
-    if stepNav(view, task.nav, input, outQuery):
-      if task.mineSign.isSome and task.mineWaypoints.len > 0:
-        if not view.onGround: return
-        if abs(view.y-task.nav.targetY) > 0.5:
-          task.blockedMine(&"Stair landing Y={task.nav.targetY} missed at {view.x},{view.y},{view.z}.")
-          return
-      task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
-    elif task.nav.failed:
-      if task.mineSign.isSome:
-        task.blockedMine("The signed mine entrance is unreachable.")
-        return
-      if task.mineWaypoints.len > 0:
-        # Couldn't reach the chosen mine entrance (e.g. riverbank cliff) — mark it skipped and search elsewhere!
-        task.skippedTrees.add task.mineWaypoints[0]
-        task.mineWaypoints.setLen(0)
-      if view.inWater and task.mineShaftRetries < 6:
-        const offsets = [(18, 0), (0, -22), (18, 18), (-36, 0), (0, 26), (24, -24)]
-        let (ox, oz) = offsets[task.mineShaftRetries mod 6]
-        inc task.mineShaftRetries
-        task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 2.5)
-        task.status = &"climbing out of water to find dry mine ground ({task.mineShaftRetries}/6)"
-      else:
-        task.minePhase = mnPickShaft
+    task.walkToShaft(view,input,outQuery)
 
   of mnShaftCheck:
     let needTier = if task.mineAscending: 0 else: task.mineMinTier
@@ -1761,9 +1739,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       transitionToSurfaceReturn(task, view, "fleeing underground hazard — retreating to surface")
       return
     if stepNav(view, task.nav, input, outQuery):
-      if task.mineSign.isSome and (not view.onGround or abs(view.y-task.mineNextPos.y.float64)>0.5):
-        if view.onGround: task.transitionToSurfaceReturn(view,"Missed signed stair landing.")
-        return
+      if task.mineSign.isSome and not task.onLanding(view,task.mineNextPos.y.float64): return
       inc task.mineSteps
       task.mineTurns = 0
       task.mineLastDirX = task.mineDirX
@@ -1812,6 +1788,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       else:
         task.minePhase = mnShaftCheck
     elif task.nav.failed:
+      if task.mineSign.isSome and insideRamp(task.mineSign.get(),task.mineNextPos):
+        task.transitionToSurfaceReturn(view,"Marked stair obstructed. Returning without digging.")
+        return
       # Rotate direction if we couldn't step forward cleanly.
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
