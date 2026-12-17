@@ -323,6 +323,24 @@ proc netherBunkerBlueprint*(wood = "oak"): Blueprint =
   result.addCell(3, 1, 3, "torch")
   result.sortBlueprint()
 
+proc coopBlueprint(wood: string): Blueprint =
+  ## Separate shelter for small livestock. Keep the wide cattle gates usable.
+  result = Blueprint(name: "chicken_coop", width: 5, height: 4, depth: 5)
+  for x in 0..4:
+    for z in 0..4:
+      result.addCell(x, 0, z, "cobblestone")
+      result.addCell(x, 3, z, "cobbled_deepslate")
+      if x in 1..3 and z in 1..3: continue
+      if x == 2 and z == 0:
+        result.addCell(x, 1, z, wood & "_door", "south")
+        continue
+      let post = x in [0,4] and z in [0,4]
+      let wall = if post: "cobbled_deepslate" else: "cobblestone"
+      result.addCell(x, 1, z, wall)
+      result.addCell(x, 2, z, if z == 2: wood & "_fence" else: wall)
+  result.addCell(2, 1, 3, "torch")
+  result.sortBlueprint()
+
 proc pastureBlueprint*(wood = "oak"): Blueprint =
   ## Build a 9x2x9 fenced livestock pasture with a front fence gate and corner torches.
   let fence = wood & "_fence"
@@ -744,6 +762,8 @@ proc resolveBlueprint*(kind: string, wood = "oak"): Blueprint =
     fortressKeepBlueprint(wood)
   elif "portal" in k or "nether" in k:
     netherPortalBlueprint()
+  elif "coop" in k or "chicken" in k or "rabbit" in k:
+    coopBlueprint(wood)
   elif "pasture" in k or "pen" in k or "barn" in k or "livestock" in k:
     pastureBlueprint(wood)
   elif "enchant" in k or "library" in k:
