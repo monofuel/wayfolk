@@ -316,7 +316,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
   task.status = &"planning {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z} facing {facingName}"
   task.buildPhase = bsCheckChests
 
-proc siteSurvey(task: BotTask): BotQueryReq =
+proc siteSurvey(task: BotTask, view: ActorView): BotQueryReq =
   ## Use identical bounds for the initial masonry budget and pre-placement check.
   let
     o = task.origin
@@ -326,7 +326,8 @@ proc siteSurvey(task: BotTask): BotQueryReq =
     maxX = o.x + bp.width - 1 + max(0, ed.dx * 2)
     minZ = o.z + min(0, ed.dz * 2)
     maxZ = o.z + bp.depth - 1 + max(0, ed.dz * 2)
-    depth = if task.buildingKind == "fortress_wall": WallDepth else: 1
+    floorY = if view.nonOverworld: 0 else: -64
+    depth = if task.buildingKind == "fortress_wall": min(WallDepth,o.y-floorY) else: 1
   BotQueryReq(kind:"region", payload: &"{minX},{o.y-depth},{minZ},{maxX},{o.y+bp.height-1},{maxZ}")
 
 proc readSite(reply: string, terrain: var Table[BlockPos,string]): bool =
@@ -668,7 +669,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of bsCheckChests:
     if task.buildingKind == "fortress_wall" and task.siteBlocks.len == 0:
-      outQuery = some(task.siteSurvey())
+      outQuery = some(task.siteSurvey(view))
     else:
       outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
@@ -770,7 +771,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.craftQueue.delete(0)
 
   of bsSurveySite:
-    outQuery = some(task.siteSurvey())
+    outQuery = some(task.siteSurvey(view))
 
   of bsClearWalk:
     if task.clearIdx >= task.clearCells.len:
