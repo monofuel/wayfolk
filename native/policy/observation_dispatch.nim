@@ -1,12 +1,12 @@
 ## Coordinate typed model/developer observations and Nim bot task queries with Minecraft.
 
 import
-  std/[locks, monotimes, options, sequtils, tables],
+  std/[json, locks, monotimes, options, sequtils, tables],
   jsony,
   ../[chattools, game_actions, observations, policy_state],
   ../bot/runner,
   ../observations/outcomes,
-  ./[actors, game_view, logging, query_answers, world_queries]
+  ./[actors, game_view, logging, mine_memory, query_answers, world_queries]
 
 type
   ActorSignals = object
@@ -139,6 +139,34 @@ proc processChatTools*() =
     remaining.add observation
   chatObservations = remaining
 
+proc observeBase*(folk: Folk) =
+  ## Read resident doors at most once a minute, independently of active jobs.
+  let view = folk.lastView
+  if view.nonOverworld or view.tick < folk.nextHullScan or folk.memory{"__remote"}.getBool or
+      folk.memory{"idle","home"}.isNil: return
+  folk.hullPage = 0
+  folk.hullQuery = enqueueBotQuery(folk.name,"findBlocks","*_door")
+  folk.nextHullScan = view.tick + 1200
+
+proc recordDoors(folk: Folk, results: string) =
+  ## Follow the bounded rotating lookup so distant doors survive the first page.
+  folk.hullQuery = 0
+  if folk.lastView.nonOverworld: return
+  try:
+    let
+      doc = parseJson(results)
+      rows = doc{"rows"}
+    folk.includeDoors(rows)
+    if rows.isNil or rows.kind != JArray or rows.len != 16 or not doc{"truncated"}.getBool or
+        folk.hullPage >= 5: return
+    let
+      p = rows[rows.len-1]
+      cursor = $p{"x"}.getInt & "," & $p{"y"}.getInt & "," & $p{"z"}.getInt
+    inc folk.hullPage
+    folk.hullQuery = enqueueBotQuery(folk.name,"findBlocks", $(%*{"pattern":"*_door","after":cursor}))
+  except JsonParsingError:
+    log("Door survey unavailable. Kept the previous base boundary.")
+
 proc queryResult*(id: int, folkName, results: string) =
   ## Route Java's world-query reply to either Nim's bot task, an LLM observation, or Lua.
   let awaiting = outstanding.getOrDefault(id)
@@ -146,6 +174,9 @@ proc queryResult*(id: int, folkName, results: string) =
     return
   outstanding.del(id)
   let folk = folkByName[folkName]
+  if id == folk.hullQuery and id != 0:
+    folk.recordDoors(results)
+    return
   if awaiting.forBotTask:
     handleTaskReply(folk.task, folk.lastView, id, results)
     return

@@ -5,10 +5,52 @@ import
   ../bot/[mine_routes, types],
   ./[actors, memory_store]
 
+proc observedHull*(folk: Folk): Option[BaseHull] =
+  ## Read the last protected surface extent without assuming unloaded land is empty.
+  if folk.memory.isNil: return
+  let h = folk.memory{"basePlan","hull"}
+  if h.isNil or h.kind != JArray or h.len != 4: return
+  for v in h:
+    if v.kind != JInt: return
+  some(BaseHull(minX:h[0].getInt,minZ:h[1].getInt,maxX:h[2].getInt,maxZ:h[3].getInt))
+
+proc includeDoors*(folk: Folk, rows: JsonNode) =
+  ## Extend the settlement envelope around real entrances and their building depth.
+  ## An incomplete page can add protection but never erases a known outlying site.
+  const BuildingDepth = 10
+  let home = folk.memory{"idle","home"}
+  if home.isNil or home.kind != JObject or rows.isNil or rows.kind != JArray: return
+  for key in ["x","y","z"]:
+    if home{key}.isNil or home[key].kind != JInt: return
+  let
+    x = home["x"].getInt
+    z = home["z"].getInt
+  var bounds = folk.observedHull.get(BaseHull(minX:x,maxX:x,minZ:z,maxZ:z))
+  for p in rows:
+    for key in ["x","y","z"]:
+      if p{key}.isNil or p[key].kind != JInt: return
+    let
+      dx = p["x"].getInt
+      dz = p["z"].getInt
+    if abs(p["y"].getInt-home["y"].getInt)>16 or max(abs(dx-x),abs(dz-z))>112: continue
+    bounds.minX = min(bounds.minX,dx-BuildingDepth)
+    bounds.maxX = max(bounds.maxX,dx+BuildingDepth)
+    bounds.minZ = min(bounds.minZ,dz-BuildingDepth)
+    bounds.maxZ = max(bounds.maxZ,dz+BuildingDepth)
+  if bounds.minX == bounds.maxX or some(bounds) == folk.observedHull: return
+  let candidate = folk.memory.copy()
+  if not candidate.hasKey("basePlan"): candidate["basePlan"] = newJObject()
+  if candidate["basePlan"].kind != JObject: return
+  candidate["basePlan"]["hull"] = %*[bounds.minX,bounds.minZ,bounds.maxX,bounds.maxZ]
+  if ($candidate).len > MaxMemoryBytes: return
+  folk.memory = candidate
+  folk.memoryDirty = true
+
 proc loadMinePlan*(folk: Folk) =
   ## Restore the protected surface and last observed exit without trusting it as a clear path.
   if folk.task.kind notin {tkMineResource,tkEscapePit} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
   folk.task.minePlanLoaded = true
+  folk.task.mineHull = folk.observedHull
   let
     home = folk.memory{"idle", "home"}
     plan = folk.memory{"basePlan"}
@@ -32,6 +74,7 @@ proc guardExcavation*(folk: Folk) =
     if v.headInWater: folk.action.jump = true
     folk.task.blockedMine("No home available to check the dig boundary. Stopped without digging.")
     return
+  if not v.nonOverworld: folk.task.mineHull = folk.observedHull
   if not v.hasLook or
       folk.task.protectedDig(v.look,v.lookBlock) or
       abs(folk.action.yaw-v.yaw) > 0.1 or abs(folk.action.pitch-v.pitch) > 0.1:

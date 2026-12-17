@@ -5,6 +5,8 @@ import
 
 type
   BlockPos* = tuple[x, y, z: int]
+  BaseHull* = object
+    minX*, minZ*, maxX*, maxZ*: int
   MineLightPhase* = enum
     mlReady, mlMeasure, mlFloor, mlPlace, mlConfirm, mlCraft, mlRetreat
   MineLight* = object

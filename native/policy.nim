@@ -822,8 +822,8 @@ proc prepareResumedTask(task: var BotTask, elapsedTicks: int64) =
 proc runFolk(folk: Folk, playerCount: int) =
   ## Step the actor's Nim task engine and thin Lua reflexive policy for one tick.
   let L = folk.L
-  folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name,
-    folk.entityId, blockNames, itemNames, playerNames)
+  folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name, folk.entityId, blockNames, itemNames, playerNames)
+  folk.observeBase()
   let tookDamageNow = folk.lastView.health < folk.lastHealth and folk.lastHealth > 0
   # Fast 20 Hz fire/lava reflex: suspend current task cleanly to flee lava/fire and extinguish.
   if folk.task.kind notin [tkExtinguish, tkCombat, tkDeathRecovery, tkNetherScout, tkVisitNether] and

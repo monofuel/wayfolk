@@ -36,6 +36,20 @@ block persistence:
   doAssert folk.task.protectedDig((-3, 69, 45), "dirt")
   doAssert not folk.task.protectedDig((20, 25, 3), "stone")
 
+block outerTower:
+  let folk = Folk(memory: %*{"idle":{"home":{"x": -30,"y":64,"z": -340}}})
+  folk.includeDoors(%*[{"x":43,"y":65,"z": -346}])
+  folk.includeDoors(%*[{"x": -19,"y":67,"z": -353}])
+  folk.task = BotTask(kind: tkMineResource)
+  folk.loadMinePlan()
+  doAssert folk.task.protectedDig((43,62,-348),"stone")
+  doAssert not folk.task.protectedDig((43,10,-348),"stone")
+  folk.task.kind = tkEscapePit
+  folk.action.mine = true
+  folk.lastView = ActorView(hasLook:true,look:(43,60,-346),lookBlock:"dirt")
+  folk.guardExcavation()
+  doAssert not folk.action.mine
+
 block changedHit:
   for material in ["cobblestone", "cobbled_deepslate", "nether_portal", "stone_bricks", "spruce_slab"]:
     var

@@ -176,6 +176,7 @@ type
     mineSign*, mineHome*: Option[BlockPos]
     mineRoute*: seq[BlockPos]
     minePlanLoaded*: bool
+    mineHull*: Option[BaseHull]
     mineSavedLength*: int
     mineMinTier*: int
     mineTargetY*: int

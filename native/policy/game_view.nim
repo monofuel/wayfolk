@@ -3,9 +3,9 @@
 import
   std/[hashes, json, math, options, strutils, tables],
   ../[bridge, lua53],
-  ../bot/types,
+  ../bot/[mine_routes, types],
   ../observations/actor_status,
-  ./actors
+  ./[actors, mine_memory]
 
 var
   playerNames*: Table[int32, string]
@@ -175,7 +175,9 @@ proc pushWorld*(L: PState, playerCount: int, tick: int64) =
   L.setfield(-2, "shieldBlocking")
   L.pushbool((tFlags and 128'u8) != 0)
   L.setfield(-2, "nonOverworld")
-  L.pushbool(cur.lastView.nearStructure)
+  let bounds = cur.observedHull
+  L.pushbool(cur.lastView.nearStructure or (cur.lastView.inPit and bounds.isSome and
+    bounds.get.contains(floor(cur.lastView.x).int,floor(cur.lastView.z).int)))
   L.setfield(-2, "nearStructure")
   L.pushbool(cur.lastView.inFire)
   L.setfield(-2, "inFire")

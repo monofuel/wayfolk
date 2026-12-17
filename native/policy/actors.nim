@@ -24,6 +24,8 @@ type
     policyOverride*: string
     memory*: JsonNode
     memoryDirty*: bool
+    hullQuery*, hullPage*: int
+    nextHullScan*: int64
     staging*: bool
     activeChat*: Event
     inChat*: bool

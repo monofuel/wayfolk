@@ -15,12 +15,17 @@ proc blockedMine*(task: var BotTask, reason: string) =
   task.message = reason
   task.status = reason
 
+proc contains*(bounds: BaseHull, x,z: int): bool =
+  ## Include the protected perimeter itself when checking a target column.
+  x in bounds.minX..bounds.maxX and z in bounds.minZ..bounds.maxZ
+
 proc inYard*(task: BotTask, p: BlockPos): bool =
   ## Protect the surface around observed home even when no wall has been built yet.
   if task.mineHome.isNone: return false
   let home = task.mineHome.get()
-  abs(home.x - p.x) <= YardRadius and abs(home.z - p.z) <= YardRadius and
-    p.y >= home.y - SurfaceDepth
+  let inside = (abs(home.x-p.x) <= YardRadius and abs(home.z-p.z) <= YardRadius) or
+    (task.mineHull.isSome and task.mineHull.get.contains(p.x,p.z))
+  inside and (task.kind == tkEscapePit or p.y >= home.y - SurfaceDepth)
 
 proc isShaftBuildingHazard*(name: string): bool =
   ## Treat masonry, portal frames, paths and farms as structures even below ground.
