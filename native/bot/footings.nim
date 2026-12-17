@@ -122,7 +122,26 @@ proc planFootings*(task: var BotTask) =
         let
           p: BlockPos = (x,y,z)
           wall = task.tidyBlocks.getOrDefault(p)
-        if wall notin Masonry or task.tidyBlocks.getOrDefault((x,y-1,z)) != "": continue
+        let gap: BlockPos = (x,y-1,z)
+        if task.tidyBlocks.hasKey(gap): continue
+        if wall in ["dirt","grass_block","dirt_path"]:
+          # A capped shoulder can hide an exposed one-cell notch beside a cut.
+          # Only pack its blind end. Never extend into the adjacent passage.
+          if task.tidyLight.getOrDefault(gap,-1) < 8: continue
+          var banks = 0
+          for (dx,dz) in Directions:
+            let side = task.tidyBlocks.getOrDefault((x+dx,y-1,z+dz))
+            if ground(side): inc banks
+            elif side != "": banks = -4
+          if banks != 3: continue
+          var supported = true
+          for h in y-4..y-2:
+            if not ground(task.tidyBlocks.getOrDefault((x,h,z))): supported = false
+          if supported and not task.accessLane(p,y-2):
+            task.siteBlocks[gap] = "dirt"
+            task.roadCells.add gap
+          continue
+        if wall notin Masonry: continue
         var
           bottom = y-1
           dark = false
