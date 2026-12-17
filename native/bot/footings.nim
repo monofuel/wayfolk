@@ -53,6 +53,58 @@ proc exposedSupport(task: BotTask, top: BlockPos, floor: int): bool =
         supported = false
     if supported: return true
 
+proc portalApron(task: var BotTask, corner: BlockPos, dx, dz: int) =
+  ## Restore one lost edge of the standard lit portal pad. Require the other
+  ## three rows, a matching opposite corner and both intact uprights.
+  template pos(i,j,h: int): BlockPos =
+    (corner.x+i*dx-j*dz,corner.y+h,corner.z+i*dz+j*dx)
+  template tile(i,j,h: int): string =
+    task.tidyBlocks.getOrDefault(pos(i,j,h))
+  if tile(0,0,0) != "" or tile(3,0,0) != "cobblestone": return
+  for i in 0..3:
+    for h in 1..3:
+      let expected = if i in [0,3]: "obsidian" else: "nether_portal"
+      if tile(i,0,h) != expected: return
+    if i in [1,2] and tile(i,0,0) != "obsidian": return
+    if i > 0:
+      for j in -1..1:
+        if tile(i,j,-1) != "cobblestone": return
+  var pending: seq[BlockPos]
+  for j in -1..1:
+    let p = pos(0,j,0)
+    if abs(p.x-task.tidyCenter.x) >= task.tidyRadius or
+        abs(p.z-task.tidyCenter.z) >= task.tidyRadius or task.mineAccess(p.x,p.z): return
+    if j != 0 and tile(0,j,-1) notin ["","snow","cobblestone"]: return
+    for h in -6..0:
+      for x in p.x-1..p.x+1:
+        for z in p.z-1..p.z+1:
+          let name = task.tidyBlocks.getOrDefault((x,p.y+h,z))
+          if name in ["ladder","rail","powered_rail","dirt_path","chest","barrel"] or
+              name.endsWith("_stairs") or name.endsWith("_sign") or
+              name.endsWith("_door") or name.endsWith("_slab"): return
+    var h = if j == 0: 0 else: -1
+    while h >= -4 and tile(0,j,h) in ["","snow"]:
+      let cell = pos(0,j,h)
+      if task.tidyLight.getOrDefault(cell,-1) < 8: return
+      # The footprint must terminate against a bank, not span a through lane.
+      if h <= -2 and j != 0 and not ground(tile(0,2*j,h)) and
+          not (h == -2 and ground(tile(0,2*j,h-1))): return
+      pending.add cell
+      dec h
+    for k in h-2..h:
+      if not ground(tile(0,j,k)): return
+  for cell in pending:
+    task.siteBlocks[cell] = "cobblestone"
+    task.roadCells.add cell
+
+proc planPortalEdges(task: var BotTask) =
+  ## Look only below an observed post adjoining the bottom layer of portal cells.
+  for p,name in task.tidyBlocks:
+    if name != "obsidian": continue
+    for (dx,dz) in Directions:
+      if task.tidyBlocks.getOrDefault((p.x+dx,p.y,p.z+dz)) != "nether_portal": continue
+      task.portalApron((p.x,p.y-1,p.z),dx,dz)
+
 proc planFootings*(task: var BotTask) =
   ## Work only from confirmed full footing to confirmed wall. Keep darkness,
   ## marked access, obstructed cuts and unknown subfloor out of the fill list.
@@ -62,6 +114,7 @@ proc planFootings*(task: var BotTask) =
   task.roadCells.setLen(0)
   task.siteBlocks.clear()
   task.roadIdx = 0
+  task.planPortalEdges()
   for x in c.x-r..c.x+r:
     for z in c.z-r..c.z+r:
       if task.mineAccess(x,z) or task.tidyBlocks.protected(x,c.y,z): continue

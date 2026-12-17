@@ -74,3 +74,34 @@ block deepslate:
   t.planFootings()
   doAssert t.roadCells.len == 4
   doAssert t.siteBlocks[(-18,65,-345)] == "cobbled_deepslate"
+
+block portalCorner:
+  for scenario in 0..7:
+    var t = BotTask(kind: tkTidyBase, tidyCenter: (-15,72,22), tidyRadius: 5)
+    for x in -17.. -14:
+      for y in 73..75:
+        t.tidyBlocks[(x,y,23)] = if x in [-17,-14]: "obsidian" else: "nether_portal"
+      if x < -14:
+        t.tidyBlocks[(x,72,23)] = if x == -17: "cobblestone" else: "obsidian"
+        for z in 22..24: t.tidyBlocks[(x,71,z)] = "cobblestone"
+    for z in 22..24:
+      let bottom = 67+z-22
+      for y in bottom-2..bottom: t.tidyBlocks[(-14,y,z)] = "stone"
+      for y in bottom+1..72: t.tidyLight[(-14,y,z)] = 10
+    for y in 68..70: t.tidyBlocks[(-14,y,21)] = "dirt"
+    t.tidyBlocks[(-14,70,25)] = "grass_block"
+    case scenario
+    of 1: t.tidyBlocks.del((-16,74,23))
+    of 2: t.tidyBlocks[(-14,71,22)] = "chest"
+    of 3: t.tidyMines.add (-12,69,23)
+    of 4: t.tidyBlocks.del((-14,68,21))
+    of 5: t.tidyBlocks[(-14,68,22)] = "ladder"
+    of 6: t.tidyLight[(-14,68,22)] = 0
+    of 7: t.tidyBlocks.del((-14,66,23))
+    else: discard
+    t.planFootings()
+    if scenario == 0:
+      doAssert t.roadCells.len == 10
+      doAssert t.roadCells[0] == (-14,68,22)
+      doAssert t.roadCells[^1] == (-14,72,23)
+    else: doAssert t.roadCells.len == 0
