@@ -1,7 +1,7 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
   std/[options, strutils, tables],
-  bot/[build_checks, builder, types]
+  bot/[build_checks, builder, restoration, types]
 
 proc start(): BotTask =
   ## Plan a minimal doorway with one missing roof block and a step in a second chunk.
@@ -112,3 +112,29 @@ block shallowCrossing:
   var move: ActorInput
   t.stepEntry(ActorView(onGround:true,x:1.5,y:0.5,z:1.22),move,q)
   doAssert t.entryLeg == 1 and not move.jump and not t.finished
+
+block storageWindows:
+  # The six original slits must be checked even when all chests are present.
+  let supplies = ActorView(inventory: @[InvItem(item: "oak_fence", count: 6)])
+  for facing in 0..3:
+    var hall: BotTask
+    doAssert hall.restoreBuilding(supplies, (0,0,0), "stone_storage_hall",
+      "oak", "cobblestone", "", facing)
+    var
+      rows: seq[string]
+      windows: seq[BlockPos]
+      chests = 0
+    for c in hall.buildPlan:
+      if c.item == "oak_fence":
+        windows.add (c.dx,c.dy,c.dz)
+        continue
+      if c.item == "chest": inc chests
+      rows.add $c.dx & "," & $c.dy & "," & $c.dz & "," & c.item
+      if c.item == "oak_door": rows.add $c.dx & ",2," & $c.dz & ",oak_door"
+    doAssert chests == 12 and windows.len == 6
+    if facing == 0:
+      for p in [(0,2,3),(0,2,5),(8,2,3),(8,2,5),(3,2,8),(5,2,8)]: doAssert p in windows
+    for tile in hall.buildTiles:
+      hall.reviewReply(supplies, if tile == (0,0,0): rows.join(";") else: "")
+    doAssert hall.buildPhase == bsPlaceWalk and hall.blueprint.cells.len == 6
+    for cell in hall.blueprint.cells: doAssert cell.item == "oak_fence"

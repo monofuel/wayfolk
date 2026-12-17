@@ -341,8 +341,8 @@ proc pastureBlueprint*(wood = "oak"): Blueprint =
   result.sortBlueprint()
 
 proc stoneStorageHallBlueprint*(wood = "spruce"): Blueprint =
-  ## Build a 9x6x9 fireproof, zombie-proof stone-brick storage vault with cobblestone buttresses,
-  ## double doors, arrow-slit windows, 12 organized chests (6 double chests), crafting table,
+  ## Build a 9x6x9 stone storage hall with a single door, barred windows,
+  ## 12 organized chests (6 double chests), crafting table,
   ## furnace, crenellated roof battlements, and full interior + roof torch lighting.
   let door = wood & "_door"
   result = Blueprint(name: "stone_storage_hall", width: 9, height: 6, depth: 9)
@@ -351,15 +351,16 @@ proc stoneStorageHallBlueprint*(wood = "spruce"): Blueprint =
     for dz in 0..8:
       let rim = dx == 0 or dx == 8 or dz == 0 or dz == 8
       result.addCell(dx, 0, dz, if rim: "cobblestone" else: "stone_bricks")
-  # Walls (dy = 1..3): stone_bricks with cobblestone corner pillars, 2-wide door archway, and 1-wide arrow slits
+  # Walls (dy = 1..3): stone_bricks with cobblestone corner pillars, single door archway, and fenced openings
   for dy in 1..3:
     for dx in 0..8:
       for dz in 0..8:
         let edge = dx == 0 or dx == 8 or dz == 0 or dz == 8
         if not edge: continue
         if dz == 0 and dx in [4] and dy in 1..2: continue # zombie-proof single front doorway
-        if dy == 2 and (dx == 0 or dx == 8) and dz in [3, 5]: continue # narrow side arrow slits
-        if dy == 2 and dz == 8 and dx in [3, 5]: continue # narrow back arrow slits
+        if dy == 2 and ((dx in [0, 8] and dz in [3, 5]) or (dz == 8 and dx in [3, 5])):
+          result.addCell(dx, dy, dz, wood & "_fence")
+          continue
         let corner = (dx == 0 or dx == 8) and (dz == 0 or dz == 8)
         result.addCell(dx, dy, dz, if corner: "cobblestone" else: "stone_bricks")
   # Solid fireproof stone_bricks roof deck (dy = 4)
