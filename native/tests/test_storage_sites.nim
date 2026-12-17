@@ -20,7 +20,7 @@ block overlooked:
   doAssert task.upkeepPhase == ukReadLabels
   task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[{"item":"stone"}]}""")
   task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[]}""")
-  doAssert task.chests[0].labels.len == 0 and task.upkeepPhase == ukScanOpenDoors
+  doAssert task.chests[0].labels.len == 0 and task.upkeepPhase == ukStorageRoom
   task.candidateIdx = 0
   doAssert task.inheritPeerLabel("""{"ok":true,"containerSlots":54,"block":"chest","items":[],"chestPeer":{"x":0,"y":65,"z":0}}""")
   doAssert task.chests[0].labels == @["Dropoff"]
@@ -74,20 +74,29 @@ block inaccessible:
   var task: BotTask
   task.startBaseUpkeep(view)
   task.handleUpkeepReply(view,"craftIngredients","""{"ok":true,"chests":[{"x":1,"y":65,"z":2,"items":{"stone":1200}}]}""")
-  task.handleUpkeepReply(view,"chestDestinations","""{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":[]},{"x":1,"y":65,"z":2,"labels":[]}]}""")
+  task.handleUpkeepReply(view,"chestDestinations","""{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":[]},{"x":1,"y":65,"z":2,"labels":["Ore & Stone"]},{"x":-1,"y":65,"z":2,"labels":["Dropoff"]}]}""")
   task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[{"item":"stone"}]}""")
   task.handleUpkeepReply(view,"inspect","""{"ok":true,"block":"chest"}""")
-  doAssert task.chests.len == 1 and task.chests[0].items["stone"] == 1200
+  task.handleUpkeepReply(view,"inspect","""{"ok":true,"containerSlots":27,"block":"chest","items":[]}""")
+  doAssert task.chests.len == 2 and task.chests[0].items["stone"] == 1200
+  var
+    b = room()
+    rows: seq[string]
+  b[(1,65,2)] = "chest"
+  b[(-1,65,2)] = "chest"
+  b[(3,65,2)] = "chest"
+  b[(-1,65,0)] = "chest"
+  task.chests.add ChestInfo(pos:(3,65,2),labels: @["Wood"])
+  task.chests.add ChestInfo(pos:(-1,65,0))
+  for k,name in b: rows.add &"{k.x},{k.y},{k.z},{name}"
+  task.handleUpkeepReply(view,"region",rows.join(";"))
+  doAssert task.upkeepPhase == ukScanOpenDoors and task.chests.len == 2
+  doAssert task.chests[0].pos == (1,65,2) and task.chests[1].pos == (-1,65,2)
 
   let worker = ActorView(x: 0.5,y: 64,z: 0.5, inventory: @[InvItem(item: "chest",count: 1)])
   task.handleUpkeepReply(worker,"findDarkSpots","{}")
   task.handleUpkeepReply(worker,"survival","{}")
   doAssert task.upkeepPhase == ukScanExpand
-  var
-    b = room()
-    rows: seq[string]
-  b[(1,65,2)] = "chest"
-  for k,name in b: rows.add &"{k.x},{k.y},{k.z},{name}"
   task.handleUpkeepReply(worker,"region",rows.join(";"))
   doAssert task.upkeepPhase == ukWalkExpand and b.safeSite(task.targetPos)
   var

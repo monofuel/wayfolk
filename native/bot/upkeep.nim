@@ -1,7 +1,7 @@
 ## Efficient autonomous base upkeep skill in Nim (#8).
 ## Performs a batched base inspection across ordinary loaded chests (zero permissions):
 ##   1. Empties any chest labeled "Dropoff" by sorting items into matching labeled chests.
-##   2. Auto-crafts/withdraws wooden signs and labels unlabeled chests by dominant item category.
+##   2. Labels its own new expansion from the full chest’s category.
 ##   3. Expands nearly full chests by placing an adjacent chest.
 ##   4. Replenishes low pickaxe stock when supplies exist.
 ##   5. Assembles & equips a baseline combat kit (sword, offhand shield, iron armor, food, torches)
@@ -121,13 +121,6 @@ proc isDropoffChest(c: ChestInfo): bool =
       return true
   false
 
-proc hasAdjacentLabel(chests: seq[ChestInfo], pos: BlockPos): bool =
-  ## Return true if this chest or its double-chest partner already has a sign label.
-  for c in chests:
-    if c.labels.len > 0 and c.pos == pos:
-      return true
-  false
-
 proc labelMatchesCategory(labels: seq[string], cat: string): bool =
   ## Return true when any chest sign label matches the target storage category.
   let catLow = cat.toLowerAscii()
@@ -243,7 +236,7 @@ proc finishUpkeep(task: var BotTask) =
   if task.upkeepDoneNotes.len > 0:
     task.message = "Base upkeep done: " & task.upkeepDoneNotes.join("; ") & "."
   else:
-    task.message = "Checked base storage, tools, doors, and labels—everything looks in good shape."
+    task.message = "Checked the shared room. No changes made."
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
@@ -299,32 +292,14 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         task.upkeepPhase = ukWalkDropoff
         return
 
-  # 2. Label unlabeled chests (designating a "Dropoff" inbox first when >=3 chests exist and none is Dropoff).
-  var hasAnyDropoff = false
-  for c in task.chests:
-    if isDropoffChest(c):
-      hasAnyDropoff = true
-      break
+  # Only an expansion placed during this pass can enter the room list unlabelled.
+  let unlabeledCat = task.upkeepLabel
   var unlabeledIdx = -1
-  var unlabeledCat = ""
-  if not hasAnyDropoff and task.chests.len >= 3 and task.skippedTrees.len == 0:
-    for i in 0 ..< task.chests.len:
-      let p = task.chests[i].pos
-      if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
-      if task.chests[i].items.len == 0:
+  if unlabeledCat != "":
+    for i,c in task.chests:
+      if c.labels.len == 0 and c.pos notin task.skippedTrees:
         unlabeledIdx = i
-        unlabeledCat = "Dropoff"
         break
-  if unlabeledIdx < 0:
-    for i in 0 ..< task.chests.len:
-      let p = task.chests[i].pos
-      if hasAdjacentLabel(task.chests, p) or p in task.skippedTrees: continue
-      let cat = inferChestCategory(task.chests[i].items)
-      if cat == "": continue
-      unlabeledIdx = i
-      unlabeledCat = cat
-      break
-
   if unlabeledIdx >= 0:
     var carriedSign = ""
     for entry in view.inventory:
@@ -336,7 +311,6 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       task.skippedTrees.add p
       task.targetChest = some(p)
       task.targetItem = carriedSign
-      task.upkeepLabel = unlabeledCat
       task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
       task.status = &"labeling chest at {p.x}, {p.y}, {p.z} as {unlabeledCat}"
       task.upkeepPhase = ukChestFace
@@ -1019,7 +993,27 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       for i in countdown(task.chests.high,0):
         if task.chests[i].pos in task.skippedTrees:
           task.chests.delete(i)
-      task.upkeepPhase = ukScanOpenDoors
+      var found = false
+      for c in task.chests:
+        if not c.isDropoffChest: continue
+        if found:
+          task.finished = true
+          task.message = "Multiple Dropoffs. I left storage alone."
+          return
+        task.targetPos = c.pos
+        found = true
+      if not found:
+        task.finished = true
+        task.message = "No verified Dropoff. I left storage alone."
+        return
+      task.upkeepPhase = ukStorageRoom
+
+  of ukStorageRoom:
+    if kind != "region" or not task.sharedRows(reply):
+      task.finished = true
+      task.message = "Could not verify the shared storage room. I left storage alone."
+      return
+    task.upkeepPhase = ukScanOpenDoors
 
   of ukScanOpenDoors:
     task.upkeepOpenDoors.setLen(0)
@@ -1293,6 +1287,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       let sIdx = task.skippedTrees.find(task.targetPos)
       if sIdx >= 0:
         task.skippedTrees.delete(sIdx)
+      for c in task.chests:
+        if some(c.pos) == task.targetChest: task.upkeepLabel = inferChestCategory(c.items)
       task.chests.add ChestInfo(pos: task.targetPos, items: initTable[string, int](), labels: @[])
       task.upkeepStashSkipped.setLen(0)
     planUpkeepStep(task, view)
@@ -1307,7 +1303,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.labelOnly:
       planUpkeepStep(task, view)
       return
-    finishUpkeep(task)
+    task.finished = true
+    task.ok = false
+    task.message = "Upkeep timed out before I could verify the room."
     return
   if task.waitingQueryId != 0: return
   if view.headInWater:
@@ -1323,6 +1321,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       outQuery = some(BotQueryReq(kind: "inspect", payload: $(%*{"x":p.x,"y":p.y,"z":p.z})))
     else:
       outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}"))
+
+  of ukStorageRoom:
+    outQuery = some(storageScan(task.targetPos))
 
   of ukScanOpenDoors:
     outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: 16))

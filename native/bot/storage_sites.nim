@@ -123,6 +123,50 @@ proc structural(name: string): bool =
   name in Support or name.endsWith("_planks") or name.endsWith("_log") or
     name.endsWith("_bricks") or name == "glass"
 
+proc sharedRows*(task: var BotTask, reply: string): bool =
+  ## Keep only marked chests opening onto the same covered aisle as the Dropoff.
+  ## A nearby building, an unmarked box or a chest across a wall is independent.
+  let inbox = task.targetPos
+  var
+    blocks: Terrain
+    aisle = @[inbox]
+    rows: seq[BlockPos]
+    door = false
+    index = 0
+  try:
+    for entry in reply.split(';'):
+      let parts = entry.split(',')
+      if parts.len != 4: return false
+      blocks[(parseInt(parts[0]),parseInt(parts[1]),parseInt(parts[2]))] = parts[3]
+  except ValueError:
+    return false
+  if blocks.getOrDefault(inbox) != "chest": return false
+  while index < aisle.len:
+    let a = aisle[index]
+    inc index
+    for (dx,dz) in Cardinal:
+      let
+        p: BlockPos = (a.x+dx,a.y,a.z+dz)
+        low = blocks.getOrDefault(p)
+        high = blocks.getOrDefault((p.x,p.y+1,p.z))
+      if low == "chest":
+        if a != inbox and high == "" and p notin rows: rows.add p
+        continue
+      if low.endsWith("_door") and high == low:
+        if a != inbox: door = true
+        continue
+      if p in aisle or high != "": continue
+      if low notin ["","torch","wall_torch","snow"] and not low.endsWith("_sign"): continue
+      if blocks.getOrDefault((p.x,p.y-1,p.z)) == "": return false
+      if not (structural(blocks.getOrDefault((p.x,p.y+3,p.z))) or
+          structural(blocks.getOrDefault((p.x,p.y+4,p.z)))): return false
+      aisle.add p
+  if not door or inbox notin rows: return false
+  for i in countdown(task.chests.high,0):
+    let c = task.chests[i]
+    if c.labels.len == 0 or c.pos notin rows: task.chests.delete(i)
+  task.chests.len >= 2
+
 proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool, storage: seq[ChestInfo]): bool =
   ## Walk from the opening side to a door after treating the new chest as solid.
   ## Reject open faces, a missing ceiling, unlit rooms and blind corners.

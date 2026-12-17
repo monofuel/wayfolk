@@ -207,18 +207,12 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
           if d > 48.0: continue
-          var bonus = 0.0
-          if c{"labels"} != nil and c["labels"].kind == JArray:
-            for l in c["labels"]:
-              let low = l.getStr().toLowerAscii()
-              if "food" in low or "crop" in low or "farm" in low or "seed" in low:
-                bonus = min(bonus, -80.0)
-              elif "wood" in low or "ore" in low or "stone" in low or "vault" in low or "tool" in low or "gear" in low:
-                bonus = max(bonus, 90.0)
-              elif "dropoff" in low or "drop off" in low:
-                bonus = max(bonus, 30.0)
-          if d + bonus < bestScore:
-            bestScore = d + bonus
+          var food = false
+          if not c{"labels"}.isNil and c["labels"].kind == JArray:
+            for label in c["labels"]:
+              if label.getStr.toLowerAscii in ["food & crops","food & seeds"]: food = true
+          if food and d < bestScore:
+            bestScore = d
             best = some(p)
     except CatchableError:
       discard
