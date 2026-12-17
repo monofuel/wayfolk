@@ -86,6 +86,7 @@ local partyWarnTick = -999
 local idleTaskActive = false
 local idleStockQueryId = nil
 local idleDecisionKey = nil
+local idleBuildings = {}
 local idleDecisionSentTick = -9999
 local idleLastActivityTick = nil
 local botSpawnTick = nil
@@ -1170,6 +1171,7 @@ local function startIdleDecision(stock)
   local actor = (lastSpeaker and lastSpeaker.actor) or ""
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
+  idleBuildings = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
   local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true }
@@ -1240,6 +1242,7 @@ local function startIdleDecision(stock)
           if not idleBuildReady(bopts[i], cobbleTotal + stoneBricksTotal, logs, planks) then table.remove(bopts, i) end
         end
         if #bopts > 0 then
+          for _, kind in ipairs(bopts) do idleBuildings[kind] = true end
           offered[name] = "Expand the base with a real survival structure on clear ground: " .. table.concat(bopts, ", ") .. ". Set building to the kind."
           offeredNonRest = offeredNonRest + 1
         end
@@ -2223,6 +2226,12 @@ function on_goal(key, choice, args)
   local queued = bot.queued() or {}
   if busy or #queued > 0 or me.nonOverworld or not getIdleCfg().enabled then
     return
+  end
+  -- A model can name a building outside the offered list. Fall through
+  -- without putting eligible builds on cooldown for that suggestion.
+  if choice == "build_building" then
+    local kind = tostring(args and (args.building or args.name) or ""):lower():gsub("%s+", "_")
+    if not idleBuildings[kind] or idleBuilt(kind) then choice = nil end
   end
   if choice and choice ~= "" then
     dispatchIdleChoice(choice, args or {})

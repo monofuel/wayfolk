@@ -92,6 +92,7 @@ bot = {
   eat_food = function(pref) rec("eat_food", pref) end
 }
 
+log = function() end
 _TEST_RECORDED = recorded
 _TEST_CLEAR = function()
   for i = #recorded, 1, -1 do recorded[i] = nil end
@@ -160,7 +161,6 @@ players = {}
 me.y = 32
 memory.set("idle", {enabled=true, home={x=0,y=71,z=10}})
 query = {survival=function() end}
-log = function() end
 bot.mine_resource = function() error("unexpected mining") end
 bot.escape_pit = function() error("unexpected pit excavation") end
 blocks.world_solid = function(x,y,z) return x == -1 and y == 32 and z == 0 end
@@ -228,8 +228,15 @@ proc main() =
   let policyErr = L.load(policySrc & """
 
 memory.set("built_landmarks", {{kind="stone_storage_hall"}})
-local choice, args = pickFallbackIdle({cobblestone=96,oak_log=12})
-assert(choice == "build_building" and args.building == "watchtower")
+idleLastStock = {cobblestone=96,oak_log=12}
+idleDecisionKey = "agent:idle:test"
+bot.queued = function() return {} end
+on_goal(idleDecisionKey, "build_building", {building="enchanting_building"})
+local job = _TEST_RECORDED[#_TEST_RECORDED]
+assert(job.fn == "build" and job.args[1] == "watchtower")
+idleLastStock, idleTaskActive, idleCurrentChoice = {}, false, nil
+memory.set("idle", nil)
+_TEST_CLEAR()
 for _, kind in ipairs({"pasture","large_house"}) do
   assert(not idleBuildReady(kind,96,12,0) and idleBuildReady(kind,96,12,16))
 end

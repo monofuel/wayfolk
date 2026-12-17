@@ -111,6 +111,12 @@ block bed:
   doAssert not b.safeSite(p,pair)
   b[(1,65,1)] = "chest"
   doAssert b.safeSite(p,pair)
+  b[(0,63,-2)] = "dirt_path"
+  doAssert b.safeSite(p,pair) # Lower street beyond the backing wall.
+  b[(0,63,2)] = "dirt_path"
+  doAssert not b.safeSite(p,pair)
+  b.del((0,63,2))
+  b.del((0,63,-2))
   doAssert not b.safeSite(p,@[ChestInfo(pos:(1,65,0))])
   doAssert BotTask().storageSite(p,"error: unloaded").isNone
 
@@ -150,6 +156,10 @@ block inaccessible:
   crowded.handleUpkeepReply(worker,"region","error: unavailable")
   doAssert crowded.expansionSource.isNone
   doAssert findSortDestination(crowded.chests,(-1,65,2),"stone",crowded.skippedTrees) == some((1,65,2))
+  var unsignedBay = task
+  unsignedBay.handleUpkeepReply(worker,"region",rows.join(";"))
+  doAssert unsignedBay.upkeepPhase != ukWalkExpand
+  worker.inventory.add InvItem(item: "oak_sign", count: 1)
   task.handleUpkeepReply(worker,"region",rows.join(";"))
   doAssert task.upkeepPhase == ukWalkExpand and b.safeSite(task.targetPos)
   doAssert task.targetPos == (1,65,0) and task.labelFacing == "west"

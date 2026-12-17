@@ -295,15 +295,19 @@ proc bayFacing(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): string =
   let floor = at(0,-1,0)
   if floor notin Support and not floor.endsWith("_planks"): return ""
   if at(0,0,0) != "" or at(0,1,0) != "": return ""
+  var lowerPaths: seq[(int,int)]
   for dx in -4..4:
     for dz in -4..4:
       for dy in -4..3:
         let name = at(dx,dy,dz)
         if name in ["wheat","carrots","potatoes","beetroots","farmland","water",
             "sugar_cane","pumpkin_stem","melon_stem","nether_portal","ladder"]: return ""
-        if max(abs(dx),abs(dz)) <= 2 and (name.endsWith("_door") or
-            name.endsWith("_stairs") or name.endsWith("_slab") or name.endsWith("rail") or
-            name in ["dirt_path","obsidian"]): return ""
+        if max(abs(dx),abs(dz)) <= 2:
+          if name.endsWith("_door") or name.endsWith("_stairs") or name.endsWith("_slab") or
+              name.endsWith("rail") or name == "obsidian": return ""
+          if name == "dirt_path":
+            if dy >= -1 or storage.len == 0: return ""
+            lowerPaths.add (dx,dz)
   for (dx,dz) in Cardinal:
     if at(dx,0,dz) in ["trapped_chest","barrel"]: return ""
     if at(dx,0,dz) != "chest": continue
@@ -319,6 +323,12 @@ proc bayFacing(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): string =
     let wall = at(dx,0,dz)
     if not (wall == "cobblestone" or wall.endsWith("_planks") or wall.endsWith("_bricks") or wall.endsWith("_log")): continue
     if at(dx,1,dz) != wall: continue
+    # A lower street beyond the backing wall cannot intersect the indoor aisle.
+    var outside = true
+    for (x,z) in lowerPaths:
+      if x*dx + z*dz != 2 or not structural(at(x-dx,0,z-dz)) or
+          not structural(at(x-dx,-1,z-dz)): outside = false
+    if not outside: continue
     if at(-2*dx,0,-2*dz) != "" or at(-2*dx,1,-2*dz) != "" or
         not structural(at(-2*dx,-1,-2*dz)): continue
     if at(-dx,0,-dz) == "" and at(-dx,1,-dz) == "" and at(-dx,-1,-dz) == floor:
