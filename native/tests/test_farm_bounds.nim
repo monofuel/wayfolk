@@ -239,3 +239,15 @@ block crossed:
     t.handleFarmReply(farmer,"region",damaged)
     if known: doAssert t.farmPhase == fmReturnCell and t.farmCropPos.get == (1,64,1)
     else: doAssert t.finished and t.ok
+
+  # The Softmax corner lost wheat but retained hydrated farmland. No hoe needed.
+  let bare = damaged.replace("1,63,1,grass_block","1,63,1,farmland")
+  let nearby = ActorView(x:1.5,y:64,z:2.5,inventory: @[InvItem(item:"wheat_seeds",count:1)])
+  for known in [false,true]:
+    t = BotTask(kind:tkTendCrops,roadCenter:(0,64,0),farmChecking:true)
+    t.surveyRim(bare)
+    if known: t.priorWheat = @[(1,64,1)]
+    t.farmPhase = fmAudit
+    t.handleFarmReply(nearby,"region",bare)
+    if known: doAssert t.farmPhase == fmReplant and t.farmCropPos.get == (1,64,1)
+    else: doAssert t.finished and t.ok

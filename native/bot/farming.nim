@@ -189,22 +189,25 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.message = "Could not verify the irrigated bed after harvest."
       return
     # A separate trip to bed or storage can trample wheat between watches.
-    # Restore only the exact former crop over exposed dirt on the same plot.
+    # A missing plant can leave the tilled block intact. Require the same
+    # evidence of the former plant whether or not the soil needs a hoe.
     var expected = task.farmSurveyBlocks
     for p in task.priorWheat:
       let soil: BlockPos = (p.x,p.y-1,p.z)
       if task.farmSurveyBlocks.getOrDefault(p) == "" and
-          task.farmSurveyBlocks.getOrDefault(soil) in ["dirt","grass_block"]:
+          task.farmSurveyBlocks.getOrDefault(soil) in ["dirt","grass_block","farmland"]:
         expected[p] = "wheat"
     for p,crop in expected:
       if p.y != c.y or not c.inPlot(p) or crop notin ["wheat","potatoes","carrots","beetroots"]: continue
       if current.farmSurveyBlocks.getOrDefault(p) == crop: continue
       let soil: BlockPos = (p.x,p.y-1,p.z)
+      let substrate = current.farmSurveyBlocks.getOrDefault(soil)
       if view.players.len > 0 or task.farmRestored >= 4 or
           current.farmSurveyBlocks.getOrDefault(p) != "" or
-          current.farmSurveyBlocks.getOrDefault(soil) notin ["dirt","grass_block"] or
+          substrate notin ["dirt","grass_block","farmland"] or
           (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland") or
-          not current.farmSurveyBlocks.plantingSupport(p) or view.findCarriedHoe() < 0 or
+          not current.farmSurveyBlocks.plantingSupport(p) or
+          (substrate != "farmland" and view.findCarriedHoe() < 0) or
           view.countCarried(seedForCrop(crop)) == 0:
         task.finished = true
         task.message = &"Crop missing at {p}. Could not safely replant."
@@ -214,7 +217,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmSeedItem = seedForCrop(crop)
       task.nav = initNav(p.x.float64+0.5,p.y.float64,p.z.float64+0.5,2.5)
       task.farmPhase = if dist3(view.x,view.y,view.z,p.x.float64+0.5,p.y.float64,p.z.float64+0.5) <= 3.0:
-          fmTillLevel
+          (if substrate == "farmland": fmReplant else: fmTillLevel)
         else: fmReturnCell
       return
     finishFarming(task,view,task.farmDepositCount>0)
