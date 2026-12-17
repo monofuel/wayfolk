@@ -848,6 +848,11 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   else:
     discard
 
+proc aligned(view: ActorView, input: ActorInput, pos: BlockPos): bool =
+  ## The ray belongs to the previous actor tick. Never swing through a turn.
+  view.hasLook and view.look == pos and abs(input.pitch-view.pitch) < 0.1 and
+    abs(input.yaw-view.yaw) < 0.1
+
 proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Step road or farm-plot construction by one game tick.
@@ -977,7 +982,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let g = task.farmGrassCandidates[task.farmGrassIdx]
     aimAt(view, g.x.float64 + 0.5, g.y.float64 + 0.35, g.z.float64 + 0.5, input)
     if task.pickupTicks <= 5:
-      input.mine = view.hasLook and view.look == g and view.lookBlock == "grass"
+      input.mine = view.aligned(input,g) and view.lookBlock == "grass"
     else:
       inc task.farmGrassIdx
       if totalCarriedSeeds(view) >= 64 or task.farmGrassTicks >= 360 or task.farmGrassIdx >= task.farmGrassCandidates.len:
@@ -1029,15 +1034,16 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     elif sh >= 0 and view.selectedSlot != sh:
       input.selectSlot = sh.int8
-    aimAt(view, c.x.float64 + 0.5, farmY.float64 + 0.5, c.z.float64 + 0.5, input)
+    # From three blocks back the center ray hits the lip of the preceding tile.
+    aimAt(view, c.x.float64 + 0.5, farmY.float64 + 0.98, c.z.float64 + 0.5, input)
     inc task.farmCenterDigTicks
     if task.farmCenterDigTicks > 100:
       task.finished = true
       task.ok = false
       task.message = &"Couldn't reach the irrigation tile at {c}."
-    elif view.hasLook and view.look == task.targetPos and view.lookBlock in ["grass_block","dirt"]:
+    elif view.aligned(input,task.targetPos) and view.lookBlock in ["grass_block","dirt"]:
       input.mine = true
-    else:
+    elif task.farmCenterDigTicks mod 5 == 0:
       task.roadPhase = rdDigCenter
 
   of rdPourWater:
@@ -1081,8 +1087,8 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     elif sh >= 0 and view.selectedSlot != sh:
       input.selectSlot = sh.int8
-    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    input.mine = view.hasLook and view.look == p and isGroundDirt(view.lookBlock)
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.98, p.z.float64 + 0.5, input)
+    input.mine = view.aligned(input,p) and isGroundDirt(view.lookBlock)
     inc task.chopTicks
     let cleared = view.hasLook and (
       (view.look == p and isAirOrPlant(view.lookBlock)) or

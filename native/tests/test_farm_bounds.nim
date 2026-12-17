@@ -64,7 +64,13 @@ for pos in [(0,62,0),(1,63,0),(0,63,0)]:
   t = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadPhase:rdCutBasin,roadCenter:(0,64,0),
     targetPos:(0,63,0),deadlineTick:100)
   input = ActorInput()
-  t.stepRoadOrFarm(ActorView(x:2.0,y:64.0,hasLook:true,look:pos,lookBlock:"dirt"),input,q)
+  var actor = ActorView(x:3.5,y:64.0,z:0.5,hasLook:true,look:pos,lookBlock:"dirt")
+  t.stepRoadOrFarm(actor,input,q)
+  doAssert not input.mine
+  doAssert input.pitch > 27 and input.pitch < 30
+  actor.yaw = input.yaw
+  actor.pitch = input.pitch
+  t.stepRoadOrFarm(actor,input,q)
   doAssert input.mine == (pos == (0,63,0))
 
 let pond = basin.replace("0,62,0,dirt","0,62,0,water")
