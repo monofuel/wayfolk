@@ -199,7 +199,9 @@ memory.set("idle", {enabled=true,home={x=90,y=71,z=0}})
 tick = tick + 120
 update()
 assert(not rescued)
+me.y, me.onGround, me.inPit = 33.2, false, false
 on_task_done("tkGoto", false, "blocked")
+me.y, me.onGround, me.inPit = 32, true, true
 tick = tick + 120
 update()
 assert(rescued)

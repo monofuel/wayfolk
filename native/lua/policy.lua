@@ -79,7 +79,7 @@ local waterEscapeCooldownTick = -999
 local waterEscapeAttempts = 0
 local waterEscapeLastX, waterEscapeLastZ = nil, nil
 local undergroundEscapeCooldownTick = -999
-local failedPitReturn
+local failedPitReturn, pitWalkStart
 local partyWarnTick = -999
 
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
@@ -2255,8 +2255,14 @@ function on_task_done(kind, ok, message)
   if idleTaskActive then
     local finishedChoice = idleCurrentChoice
     if kind == "tkGoto" and finishedChoice == "return_home" then
-      failedPitReturn = not ok and me.inPit and
-        {x=math.floor(me.x), y=math.floor(me.y), z=math.floor(me.z), tick=tick} or nil
+      -- The navigator can fail mid-jump. Recheck the original grounded
+      -- cell in update before attempting an emergency step.
+      failedPitReturn = not ok and pitWalkStart or nil
+      pitWalkStart = nil
+      if failedPitReturn then
+        failedPitReturn.tick = tick
+        return
+      end
     end
     idleTaskActive = false
     idleCurrentChoice = nil
@@ -2700,6 +2706,7 @@ function update()
       end
       idleTaskActive = true
       idleCurrentChoice = "return_home"
+      pitWalkStart = me.inPit and away and {x=bx, y=by, z=bz} or nil
       bot.goto_pos(tx, ty, tz, radius)
       return
     end
