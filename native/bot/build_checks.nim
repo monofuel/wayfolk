@@ -123,8 +123,12 @@ proc beginReview*(task: var BotTask) =
       let above: BlockPos = (p.x,p.y+1,p.z)
       includePoint(above)
       if task.entryDoor.item == "": task.entryDoor = cell
+      let d = entranceDir(task.buildFacing)
+      for side in -2..2:
+        for h in -2..0:
+          let edge: BlockPos = (p.x+d.dx-side*d.dz,p.y+h,p.z+d.dz+side*d.dx)
+          includePoint(edge)
       if task.restoring:
-        let d = entranceDir(task.buildFacing)
         for i in 1..2:
           for h in -4..2:
             let lane: BlockPos = (p.x+i*d.dx,p.y+h,p.z+i*d.dz)
@@ -162,6 +166,31 @@ proc entryPoint(task: BotTask, offset: int): BlockPos =
     p = task.world(task.entryDoor)
     d = entranceDir(task.buildFacing)
   (p.x+d.dx*offset,p.y,p.z+d.dz*offset)
+
+proc checkLanding(task: var BotTask) =
+  ## A straight crossing misses drops beside a raised landing. Stop at a
+  ## stair flight or barrier rather than judging the terrain beyond it.
+  let
+    p = task.entryPoint(1)
+    d = entranceDir(task.buildFacing)
+  template clear(b: string): bool =
+    b in ["", "air", "snow", "grass", "tall_grass", "torch", "wall_torch", "fern"]
+  let center = task.siteBlocks.getOrDefault((p.x,p.y-1,p.z))
+  if not ground(center) and not center.endsWith("_planks"): return
+  for side in [-1,1]:
+    for i in 1..2:
+      let
+        x = p.x-i*side*d.dz
+        z = p.z+i*side*d.dx
+        tile = task.siteBlocks.getOrDefault((x,p.y-1,z))
+      if not clear(task.siteBlocks.getOrDefault((x,p.y,z))) or
+          tile.endsWith("_stairs"): break
+      if clear(tile):
+        let below = task.siteBlocks.getOrDefault((x,p.y-2,z))
+        if clear(below):
+          task.stopBuild(&"Exposed landing edge at {x},{p.y-1},{z}. Keep the lower route clear.")
+          return
+        if not ground(below): break
 
 proc walkLeg(task: var BotTask, leg: int) =
   ## Visit the exterior, interior and exterior again via the same threshold.
@@ -345,6 +374,9 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if issue != "":
     task.stopBuild(issue)
     return
+  if task.entryDoor.item != "":
+    task.checkLanding()
+    if task.finished: return
   if task.buildingKind == "fishing_pier":
     let ec = entranceCenter(task.blueprint, task.buildFacing)
     task.entryDoor = BlueprintCell(dx:ec.dx,dy:1,dz:ec.dz)

@@ -34,18 +34,31 @@ var
   input: ActorInput
   q: Option[BotQueryReq]
 
+proc survey(t: var BotTask, wall, step: string, lower = "", endTile = "") =
+  ## The landing straddles the X, Y and Z survey boundaries.
+  for tile in t.buildTiles:
+    if t.finished: break
+    t.reviewReply(view, if tile == (0,0,0): wall elif tile == (0,0,-16): step
+      elif tile == (0,-16,-16): lower elif tile == (-16,-16,-16): "-1,-1,-1,torch" elif tile == (-16,0,-16): endTile else: "")
+
+block landing:
+  for edge in ["grass", "air", "cobblestone_slab"]:
+    var t = start()
+    t.survey(Wall,Step & ";0,0,-1," & edge & ";2,0,-1,cobblestone_slab;3,0,-1,oak_planks",
+      if edge == "grass": "" else: "0,-1,-1,grass_block")
+    doAssert t.finished and "Exposed landing edge" in t.message
+    doAssert (if edge == "grass": "0,0,-1" else: "-1,0,-1") in t.message
+
 block retry:
   var t = start()
   for i in 1..2:
-    t.reviewReply(view,Door)
-    t.reviewReply(view,Step)
+    t.survey(Door,Step)
     doAssert t.buildPhase == bsPlaceWalk and t.blueprint.cells.len == 1
     doAssert t.buildPlan.len == 3
     t.placeIdx = 1
     t.stepBuild(view,input,q,initTable[string,int32]())
     doAssert t.buildPhase == bsVerifyBuild
-  t.reviewReply(view,Wall)
-  t.reviewReply(view,"")
+  t.survey(Wall,"")
   doAssert t.finished and not t.ok and "cobblestone" in t.message
 
 block timeout:
@@ -58,15 +71,13 @@ block timeout:
 block bad:
   for reply in ["error: missing chunk","1,1,0,oak_door","1,1,0,chest",Door & ";1,3,0,stone"]:
     var t = start()
-    t.reviewReply(view,reply)
-    if not t.finished: t.reviewReply(view,Step)
+    t.survey(reply,Step)
     doAssert t.finished and not t.ok
 
 proc outside(): BotTask =
   ## Start the actual walk from an observed complete shell.
   result = start()
-  result.reviewReply(view,Wall)
-  result.reviewReply(view,Step)
+  result.survey(Wall,Step & ";0,0,-1,cobblestone_slab;2,0,-1,cobblestone_slab;3,0,-1,oak_planks",endTile = "-1,0,-1,oak_planks")
   result.stepEntry(view,input,q)
   doAssert result.buildPhase == bsOpenEntry
   doAssert "openDoor" in result.entryQuery().payload
@@ -197,8 +208,7 @@ block failedLowerCourse:
   t.placeRetries = 2
   t.handleBuildReply(view,"interact","""{"ok":false}""")
   doAssert t.buildPhase == bsVerifyBuild and t.placeIdx == 0
-  t.reviewReply(view,Door)
-  t.reviewReply(view,"")
+  t.survey(Door,"")
   doAssert t.finished and not t.ok and "cobblestone" in t.message
 
 block portalExit:
