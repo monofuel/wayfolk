@@ -40,6 +40,7 @@ final class PlacementInteraction {
             || !(replaces.equals("air") && current.isAir() || replaces.equals(blockId.getPath()) || replaces.equals(blockId.toString())))
             throw new IllegalArgumentException("the observed placement cell changed or is out of reach");
 
+        if (LoadedChests.reserved(level, hit.getBlockPos())) throw new IllegalArgumentException("storage unavailable");
         inventory.selected = slot;
         folk.gameMode.useItemOn(folk, level, stack, InteractionHand.MAIN_HAND, hit);
         folk.swing(InteractionHand.MAIN_HAND, true);
@@ -69,6 +70,11 @@ final class PlacementInteraction {
             throw new IllegalArgumentException("not a placeable block item: " + itemName);
         }
         if (matches(level.getBlockState(pos), blockItem)) return;
+        if (blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock) {
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                if (LoadedChests.reserved(level, pos.relative(side))) throw new IllegalArgumentException("storage unavailable");
+            }
+        }
         Inventory inv = folk.getInventory();
         int slot = -1;
         for (int i = 0; i < inv.items.size(); i++) {
@@ -139,7 +145,7 @@ final class PlacementInteraction {
                 // Clicking the top half of a door toggles it instead of placing
                 // the lintel. Use the adjacent jamb or roof as the support.
                 if (supportState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) continue;
-                if (!supportState.isAir()) {
+                if (!supportState.isAir() && !LoadedChests.reserved(level, support)) {
                     Direction face = dir.getOpposite();
                     net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
                         .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);

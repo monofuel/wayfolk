@@ -33,7 +33,6 @@ import net.minecraft.server.level.ServerEntity;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.LockCode;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BucketItem;
@@ -50,14 +49,9 @@ import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
-import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
-import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
-import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.ChestType;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -443,7 +437,7 @@ public class FolkPlayer extends ServerPlayer {
         } else {
             stopMining();
         }
-        if (actions.get(a + Bridge.ACTION_USE) != 0 && target != null) {
+        if (actions.get(a + Bridge.ACTION_USE) != 0 && target != null && !LoadedChests.reserved(serverLevel(), target.getBlockPos())) {
             gameMode.useItemOn(this, serverLevel(), getMainHandItem(), InteractionHand.MAIN_HAND, target);
             swing(InteractionHand.MAIN_HAND, true);
         }
@@ -474,6 +468,10 @@ public class FolkPlayer extends ServerPlayer {
     /** Keeps breaking the looked-at block with survival timing. */
     private void mine(BlockHitResult target) {
         BlockPos pos = target.getBlockPos();
+        if (LoadedChests.reserved(serverLevel(), pos)) {
+            stopMining();
+            return;
+        }
         if (!pos.equals(miningPos)) {
             stopMining();
             miningPos = pos;
@@ -511,22 +509,7 @@ public class FolkPlayer extends ServerPlayer {
 
     /** A loaded, unprotected container; never implicitly open loot or bypass a lock. */
     static Container containerAt(ServerLevel level, BlockPos pos) {
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null) return null;
-        var entity = chunk.getBlockEntity(pos);
-        if (!(entity instanceof Container container) || entity.isRemoved()
-            || entity instanceof BaseContainerBlockEntity base && protectedStorage(base)) return null;
-        BlockState state = chunk.getBlockState(pos);
-        if (state.getBlock() instanceof ChestBlock chest) {
-            if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
-                BlockPos peer = pos.relative(ChestBlock.getConnectedDirection(state));
-                LevelChunk other = loadedChunk(level, peer);
-                if (other == null || !(other.getBlockEntity(peer) instanceof ChestBlockEntity half)
-                    || half.isRemoved() || protectedStorage(half)) return null;
-            }
-            return ChestBlock.getContainer(chest, state, level, pos, false);
-        }
-        return container;
+        return LoadedChests.container(level, pos, false);
     }
 
     private boolean inReach(BlockPos pos) {
@@ -630,6 +613,7 @@ public class FolkPlayer extends ServerPlayer {
                     throw new IllegalArgumentException("interaction target is out of reach");
                 }
                 BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
+                if (LoadedChests.reserved(level, pos)) throw new IllegalArgumentException("storage unavailable");
                 switch (action) {
                     case "placeBlock" -> PlacementInteraction.placeSurvivalBlock(this,
                         level, pos, request.get("item").getAsString(),
@@ -810,7 +794,7 @@ public class FolkPlayer extends ServerPlayer {
                 var fuel=furnace.getItem(1);
                 result.addProperty("storedFuelTicks",Math.max(0,net.minecraftforge.common.ForgeHooks.getBurnTime(fuel,net.minecraft.world.item.crafting.RecipeType.SMELTING))*fuel.getCount());
             }
-            Container container = containerAt(level, pos);
+            Container container = LoadedChests.container(level, pos, kind.equals("inspect"));
             if (container != null) {
                 result.addProperty("containerSlots", container.getContainerSize());
                 // Vanilla only returns a CompoundContainer for a connected pair.
@@ -861,17 +845,6 @@ public class FolkPlayer extends ServerPlayer {
             result.addProperty("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
         return result.toString();
-    }
-
-    private static LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
-        return level.hasChunkAt(pos) ? level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) : null;
-    }
-
-    private static boolean protectedStorage(BaseContainerBlockEntity chest) {
-        // getItem() would generate unopened loot. Read the saved markers first,
-        // without opening a menu, emitting a lock error, or disclosing any NBT.
-        CompoundTag data = chest.saveWithoutMetadata();
-        return data.contains(RandomizableContainerBlockEntity.LOOT_TABLE_TAG) || !data.getString(LockCode.TAG_LOCK).isEmpty();
     }
 
     /** Vanilla digging tools, lowest tier first, checked against an observed block. */
