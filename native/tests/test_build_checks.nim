@@ -239,3 +239,12 @@ block wallOverStream:
   doAssert t.blueprint.cells[0].dy == -3 and t.buildPhase == bsSurveySite
   t.handleBuildReply(actor,"region",rows.join(";") & ";4,-1,1,ladder")
   doAssert t.finished and not t.ok and "ladder" in t.message
+
+block lakeBelowSurvey:
+  var t: BotTask
+  let actor = ActorView(y:71)
+  t.startBuild(actor,"large_house",none(int),none(int),none(int),"")
+  for x in [-1,1]:
+    for z in [-1,1]:
+      t.handleBuildReply(actor,"region",[$x,"70",$z,"stone"].join(","))
+  doAssert t.finished and not t.ok and "flat, clear spot" in t.message

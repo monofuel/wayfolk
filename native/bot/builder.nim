@@ -139,13 +139,12 @@ proc anchorCoords(task: BotTask, view: ActorView): BlockPos =
         return (floor(p.x).int, floor(p.y).int, floor(p.z).int)
   (floor(view.x).int, floor(view.y).int, floor(view.z).int)
 
-proc groundAt(blocks: Table[BlockPos, string], x, z, ay: int): int =
+proc groundAt(blocks: Table[BlockPos, string], x, z, ay: int): Option[int] =
   ## Find highest solid ground Y at (x, z) within [ay-4 .. ay+4].
-  result = ay - 1
   for y in countdown(ay + 4, ay - 4):
     let b = blocks.getOrDefault((x, y, z))
     if b != "" and not isReplaceable(b) and not isTreeBlock(b):
-      return y
+      return some(y)
 
 iterator siteOrigins(ax, az, width, depth: int): tuple[x,z:int] =
   ## Keep the checked footprint within the tiled survey.
@@ -217,7 +216,11 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
 
         for dx in 0 ..< w:
           for dz in 0 ..< d:
-            let gy = groundAt(blocks, ox + dx, oz + dz, ay)
+            let ground = groundAt(blocks, ox + dx, oz + dz, ay)
+            if ground.isNone:
+              blocked = true
+              break
+            let gy = ground.get()
             minGround = min(minGround, gy)
             maxGround = max(maxGround, gy)
             if gy > ay:
@@ -245,7 +248,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
           for (adx, adz) in entranceApron(rotBp, facing):
             let wx = ox + adx
             let wz = oz + adz
-            let gy = groundAt(blocks, wx, wz, ay)
+            let gy = groundAt(blocks, wx, wz, ay).get(low(int))
             # Entrance apron must be at least at maxGround (never below it!) so the doorway threshold
             # (originY + 1 = maxGround + 2) is always reachable in <=1 jump, never 2-3 blocks up a wall!
             if gy < maxGround or gy > maxGround + 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
