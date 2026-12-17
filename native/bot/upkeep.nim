@@ -10,7 +10,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, types]
+  ./[nav, storage_sites, types]
 
 const
   UpkeepCookedFoods = [
@@ -155,7 +155,7 @@ proc isDropoffChest(c: ChestInfo): bool =
 proc hasAdjacentLabel(chests: seq[ChestInfo], pos: BlockPos): bool =
   ## Return true if this chest or its double-chest partner already has a sign label.
   for c in chests:
-    if c.labels.len > 0 and c.pos.y == pos.y and (abs(c.pos.x - pos.x) + abs(c.pos.z - pos.z) <= 1):
+    if c.labels.len > 0 and c.pos == pos:
       return true
   false
 
@@ -443,7 +443,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
   #    then scans real air floor cells via ukScanExpand so we never place onto an existing double-chest half!
   var hasSpareChest = false
   for c in task.chests:
-    if c.labels.len == 0 and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
+    if (c.items.len == 0 or c.labels.len == 0 or c.isDropoffChest) and c.items.len <= 8 and estChestUsedSlots(c) <= 12:
       hasSpareChest = true
       break
   if not hasSpareChest:
@@ -1019,21 +1019,16 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.upkeepPhase = ukReadLabels
 
   of ukReadLabels:
-    try:
-      let doc = parseJson(reply)
-      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-        for c in doc["chests"]:
-          let pos: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          var labels: seq[string]
-          if c{"labels"} != nil and c["labels"].kind == JArray:
-            for l in c["labels"]: labels.add l.getStr()
-          for i in 0 ..< task.chests.len:
-            if task.chests[i].pos == pos:
-              task.chests[i].labels = labels
-              break
-    except CatchableError:
-      discard
-    task.upkeepPhase = ukScanOpenDoors
+    let ok = if kind == "inspect": task.inheritPeerLabel(reply)
+      else: kind == "chestDestinations" and task.mergeStorage(view, reply)
+    if not ok:
+      task.finished = true
+      task.ok = false
+      task.message = "Storage survey incomplete. I left the chests alone."
+      return
+    if kind == "inspect": inc task.candidateIdx
+    if task.candidateIdx >= task.candidates.len:
+      task.upkeepPhase = ukScanOpenDoors
 
   of ukScanOpenDoors:
     task.upkeepOpenDoors.setLen(0)
@@ -1259,51 +1254,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let fp = task.targetChest.get()
     if fp notin task.skippedTrees:
       task.skippedTrees.add fp
-    var blocks: Table[BlockPos, string]
-    if not reply.startsWith("error:") and reply.len > 0:
-      for entry in reply.split(';'):
-        let parts = entry.split(',')
-        if parts.len == 4:
-          try:
-            blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-          except ValueError:
-            discard
-    var bestCand = none(BlockPos)
-    var bestScore = 1e9
-    for dx in -3 .. 3:
-      for dz in -3 .. 3:
-        if dx == 0 and dz == 0: continue
-        let cand: BlockPos = (fp.x + dx, fp.y, fp.z + dz)
-        if cand in task.skippedTrees: continue
-        let cur = blocks.getOrDefault(cand)
-        if cur notin ["", "air", "cave_air"]: continue
-        let above = blocks.getOrDefault((cand.x, cand.y + 1, cand.z))
-        if above notin ["", "air", "cave_air"]: continue
-        let below = blocks.getOrDefault((cand.x, cand.y - 1, cand.z))
-        if below in ["", "air", "cave_air", "water", "flowing_water", "lava", "flowing_lava", "farmland", "chest", "trapped_chest"] or
-            below.endsWith("_slab") or below.endsWith("_stairs") or below.endsWith("_door"):
-          continue
-        var nearDoor = false
-        var adjChests = 0
-        var touchesDouble = false
-        for (ndx, ndz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-          let nbPos: BlockPos = (cand.x + ndx, cand.y, cand.z + ndz)
-          let nb = blocks.getOrDefault(nbPos)
-          if "_door" in nb:
-            nearDoor = true
-            break
-          if nb in ["chest", "trapped_chest"]:
-            inc adjChests
-            for (ddx, ddz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-              let nb2 = blocks.getOrDefault((nbPos.x + ddx, nbPos.y, nbPos.z + ddz))
-              if nb2 in ["chest", "trapped_chest"]:
-                touchesDouble = true
-                break
-        if nearDoor or adjChests >= 2 or touchesDouble: continue
-        let sc = float64(abs(dx) + abs(dz)) + (if adjChests == 1: 0.25 else: 0.0)
-        if sc < bestScore:
-          bestScore = sc
-          bestCand = some(cand)
+    let bestCand = task.storageSite(fp,reply)
     if bestCand.isSome:
       let ep = bestCand.get()
       task.skippedTrees.add ep
@@ -1315,6 +1266,13 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       planUpkeepStep(task, view)
 
   of ukPlaceChest:
+    if kind == "region":
+      let idx = task.skippedTrees.find(task.targetPos)
+      if idx >= 0: task.skippedTrees.delete(idx)
+      let valid = task.storageSite(task.targetPos, reply) == some(task.targetPos)
+      task.skippedTrees.add task.targetPos
+      if not valid: planUpkeepStep(task, view)
+      return
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       task.upkeepDoneNotes.add &"expanded chest storage at ({task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z})"
@@ -1343,7 +1301,11 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
   of ukReadLabels:
-    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+    if task.candidateIdx < task.candidates.len:
+      let p = task.candidates[task.candidateIdx]
+      outQuery = some(BotQueryReq(kind: "inspect", payload: $(%*{"x":p.x,"y":p.y,"z":p.z})))
+    else:
+      outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}"))
 
   of ukScanOpenDoors:
     outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: 16))
@@ -1543,14 +1505,14 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       planUpkeepStep(task, view)
       return
     let fp = task.targetChest.get()
-    let box = &"{fp.x - 4},{fp.y - 1},{fp.z - 4},{fp.x + 4},{fp.y + 1},{fp.z + 4}"
-    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+    outQuery = some(storageScan(fp))
 
   of ukWalkExpand:
     let p = task.targetPos
     let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
     if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
       task.upkeepPhase = ukPlaceChest
+      outQuery = some(storageScan(p))
     elif task.nav.failed:
       planUpkeepStep(task, view)
 

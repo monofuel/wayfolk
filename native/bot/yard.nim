@@ -36,6 +36,21 @@ proc mineAccess*(task: BotTask, x,z: int): bool =
   ## Reserve only positively identified mine access. A shop sign is not a mine.
   for sign in task.tidyMines:
     if nearMineMarker(sign,x,z): return true
+    # Look for descending treads leading into the protected area, including a
+    # missing surface step beyond the marker. Leave unrelated flat scars alone.
+    for (dx,dz) in Cardinal:
+      if (sign.x-x)*dx + (sign.z-z)*dz <= 0: continue
+      for h in task.tidyCenter.y-ScanBelow..task.tidyCenter.y:
+        if not insideRamp(sign,(x,h,z)): continue
+        var seen = 0
+        for i in 1..4:
+          let
+            p: BlockPos = (x+i*dx,h-i,z+i*dz)
+            floor = task.tidyBlocks.getOrDefault(p)
+          if (ground(floor) or floor.endsWith("_stairs")) and
+              open(task.tidyBlocks.getOrDefault((p.x,p.y+1,p.z))):
+            inc seen
+        if seen >= 3: return true
 
 proc grade(b: Survey, c: BlockPos, r: int): int =
   ## Estimate local grade from the median of visible yard surfaces near the actor.

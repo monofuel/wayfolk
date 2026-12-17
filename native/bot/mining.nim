@@ -74,22 +74,6 @@ proc isSoftDigBlock(name: string): bool =
   name in ["dirt", "grass_block", "coarse_dirt", "podzol", "rooted_dirt", "sand",
     "red_sand", "gravel", "clay", "snow_block", "snow", "soul_sand", "soul_soil"]
 
-proc isAirLike(name: string): bool =
-  ## Blocks that need no mining to walk through.
-  name in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern",
-    "large_fern", "torch", "wall_torch", "glow_lichen", "rail"]
-
-proc parseRegionMap(reply: string): Table[BlockPos, string] =
-  ## Parse a "x,y,z,block;..." region query reply into a coordinate table.
-  if reply.startsWith("error:") or reply.len == 0: return
-  for entry in reply.split(';'):
-    let parts = entry.split(',')
-    if parts.len == 4:
-      try:
-        result[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
-      except ValueError:
-        discard
-
 proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var ActorInput) =
   ## Select a sword for cobwebs (drops string), best shovel for soft blocks, or conserve iron/diamond
   ## pickaxes by using a carried stone pickaxe on ordinary stone/deepslate/coal/iron while saving iron+ for rare ores.
@@ -1669,6 +1653,10 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.minePhase = mnShaftCheck
       return
     let bp = task.mineBridgePos.get()
+    if not task.bridgeAllowed(bp):
+      task.mineBridgePos = none(BlockPos)
+      task.transitionToSurfaceReturn(view, "Leaving the mine access open. The next step needs repair.")
+      return
     let item = pickBridgeItem(view)
     if item == "":
       task.mineBridgePos = none(BlockPos)

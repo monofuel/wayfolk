@@ -54,3 +54,17 @@ block reversal:
     mineWaypoints: @[(0,71,0)], mineLastDirX: 1, mineDirX: -1, mineTargetY: 16)
   task.handleMineReply(view, "region", "-1,69,0,stone")
   doAssert task.minePhase == mnReturnSurface and task.clearCells.len == 0
+
+block signedGrade:
+  var task = BotTask(kind: tkMineResource, mineSign: some((-21,59,-326)))
+  for x in -28.. -13:
+    for z in -326.. -324:
+      let y = 35-x
+      doAssert not task.bridgeAllowed((x,y+1,z))
+      doAssert task.protectedDig((x,y,z),"stone")
+  task.mineWaypoints = @[(-13,49,-325),(-12,48,-325)]
+  doAssert not task.bridgeAllowed((-12,49,-325))
+  doAssert task.bridgeAllowed((-11,46,-320))
+  doAssert not task.protectedDig((-11,47,-320),"stone")
+  task.mineSign = none(BlockPos)
+  doAssert not task.protectedDig((-11,47,-325),"stone")

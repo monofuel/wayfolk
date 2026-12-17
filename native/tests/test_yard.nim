@@ -138,3 +138,9 @@ block marker:
   task.tidyBlocks[(-3,71,-2)] = "oak_wall_sign"
   task.planTidyHoles()
   doAssert task.roadCells == @[(-3,70,-1)]
+
+block beyondMarker:
+  var task = BotTask(tidyCenter: (-26,64,-326), tidyMines: @[(-21,59,-326)])
+  for x in -26.. -22: task.tidyBlocks[(x,35-x,-325)] = "stone"
+  doAssert task.mineAccess(-27,-325)
+  doAssert not task.mineAccess(-27,-321)

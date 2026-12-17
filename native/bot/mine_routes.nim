@@ -1,7 +1,7 @@
 ## Discover marked mine access and protect the way back at the point of excavation.
 
 import
-  std/[json, options, strformat, strutils],
+  std/[json, options, strformat, strutils, tables],
   ./[nav, types]
 
 const
@@ -29,16 +29,50 @@ proc isShaftBuildingHazard*(name: string): bool =
       "wheat", "carrots", "potatoes", "beetroots", "sugar_cane", "dirt_path"] or
     name.endsWith("_rail") or name.endsWith("_bricks") or name.endsWith("_tiles")
 
+proc isAirLike*(name: string): bool =
+  ## Blocks that need no mining to walk through.
+  name in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern",
+    "large_fern", "torch", "wall_torch", "glow_lichen", "rail"]
+
+proc parseRegionMap*(reply: string): Table[BlockPos, string] =
+  ## Parse a "x,y,z,block;..." region query reply into a coordinate table.
+  if reply.startsWith("error:") or reply.len == 0: return
+  for entry in reply.split(';'):
+    let parts = entry.split(',')
+    if parts.len == 4:
+      try:
+        result[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+      except ValueError:
+        discard
+
+proc insideRamp*(sign,p: BlockPos): bool =
+  ## A wall marker may sit two blocks above a three-wide descending lane.
+  ## Include the whole grade through a missing tread, not just the sign radius.
+  let
+    dx = abs(p.x-sign.x)
+    dz = abs(p.z-sign.z)
+    run = max(dx,dz)
+    rise = abs(p.y-sign.y)
+  min(dx,dz) <= 3 and abs(rise-run) <= 5
+
+proc protectedTravel*(task: BotTask, p: BlockPos): bool =
+  ## Reserve tread, support and jumping clearance also on the neighboring lanes.
+  if task.mineSign.isSome and insideRamp(task.mineSign.get(),p): return true
+  for steps in [task.mineRoute, task.mineWaypoints]:
+    for step in steps:
+      if step.x == p.x and step.z == p.z and p.y <= step.y+2: return true
+
+proc bridgeAllowed*(task: BotTask, p: BlockPos): bool =
+  ## Ordinary cavern bridging cannot reconstruct missing access without a survey.
+  not task.inYard(p) and not task.protectedTravel(p)
+
 proc protectedDig*(task: BotTask, p: BlockPos, name: string): bool =
   ## Check the actual hit, including occluders, against the yard and all saved stair supports.
   if task.inYard(p) or name in ["", "bedrock", "lava", "water"]: return true
   if isShaftBuildingHazard(name) and not (name == "obsidian" and name in task.mineBlocks and
       task.minePhase == mnMine and p == task.targetPos):
     return true
-  for step in task.mineRoute:
-    if p.x == step.x and p.z == step.z and p.y < step.y: return true
-  for step in task.mineWaypoints:
-    if p.x == step.x and p.z == step.z and p.y < step.y: return true
+  task.protectedTravel(p)
 
 proc signPattern*(task: BotTask): string =
   ## Continue the host's rotating page from the last observed coordinate.
