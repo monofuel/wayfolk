@@ -66,7 +66,10 @@ proc saveMemory(folk: Folk) =
 
 proc syncTaskMemory(folk: Folk) =
   ## Persist or clear the actor's active Nim task in SQLite (via Debby) so jobs survive restarts.
-  let saved = serializeTask(folk.task)
+  # Short-lived safety work must not replace a suspended construction in SQLite.
+  let saved = if folk.hasSuspendedTask and folk.suspendedTask.kind == tkBuild:
+      serializeTask(folk.suspendedTask)
+    else: serializeTask(folk.task)
   let sig = if saved == nil: "" else: $saved
   if sig == folk.lastSavedTask: return
   folk.lastSavedTask = sig
