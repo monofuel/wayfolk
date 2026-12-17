@@ -67,7 +67,7 @@ proc restoreBuilding*(task: var BotTask, view: ActorView, origin: BlockPos,
   of "pier_workshop": bp = pierWorkshop(wood, masonry)
   of "watchtower_5x5": bp = lookout(wood,masonry)
   of "enchanting_building","crafting_building","storage_building","stone_storage_hall",
-      "watchtower","house","large_house","chicken_coop":
+      "watchtower","house","large_house","chicken_coop","fishing_pier":
     bp = resolveBlueprint(kind,wood)
     if bp.name != kind: return false
     for cell in bp.cells.mitems:

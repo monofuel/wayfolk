@@ -184,6 +184,20 @@ proc workshopReady(task: BotTask): bool =
       return false
   true
 
+proc existingPier(task: BotTask): bool =
+  ## A missing timber canopy can account for a third of the plan. Require
+  ## the actual deck, roof cap and rotated supply chest before restoring it.
+  var deck, cap, chests: int
+  for cell in task.buildPlan:
+    let p = task.world(cell)
+    if task.siteBlocks.getOrDefault(p) != cell.item: continue
+    if cell.dy == 0: inc deck
+    elif cell.dy == 4 and cell.item != "torch": inc cap
+    elif cell.item == "chest":
+      if task.siteBlocks.getOrDefault((p.x,p.y+1,p.z)) != "": return false
+      inc chests
+  deck >= 48 and cap == 25 and chests == 1
+
 proc approachStep(task: var BotTask) =
   ## Restore a missing landing, or ease a full rise on an existing masonry approach.
   ## Never pave bare terrain beyond the landing or cover an unobserved gap.
@@ -268,7 +282,11 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     elif cell.item != "torch":
       task.stopBuild(&"Need {cell.item} at {p.x},{p.y},{p.z} before continuing.")
       return
-  if task.restoring and matched*4 < task.buildPlan.len*3:
+  if task.restoring and task.buildingKind == "fishing_pier":
+    if not task.existingPier():
+      task.stopBuild("Pier deck, roof cap or accessible supply chest not confirmed.")
+      return
+  elif task.restoring and matched*4 < task.buildPlan.len*3:
     task.stopBuild("Too few matching blocks to safely identify this structure.")
     return
   if task.restoring and repairs.len > 0:
@@ -291,7 +309,10 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if issue != "":
     task.stopBuild(issue)
     return
-  if task.entryDoor.item != "":
+  if task.buildingKind == "fishing_pier":
+    let ec = entranceCenter(task.blueprint, task.buildFacing)
+    task.entryDoor = BlueprintCell(dx:ec.dx,dy:1,dz:ec.dz)
+  if task.entryDoor.item != "" or task.buildingKind == "fishing_pier":
     task.buildPhase = bsExitBuilding
     task.walkLeg(0)
     return
@@ -333,6 +354,9 @@ proc verified(task: var BotTask) =
     task.message = &"Verified the pad, frame, six active portal blocks and walk to the exit at {task.origin}."
     return
   if task.restoring:
+    if task.buildingKind == "fishing_pier":
+      task.message = "Checked the deck, railing, roof, light and two-way pier entrance."
+      return
     task.message = &"Checked {task.buildingKind} shell, door, entry light and two-way crossing. {task.placedCount} placements. Road and visual review separate."
     return
   task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facing} ({task.placedCount} blocks placed)."
@@ -343,7 +367,8 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
   let
     door = task.entryPoint(0)
     hasDoor = task.entryDoor.item != ""
-  if hasDoor and floor(view.x).int == door.x and floor(view.z).int == door.z and
+    pier = task.buildingKind == "fishing_pier"
+  if (hasDoor or pier) and floor(view.x).int == door.x and floor(view.z).int == door.z and
       abs(view.y-door.y.float) < 0.15: task.crossedEntry = true
   let reached = stepNav(view,task.nav,input,query)
   # Verification must not clear obstructions or hop against a closed door.
@@ -356,7 +381,7 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.sprint = false
   if reached:
     if not view.onGround: return
-    if not hasDoor:
+    if not hasDoor and not pier:
       if abs(view.y-task.nav.targetY) > 1.05:
         task.stopBuild("Exit reached at the wrong elevation.")
       else: task.verified()
@@ -366,9 +391,11 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
       target = task.entryPoint([1,-1,1][leg])
       offset = target.y.float-view.y
     if floor(view.x).int != target.x or floor(view.z).int != target.z or
-        offset < -0.1 or offset > (if leg == 1: 0.1 else: 0.6) or
+        offset < -0.1 or offset > (if leg == 1: 0.1 elif pier: 1.05 else: 0.6) or
         (leg > 0 and not task.crossedEntry):
-      task.stopBuild(&"Could not cross the door to {target.x},{target.y},{target.z} on foot.")
+      task.stopBuild(&"Could not cross the entrance to {target.x},{target.y},{target.z} on foot.")
+    elif pier and leg == 0: task.walkLeg(1)
+    elif pier and leg == 2: task.buildPhase = bsReadLight
     elif leg == 0: task.buildPhase = bsOpenEntry
     elif leg == 1: task.walkLeg(2)
     else: task.buildPhase = bsCloseEntry
