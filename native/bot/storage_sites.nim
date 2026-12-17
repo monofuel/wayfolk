@@ -281,32 +281,49 @@ proc surveyRoom(b: Terrain, p: BlockPos, dx,dz: int, shell: bool, storage: seq[C
       queue.add n
   door and (lit or not shell) and known
 
-proc safeSite*(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): bool =
+proc bayFacing(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): string =
   ## Require a supported wall bay with an open aisle. Never take a plot gap.
   template at(dx,dy,dz: int): string =
     b.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
   let floor = at(0,-1,0)
-  if floor notin Support and not floor.endsWith("_planks"): return false
-  if at(0,0,0) != "" or at(0,1,0) != "": return false
+  if floor notin Support and not floor.endsWith("_planks"): return ""
+  if at(0,0,0) != "" or at(0,1,0) != "": return ""
   for dx in -4..4:
     for dz in -4..4:
       for dy in -4..3:
         let name = at(dx,dy,dz)
         if name in ["wheat","carrots","potatoes","beetroots","farmland","water",
-            "sugar_cane","pumpkin_stem","melon_stem","nether_portal","ladder"]: return false
+            "sugar_cane","pumpkin_stem","melon_stem","nether_portal","ladder"]: return ""
         if max(abs(dx),abs(dz)) <= 2 and (name.endsWith("_door") or
             name.endsWith("_stairs") or name.endsWith("_slab") or name.endsWith("rail") or
-            name in ["dirt_path","obsidian"]): return false
+            name in ["dirt_path","obsidian"]): return ""
   for (dx,dz) in Cardinal:
-    if at(dx,0,dz) in ["chest","trapped_chest","barrel"]: return false
+    if at(dx,0,dz) in ["chest","trapped_chest","barrel"]: return ""
   for (dx,dz) in Cardinal:
     let wall = at(dx,0,dz)
     if not (wall.endsWith("_planks") or wall.endsWith("_bricks") or wall.endsWith("_log")): continue
     if at(dx,1,dz) != wall: continue
+    if at(-2*dx,0,-2*dz) != "" or at(-2*dx,1,-2*dz) != "" or
+        not structural(at(-2*dx,-1,-2*dz)): continue
     if at(-dx,0,-dz) == "" and at(-dx,1,-dz) == "" and at(-dx,-1,-dz) == floor:
-      if b.surveyRoom(p,dx,dz,true,storage) and b.surveyRoom(p,dx,dz,false,storage): return true
+      if b.surveyRoom(p,dx,dz,true,storage) and b.surveyRoom(p,dx,dz,false,storage):
+        return (if dx == 1: "west" elif dx == -1: "east" elif dz == 1: "north" else: "south")
 
-proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[BlockPos] =
+proc safeSite*(b: Terrain, p: BlockPos, storage: seq[ChestInfo] = @[]): bool =
+  ## The aisle must fit both a label and its reader.
+  b.bayFacing(p, storage).len > 0
+
+proc labelStand*(p: BlockPos, facing: string): BlockPos =
+  ## Stand two blocks in front of the chest, clear of its sign.
+  result = p
+  case facing
+  of "north": dec result.z, 2
+  of "south": inc result.z, 2
+  of "east": inc result.x, 2
+  of "west": dec result.x, 2
+  else: discard
+
+proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[tuple[pos: BlockPos, facing: string]] =
   ## Reject incomplete replies and check the same safety envelope on arrival.
   var
     blocks: Terrain
@@ -324,9 +341,11 @@ proc storageSite*(task: BotTask, fp: BlockPos, reply: string): Option[BlockPos] 
       let
         p: BlockPos = (fp.x+dx,fp.y,fp.z+dz)
         score = abs(dx)+abs(dz)
-      if score >= best or p in task.skippedTrees or not blocks.safeSite(p,task.chests): continue
+      if score >= best or p in task.skippedTrees: continue
+      let facing = blocks.bayFacing(p,task.chests)
+      if facing.len == 0: continue
       best = score
-      result = some(p)
+      result = some((pos:p, facing:facing))
 
 proc stepToChest*(task: var BotTask, p: BlockPos, view: ActorView,
     input: var ActorInput, query: var Option[BotQueryReq]): bool =

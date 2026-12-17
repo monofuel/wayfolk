@@ -1110,18 +1110,12 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         planUpkeepStep(task, view)
         return
       task.labelFacing = doc{"facing"}.getStr()
-      var p = cp
-      case task.labelFacing
-      of "north": dec p.z
-      of "south": inc p.z
-      of "west": dec p.x
-      of "east": inc p.x
-      else:
-        planUpkeepStep(task, view)
+      let stand = labelStand(cp,task.labelFacing)
+      if stand == cp:
+        planUpkeepStep(task,view)
         return
-      task.targetPos = p
-      task.nav = initNav(float(p.x + p.x - cp.x) + 0.5, float(p.y),
-        float(p.z + p.z - cp.z) + 0.5, 0.55)
+      task.targetPos = ((cp.x+stand.x) div 2, cp.y, (cp.z+stand.z) div 2)
+      task.nav = initNav(stand.x.float+0.5,stand.y.float,stand.z.float+0.5,0.55)
       task.upkeepPhase = ukLabelSpace
     elif task.upkeepPhase == ukLabelSpace:
       if doc{"block"}.getStr() == "air":
@@ -1161,10 +1155,12 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       return
     if fp notin task.skippedTrees: task.skippedTrees.add fp
     if bestCand.isSome:
-      let ep = bestCand.get()
+      let (ep, facing) = bestCand.get()
+      let stand = labelStand(ep, facing)
+      task.labelFacing = facing
       task.skippedTrees.add ep
       task.targetPos = ep
-      task.nav = initNav(ep.x.float64 + 0.5, ep.y.float64, ep.z.float64 + 0.5, 3.2)
+      task.nav = initNav(stand.x.float + 0.5, stand.y.float, stand.z.float + 0.5, 0.5)
       task.status = &"expanding chest storage at {ep.x}, {ep.y}, {ep.z}"
       task.upkeepPhase = ukWalkExpand
     else:
@@ -1174,12 +1170,12 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if kind == "region":
       let idx = task.skippedTrees.find(task.targetPos)
       if idx >= 0: task.skippedTrees.delete(idx)
-      let valid = task.storageSite(task.targetPos, reply) == some(task.targetPos)
+      let valid = task.storageSite(task.targetPos, reply) == some((task.targetPos,task.labelFacing))
       task.skippedTrees.add task.targetPos
       if not valid: planUpkeepStep(task, view)
       return
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
+    if doc{"ok"}.getBool() and doc{"block"}.getStr() == "chest" and doc{"facing"}.getStr() == task.labelFacing:
       task.upkeepDoneNotes.add &"expanded chest storage at ({task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z})"
       let sIdx = task.skippedTrees.find(task.targetPos)
       if sIdx >= 0:
@@ -1425,18 +1421,19 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(storageScan(fp))
 
   of ukWalkExpand:
-    let p = task.targetPos
-    let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-    if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
+    if stepNav(view, task.nav, input, outQuery):
+      if abs(view.y - task.targetPos.y.float) > 0.5:
+        planUpkeepStep(task,view)
+        return
       task.upkeepPhase = ukPlaceChest
-      outQuery = some(storageScan(p))
+      outQuery = some(storageScan(task.targetPos))
     elif task.nav.failed:
       planUpkeepStep(task, view)
 
   of ukPlaceChest:
     let p = task.targetPos
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": "chest"}
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": "chest", "facing":task.labelFacing}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of ukCraftTool:

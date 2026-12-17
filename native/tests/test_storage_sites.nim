@@ -104,19 +104,24 @@ block inaccessible:
   b[(-1,65,2)] = "chest"
   b[(3,65,2)] = "chest"
   b[(-1,65,0)] = "chest"
+  doAssert not b.safeSite((1,65,0)) # Cannot stand to read either orientation.
+  b.del((-1,65,0))
+  b[(-1,65,1)] = "chest"
   task.chests.add ChestInfo(pos:(3,65,2),labels: @["Wood"])
-  task.chests.add ChestInfo(pos:(-1,65,0))
+  task.chests.add ChestInfo(pos:(-1,65,1))
   for k,name in b: rows.add &"{k.x},{k.y},{k.z},{name}"
   task.handleUpkeepReply(view,"region",rows.join(";"))
   doAssert task.upkeepPhase == ukScanOpenDoors and task.chests.len == 2
   doAssert task.chests[0].pos == (1,65,2) and task.chests[1].pos == (-1,65,2)
 
-  let worker = ActorView(x: 0.5,y: 64,z: 0.5, inventory: @[InvItem(item: "chest",count: 1)])
+  var worker = ActorView(x: 0.5,y: 65,z: 0.5, inventory: @[InvItem(item: "chest",count: 1)])
   task.handleUpkeepReply(worker,"findDarkSpots","{}")
   task.handleUpkeepReply(worker,"survival","{}")
   doAssert task.upkeepPhase == ukScanExpand
   task.handleUpkeepReply(worker,"region",rows.join(";"))
   doAssert task.upkeepPhase == ukWalkExpand and b.safeSite(task.targetPos)
+  doAssert task.targetPos == (1,65,0) and task.labelFacing == "west"
+  worker.x = -0.5
   var
     input: ActorInput
     query: Option[BotQueryReq]
@@ -125,6 +130,7 @@ block inaccessible:
   task.handleUpkeepReply(worker,"region",rows.join(";"))
   task.stepUpkeep(worker,input,query,initTable[string,int32]())
   doAssert query.get.kind == "interact" and "placeBlock" in query.get.payload
+  doAssert parseJson(query.get.payload)["facing"].getStr() == "west"
 
   # A closer Wood chest outside the hall must not receive logs or carried stock.
   var
