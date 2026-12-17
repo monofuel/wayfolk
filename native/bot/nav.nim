@@ -172,7 +172,24 @@ proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInp
   aimAt(view, trig.pos.x.float64 + ox, trig.pos.y.float64 + oy, trig.pos.z.float64 + oz, input)
   true
 
-proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInput): bool =
+proc acceptDoorReply*(nav: var NavState, kind, reply: string) =
+  ## A click is not proof. Inspect the same door before releasing its crossing.
+  for i, door in nav.openedDoors:
+    if not door.woodenDoor or not door.closing: continue
+    let doc = try: parseJson(reply) except ValueError: newJObject()
+    if kind == "navClose" and doc{"ok"}.getBool():
+      nav.openedDoors[i].aimIdx = 1
+      return
+    let name = doc{"block"}.getStr()
+    if kind != "navRead" or not doc{"ok"}.getBool() or not name.endsWith("_door") or
+        name == "iron_door" or doc{"open"}.getBool(true):
+      nav.failed = true
+      nav.failReason = "Could not verify the door closed behind me."
+    nav.openedDoors.delete(i)
+    return
+
+proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]): bool =
   ## Close doors, fence gates, or trapdoors the bot opened once it has cleanly crossed them.
   ## Supports up to two tracked doors (double doors) and skips plate-controlled doors.
   if nav.openedDoors.len == 0:
@@ -190,14 +207,14 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
         hasAdjacentPressurePlate(view, door.pos):
       nav.openedDoors.delete(i)
       continue
-    if door.closing:
-      idx = i
-      break
     if door.woodenDoor:
       for player in view.players:
         if abs(player.y - door.pos.y.float64) <= 2 and
             dist2(player.x, player.z, doorCx, doorCz) < 1.5:
           return false
+    if door.closing:
+      idx = i
+      break
     let ready = if door.isCeiling:
         view.y >= door.pos.y.float64 + 0.8 and dDoor <= DoorCloseMaxDist
       else:
@@ -206,7 +223,7 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
           vz0 = door.startZ - doorCz
           vx1 = view.x - doorCx
           vz1 = view.z - doorCz
-        let clear = if door.woodenDoor: max(abs(vx1), abs(vz1)) >= 0.82
+        let clear = if door.woodenDoor: max(abs(vx1), abs(vz1)) >= 0.80
           else: dDoor >= DoorCloseMinDist
         (vx0 * vx1 + vz0 * vz1) < -0.5 and clear and dDoor <= DoorCloseMaxDist
     if ready and idx < 0:
@@ -238,6 +255,14 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
   input.sprint = false
   input.sneak = false
 
+  if door.woodenDoor:
+    let p = door.pos
+    var request = %*{"x": p.x, "y": p.y, "z": p.z}
+    if door.aimIdx == 0: request["action"] = %"closeDoor"
+    nav.openedDoors[idx] = door
+    outQuery = some(BotQueryReq(kind: (if door.aimIdx == 0: "navClose" else: "navRead"),
+      payload: $request))
+    return true
   let lockedOn = view.hasLook and
     view.look.x == door.pos.x and
     view.look.z == door.pos.z and
@@ -266,7 +291,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   ## Advance walking toward nav's target. Returns true when within radius.
   if stepRedstoneTrigger(view, nav, input):
     return false
-  if stepCloseOpenedDoor(view, nav, input):
+  if stepCloseOpenedDoor(view, nav, input, outQuery):
     return false
   let anyY = nav.targetY <= -900.0
   let dHoriz = dist2(view.x, view.z, nav.targetX, nav.targetZ)
@@ -283,7 +308,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         dz = nav.targetZ - cz
       if (door.startX-cx)*dx + (door.startZ-cz)*dz < -0.5 and
           max(abs(dx),abs(dz)) >= 0.9 and
-          max(abs(view.x-cx),abs(view.z-cz)) < 0.82:
+          max(abs(view.x-cx),abs(view.z-cz)) < 0.80:
         crossing = true
     if not crossing: return true
 
@@ -557,3 +582,20 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       nav.failed = true
       nav.failReason = "I hit a dead end trying to get over there."
   false
+
+proc stepGoto*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Finish a directed walk only after the last tracked doorway is accounted for.
+  if view.tick >= task.deadlineTick:
+    task.finished = true
+    task.ok = false
+    task.message = if task.replyRecipient != "": "Couldn't make it over there in time." else: ""
+    return
+  if not task.nav.failed and stepNav(view, task.nav, input, outQuery):
+    task.finished = true
+    task.ok = true
+    task.message = if task.replyRecipient != "": "Made it over." else: ""
+  elif task.nav.failed:
+    task.finished = true
+    task.ok = false
+    task.message = if task.replyRecipient != "": task.nav.failReason else: ""

@@ -27,7 +27,12 @@ proc enqueueBotQuery*(folkName, kind, payload: string, radius = 0): int =
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: folkName, kind: kind,
+    # Keep navigation replies separate from the enclosing task's interactions.
+    let wireKind = case kind
+      of "navClose": "interact"
+      of "navRead": "inspect"
+      else: kind
+    worldRequests.add QueryReq(id: id, folk: folkName, kind: wireKind,
       payload: QueryPayload(shape: rawJson, text: payload), radius: radius)
     outstanding[id] = AwaitedQuery(folk: folkName, response: wrLegacy, forBotTask: true)
   id

@@ -138,10 +138,15 @@ block shortHallLanding:
     doAssert not action.use and (guarded.openedDoors.len == 0 or not guarded.openedDoors[0].closing)
   actor.nearPressurePlates.setLen(0)
   doAssert not actor.stepNav(walk,action,request) and walk.openedDoors[0].closing
-  actor.hasLook = true
-  actor.yaw = action.yaw
-  actor.pitch = action.pitch
+  doAssert not action.use and request.get.kind == "navClose"
+  walk.acceptDoorReply("navClose", """{"ok":true}""")
   inc actor.tick
   doAssert not actor.stepNav(walk,action,request)
-  doAssert action.use and action.yaw == actor.yaw and walk.openedDoors.len == 0
+  doAssert request.get.kind == "navRead"
+  for bad in ["", "{}", """{"ok":true,"block":"oak_door","open":true}"""]:
+    var failed = walk
+    failed.acceptDoorReply("navRead", bad)
+    doAssert failed.failed
+  walk.acceptDoorReply("navRead", """{"ok":true,"block":"oak_door","open":false}""")
+  doAssert not walk.failed and walk.openedDoors.len == 0
   doAssert actor.stepNav(walk,action,request)

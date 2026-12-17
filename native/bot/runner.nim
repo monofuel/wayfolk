@@ -160,6 +160,9 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   let kind = task.waitingQueryKind
   task.waitingQueryId = 0
   task.waitingQueryKind = ""
+  if kind in ["navClose", "navRead"]:
+    task.nav.acceptDoorReply(kind, reply)
+    return
 
   case task.kind
   of tkNone: discard
@@ -386,23 +389,16 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
         input.forward = 1.0'f32
     return
 
-  case task.kind
-  of tkNone: discard
-
-  of tkGoto:
+  if task.waitingQueryKind in ["navClose", "navRead"]:
     if view.tick >= task.deadlineTick:
       task.finished = true
       task.ok = false
-      task.message = if task.replyRecipient != "": "Couldn't make it over there in time." else: ""
-      return
-    if stepNav(view, task.nav, input, outQuery):
-      task.finished = true
-      task.ok = true
-      task.message = if task.replyRecipient != "": "Made it over." else: ""
-    elif task.nav.failed:
-      task.finished = true
-      task.ok = false
-      task.message = if task.replyRecipient != "": task.nav.failReason else: ""
+      task.message = "Timed out verifying door closure."
+    return
+  case task.kind
+  of tkNone: discard
+
+  of tkGoto: task.stepGoto(view, input, outQuery)
 
   of tkFollow:
     var target: Option[PlayerInfo]
