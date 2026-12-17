@@ -229,6 +229,10 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
         if blocks.getOrDefault((stand.x+dx,stand.y,stand.z+dz)) == "water":
           unsafe = true
       for pos,name in blocks:
+        # A tunnel light below two layers of soil is separate from the tree.
+        if name in ["torch","wall_torch"] and pos.y < stand.y-2 and
+            isGround(blocks.getOrDefault((pos.x,stand.y-1,pos.z))) and
+            isGround(blocks.getOrDefault((pos.x,stand.y-2,pos.z))): continue
         if abs(pos.x-stand.x) <= 2 and abs(pos.z-stand.z) <= 2 and pos.y <= stand.y+5 and
             (isBuildingBlock(name) or name.endsWith("rail") or
             name in ["farmland","nether_portal","obsidian","dirt_path"]): unsafe = true
