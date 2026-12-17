@@ -241,25 +241,44 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if task.entryDoor.item != "":
     task.buildPhase = bsExitBuilding
     task.walkLeg(0)
-  elif task.buildingKind == "nether_portal" and view.findSlot("flint_and_steel") >= 0:
-    let ec = entranceCenter(task.blueprint, task.buildFacing)
-    task.nav = initNav(float(task.origin.x+ec.dx)+0.5,float(task.origin.y+1),float(task.origin.z+ec.dz)+0.5,0.7)
-    task.chopTicks = 0
-    task.buildPhase = bsIgnitePortal
-    task.status = "igniting the Nether portal"
-  else:
-    let
-      ec = entranceCenter(task.blueprint, task.buildFacing)
-      ed = entranceDir(task.buildFacing)
-    task.nav = initNav(float(task.origin.x+ec.dx+ed.dx*2)+0.5,task.origin.y.float,
-      float(task.origin.z+ec.dz+ed.dz*2)+0.5,0.4)
-    task.buildPhase = bsExitBuilding
+    return
+  if task.buildingKind == "nether_portal":
+    # Check the opening above the two rotated sill blocks, including resumed builds.
+    var lit = 0
+    for cell in task.buildPlan:
+      if cell.dy != 1 or cell.item != "obsidian": continue
+      let p = task.world(cell)
+      for dy in 1..3:
+        let b = task.siteBlocks.getOrDefault((p.x,p.y+dy,p.z),"air")
+        if b == "nether_portal": inc lit
+        elif b != "air":
+          task.stopBuild("Portal opening is obstructed. Left the obstruction intact.")
+          return
+    if lit != 6:
+      if lit != 0 or task.ignitionAttempted or view.findSlot("flint_and_steel") < 0:
+        task.stopBuild(&"Portal inactive ({lit}/6). Need a clear frame and working flint and steel.")
+        return
+      let ec = entranceCenter(task.blueprint, task.buildFacing)
+      task.nav = initNav(float(task.origin.x+ec.dx)+0.5,float(task.origin.y+1),float(task.origin.z+ec.dz)+0.5,0.7)
+      task.chopTicks = 0
+      task.buildPhase = bsIgnitePortal
+      task.status = "igniting the Nether portal"
+      return
+  let
+    ec = entranceCenter(task.blueprint, task.buildFacing)
+    ed = entranceDir(task.buildFacing)
+  task.nav = initNav(float(task.origin.x+ec.dx+ed.dx*2)+0.5,task.origin.y.float,
+    float(task.origin.z+ec.dz+ed.dz*2)+0.5,0.4)
+  task.buildPhase = bsExitBuilding
 
 proc verified(task: var BotTask) =
   ## Report only after the checks for this type have returned.
   let facing = ["north","east","south","west"][task.buildFacing mod 4]
   task.finished = true
   task.ok = true
+  if task.buildingKind == "nether_portal":
+    task.message = &"Verified the pad, frame, six active portal blocks and walk to the exit at {task.origin}."
+    return
   if task.restoring:
     task.message = &"Checked {task.buildingKind} shell, door, entry light and two-way crossing. {task.placedCount} placements. Road and visual review separate."
     return

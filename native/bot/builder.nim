@@ -871,7 +871,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
   of bsIgnitePortal:
     let flintSlot = view.findSlot("flint_and_steel")
     if flintSlot < 0:
-      task.buildPhase = bsExitBuilding
+      task.ignitionAttempted = true
+      task.beginReview()
       return
     if flintSlot < 9 and view.selectedSlot != flintSlot:
       input.selectSlot = flintSlot.int8
@@ -895,15 +896,11 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     aimAt(view, ox, oy, oz, input)
     inc task.chopTicks
-    if task.chopTicks in [4, 8, 12]:
+    if task.chopTicks == 4:
       input.use = true
     if task.chopTicks >= 16:
-      let ec = entranceCenter(task.blueprint, task.buildFacing)
-      let ed = entranceDir(task.buildFacing)
-      let ex = (task.origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 2.5
-      let ez = (task.origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 2.5
-      task.nav = initNav(ex, task.origin.y.float64, ez, 1.5)
-      task.buildPhase = bsExitBuilding
+      task.ignitionAttempted = true
+      task.beginReview()
 
   of bsExitBuilding:
     task.stepEntry(view,input,outQuery)

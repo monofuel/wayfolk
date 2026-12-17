@@ -63,6 +63,7 @@ proc restoreBuilding*(task: var BotTask, view: ActorView, origin: BlockPos,
     return false
   var bp: Blueprint
   case kind
+  of "nether_portal": bp = netherPortalBlueprint()
   of "pier_workshop": bp = pierWorkshop(wood, masonry)
   of "watchtower_5x5": bp = lookout(wood,masonry)
   of "enchanting_building","crafting_building","storage_building","stone_storage_hall",

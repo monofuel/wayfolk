@@ -1,7 +1,7 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
   std/[options, strutils, tables],
-  bot/[build_checks, builder, restoration, types]
+  bot/[blueprints, build_checks, builder, restoration, types]
 
 proc start(): BotTask =
   ## Plan a minimal doorway with one missing roof block and a step in a second chunk.
@@ -183,3 +183,18 @@ block failedLowerCourse:
   t.reviewReply(view,Door)
   t.reviewReply(view,"")
   doAssert t.finished and not t.ok and "cobblestone" in t.message
+
+block portalExit:
+  var frame: seq[string]
+  let portal = netherPortalBlueprint()
+  for c in portal.cells:
+    frame.add [$c.dx,$c.dy,$c.dz,c.item].join(",")
+  for lit in [0,5,6]:
+    var task: BotTask
+    doAssert task.restoreBuilding(ActorView(), (0,0,0), portal.name, "spruce", "cobblestone", "", 0)
+    var rows = frame
+    for i in 0..<lit: rows.add [$(1+i div 3),$(2+i mod 3),"1","nether_portal"].join(",")
+    for tile in task.buildTiles:
+      task.reviewReply(ActorView(),if tile == (0,0,0): rows.join(";") else: "")
+    if lit == 6: doAssert task.buildPhase == bsExitBuilding and not task.finished
+    else: doAssert task.finished and not task.ok and "Portal inactive" in task.message

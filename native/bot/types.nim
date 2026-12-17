@@ -258,7 +258,7 @@ type
     buildPlan*: seq[BlueprintCell]
     buildTiles*: seq[BlockPos]
     entryLeg*: int
-    crossedEntry*, restoring*: bool
+    crossedEntry*, restoring*, ignitionAttempted*: bool
     entryDoor*: BlueprintCell
     subHarvest*: bool
     # Nether travel
