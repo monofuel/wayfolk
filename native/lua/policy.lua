@@ -848,6 +848,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
+    if name == "start_project" and cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200 then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
@@ -1099,7 +1100,7 @@ local function startIdleDecision(stock)
     base_upkeep = urgentGearUpgrade and 400 or 3600,
     light_base = 3600,
     craft_item = 1200,
-    tidy_base = 1200,
+    tidy_base = 400,
     breed_animals = 3600,
     tend_crops = 2400
   }
@@ -1108,6 +1109,11 @@ local function startIdleDecision(stock)
     local cd = idleCooldowns[name] or 0
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
+    if name == "tidy_base" and cfg.checkedBank and
+        (cfg.checkedBank.x-me.x)^2 + (cfg.checkedBank.z-me.z)^2 >= 49 then
+      blockedUntil = 0
+      onCooldown = false
+    end
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
       if name == "tidy_base" then
         -- Work from the lip before projects. Never descend for an idle repair.
@@ -1119,8 +1125,18 @@ local function startIdleDecision(stock)
             for z = math.floor(me.z)-3, math.floor(me.z)+3 do
               local gap = blocks.world_name(x,y,z)
               if (gap == "air" or gap == "snow") and blocks.world_name(x,y+1,z) == "air" then
-                dispatchIdleChoice("tidy_base", {})
-                return
+                local banks = 0
+                for _, d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
+                  local floor = blocks.world_name(x+d[1],y,z+d[2])
+                  if floor == "grass_block" or floor == "dirt" or floor == "dirt_path" then banks = banks + 1 end
+                end
+                if banks >= 3 then
+                  cfg.checkedBank = {x=me.x,z=me.z}
+                  cfg.failedUntil.tidy_base = nil
+                  saveIdleCfg(cfg)
+                  dispatchIdleChoice("tidy_base", {})
+                  return
+                end
               end
             end
           end
@@ -1129,7 +1145,9 @@ local function startIdleDecision(stock)
         -- An idle supply run must not search for new shafts around the settlement.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
-      elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table") then
+      elseif name == "start_project" and (cfg.mood == "chill" or type(activeProj) == "table" or
+          (cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200) or
+          (copperTotal < 180 and cobbleTotal + stoneBricksTotal < 120)) then
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
         -- only advance when an active passion project exists
