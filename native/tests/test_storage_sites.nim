@@ -177,6 +177,12 @@ block inaccessible:
   let stock = """{"ok":true,"chests":[{"x":3,"y":65,"z":2,"items":{"oak_log":19}},{"x":1,"y":65,"z":2,"items":{"oak_log":2}},{"x":-1,"y":65,"z":2,"items":{"oak_log":30}}]}"""
   let sources = parseJson(sharedIngredients(stock,labels,rows.join(";"),carrier))["chests"]
   doAssert sources.len == 1 and sources[0]["x"].getInt == 1
+  var marked = supplyRows(labels,rows.join(";"),carrier)
+  let peerStock = """{"ok":true,"chests":[{"x":1,"y":65,"z":1,"items":{"coal":112}},{"x":2,"y":65,"z":2,"items":{"coal":17}}]}"""
+  doAssert parseJson(ingredientsFor(peerStock,marked))["chests"].len == 0
+  doAssert marked[0].supplyPeer("""{"ok":true,"block":"chest","containerSlots":54,"items":[{"custom":false}],"chestPeer":{"x":1,"y":65,"z":1}}""")
+  let fuel = parseJson(ingredientsFor(peerStock,marked))["chests"]
+  doAssert fuel.len == 1 and fuel[0]["items"]["coal"].getInt == 112
   doAssert parseJson(sharedIngredients(stock,labels,"",carrier))["chests"].len == 0
   # Only new output goes to the indoor category, even with a nearer source.
   var craft = BotTask(kind:tkCraft, craftPhase:cfFindChestOut,

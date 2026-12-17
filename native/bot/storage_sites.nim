@@ -100,6 +100,16 @@ proc mergeStorage*(task: var BotTask, view: ActorView, reply: string): bool =
   except JsonParsingError:
     return false
 
+proc connectedHalf(doc: JsonNode, p: BlockPos): Option[BlockPos] =
+  ## Accept only the physical partner reported by Minecraft.
+  let other = doc{"chestPeer"}
+  if other.isNil: return
+  for key in ["x","y","z"]:
+    if other{key}.isNil or other[key].kind != JInt: return
+  let peer: BlockPos = (other{"x"}.getInt,other{"y"}.getInt,other{"z"}.getInt)
+  if peer.y != p.y or abs(p.x-peer.x)+abs(p.z-peer.z) != 1: return
+  some(peer)
+
 proc inheritPeerLabel*(task: var BotTask, reply: string): bool =
   ## Only Minecraft's actual connected half can supply a missing label.
   try:
@@ -131,12 +141,9 @@ proc inheritPeerLabel*(task: var BotTask, reply: string): bool =
         if c.pos == p and c.items.len == 0 and items.len != 0:
           task.skippedTrees.add p
       return true
-    let other = doc{"chestPeer"}
-    if other.isNil: return false
-    for key in ["x","y","z"]:
-      if other{key}.isNil or other[key].kind != JInt: return false
-    let peer: BlockPos = (other{"x"}.getInt,other{"y"}.getInt,other{"z"}.getInt)
-    if peer.y != p.y or abs(p.x-peer.x)+abs(p.z-peer.z) != 1: return false
+    let other = connectedHalf(doc,p)
+    if other.isNone: return false
+    let peer = other.get
     for c in task.chests:
       if c.pos != peer: continue
       for i in 0..<task.chests.len:
@@ -520,19 +527,32 @@ proc locateInbox*(task: var BotTask, reply: string): bool =
   task.targetPos = inbox.get
   true
 
-proc sharedIngredients*(stock, labels, region: string, view: ActorView,
-                        supplyAt = none(BlockPos)): string =
-  ## A category label outside the shared room does not authorize borrowing.
-  ## Keep the bridge's inventory exclusions and never draw from an inbox or vault.
-  result = """{"ok":true,"chests":[]}"""
+proc supplyRows*(labels, region: string, view: ActorView): seq[ChestInfo] =
+  ## Inspect only marked supply rows opening onto the verified shared aisle.
   var room: BotTask
-  if supplyAt.isSome:
-    room.chests = @[ChestInfo(pos: supplyAt.get)]
-  elif room.locateInbox(labels) and
-      hypot(view.x-room.targetPos.x.float-0.5,view.z-room.targetPos.z.float-0.5) <= 32:
-    if not room.sharedRows(region): return
-  else:
-    return
+  if not room.locateInbox(labels) or
+      hypot(view.x-room.targetPos.x.float-0.5,view.z-room.targetPos.z.float-0.5) > 32 or
+      not room.sharedRows(region): return
+  for row in room.chests:
+    if not row.isDropoffChest and not row.isVaultChest: result.add row
+
+proc supplyPeer*(row: var ChestInfo, reply: string): bool =
+  ## A sign on one half covers only the actual connected inventory.
+  try:
+    let doc = parseJson(reply)
+    if not doc{"ok"}.getBool or doc{"block"}.getStr != "chest" or
+        doc{"items"}.isNil or doc["items"].kind != JArray: return false
+    for item in doc["items"]:
+      if item{"custom"}.getBool(true): return false
+    if doc{"containerSlots"}.getInt == 27: return true
+    if doc{"containerSlots"}.getInt != 54: return false
+    row.peer = connectedHalf(doc,row.pos)
+    return row.peer.isSome
+  except JsonParsingError: return false
+
+proc ingredientsFor*(stock: string, rows: seq[ChestInfo]): string =
+  ## Preserve per-half counts and all bridge exclusions. Never infer stock from inspection.
+  result = """{"ok":true,"chests":[]}"""
   try:
     let doc = parseJson(stock)
     if not doc{"ok"}.getBool or doc{"chests"}.isNil or doc["chests"].kind != JArray: return
@@ -541,13 +561,19 @@ proc sharedIngredients*(stock, labels, region: string, view: ActorView,
       for key in ["x","y","z"]:
         if c{key}.isNil or c[key].kind != JInt: return
       let p: BlockPos = (c["x"].getInt,c["y"].getInt,c["z"].getInt)
-      for row in room.chests:
-        if row.pos == p and not row.isDropoffChest and not row.isVaultChest:
+      for row in rows:
+        if row.pos == p or row.peer == some(p):
           allowed.add c
           break
     doc["chests"] = allowed
     result = $doc
   except JsonParsingError: discard
+
+proc sharedIngredients*(stock, labels, region: string, view: ActorView,
+                        supplyAt = none(BlockPos)): string =
+  ## Explicit single-site supplies stay scoped to that exact coordinate.
+  if supplyAt.isSome: ingredientsFor(stock, @[ChestInfo(pos: supplyAt.get)])
+  else: ingredientsFor(stock, supplyRows(labels,region,view))
 
 proc deliveryReady*(task: var BotTask, view: ActorView, kind, reply, item: string): bool =
   ## Return false only while waiting for the follow-up room survey.

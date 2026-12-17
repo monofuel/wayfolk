@@ -3,6 +3,7 @@
 import
   std/[json, locks, strutils, tables],
   ../[lua53, lua_values],
+  ../bot/types,
   ../observations/queries,
   ./[actors, query_answers, query_payloads, query_wire]
 
@@ -14,6 +15,8 @@ type
     response*: WorldReplyKind
     forBotTask*: bool
     stock*, destinations*: string  ## Pending ingredients until the shared aisle is verified.
+    supplyRows*: seq[ChestInfo]
+    supplyIndex*: int
 
 var
   worldRequests*: seq[QueryReq]

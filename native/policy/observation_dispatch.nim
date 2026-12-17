@@ -186,9 +186,24 @@ proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
       sharedIngredients(reply,"","",folk.lastView,folk.task.supplyAt))
     return
   var room: BotTask
-  if pending.destinations.len > 0:
-    folk.task.handleTaskReply(folk.lastView,id,
-      sharedIngredients(pending.stock,pending.destinations,reply,folk.lastView))
+  if pending.destinations.len > 0 or pending.supplyRows.len > 0:
+    var rows = pending.supplyRows
+    var i = pending.supplyIndex
+    if rows.len == 0:
+      rows = supplyRows(pending.destinations,reply,folk.lastView)
+    elif rows[i].supplyPeer(reply): inc i
+    else: rows.delete(i)
+    if i < rows.len:
+      let p = rows[i].pos
+      let next = enqueueBotQuery(folk.name,"inspect", $(%*{"x":p.x,"y":p.y,"z":p.z}))
+      if next > 0:
+        outstanding[next].stock = pending.stock
+        outstanding[next].supplyRows = rows
+        outstanding[next].supplyIndex = i
+        folk.task.waitingQueryId = next
+        return
+      rows.setLen(i)
+    folk.task.handleTaskReply(folk.lastView,id,ingredientsFor(pending.stock,rows))
     return
   let first = pending.stock.len == 0
   if reply.len > 0 and (first or room.locateInbox(reply)):
