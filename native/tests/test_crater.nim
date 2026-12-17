@@ -24,6 +24,9 @@ doAssert (0,63,0) in task.salvageCraterCells
 doAssert (1,63,0) in task.salvageCraterCells
 doAssert (-1,63,0) notin task.salvageCraterCells
 
+task.planCrater(ActorView(), blocks.join(";") & ";2,64,2,oak_door")
+doAssert task.salvageCraterCells.len == 0
+
 block smallBreach:
   var
     site: seq[string]

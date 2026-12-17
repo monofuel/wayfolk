@@ -649,7 +649,7 @@ local function dispatchIdleChoice(choice, args)
     local blueprintNames = {
       stone_storage_hall = true, storage_building = true, crafting_building = true,
       house = true, large_house = true, watchtower = true, pyramid = true, monument = true,
-      perimeter_wall = true, fortress_wall = true, fortress_keep = true,
+      fortress_keep = true,
       enchanting_building = true, nether_portal = true, pasture = true, hanging_garden = true
     }
     local isUniqueTool = item:find("_pickaxe$") or item:find("_axe$") or item:find("_shovel$")
@@ -662,7 +662,6 @@ local function dispatchIdleChoice(choice, args)
     if item == "" then
       -- nothing requested
     elseif blueprintNames[item] then
-      -- Redirect accidental craft_item(building_name) cleanly to build_building.
       bot.build(item)
       started = true
     elseif isArmorPiece then
@@ -712,7 +711,7 @@ local function dispatchIdleChoice(choice, args)
       cfg.failedUntil["build_building"] = tick + 6000
       saveIdleCfg(cfg)
       log("idle: skipped build_building(enchanting_building) — missing enchanting table/obsidian/diamonds")
-    else
+    elseif not bkind:find("wall", 1, true) then
       if args.x and args.y and args.z then
         bot.build_near(bkind, args.x, args.y, args.z)
       elseif type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
@@ -821,7 +820,7 @@ local function dispatchIdleChoice(choice, args)
       local pl = proj.plaque or { proj.name or "Landmark", "- Wayfarer", "", "" }
       bot.place_sign(proj.signX, proj.signY, proj.signZ, pl[1] or "", pl[2] or "", pl[3] or "", pl[4] or "")
       started = true
-    else
+    elseif CREATIVE_IDEAS[proj.kind] then
       if args.x and args.y and args.z then
         bot.build_near(proj.kind, args.x, args.y, args.z)
       else
@@ -912,7 +911,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
     return "base_upkeep", {}
   end
 
-  -- Visible base expansion milestones (stone storage hall, perimeter wall, watchtower) when supplies exist.
+  -- Visible base expansion milestones (stone storage hall, watchtower) when supplies exist.
   local milestones = memory.get("base_milestones") or {}
   local cobbleAvail = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
   if (not milestones.stone_storage_hall) and cobbleAvail >= 96 and ready("build_building", 4800) then

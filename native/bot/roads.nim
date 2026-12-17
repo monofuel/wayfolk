@@ -7,13 +7,12 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_review, types, yard]
+  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, yard]
 
-export farm_site.startBuildFarm
+export farm_site.startBuildFarm, road_geometry
 
 const
-  MaxRoadLength = 256
-  TorchRoadStride = 10
+  TorchRoadStride = 30
 
 proc isProtectedRoadCell(name: string): bool =
   ## Return true when a block belongs to a building, player slab/path road, container, crop, or hazard fluid.
@@ -44,110 +43,6 @@ proc totalCarriedSeeds(view: ActorView): int =
   ## Count all carried plantable crop seeds/tubers.
   view.countCarried("wheat_seeds") + view.countCarried("carrot") +
     view.countCarried("potato") + view.countCarried("beetroot_seeds")
-
-proc buildRoadCells*(x1, z1, x2, z2, yHint: int): seq[BlockPos] =
-  ## Plan a clean 3-wide L-shaped connecting road from (x1, z1) to (x2, z2), bounded to MaxRoadLength steps.
-  ## Uses snake-ordered cross-sections (-1, 0, +1) so the bot walks smoothly along the corridor without zig-zagging.
-  var seen = initTable[tuple[x, z: int], bool]()
-  proc addTile(res: var seq[BlockPos], x, z: int) =
-    if not seen.hasKey((x, z)):
-      seen[(x, z)] = true
-      res.add (x, yHint, z)
-  let dx = if x2 >= x1: 1 else: -1
-  let dz = if z2 >= z1: 1 else: -1
-  var cx = x1
-  var cz = z1
-  var steps = 0
-  while cx != x2 and steps < MaxRoadLength:
-    if (steps and 1) == 0:
-      addTile(result, cx, cz - 1)
-      addTile(result, cx, cz)
-      addTile(result, cx, cz + 1)
-    else:
-      addTile(result, cx, cz + 1)
-      addTile(result, cx, cz)
-      addTile(result, cx, cz - 1)
-    cx += dx
-    inc steps
-  # Fill a clean 3x3 corner junction at the L-bend before turning along Z.
-  for ox in -1 .. 1:
-    for oz in -1 .. 1:
-      addTile(result, cx + ox, cz + oz)
-  while cz != z2 and steps < MaxRoadLength:
-    if (steps and 1) == 0:
-      addTile(result, cx - 1, cz)
-      addTile(result, cx, cz)
-      addTile(result, cx + 1, cz)
-    else:
-      addTile(result, cx + 1, cz)
-      addTile(result, cx, cz)
-      addTile(result, cx - 1, cz)
-    cz += dz
-    inc steps
-  for ox in -1 .. 1:
-    addTile(result, cx + ox, cz)
-
-proc startBuildRoad*(task: var BotTask, view: ActorView, x1, z1, x2, z2: int, recipient = "") =
-  ## Start building a connecting road from (x1, z1) to (x2, z2) using cobblestone, bridges, torches, or dirt_path.
-  let yHint = floor(view.y).int
-  let cells = buildRoadCells(x1, z1, x2, z2, yHint)
-  let budget = max(2800'i64, int64(cells.len * 35))
-  task = BotTask(
-    kind: tkBuildRoad,
-    status: &"planning road from ({x1}, {z1}) to ({x2}, {z2})",
-    startedTick: view.tick,
-    deadlineTick: view.tick + budget,
-    roadPhase: rdCheckChests,
-    roadIsFarm: false,
-    roadIsVillage: false,
-    roadCells: cells,
-    roadIdx: 0,
-    roadPlaced: 0,
-    roadTorchesPlaced: 0,
-    roadStart: (x1, yHint, z1),
-    roadCenter: (x2, yHint, z2),
-    replyRecipient: recipient
-  )
-
-proc startVillageRoad*(task: var BotTask, view: ActorView, explicitX = none(int),
-    explicitZ = none(int), recipient = "") =
-  ## Locate the nearest Overworld village (or use explicit coordinates) and build a lit connecting road with bridges.
-  let bx = floor(view.x).int
-  let by = floor(view.y).int
-  let bz = floor(view.z).int
-  if explicitX.isSome and explicitZ.isSome:
-    let vx = explicitX.get()
-    let vz = explicitZ.get()
-    let cells = buildRoadCells(bx, bz, vx, vz, by)
-    let budget = max(4800'i64, int64(cells.len * 40))
-    task = BotTask(
-      kind: tkBuildRoad,
-      status: &"planning village road from ({bx}, {bz}) to ({vx}, {vz})",
-      startedTick: view.tick,
-      deadlineTick: view.tick + budget,
-      roadPhase: rdCheckChests,
-      roadIsFarm: false,
-      roadIsVillage: true,
-      roadCells: cells,
-      roadIdx: 0,
-      roadPlaced: 0,
-      roadTorchesPlaced: 0,
-      roadStart: (bx, by, bz),
-      roadCenter: (vx, by, vz),
-      replyRecipient: recipient
-    )
-  else:
-    task = BotTask(
-      kind: tkBuildRoad,
-      status: "locating nearest village for road construction",
-      startedTick: view.tick,
-      deadlineTick: view.tick + 12000,
-      roadPhase: rdLocateVillage,
-      roadIsFarm: false,
-      roadIsVillage: true,
-      roadCenter: (bx, by, bz),
-      replyRecipient: recipient
-    )
 
 proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient = "") =
   ## Scan around the base and neatly fill stray 1-2 block surface pits while preserving buildings, crops, water, and mines.
@@ -665,17 +560,24 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if doc{"ok"}.getBool():
       inc task.roadPlaced
       if task.roadPhase == rdFlattenPath: task.siteBlocks[task.targetPos] = "dirt_path"
-      let onEdgeLane = (task.roadIdx mod 3) == 2
-      if not task.roadIsFarm and task.roadPhase != rdPlantSeed and onEdgeLane and view.countCarried("torch") > 0 and
-          (task.roadPlaced mod TorchRoadStride == 0 or (task.roadPhase == rdPlaceCobble and task.roadTorchesPlaced == 0)):
-        # Place roadside torch cleanly on top of the outer edge curb, never blocking the center walking lane or doors.
-        task.roadPhase = rdPlaceTorch
-        return
+      if not task.roadIsFarm and view.countCarried("torch") > 0 and
+          task.roadPlaced > task.roadTorchesPlaced * TorchRoadStride:
+        let curb = task.verge()
+        if curb.isSome:
+          task.targetPos = curb.get
+          task.roadPhase = rdReadCurb
+          return
     else:
       let err = doc{"error"}.getStr()
       if err != "":
         task.status = &"road/farm error: {err}"
     advanceRoadCell(task, view)
+
+  of rdReadCurb:
+    if kind == "region" and task.targetPos.clearVerge(reply, view):
+      task.roadPhase = rdPlaceTorch
+    else:
+      advanceRoadCell(task, view)
 
   of rdPlaceTorch:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -1016,6 +918,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": "cobblestone"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of rdReadCurb:
+    let p = task.targetPos
+    outQuery = some(BotQueryReq(kind: "region", payload:
+      &"{p.x-1},{p.y-1},{p.z-1},{p.x+1},{p.y+2},{p.z+1}"))
 
   of rdPlaceTorch:
     let p = task.targetPos

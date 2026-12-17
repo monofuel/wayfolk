@@ -8,6 +8,6 @@ type
     rdWalkCenter, rdDigCenter, rdPourWater,
     rdWalkCell, rdInspectCol, rdShaveDirt, rdPlaceDirt, rdTillGround, rdPlantSeed,
     rdFarmTorchWalk, rdFarmTorchPlace,
-    rdWalkRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor, rdFlattenPath, rdPlaceCobble, rdPlaceTorch,
+    rdWalkRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor, rdFlattenPath, rdPlaceCobble, rdReadCurb, rdPlaceTorch,
     rdTidyScan, rdTidySupport, rdTidyFill, rdTidyVerify,
     rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify, rdYardSigns, rdYardLabel, rdReviewFarm, rdCutBasin, rdBedSupport, rdHarvestTerrace, rdCollectTerrace, rdFindBed

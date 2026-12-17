@@ -29,7 +29,7 @@ proc planCrater*(task: var BotTask, view: ActorView, reply: string) =
         try:
           let bp: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
           existing[bp] = parts[3]
-          if "_door" in parts[3]:
+          if parts[3].endsWith("_door") or parts[3].endsWith("_fence_gate"):
             doorPositions.add bp
         except ValueError:
           discard
@@ -37,6 +37,12 @@ proc planCrater*(task: var BotTask, view: ActorView, reply: string) =
   task.salvageCraterIdx = 0
   if task.salvageCenter.isSome:
     let c = task.salvageCenter.get()
+    proc nearEntrance(p: BlockPos): bool =
+      ## Guard the floor and wall. Require the entire two-block margin inside the survey.
+      if abs(p.x - c.x) > 5 or abs(p.z - c.z) > 5: return true
+      for d in doorPositions:
+        if abs(d.x-p.x) <= 2 and abs(d.z-p.z) <= 2 and abs(d.y-p.y) <= 2: return true
+
     let surfY = task.salvageSurfaceY
     # Pass 1: Fill missing blast floor blocks bottom-up (surfY-2 then surfY-1), strictly above solid support
     # so we never bridge outward over a cliff or floating platform void edge.
@@ -49,6 +55,7 @@ proc planCrater*(task: var BotTask, view: ActorView, reply: string) =
         for dz in -5 .. 5:
           if dx * dx + dz * dz > 26: continue
           let p: BlockPos = (c.x + dx, y, c.z + dz)
+          if nearEntrance(p): continue
           if task.targetChest.isSome and task.targetChest.get() == p: continue
           let cur = existing.getOrDefault(p)
           if not isCraterReplaceable(cur): continue
@@ -115,12 +122,7 @@ proc planCrater*(task: var BotTask, view: ActorView, reply: string) =
             if task.tablePos.isSome and task.tablePos.get() == p: continue
             let cur = existing.getOrDefault(p)
             if not isCraterReplaceable(cur): continue
-            var nearDoor = false
-            for dp in doorPositions:
-              if abs(dp.x - p.x) <= 2 and abs(dp.z - p.z) <= 2 and abs(dp.y - p.y) <= 2:
-                nearDoor = true
-                break
-            if nearDoor: continue
+            if nearEntrance(p): continue
             let below: BlockPos = (p.x, p.y - 1, p.z)
             let belowB = existing.getOrDefault(below)
             if belowB.endsWith("_slab") or belowB.endsWith("_stairs") or belowB.endsWith("_fence") or

@@ -313,6 +313,15 @@ block railTurnsPortalSuppliesAndAquiferAscent:
     elif cell.z == 1: inc lanePos
   doAssert laneNeg >= 5 and laneZero >= 5 and lanePos >= 5, "road must be 3 blocks wide"
 
+  # The deduplicated inside bend shares an edge with the next leg.
+  var bend: BotTask
+  bend.startBuildRoad(ActorView(y:64),0,0,5,5)
+  bend.targetPos = (4,63,1)
+  doAssert bend.verge.isNone
+  bend.targetPos = (2,63,1)
+  doAssert bend.verge.get == (2,63,2)
+  doAssert not bend.verge.get.clearVerge("2,63,2,grass_block;2,62,2,dirt;2,64,3,oak_door",ActorView())
+
   # A partial road that times out after a skipped door is not a finished route.
   var partial: BotTask
   var roadInput: ActorInput
