@@ -2285,6 +2285,26 @@ function on_task_done(kind, ok, message)
         speakTaskUpdate(message)
       end
     end
+    -- A horizontal detour down a mine can lose more height with every hop.
+    -- Keep the route bounded even when the navigator keeps changing X/Z.
+    local home = getIdleCfg().home
+    if type(home) == "table" and home.x and home.y and home.z and me.y
+        and me.y < home.y - 6 and not me.inWater and not me.nonOverworld then
+      if finishedChoice == "return_up" and (not ok or returnHomeHops >= 6) then
+        returnHomeHops = 0
+        return
+      end
+      returnHomeHops = finishedChoice == "return_up" and (returnHomeHops + 1) or 1
+      idleTaskActive = true
+      idleCurrentChoice = "return_up"
+      bot.goto_pos(home.x, home.y, home.z, 0.18, true)
+      log("idle: following surveyed steps up from " .. math.floor(me.y))
+      return
+    end
+    if finishedChoice == "return_up" then
+      finishedChoice = "return_home"
+      returnHomeHops = 0
+    end
     -- Stuck-bot navigation watchdog: if stroll/return_home/sleep repeatedly fails at the same
     -- spot (e.g. trapped below a shoreline cliff or walled-off pocket), run a rotating lateral detour
     -- or climb-out instead of spinning indefinitely in one spot.

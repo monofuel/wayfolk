@@ -3,7 +3,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, build_checks, builder, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farm_terrace, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, build_checks, builder, cavity_light, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farm_terrace, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
@@ -168,6 +168,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   of tkNone: discard
   of tkGoto, tkFollow, tkMine:
     if kind == "path": applyPathReply(task.nav, reply, view.tick)
+    elif kind == "region" and task.kind == tkGoto: task.acceptAscent(reply)
     elif task.kind == tkMine and kind == "inspect": task.acceptTarget(reply, view)
   of tkPlace:
     if task.joinSlab and kind == "inspect":
@@ -368,25 +369,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Step the active Nim task by one game tick.
   if task.kind == tkNone or task.finished:
-    # Keep breathing in water and flee lava even while idle between tasks.
-    if view.inLava:
-      let fx = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelX else: 1.0
-      let fz = if abs(view.lavaRepelX) + abs(view.lavaRepelZ) > 0.01: view.lavaRepelZ else: 0.0
-      input.yaw = radToDeg(arctan2(-fx, fz)).float32
-      input.forward = 1.0'f32
-      input.sprint = true
-      input.jump = true
-    elif view.iceOverhead:
-      input.pitch = -88.0'f32
-      input.mine = true
-      input.jump = true
-    elif view.inWater:
-      input.jump = true
-      if view.hasClimbableShore:
-        let sx = floor(view.x) + view.shoreDx + 0.5 - view.x
-        let sz = floor(view.z) + view.shoreDz + 0.5 - view.z
-        input.yaw = radToDeg(arctan2(-sx, sz)).float32
-        input.forward = 1.0'f32
+    view.idleSurvival(input)
     return
 
   if task.waitingQueryKind in ["navClose", "navRead"]:
@@ -398,7 +381,9 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   case task.kind
   of tkNone: discard
 
-  of tkGoto: task.stepGoto(view, input, outQuery)
+  of tkGoto:
+    if task.buildingKind == "ascent": task.stepAscent(view, input, outQuery)
+    else: task.stepGoto(view, input, outQuery)
 
   of tkFollow:
     var target: Option[PlayerInfo]

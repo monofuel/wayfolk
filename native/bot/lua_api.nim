@@ -1,7 +1,7 @@
 ## Flat, readable `bot.*` Lua API exposing Nim primitives and survival skills.
 
 import
-  std/[json, options, strutils, tables],
+  std/[json, math, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../policy/actors,
   ./[blueprints, restoration, runner, types, upkeep]
@@ -40,14 +40,20 @@ proc luaBotStop(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotGoto(L: PState): cint {.cdecl.} =
-  ## bot.goto_pos(x, y, z, [radius]) -> start walking to coordinates.
-  const Sig = "bot.goto_pos(x, y, z, [radius])"
+  ## bot.goto_pos(x, y, z, [radius], [ascend]) -> start walking to coordinates.
+  const Sig = "bot.goto_pos(x, y, z, [radius], [ascend])"
   let x = L.reqCoordNum(1, Sig, "x")
   let y = L.reqCoordNum(2, Sig, "y")
   let z = L.reqCoordNum(3, Sig, "z")
   let r = if L.gettop() >= 4 and L.kind(4) == TNUMBER: L.toNumber(4) else: 1.5
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startGoto(cur.task, cur.lastView, x, y, z, r, recip)
+  if L.gettop() >= 5 and L.kind(5) == TBOOLEAN and L.toBool(5):
+    let v = cur.lastView
+    cur.task.buildingKind = "ascent"
+    cur.task.tidyCenter = (floor(v.x).int, floor(v.y).int, floor(v.z).int)
+    cur.task.tidyRadius = 12
+    cur.task.status = "finding a walkable way up"
   L.pushbool(true)
   1
 

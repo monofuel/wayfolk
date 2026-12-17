@@ -25,6 +25,7 @@ proc planCavityLights*(task: var BotTask) =
   ## Follow reversible one-block steps, avoiding inaccessible caves through walls.
   let
     c = task.tidyCenter
+    ascending = task.buildingKind == "ascent"
     # A ladder foot can be below the roof of the passage it serves.
     landing = task.tidyBlocks.getOrDefault(c) == "ladder"
     ceiling = if landing: c.y+3 else: c.y
@@ -33,18 +34,26 @@ proc planCavityLights*(task: var BotTask) =
     seen: HashSet[BlockPos]
     parent: Table[BlockPos,BlockPos]
     choices: seq[tuple[light, steps: int, pos: BlockPos]]
+    highest = c
     idx = 0
-  for y in c.y..c.y+1:
+  for y in c.y..(if ascending: c.y else: c.y+1):
     let start: BlockPos = (c.x,y,c.z)
     if task.walkable(start):
       pending.add start
       seen.incl start
       break
+  # At a ledge the actor can still be grounded on the adjacent tread.
+  if ascending and pending.len == 0 and passable(task.tidyBlocks.getOrDefault(c)):
+    pending.add c
+    seen.incl c
   while idx < pending.len:
     let p = pending[idx]
     inc idx
     let level = task.tidyLight.getOrDefault(p, -1)
-    if level in 0..7 and not task.mineAccess(p.x,p.z) and p.y <= ceiling-2 and
+    if ascending:
+      if p.y > highest.y: highest = p
+      if p.y.float >= task.goalY: break
+    elif level in 0..7 and not task.mineAccess(p.x,p.z) and p.y <= ceiling-2 and
         ground(task.tidyBlocks.getOrDefault((p.x,p.y-1,p.z))) and
         task.tidyBlocks.getOrDefault(p) == "" and not task.tidyBlocks.protected(p.x,p.y,p.z):
       # Keep a torch out of the column that must itself be solid-filled.
@@ -53,15 +62,27 @@ proc planCavityLights*(task: var BotTask) =
           choices.add (level,idx,p)
           break
     for (dx,dz) in Directions:
+      if ascending and task.tidyBlocks.getOrDefault(p) == "ladder":
+        for h in p.y+1..c.y+10:
+          if task.tidyBlocks.getOrDefault((p.x,h-1,p.z)) != "ladder" or
+              not passable(task.tidyBlocks.getOrDefault((p.x,h+1,p.z))): break
+          let exit: BlockPos = (p.x+dx,h,p.z+dz)
+          if exit notin seen and task.walkable(exit):
+            parent[exit] = p
+            seen.incl exit
+            pending.add exit
       for dy in [0,1,-1]:
         let n: BlockPos = (p.x+dx,p.y+dy,p.z+dz)
         if n in seen or not task.walkable(n): continue
         let lower = if dy > 0: p else: n
         if dy != 0 and not passable(task.tidyBlocks.getOrDefault((lower.x, lower.y+2, lower.z))): continue
-        if landing: parent[n] = p
+        if ascending and (n.y > c.y+10 or n.y < c.y-3): continue
+        if landing or ascending: parent[n] = p
         seen.incl n
         pending.add n
-  choices.sort()
+  if ascending:
+    if highest.y > c.y: choices.add (0,0,highest)
+  else: choices.sort()
   task.lightSpots.setLen(0)
   task.lightIdx = 0
   for candidate in choices:
@@ -70,7 +91,7 @@ proc planCavityLights*(task: var BotTask) =
       let p = candidate.pos
       if abs(p.x-other.x)+abs(p.y-other.y)+abs(p.z-other.z) <= 5: close = true
     if not close: task.lightSpots.add candidate.pos
-    if landing:
+    if landing or ascending:
       # Walk each surveyed tread to the first dark floor. A direct diagonal
       # from a ladder can hit the wall and climb back onto the surface.
       var p = candidate.pos
@@ -89,6 +110,42 @@ proc nextTread(task: var BotTask) =
   # Clear the 0.3-block half-width from the lip before expecting a drop.
   task.nav.radius = 0.18
   task.pickupTicks = 0
+
+proc stopAscent(task: var BotTask) =
+  task.finished = true
+  task.ok = false
+  task.message = "No supported climb from this landing."
+
+proc acceptAscent*(task: var BotTask, reply: string) =
+  ## Use only the terrain half of the yard survey. Do not dig or place blocks.
+  if task.buildingKind != "ascent" or not task.acceptYardScan("region",reply):
+    task.stopAscent()
+  elif task.tidyTileIdx == 4:
+    task.planCavityLights()
+    if task.roadCells.len == 0: task.stopAscent()
+    else: task.nextTread()
+
+proc stepAscent*(task: var BotTask, view: ActorView, input: var ActorInput,
+    query: var Option[BotQueryReq]) =
+  ## Stop on the highest reachable landing. Never fall back to a horizontal hike.
+  if view.tick >= task.deadlineTick or view.inWater or view.inLava:
+    task.stopAscent()
+  elif task.tidyTileIdx < 4:
+    if not (view.onGround or view.onLadder):
+      task.stopAscent()
+      return
+    if task.waitingQueryId == 0: query = some(task.yardScan())
+  else:
+    task.stepGoto(view,input,query)
+    if not task.finished or not task.ok: return
+    if abs(task.nav.targetY-view.y) > 0.55 or not (view.onGround or view.onLadder):
+      task.finished = false
+      inc task.pickupTicks
+      if task.pickupTicks >= 16: task.stopAscent()
+    elif task.roadIdx+1 < task.roadCells.len:
+      inc task.roadIdx
+      task.finished = false
+      task.nextTread()
 
 proc nextCavity*(task: var BotTask, view: ActorView): bool =
   ## Select a reachable dark floor without losing the survey origin.
