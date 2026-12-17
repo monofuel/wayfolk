@@ -435,6 +435,17 @@ proc isVaultChest*(c: ChestInfo): bool =
       return true
   false
 
+proc needsExpansion*(rows: seq[ChestInfo], source: ChestInfo): bool =
+  ## A matching reserve still counts after its first deposit.
+  if source.slots == 0 or source.slots-source.occupied > 5 or
+      source.isDropoffChest or source.isVaultChest: return false
+  for c in rows:
+    if c.slots-c.occupied <= 5 or c.isDropoffChest or c.isVaultChest: continue
+    if c.labels.len == 0 and c.occupied == 0: return false
+    for item in source.items.keys:
+      if c.matchRank(item) > 0: return false
+  true
+
 proc findSortDestination*(chests: seq[ChestInfo], srcPos: BlockPos, item: string,
     skipped: seq[BlockPos] = @[]): Option[BlockPos] =
   ## Find the best non-Dropoff destination chest for sorting `item` out of a Dropoff chest.

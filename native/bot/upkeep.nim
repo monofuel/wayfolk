@@ -354,22 +354,12 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.upkeepPhase = ukFindTable
         return
 
-  # 3. Expand if a verified inventory has five or fewer spare slots and
-  #    no mostly-empty unlabeled/spare chest exists yet. Auto-withdraws or crafts a chest from base wood,
-  #    then scans real air floor cells via ukScanExpand so we never place onto an existing double-chest half!
-  var hasSpareChest = false
-  for c in task.chests:
-    if not c.isDropoffChest and not c.isVaultChest and
-        (c.items.len == 0 or c.labels.len == 0) and c.occupied <= 12:
-      hasSpareChest = true
-      break
-  if not hasSpareChest and task.chests.len > 0 and task.chests[0].labels != @["Supplies"]:
+  # 3. Only expand a full category without usable room in another shared row.
+  if task.upkeepLabel.len == 0 and task.chests.len > 0 and task.chests[0].labels != @["Supplies"]:
     var fullChestPos = none(BlockPos)
-    for i in 0 ..< task.chests.len:
-      let c = task.chests[i]
-      if c.slots > 0 and c.slots - c.occupied <= 5 and not c.isDropoffChest and
-          not c.isVaultChest and c.pos notin task.skippedTrees:
-        fullChestPos = some(task.chests[i].pos)
+    for c in task.chests:
+      if c.pos notin task.skippedTrees and task.chests.needsExpansion(c):
+        fullChestPos = some(c.pos)
         break
     if fullChestPos.isSome:
       let fp = fullChestPos.get()

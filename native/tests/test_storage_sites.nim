@@ -19,6 +19,17 @@ block splitRows:
   doAssert outputChest(rows,"iron_ingot",view) == some((1,65,0))
   doAssert outputChest(rows,"wheat",view).isNone
 
+block openedReserve:
+  var full = ChestInfo(slots:54,occupied:54,labels: @["Stone & Building"])
+  full.items["cobblestone"] = 640
+  var reserve = ChestInfo(slots:27,occupied:1,labels: @["Ore & Stone"])
+  doAssert not @[full,reserve].needsExpansion(full)
+  reserve.labels = @["Wood"]
+  doAssert @[full,reserve].needsExpansion(full)
+  reserve.labels = @["Ore & Stone"]
+  reserve.slots = 0
+  doAssert @[full,reserve].needsExpansion(full)
+
 block partialStacks:
   var pair = ChestInfo(slots:54,occupied:54)
   pair.space["cobbled_deepslate"] = 18
