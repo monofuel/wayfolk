@@ -631,7 +631,7 @@ public class FolkPlayer extends ServerPlayer {
                 }
                 BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
                 switch (action) {
-                    case "placeBlock" -> placeSurvivalBlock(
+                    case "placeBlock" -> PlacementInteraction.placeSurvivalBlock(this,
                         level, pos, request.get("item").getAsString(),
                         request.has("facing") && !request.get("facing").isJsonNull() ? request.get("facing").getAsString() : "");
                     case "openDoor" -> {
@@ -872,115 +872,6 @@ public class FolkPlayer extends ServerPlayer {
         // without opening a menu, emitting a lock error, or disclosing any NBT.
         CompoundTag data = chest.saveWithoutMetadata();
         return data.contains(RandomizableContainerBlockEntity.LOOT_TABLE_TAG) || !data.getString(LockCode.TAG_LOCK).isEmpty();
-    }
-
-    /** Place a carried block item at pos using ordinary survival placement on a nearby support face. */
-    private void placeSurvivalBlock(ServerLevel level, BlockPos pos, String itemName, String facingName) {
-        String keyName = itemName.contains(":") ? itemName : "minecraft:" + itemName;
-        ResourceLocation id = ResourceLocation.tryParse(keyName);
-        if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
-            throw new IllegalArgumentException("unknown block item: " + itemName);
-        }
-        Item wanted = BuiltInRegistries.ITEM.get(id);
-        if (!(wanted instanceof net.minecraft.world.item.BlockItem blockItem)) {
-            throw new IllegalArgumentException("not a placeable block item: " + itemName);
-        }
-        Inventory inv = getInventory();
-        int slot = -1;
-        for (int i = 0; i < inv.items.size(); i++) {
-            ItemStack s = inv.items.get(i);
-            if (!s.isEmpty() && s.is(wanted) && !Survival.custom(s)) {
-                slot = i;
-                break;
-            }
-        }
-        if (slot < 0) throw new IllegalArgumentException("missing item in inventory: " + itemName);
-        if (slot >= Inventory.getSelectionSize()) {
-            ItemStack swap = inv.items.get(0);
-            inv.items.set(0, inv.items.get(slot));
-            inv.items.set(slot, swap);
-            slot = 0;
-        }
-        inv.selected = slot;
-        ItemStack stack = inv.getItem(slot);
-        BlockState existing = level.getBlockState(pos);
-        if (existing.is(blockItem.getBlock())) return;
-        float prevYaw = getYRot();
-        boolean prevShift = isShiftKeyDown();
-        if (facingName != null && !facingName.isEmpty()) {
-            Direction want = switch (facingName.toLowerCase(java.util.Locale.ROOT)) {
-                case "north" -> Direction.NORTH;
-                case "south" -> Direction.SOUTH;
-                case "east" -> Direction.EAST;
-                case "west" -> Direction.WEST;
-                default -> null;
-            };
-            if (want != null) {
-                boolean facesPlayer = blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
-                    || blockItem.getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock
-                    || blockItem.getBlock() instanceof net.minecraft.world.level.block.StandingSignBlock;
-                setYRot((facesPlayer ? want.getOpposite() : want).toYRot());
-                setYHeadRot(getYRot());
-            }
-        } else if (blockItem.getBlock() instanceof net.minecraft.world.level.block.StandingSignBlock) {
-            // Orient standing signs outward toward the clearest open cardinal air direction (away from adjacent walls/chests).
-            Direction bestOpen = null;
-            int bestScore = Integer.MIN_VALUE;
-            for (Direction d : Direction.Plane.HORIZONTAL) {
-                BlockPos inFront = pos.relative(d);
-                BlockPos behind = pos.relative(d.getOpposite());
-                int score = 0;
-                if (level.getBlockState(inFront).isAir()) score += 4;
-                if (level.getBlockState(inFront.above()).isAir()) score += 2;
-                if (!level.getBlockState(behind).isAir()) score += 3;
-                if (level.getBlockState(behind).getBlock() instanceof net.minecraft.world.level.block.ChestBlock) score += 2;
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestOpen = d;
-                }
-            }
-            if (bestOpen != null) {
-                setYRot(bestOpen.getOpposite().toYRot());
-                setYHeadRot(getYRot());
-            }
-        }
-        if (blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock) {
-            setShiftKeyDown(false);
-        }
-        try {
-            // Find an adjacent solid support block face (preferring below, then horizontals, then above).
-            Direction[] order = {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP};
-            BlockHitResult hit = null;
-            for (Direction dir : order) {
-                BlockPos support = pos.relative(dir);
-                if (!level.getBlockState(support).isAir()) {
-                    Direction face = dir.getOpposite();
-                    net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
-                        .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
-                    BlockHitResult candidate = new BlockHitResult(hitPos, face, support, false);
-                    var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, candidate);
-                    if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) {
-                        hit = candidate;
-                        break;
-                    }
-                }
-            }
-            if (hit == null) {
-                BlockHitResult fallback = new BlockHitResult(pos.getCenter(), Direction.UP, pos, false);
-                var ctx = new net.minecraft.world.item.context.BlockPlaceContext(this, InteractionHand.MAIN_HAND, stack, fallback);
-                if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) hit = fallback;
-            }
-            if (hit == null) throw new IllegalArgumentException("no valid support face to place " + itemName + " at " + pos);
-            gameMode.useItemOn(this, level, stack, InteractionHand.MAIN_HAND, hit);
-            swing(InteractionHand.MAIN_HAND, true);
-            if (!level.getBlockState(pos).is(blockItem.getBlock())) {
-                throw new IllegalStateException("block was not placed at " + pos);
-            }
-        } finally {
-            setYRot(prevYaw);
-            setYHeadRot(prevYaw);
-            setShiftKeyDown(prevShift);
-        }
     }
 
     /** Vanilla digging tools, lowest tier first, checked against an observed block. */
