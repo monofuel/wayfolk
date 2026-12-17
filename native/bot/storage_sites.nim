@@ -534,3 +534,37 @@ proc deliveryReady*(task: var BotTask, view: ActorView, kind, reply, item: strin
     return true
   if kind != "chestDestinations" or item == "" or not task.locateInbox(reply): return true
   task.deliveryPending = true
+
+proc readRoomLabels*(task: var BotTask, view: ActorView, kind,reply: string) =
+  ## Join physical pairs before identifying the single shared room.
+  let ok = if kind == "inspect": task.inheritPeerLabel(reply)
+    else: kind == "chestDestinations" and task.mergeStorage(view, reply)
+  if not ok:
+    task.finished = true
+    task.ok = false
+    task.message = "Storage survey incomplete. I left the chests alone."
+    return
+  if kind == "inspect": inc task.candidateIdx
+  if task.candidateIdx >= task.candidates.len:
+    # Never plan against an
+    # inaccessible chest, unrolled loot, or unobserved contents.
+    task.joinPairs()
+    var found = false
+    for c in task.chests:
+      if not c.isDropoffChest: continue
+      if found:
+        task.finished = true
+        task.message = "Multiple Dropoffs. I left storage alone."
+        return
+      task.targetPos = c.pos
+      found = true
+    if found:
+      task.upkeepPhase = ukStorageRoom
+    elif task.buildingKind == "craftedChest":
+      task.finished = true
+      task.message = "Kept the chests. No marked shared storage room found."
+    else:
+      # Without a hall, still close doors and use explicitly marked kit supplies.
+      for i in countdown(task.chests.high,0):
+        if task.chests[i].labels != @["Supplies"]: task.chests.delete(i)
+      task.upkeepPhase = ukScanOpenDoors

@@ -6,7 +6,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, types]
+  ./[nav, storage_sites, types, upkeep]
 
 type
   RecipeSpec = object
@@ -470,14 +470,24 @@ proc handleCraftReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       else:
         &"Crafted {task.targetItem}, but couldn't find an open spot nearby to place it—holding onto it."
 
+  of cfFindChestOut:
+    if not task.deliveryReady(view,kind,reply,task.targetItem): return
+    if task.targetChest.isNone:
+      task.finished = true
+      task.ok = false
+      task.message = &"Kept the {task.targetItem}. No matching shared row was reachable."
+    else:
+      task.craftPhase = cfWalkChestOut
+
   of cfDepositOut:
     var moved = 0
     try:
-      moved = parseJson(reply){"moved"}.getInt(0)
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool(): moved = doc{"moved"}.getInt(0)
     except CatchableError:
       discard
     task.finished = true
-    task.ok = true
+    task.ok = moved == task.targetCount
     task.message = if moved > 0:
       &"Crafted {task.targetItem} and put {moved} in the chest!"
     else:
@@ -581,16 +591,9 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.craftPhase = cfPlace
         task.status = &"placing {task.targetItem}"
       elif task.deliverPlayer == "@chest" or task.deliverPlayer.startsWith("@chest:"):
-        if task.chests.len > 0:
-          let cp = task.chests[0].pos
-          task.targetChest = some(cp)
-          task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
-          task.craftPhase = cfWalkChestOut
-          task.status = &"putting {task.targetItem} in chest"
-        else:
-          task.finished = true
-          task.ok = true
-          task.message = &"Crafted {gained} {task.targetItem}—no nearby chest found, so I'm holding onto it."
+        task.targetCount = min(gained,task.targetCount)
+        task.craftPhase = cfFindChestOut
+        task.status = &"checking the shared row for {task.targetItem}"
       elif task.deliverPlayer == "":
         if isCraftTool(task.targetItem):
           let slot = view.findSlot(task.targetItem)
@@ -645,6 +648,21 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.craftBatchesDone = 0
 
   of cfPlace:
+    if task.targetItem == "chest":
+      # Never try actor-relative offsets on the farm or road. Use the same
+      # room and arrival checks as upkeep without starting unrelated chores.
+      let
+        requested = min(task.targetCount, view.countCarried("chest") - task.craftStartCount)
+        recipient = task.replyRecipient
+      if requested <= 0:
+        task.finished = true
+        task.ok = false
+        task.message = "No new chest left to place."
+        return
+      task.startBaseUpkeep(view, recipient)
+      task.buildingKind = "craftedChest"
+      task.targetCount = requested
+      return
     if task.placedCount >= task.targetCount or view.countCarried(task.targetItem) <= 0:
       task.finished = true
       task.ok = true
@@ -658,26 +676,26 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
       else:
         &"Crafted {task.targetItem}, but couldn't find an open spot nearby to place it—holding onto it."
 
+  of cfFindChestOut:
+    outQuery = some(task.deliveryQuery())
+
   of cfWalkChestOut:
-    if task.targetChest.isNone:
-      task.finished = true
-      task.ok = true
-      task.message = &"Crafted {task.targetItem}—no chest nearby, holding onto it."
-      return
-    let cp = task.targetChest.get()
-    let d = dist3(view.x, view.y + EyeHeight, view.z,
-      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
-    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+    if task.targetChest.isSome and task.stepToChest(task.targetChest.get,view,input,outQuery):
       task.craftPhase = cfDepositOut
-    elif task.nav.failed:
+    elif task.nav.failed or task.targetChest.isNone:
       task.finished = true
-      task.ok = true
-      task.message = &"Crafted {task.targetItem}, but couldn't reach the chest—holding onto it."
+      task.ok = false
+      task.message = &"Kept the {task.targetItem}. I couldn't reach the shared aisle."
 
   of cfDepositOut:
     let cp = task.targetChest.get()
     aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
-    let count = clamp(view.countCarried(task.targetItem), 1, 64)
+    let count = min(task.targetCount, view.countCarried(task.targetItem) - task.craftStartCount)
+    if count <= 0:
+      task.finished = true
+      task.ok = false
+      task.message = "No new output left to deliver."
+      return
     let req = %*{
       "action": "transfer", "direction": "deposit",
       "x": cp.x, "y": cp.y, "z": cp.z,

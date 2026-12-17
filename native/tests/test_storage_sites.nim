@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[forestry, types, storage_sites, upkeep]
+  bot/[crafting, forestry, types, storage_sites, upkeep]
 
 let
   view = ActorView(x: 0.5,y: 64,z: 0.5)
@@ -174,6 +174,18 @@ block inaccessible:
   let sources = parseJson(sharedIngredients(stock,labels,rows.join(";"),carrier))["chests"]
   doAssert sources.len == 1 and sources[0]["x"].getInt == 1
   doAssert parseJson(sharedIngredients(stock,labels,"",carrier))["chests"].len == 0
+  # Only new output goes to the indoor category, even with a nearer source.
+  var craft = BotTask(kind:tkCraft, craftPhase:cfFindChestOut,
+    targetItem:"oak_sign", targetCount:2, craftStartCount:4, deadlineTick:500)
+  craft.handleCraftReply(carrier,"chestDestinations",labels)
+  craft.handleCraftReply(carrier,"region",rows.join(";"))
+  doAssert craft.targetChest == some((1,65,2))
+  var maker = ActorView(x:0.5,y:65,z:2.5, inventory: @[InvItem(item:"oak_sign",count:7)])
+  craft.stepCrafting(maker,input,transfer,initTable[string,int32]())
+  doAssert craft.craftPhase == cfDepositOut
+  craft.stepCrafting(maker,input,transfer,initTable[string,int32]())
+  doAssert parseJson(transfer.get.payload)["count"].getInt == 2
+  transfer = none(BotQueryReq)
   tree.handleForestryReply(carrier,"chestDestinations",labels)
   tree.handleForestryReply(carrier,"region",rows.join(";"))
   doAssert tree.targetChest == some((1,65,2))

@@ -198,6 +198,12 @@ proc prepareExpansion(task: var BotTask, view: ActorView): bool =
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
+  if task.buildingKind == "craftedChest":
+    task.finished = true
+    task.ok = task.placedCount == task.targetCount
+    task.message = if task.ok: &"Placed {task.placedCount} in the shared storage room."
+      else: &"Placed {task.placedCount} of {task.targetCount} chests. No more verified indoor bays."
+    return
   if task.labelOnly:
     task.finished = true
     task.ok = task.upkeepDoneNotes.len == 1
@@ -859,42 +865,18 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
           dist2(view.x, view.z, b.pos.x.float64 + 0.5, b.pos.z.float64 + 0.5)))
     task.upkeepPhase = ukReadLabels
 
-  of ukReadLabels:
-    let ok = if kind == "inspect": task.inheritPeerLabel(reply)
-      else: kind == "chestDestinations" and task.mergeStorage(view, reply)
-    if not ok:
-      task.finished = true
-      task.ok = false
-      task.message = "Storage survey incomplete. I left the chests alone."
-      return
-    if kind == "inspect": inc task.candidateIdx
-    if task.candidateIdx >= task.candidates.len:
-      # Never plan against an
-      # inaccessible chest, unrolled loot, or unobserved contents.
-      task.joinPairs()
-      var found = false
-      for c in task.chests:
-        if not c.isDropoffChest: continue
-        if found:
-          task.finished = true
-          task.message = "Multiple Dropoffs. I left storage alone."
-          return
-        task.targetPos = c.pos
-        found = true
-      if found:
-        task.upkeepPhase = ukStorageRoom
-      else:
-        # Without a hall, still close doors and use explicitly marked kit supplies.
-        for i in countdown(task.chests.high,0):
-          if task.chests[i].labels != @["Supplies"]: task.chests.delete(i)
-        task.upkeepPhase = ukScanOpenDoors
+  of ukReadLabels: task.readRoomLabels(view,kind,reply)
 
   of ukStorageRoom:
     if kind != "region" or not task.sharedRows(reply):
       task.finished = true
       task.message = "Could not verify the shared storage room. I left storage alone."
       return
-    task.upkeepPhase = ukScanOpenDoors
+    if task.buildingKind == "craftedChest":
+      task.targetChest = some(task.targetPos)
+      task.upkeepPhase = ukScanExpand
+    else:
+      task.upkeepPhase = ukScanOpenDoors
 
   of ukScanOpenDoors:
     task.upkeepOpenDoors.setLen(0)
@@ -1139,6 +1121,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let fp = task.targetChest.get()
     let bestCand = task.storageSite(fp,reply)
     if bestCand.isSome and view.countCarried("chest") == 0:
+      if task.buildingKind == "craftedChest": planUpkeepStep(task,view); return
       if not task.upkeepExpandChecked and task.prepareExpansion(view): return
       task.skippedTrees.add fp
       planUpkeepStep(task,view)
@@ -1166,6 +1149,13 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       return
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool() and doc{"block"}.getStr() == "chest" and doc{"facing"}.getStr() == task.labelFacing:
+      if task.buildingKind == "craftedChest":
+        inc task.placedCount
+        if task.placedCount < task.targetCount:
+          task.upkeepPhase = ukScanExpand
+          return
+        planUpkeepStep(task,view)
+        return
       task.upkeepDoneNotes.add &"expanded chest storage at ({task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z})"
       let sIdx = task.skippedTrees.find(task.targetPos)
       if sIdx >= 0:

@@ -129,7 +129,7 @@ type
     bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight
 
   CraftPhase* = enum
-    cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfPlace, cfWalkChestOut, cfDepositOut, cfWalkPlayer, cfDrop
+    cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfPlace, cfWalkChestOut, cfDepositOut, cfWalkPlayer, cfDrop, cfFindChestOut
 
   SmeltPhase* = enum
     smCheckChests, smFindFurnace, smPlaceFurnace, smGatherWood, smWalkChest, smWithdraw,

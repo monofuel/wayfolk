@@ -125,6 +125,12 @@ block earlySurvivalAndSttPayloads:
   stepCrafting(craftPlace, chestView, inp, q, initTable[string, int32]())
   doAssert not craftPlace.finished and craftPlace.craftPhase == cfPlace
 
+  stepCrafting(craftPlace, chestView, inp, q, initTable[string, int32]())
+  doAssert q.isNone and craftPlace.kind == tkBaseUpkeep
+  handleUpkeepReply(craftPlace,chestView,"craftIngredients","""{"ok":true,"chests":[]}""")
+  handleUpkeepReply(craftPlace,chestView,"chestDestinations","""{"ok":true,"chests":[]}""")
+  doAssert craftPlace.finished and not craftPlace.ok
+
   var craftChest: BotTask
   let signView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
     inventory: @[InvItem(slot: 0, item: "oak_sign", id: 5, count: 3)])
@@ -136,7 +142,9 @@ block earlySurvivalAndSttPayloads:
   inp = neutralInput(0, 0)
   q = none(BotQueryReq)
   stepCrafting(craftChest, signView, inp, q, initTable[string, int32]())
-  doAssert not craftChest.finished and craftChest.craftPhase == cfWalkChestOut
+  doAssert not craftChest.finished and craftChest.craftPhase == cfFindChestOut
+  handleCraftReply(craftChest,signView,"chestDestinations","""{"ok":true,"chests":[]}""")
+  doAssert craftChest.finished and not craftChest.ok and craftChest.targetChest.isNone
 
   # 4. Smelting places a carried furnace directly when none is found within 32 blocks.
   var smeltTask: BotTask
