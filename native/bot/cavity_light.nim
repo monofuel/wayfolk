@@ -26,10 +26,12 @@ proc planCavityLights*(task: var BotTask) =
   let
     c = task.tidyCenter
     # A ladder foot can be below the roof of the passage it serves.
-    ceiling = if task.tidyBlocks.getOrDefault(c) == "ladder": c.y+3 else: c.y
+    landing = task.tidyBlocks.getOrDefault(c) == "ladder"
+    ceiling = if landing: c.y+3 else: c.y
   var
     pending: seq[BlockPos]
     seen: HashSet[BlockPos]
+    parent: Table[BlockPos,BlockPos]
     choices: seq[tuple[light, steps: int, pos: BlockPos]]
     idx = 0
   for y in c.y..c.y+1:
@@ -56,6 +58,7 @@ proc planCavityLights*(task: var BotTask) =
         if n in seen or not task.walkable(n): continue
         let lower = if dy > 0: p else: n
         if dy != 0 and not passable(task.tidyBlocks.getOrDefault((lower.x, lower.y+2, lower.z))): continue
+        if landing: parent[n] = p
         seen.incl n
         pending.add n
   choices.sort()
@@ -67,7 +70,22 @@ proc planCavityLights*(task: var BotTask) =
       let p = candidate.pos
       if abs(p.x-other.x)+abs(p.y-other.y)+abs(p.z-other.z) <= 5: close = true
     if not close: task.lightSpots.add candidate.pos
+    if landing:
+      # Walk each surveyed tread to the first dark floor. A direct diagonal
+      # from a ladder can hit the wall and climb back onto the surface.
+      var p = candidate.pos
+      task.roadCells.setLen(0)
+      task.roadIdx = 0
+      while p in parent:
+        task.roadCells.add p
+        p = parent[p]
+      task.roadCells.reverse()
+      break
     if task.lightSpots.len >= Limit: break
+
+proc nextTread(task: var BotTask) =
+  let p = task.roadCells[task.roadIdx]
+  task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5,0.4)
 
 proc nextCavity*(task: var BotTask, view: ActorView): bool =
   ## Select a reachable dark floor without losing the survey origin.
@@ -76,6 +94,8 @@ proc nextCavity*(task: var BotTask, view: ActorView): bool =
   inc task.lightIdx
   task.targetPos = p
   task.nav = initNav(p.x.float64+0.5, p.y.float64, p.z.float64+0.5, 1.2)
+  if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder" and task.roadCells.len > 0:
+    task.nextTread()
   task.roadPhase = rdCavityWalk
   task.status = &"lighting cavity at ({p.x}, {p.y}, {p.z})"
   true
@@ -136,6 +156,15 @@ proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
   case task.roadPhase
   of rdCavityWalk:
     if stepNav(view,task.nav,input,query):
+      if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder":
+        if not view.onGround: return
+        if abs(task.nav.targetY-view.y) > 0.55:
+          task.completeCavity(view)
+          return
+        inc task.roadIdx
+        if task.roadIdx < task.roadCells.len:
+          task.nextTread()
+          return
       task.roadPhase = rdCavityCheck
     elif task.nav.failed:
       task.completeCavity(view)

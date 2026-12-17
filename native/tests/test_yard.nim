@@ -135,6 +135,7 @@ block ladderFoot:
   t.tidyBlocks[(3,68,49)] = "stone"
   t.planCavityLights()
   doAssert t.lightSpots == @[(3,65,49)]
+  doAssert t.roadCells == @[(3,66,48),(3,65,49)]
 
 block marker:
   var task = basin()
