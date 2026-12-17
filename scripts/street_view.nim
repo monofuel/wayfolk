@@ -40,10 +40,27 @@ proc tile(v: View, p: Pos, name,shape: string): string =
     of "chest": ["#efa851","#bf793e","#86552b"]
     of "dirt": ["#99734f","#866142","#684933"]
     of "torch","wall_torch": ["#fff1ac","#ffc353","#ffac33"]
-    of "spruce_fence","spruce_planks": ["#b28960","#936a45","#714c34"]
+    of "snow": ["#eff6ff","#c4d5e3","#a5b6ce"]
+    of "spruce_fence","spruce_planks","spruce_slab": ["#b28960","#936a45","#714c34"]
     of "grass","tall_grass": return ""
+    of "spruce_wall_sign","oak_wall_sign": ["#d5b481","#b47942","#885739"]
     else: ["#7c8790","#66707d","#525861"]
   if name == "enchanting_table": b -= 0.25
+  elif name == "snow": b -= 0.875
+  elif name.endsWith("_wall_sign"):
+    case shape
+    of "north": z += 0.875
+    of "south": c -= 0.875
+    of "east": a -= 0.875
+    of "west": x += 0.875
+    else:
+      # Older snapshots have no facing data. Only locate the fixture.
+      x += 0.4
+      a -= 0.4
+      z += 0.4
+      c -= 0.4
+    y += 0.25
+    b -= 0.25
   elif name.endsWith("_slab"):
     doAssert shape in ["bottom","top","double"], "missing slab inspection"
     if shape == "bottom": b -= 0.5
@@ -109,7 +126,7 @@ proc main() =
     svg.add &"""<text fill="#aff3d6" font-size="20" x="{x}" y="30">{caption}</text><svg x="{x}" y="44" width="800" height="514" overflow="hidden"><rect width="100%" height="100%" fill="#aec7dc"/>"""
     svg.add v.render(doc)
     svg.add "</svg>"
-  svg.add &"""<text fill="#deecff" font-size="17" x="16" y="590">Eye {v.eye.x}, {v.eye.y}, {v.eye.z}   ·   Matched block geometry   ·   Simplified materials and fixtures   ·   Plain blue beyond survey</text></svg>"""
+  svg.add &"""<text fill="#deecff" font-size="17" x="16" y="590">Eye {v.eye.x}, {v.eye.y}, {v.eye.z}   ·   Matched block geometry   ·   Simplified fixtures and snow depth   ·   Plain blue beyond survey</text></svg>"""
   writeFile(paramStr(7),svg)
 
 when isMainModule: main()

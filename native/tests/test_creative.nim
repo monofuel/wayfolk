@@ -320,6 +320,24 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert not signTask.finished and signTask.signPhase == sgPlace and signTask.targetPos == (6, 71, 6),
     "sign under overhanging block must nudge to clear open neighbor, got: " & $signTask.targetPos
 
+  for below in ["dirt_path", "stone_stairs", "spruce_slab", "torch", "rail", "farmland", "chest"]:
+    var blocked = BotTask(kind: tkPlaceSign, targetPos: (0, 1, 0), signPhase: sgInspectSpot)
+    blocked.handlePlaceSignReply(signView, "region", "0,0,0," & below)
+    doAssert blocked.finished and not blocked.ok
+  var lane = BotTask(kind: tkPlaceSign, targetPos: (0, 1, 0), signPhase: sgInspectSpot)
+  lane.handlePlaceSignReply(signView, "region", "0,0,0,stone;-1,0,0,spruce_slab;1,0,0,spruce_slab")
+  doAssert lane.finished and not lane.ok
+  signTask.signPhase = sgWrite
+  signTask.handlePlaceSignReply(signView, "interact", """{"ok":true}""")
+  doAssert not signTask.finished and signTask.signPhase == sgVerify
+  var unreadable = signTask
+  unreadable.handlePlaceSignReply(signView, "inspect",
+    """{"ok":true,"block":"oak_sign","front":["","","",""],"back":["Vaulted Gallery","","",""]}""")
+  doAssert unreadable.finished and not unreadable.ok
+  signTask.handlePlaceSignReply(signView, "inspect",
+    """{"ok":true,"block":"oak_sign","front":["Vaulted Gallery","","",""],"back":["Vaulted Gallery","","",""]}""")
+  doAssert signTask.finished and signTask.ok
+
   # 7. Existing mineshaft reuse + surface escape finishes cleanly without claiming cobblestone mined.
   var reuseMine: BotTask
   let surfView = ActorView(tick: 480, x: 0.5, y: 71.0, z: 0.5,

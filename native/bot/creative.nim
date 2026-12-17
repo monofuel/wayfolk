@@ -5,7 +5,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[nav, types]
+  ./[nav, types, yard]
 
 proc isReplaceableSurface(b: string): bool =
   b in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern",
@@ -209,15 +209,26 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
           except ValueError:
             discard
     proc isSignGroundOk(name: string): bool =
-      name != "" and not isReplaceableSurface(name) and
-        name notin ["water", "flowing_water", "lava", "flowing_lava", "chest", "trapped_chest"] and
-        not name.endsWith("_door") and not name.endsWith("_sign") and not name.endsWith("_slab") and
-        not name.endsWith("_fence") and not name.endsWith("_leaves")
+      ## Only full supports off the path can carry a freestanding plaque.
+      ground(name) or name.endsWith("_planks") or name.endsWith("_log") or
+        name.endsWith("_bricks") or name in ["polished_andesite", "polished_granite",
+          "polished_diorite", "polished_deepslate", "bricks", "sandstone", "moss_block"]
     proc isOpenSignSpot(p: BlockPos): bool =
       let below = blocks.getOrDefault((p.x, p.y - 1, p.z))
       let at = blocks.getOrDefault((p.x, p.y, p.z))
       let above = blocks.getOrDefault((p.x, p.y + 1, p.z))
-      isSignGroundOk(below) and isReplaceableSurface(at) and isReplaceableSurface(above)
+      if not isSignGroundOk(below) or at notin ["", "air", "snow", "grass", "fern"] or
+          above notin ["", "air", "cave_air"]: return false
+      for (dx, dz) in [(1, 0), (0, 1)]:
+        var sides = 0
+        for direction in [-1, 1]:
+          for y in p.y - 2..p.y:
+            let adjacent = blocks.getOrDefault((p.x + dx * direction, y, p.z + dz * direction))
+            if adjacent == "dirt_path" or adjacent.endsWith("_slab") or adjacent.endsWith("_stairs"):
+              inc sides
+              break
+        if sides == 2: return false
+      true
     let p = task.targetPos
     if not isOpenSignSpot(p):
       var nudged = none(BlockPos)
@@ -251,13 +262,24 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
 
   of sgWrite:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if not doc{"ok"}.getBool():
+      task.finished = true
+      task.ok = false
+      task.message = "Placed sign but couldn't write text: " & doc{"error"}.getStr("unknown error")
+      return
+    task.signPhase = sgVerify
+
+  of sgVerify:
+    let
+      doc = (try: parseJson(reply) except JsonParsingError: newJObject())
+      p = task.targetPos
     task.finished = true
-    task.ok = doc{"ok"}.getBool()
-    let p = task.targetPos
+    task.ok = kind == "inspect" and doc{"ok"}.getBool() and doc{"block"}.getStr() == task.targetItem and
+      doc{"front"} == %task.signLines and doc{"back"} == %task.signLines
     if task.ok:
       task.message = &"Placed plaque sign at ({p.x}, {p.y}, {p.z}): \"{task.signLines[0]}\""
     else:
-      task.message = "Placed sign but couldn't write text: " & doc{"error"}.getStr("unknown error")
+      task.message = "Couldn't verify both faces of the standing sign."
 
   else:
     discard
@@ -360,7 +382,7 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of sgInspectSpot:
     let p = task.targetPos
-    let box = &"{p.x - 1},{p.y - 1},{p.z - 1},{p.x + 1},{p.y + 2},{p.z + 1}"
+    let box = &"{p.x - 2},{p.y - 2},{p.z - 2},{p.x + 2},{p.y + 2},{p.z + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of sgPlace:
@@ -372,8 +394,13 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.message = "No wooden sign in inventory to place."
       return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    task.targetItem = carried
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": carried}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of sgVerify:
+    let p = task.targetPos
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $(%*{"x": p.x, "y": p.y, "z": p.z})))
 
   of sgWrite:
     let p = task.targetPos

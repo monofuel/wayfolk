@@ -57,7 +57,8 @@ proc acceptTarget*(task: var BotTask, reply: string, view = ActorView()) =
       if doc{"containerSlots"}.getInt() <= 0 or items == nil or items.kind != JArray or items.len != 0:
         task.message = "I can't confirm that container is empty."
         return
-    if name in ["chest", "trapped_chest", "barrel"]:
+    if name in ["chest", "trapped_chest", "barrel"] or
+        (name.endsWith("_sign") and not name.endsWith("_wall_sign") and not name.endsWith("_hanging_sign")):
       task.minePickup = name
     elif name.endsWith("_wall_sign"):
       task.minePickup = name.replace("_wall_sign", "_sign")

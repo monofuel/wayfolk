@@ -36,7 +36,7 @@ type
 
   SignPhase* = enum
     sgCheckChests, sgWalkChest, sgWithdraw, sgFindTable, sgWalkTable, sgCraft,
-    sgWalkSpot, sgInspectSpot, sgPlace, sgWrite
+    sgWalkSpot, sgInspectSpot, sgPlace, sgWrite, sgVerify
 
   RailPhase* = enum
     rlCheckChests, rlWalkChest, rlWithdraw, rlFindTable, rlWalkTable, rlCraft,
