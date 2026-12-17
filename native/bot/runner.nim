@@ -165,7 +165,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   of tkNone: discard
   of tkGoto, tkFollow, tkMine:
     if kind == "path": applyPathReply(task.nav, reply, view.tick)
-    elif task.kind == tkMine and kind == "inspect": task.acceptTarget(reply)
+    elif task.kind == tkMine and kind == "inspect": task.acceptTarget(reply, view)
   of tkPlace:
     if kind == "path":
       applyPathReply(task.nav, reply, view.tick)
@@ -423,6 +423,9 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of tkMine:
     if task.waitingQueryId != 0: return
+    if task.mineCollecting:
+      task.collectTarget(view, input, outQuery)
+      return
     if view.tick >= task.deadlineTick:
       task.finished = true
       task.ok = false

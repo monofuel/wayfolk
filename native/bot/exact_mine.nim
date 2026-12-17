@@ -7,13 +7,25 @@ const
   WallSignOffset = 0.44
   AlignmentDegrees = 0.1
   AimTicks = 12
+  PickupTicks = 100
+  MainSlots = 36
 
 proc inspectTarget*(task: BotTask): BotQueryReq =
   ## Ask about the requested cell, independent of the actor's current view.
   let p = task.targetPos
   BotQueryReq(kind: "inspect", payload: $(%*{"x": p.x, "y": p.y, "z": p.z}))
 
-proc acceptTarget*(task: var BotTask, reply: string) =
+proc pickupFits(view: ActorView, item: string): bool =
+  ## Check ordinary inventory slots before breaking a container or sign.
+  let limit = if item.endsWith("_sign"): 16 else: 64
+  var used = 0
+  for stack in view.inventory:
+    if stack.slot notin 0..<MainSlots or stack.count <= 0: continue
+    if stack.item == item and stack.count < limit: return true
+    inc used
+  used < MainSlots
+
+proc acceptTarget*(task: var BotTask, reply: string, view = ActorView()) =
   ## Reject an unobservable inventory or an unchanged target after losing line of sight.
   let p = task.targetPos
   task.finished = true
@@ -26,6 +38,13 @@ proc acceptTarget*(task: var BotTask, reply: string) =
     if doc.kind != JObject or not doc{"ok"}.getBool() or name.len == 0: return
     if task.targetItem.len > 0:
       if task.mineAttempted and name in ["air", "cave_air", "void_air", "water"]:
+        if task.minePickup.len > 0:
+          task.mineCollecting = true
+          task.finished = false
+          task.status = "collecting " & task.minePickup
+          task.deadlineTick = view.tick + PickupTicks
+          task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 0.45)
+          return
         task.ok = true
         task.message = &"Mined block at {p.x}, {p.y}, {p.z}."
       else:
@@ -38,6 +57,20 @@ proc acceptTarget*(task: var BotTask, reply: string) =
       if doc{"containerSlots"}.getInt() <= 0 or items == nil or items.kind != JArray or items.len != 0:
         task.message = "I can't confirm that container is empty."
         return
+    if name in ["chest", "trapped_chest", "barrel"]:
+      task.minePickup = name
+    elif name.endsWith("_wall_sign"):
+      task.minePickup = name.replace("_wall_sign", "_sign")
+    if task.minePickup.len > 0:
+      if not view.pickupFits(task.minePickup):
+        task.message = "No room to collect " & task.minePickup & "."
+        return
+      for drop in view.drops:
+        if drop.item == task.minePickup and dist3(drop.x, drop.y, drop.z,
+            p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5) < 2.0:
+          task.message = "There is already a matching drop beside this block."
+          return
+      task.mineCarried = view.countCarried(task.minePickup)
     task.targetItem = name
     task.mineFace = doc{"facing"}.getStr()
     task.finished = false
@@ -67,3 +100,25 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.mine = true
   elif task.mineAttempted or task.chopTicks > AimTicks:
     query = some(task.inspectTarget())
+
+proc collectTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
+    query: var Option[BotQueryReq]) =
+  ## Only follow a matching drop near the cleared cell. Never mine while collecting.
+  let
+    gained = view.countCarried(task.minePickup) - task.mineCarried
+    p = task.targetPos
+  if gained != 0 or view.tick >= task.deadlineTick:
+    task.finished = true
+    task.ok = gained == 1
+    task.message = if task.ok: &"Recovered {task.minePickup} at {p.x}, {p.y}, {p.z}."
+      else: &"Cleared {p.x}, {p.y}, {p.z} but could not confirm pickup of one {task.minePickup}."
+    return
+  for drop in view.drops:
+    if drop.item == task.minePickup and drop.count == 1 and
+        dist3(drop.x, drop.y, drop.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5) < 1.8 and
+        abs(drop.y - view.y) < 0.6:
+      task.nav.targetX = drop.x
+      task.nav.targetY = drop.y
+      task.nav.targetZ = drop.z
+      discard stepNav(view, task.nav, input, query)
+      return

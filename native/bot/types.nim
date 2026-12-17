@@ -141,7 +141,9 @@ type
     targetPos*: BlockPos
     targetItem*: string
     mineFace*: string
-    mineAttempted*: bool
+    mineAttempted*, mineCollecting*: bool
+    minePickup*: string
+    mineCarried*: int
     targetCount*: int
     transferDeposit*: bool
     craftPhase*: CraftPhase

@@ -42,4 +42,27 @@ var missed = task
 missed.acceptTarget(Sign)
 doAssert not missed.ok
 task.acceptTarget("""{"ok":true,"block":"air"}""")
+doAssert not task.finished and task.mineCollecting
+var expired = task
+view.tick = expired.deadlineTick
+expired.collectTarget(view, input, query)
+doAssert expired.finished and not expired.ok
+view.tick = 10
+view.inventory = @[InvItem(item: "oak_sign", count: 1)]
+task.collectTarget(view, input, query)
 doAssert task.ok and task.finished
+var packed = BotTask(kind: tkMine)
+view.inventory.setLen(0)
+for i in 0..<36:
+  view.inventory.add InvItem(item: "stone", count: 64, slot: i)
+packed.acceptTarget(Sign, view)
+doAssert packed.finished and not packed.ok
+var recovery = BotTask(kind: tkMine, mineCollecting: true, minePickup: "chest",
+  mineCarried: 10, deadlineTick: 110)
+view.inventory = @[InvItem(item: "chest", count: 10)]
+view.drops = @[DropInfo(item: "chest", count: 1, x: 0.5, z: 0.5)]
+recovery.collectTarget(view, input, query)
+doAssert not recovery.finished and not input.mine
+view.inventory[0].count = 11
+recovery.collectTarget(view, input, query)
+doAssert recovery.finished and recovery.ok
