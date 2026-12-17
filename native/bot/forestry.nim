@@ -52,6 +52,14 @@ proc parseChestList(rawJson: string): seq[tuple[pos: BlockPos, labels: seq[strin
   except CatchableError:
     discard
 
+proc crownDistance(p, stand: BlockPos): float =
+  ## Distance to a reachable face after climbing at most two temporary steps.
+  let
+    dx = max(0.0, abs(p.x-stand.x).float - 0.49)
+    dz = max(0.0, abs(p.z-stand.z).float - 0.49)
+    dy = max(0.0, (p.y-stand.y).float + 0.01 - EyeHeight - 2)
+  sqrt(dx*dx + dy*dy + dz*dz)
+
 proc normalizeLogSpecies(raw: string): string =
   ## Normalize a requested wood/tree species to a valid vanilla *_log ID, or "" for any natural log.
   var s = raw.strip().toLowerAscii().replace(' ', '_')
@@ -152,59 +160,69 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.forestPhase = fsPickup
       return
     let seed = task.candidates[task.candidateIdx]
-    # Find the lowest connected log in this column/cluster.
-    var base = seed
-    while base.y > seed.y - 6 and isNaturalLog(blocks.getOrDefault((base.x, base.y - 1, base.z))):
-      dec base.y
-    let below = blocks.getOrDefault((base.x, base.y - 1, base.z))
-    var trunk: seq[BlockPos]
-    var allClusterLogs: seq[BlockPos]
-    let species = blocks.getOrDefault(base)
-    var sawLeaves = false
-    var nearBuilding = false
-    for pos,name in blocks:
-      # Guard the tree and its footing, not an unrelated ceiling above its crown.
-      if pos.y <= base.y + 5 and (isBuildingBlock(name) or name.endsWith("rail") or
-          name in ["farmland","nether_portal","obsidian"]):
-        nearBuilding = true
-    for dy in 0..8:
+    let species = blocks.getOrDefault(seed)
+    var
+      trunk: seq[BlockPos]
+      base = seed
+      stand = seed
+      rooted = false
+      sawLeaves = false
+      unsafe = false
+    if isNaturalLog(species) and (task.species == "" or species == task.species):
+      trunk.add seed
+    # Follow the actual component in both directions. A cut through the survey
+    # boundary or a second rooted trunk makes ownership and reach ambiguous.
+    var i = 0
+    while i < trunk.len:
+      let a = trunk[i]
+      inc i
+      if abs(a.x-seed.x) >= 6 or abs(a.z-seed.z) >= 6 or a.y <= seed.y-7:
+        unsafe = true
+        break
+      if a.y < base.y: base = a
+      if isGround(blocks.getOrDefault((a.x,a.y-1,a.z))):
+        if rooted: unsafe = true
+        rooted = true
+        stand = a
+      for dx in -1..1:
+        for dz in -1..1:
+          for dy in -1..1:
+            let
+              p: BlockPos = (a.x+dx,a.y+dy,a.z+dz)
+              name = blocks.getOrDefault(p)
+            if name == species and p notin trunk: trunk.add p
+            if isLeaves(name): sawLeaves = true
+            if isBuildingBlock(name) or name.endsWith("rail") or
+                name in ["farmland","nether_portal","obsidian","dirt_path"]: unsafe = true
+    if rooted:
+      for pos,name in blocks:
+        if abs(pos.x-stand.x) <= 2 and abs(pos.z-stand.z) <= 2 and pos.y <= stand.y+5 and
+            (isBuildingBlock(name) or name.endsWith("rail") or
+            name in ["farmland","nether_portal","obsidian","dirt_path"]): unsafe = true
+    else:
+      # A remnant can overhang water or a replanted sapling. Use a clear
+      # neighboring column with natural footing and reach to every branch.
+      var best = Inf
       for dx in -2..2:
         for dz in -2..2:
-          let p: BlockPos = (base.x + dx, base.y + dy, base.z + dz)
-          let b = blocks.getOrDefault(p)
-          if isNaturalLog(b):
-            allClusterLogs.add p
-          elif isLeaves(b) and abs(dx) <= 2 and abs(dz) <= 2:
-            sawLeaves = true
-    # Diagonal branches belong only to the connected crown of this species.
-    if isNaturalLog(species) and (task.species == "" or species == task.species):
-      trunk.add base
-      var i = 0
-      while i < trunk.len:
-        let a = trunk[i]
-        inc i
-        for p in allClusterLogs:
-          if p notin trunk and blocks[p] == species and abs(p.x-a.x) <= 1 and
-              abs(p.z-a.z) <= 1 and abs(p.y-a.y) <= 1:
-            if p.y == base.y and isGround(blocks.getOrDefault((p.x,p.y-1,p.z))):
-              nearBuilding = true # adjoining grounded trunk, ambiguous ownership
-            trunk.add p
-    var stand = base
-    if not isGround(below):
-      # Only revisit a suspended crown with an air column down to natural soil.
-      while stand.y > seed.y-7 and blocks.getOrDefault((stand.x,stand.y-1,stand.z)) == "":
-        dec stand.y
+          var p: BlockPos = (base.x+dx,base.y,base.z+dz)
+          while p.y > seed.y-6 and blocks.getOrDefault((p.x,p.y-1,p.z)) == "": dec p.y
+          if p.y > base.y-3 or not isGround(blocks.getOrDefault((p.x,p.y-1,p.z))): continue
+          if blocks.getOrDefault((p.x,p.y+3,p.z)) notin ["",species]: continue
+          var reach = 0.0
+          for log in trunk: reach = max(reach, crownDistance(log,p))
+          if reach < best or (reach == best and dx == 0 and dz == 0):
+            stand = p
+            best = reach
+      if best > 4.45: unsafe = true
     for p in trunk:
-      if p.y-stand.y > 8 or (p.y-stand.y >= 6 and
+      if p.y-stand.y > 8 or crownDistance(p,stand) > 4.45 or (p.y-stand.y >= 6 and
           view.countCarried("dirt") < 2 and (view.countCarried("cobblestone") < 2 or view.findBestPickaxe() < 0)):
-        nearBuilding = true
-    # Protect player builds: require BOTH natural soil below AND attached leaves,
-    # and reject any log column adjacent to building blocks (planks, cobble, glass, doors, etc.).
-    if trunk.len == 0 or not isGround(blocks.getOrDefault((stand.x,stand.y-1,stand.z))) or not sawLeaves or nearBuilding:
+        unsafe = true
+    if trunk.len == 0 or not sawLeaves or unsafe:
       task.skippedTrees.add seed
-      for p in allClusterLogs:
-        if p notin task.skippedTrees:
-          task.skippedTrees.add p
+      for p in trunk:
+        if p notin task.skippedTrees: task.skippedTrees.add p
       inc task.candidateIdx
       if task.candidateIdx >= task.candidates.len:
         task.forestPhase = fsScan
@@ -215,8 +233,8 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.treeStepItem = if view.countCarried("dirt") >= 2: "dirt" else: "cobblestone"
       task.trunkCells = trunk
       task.trunkIdx = 0
-      task.stumpPos = if isGround(below): some(base) else: none(BlockPos)
-      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, 2.6)
+      task.stumpPos = if rooted: some(stand) else: none(BlockPos)
+      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, if rooted: 2.6 else: 0.2)
       task.status = &"walking to tree at {base.x} {base.y} {base.z}"
       task.forestPhase = fsWalk
   of "chestDestinations":
@@ -307,7 +325,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.forestPhase = fsScan
       return
     let c = task.candidates[task.candidateIdx]
-    let box = &"{c.x - 2},{c.y - 7},{c.z - 2},{c.x + 2},{c.y + 8},{c.z + 2}"
+    let box = &"{c.x - 6},{c.y - 7},{c.z - 6},{c.x + 6},{c.y + 8},{c.z + 6}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of fsWalk:
@@ -387,7 +405,7 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
       let cell = task.trunkCells[task.trunkIdx]
       let d = dist3(view.x, view.y + EyeHeight, view.z, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5)
       let horiz = dist2(view.x, view.z, cell.x.float64 + 0.5, cell.z.float64 + 0.5)
-      if d > 4.45 and cell.y.float-view.y > 4.0 and task.treeSteps < 2 and
+      if d > 4.45 and cell.y.float-view.y >= 4.0 and task.treeSteps < 2 and
           task.treeStand.y + task.treeSteps < cell.y - 2 and task.deadlineTick-view.tick > 320:
         let p = task.treeStand
         task.nav = initNav(p.x.float+0.5,(p.y+task.treeSteps).float,p.z.float+0.5,0.4)
@@ -395,12 +413,12 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.chopTicks = 0
         task.forestPhase = fsClimb
         return
-      if d > 5.4 or (task.treeSteps > 0 and horiz > 3.1):
+      if d > 5.6 or (task.treeSteps > 0 and horiz > 4.6):
         task.forestPhase = fsDescend
         return
-      aimAt(view, cell.x.float64 + 0.5, cell.y.float64 + 0.5, cell.z.float64 + 0.5, input)
-      if d > 4.45 and view.onGround:
-        input.jump = true
+      aimAt(view, clamp(view.x,cell.x.float+0.01,cell.x.float+0.99),
+        clamp(view.y+EyeHeight,cell.y.float+0.01,cell.y.float+0.99),
+        clamp(view.z,cell.z.float+0.01,cell.z.float+0.99), input)
       inc task.chopTicks
       # Check if already broken or air.
       if view.hasLook and view.look == cell and isNaturalLog(view.lookBlock):
