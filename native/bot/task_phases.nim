@@ -97,7 +97,7 @@ type
     ukWalkWithdrawSign, ukWithdrawSign, ukFindTable, ukWalkTable, ukCraftSign,
     ukWalkLabel, ukPlaceSign, ukWriteSign, ukChestFace, ukLabelSpace, ukCheckMount, ukReadBack,
     ukScanExpand, ukWalkExpand, ukPlaceChest, ukCraftTool, ukEquipGear, ukEquipShieldGear,
-    ukWalkCloseDoor, ukCloseDoor, ukStorageRoom
+    ukWalkCloseDoor, ukCloseDoor, ukStorageRoom, ukRefreshStock
 
   NetherPhase* = enum
     ntCheckDim, ntFindPortal, ntEnterPortal, ntNetherFindPortal, ntNetherRegion,

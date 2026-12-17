@@ -199,6 +199,71 @@ proc finishUpkeep(task: var BotTask) =
   else:
     task.message = "Checked the shared room. No changes made."
 
+proc prepareExpansion(task: var BotTask, view: ActorView): bool =
+  ## Fetch materials only once a usable bay has actually been found.
+  task.upkeepExpandChecked = true
+  task.withdrawQueue.setLen(0)
+  task.craftQueue.setLen(0)
+  for c in task.chests:
+    if c.items.getOrDefault("chest") > 0:
+      task.withdrawQueue.add (c.pos, "chest", 1)
+      break
+  if task.withdrawQueue.len > 0:
+    let w = task.withdrawQueue[0]
+    task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+    task.status = "fetching a spare chest to expand base storage"
+    task.upkeepPhase = ukWalkWithdrawSign
+    return true
+  # Otherwise craft 1 chest (8 planks) from carried or chest wood.
+  const expandWoods = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
+  for wood in expandWoods:
+    let planks = wood & "_planks"
+    let logs = wood & "_log"
+    var havePlanks = view.countCarried(planks)
+    var haveLogs = view.countCarried(logs)
+    var chestPlanks = 0
+    var chestLogs = 0
+    for c in task.chests:
+      chestPlanks += c.items.getOrDefault(planks)
+      chestLogs += c.items.getOrDefault(logs)
+    if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < 8:
+      continue
+    var remPlanks = max(0, 8 - havePlanks)
+    if remPlanks > 0:
+      for c in task.chests:
+        if remPlanks <= 0: break
+        let avail = c.items.getOrDefault(planks)
+        if avail > 0:
+          let take = min(remPlanks, avail)
+          task.withdrawQueue.add (c.pos, planks, take)
+          havePlanks += take
+          remPlanks -= take
+    let planksNeededFromLogs = max(0, 8 - havePlanks)
+    let logsNeeded = (planksNeededFromLogs + 3) div 4
+    var remLogs = max(0, logsNeeded - haveLogs)
+    if remLogs > 0:
+      for c in task.chests:
+        if remLogs <= 0: break
+        let avail = c.items.getOrDefault(logs)
+        if avail > 0:
+          let take = min(remLogs, avail)
+          task.withdrawQueue.add (c.pos, logs, take)
+          haveLogs += take
+          remLogs -= take
+    for _ in 0 ..< logsNeeded:
+      task.craftQueue.add (planks, 4)
+    task.craftQueue.add ("chest", 1)
+    task.tablePos = none(BlockPos)
+    if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+      task.status = &"fetching {w.item} to craft an expansion chest"
+      task.upkeepPhase = ukWalkWithdrawSign
+    else:
+      task.status = "finding crafting table to craft an expansion chest"
+      task.upkeepPhase = ukFindTable
+    return true
+
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
   if task.labelOnly:
@@ -376,74 +441,11 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         break
     if fullChestPos.isSome:
       let fp = fullChestPos.get()
-      if view.countCarried("chest") > 0:
+      if view.countCarried("chest") > 0 or not task.upkeepExpandChecked:
         task.targetChest = some(fp)
         task.status = "scanning for an open floor spot to place expansion chest"
         task.upkeepPhase = ukScanExpand
         return
-      elif not task.upkeepExpandChecked:
-        task.upkeepExpandChecked = true
-        task.withdrawQueue.setLen(0)
-        task.craftQueue.setLen(0)
-        for c in task.chests:
-          if c.items.getOrDefault("chest") > 0:
-            task.withdrawQueue.add (c.pos, "chest", 1)
-            break
-        if task.withdrawQueue.len > 0:
-          let w = task.withdrawQueue[0]
-          task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-          task.status = "fetching a spare chest to expand base storage"
-          task.upkeepPhase = ukWalkWithdrawSign
-          return
-        # Otherwise craft 1 chest (8 planks) from carried or chest wood.
-        const expandWoods = ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
-        for wood in expandWoods:
-          let planks = wood & "_planks"
-          let logs = wood & "_log"
-          var havePlanks = view.countCarried(planks)
-          var haveLogs = view.countCarried(logs)
-          var chestPlanks = 0
-          var chestLogs = 0
-          for c in task.chests:
-            chestPlanks += c.items.getOrDefault(planks)
-            chestLogs += c.items.getOrDefault(logs)
-          if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < 8:
-            continue
-          var remPlanks = max(0, 8 - havePlanks)
-          if remPlanks > 0:
-            for c in task.chests:
-              if remPlanks <= 0: break
-              let avail = c.items.getOrDefault(planks)
-              if avail > 0:
-                let take = min(remPlanks, avail)
-                task.withdrawQueue.add (c.pos, planks, take)
-                havePlanks += take
-                remPlanks -= take
-          let planksNeededFromLogs = max(0, 8 - havePlanks)
-          let logsNeeded = (planksNeededFromLogs + 3) div 4
-          var remLogs = max(0, logsNeeded - haveLogs)
-          if remLogs > 0:
-            for c in task.chests:
-              if remLogs <= 0: break
-              let avail = c.items.getOrDefault(logs)
-              if avail > 0:
-                let take = min(remLogs, avail)
-                task.withdrawQueue.add (c.pos, logs, take)
-                haveLogs += take
-                remLogs -= take
-          for _ in 0 ..< logsNeeded:
-            task.craftQueue.add (planks, 4)
-          task.craftQueue.add ("chest", 1)
-          task.tablePos = none(BlockPos)
-          if task.withdrawQueue.len > 0:
-            let w = task.withdrawQueue[0]
-            task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
-            task.status = &"fetching {w.item} to craft an expansion chest"
-            task.upkeepPhase = ukWalkWithdrawSign
-          else:
-            task.status = "finding crafting table to craft an expansion chest"
-            task.upkeepPhase = ukFindTable
-          return
 
   # 4. Replenish pickaxe if none carried and none in chests, using carried cobblestone/iron + sticks.
   var totalPicks = 0
@@ -1094,7 +1096,9 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
           task.upkeepSortItem, task.skippedTrees)
         if altDest.isNone:
           task.upkeepStashSkipped.add task.upkeepSortItem
-    planUpkeepStep(task, view)
+    # The reply precedes the next actor inventory snapshot. Planning here
+    # would deposit the same surplus twice and consume the seed reserve.
+    task.upkeepPhase = ukRefreshStock
 
   of ukWithdrawSign:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -1118,7 +1122,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     elif task.upkeepNeedEquip:
       task.upkeepPhase = ukEquipGear
     else:
-      planUpkeepStep(task, view)
+      task.upkeepPhase = ukRefreshStock
 
   of ukFindTable:
     var best: Option[BlockPos]
@@ -1219,9 +1223,13 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       planUpkeepStep(task, view)
       return
     let fp = task.targetChest.get()
-    if fp notin task.skippedTrees:
-      task.skippedTrees.add fp
     let bestCand = task.storageSite(fp,reply)
+    if bestCand.isSome and view.countCarried("chest") == 0:
+      if not task.upkeepExpandChecked and task.prepareExpansion(view): return
+      task.skippedTrees.add fp
+      planUpkeepStep(task,view)
+      return
+    if fp notin task.skippedTrees: task.skippedTrees.add fp
     if bestCand.isSome:
       let ep = bestCand.get()
       task.skippedTrees.add ep
@@ -1271,6 +1279,8 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.jump = true
 
   case task.upkeepPhase
+  of ukRefreshStock:
+    planUpkeepStep(task,view)
   of ukReadIngredients:
     outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
