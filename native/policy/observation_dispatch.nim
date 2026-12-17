@@ -142,11 +142,17 @@ proc processChatTools*() =
 proc observeBase*(folk: Folk) =
   ## Read resident doors at most once a minute, independently of active jobs.
   let view = folk.lastView
-  if view.nonOverworld or view.tick < folk.nextHullScan or folk.memory{"__remote"}.getBool or
-      folk.memory{"idle","home"}.isNil: return
+  if view.nonOverworld or folk.memory{"__remote"}.getBool: return
   # A survey from a distant mine would join unrelated buildings to home.
   # Keep the last home survey active throughout the trip.
   let home = folk.memory{"idle","home"}
+  if home.isNil or home.kind != JObject: return
+  if folk.task.kind == tkBuild and folk.task.buildHome.isNone:
+    # Resume and repair jobs do not necessarily originate in the Lua builder.
+    for k in ["x","y","z"]:
+      if home{k}.isNil or home[k].kind != JInt: return
+    folk.task.buildHome = some((home["x"].getInt,home["y"].getInt,home["z"].getInt))
+  if view.tick < folk.nextHullScan: return
   if abs(view.x-home{"x"}.getInt.float64) > 32 or
       abs(view.z-home{"z"}.getInt.float64) > 32: return
   folk.hullPage = 0

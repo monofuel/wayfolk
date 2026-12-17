@@ -320,6 +320,36 @@ public final class WayfolkSurvivalSkillsTests {
         });
     }
 
+    @GameTest(template = "empty16", batch = "skills_street", timeoutTicks = 60)
+    public static void streetNeedsSafeGrade(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var start = helper.absolutePos(new BlockPos(4, 5, 5));
+        for (int dx=-1; dx<=5; dx++) for (int dz=-1; dz<=1; dz++) for (int y=-2; y<=4; y++) {
+            var block = dz!=0 || dx<0 || dx>4 ? Blocks.STONE : y<0 ? Blocks.SPRUCE_SLAB : Blocks.AIR;
+            level.setBlock(start.offset(dx,y,dz),block.defaultBlockState(),3);
+        }
+        var actor = spawnAt(helper,"StreetFolk",start);
+        if (actor==null) return;
+        var goal = start.east(4);
+        String args = """
+            {"streetFrom":{"x":%d,"y":%d,"z":%d},"x":%s,"targetY":%d,"z":%s,"radius":0.2}
+            """.formatted(start.getX(),start.getY(),start.getZ(),goal.getX()+0.5,goal.getY(),goal.getZ()+0.5);
+        java.util.function.BooleanSupplier connected = () -> com.google.gson.JsonParser.parseString(
+            dev.monofuel.wayfolk.Queries.walkingPath(actor,args)).getAsJsonObject().get("ok").getAsBoolean();
+        try {
+            var lip = start.east(2);
+            level.setBlock(lip,Blocks.STONE.defaultBlockState(),3);
+            if (connected.getAsBoolean()) { helper.fail("accepted a 1.5 block rise"); return; }
+            level.setBlock(lip,Blocks.AIR.defaultBlockState(),3);
+            if (!connected.getAsBoolean()) { helper.fail("rejected level slab street"); return; }
+            for (int y=-2; y<=4; y++) level.setBlock(lip.north().above(y),Blocks.AIR.defaultBlockState(),3);
+            if (connected.getAsBoolean()) { helper.fail("accepted a drop beside the street"); return; }
+        } finally {
+            Folks.despawn(level.getServer(),"StreetFolk");
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "empty16", batch = "skills_door", timeoutTicks = 180)
     public static void walkThroughClosedWoodenDoor(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));

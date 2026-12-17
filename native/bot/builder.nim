@@ -353,7 +353,7 @@ proc readSite(reply: string, terrain: var Table[BlockPos,string]): bool =
 
 proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active construction job.
-  if kind == "path":
+  if kind == "path" and task.buildPhase != bsStreet:
     applyPathReply(task.nav, reply, view.tick)
     return
 
@@ -599,7 +599,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.buildPhase = bsPlaceWalk
 
   of bsVerifyBuild: task.reviewReply(view,reply)
-  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight:
+  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight, bsStreet:
     task.entryReply(reply)
     if task.finished and task.ok and not view.nonOverworld:
       saveUnfinishedPlan(task.siteKey(view.name), "")
@@ -917,7 +917,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of bsVerifyBuild: outQuery = some(task.reviewQuery())
-  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight: outQuery = some(task.entryQuery())
+  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight, bsStreet: outQuery = some(task.entryQuery())
 
   of bsIgnitePortal:
     let flintSlot = view.findSlot("flint_and_steel")

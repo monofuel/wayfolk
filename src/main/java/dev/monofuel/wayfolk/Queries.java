@@ -159,6 +159,32 @@ public final class Queries {
         }
     }
 
+    /** A street must have a stable floor and no unguarded two-block drop beside it. */
+    private static boolean safeStreet(ServerLevel level, BlockPos feet, double floor) {
+        var support = level.getBlockState(feet.below());
+        if (support.hasBlockEntity() || !level.getFluidState(feet).isEmpty()
+                || !support.getFluidState().isEmpty() || support.is(net.minecraft.world.level.block.Blocks.FARMLAND)
+                || support.getCollisionShape(level, feet.below()).isEmpty()) return false;
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            if (dx == 0 && dz == 0) continue;
+            var side = feet.offset(dx, 0, dz);
+            if (!level.hasChunkAt(side)) return false;
+            boolean safe = false;
+            for (int depth = 0; depth <= 2; depth++) {
+                var p = side.below(depth);
+                var state = level.getBlockState(p);
+                if (state.is(net.minecraft.tags.BlockTags.DOORS) || state.is(net.minecraft.tags.BlockTags.FENCE_GATES)) continue;
+                var shape = state.getCollisionShape(level, p);
+                if (!shape.isEmpty() && p.getY() + shape.max(net.minecraft.core.Direction.Axis.Y) > floor - 2) {
+                    safe = true;
+                    break;
+                }
+            }
+            if (!safe) return false;
+        }
+        return true;
+    }
+
     /** Vanilla collision/door/elevation search only; the fake player still walks normally. */
     public static String walkingPath(FolkPlayer folk, String arguments) {
         JsonObject reply=new JsonObject();
@@ -181,8 +207,18 @@ public final class Queries {
                     return net.minecraft.world.entity.EntityDimensions.fixed(0.6F,1.8F);
                 }
             };
-            context.moveTo(folk.getX(),folk.getY(),folk.getZ());
-            context.setOnGround(folk.onGround());
+            boolean street = args.has("streetFrom");
+            BlockPos origin = folk.blockPosition();
+            if (street) {
+                var from = args.getAsJsonObject("streetFrom");
+                origin = new BlockPos(from.get("x").getAsInt(), from.get("y").getAsInt(), from.get("z").getAsInt());
+                if (!args.has("targetY") || radius > 0.5 || !origin.closerThan(folk.blockPosition(), 64)
+                        || Math.hypot(origin.getX()+0.5-x, origin.getZ()+0.5-z) > 60
+                        || Math.abs(origin.getY()-targetY) > 12 || !level.hasChunkAt(origin))
+                    throw new IllegalArgumentException("street outside loaded survey");
+                context.moveTo(origin.getX()+0.5,origin.getY(),origin.getZ()+0.5);
+            } else context.moveTo(folk.getX(),folk.getY(),folk.getZ());
+            context.setOnGround(street || folk.onGround());
             context.setMaxUpStep(folk.maxUpStep());
             context.setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.WATER,8);
             context.setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.LAVA,-1);
@@ -190,6 +226,7 @@ public final class Queries {
             JsonObject support=args.has("avoidSupport")?args.getAsJsonObject("avoidSupport"):null;
             BlockPos excludedFeet=support==null?null:new BlockPos(support.get("x").getAsInt(),support.get("y").getAsInt()+1,support.get("z").getAsInt());
             var evaluator=new net.minecraft.world.level.pathfinder.WalkNodeEvaluator() {
+                private final java.util.Map<BlockPos,Boolean> streetCells = new java.util.HashMap<>();
                 @Override public int getNeighbors(net.minecraft.world.level.pathfinder.Node[] neighbors,
                     net.minecraft.world.level.pathfinder.Node from) {
                     int count=super.getNeighbors(neighbors,from), kept=0;
@@ -200,6 +237,8 @@ public final class Queries {
                         double height=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(node.x,node.y,node.z));
                         // Stay within the existing player's tested one-block jumps
                         // and two-block descents, including fractional chest tops.
+                        if (street && (Math.abs(node.x-from.x)+Math.abs(node.z-from.z)!=1
+                                || start-height>1.001 || !streetCells.computeIfAbsent(node.asBlockPos(), p -> safeStreet(level,p,height)))) continue;
                         if(height-start<=1.001 && start-height<=2.001) neighbors[kept++]=node;
                     }
                     return kept;
@@ -231,19 +270,30 @@ public final class Queries {
                     int high=args.has("targetY")?(int)Math.ceil(targetY)+1:y+6;
                     for(int ty=low;ty<=high;ty++) {
                         BlockPos at=new BlockPos(tx,ty,tz);
-                        if(at.equals(excludedFeet)) continue;
+                        if(at.equals(excludedFeet) || (street && !level.hasChunkAt(at))) continue;
                         if(level.getBlockState(at.below()).getCollisionShape(level,at.below()).isEmpty()
                             || level.getBlockState(at.below()).hasBlockEntity()
                             || (!level.getFluidState(at).isEmpty() && !level.getFluidState(at).is(net.minecraft.tags.FluidTags.WATER))
                             || !level.getFluidState(at.below()).isEmpty() || !level.getFluidState(at.above()).isEmpty()) continue;
                         var body=level.getBlockState(at); var head=level.getBlockState(at.above());
-                        if(args.has("targetY") && Math.abs(net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,at)-targetY)>1.2) continue;
+                        if(args.has("targetY") && Math.abs(net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,at)-targetY)>(street?0.6:1.2)) continue;
                         if((body.getCollisionShape(level,at).isEmpty() || body.is(net.minecraft.tags.BlockTags.WOODEN_DOORS))
                             && (head.getCollisionShape(level,at.above()).isEmpty() || head.is(net.minecraft.tags.BlockTags.WOODEN_DOORS))) targets.add(at);
                     }
                 }
-            var origin=folk.blockPosition();
-            var region=new net.minecraft.world.level.PathNavigationRegion(level,origin.offset(-64,-16,-64),origin.offset(64,16,64));
+
+            var lowCorner=origin.offset(-64,-16,-64);
+            var highCorner=origin.offset(64,16,64);
+            if (street) {
+                var end=BlockPos.containing(x,targetY,z);
+                lowCorner=new BlockPos(Math.min(origin.getX(),end.getX())-8,origin.getY()-16,Math.min(origin.getZ(),end.getZ())-8);
+                highCorner=new BlockPos(Math.max(origin.getX(),end.getX())+8,origin.getY()+16,Math.max(origin.getZ(),end.getZ())+8);
+                for (int cx=lowCorner.getX()>>4;cx<=highCorner.getX()>>4;cx++)
+                    for (int cz=lowCorner.getZ()>>4;cz<=highCorner.getZ()>>4;cz++)
+                        if (level.getChunkSource().getChunkNow(cx,cz)==null)
+                            throw new IllegalArgumentException("street crosses unloaded chunks");
+            }
+            var region=new net.minecraft.world.level.PathNavigationRegion(level,lowCorner,highCorner);
             var path=targets.isEmpty()?null:new net.minecraft.world.level.pathfinder.PathFinder(evaluator,4096)
                 .findPath(region,context,targets,64,0,1);
             JsonArray nodes=new JsonArray();
@@ -261,6 +311,16 @@ public final class Queries {
                 nodes.add(n);
             }
             context.discard();
+            if (street) {
+                reply.addProperty("source","Minecraft street");
+                if (nodes.size()==0 || path == null || !path.canReach()
+                        || !path.getNode(0).asBlockPos().equals(origin) || path.getNodeCount()!=nodes.size()
+                        || !safeStreet(level,origin,nodes.get(0).getAsJsonObject().get("y").getAsDouble())
+                        || Math.abs(nodes.get(nodes.size()-1).getAsJsonObject().get("y").getAsDouble()-targetY)>0.6) {
+                    reply.addProperty("error","no safe street to the exact landing");
+                    return reply.toString();
+                }
+            }
             reply.addProperty("ok",true);
             reply.addProperty("reached",path!=null && path.canReach());
             reply.add("nodes",nodes);

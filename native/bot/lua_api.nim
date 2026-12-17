@@ -78,15 +78,6 @@ proc luaBotHarvestTrees(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
-proc rememberBuildHome() =
-  ## Orient a new site toward the settlement independently of the search anchor.
-  if cur.lastView.nonOverworld: return
-  let h = cur.memory{"idle","home"}
-  if h.isNil or h.kind != JObject: return
-  for k in ["x","y","z"]:
-    if h{k}.isNil or h[k].kind != JInt: return
-  cur.task.buildHome = some((h["x"].getInt,h["y"].getInt,h["z"].getInt))
-
 proc luaBotBuild(L: PState): cint {.cdecl.} =
   ## bot.build(kindOrCells, [x, y, z | anchor_player]) -> build house, crafting_building, storage_building, or custom cell list.
   let ox = if L.gettop() >= 2 and L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
@@ -103,7 +94,6 @@ proc luaBotBuild(L: PState): cint {.cdecl.} =
         L.toString(1),L.toString(7),L.toString(8),recip,L.toInt(6).int))
       return 1
     startBuilding(cur.task, cur.lastView, L.toString(1), ox, oy, oz, recip, anchorPlayer = anchor)
-    rememberBuildHome()
     L.pushbool(true)
     return 1
   elif L.kind(1) == TTABLE:
@@ -142,7 +132,6 @@ proc luaBotBuildNear(L: PState): cint {.cdecl.} =
   let az = L.toInt(4).int
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startBuildNear(cur.task, cur.lastView, kind, ax, ay, az, recip)
-  rememberBuildHome()
   L.pushbool(true)
   1
 

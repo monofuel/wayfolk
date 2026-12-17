@@ -84,6 +84,12 @@ block crossed:
   var dark = t
   dark.entryReply("1,1,1,0")
   doAssert dark.finished and not dark.ok
+  var street = t
+  street.buildHome = some((0,1,-6))
+  street.entryReply("1,1,1,9")
+  doAssert not street.finished and street.entryQuery.kind == "path"
+  street.entryReply("""{"ok":true,"reached":true,"source":"Minecraft PathFinder/WalkNodeEvaluator"}""")
+  doAssert street.finished and not street.ok
   t.entryReply("1,1,1,9")
   doAssert t.finished and t.ok
 

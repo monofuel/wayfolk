@@ -26,7 +26,7 @@ type
     x, z, radius: float64
     targetY: Option[float64]
     avoid: Option[ExcludedArea]
-    avoidSupport: Option[ExcludedSupport]
+    avoidSupport, streetFrom: Option[ExcludedSupport]
 
   RecipeRead* = object
     item: string
@@ -122,12 +122,17 @@ proc readPath*(L: PState): PathRead =
       x1: L.requiredNumber(area, "x1").int64, z0: L.requiredNumber(area, "z0").int64,
       z1: L.requiredNumber(area, "z1").int64))
   L.pop()
-  let supportKind = L.getfield(1, "avoidSupport")
-  if supportKind == TTABLE:
-    let position = L.absIndex(-1)
-    result.avoidSupport = some(ExcludedSupport(x: L.requiredNumber(position, "x").int64,
-      y: L.requiredNumber(position, "y").int64, z: L.requiredNumber(position, "z").int64))
-  L.pop()
+  for key in ["avoidSupport", "streetFrom"]:
+    let field = L.getfield(1, key.cstring)
+    if field == TTABLE:
+      let position = L.absIndex(-1)
+      let pos = some(ExcludedSupport(x: L.requiredNumber(position, "x").int64,
+        y: L.requiredNumber(position, "y").int64, z: L.requiredNumber(position, "z").int64))
+      if key == "streetFrom": result.streetFrom = pos
+      else: result.avoidSupport = pos
+    elif field != TNIL:
+      raise newException(ValueError, key & " requires a block position")
+    L.pop()
 
 proc readRecipe*(L: PState): RecipeRead =
   ## Decode a Lua recipe lookup table.

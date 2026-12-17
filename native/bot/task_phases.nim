@@ -126,7 +126,7 @@ type
     bsApproachAnchor, bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood,
     bsWalkChest, bsWithdraw, bsFindTable, bsWalkTable, bsCraftMissing, bsClearWalk, bsClearMine,
     bsPickupDrops, bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsIgnitePortal, bsExitBuilding,
-    bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight
+    bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight, bsStreet
 
   CraftPhase* = enum
     cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfPlace, cfWalkChestOut, cfDepositOut, cfWalkPlayer, cfDrop, cfFindChestOut

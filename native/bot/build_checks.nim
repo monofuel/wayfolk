@@ -407,6 +407,13 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
 
 proc entryQuery*(task: BotTask): BotQueryReq =
   ## Close the door from outside and read back both halves and the indoor light.
+  if task.buildPhase == bsStreet:
+    let
+      h = task.buildHome.get
+      p = task.entryPoint(1)
+      req = %*{"streetFrom":{"x":h.x,"y":h.y,"z":h.z},
+        "x":p.x.float+0.5,"targetY":p.y,"z":p.z.float+0.5,"radius":0.2}
+    return BotQueryReq(kind:"path", payload: $req)
   let p = task.entryPoint(if task.buildPhase == bsReadLight: -1 else: 0)
   if task.buildPhase == bsReadLight:
     return BotQueryReq(kind:"blockLightRegion", payload: &"{p.x},{p.y},{p.z},{p.x},{p.y},{p.z}")
@@ -420,12 +427,22 @@ proc entryQuery*(task: BotTask): BotQueryReq =
 proc entryReply*(task: var BotTask, reply: string) =
   ## A missing state or rejected query cannot satisfy the postcondition.
   try:
+    if task.buildPhase == bsStreet:
+      let
+        doc = parseJson(reply)
+        p = task.entryPoint(1)
+      if doc{"ok"}.getBool and doc{"reached"}.getBool and doc{"source"}.getStr == "Minecraft street":
+        task.verified()
+      else:
+        task.stopBuild(&"No verified street from home to {p.x},{p.y},{p.z}.")
+      return
     if task.buildPhase == bsReadLight:
       let
         p = task.entryPoint(-1)
         parts = reply.split(',')
       if parts.len == 4 and parts[0..2] == @[$p.x,$p.y,$p.z] and parseInt(parts[3]) in 1..15:
-        task.verified()
+        if task.buildHome.isSome: task.buildPhase = bsStreet
+        else: task.verified()
       else: task.stopBuild(&"Indoor light unverified or dark at {p.x},{p.y},{p.z}.")
       return
     let doc = parseJson(reply)
