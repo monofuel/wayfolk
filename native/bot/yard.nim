@@ -220,7 +220,7 @@ proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
     for p, level in samples: task.tidyLight[p] = level
   inc task.tidyTileIdx
   if task.tidyTileIdx == 8:
-    if task.buildingKind == "audit":
+    if task.buildingKind in ["audit","rails"]:
       task.auditRemnants()
       return true
     task.roadPhase = rdYardSigns

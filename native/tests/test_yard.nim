@@ -171,5 +171,10 @@ block stationCorner:
   junction.tidyBlocks[(-6,71,13)] = "rail"
   junction.auditRemnants()
   doAssert junction.railCells.len == 0
-  t.auditRemnants()
+  t.tidyTileIdx = 7
+  var light: seq[string]
+  for x in -4..1:
+    for y in 63..78:
+      for z in 13..18: light.add [$x,$y,$z,"12"].join(",")
+  doAssert t.acceptYardScan("blockLightRegion",light.join(";"))
   doAssert t.kind == tkLayRails and t.targetPos == (-5,71,13)

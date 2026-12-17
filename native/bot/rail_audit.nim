@@ -1,6 +1,6 @@
 ## Inspect existing track separately from laying a planned line.
 import
-  std/[options, sets, strformat, strutils, tables],
+  std/[json, options, sets, strformat, strutils, tables],
   ./[nav, types]
 
 proc isRailTurn*(cells: seq[BlockPos], idx: int): bool =
@@ -112,3 +112,15 @@ proc aimAtCorner*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.mineAttempted = true
   elif task.mineAttempted:
     query = some(BotQueryReq(kind:"inspect",payload: &"""{{"x":{p.x},"y":{p.y},"z":{p.z}}}"""))
+
+proc inspectCorner*(task: var BotTask, kind, reply: string) =
+  ## Observe the empty slot and then its replacement, even when the action reply was late.
+  let doc = try: parseJson(reply) except JsonParsingError: newJObject()
+  let name = doc{"block"}.getStr()
+  if kind == "inspect" and doc{"ok"}.getBool and task.railPhase == rlRemoveCorner and name == "air":
+    task.railPhase = rlPlaceRail
+    return
+  task.finished = true
+  task.ok = kind == "inspect" and task.railPhase == rlVerifyCorner and name == "rail" and doc{"ok"}.getBool
+  task.message = if task.ok: &"Verified regular rail at {task.targetPos}."
+    else: &"Could not verify the rail swap at {task.targetPos}."

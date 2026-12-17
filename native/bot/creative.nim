@@ -465,7 +465,7 @@ proc advanceRailCell(task: var BotTask, view: ActorView) =
   if task.railIdx >= task.railCells.len or
       (view.countCarried("rail") <= 0 and view.countCarried("powered_rail") <= 0):
     task.finished = true
-    task.ok = task.railPlaced > 0
+    task.ok = task.railIdx == task.railCells.len and task.railPlaced > 0
     if task.ok:
       task.message = &"Laid {task.railPlaced} rails ({task.railPoweredPlaced} powered) along the minecart line."
     else:
@@ -594,16 +594,7 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.ok = false
       task.message = "Couldn't find a crafting table to craft rails."
 
-  of rlRemoveCorner, rlVerifyCorner:
-    let doc = try: parseJson(reply) except JsonParsingError: newJObject()
-    let name = doc{"block"}.getStr()
-    if kind == "inspect" and doc{"ok"}.getBool and task.railPhase == rlRemoveCorner and name == "air":
-      task.railPhase = rlPlaceRail
-      return
-    task.finished = true
-    task.ok = kind == "inspect" and task.railPhase == rlVerifyCorner and name == "rail" and doc{"ok"}.getBool
-    task.message = if task.ok: &"Verified regular rail at {task.targetPos}."
-      else: &"Could not verify the rail swap at {task.targetPos}."
+  of rlRemoveCorner, rlVerifyCorner: task.inspectCorner(kind,reply)
 
   of rlInspectCol:
     var blocks = initTable[BlockPos, string]()
@@ -641,7 +632,7 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
         if task.placeRetries >= 2:
           # Never hop over a building wall or road leaving broken isolated rail fragments—stop cleanly!
           task.finished = true
-          task.ok = task.railPlaced > 0
+          task.ok = false
           task.message = if task.railPlaced > 0:
             &"Laid {task.railPlaced} rails—stopped before a building/wall/road obstruction so the track stays clean."
           else:
@@ -684,7 +675,7 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       if onTurn:
         # Never place a powered_rail on a turn when out of regular rails—stop cleanly instead!
         task.finished = true
-        task.ok = task.railPlaced > 0
+        task.ok = false
         task.message = &"Laid {task.railPlaced} rails—stopped at a turn because I'm out of regular rails (powered rails cannot curve)."
         return
       elif view.countCarried("rail") > 0:
@@ -693,20 +684,22 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
         task.targetItem = "powered_rail"
       else:
         task.finished = true
-        task.ok = task.railPlaced > 0
+        task.ok = false
         task.message = &"Laid {task.railPlaced} rails—ran out of regular rails (avoiding unpowered powered rails)."
         return
-    if needBridgeY.isSome:
-      task.railPhase = rlPlaceBase
-    else:
-      task.railPhase = rlPlaceRail
+    task.railPhase = if needBridgeY.isSome: rlPlaceBase
+      elif canPlacePowered: rlPlacePower
+      else: rlPlaceRail
 
-  of rlPlaceBase:
-    let doc = (try: parseJson(reply) except CatchableError: newJObject())
-    if doc{"ok"}.getBool():
-      task.railPhase = rlPlaceRail
-    else:
-      advanceRailCell(task, view)
+  of rlPlaceBase, rlPlacePower:
+    let doc = try: parseJson(reply) except JsonParsingError: newJObject()
+    if kind != "interact" or not doc{"ok"}.getBool():
+      task.finished = true
+      task.message = "Track incomplete. Could not place the support or redstone torch."
+      return
+    task.railPhase = if task.railPhase == rlPlaceBase and task.targetItem == "powered_rail":
+        rlPlacePower
+      else: rlPlaceRail
 
   of rlPlaceRail:
     if task.buildingKind == "rails":
@@ -717,13 +710,10 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       inc task.railPlaced
       if task.targetItem == "powered_rail":
         inc task.railPoweredPlaced
-        if task.railPowerPos.isSome and view.countCarried("redstone_torch") > 0:
-          task.railPhase = rlPlacePower
-          return
-    advanceRailCell(task, view)
-
-  of rlPlacePower:
-    advanceRailCell(task, view)
+      advanceRailCell(task, view)
+    else:
+      task.finished = true
+      task.message = "Track incomplete. Unable to place the next rail."
 
   else:
     discard
@@ -733,7 +723,7 @@ proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
   if task.waitingQueryId != 0: return
   if view.tick >= task.deadlineTick:
     task.finished = true
-    task.ok = task.railPlaced > 0
+    task.ok = false
     task.message = &"Laid {task.railPlaced} rails before hitting the time limit."
     return
 
