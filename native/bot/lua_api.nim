@@ -314,7 +314,12 @@ proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
   let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
   let item = L.reqNonEmptyStr(4, Sig, "item")
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  # An explicit "double" requests an in-place slab merge, never an ordinary placement.
+  let join = L.gettop() == 5 and L.kind(5) == TSTRING and L.toString(5) == "double"
+  if join and not item.endsWith("_slab"):
+    raise newException(LuaError, "A double slab requires a slab item.")
   startPlaceBlock(cur.task, cur.lastView, pos, item, recip)
+  cur.task.joinSlab = join
   L.pushbool(true)
   1
 

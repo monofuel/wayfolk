@@ -144,6 +144,8 @@ type
     mineAttempted*, mineCollecting*: bool
     minePickup*: string
     mineCarried*: int
+    joinSlab*, slabObserved*, slabUsed*: bool
+    slabSupply*: int
     targetCount*: int
     transferDeposit*: bool
     craftPhase*: CraftPhase

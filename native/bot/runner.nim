@@ -3,7 +3,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, builder, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, builder, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
@@ -167,7 +167,9 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     if kind == "path": applyPathReply(task.nav, reply, view.tick)
     elif task.kind == tkMine and kind == "inspect": task.acceptTarget(reply, view)
   of tkPlace:
-    if kind == "path":
+    if task.joinSlab and kind == "inspect":
+      task.acceptSlab(view, reply)
+    elif kind == "path":
       applyPathReply(task.nav, reply, view.tick)
     elif kind == "interact":
       let ok = (try: parseJson(reply){"ok"}.getBool() except CatchableError: false)
@@ -469,12 +471,19 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of tkPlace:
     if task.waitingQueryId != 0: return
+    if task.joinSlab and view.tick >= task.deadlineTick:
+      task.finished = true
+      task.message = "Could not reach the slab."
+      return
     if view.headInWater:
       input.jump = true
     let p = task.targetPos
     let d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if d > 4.3:
       discard stepNav(view, task.nav, input, outQuery)
+      return
+    if task.joinSlab:
+      task.stepJoin(view, input, outQuery)
       return
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": task.targetItem}
