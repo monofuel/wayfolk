@@ -4,6 +4,11 @@ import
   ./types
 
 const FarmRim* = [(-5,-5), (0,-5), (5,-5), (5,0), (5,5), (0,5), (-5,5), (-5,0)]
+proc cropBacklog*(view: ActorView): bool =
+  ## Two carried stacks of seed and enough food for another work shift.
+  view.countCarried("wheat_seeds") >= 128 and
+    (view.countCarried("bread") >= 16 or view.countCarried("wheat") >= 16)
+
 
 proc inPlot*(center, p: BlockPos): bool =
   ## Include both levels of a bed awaiting leveling, excluding stacked rooms.

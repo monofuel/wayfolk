@@ -122,7 +122,7 @@ block bed:
 
 block inaccessible:
   var task: BotTask
-  task.startBaseUpkeep(view)
+  task.startBaseUpkeep(view, expand = true)
   task.handleUpkeepReply(view,"craftIngredients","""{"ok":true,"chests":[{"x":1,"y":65,"z":2,"items":{"stone":1200}}]}""")
   task.handleUpkeepReply(view,"chestDestinations","""{"ok":true,"chests":[{"x":0,"y":65,"z":0,"labels":[]},{"x":1,"y":65,"z":2,"labels":["Ore & Stone"]},{"x":-1,"y":65,"z":2,"labels":["Dropoff"]}]}""")
   var full = %*{"ok":true,"containerSlots":27,"block":"chest","items":[]}
@@ -148,6 +148,10 @@ block inaccessible:
   doAssert task.upkeepPhase == ukScanOpenDoors and task.chests.len == 2
   doAssert task.chests[0].pos == (1,65,2) and task.chests[1].pos == (-1,65,2)
 
+  var routine: BotTask
+  routine.startBaseUpkeep(view)
+  routine.chests = task.chests
+  doAssert routine.expansionSource.isNone
   var worker = ActorView(x: 0.5,y: 65,z: 0.5, inventory: @[InvItem(item: "chest",count: 1)])
   task.handleUpkeepReply(worker,"findDarkSpots","{}")
   task.handleUpkeepReply(worker,"survival","{}")

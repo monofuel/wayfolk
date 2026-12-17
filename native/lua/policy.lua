@@ -23,7 +23,7 @@ local ACTIONS = {
   herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
   build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
   build_farm = "Build a proper 9x9 irrigated, lit survival crop farm (up to 80 hydrated tiles around center water, auto-surveying an open site, digging/pouring center water with a bucket, gathering wild grass seeds if short, leveling minor dips, and lighting the perimeter with torches; auto-crafts a hoe if needed). Optional x, y, z.",
-  base_upkeep = "Run a batched base upkeep pass: sort Dropoff chests, label unlabeled category chests with signs, expand full storage chests, replenish worn pickaxes, assemble/equip a baseline combat kit (sword, offhand shield, iron armor, cooked food, torches) without downgrading superior gear or draining reserves, and close open base doors.",
+  base_upkeep = "Run a batched base upkeep pass: sort Dropoff chests, use existing labeled storage, replenish worn pickaxes, assemble/equip a baseline combat kit (sword, offhand shield, iron armor, cooked food, torches) without downgrading superior gear or draining reserves, and close open base doors.",
   trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
   go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
   sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
@@ -265,7 +265,7 @@ local IDLE_ACTIONS = {
   go_fishing = "Walk to nearby open water, cast a fishing rod, catch fish/XP/treasure, and store catches in a chest. Favorite relaxed activity—especially if memories or recent chats mention fish, fishing, salmon, cod, or food.",
   tend_crops = "Harvest mature wheat, carrots, potatoes, or beetroots, replant immediately, and store surplus in chests.",
   breed_animals = "Feed and breed nearby cows, sheep, or chickens (up to population cap) and shear sheep for wool.",
-  base_upkeep = "Sort Dropoff chests, label unlabeled chests, expand full storage, replenish basic tools, equip a baseline combat kit (sword, shield, iron armor, food, torches) without downgrading better gear, and close open base doors.",
+  base_upkeep = "Sort Dropoff chests, use existing labeled storage, replenish basic tools, equip a baseline combat kit (sword, shield, iron armor, food, torches) without downgrading better gear, and close open base doors.",
   tidy_base = "Fill stray surface pits and narrow trenches around base while protecting buildings, slabs, crops, and water.",
   light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
@@ -638,7 +638,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
   if choice == "go_fishing" then
     bot.go_fishing(args.count or 2)
     started = true
-  elseif choice == "tend_crops" then
+  elseif choice == "tend_crops" and not me.cropBacklog then
     bot.tend_crops()
     started = true
   elseif choice == "breed_animals" then
@@ -872,7 +872,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
   if not started then
     cfg.failedUntil[choice] = math.max(cfg.failedUntil[choice] or 0, tick + 1200)
     saveIdleCfg(cfg)
-    if choice ~= "tend_crops" and idleBuilt("farm_9x9") and
+    if choice ~= "tend_crops" and not me.cropBacklog and idleBuilt("farm_9x9") and
         tick >= (cfg.failedUntil.tend_crops or 0) and tick - (cfg.lastRun.tend_crops or -2400) >= 2400 then
       return dispatchIdleChoice("tend_crops", {})
     end
@@ -897,6 +897,7 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
+    if name == "tend_crops" and me.cropBacklog then return false end
     if name == "start_project" and cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200 then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
@@ -1185,6 +1186,7 @@ local function startIdleDecision(stock)
   }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
+    if name == "tend_crops" and me.cropBacklog then blockedUntil = tick + 1 end
     local cd = idleCooldowns[name] or 0
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
@@ -1275,7 +1277,7 @@ local function startIdleDecision(stock)
       end
     end
     log(needsFill and "idle: restocking carried yard supplies from shared storage"
-      or inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory & expand storage"
+      or inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory"
       or "idle: prioritizing base_upkeep for immediate tool/armor upgrade")
     dispatchIdleChoice("base_upkeep", {})
     return
@@ -2227,6 +2229,7 @@ function on_goal(key, choice, args)
   if busy or #queued > 0 or me.nonOverworld or not getIdleCfg().enabled then
     return
   end
+  if choice == "tend_crops" and me.cropBacklog then choice = nil end
   -- A model can name a building outside the offered list. Fall through
   -- without putting eligible builds on cooldown for that suggestion.
   if choice == "build_building" then

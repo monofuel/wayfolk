@@ -3,7 +3,7 @@
 import
   std/[hashes, json, math, options, strutils, tables],
   ../[bridge, lua53],
-  ../bot/[mine_routes, types],
+  ../bot/[farm_bounds, mine_routes, types],
   ../observations/actor_status,
   ./[actors, mine_memory]
 
@@ -179,6 +179,8 @@ proc pushWorld*(L: PState, playerCount: int, tick: int64) =
   L.pushbool(cur.lastView.nearStructure or (cur.lastView.inPit and bounds.isSome and
     bounds.get.contains(floor(cur.lastView.x).int,floor(cur.lastView.z).int)))
   L.setfield(-2, "nearStructure")
+  L.pushbool(cur.lastView.cropBacklog)
+  L.setfield(-2, "cropBacklog")
   L.pushbool(cur.lastView.inFire)
   L.setfield(-2, "inFire")
   L.pushbool(cur.lastView.inWater)

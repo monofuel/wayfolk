@@ -92,7 +92,7 @@ proc addCoalescedWithdraw(queue: var seq[tuple[pos: BlockPos, item: string, coun
       return
   queue.add (pos, item, count)
 
-proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "") =
+proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "", expand = false) =
   ## Start one batched autonomous base-upkeep pass (dropoff sorting, labels, storage, tools, doors).
   task = BotTask(
     kind: tkBaseUpkeep,
@@ -100,6 +100,7 @@ proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "") =
     startedTick: view.tick,
     deadlineTick: view.tick + 3600,
     upkeepPhase: ukReadIngredients,
+    upkeepBayChecked: not expand, # Routine passes only use existing storage.
     upkeepDoneNotes: @[],
     woodPrefix: view.findAnyWoodPrefix(),
     replyRecipient: recipient

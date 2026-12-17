@@ -32,6 +32,7 @@ proc harvestItemForCrop(cropBlock: string): string =
 
 proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = false) =
   ## Start a survival crop-harvesting and replanting pass.
+  if silent and view.cropBacklog: return # Background watch already rescheduled.
   task = BotTask(
     kind: tkTendCrops,
     status: "checking nearby crops",

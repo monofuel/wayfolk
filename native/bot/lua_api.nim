@@ -401,9 +401,10 @@ proc luaBotBuildFarm(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotBaseUpkeep(L: PState): cint {.cdecl.} =
-  ## bot.base_upkeep() -> run a batched base upkeep pass (chest labels, storage expansion, tool replenishment).
+  ## Routine upkeep uses existing storage. Only an explicit expansion may create a new bay.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  startBaseUpkeep(cur.task, cur.lastView, recip)
+  let expand = L.gettop() == 1 and L.kind(1) == TSTRING and L.toString(1) == "expand"
+  startBaseUpkeep(cur.task, cur.lastView, recip, expand)
   L.pushbool(true)
   1
 
