@@ -388,6 +388,13 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed or (task.nav.noProgressTicks >= 120 and task.nav.openedDoors.len == 0):
       # A vine can keep the actor bouncing without closing the distance.
       task.skipStand()
+    elif view.onVine and not view.onGround and not view.inWater and
+        task.treeStand.y.float < view.y and task.nav.noProgressTicks >= 8:
+      # Let go above a low canopy entrance. Pressing into the leaves
+      # climbs the vine again before our feet can reach the path.
+      input.jump = false
+      input.forward = 0
+      input.strafe = 0
 
   of fsClimb, fsDescend:
     let

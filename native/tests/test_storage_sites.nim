@@ -336,6 +336,19 @@ block blockedTrunk:
   tree.handleForestryReply(actor,"region",
     "-46,65,-271,dirt;-46,66,-271,oak_log;-46,67,-271,oak_log;-45,67,-271,oak_leaves")
   doAssert tree.forestPhase == fsWalk
+  var hanging = actor
+  hanging.onGround = false
+  hanging.onVine = true
+  hanging.blocked = true
+  var climb = tree
+  for tick in 1..12:
+    controls = ActorInput()
+    climb.stepForestry(hanging,controls,request)
+  doAssert not controls.jump and controls.forward == 0 and controls.strafe == 0
+  hanging.onGround = true
+  hanging.y = 66
+  climb.stepForestry(hanging,controls,request)
+  doAssert controls.forward > 0 and not controls.mine
   for failed in [true,false]:
     var walk = tree
     walk.nav.failed = failed

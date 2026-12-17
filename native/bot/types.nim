@@ -49,7 +49,7 @@ type
     x*, y*, z*: float64
     vx*, vy*, vz*: float32
     yaw*, pitch*, health*, mining*: float32
-    onGround*, blocked*, overTread*, ladderBelow*, nearBedSoil*: bool
+    onGround*, blocked*, overTread*, ladderBelow*, nearBedSoil*, onVine*: bool
     inWater*, headInWater*, inLava*, nearLava*, inFire*, hasNearWater*, iceOverhead*, carryingValuableGear*, hasClimbableShore*, inPit*, onLadder*, inCobweb*, inPowderSnow*: bool
     cobwebPos*, powderSnowPos*: Option[BlockPos]
     lavaRepelX*, lavaRepelZ*, nearWaterDx*, nearWaterDz*, shoreDx*, shoreDz*: float64
@@ -671,7 +671,8 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
   let baseBx = floor(result.x).int
   let baseBy = floor(result.y).int
   let baseBz = floor(result.z).int
-  result.onLadder = gridBlock(0, 0, 0) in ["ladder", "vine", "scaffolding"] or
+  result.onVine = gridBlock(0, 0, 0) == "vine"
+  result.onLadder = result.onVine or gridBlock(0, 0, 0) in ["ladder", "scaffolding"] or
     gridBlock(0, 1, 0) in ["ladder", "vine", "scaffolding"]
   if gridBlock(0, 0, 0) == "cobweb":
     result.inCobweb = true
