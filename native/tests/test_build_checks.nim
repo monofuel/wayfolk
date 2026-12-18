@@ -522,3 +522,28 @@ block deepslateWallAdaptation:
   doAssert mat.getOrDefault("cobblestone") == 0 and mat.getOrDefault("stone_bricks") == 0 and
     mat.getOrDefault("cobbled_deepslate") >= 60
   doAssert wall.withdrawQueue.len > 0
+  # Verify bsSurveySite footing comparison accepts adapted cobbled_deepslate footers cleanly (#113).
+  wall.buildPhase = bsSurveySite
+  var siteRows: seq[string]
+  for x in -31.. -29:
+    for z in 46..54:
+      let d = if z >= 52: 2 else: 1
+      siteRows.add &"{x},{72 - d},{z},grass_block"
+      siteRows.add &"{x},{71 - d},{z},dirt"
+  wall.blueprint = rotateBlueprint(fortressWallBlueprint("spruce"), 3)
+  wall.siteBlocks.clear()
+  for x in -31.. -29:
+    for z in 46..54:
+      let d = if z >= 52: 2 else: 1
+      wall.siteBlocks[(x, 72 - d, z)] = "grass_block"
+      wall.siteBlocks[(x, 71 - d, z)] = "dirt"
+  wall.chests = @[ChestInfo(pos: (-13, 71, 5), items: {"cobbled_deepslate": 256, "spruce_door": 1, "torch": 8}.toTable)]
+  wall.planSupplies(actor)
+  wall.buildPhase = bsSurveySite
+  let carried = ActorView(inventory: @[
+    InvItem(item: "cobbled_deepslate", count: 128, slot: 0),
+    InvItem(item: "spruce_door", count: 1, slot: 1),
+    InvItem(item: "torch", count: 8, slot: 2)])
+  wall.handleBuildReply(carried, "region", siteRows.join(";"))
+  doAssert not wall.finished and wall.buildPhase in {bsCheckSiteReach, bsPlaceWalk},
+    "phase=" & $wall.buildPhase & " msg=" & wall.message

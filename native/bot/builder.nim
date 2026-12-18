@@ -258,7 +258,12 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.stopBuild("Wall foundation depth changed.")
         return
       for cell in current:
-        if cell notin planned:
+        var matched = false
+        for p in planned:
+          if p.dx == cell.dx and p.dy == cell.dy and p.dz == cell.dz:
+            matched = true
+            break
+        if not matched:
           task.stopBuild("Wall support moved during gathering.")
           return
     for cell in planCells:
