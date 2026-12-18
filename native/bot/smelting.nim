@@ -99,7 +99,7 @@ proc inputForSmelt(output: string, have: Table[string, int], chests: seq[ChestIn
   of "baked_potato": "potato"
   of "green_dye": "cactus"
   of "netherite_scrap": "ancient_debris"
-  else: output
+  else: ""
 
 proc startSmelting*(task: var BotTask, view: ActorView, item: string, count = 8, recipient = "") =
   ## Start a survival smelting task using ordinary chests and a nearby furnace.
@@ -151,6 +151,13 @@ proc planSmelt(task: var BotTask, view: ActorView) =
   for entry in view.inventory:
     have[entry.item] = have.getOrDefault(entry.item) + entry.count
 
+  task.smeltInput = inputForSmelt(task.targetItem, have, task.chests)
+  if task.smeltInput.len == 0:
+    task.finished = true
+    task.ok = false
+    task.message = &"I don't know a furnace recipe for {task.targetItem}. Check the crafting recipe instead."
+    return
+
   if task.furnacePos.isNone:
     if have.getOrDefault("furnace") > 0:
       task.placeRetries = 0
@@ -173,7 +180,6 @@ proc planSmelt(task: var BotTask, view: ActorView) =
       &"I couldn't find a furnace within 32 blocks to smelt {task.targetItem} (need 8 cobblestone to craft and place a furnace first)."
     return
 
-  task.smeltInput = inputForSmelt(task.targetItem, have, task.chests)
   let totalInputAvail = countStock(have, task.chests, task.smeltInput)
 
   # Choose best available fuel (never burn coal to smelt charcoal: for charcoal prefer charcoal -> planks -> logs).

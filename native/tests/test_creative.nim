@@ -150,6 +150,13 @@ block earlySurvivalAndSttPayloads:
   var smeltTask: BotTask
   let furnView = ActorView(tick: 200, name: "Racha", x: 0.5, y: 63.0, z: 0.5,
     inventory: @[InvItem(slot: 0, item: "furnace", id: 4, count: 1), InvItem(slot: 1, item: "oak_log", id: 1, count: 16)])
+  # Snowhaven: an invented recipe put twelve finished torches in the input slot.
+  var torchView = furnView
+  torchView.inventory.add InvItem(slot: 2, item: "torch", count: 12)
+  startSmelting(smeltTask, torchView, "torch", 12)
+  handleSmeltReply(smeltTask, torchView, "craftIngredients", """{"ok":true,"chests":[]}""")
+  handleSmeltReply(smeltTask, torchView, "findBlocks", """{"rows":[{"x":1,"y":63,"z":1}]}""")
+  doAssert smeltTask.finished and not smeltTask.ok and smeltTask.smeltInput.len == 0
   startSmelting(smeltTask, furnView, "charcoal", 8)
   handleSmeltReply(smeltTask, furnView, "craftIngredients", """{"ok":true,"chests":[]}""")
   handleSmeltReply(smeltTask, furnView, "findBlocks", """{"rows":[]}""")
