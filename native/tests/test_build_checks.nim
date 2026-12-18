@@ -284,3 +284,23 @@ block allAirQuadrantSurvey:
   errTask.startBuild(actor,"pasture",none(int),none(int),none(int),"")
   errTask.handleBuildReply(actor,"region","error: chunk unavailable")
   doAssert errTask.finished and not errTask.ok and "Missing footprint survey" in errTask.message
+
+block snowLayerRetriesRepair:
+  # Replaceable snow/grass on a foundation or floor cell must schedule a repair pass
+  # instead of aborting the entire build with "found snow. Left it intact."
+  var t = BotTask(kind: tkBuild, buildingKind: "large_house", origin: (0, 71, 0),
+    buildPlan: @[BlueprintCell(dx: 0, dy: -1, dz: 0, item: "cobblestone")],
+    blueprint: Blueprint(width: 1, height: 1, depth: 1,
+      cells: @[BlueprintCell(dx: 0, dy: -1, dz: 0, item: "cobblestone")]))
+  let carrier = ActorView(inventory: @[InvItem(item: "cobblestone", count: 8)])
+  t.beginReview()
+  t.reviewReply(carrier, "0,70,0,snow")
+  doAssert not t.finished and t.buildPhase == bsPlaceWalk and t.blueprint.cells.len == 1
+  # A solid unexpected block must still stop honestly and leave it intact.
+  var solidTask = BotTask(kind: tkBuild, buildingKind: "large_house", origin: (0, 71, 0),
+    buildPlan: @[BlueprintCell(dx: 0, dy: -1, dz: 0, item: "cobblestone")],
+    blueprint: Blueprint(width: 1, height: 1, depth: 1,
+      cells: @[BlueprintCell(dx: 0, dy: -1, dz: 0, item: "cobblestone")]))
+  solidTask.beginReview()
+  solidTask.reviewReply(carrier, "0,70,0,stone_bricks")
+  doAssert solidTask.finished and not solidTask.ok and "Left it intact" in solidTask.message

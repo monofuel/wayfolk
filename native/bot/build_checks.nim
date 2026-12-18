@@ -1,7 +1,7 @@
 ## Completion checks for the existing survival builder, including retry passes.
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, materials, nav, types, yard]
+  ./[blueprints, demolition, materials, nav, types, yard]
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
@@ -319,7 +319,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
           task.stopBuild(&"Floor gap at {p.x},{p.y},{p.z} above an unverified cavity.")
           return
     if issue.len == 0: issue = &"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}."
-    if got != "air":
+    if not isReplaceable(got):
       task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
       return
     if view.countCarried(cell.item) > 0:
