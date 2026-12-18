@@ -296,6 +296,7 @@ local function getIdleCfg()
 end
 
 local function saveIdleCfg(cfg)
+  cfg.savedTick = tick
   memory.set("idle", cfg)
 end
 
@@ -1140,7 +1141,7 @@ local function startIdleDecision(stock)
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
     "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
-    "Stone bricks require four stone. Smelt cobblestone to stone first if needed. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
+    "Plan only steps your offered skills can finish. Materials alone do not improve a building. Stone bricks require four stone smelted from cobble. Torches need coal or charcoal (smelt logs). Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     toolsText, wornArmorText, msText, projText, lmText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
@@ -2218,6 +2219,7 @@ function on_goal(key, choice, args)
     if args and args.project then
       local cfg = getIdleCfg()
       cfg.project, cfg.projectAction, cfg.projectResult = args.project, choice, choice .. " pending verification"
+      if choice == "rest" then cfg.projectAction, cfg.projectResult = nil, "Rested. No work completed." end
       saveIdleCfg(cfg)
     end
     log("idle: model selected " .. choice)
@@ -2390,7 +2392,10 @@ function on_task_done(kind, ok, message)
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
         cfg.lastWork = message:sub(1, 240)
       end
-      if (message or ""):find("No marked crop bed",1,true) then
+      if kind == "tkSmelt" then
+        cfg.lastWork = ok and "Furnace loaded. Check actual output stock before crafting."
+          or "Smelting failed. Check fuel, input and available furnaces or change approach."
+      elseif (message or ""):find("No marked crop bed",1,true) then
         cfg.lastWork = "No marked crop bed in range. Leave scattered plants alone."
         cfg.failedUntil.tend_crops = tick + 24000
       elseif (message or ""):find("End of open marked stairs",1,true) then
@@ -2710,7 +2715,9 @@ function update()
       end
     end
     for k, v in pairs(cfg.failedUntil) do
-      if type(v) ~= "number" or v > tick + 6000 then
+      -- A native hot reload preserves the world clock and long cooldowns.
+      if type(v) ~= "number" or v > tick + 24000 or
+          (v > tick + 6000 and (cfg.savedTick or math.huge) > tick) then
         cfg.failedUntil[k] = nil
         pruned = pruned + 1
       end
