@@ -307,14 +307,49 @@ proc onLanding*(task: var BotTask, view: ActorView, y: float64): bool =
 proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Approach the marked flight without replacing an unreachable entrance.
-  if stepNav(view, task.nav, input, outQuery):
-    if task.mineSign.isSome and task.mineWaypoints.len > 0:
-      if not task.onLanding(view,task.nav.targetY): return
-    task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
-  elif task.nav.failed:
-    if task.mineSign.isSome:
+  ## Supports multi-hop & perimeter-gate detour navigation when the signed mine sits >22 blocks away (#118).
+  if task.mineSign.isSome:
+    let
+      goal = if task.mineWaypoints.len > 0: task.mineWaypoints[0] else: task.mineSign.get()
+      gx = goal.x.float64 + 0.5
+      gz = goal.z.float64 + 0.5
+      finalRadius = if task.mineWaypoints.len > 0: 1.5 else: 2.5
+      distGoal = dist2(view.x, view.z, gx, gz)
+    if distGoal > 22.0 and dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0:
+      let
+        hopX = view.x + (gx - view.x) / distGoal * 18.0
+        hopZ = view.z + (gz - view.z) / distGoal * 18.0
+      task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+    if stepNav(view, task.nav, input, outQuery):
+      let atGoalTarget = dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0
+      if not atGoalTarget:
+        if distGoal > 22.0:
+          let
+            hopX = view.x + (gx - view.x) / distGoal * 18.0
+            hopZ = view.z + (gz - view.z) / distGoal * 18.0
+          task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+        else:
+          task.nav = initNav(gx, goal.y.float64, gz, finalRadius)
+        return
+      if task.mineWaypoints.len > 0:
+        if not task.onLanding(view, task.nav.targetY): return
+      task.mineShaftRetries = 0
+      task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
+      return
+    elif task.nav.failed:
+      if task.mineWaypoints.len == 0 and task.mineShaftRetries < 6:
+        # Perimeter walls can block a direct chord; detour laterally toward gates before retrying the sign.
+        const detours = [(0, -16), (-16, -12), (0, 16), (-16, 12), (16, -12), (16, 12)]
+        let (ox, oz) = detours[task.mineShaftRetries]
+        inc task.mineShaftRetries
+        task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 4.0)
+        task.status = &"routing around perimeter to signed mine ({task.mineShaftRetries}/6)"
+        return
       task.blockedMine("The signed mine entrance is unreachable.")
       return
+  if stepNav(view, task.nav, input, outQuery):
+    task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
+  elif task.nav.failed:
     if task.mineWaypoints.len > 0:
       # Couldn't reach the chosen mine entrance (e.g. riverbank cliff) — mark it skipped and search elsewhere!
       task.skippedTrees.add task.mineWaypoints[0]

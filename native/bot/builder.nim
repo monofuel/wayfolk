@@ -261,6 +261,11 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         if cell notin planned:
           task.stopBuild("Wall support moved during gathering.")
           return
+    for cell in planCells:
+      if cell.dy <= 0 and cell.item != "torch":
+        let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+        if existing.getOrDefault(p) == "torch":
+          task.clearCells.add p
     for dy in 1 ..< task.blueprint.height:
       for dx in 0 ..< task.blueprint.width:
         for dz in 0 ..< task.blueprint.depth:

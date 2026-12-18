@@ -176,6 +176,8 @@ type
     mineBranchReturning*: bool
     mineDeepestPos*: BlockPos
     mineDeepestGrounded*: bool
+    mineDeposited*: int
+    mineDepositChest*: Option[BlockPos]
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string

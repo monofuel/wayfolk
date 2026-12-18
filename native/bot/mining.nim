@@ -172,6 +172,28 @@ proc startMiningResource*(task: var BotTask, view: ActorView, resource: string,
     replyRecipient: recipient
   )
 
+proc finishMineDelivery(task: var BotTask, view: ActorView, movedNow = 0) =
+  ## Report exact verified mining delivery vs carried ore; never claim "holding" after deposit (#118/#127).
+  let carriedDelta = max(0, view.countCarried(task.mineDropItem) - task.mineStartCount - movedNow)
+  let total = max(task.mineGained, task.mineDeposited + carriedDelta)
+  task.finished = true
+  if task.mineDeposited > 0 and task.mineDepositChest.isSome:
+    let cp = task.mineDepositChest.get()
+    task.ok = true
+    if carriedDelta > 0:
+      task.message = (&"Mined {total} {task.mineDropItem}: stored {task.mineDeposited} in chest ({cp.x},{cp.y},{cp.z}), holding {carriedDelta}.") & task.depthSummary(view)
+    else:
+      task.message = (&"Mined {total} {task.mineDropItem} and stored {task.mineDeposited} in chest ({cp.x},{cp.y},{cp.z}).") & task.depthSummary(view)
+  elif carriedDelta > 0:
+    task.ok = true
+    task.message = (&"Mined {carriedDelta} {task.mineDropItem}—I'm holding it for you.") & task.depthSummary(view)
+  elif total > 0:
+    task.ok = false
+    task.message = (&"Couldn't verify deposit or carried {task.mineDropItem}.") & task.depthSummary(view)
+  else:
+    task.ok = false
+    task.message = (&"Didn't find any {task.mineDropItem} in that shaft.") & task.depthSummary(view)
+
 proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active mining job.
   if task.acceptLightReply(view, kind, reply): return
@@ -1321,22 +1343,20 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.ok = floor(view.y).int >= 62
         task.message = if task.ok: "Made it back up to the surface." else: "Stopped climbing toward the surface."
         return
-      let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
-      task.finished = true
-      task.ok = gained > 0
-      task.message = (if gained > 0: &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
-        else: &"Didn't find any {task.mineDropItem} in that shaft.") & task.depthSummary(view)
+      task.finishMineDelivery(view)
 
   of mnDepositOut:
     let moved = (try: parseJson(reply){"moved"}.getInt except JsonParsingError: 0)
-    if moved > 0 and task.miningOutput(view).count > 0 and task.placeRetries < 8:
+    if moved > 0:
+      task.mineDeposited += moved
+      task.mineDepositChest = task.targetChest
+    # view.inventory on the transfer reply tick can still reflect pre-deposit counts; subtract moved.
+    let remaining = max(0, task.miningOutput(view).count - moved)
+    if moved > 0 and remaining > 0 and task.placeRetries < 8:
       inc task.placeRetries
       task.minePhase = mnFindChestOut
       return
-    task.finished = true
-    task.ok = task.mineGained > 0 and moved > 0 and task.miningOutput(view).count == 0
-    task.message = (if task.ok: &"Mined {task.mineGained} {task.mineDropItem} and stored the last stack."
-      else: "Couldn't verify the mining deposit. I kept the remaining items.") & task.depthSummary(view)
+    task.finishMineDelivery(view, moved)
 
   else:
     discard
@@ -1911,10 +1931,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.ok = floor(view.y).int >= 62
         task.message = if task.ok: "Made it back up to the surface." else: "Stopped climbing toward the surface."
         return
-      let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
-      task.finished = true
-      task.ok = gained > 0
-      task.message = &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
+      task.finishMineDelivery(view)
       return
     let cp = task.targetChest.get()
     if task.stepToChest(cp,view,input,outQuery):
@@ -1925,19 +1942,14 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.ok = floor(view.y).int >= 62
         task.message = if task.ok: "Made it back up to the surface." else: "Stopped climbing toward the surface."
         return
-      let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
-      task.finished = true
-      task.ok = gained > 0
-      task.message = &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
+      task.finishMineDelivery(view)
 
   of mnDepositOut:
     let cp = task.targetChest.get()
     aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
     let (dropItem,dropCount) = task.miningOutput(view)
     if dropItem == "":
-      task.finished = true
-      task.ok = task.mineGained > 0
-      task.message = &"Finished mining {task.mineDropItem}."
+      task.finishMineDelivery(view)
       return
     let req = %*{
       "action": "transfer", "direction": "deposit",

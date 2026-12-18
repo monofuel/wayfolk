@@ -288,3 +288,36 @@ block walkBackNarrowRetryAndDepth:
   doAssert veinPit.minePhase == mnShaftDig and (-10, 38, -315) in veinPit.clearCells
   for c in veinPit.clearCells:
     doAssert c.y >= 38, "vein flood-fill must never dig below next-step floor ny=38: " & $c
+
+block depositReportingAndMultiHopApproach:
+  # Reproduces Softmax mineDone624: deposit moves 5 coal while reply-tick snapshot still shows carried=14 (start=9).
+  # Must finish immediately with exact chest destination and NEVER falsely claim "holding it for you".
+  var dep = BotTask(kind: tkMineResource, minePhase: mnDepositOut, mineDropItem: "coal",
+    mineStartCount: 9, mineGained: 5, targetChest: some((-22, 67, -348)),
+    mineDeepestPos: (-11, 38, -312), mineDeepestGrounded: true)
+  let staleAfter = ActorView(x: -20.5, y: 67.0, z: -347.5, health: 20.0, onGround: true,
+    inventory: @[InvItem(item: "coal", count: 14, slot: 0)])
+  dep.handleMineReply(staleAfter, "interact", """{"ok":true,"moved":5}""")
+  doAssert dep.finished and dep.ok and dep.mineDeposited == 5
+  doAssert "stored 5 in chest (-22,67,-348)" in dep.message and "holding" notin dep.message,
+    "unexpected deposit report: " & dep.message
+  # Fallback with zero carried gain and zero deposit must NEVER claim "holding".
+  var noGain = BotTask(kind: tkMineResource, minePhase: mnFindChestOut, mineDropItem: "coal",
+    mineStartCount: 9, mineGained: 5)
+  let nineCoal = ActorView(x: -20.5, y: 67.0, z: -347.5, health: 20.0, onGround: true,
+    inventory: @[InvItem(item: "coal", count: 9, slot: 0)])
+  noGain.handleMineReply(nineCoal, "craftIngredients", """{"ok":true,"chests":[]}""")
+  doAssert noGain.finished and not noGain.ok and "holding" notin noGain.message
+
+  # Distant signed mine (-38,69,10) from (-3,71,6) uses 18-block multi-hop and detours around perimeter walls.
+  var farMine = BotTask(kind: tkMineResource, minePhase: mnWalkShaft, mineSign: some((-38, 69, 10)),
+    nav: initNav(-37.5, 69.0, 10.5, 2.5))
+  let inBase = ActorView(x: -3.0, y: 71.0, z: 6.0, health: 20.0, onGround: true)
+  var hopIn: ActorInput
+  var hopQ: Option[BotQueryReq]
+  farMine.walkToShaft(inBase, hopIn, hopQ)
+  doAssert not farMine.finished and dist2(inBase.x, inBase.z, farMine.nav.targetX, farMine.nav.targetZ) <= 19.0
+  # Simulated wall block failure triggers lateral detour hop rather than 1-strike abort.
+  farMine.nav.failed = true
+  farMine.walkToShaft(inBase, hopIn, hopQ)
+  doAssert not farMine.finished and farMine.mineShaftRetries == 1 and not farMine.nav.failed
