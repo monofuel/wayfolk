@@ -1174,9 +1174,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         (hasTier2 and b in ["diamond_ore", "deepslate_diamond_ore", "redstone_ore", "deepslate_redstone_ore"])
     if not task.mineAscending:
       var veinQueue: seq[BlockPos]
-      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0), (0,-1,0)]:
+      for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0)]:
         let p: BlockPos = (nx + dx, ny + dy, nz + dz)
-        if p == (bx, by - 1, bz) or (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
+        if p == (bx, by - 1, bz) or p.y < ny or
+            (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
           continue
         let b = blocks.getOrDefault(p)
         if (b in task.mineBlocks or isCollectibleOre(b)) and p notin task.clearCells and p notin veinQueue:
@@ -1186,7 +1187,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       while qIdx < veinQueue.len and extraAdded < 12:
         let p = veinQueue[qIdx]
         inc qIdx
-        if p in task.clearCells or p == (bx, by - 1, bz): continue
+        if p in task.clearCells or p == (bx, by - 1, bz) or p.y < ny: continue
         if dist3(view.x, view.y + EyeHeight, view.z,
             p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5) > 4.1:
           continue
@@ -1200,9 +1201,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.clearCells.add p
         inc extraAdded
         if isCollectibleOre(blocks.getOrDefault(p)):
-          for (ndx, ndy, ndz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (0,1,0), (0,-1,0)]:
+          for (ndx, ndy, ndz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (0,1,0)]:
             let np: BlockPos = (p.x + ndx, p.y + ndy, p.z + ndz)
-            if np != (bx, by - 1, bz) and np notin task.clearCells and np notin veinQueue and
+            if np != (bx, by - 1, bz) and np.y >= ny and np notin task.clearCells and np notin veinQueue and
                 isCollectibleOre(blocks.getOrDefault(np)):
               veinQueue.add np
 

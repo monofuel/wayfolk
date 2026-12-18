@@ -55,7 +55,7 @@ proc wallBase*(task: var BotTask, terrain: Table[BlockPos,string]): seq[Blueprin
         y = task.origin.y - depth
         b = terrain.getOrDefault((x,y,z),"air")
       if ground(b) and ground(terrain.getOrDefault((x,y-1,z))): break
-      if depth == WallDepth or b notin ["air","snow","grass","water"]:
+      if depth == WallDepth or b notin ["air","snow","grass","water","torch","tall_grass","fern","large_fern"]:
         task.stopBuild(&"Unverified wall support at {x},{y},{z} ({b}).")
         return
       result.add BlueprintCell(dx:cell.dx,dy: -depth,dz:cell.dz,item:"cobblestone")

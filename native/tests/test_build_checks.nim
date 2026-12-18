@@ -245,17 +245,18 @@ block wallOverStream:
     rows: seq[string]
   for x in 0..8:
     for z in 0..2:
-      let depth = if x == 4: 4 else: 1
+      let depth = if x == 4: 4 elif x == 1 and z == 2: 2 else: 1
       for y in [-depth,-depth-1]:
         rows.add [$x,$y,$z,"stone"].join(",")
   rows.add "4,-3,1,water"
+  rows.add "1,-1,2,torch"
   t.startBuild(actor,"perimeter_wall",some(0),some(0),some(0),"")
   let before = materialCounts(t.blueprint)["cobblestone"]
   t.stepBuild(actor,input,q,initTable[string,int32]())
   doAssert q.get().kind == "region" and ",-11," in q.get().payload
   t.handleBuildReply(actor,"region",rows.join(";"))
   t.handleBuildReply(actor,"craftIngredients","""{"ok":true,"chests":[]}""")
-  doAssert materialCounts(t.blueprint)["cobblestone"] == before + 9
+  doAssert materialCounts(t.blueprint)["cobblestone"] == before + 10
   doAssert t.blueprint.cells[0].dy == -3 and t.buildPhase == bsSurveySite
   t.handleBuildReply(actor,"region",rows.join(";") & ";4,-1,1,ladder")
   doAssert t.finished and not t.ok and "ladder" in t.message

@@ -277,3 +277,14 @@ block walkBackNarrowRetryAndDepth:
     "-8,45,-325,stone;-9,41,-324,stone;-9,42,-324,stone;-9,43,-324,stone;-9,44,-324,air;-9,45,-324,air;-9,46,-324,air")
   doAssert spiral.minePhase == mnShaftStep and spiral.mineDirX == 0 and spiral.mineDirZ == 1 and
     spiral.mineNextPos == (-9, 44, -324)
+  # Ore vein flood-fill must NEVER excavate below the next step's floor (ny-1) and trap the miner in a pit (#118).
+  var veinPit = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
+    mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineRampEndPos: some((-13, 49, -325)),
+    mineTargetY: 38, targetCount: 4, mineBlocks: @["coal_ore"], mineDropItem: "coal",
+    mineWaypoints: @[(-11, 39, -315)])
+  let at39 = ActorView(x: -10.5, y: 39.0, z: -314.5, health: 20.0, onGround: true)
+  veinPit.handleMineReply(at39, "region",
+    "-10,36,-315,stone;-10,37,-315,coal_ore;-10,38,-315,coal_ore;-10,39,-315,coal_ore;-10,40,-315,stone;-9,37,-315,coal_ore;-9,38,-315,coal_ore")
+  doAssert veinPit.minePhase == mnShaftDig and (-10, 38, -315) in veinPit.clearCells
+  for c in veinPit.clearCells:
+    doAssert c.y >= 38, "vein flood-fill must never dig below next-step floor ny=38: " & $c
