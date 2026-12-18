@@ -313,7 +313,7 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       goal = if task.mineWaypoints.len > 0: task.mineWaypoints[0] else: task.mineSign.get()
       gx = goal.x.float64 + 0.5
       gz = goal.z.float64 + 0.5
-      finalRadius = if task.mineWaypoints.len > 0: 1.5 else: 2.5
+      finalRadius = if task.mineWaypoints.len > 0: 0.35 else: 2.5
       distGoal = dist2(view.x, view.z, gx, gz)
     if distGoal > 22.0 and dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0:
       let
@@ -330,6 +330,8 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
           task.nav = initNav(hopX, -999.0, hopZ, 4.0)
         else:
           task.nav = initNav(gx, goal.y.float64, gz, finalRadius)
+          if task.mineWaypoints.len > 0:
+            task.nav.radius = 0.18
         return
       if task.mineWaypoints.len > 0:
         if not task.onLanding(view, task.nav.targetY): return

@@ -339,3 +339,9 @@ block depositReportingAndMultiHopApproach:
   hillPick.handleMineReply(onHill, "region", stairCells.join(";"))
   doAssert not hillPick.finished and hillPick.minePhase == mnWalkShaft and
     hillPick.mineDirX == -1 and hillPick.mineDirZ == 0 and hillPick.mineWaypoints == @[(-35, 69, 11)]
+  # Finishing an intermediate hop toward mineWaypoints[0] must set tight radius (<= 0.35) so the bot steps
+  # onto the actual stair tread instead of stopping 1.2 blocks short on the upper grass rim (#118).
+  hillPick.nav = initNav(-31.0, -999.0, 11.5, 4.0)
+  hillPick.walkToShaft(ActorView(x: -31.5, y: 71.0, z: 11.5, health: 20.0, onGround: true), hopIn, pickQ)
+  doAssert not hillPick.finished and hillPick.minePhase == mnWalkShaft and hillPick.nav.radius <= 0.35 and
+    abs(hillPick.nav.targetX - (-34.5)) < 0.01 and abs(hillPick.nav.targetY - 69.0) < 0.01
