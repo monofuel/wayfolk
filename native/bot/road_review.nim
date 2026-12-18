@@ -89,6 +89,13 @@ proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool,
       if blocks.getOrDefault((x,y+1,z)).roadTile: inc y
       elif blocks.getOrDefault((x,y-1,z)).roadTile: dec y
     let tile = blocks.getOrDefault((x,y,z))
+    if tile == "dirt_path":
+      # Softmax: two flat neighbors on the same lane, one raised tile.
+      # Preserve sustained slopes and junctions with deliberate steps.
+      for h in [y-1,y+1]:
+        if blocks.getOrDefault((x-dz,h,z-dx)) == "dirt_path" and
+            blocks.getOrDefault((x+dz,h,z+dx)) == "dirt_path":
+          return &"Isolated change of grade at {x},{y},{z}."
     if y != p.y and tile.endsWith("_slab"):
       return &"Missing or uneven slab near {p.x},{p.y},{p.z}."
     if not tile.roadTile and not blocks.getOrDefault((x,y+1,z)).endsWith("rail"):

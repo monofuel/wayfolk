@@ -544,7 +544,15 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           advanceRoadCell(task, view)
       elif groundY == cy - 2 and isGroundDirt(surf) and isAirOrPlant(above) and isAirOrPlant(colBlocks.getOrDefault(groundY + 2)) and
           view.countCarried("dirt") > 0:
-        # Level minor 1-block potholes along the 3-wide road flush with grade, then flatten to dirt_path.
+        # The actor may be on a high shoulder. Follow the existing path.
+        for (dx,dz) in [(1,0),(0,1)]:
+          if support.getOrDefault((p.x-dx,groundY,p.z-dz)) == "dirt_path" and
+              support.getOrDefault((p.x+dx,groundY,p.z+dz)) == "dirt_path":
+            if findCarriedShovel(view) >= 0 and isGroundDirt(colBlocks.getOrDefault(groundY-1)):
+              task.roadPhase = rdFlattenPath
+            else:
+              advanceRoadCell(task,view)
+            return
         task.targetPos = (p.x, groundY + 1, p.z)
         task.roadPhase = rdPlaceDirt
       elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above) and

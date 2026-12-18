@@ -329,6 +329,13 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert "Missing" in shop.roadDefect((-18,70,10),false,obstacle)
 
   let road = buildRoadCells(0, 0, 5, 0, 64)
+  var flatLane = initTable[BlockPos,string]()
+  for z in -344.. -342: flatLane[(-12,64,z)] = "dirt_path"
+  for x in [-13,-11]: flatLane[(x,64,-343)] = "dirt_path"
+  doAssert flatLane.roadDefect((-12,64,-343),true,obstacle) == ""
+  flatLane.del((-12,64,-343))
+  flatLane[(-12,65,-343)] = "dirt_path"
+  doAssert "grade" in flatLane.roadDefect((-12,65,-343),true,obstacle)
   var laneNeg, laneZero, lanePos = 0
   for cell in road:
     if cell.z == -1: inc laneNeg
