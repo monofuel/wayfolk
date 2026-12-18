@@ -1,7 +1,7 @@
 ## Exercise the same actor input and block readback used for a stepped slab transition.
 import
-  std/[options, strutils],
-  bot/[slab_join, types]
+  std/[json, options, strutils],
+  bot/[roads, slab_join, types]
 
 const
   Bottom = """{"ok":true,"block":"spruce_slab","slabType":"bottom","waterlogged":false}"""
@@ -36,3 +36,16 @@ doAssert failed.finished and not failed.ok
 dec view.inventory[0].count
 task.acceptSlab(view, Both)
 doAssert task.ok and task.finished
+
+block bareStoneRoadUsesCobblestoneSlab:
+  var
+    rt = BotTask(kind: tkBuildRoad, roadPhase: rdInspectCol, roadStart: (-2, 70, 44),
+      roadCenter: (1, 70, 43), roadCells: @[(0, 70, 43)], deadlineTick: 1000)
+    rv = ActorView(x: -0.5, y: 70.0, z: 43.5, onGround: true,
+      inventory: @[InvItem(item: "cobblestone_slab", count: 6)])
+    rin = neutralInput(0, 0)
+    rq: Option[BotQueryReq]
+  handleRoadReply(rt, rv, "region", "0,69,43,stone;0,68,43,stone")
+  doAssert rt.roadPhase == rdPlaceCobble and rt.targetPos == (0, 70, 43) and rt.targetItem == "cobblestone_slab"
+  stepRoadOrFarm(rt, rv, rin, rq)
+  doAssert rq.isSome and parseJson(rq.get.payload)["item"].getStr == "cobblestone_slab"

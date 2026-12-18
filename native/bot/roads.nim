@@ -1,10 +1,5 @@
-## Survival road-building and on-demand irrigated farm plot construction (#15).
-## Uses real cobblestone or dirt_path (via shovel) for connecting roads and real
-## site selection, center water irrigation, grass-seed gathering, dirt leveling,
-## hoe tilling, seed planting, and perimeter torch lighting for 9x9 irrigated crop
-## plots (80 tiles around 1 center water source), strictly preserving existing
-## buildings, chests, roads, and planted crops.
-
+## Survival road-building and irrigated 9x9 farm construction (#15).
+## Uses cobblestone, slabs, or dirt_path for roads, preserving buildings, chests, and crops.
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, visual_capture, yard]
@@ -541,15 +536,14 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         advanceRoadCell(task, view)
         return
       if surf in ["water", "flowing_water"]:
-        # Bridge flush across water at groundY (never stacked above ground!).
         if view.countCarried("cobblestone") > 0 and isAirOrPlant(above):
           task.targetPos = (p.x, groundY, p.z)
+          task.targetItem = "cobblestone"
           task.roadPhase = rdPlaceCobble
         else:
           advanceRoadCell(task, view)
       elif groundY == cy - 2 and isGroundDirt(surf) and isAirOrPlant(above) and isAirOrPlant(colBlocks.getOrDefault(groundY + 2)) and
           view.countCarried("dirt") > 0:
-        # The actor may be on a high shoulder. Follow the existing path.
         for (dx,dz) in [(1,0),(0,1)]:
           if support.getOrDefault((p.x-dx,groundY,p.z-dz)) == "dirt_path" and
               support.getOrDefault((p.x+dx,groundY,p.z+dz)) == "dirt_path":
@@ -560,6 +554,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             return
         task.targetPos = (p.x, groundY + 1, p.z)
         task.roadPhase = rdPlaceDirt
+      elif surf in ["stone", "andesite", "diorite", "granite", "deepslate", "tuff"] and
+          isAirOrPlant(above) and isAirOrPlant(colBlocks.getOrDefault(groundY + 2)) and
+          view.countCarried("cobblestone_slab") > 0:
+        task.targetPos = (p.x, groundY + 1, p.z)
+        task.targetItem = "cobblestone_slab"
+        task.roadPhase = rdPlaceCobble
       elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above) and
           colBlocks.getOrDefault(groundY - 1) != "":
         task.roadPhase = rdFlattenPath
@@ -960,8 +960,9 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of rdPlaceCobble:
     let p = task.targetPos
+    let item = if task.targetItem.len > 0: task.targetItem else: "cobblestone"
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": "cobblestone"}
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": item}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of rdReadCurb:
