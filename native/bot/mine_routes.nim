@@ -121,6 +121,14 @@ proc reusableEntrance*(task: BotTask, p: BlockPos): bool =
   if task.mineSign.isSome: return nearMineMarker(task.mineSign.get(),p.x,p.z)
   task.mineHome.isSome and not task.inYard(p)
 
+proc entranceLabel(doc: JsonNode): bool =
+  ## A hand-marked entrance takes precedence over a legacy Mine sign.
+  for side in ["front","back"]:
+    if doc{side}.isNil or doc[side].kind != JArray: continue
+    var words: seq[string]
+    for line in doc[side]: words.add line.getStr.toLowerAscii.splitWhitespace
+    if words == @["mine","entrance"]: return true
+
 proc mineLabel*(doc: JsonNode): bool =
   ## Read either side, excluding minecart stations and unrelated labels.
   for side in ["front", "back"]:
@@ -135,20 +143,27 @@ proc readMineSign*(task: var BotTask, reply: string) =
   if not reply.startsWith("{") or task.candidateIdx >= task.candidates.len:
     task.blockedMine("Mine marker unavailable.")
     return
-  if mineLabel(parseJson(reply)):
-    let sp = task.candidates[task.candidateIdx]
+  let doc = parseJson(reply)
+  if not doc.entranceLabel:
+    if task.fallbackMarker.isNone and doc.mineLabel:
+      task.fallbackMarker = some(task.candidates[task.candidateIdx])
+    inc task.candidateIdx
+    if task.candidateIdx < task.candidates.len: return
+  let selected = if task.candidateIdx < task.candidates.len:
+      some(task.candidates[task.candidateIdx])
+    else: task.fallbackMarker
+  if selected.isSome:
+    let sp = selected.get
     task.mineSign = some(sp)
     task.mineWaypoints.setLen(0)
     task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 2.5)
     task.minePhase = mnWalkShaft
     task.status = &"heading to signed mine entrance at ({sp.x}, {sp.y}, {sp.z})"
     return
-  inc task.candidateIdx
-  if task.candidateIdx >= task.candidates.len:
-    if task.mineSign.isSome:
-      task.blockedMine("The remembered mine marker is no longer visible.")
-    else:
-      task.minePhase = mnScan
+  if task.mineSign.isSome:
+    task.blockedMine("The remembered mine marker is no longer visible.")
+  else:
+    task.minePhase = mnScan
 
 proc markedFlight*(task: BotTask, p: BlockPos): bool =
   ## Stay on the existing grade until the marked flight ends.

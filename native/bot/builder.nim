@@ -321,7 +321,7 @@ proc pickFlatClearSite(task: var BotTask, view: ActorView) =
     task.siteBlocks.clear()
     task.finished = true
     task.ok = false
-    task.message = &"I couldn't find a flat, clear spot nearby for the {baseBp.name} without hitting trees, water, buildings, or crops—point me to an open spot!"
+    task.message = &"I couldn't find a flat, clear spot nearby for the {baseBp.name} around {ax},{ay},{az} without hitting trees, water, buildings, or crops."
     return
   task.siteBlocks.clear()
   let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]

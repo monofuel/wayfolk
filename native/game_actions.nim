@@ -19,6 +19,7 @@ type
     malformed*: int
     name*: string
     destination*: Option[string]
+    project*: Option[string]
     structure*: Option[StructureSpec]
     code*: Option[string]
     building*: Option[string]
@@ -41,6 +42,7 @@ type
     action: string
     name: OptionalName
     destination: OptionalName
+    project: OptionalName
     building: OptionalName
     code: OptionalName
     count: Option[int]
@@ -69,7 +71,7 @@ proc parseHook(input: string, offset: var int, name: var OptionalName) =
 
 proc renameHook(value: var ActionInput, key: var string) =
   ## Reject unknown fields instead of silently dropping them.
-  if key notin ["action", "items", "name", "destination", "building", "code", "count", "x", "y", "z", "structure"]:
+  if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure"]:
     raise newException(ValueError, "unknown action argument: " & key)
 
 proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int): GameAction =
@@ -98,6 +100,10 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     )
   )
   if destination != "": result.arguments.destination = some(destination)
+  let project = string(input.project).strip
+  if project.len > 320 or project.contains({'\0'..'\31'}):
+    raise newException(ValueError, "project must be one short line")
+  if project.len > 0: result.arguments.project = some(project)
   if building != "": result.arguments.building = some(building)
   if code != "": result.arguments.code = some(code)
   for entry in input.items:

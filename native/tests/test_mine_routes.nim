@@ -24,6 +24,14 @@ block pagination:
   task.handleMineReply(view, "inspect", """{"back":["Mine"]}""")
   doAssert task.mineSign.get() == (17, 59, 0) and task.minePhase == mnWalkShaft
 
+block preferredMarker:
+  var task = BotTask(kind:tkMineResource, minePhase:mnReadMineSign,
+    candidates: @[(-21,59,-326),(-19,56,-327)], mineSign:some((-21,59,-326)))
+  task.readMineSign("""{"front":["Mine"]}""")
+  doAssert task.minePhase == mnReadMineSign
+  task.readMineSign("""{"back":[" Mine ","","ENTRANCE"]}""")
+  doAssert task.mineSign == some((-19,56,-327)) and task.minePhase == mnWalkShaft
+
 block persistence:
   let folk = Folk(memory: %*{"idle":{"home":{"x":0,"y":71,"z":10}}})
   folk.task = BotTask(kind: tkMineResource, mineSign: some((17, 59, 0)),

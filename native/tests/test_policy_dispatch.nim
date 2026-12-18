@@ -87,6 +87,7 @@ bot = {
   base_upkeep = function() rec("base_upkeep") end,
   light_base = function(radius) rec("light_base", radius) end,
   sleep_bed = function() rec("sleep_bed") end,
+  build_near = function(...) rec("build_near", ...) end,
   build = function(kind, a, b, c) rec("build", kind, a, b, c) end,
   join_party = function(leader, role, goal, ore) rec("join_party", leader, role, goal, ore) end,
   eat_food = function(pref) rec("eat_food", pref) end
@@ -316,6 +317,16 @@ end
 memory.set("built_landmarks", {{kind="pyramid"},{kind="monument"},{kind="hanging_garden"},{kind="watchtower"},{kind="fishing_pier"}})
 assert(nextLandmark() == nil)
 memory.set("built_landmarks", nil)
+memory.set("idle", {home={x=-30,y=64,z=-340}})
+idleTaskActive, idleCurrentChoice = true, "advance_project"
+on_task_done("tkBuild", false, "I couldn't find a flat, clear spot nearby for the monument around -30,64,-340 without hitting trees.")
+assert(memory.get("rejected_sites").monument["-30,64,-340"])
+idleSite("monument",true)
+assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -14)
+idleSite("pasture",true)
+assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -30)
+memory.set("idle",nil)
+_TEST_CLEAR()
 pending = playerTurns
 """, "policy.lua")
   doAssert policyErr == "", "policy.lua load failed: " & policyErr

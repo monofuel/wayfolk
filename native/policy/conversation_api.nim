@@ -264,6 +264,9 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
   L.setfield(-2, "malformed")
   L.pushstring(arguments.name)
   L.setfield(-2, "name")
+  if arguments.project.isSome:
+    L.pushstring(arguments.project.get())
+    L.setfield(-2, "project")
   if arguments.destination.isSome:
     L.pushstring(arguments.destination.get())
     L.setfield(-2, "destination")

@@ -177,7 +177,7 @@ type
     mineStartCount*: int
     mineScanIdx*: int
     mineSignChecked*: bool
-    mineSign*, mineHome*: Option[BlockPos]
+    mineSign*, mineHome*, fallbackMarker*: Option[BlockPos]
     mineRoute*: seq[BlockPos]
     minePlanLoaded*: bool
     mineHull*: Option[BaseHull]

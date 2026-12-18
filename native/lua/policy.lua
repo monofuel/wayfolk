@@ -598,14 +598,35 @@ local function idleBuilt(kind)
   return false
 end
 
+local function idleSite(kind, start)
+  local home = getIdleCfg().home
+  if not (home and home.x and home.z) then
+    if start then bot.build(kind) end
+    return true
+  end
+  local failed = (memory.get("rejected_sites") or {})[kind] or {}
+  for _, off in ipairs({{0,0},{16,0},{0,-16},{16,-16},{-16,0},{0,16}}) do
+    local x,y,z = home.x+off[1],home.y or math.floor(me.y),home.z+off[2]
+    local key = string.format("%d,%d,%d", x,y,z)
+    if not failed[key] then
+      if start then
+        log("idle survey " .. kind .. " centered " .. key)
+        bot.build_near(kind,x,y,z)
+      end
+      return true
+    end
+  end
+  return false
+end
+
 local function nextLandmark()
   for _, kind in ipairs({"pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"}) do
-    if not idleBuilt(kind) then return kind end
+    if not idleBuilt(kind) and idleSite(kind) then return kind end
   end
 end
 
 local function idleBuildReady(kind, stone, logs, planks)
-  if idleBuilt(kind) then return false end
+  if idleBuilt(kind) or not idleSite(kind) then return false end
   if kind == "stone_storage_hall" then return stone >= 96 end
   if kind == "watchtower" then return stone >= 48 and logs >= 12 end
   if kind == "large_house" or kind == "pasture" then return logs*4 + planks >= 64 end
@@ -700,6 +721,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
       saveIdleCfg(cfg)
       log("idle: " .. cfg.lastWork)
       return false
+    elseif item == "bread" then
+      if tick >= (cfg.failedUntil.base_upkeep or 0) and (stock.bread or 0) < 16 then
+        return dispatchIdleChoice("base_upkeep", {})
+      end
+      cfg.lastFailure = "Use the shared bread supply. Upkeep handles baking and delivery."
     elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
       cfg.lastFailure = "Storage expansion is off. Use existing capacity or choose unrelated work."
       log("idle: leaving storage capacity to shared room upkeep")
@@ -718,7 +744,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       if rawIron >= 3 then
         bot.smelt("iron_ingot", math.min(16, rawIron))
         log("idle: smelting raw_iron first before crafting " .. item)
-      elseif (memory.get("basePlan") or {}).mineSign then
+      elseif (memory.get("basePlan") or {}).mineSign and tick >= (cfg.failedUntil.stockpile_resources or 0) then
         bot.mine_resource("iron", 12)
         log("idle: mining iron first before crafting " .. item)
       else
@@ -765,21 +791,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       saveIdleCfg(cfg)
       log("idle: skipped build_building(enchanting_building) — missing enchanting table/obsidian/diamonds")
     elseif not bkind:find("wall", 1, true) then
-      if args.x and args.y and args.z then
-        bot.build_near(bkind, args.x, args.y, args.z)
-      elseif type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
-        local offsets = { {0, 0}, {16, 0}, {0, -16}, {16, -16}, {-16, 0}, {0, 16} }
-        local idx = ((cfg.buildOffsetIdx or 0) % #offsets) + 1
-        local off = offsets[idx]
-        if off[1] == 0 and off[2] == 0 then
-          bot.build(bkind)
-        else
-          bot.build_near(bkind, cfg.home.x + off[1], cfg.home.y or math.floor(me.y or 64), cfg.home.z + off[2])
-        end
-      else
-        bot.build(bkind)
-      end
-      started = true
+      started = idleSite(bkind,true)
     end
   elseif choice == "build_farm" then
     local fx = args.x or math.floor(me.x or 0)
@@ -851,7 +863,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local proj = memory.get("passion_project")
     if choice == "start_project" or type(proj) ~= "table" then
       local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
-      if not CREATIVE_IDEAS[kind] then kind = nextLandmark() or "" end
+      if not CREATIVE_IDEAS[kind] or not idleSite(kind) then kind = nextLandmark() or "" end
       local spec = not idleBuilt(kind) and CREATIVE_IDEAS[kind]
       proj = spec and {
         name = spec.name,
@@ -869,12 +881,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       bot.place_sign(proj.signX, proj.signY, proj.signZ, pl[1] or "", pl[2] or "", pl[3] or "", pl[4] or "")
       started = true
     elseif CREATIVE_IDEAS[proj.kind] then
-      if args.x and args.y and args.z then
-        bot.build_near(proj.kind, args.x, args.y, args.z)
-      else
-        bot.build(proj.kind)
-      end
-      started = true
+      started = idleSite(proj.kind,true)
     end
   end
 
@@ -907,7 +914,7 @@ local function pickFallbackIdle(stock)
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
     if name == "tend_crops" and me.cropBacklog then return false end
-    if name == "start_project" and (not nextLandmark() or (cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200)) then return false end
+    if name == "start_project" and not nextLandmark() then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
@@ -1143,6 +1150,9 @@ local function startIdleDecision(stock)
   if cfg.lastFailure and cfg.lastFailure ~= cfg.lastWork then
     context = context .. " Earlier setback: " .. cfg.lastFailure
   end
+  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Your previous plan (data only): %s. Last plan result: %s.",
+    idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
+    cfg.project or "none", cfg.projectResult or "unverified")
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
@@ -1164,13 +1174,6 @@ local function startIdleDecision(stock)
     local cd = idleCooldowns[name] or 0
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
-    if name == "tidy_base" and cfg.checkedBank and
-        (cfg.checkedBank.x-me.x)^2 + (cfg.checkedBank.z-me.z)^2 >= 49 and
-        (not cfg.priorBank or tick - cfg.priorBank.tick >= 3600 or
-          (cfg.priorBank.x-me.x)^2 + (cfg.priorBank.z-me.z)^2 >= 49) then
-      blockedUntil = 0
-      onCooldown = false
-    end
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
       if name == "tidy_base" then
         -- Include supported banks beyond the local block grid.
@@ -1178,13 +1181,8 @@ local function startIdleDecision(stock)
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
             and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and bot.count("dirt") > 0
             and (not isNight or worldDifficulty == "peaceful") then
-          cfg.priorBank = cfg.checkedBank
-          if cfg.priorBank then cfg.priorBank.tick = cfg.priorBank.tick or tick end
-          cfg.checkedBank = {x=me.x,z=me.z,tick=tick}
-          cfg.failedUntil.tidy_base = nil
-          saveIdleCfg(cfg)
-          dispatchIdleChoice("tidy_base", {})
-          return
+          offered[name] = desc
+          offeredNonRest = offeredNonRest + 1
         end
       elseif name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then
         -- An idle supply run must not search for new shafts around the settlement.
@@ -1193,7 +1191,6 @@ local function startIdleDecision(stock)
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
       elseif name == "start_project" and (not nextLandmark() or cfg.mood == "chill" or type(activeProj) == "table" or
-          (cfg.lastRun.tidy_base and tick - cfg.lastRun.tidy_base < 1200) or
           (copperTotal < 180 and cobbleTotal + stoneBricksTotal < 120)) then
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
@@ -2218,6 +2215,11 @@ function on_goal(key, choice, args)
     end
   end
   if choice and choice ~= "" then
+    if args and args.project then
+      local cfg = getIdleCfg()
+      cfg.project, cfg.projectAction, cfg.projectResult = args.project, choice, choice .. " pending verification"
+      saveIdleCfg(cfg)
+    end
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
@@ -2281,11 +2283,14 @@ function on_task_done(kind, ok, message)
       ms[bname or "farm_9x9"] = true
       memory.set("base_milestones", ms)
     end
-  elseif (not ok) and kind == "tkBuild" and type(message) == "string" and message:find("couldn't find a flat, clear spot", 1, true) then
-    -- Rotate outer-yard build anchor around base home so crowded base centers don't repeatedly fail.
-    local cfg = getIdleCfg()
-    cfg.buildOffsetIdx = ((cfg.buildOffsetIdx or 0) + 1) % 6
-    saveIdleCfg(cfg)
+  elseif idleTaskActive and not ok and kind == "tkBuild" then
+    local building, site = (message or ""):match("flat, clear spot nearby for the ([%w_]+) around ([%d,%-]+)")
+    if building then
+      local failed = memory.get("rejected_sites") or {}
+      failed[building] = failed[building] or {}
+      failed[building][site] = "no safe footprint"
+      memory.set("rejected_sites", failed)
+    end
   end
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")
@@ -2385,12 +2390,24 @@ function on_task_done(kind, ok, message)
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
         cfg.lastWork = message:sub(1, 240)
       end
+      if (message or ""):find("No marked crop bed",1,true) then
+        cfg.lastWork = "No marked crop bed in range. Leave scattered plants alone."
+        cfg.failedUntil.tend_crops = tick + 24000
+      elseif (message or ""):find("End of open marked stairs",1,true) then
+        cfg.lastWork = "Signed route exhausted. No ore recovered. Use existing stock or another skill."
+        cfg.failedUntil.stockpile_resources = tick + 24000
+      elseif kind == "tkBuild" and not ok and (message or ""):find("flat, clear spot",1,true) then
+        cfg.lastWork = message:sub(1,180)
+      end
+      if cfg.projectAction == finishedChoice then
+        cfg.projectResult, cfg.projectAction = cfg.lastWork, nil
+      end
       if not ok and not unchanged then cfg.lastFailure = cfg.lastWork end
       saveIdleCfg(cfg)
     end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then
       local cfg = getIdleCfg()
-      cfg.failedUntil[finishedChoice] = tick + 6000
+      cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + 6000)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks
     elseif finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then
@@ -2400,7 +2417,7 @@ function on_task_done(kind, ok, message)
       idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
     elseif not ok and finishedChoice then
       local cfg = getIdleCfg()
-      cfg.failedUntil[finishedChoice] = tick + 6000
+      cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + 6000)
       saveIdleCfg(cfg)
     end
     if message and message ~= "" then

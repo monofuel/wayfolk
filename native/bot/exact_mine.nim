@@ -98,7 +98,7 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     of 2: z -= 0.47
     of 3: z += 0.47
     else: discard
-  if task.targetItem.endsWith("_wall_sign") or task.targetItem == "wall_torch":
+  if task.targetItem.endsWith("_wall_sign") or task.targetItem in ["wall_torch", "ladder"]:
     let offset = if task.targetItem == "wall_torch": WallTorchOffset else: WallSignOffset
     case task.mineFace
     of "north": z += offset
