@@ -147,7 +147,9 @@ proc protectedTravel*(task: BotTask, p: BlockPos): bool =
     return true
   for steps in [task.mineRoute, task.mineWaypoints]:
     for step in steps:
-      if step.x == p.x and step.z == p.z and p.y <= step.y+2: return true
+      # Protect the 2-block solid floor/subfloor and 3-high walkway of every step without
+      # blocking deeper spiral flights or branches 20+ blocks below in the same column (#118).
+      if step.x == p.x and step.z == p.z and p.y in step.y - 2 .. step.y + 2: return true
 
 proc bridgeAllowed*(task: BotTask, p: BlockPos): bool =
   ## Ordinary cavern bridging cannot reconstruct missing access without a survey.

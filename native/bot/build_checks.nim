@@ -330,9 +330,9 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
           return
     if issue.len == 0: issue = &"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}."
     if not isReplaceable(got):
-      if matched == 0 and task.placedCount == 0 and
+      if (matched == 0 or cell.dy == 0) and task.placedCount == 0 and
           got in ["dirt", "grass_block", "stone", "sand", "gravel", "snow_block"]:
-        # Untouched natural ground with zero blocks built: clear any stale 0-block unfinished entry.
+        # Untouched natural ground at origin floor with zero blocks built: clear stale 0-block entry.
         task.buildVerifyPasses = -1
       task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
       return

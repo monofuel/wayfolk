@@ -248,3 +248,7 @@ block walkBackNarrowRetryAndDepth:
   task.recordMineDepth(ActorView(x: -8.5, y: 45.0, z: -324.5, onGround: true))
   doAssert task.mineDeepestGrounded and task.mineDeepestPos == (-9, 45, -325)
   doAssert "deepest=-9,45,-325 onGround=true" in task.depthSummary(ActorView(x: -27.5, y: 64.0, z: -324.5, onGround: true))
+  # Deep spiral crossing 24 blocks beneath an upper ramp step must be allowed while step.y-2 stays locked.
+  var deep = BotTask(kind: tkMineResource, mineWaypoints: @[(-20, 55, -325)])
+  doAssert deep.protectedTravel((-20, 53, -325))
+  doAssert not deep.protectedTravel((-20, 31, -325))

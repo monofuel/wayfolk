@@ -1877,7 +1877,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
 
   of mnFindChestOut:
     if task.mineGained == 0 and task.mineDropItem != "surface":
-      task.blockedMine(&"Returned without {task.mineDropItem}. {task.status}")
+      task.blockedMine(&"Returned without {task.mineDropItem}. {task.status}" & task.depthSummary(view))
       return
     outQuery = some(task.deliveryQuery())
 
