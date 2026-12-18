@@ -375,7 +375,35 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.minePhase = mnFindChestOut
     return
   if view.headInWater or (not view.onGround and view.vy < 0.05): input.jump = true
+  let surfaceHomeLeg = task.mineWaypoints.len == 1 and task.mineHome.isSome and
+    task.mineWaypoints[0] == task.mineHome.get() and floor(view.y).int >= 60
+  if surfaceHomeLeg:
+    let
+      h = task.mineHome.get()
+      hx = h.x.float64 + 0.5
+      hz = h.z.float64 + 0.5
+      dHome = dist2(view.x, view.z, hx, hz)
+    if dHome > 22.0 and dist2(task.nav.targetX, task.nav.targetZ, hx, hz) < 2.0:
+      let
+        hopX = view.x + (hx - view.x) / dHome * 18.0
+        hopZ = view.z + (hz - view.z) / dHome * 18.0
+      task.nav = initNav(hopX, -999.0, hopZ, 4.0)
   if stepNav(view,task.nav,input,outQuery):
+    if surfaceHomeLeg:
+      let
+        h = task.mineHome.get()
+        hx = h.x.float64 + 0.5
+        hz = h.z.float64 + 0.5
+        dHome = dist2(view.x, view.z, hx, hz)
+      if dist2(task.nav.targetX, task.nav.targetZ, hx, hz) >= 2.0:
+        if dHome > 22.0:
+          let
+            hopX = view.x + (hx - view.x) / dHome * 18.0
+            hopZ = view.z + (hz - view.z) / dHome * 18.0
+          task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+        else:
+          task.nav = initNav(hx, h.y.float64, hz, 2.5)
+        return
     if task.nav.radius < 1.0:
       if not view.onGround: return
       if abs(view.y-task.nav.targetY) > 0.5:
@@ -383,6 +411,14 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
         return
     task.chopTicks = 0
   elif task.nav.failed:
+    if surfaceHomeLeg and task.mineShaftRetries < 6:
+      # Surface return from a distant signed mine can cross a perimeter wall; detour laterally toward gates (#118).
+      const detours = [(0, 16), (16, 12), (0, -16), (16, -12), (-16, 12), (-16, -12)]
+      let (ox, oz) = detours[task.mineShaftRetries]
+      inc task.mineShaftRetries
+      task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 4.0)
+      task.status = &"routing around perimeter back to base ({task.mineShaftRetries}/6)"
+      return
     inc task.chopTicks
     if task.mineWaypoints.len <= 1 or task.chopTicks >= 3:
       task.blockedMine("The return stairs are obstructed. No new shaft was dug.")

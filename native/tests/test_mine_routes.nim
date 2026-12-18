@@ -444,3 +444,17 @@ block depositReportingAndMultiHopApproach:
     "-106,-3,10,deepslate;-106,-2,10,deepslate;-106,-1,10,deepslate")
   doAssert turnAway.minePhase == mnShaftCheck and turnAway.mineDirX == -1 and turnAway.mineDirZ == 0 and
     turnAway.clearCells.len == 0
+
+  # Surface return leg in walkBack (mineWaypoints == @[mineHome] after exiting Snowhaven signed mine
+  # 35 blocks west of base home) must use 18-block multi-hop + lateral gate detours instead of aborting (#118).
+  var retHome = BotTask(kind: tkMineResource, minePhase: mnReturnSurface,
+    mineHome: some((0, 71, 10)), mineSign: some((-38, 69, 10)),
+    mineWaypoints: @[(0, 71, 10)], nav: initNav(0.5, 71.0, 10.5, 2.5))
+  let atExit = ActorView(x: -31.0, y: 72.0, z: 3.0, health: 20.0, onGround: true)
+  var retIn: ActorInput
+  var retQ: Option[BotQueryReq]
+  retHome.walkBack(atExit, retIn, retQ)
+  doAssert not retHome.finished and dist2(atExit.x, atExit.z, retHome.nav.targetX, retHome.nav.targetZ) <= 19.0
+  retHome.nav.failed = true
+  retHome.walkBack(atExit, retIn, retQ)
+  doAssert not retHome.finished and retHome.mineShaftRetries == 1 and not retHome.nav.failed

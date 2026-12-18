@@ -76,6 +76,22 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
         for i in 0 ..< task.blueprint.cells.len:
           if task.blueprint.cells[i].item == "stone_bricks":
             task.blueprint.cells[i].item = "cobblestone"
+    # Adapt cobblestone -> cobbled_deepslate for defensive/stone builds when base storage has abundant
+    # cobbled_deepslate (e.g. from deep mines) but lacks raw cobblestone, avoiding blocked survival walls (#113).
+    if task.buildingKind in ["fortress_wall", "perimeter_wall", "watchtower", "stone_storage_hall", "chicken_coop"]:
+      var needCobble = 0
+      for cell in task.blueprint.cells:
+        if cell.item == "cobblestone": inc needCobble
+      if needCobble > 0:
+        var availCobble = have.getOrDefault("cobblestone")
+        var availDeepslate = have.getOrDefault("cobbled_deepslate")
+        for c in task.chests:
+          availCobble += c.items.getOrDefault("cobblestone")
+          availDeepslate += c.items.getOrDefault("cobbled_deepslate")
+        if availCobble < needCobble and availDeepslate >= needCobble:
+          for i in 0 ..< task.blueprint.cells.len:
+            if task.blueprint.cells[i].item == "cobblestone":
+              task.blueprint.cells[i].item = "cobbled_deepslate"
 
   let freshNeeded = materialCounts(task.blueprint)
   var virtualHave = have

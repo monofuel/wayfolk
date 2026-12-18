@@ -1,7 +1,7 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[blueprints, build_checks, builder, restoration, types]
+  bot/[blueprints, build_checks, build_supplies, builder, restoration, types]
 
 block pierShore:
   var bank: Table[BlockPos,string]
@@ -500,3 +500,25 @@ block fortressWallInteriorEntry:
   # Regular house still uses exterior side (+1).
   var house = BotTask(kind: tkBuild, buildingKind: "house")
   doAssert house.approachSide() == 1
+
+block deepslateWallAdaptation:
+  # When shared chests hold abundant cobbled_deepslate but lack cobblestone/stone_bricks,
+  # fortress_wall adapts cleanly to cobbled_deepslate and queues withdrawals without aborting (#113).
+  var wall = BotTask(
+    kind: tkBuild, buildingKind: "fortress_wall", origin: (-31, 72, 46), buildFacing: 3,
+    woodPrefix: "spruce", blueprint: rotateBlueprint(fortressWallBlueprint("spruce"), 3),
+    chests: @[ChestInfo(pos: (-13, 71, 5), items: {"cobbled_deepslate": 256, "spruce_door": 1, "torch": 8}.toTable)]
+  )
+  let actor = ActorView(inventory: @[InvItem(item: "cobblestone", count: 28, slot: 0)])
+  var site: Table[BlockPos, string]
+  for x in -31.. -29:
+    for z in 46..54:
+      site[(x, 71, z)] = "grass_block"
+      site[(x, 70, z)] = "dirt"
+  wall.siteBlocks = site
+  wall.planSupplies(actor)
+  doAssert not wall.finished
+  let mat = materialCounts(wall.blueprint)
+  doAssert mat.getOrDefault("cobblestone") == 0 and mat.getOrDefault("stone_bricks") == 0 and
+    mat.getOrDefault("cobbled_deepslate") >= 60
+  doAssert wall.withdrawQueue.len > 0
