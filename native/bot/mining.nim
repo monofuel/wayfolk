@@ -1013,8 +1013,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       # A sign beside the tread is a hazard for cutting, not for walking.
       # Never turn aside, bridge or clear a cell within the marked flight.
       let floorBlock = blocks.getOrDefault((nx,ny-1,nz))
+      let subFloor = blocks.getOrDefault((nx,ny-2,nz))
+      let rigidRockTread = floorBlock in ["stone", "cobblestone", "andesite", "diorite", "granite",
+        "deepslate", "cobbled_deepslate", "stone_bricks", "tuff"] or floorBlock.endsWith("_stairs")
+      let hasSupport = ground(subFloor) or (rigidRockTread and not isUnsafeFluid(subFloor))
       if not (ground(floorBlock) or floorBlock.endsWith("_stairs") or floorBlock.endsWith("_planks")) or
-          not ground(blocks.getOrDefault((nx,ny-2,nz))):
+          not hasSupport:
         task.transitionToSurfaceReturn(view,"Unsupported marked stair. Returning without digging.")
         return
       var blockedCell = false
@@ -1648,6 +1652,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     task.walkToShaft(view,input,outQuery)
 
   of mnShaftCheck:
+    if task.mineSign.isSome and not view.onGround and not view.inWater and not view.headInWater and
+        task.mineLandingTicks < 8:
+      inc task.mineLandingTicks
+      return
+    if view.onGround:
+      task.mineLandingTicks = 0
     let needTier = if task.mineAscending: 0 else: task.mineMinTier
     # Keep cheap stone pickaxes stocked while descending (or down to last iron pickaxe) so iron picks last!
     let wantUndergroundStone = (not task.mineAscending) and task.mineMinTier >= 2 and

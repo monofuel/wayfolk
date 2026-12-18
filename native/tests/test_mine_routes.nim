@@ -345,3 +345,17 @@ block depositReportingAndMultiHopApproach:
   hillPick.walkToShaft(ActorView(x: -31.5, y: 71.0, z: 11.5, health: 20.0, onGround: true), hopIn, pickQ)
   doAssert not hillPick.finished and hillPick.minePhase == mnWalkShaft and hillPick.nav.radius <= 0.35 and
     abs(hillPick.nav.targetX - (-34.5)) < 0.01 and abs(hillPick.nav.targetY - 69.0) < 0.01
+
+  # Snowhaven signed mine tread (-44,59,11) is solid andesite bridging a natural cave pocket (-44,58,11=air):
+  # walking over rigid rock treads without lava/water below is safe, while dirt over air still rejects (#118).
+  var rockBridge = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 48, targetCount: 4,
+    mineWaypoints: @[(-42, 62, 11), (-43, 61, 11)])
+  let at61 = ActorView(x: -42.5, y: 61.0, z: 11.5, health: 20.0, onGround: true)
+  rockBridge.handleMineReply(at61, "region", "-44,58,11,air;-44,59,11,andesite;-44,60,11,air;-44,61,11,air;-44,62,11,air")
+  doAssert rockBridge.minePhase == mnShaftStep and rockBridge.mineNextPos == (-44, 60, 11)
+  var dirtBridge = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 48, targetCount: 4,
+    mineWaypoints: @[(-42, 62, 11), (-43, 61, 11)])
+  dirtBridge.handleMineReply(at61, "region", "-44,58,11,air;-44,59,11,dirt;-44,60,11,air;-44,61,11,air;-44,62,11,air")
+  doAssert dirtBridge.minePhase == mnReturnSurface and "Unsupported marked stair" in dirtBridge.status
