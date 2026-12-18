@@ -495,6 +495,16 @@ innerRej.large_house = {
 memory.set("rejected_sites", innerRej)
 assert(idleSite("large_house", true))
 assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -46 and _TEST_RECORDED[#_TEST_RECORDED].args[4] == -356)
+-- Rejected bread craft persists failure feedback and cools craft_item down instead of looping silently.
+local oldItemId = itemId
+itemId = function(name) return name == "bread" and 297 or nil end
+local breadCfg = getIdleCfg()
+breadCfg.failedUntil.base_upkeep = tick + 600
+saveIdleCfg(breadCfg)
+assert(dispatchIdleChoice("craft_item", {name="bread", count=8}) == false)
+assert((getIdleCfg().failedUntil.craft_item or 0) > tick)
+assert((getIdleCfg().lastFailure or ""):find("Upkeep handles baking", 1, true) ~= nil)
+itemId = oldItemId
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns

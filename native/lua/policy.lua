@@ -778,10 +778,19 @@ local function dispatchIdleChoice(choice, args, tableScan)
       if tick >= (cfg.failedUntil.base_upkeep or 0) and (stock.bread or 0) < 64 then
         return dispatchIdleChoice("base_upkeep", {})
       end
-      cfg.lastFailure = "Use the shared bread supply. Upkeep handles baking and delivery."
+      cfg.lastFailure = "Use the shared bread supply. Upkeep handles baking and delivery; pick a different project."
+      cfg.lastWork = cfg.lastFailure
+      cfg.failedUntil.craft_item = tick + 1200
+      saveIdleCfg(cfg)
+      log("idle: " .. cfg.lastFailure)
+      return false
     elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
       cfg.lastFailure = "Storage expansion is off. Use existing capacity or choose unrelated work."
+      cfg.lastWork = cfg.lastFailure
+      cfg.failedUntil.craft_item = tick + 1200
+      saveIdleCfg(cfg)
       log("idle: leaving storage capacity to shared room upkeep")
+      return false
     elseif isArmorPiece then
       log("idle: skipped crafting " .. item .. " directly (base_upkeep handles armor upgrades)")
     elseif item == "fishing_rod" and stringTotal < 2 then
@@ -1219,19 +1228,26 @@ local function startIdleDecision(stock)
     end
   end
   local unbuiltText = (#unbuiltLm > 0) and table.concat(unbuiltLm, ", ") or "all built"
+  local unbuiltBld = {}
+  for _, kind in ipairs({"stone_storage_hall", "watchtower", "large_house", "pasture"}) do
+    if idleBuildReady(kind, cobbleTotal + stoneBricksTotal, logs, planks) then
+      unbuiltBld[#unbuiltBld + 1] = kind
+    end
+  end
+  local unbuiltBldText = (#unbuiltBld > 0) and table.concat(unbuiltBld, ", ") or "none ready"
   local completedList = (type(cfg.completedProjects) == "table" and #cfg.completedProjects > 0)
     and table.concat(cfg.completedProjects, "; ") or "none yet"
   local context = string.format(
     "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d (raw_copper=%d, copper_blocks=%d), iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d (raw_gold=%d), redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
-    "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Unbuilt landmarks: %s. Village: %s. " ..
+    "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Unbuilt landmarks: %s. Unbuilt structures ready: %s. Village: %s. " ..
     "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful multi-step settlement goal and take its next safe step via game_action (include a concise project plan in args.project with goal, next step, and completion target). " ..
     "Once a goal's target is reached, transition to a distinct next project instead of hoarding excess torches/stone/bricks. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
     "Plan only steps your offered skills can finish. Raw copper smelts into copper_ingot (9 copper_ingot craft 1 copper_block). Raw gold smelts into gold_ingot. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, rawCopperTotal, copperBlocksTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, rawGoldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, wornArmorText, msText, projText, lmText, unbuiltText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
+    toolsText, wornArmorText, msText, projText, lmText, unbuiltText, unbuiltBldText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
   )
   -- A quick fallback check can finish before the model gets another turn.
