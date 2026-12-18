@@ -1074,12 +1074,12 @@ local function startIdleDecision(stock)
 
   local lmNames = {}
   for _, lm in ipairs(getLandmarks()) do
-    if type(lm) == "table" and lm.name then lmNames[#lmNames + 1] = lm.name end
+    if type(lm) == "table" and lm.kind then lmNames[#lmNames + 1] = lm.kind end
   end
   local lmText = (#lmNames > 0) and table.concat(lmNames, ", ") or "none yet"
   local activeProj = memory.get("passion_project")
-  local projText = (type(activeProj) == "table" and activeProj.name)
-    and (tostring(activeProj.name) .. " (" .. tostring(activeProj.stage or "build") .. ")") or "none"
+  local projText = type(activeProj) == "table"
+    and (tostring(activeProj.kind or "custom") .. " (" .. tostring(activeProj.stage or "build") .. ")") or "none"
 
   local histText = (#cfg.history > 0) and table.concat(cfg.history, " -> ") or "none"
   local village = memory.get("nearest_village")
@@ -1136,6 +1136,10 @@ local function startIdleDecision(stock)
     toolsText, wornArmorText, msText, projText, lmText, villageText, histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
   )
+  -- A quick fallback check can finish before the model gets another turn.
+  if cfg.lastFailure and cfg.lastFailure ~= cfg.lastWork then
+    context = context .. " Earlier setback: " .. cfg.lastFailure
+  end
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
@@ -1253,6 +1257,7 @@ local function startIdleDecision(stock)
     idleDecisionKey = key
     idleDecisionSentTick = tick
     cfg.previousStock = supplies
+    cfg.lastFailure = nil
     saveIdleCfg(cfg)
     log("idle: requested model choice, players nearby=" .. tostring(present))
     return
@@ -2379,6 +2384,7 @@ function on_task_done(kind, ok, message)
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
         cfg.lastWork = message:sub(1, 240)
       end
+      if not ok then cfg.lastFailure = cfg.lastWork end
       saveIdleCfg(cfg)
     end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then

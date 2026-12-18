@@ -232,12 +232,17 @@ itemId = function() return nil end
 local playerTurns = pending
 pending = {}
 local oldPlayers = players
+memory.set("built_landmarks", {{name="Private workshop", kind="crafting_building"}})
 local calls = 0
 pilotGoal = function(key, goal, context, offered, actor)
   calls = calls + 1
   assert(actor == "" and offered.breed_animals)
   assert(context:find("Players nearby: " .. tostring(#players > 0), 1, true))
-  if calls == 2 then assert(context:find("light_base failed", 1, true)) end
+  assert(not context:find("Private workshop", 1, true))
+  if calls == 2 then
+    assert(context:find("start_project failed", 1, true))
+    assert(context:find("light_base changed nothing", 1, true))
+  end
   return true
 end
 idleLastHumanChatTick = tick - 1300
@@ -250,8 +255,10 @@ assert(#_TEST_RECORDED == 0)
 agentPending = function() return false end
 assert(freeForIdle())
 players = {}
+idleTaskActive, idleCurrentChoice = true, "start_project"
+on_task_done("tkBuild", false, "no clear site")
 idleTaskActive, idleCurrentChoice = true, "light_base"
-on_task_done("tkLightBase", false, "no supplies")
+on_task_done("tkLightBase", true, "No dark tiles")
 tick = tick + 401
 startIdleDecision({})
 assert(calls == 2 and idleDecisionKey)
