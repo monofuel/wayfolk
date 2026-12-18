@@ -1109,6 +1109,13 @@ local function startIdleDecision(stock)
     bot.goto_pos(home.x, home.y, home.z, 3.0)
     return
   end
+  -- Verify shared bread goals strictly from observed shared chest stock readback (never substrings).
+  if cfg.goalId == "goal:shared_bread" and cfg.goalStartSharedBread ~= nil and
+      (idleLastStock.bread or 0) > cfg.goalStartSharedBread then
+    cfg.goalVerified = true
+    cfg.goalOutcome = string.format("shared bread rose %d->%d", cfg.goalStartSharedBread, idleLastStock.bread or 0)
+    saveIdleCfg(cfg)
+  end
   -- Summarize key stock numbers compactly for the LLM.
   local logs, planks = totalLogsAndPlanks(idleLastStock)
   local fishTotal = bot.count("cod") + bot.count("salmon") + (idleLastStock.cod or 0) + (idleLastStock.salmon or 0)
@@ -2332,25 +2339,30 @@ local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedCho
     if kind == "tkBuild" and lowMsg:find("finished building the " .. want, 1, true) then
       return true
     end
+    if kind == "tkPlaceSign" and lowMsg:find("placed plaque sign", 1, true) and
+        ((memory.get("base_milestones") or {})[want] == true) then
+      return true
+    end
     if want == "farm_9x9" and kind == "tkBuildRoad" and msg:find("^Verified 9x9 farm at ") then
       return true
     end
     return false
   elseif goalId == "goal:light_routes" then
-    return kind == "tkLightBase" and lowMsg:find("placed", 1, true) ~= nil and lowMsg:find("torch", 1, true) ~= nil
+    local placed = tonumber(msg:match("Verified (%d+)/%d+ torch placements"))
+    return kind == "tkLightBase" and placed ~= nil and placed > 0
   elseif goalId == "goal:tidy_base" then
-    return kind == "tkTidyBase" and lowMsg:find("verified", 1, true) ~= nil and not lowMsg:find("verified 0 ", 1, true)
+    local fills = tonumber(msg:match("Verified (%d+) bank fill"))
+    return kind == "tkTidyBase" and fills ~= nil and fills > 0
   elseif goalId == "goal:copper_blocks" then
     return kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("copper_block", 1, true) ~= nil
   elseif goalId == "goal:gold_blocks" then
     return kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("gold_block", 1, true) ~= nil
   elseif goalId == "goal:shared_bread" then
-    -- Harvesting wheat alone does not verify shared bread stock; require actual bread crafting/stocking evidence.
-    return (kind == "tkBaseUpkeep" and lowMsg:find("bread", 1, true) ~= nil)
-      or (kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("bread", 1, true) ~= nil
-          and (lowMsg:find("stored", 1, true) ~= nil or lowMsg:find("chest", 1, true) ~= nil))
+    -- Shared bread is verified strictly by actual shared chest bread readback increase in startIdleDecision.
+    return false
   elseif goalId == "goal:crops_harvest" then
-    return kind == "tkTendCrops" and lowMsg:find("harvested", 1, true) ~= nil and not lowMsg:find("harvested 0", 1, true)
+    local harv = tonumber(msg:match("Harvested (%d+)"))
+    return kind == "tkTendCrops" and harv ~= nil and harv > 0
   elseif goalId == "goal:livestock" then
     return kind == "tkTendLivestock" and (lowMsg:find("bred", 1, true) ~= nil or lowMsg:find("sheared", 1, true) ~= nil)
   elseif goalId == "goal:village_road" then
@@ -2379,8 +2391,8 @@ function on_goal(key, choice, args)
     end
   end
   if choice and choice ~= "" then
+    local cfg = getIdleCfg()
     if args and args.project then
-      local cfg = getIdleCfg()
       local prevId = cfg.goalId or normalizeGoalIdentity(cfg.project)
       local newId = normalizeGoalIdentity(args.project)
       if prevId ~= "" and newId ~= "" and prevId ~= newId then
@@ -2403,16 +2415,22 @@ function on_goal(key, choice, args)
         cfg.goalSteps = {}
         cfg.goalVerified = false
         cfg.goalOutcome = nil
+        cfg.goalStartSharedBread = (newId == "goal:shared_bread") and (idleLastStock.bread or 0) or nil
       elseif (cfg.goalId or "") == "" and newId ~= "" then
         cfg.goalId = newId
         cfg.goalSteps = type(cfg.goalSteps) == "table" and cfg.goalSteps or {}
         cfg.goalVerified = cfg.goalVerified == true
+        if newId == "goal:shared_bread" and cfg.goalStartSharedBread == nil then
+          cfg.goalStartSharedBread = (idleLastStock.bread or 0)
+        end
       end
       cfg.interruptedProject = nil
-      cfg.project, cfg.projectAction, cfg.projectResult = args.project, choice, choice .. " pending verification"
-      if choice == "rest" then cfg.projectAction, cfg.projectResult = nil, "Rested. No work completed." end
-      saveIdleCfg(cfg)
+      cfg.project = args.project
     end
+    cfg.projectAction = choice
+    cfg.projectResult = (choice == "rest") and "Rested. No work completed." or (choice .. " pending verification")
+    if choice == "rest" then cfg.projectAction = nil end
+    saveIdleCfg(cfg)
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
