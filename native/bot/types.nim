@@ -79,6 +79,7 @@ type
     inventory*: seq[InvItem]
     drops*: seq[DropInfo]
     players*: seq[PlayerInfo]
+    companions*: seq[PlayerInfo]
 
   ActorInput* = object
     forward*, strafe*, yaw*, pitch*: float32

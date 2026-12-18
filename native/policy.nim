@@ -823,6 +823,21 @@ proc runFolk(folk: Folk, playerCount: int) =
   ## Step the actor's Nim task engine and thin Lua reflexive policy for one tick.
   let L = folk.L
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name, folk.entityId, blockNames, itemNames, playerNames)
+  let liveFolkCount = clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks)
+  for fi in 0 ..< liveFolkCount:
+    let fSlot = folkSlot(fi)
+    let fId = world.read[:int32](fSlot + FolkEntityId)
+    if fId == folk.entityId: continue
+    for other in folkByName.values:
+      if other.entityId == fId:
+        folk.lastView.companions.add PlayerInfo(
+          id: fId,
+          name: other.name,
+          x: world.read[:float64](fSlot + FolkPosX),
+          y: world.read[:float64](fSlot + FolkPosY),
+          z: world.read[:float64](fSlot + FolkPosZ)
+        )
+        break
   folk.observeBase()
   # Never use old plant positions after another player could have edited them.
   if playerCount > 0 or folk.lastView.nonOverworld:

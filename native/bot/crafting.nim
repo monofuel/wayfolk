@@ -161,6 +161,22 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[("gold_ingot", 4)], outputCount: 1, needsTable: true))
   of "stone_bricks":
     some(RecipeSpec(ingredients: @[("stone", 4)], outputCount: 4, needsTable: false))
+  of "copper_block":
+    some(RecipeSpec(ingredients: @[("copper_ingot", 9)], outputCount: 1, needsTable: true))
+  of "iron_block":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 9)], outputCount: 1, needsTable: true))
+  of "gold_block":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 9)], outputCount: 1, needsTable: true))
+  of "coal_block":
+    some(RecipeSpec(ingredients: @[("coal", 9)], outputCount: 1, needsTable: true))
+  of "diamond_block":
+    some(RecipeSpec(ingredients: @[("diamond", 9)], outputCount: 1, needsTable: true))
+  of "redstone_block":
+    some(RecipeSpec(ingredients: @[("redstone", 9)], outputCount: 1, needsTable: true))
+  of "emerald_block":
+    some(RecipeSpec(ingredients: @[("emerald", 9)], outputCount: 1, needsTable: true))
+  of "lapis_block":
+    some(RecipeSpec(ingredients: @[("lapis_lazuli", 9)], outputCount: 1, needsTable: true))
   of "bread":
     some(RecipeSpec(ingredients: @[("wheat", 3)], outputCount: 1, needsTable: true))
   of "arrow":

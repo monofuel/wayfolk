@@ -141,14 +141,20 @@ proc isPartyShieldUseful(t: HostileEntry): bool =
   (t.ranged or t.kind in ["ravager", "zoglin"]) and not t.axeWielder and t.kind != "witch" and t.kind != "evoker" and
     not (t.kind in ["wither", "ender_dragon"] and t.projectileImmune)
 
-proc partyCompanionRank(view: ActorView, leaderName: string, leaderX, leaderZ: float64): tuple[rank, count: int] =
+iterator partyMembers(view: ActorView): PlayerInfo =
+  ## Yield human players and other live Wayfolk companions so multi-bot parties can form up
+  ## without polluting human-only `view.players` safety checks.
+  for p in view.players: yield p
+  for c in view.companions: yield c
+
+proc partyCompanionRank*(view: ActorView, leaderName: string, leaderX, leaderZ: float64): tuple[rank, count: int] =
   ## Deterministic formation rank among nearby non-leader companions around the leader (0 = left, 1 = right, ...).
   ## Sort by current bearing around the leader first so flanking bots fan out to their nearest shoulder
   ## instead of crossing head-on through each other based on name order.
   let myAngle = arctan2(view.z - leaderZ, view.x - leaderX)
   var rank = 0
   var count = 1
-  for p in view.players:
+  for p in partyMembers(view):
     if p.id == view.entityId: continue
     if leaderName != "" and p.name.cmpIgnoreCase(leaderName) == 0: continue
     if dist2(p.x, p.z, leaderX, leaderZ) <= 14.0:
@@ -160,9 +166,9 @@ proc partyCompanionRank(view: ActorView, leaderName: string, leaderX, leaderZ: f
         inc rank
   (rank, count)
 
-proc findLeader(view: ActorView, leaderName: string): Option[PlayerInfo] =
-  ## Locate the party leader among nearby players (or fall back to the first player if unspecified).
-  for p in view.players:
+proc findLeader*(view: ActorView, leaderName: string): Option[PlayerInfo] =
+  ## Locate the party leader among nearby players or fellow Wayfolk bots.
+  for p in partyMembers(view):
     if leaderName == "" or p.name.cmpIgnoreCase(leaderName) == 0:
       return some(p)
   none(PlayerInfo)
@@ -226,7 +232,7 @@ proc partyCreeperEscapeVec(view: ActorView, cx, cz: float64, leaderOpt: Option[P
         awayX = awayX * 1.3 + sx * 0.8
         awayZ = awayZ * 1.3 + sz * 0.8
 
-  for p in view.players:
+  for p in partyMembers(view):
     if p.id == view.entityId: continue
     if leaderOpt.isSome and p.id == leaderOpt.get().id: continue
     let tx = view.x - p.x
@@ -529,7 +535,7 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             elif kind == "witch": score -= 3.0
             elif kind == "vex": score += 3.0
             # Soft multi-bot target de-duplication: if a teammate is already in melee with this mob, bias slightly toward splitting threats.
-            for p in view.players:
+            for p in partyMembers(view):
               if p.id == view.entityId: continue
               if leaderOpt.isSome and p.id == leaderOpt.get().id: continue
               let dMate = dist2(p.x, p.z, hx, hz)
@@ -1304,7 +1310,7 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
         p.z + (vz / norm) * PartyFormationMin
     # Soft teammate separation push if another companion is standing right on top of us.
     var mateTooClose = false
-    for mate in view.players:
+    for mate in partyMembers(view):
       if mate.id == view.entityId or mate.id == p.id: continue
       let md = dist2(view.x, view.z, mate.x, mate.z)
       if md < 2.2:

@@ -1222,9 +1222,11 @@ local function startIdleDecision(stock)
   if cfg.interruptedProject and cfg.interruptedProject ~= "" then
     context = context .. " Interrupted project to resume (if still valid): " .. cfg.interruptedProject
   end
-  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Completed projects: %s. Your previous plan (data only): %s. Last plan result: %s.",
+  local goalStepsText = (type(cfg.goalSteps) == "table" and #cfg.goalSteps > 0) and table.concat(cfg.goalSteps, ", ") or "none"
+  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Completed projects: %s. Current goal id: %s (verified=%s, steps=%s). Your previous plan (data only): %s. Last plan result: %s.",
     idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
-    completedList, cfg.project or "none", cfg.projectResult or "unverified")
+    completedList, tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true), goalStepsText,
+    cfg.project or "none", cfg.projectResult or "unverified")
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
@@ -2275,6 +2277,88 @@ function on_agent_reply(turnKey, replyObj)
   end
 end
 
+local function normalizeGoalIdentity(projectText)
+  local low = tostring(projectText or ""):lower()
+  if low == "" then return "" end
+  for _, kind in ipairs({
+    "monument", "pyramid", "hanging_garden", "watchtower", "fishing_pier",
+    "stone_storage_hall", "large_house", "enchanting_building", "nether_portal",
+    "pasture", "farm_9x9"
+  }) do
+    if low:find(kind, 1, true) or low:find(kind:gsub("_", " "), 1, true) then
+      return "build:" .. kind
+    end
+  end
+  if low:find("light", 1, true) or low:find("lit", 1, true) or
+      (low:find("torch", 1, true) and (low:find("route", 1, true) or low:find("path", 1, true) or low:find("night", 1, true) or low:find("base", 1, true))) then
+    return "goal:light_routes"
+  end
+  if low:find("tidy", 1, true) or low:find("pit", 1, true) or low:find("trench", 1, true) or low:find("hole", 1, true) then
+    return "goal:tidy_base"
+  end
+  if low:find("copper_block", 1, true) or low:find("copper block", 1, true) then
+    return "goal:copper_blocks"
+  end
+  if low:find("gold_block", 1, true) or low:find("gold block", 1, true) or low:find("gold_ingot", 1, true) or low:find("raw_gold", 1, true) then
+    return "goal:gold_stock"
+  end
+  if low:find("crop", 1, true) or low:find("wheat", 1, true) or low:find("bread", 1, true) or low:find("harvest", 1, true) then
+    return "goal:crops_food"
+  end
+  if low:find("animal", 1, true) or low:find("livestock", 1, true) or low:find("breed", 1, true) or low:find("wool", 1, true) then
+    return "goal:livestock"
+  end
+  if low:find("village", 1, true) and low:find("road", 1, true) then
+    return "goal:village_road"
+  end
+  local head = low:gsub("next%s*step:.*", ""):gsub("next:.*", ""):gsub("verify:.*", ""):gsub("goal:%s*", "")
+  head = head:gsub("%d+", ""):gsub("[^%a_]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  return "goal:" .. head:sub(1, 48)
+end
+
+local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedChoice, ok, unchanged, message)
+  if not ok or unchanged then return false end
+  if not goalId or goalId == "" then return false end
+  if kind == "tkSmelt" or finishedChoice == "rest" then return false end
+  local msg = tostring(message or "")
+  local lowMsg = msg:lower()
+  if goalId:sub(1, 6) == "build:" then
+    local want = goalId:sub(7)
+    if kind == "tkBuild" and lowMsg:find("finished building", 1, true) and lowMsg:find(want, 1, true) then
+      return true
+    end
+    if want == "farm_9x9" and kind == "tkBuildRoad" and msg:find("^Verified 9x9 farm at ") then
+      return true
+    end
+    return false
+  elseif goalId == "goal:light_routes" then
+    return kind == "tkLightBase"
+  elseif goalId == "goal:tidy_base" then
+    return kind == "tkTidyBase"
+  elseif goalId == "goal:copper_blocks" then
+    return kind == "tkCraft" and lowMsg:find("copper_block", 1, true) ~= nil
+  elseif goalId == "goal:gold_stock" then
+    return kind == "tkCraft" and lowMsg:find("gold_block", 1, true) ~= nil
+  elseif goalId == "goal:crops_food" then
+    return kind == "tkTendCrops" or (kind == "tkCraft" and lowMsg:find("bread", 1, true) ~= nil)
+  elseif goalId == "goal:livestock" then
+    return kind == "tkTendLivestock"
+  elseif goalId == "goal:village_road" then
+    return kind == "tkBuildRoad"
+  end
+  -- Custom goal: crafting/upkeep alone must not verify a world-action goal.
+  local lowProj = tostring(projectText or ""):lower()
+  local worldGoal = lowProj:find("build", 1, true) or lowProj:find("place", 1, true) or lowProj:find("light", 1, true)
+    or lowProj:find("lit", 1, true) or lowProj:find("route", 1, true) or lowProj:find("road", 1, true)
+    or lowProj:find("tidy", 1, true) or lowProj:find("breed", 1, true) or lowProj:find("harvest", 1, true)
+  if worldGoal and (kind == "tkCraft" or kind == "tkBaseUpkeep") then
+    return false
+  end
+  return kind == "tkBuild" or kind == "tkBuildRoad" or kind == "tkLightBase" or kind == "tkTidyBase"
+    or kind == "tkTendCrops" or kind == "tkTendLivestock" or kind == "tkFish" or kind == "tkHarvestTrees"
+    or kind == "tkCraft"
+end
+
 function on_goal(key, choice, args)
   if type(key) ~= "string" or key:sub(1, 11) ~= "agent:idle:" then return end
   if idleDecisionKey ~= key then return end
@@ -2296,20 +2380,32 @@ function on_goal(key, choice, args)
   if choice and choice ~= "" then
     if args and args.project then
       local cfg = getIdleCfg()
-      local prevProj = cfg.project
-      local prevRes = tostring(cfg.projectResult or "")
-      if prevProj and prevProj ~= "" and prevProj ~= args.project and prevRes:find("returned successfully", 1, true) then
-        cfg.completedProjects = type(cfg.completedProjects) == "table" and cfg.completedProjects or {}
-        local summary = prevProj:sub(1, 120)
-        local dup = false
-        for _, existing in ipairs(cfg.completedProjects) do
-          if existing == summary then dup = true; break end
+      local prevId = cfg.goalId or normalizeGoalIdentity(cfg.project)
+      local newId = normalizeGoalIdentity(args.project)
+      if prevId ~= "" and newId ~= "" and prevId ~= newId then
+        if cfg.goalVerified == true then
+          cfg.completedProjects = type(cfg.completedProjects) == "table" and cfg.completedProjects or {}
+          local summary = prevId .. ": " .. tostring(cfg.goalOutcome or cfg.project or "verified"):sub(1, 100)
+          local dup = false
+          for _, existing in ipairs(cfg.completedProjects) do
+            if existing == summary or existing:sub(1, #prevId + 1) == prevId .. ":" then dup = true; break end
+          end
+          if not dup then
+            cfg.completedProjects[#cfg.completedProjects + 1] = summary
+            while #cfg.completedProjects > 5 do table.remove(cfg.completedProjects, 1) end
+            log("idle: verified completed project " .. prevId .. " -> transitioning to " .. newId)
+          end
+        else
+          log("idle: pivoted from unverified goal " .. prevId .. " -> " .. newId)
         end
-        if not dup then
-          cfg.completedProjects[#cfg.completedProjects + 1] = summary
-          while #cfg.completedProjects > 5 do table.remove(cfg.completedProjects, 1) end
-          log("idle: completed project -> transitioning to next: " .. tostring(args.project):sub(1, 100))
-        end
+        cfg.goalId = newId
+        cfg.goalSteps = {}
+        cfg.goalVerified = false
+        cfg.goalOutcome = nil
+      elseif (cfg.goalId or "") == "" and newId ~= "" then
+        cfg.goalId = newId
+        cfg.goalSteps = type(cfg.goalSteps) == "table" and cfg.goalSteps or {}
+        cfg.goalVerified = cfg.goalVerified == true
       end
       cfg.interruptedProject = nil
       cfg.project, cfg.projectAction, cfg.projectResult = args.project, choice, choice .. " pending verification"
@@ -2500,6 +2596,15 @@ function on_task_done(kind, ok, message)
       end
       if cfg.projectAction == finishedChoice then
         cfg.projectResult, cfg.projectAction = cfg.lastWork, nil
+        cfg.goalSteps = type(cfg.goalSteps) == "table" and cfg.goalSteps or {}
+        cfg.goalSteps[#cfg.goalSteps + 1] = finishedChoice .. ":" .. ((ok and not unchanged) and "ok" or (unchanged and "noop" or "fail"))
+        while #cfg.goalSteps > 6 do table.remove(cfg.goalSteps, 1) end
+        local curGoalId = cfg.goalId or normalizeGoalIdentity(cfg.project)
+        if curGoalId ~= "" then cfg.goalId = curGoalId end
+        if goalMatchesVerifiedOutcome(curGoalId, cfg.project, kind, finishedChoice, ok, unchanged, message) then
+          cfg.goalVerified = true
+          cfg.goalOutcome = tostring(message or cfg.lastWork):sub(1, 140)
+        end
       end
       if not ok and not unchanged then cfg.lastFailure = cfg.lastWork end
       saveIdleCfg(cfg)

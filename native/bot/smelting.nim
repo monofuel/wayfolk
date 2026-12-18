@@ -348,7 +348,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             chosen = some(p)
             break
         task.furnacePos = chosen
-        if chosen.isNone or task.skippedFurnaces.len >= 5:
+        if chosen.isNone or task.skippedFurnaces.len >= 12:
           task.finished = true
           task.ok = false
           task.message = "No empty reachable furnace available. Existing batches left in place."

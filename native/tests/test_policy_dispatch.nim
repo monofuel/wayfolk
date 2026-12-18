@@ -389,19 +389,48 @@ do
   idleDecisionKey = nil
   startIdleDecision({raw_copper=342, copper_block=0})
   assert(seenContext:find("Interrupted project to resume", 1, true))
-  -- Project completion -> transitioning to a distinct next project records completedProjects and clears interruptedProject.
+  -- Negative check: crafting torches for a lighting-routes goal and then rerolling args.project
+  -- MUST NOT record the unlit lighting goal in completedProjects!
   local c = getIdleCfg()
-  c.projectResult = "craft_item returned successfully"
+  c.project = "Goal: keep night routes lit with torches"
+  c.goalId = normalizeGoalIdentity(c.project)
+  c.projectAction = "craft_item"
+  c.goalVerified = false
   saveIdleCfg(c)
+  idleTaskActive, idleCurrentChoice = true, "craft_item"
+  on_task_done("tkCraft", true, "Crafted 8 torch and kept it.")
+  assert(getIdleCfg().goalVerified == false)
   local oldSmelt = bot.smelt
   local smeltCalls = 0
   bot.smelt = function(item, count) smeltCalls = smeltCalls + 1; _TEST_RECORDED[#_TEST_RECORDED+1] = {fn="smelt", args={item, count}} end
-  on_goal(idleDecisionKey, "smelt_item", {name="copper_ingot", count=16, project="Goal: smelt 90 copper_ingot for monument"})
+  on_goal(idleDecisionKey, "smelt_item", {name="copper_ingot", count=16, project="Goal: build monument (have 17 ingot, need 90)"})
+  local afterPivot = getIdleCfg()
+  assert(smeltCalls == 1 and afterPivot.interruptedProject == nil)
+  assert(afterPivot.completedProjects == nil or #afterPivot.completedProjects == 0)
+  assert(afterPivot.goalId == "build:monument" and afterPivot.goalVerified == false)
+  -- Rewording progress on the same goal preserves goalId + goalSteps without falsely completing it.
+  idleTaskActive, idleCurrentChoice = true, "smelt_item"
+  on_task_done("tkSmelt", true, "Loaded 16 raw_copper + 2 coal into the furnace at -30, 65, -347")
+  assert(getIdleCfg().goalVerified == false and #getIdleCfg().goalSteps == 1)
+  idleDecisionKey = "agent:idle:reword"
+  on_goal(idleDecisionKey, "smelt_item", {name="copper_ingot", count=16, project="Goal: build monument (have 47 ingot, need 90)"})
+  local afterReword = getIdleCfg()
+  assert(afterReword.goalId == "build:monument" and #afterReword.goalSteps == 1 and afterReword.goalVerified == false)
+  assert(afterReword.completedProjects == nil or #afterReword.completedProjects == 0)
+  -- Actual verified build completion sets goalVerified=true and records completedProjects on next project transition.
+  local cBuild = getIdleCfg()
+  cBuild.projectAction = "start_project"
+  saveIdleCfg(cBuild)
+  idleTaskActive, idleCurrentChoice = true, "start_project"
+  on_task_done("tkBuild", true, "Finished building the monument at 10, 64, 10 facing north (104 blocks placed).")
+  assert(getIdleCfg().goalVerified == true)
+  idleDecisionKey = "agent:idle:nextproj"
+  on_goal(idleDecisionKey, "smelt_item", {name="gold_ingot", count=8, project="Goal: smelt raw_gold into gold_block reserve"})
   bot.smelt = oldSmelt
-  local after = getIdleCfg()
-  assert(smeltCalls == 1 and after.interruptedProject == nil)
-  assert(type(after.completedProjects) == "table" and after.completedProjects[1] == "Goal: stock torches")
-  assert(after.project == "Goal: smelt 90 copper_ingot for monument")
+  local afterDone = getIdleCfg()
+  assert(type(afterDone.completedProjects) == "table" and #afterDone.completedProjects == 1)
+  assert(afterDone.completedProjects[1]:find("build:monument:", 1, true))
+  assert(afterDone.goalId == "goal:gold_stock" and afterDone.goalVerified == false)
   -- Unavailable model (timeout >= 600 ticks) falls back cleanly without stalling.
   idleTaskActive = false
   idleDecisionKey = "agent:idle:stalled"

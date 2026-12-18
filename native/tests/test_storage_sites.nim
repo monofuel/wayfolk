@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[crafting, forestry, livestock, smelting, types, storage_sites, upkeep]
+  bot/[crafting, forestry, livestock, party, smelting, types, storage_sites, upkeep]
 
 let
   view = ActorView(x: 0.5,y: 64,z: 0.5)
@@ -513,3 +513,32 @@ block furnaceDeliveryFallback:
   # Last chest only accepted 2 of remaining 5 -> honest partial/undelivered custody report.
   doAssert tPartial.finished and not tPartial.ok and tPartial.smeltDeposited == 5 and tPartial.smeltBatch == 3
   doAssert "Picked up 8 stone" in tPartial.message and "stored 5" in tPartial.message and "carrying 3" in tPartial.message
+
+block copperBlockCraftWithdraw:
+  # Crafting copper_block must withdraw 9 copper_ingot per block from shared chests.
+  var
+    actor = ActorView(x: 0.5, y: 65, z: 0.5, onGround: true)
+    craft: BotTask
+  craft.startCrafting(actor, "copper_block", 2)
+  craft.handleCraftReply(actor, "craftIngredients",
+    """{"ok":true,"chests":[{"x":1,"y":65,"z":0,"items":{"copper_ingot":27}}]}""")
+  craft.handleCraftReply(actor, "findBlocks", """{"rows":[{"x":2,"y":65,"z":0}]}""")
+  doAssert not craft.finished and craft.craftPhase == cfWalkChest
+  doAssert craft.withdrawQueue == @[((1, 65, 0), "copper_ingot", 18)]
+
+block partyCompanionsFormation:
+  # Multi-bot party escort sees fellow Wayfolk bots via view.companions even with 0 human players.
+  let
+    leader = PlayerInfo(id: 10, name: "EscortLeader", x: 3.5, y: 64.0, z: 7.5)
+    alphaInfo = PlayerInfo(id: 11, name: "VanguardAlpha", x: 4.5, y: 64.0, z: 6.5)
+    betaInfo = PlayerInfo(id: 12, name: "BuddyBeta", x: 4.5, y: 64.0, z: 8.5)
+    alphaView = ActorView(entityId: 11, name: "VanguardAlpha", x: 4.5, y: 64.0, z: 6.5,
+      companions: @[leader, betaInfo])
+    betaView = ActorView(entityId: 12, name: "BuddyBeta", x: 4.5, y: 64.0, z: 8.5,
+      companions: @[leader, alphaInfo])
+  doAssert alphaView.players.len == 0
+  doAssert findLeader(alphaView, "EscortLeader").isSome
+  doAssert findLeader(betaView, "EscortLeader").isSome
+  let rA = partyCompanionRank(alphaView, "EscortLeader", leader.x, leader.z)
+  let rB = partyCompanionRank(betaView, "EscortLeader", leader.x, leader.z)
+  doAssert rA.count == 2 and rB.count == 2 and rA.rank == 0 and rB.rank == 1
