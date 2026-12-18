@@ -164,6 +164,16 @@ query = {survival=function() end}
 bot.mine_resource = function() error("unexpected mining") end
 bot.escape_pit = function() error("unexpected pit excavation") end
 blocks.world_solid = function(x,y,z) return x == -1 and y == 32 and z == 0 end
+me.x, me.y, me.z, me.inWater = 56.3, 62.2, -6.9, true
+blocks.world_name = function(x,y,z)
+  if x == 55 and y == 62 and (z == -7 or z == -6) then return "ice" end
+  if y == 64 and z == -7 then return "cobblestone" end
+  return "air"
+end
+tick = tick + 120
+update()
+assertLastCall("goto_pos", function(a) assert(a[1] == 55.5 and a[2] == 63 and a[3] == -5.5) end)
+me.x, me.y, me.z, me.inWater = 0, 32, 0, false
 blocks.world_name = function() return "air" end
 for i=1,7 do
   _TEST_CLEAR()

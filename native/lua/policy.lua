@@ -2440,7 +2440,7 @@ function on_task_done(kind, ok, message)
     -- Stuck-bot navigation watchdog: if stroll/return_home/sleep repeatedly fails at the same
     -- spot (e.g. trapped below a shoreline cliff or walled-off pocket), run a rotating lateral detour
     -- or climb-out instead of spinning indefinitely in one spot.
-    if (kind == "tkGoto" or kind == "tkSleep") and (not ok) and (not me.nonOverworld) then
+    if (kind == "tkGoto" or kind == "tkSleep") and not ok and not me.nonOverworld and not me.inWater then
       if leaveLadder(getIdleCfg()) then return end
       local sx, sy, sz = me.x or 0, me.y or 64, me.z or 0
       if navStuckLastX and ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) <= 36.0 then
@@ -2890,6 +2890,28 @@ function update()
     end
     waterEscapeLastX, waterEscapeLastZ = curX, curZ
     local cfg = getIdleCfg()
+    -- Swim to an exposed lip first. A distant home bearing can pin the
+    -- swimmer beneath a bridge, even alongside a reachable ice sheet.
+    if cfg.enabled and waterEscapeAttempts % 3 ~= 2 then
+      local y = math.floor(me.y)
+      local best, tx, tz = 2.5^2
+      for x = math.floor(curX)-2, math.floor(curX)+2 do
+        for z = math.floor(curZ)-2, math.floor(curZ)+2 do
+          local floor = blocks.world_name(x,y,z)
+          local d = (x+0.5-curX)^2 + (z+0.5-curZ)^2
+          if d < best and (floor == "ice" or floor == "packed_ice" or floor == "grass_block"
+              or floor == "sand" or floor == "dirt" or floor == "stone" or floor == "gravel")
+              and blocks.world_name(x,y+1,z) == "air" and blocks.world_name(x,y+2,z) == "air" then
+            best, tx, tz = d, x+0.5, z+0.5
+          end
+        end
+      end
+      if tx then
+        idleTaskActive, idleCurrentChoice = true, "shore"
+        bot.goto_pos(tx, y+1, tz, 0.3)
+        return
+      end
+    end
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local dx = cfg.home.x - curX
       local dz = cfg.home.z - curZ
