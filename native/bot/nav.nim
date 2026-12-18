@@ -662,7 +662,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       (not view.blocked or ty <= view.y+0.4)):
     input.jump = false
   elif not cliffAhead and not (view.hasLook and isIronPassage(view.lookBlock)) and
-      (ty > view.y + 0.4 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
+      (ty > view.y + 0.6 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
     input.jump = true
   elif not cliffAhead and not view.onGround and view.vy < 0.05 and dHoriz > 1.5:
     input.jump = true
