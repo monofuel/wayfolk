@@ -58,7 +58,9 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
       task.status = "stocking bread for the village"
       task.upkeepPhase = ukWalkSortChest
       return true
-    if not task.upkeepBreadChecked and wheat >= 15:
+    let hasRoomToBake = view.inventory.len < 36 or
+      (view.countCarried("wheat") > 0 and view.countCarried("bread") in 1..63)
+    if not task.upkeepBreadChecked and wheat >= 15 and hasRoomToBake:
       task.upkeepBreadChecked = true
       task.breadBefore = view.countCarried("bread")
       let loaves = min(min(needed, MaxBreadBatch), (wheat - 12) div 3)

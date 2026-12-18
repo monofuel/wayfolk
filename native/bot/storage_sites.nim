@@ -22,7 +22,7 @@ proc classifyItemCategory*(item: string): string =
       if clean.startsWith(wood & "_"): return "Wood"
     return "Ore & Stone"
   if clean.endsWith("_log") or clean.endsWith("_planks") or clean.endsWith("_sapling") or
-      clean.endsWith("_fence") or
+      clean.endsWith("_fence") or (clean.endsWith("_trapdoor") and clean != "iron_trapdoor") or
       clean.endsWith("_fence_gate") or clean.endsWith("_door") or clean.endsWith("_sign") or
       clean in ["stick", "chest", "crafting_table", "barrel", "bamboo", "ladder"]:
     "Wood"
@@ -464,11 +464,12 @@ proc storageClutter*(item: string): bool =
     "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "redstone_torch",
     "raw_iron_block", "raw_copper", "copper_ingot", "lapis_lazuli", "redstone", "sugar_cane",
     "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
-    "moss_block", "lily_pad", "vine", "clay", "snowball", "stone"
+    "moss_block", "lily_pad", "vine", "clay", "snowball", "stone", "ladder",
+    "cod", "salmon", "tropical_fish", "pufferfish"
   ]
   item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
     item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_door") or
-    item.endsWith("_sign")
+    item.endsWith("_trapdoor") or item.endsWith("_sign")
 
 proc needsExpansion*(rows: seq[ChestInfo], source: ChestInfo): bool =
   ## A matching reserve still counts after its first deposit.

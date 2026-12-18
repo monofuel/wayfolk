@@ -436,6 +436,29 @@ block sharedBread:
   hungry.inventory = @[InvItem(item:"bread", count:8, slot:0), InvItem(item:"wheat", count:14, slot:1)]
   noWheat.stepUpkeep(hungry, input, query, initTable[string,int32]())
   doAssert noWheat.craftQueue.len == 0
+  # Full 36/36 inventory declutters wood salvage (trapdoors/ladders) before attempting to withdraw wheat for bread.
+  doAssert classifyItemCategory("spruce_trapdoor") == "Wood"
+  doAssert classifyItemCategory("iron_trapdoor") == "Misc"
+  var woodBox = ChestInfo(pos:(4,65,0), labels: @["Wood"], aisle:some((1,65,0)), slots:54)
+  var foodBox = ChestInfo(pos:(5,65,0), labels: @["Food & Crops"], aisle:some((1,65,0)),
+    slots:54, items: {"wheat": 17, "bread": 16}.toTable)
+  var fullActor = ActorView(inventory: @[
+    InvItem(slot:0, item:"bread", count:8),
+    InvItem(slot:1, item:"spruce_trapdoor", count:10),
+    InvItem(slot:2, item:"ladder", count:22),
+  ])
+  for s in 3..35:
+    fullActor.inventory.add InvItem(slot:s, item:"chain", count:1)
+  var declutter = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[woodBox, foodBox])
+  declutter.stepUpkeep(fullActor, input, query, initTable[string,int32]())
+  doAssert declutter.upkeepPhase == ukWalkSortChest and declutter.upkeepSortDest == some(woodBox.pos)
+  doAssert declutter.upkeepSortItem in ["spruce_trapdoor", "ladder"]
+  # If all 36 slots remain occupied by unstashable items and no wheat is carried, skip futile withdraw.
+  fullActor.inventory[1] = InvItem(slot:1, item:"chain", count:1)
+  fullActor.inventory[2] = InvItem(slot:2, item:"chain", count:1)
+  var blockedFull = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[woodBox, foodBox])
+  blockedFull.stepUpkeep(fullActor, input, query, initTable[string,int32]())
+  doAssert blockedFull.withdrawQueue.len == 0 and blockedFull.craftQueue.len == 0
 
 block breedingStock:
   var care: BotTask

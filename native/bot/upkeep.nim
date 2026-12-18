@@ -555,9 +555,9 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         task.upkeepPhase = ukEquipGear
         return
 
-  if task.stockBread(view): return
   # 5g. Bank loose mined/smelted valuables safely into base chests (Vault / Ore & Stone) after kit crafting,
-  #     and when carrying >= 16 slots, also declutter non-kit mining/building blocks so inventory stays open.
+  #     and when carrying >= 16 slots, also declutter non-kit mining/building blocks so inventory stays open
+  #     before withdrawing wheat for shared bread baking.
   if task.chests.len > 0:
     const looseValuables = [
       "diamond", "emerald", "raw_iron", "iron_ingot", "raw_gold", "gold_ingot",
@@ -628,6 +628,8 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.status = &"stashing {stashAmt} {stashItem} into base chest"
           task.upkeepPhase = ukWalkSortChest
           return
+
+  if task.stockBread(view): return
 
   # 6. Close any wooden base doors left open nearby (excluding plate-controlled doors).
   while task.upkeepOpenDoors.len > 0:

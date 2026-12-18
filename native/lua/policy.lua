@@ -620,9 +620,21 @@ local function idleSite(kind, start)
   return false
 end
 
-local function nextLandmark()
+local function idleLandmarkReady(kind, stock)
+  stock = stock or idleLastStock or {}
+  local stone = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
+  local copper = bot.count("copper_block") + (stock.copper_block or 0)
+  local logs, planks = totalLogsAndPlanks(stock)
+  if kind == "pyramid" or kind == "monument" then return copper >= 10 and stone >= 64 end
+  if kind == "hanging_garden" then return stone >= 64 and logs*4 + planks >= 32 end
+  if kind == "watchtower" then return stone >= 48 and logs >= 12 end
+  if kind == "fishing_pier" then return logs*4 + planks >= 48 end
+  return true
+end
+
+local function nextLandmark(stock)
   for _, kind in ipairs({"pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"}) do
-    if not idleBuilt(kind) and idleSite(kind) then return kind end
+    if not idleBuilt(kind) and idleSite(kind) and idleLandmarkReady(kind, stock) then return kind end
   end
 end
 
@@ -877,8 +889,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
   elseif choice == "start_project" or choice == "advance_project" then
     local proj = memory.get("passion_project")
     if choice == "start_project" or type(proj) ~= "table" then
+      local stock = idleLastStock or {}
       local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
-      if not CREATIVE_IDEAS[kind] or not idleSite(kind) then kind = nextLandmark() or "" end
+      if not CREATIVE_IDEAS[kind] or not idleSite(kind) or not idleLandmarkReady(kind, stock) then
+        kind = nextLandmark(stock) or ""
+      end
       local spec = not idleBuilt(kind) and CREATIVE_IDEAS[kind]
       proj = spec and {
         name = spec.name,
