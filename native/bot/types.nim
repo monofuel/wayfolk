@@ -168,6 +168,12 @@ type
     mineBridgePos*: Option[BlockPos]
     mineLight*: MineLight
     mineWaypoints*: seq[BlockPos]
+    mineRampEndPos*: Option[BlockPos]
+    mineRampDir*: tuple[dx, dz: int]
+    mineBranchOrigin*: Option[BlockPos]
+    mineBranchDir*: tuple[dx, dz: int]
+    mineBranchSide*, mineBranchLen*: int
+    mineBranchReturning*: bool
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string
@@ -455,6 +461,9 @@ type
     lightDoors*: seq[BlockPos]
     lightDoorIdx*: int
     lightClosedDoors*: int
+    lightGates*: seq[tuple[pos: BlockPos, name: string]]
+    lightGateIdx*: int
+    lightClosedGates*: int
     # Creative landmarks: sign plaques, minecart rails, and dwarven mining halls
     signPhase*: SignPhase
     signLines*: array[4, string]

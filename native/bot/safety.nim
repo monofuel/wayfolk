@@ -1,7 +1,7 @@
 ## Fire extinguishing, lava-flow safety, and base dark-spot lighting reflexes.
 
 import
-  std/[json, math, options, strformat],
+  std/[json, math, options, strformat, strutils],
   ./[nav, types]
 
 const
@@ -264,11 +264,14 @@ proc finishLightBaseSummary(task: var BotTask) =
   let
     dark = task.lightSpots.len
     doors = task.lightDoors.len
-  if task.lightPhase == lbScan and task.lightIdx == 0 and dark == 0 and doors == 0:
+    gates = task.lightGates.len
+  if task.lightPhase in {lbScan, lbScanGates} and task.lightIdx == 0 and dark == 0 and doors == 0 and gates == 0:
     finishLightBase(task, true, &"No dark tiles or unattended doors found within {task.lightRadius} blocks.")
     return
-  let done = task.lightPlaced == dark and task.lightClosedDoors == doors
+  let done = task.lightPlaced == dark and task.lightClosedDoors == doors and task.lightClosedGates == gates
   var msg = &"Verified {task.lightPlaced}/{dark} torch placements and {task.lightClosedDoors}/{doors} door closures."
+  if gates > 0:
+    msg.add &" Secured {task.lightClosedGates}/{gates} fence gate(s)."
   if not done:
     if task.lightPlaced < dark:
       let p = task.lightSpots[min(task.lightIdx,dark-1)]
@@ -276,15 +279,25 @@ proc finishLightBaseSummary(task: var BotTask) =
     msg.add " " & task.status
   finishLightBase(task, done, msg)
 
+proc advanceLightGates(task: var BotTask, view: ActorView) =
+  ## Walk to the next nearby fence gate to verify it is shut, or finish the audit cleanly.
+  if task.lightGateIdx < task.lightGates.len:
+    let gp = task.lightGates[task.lightGateIdx].pos
+    task.nav = initNav(gp.x.float64 + 0.5, gp.y.float64, gp.z.float64 + 0.5, 2.8)
+    task.status = &"securing fence gate {task.lightGateIdx + 1}/{task.lightGates.len}"
+    task.lightPhase = lbWalkGate
+  else:
+    finishLightBaseSummary(task)
+
 proc advanceLightDoors(task: var BotTask, view: ActorView) =
-  ## Walk to the next open wooden base door to close it, or finish the audit cleanly.
+  ## Walk to the next open wooden base door to close it, then secure nearby fence gates.
   if task.lightDoorIdx < task.lightDoors.len:
     let dp = task.lightDoors[task.lightDoorIdx]
     task.nav = initNav(dp.x.float64 + 0.5, dp.y.float64, dp.z.float64 + 0.5, 2.8)
     task.status = &"closing open base door {task.lightDoorIdx + 1}/{task.lightDoors.len}"
     task.lightPhase = lbWalkDoor
   else:
-    finishLightBaseSummary(task)
+    advanceLightGates(task, view)
 
 proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Handle async host replies for base dark-spot lighting and open-door closing.
@@ -296,8 +309,11 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
   of lbScan:
     task.lightSpots.setLen(0)
     task.lightDoors.setLen(0)
+    task.lightGates.setLen(0)
     task.lightIdx = 0
     task.lightDoorIdx = 0
+    task.lightGateIdx = 0
+    task.lightClosedGates = 0
     try:
       let doc = parseJson(reply)
       if not doc{"ok"}.getBool() or doc{"spots"}.isNil or doc["spots"].kind != JArray or
@@ -312,6 +328,17 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
     except CatchableError:
       finishLightBase(task, false, "Invalid base light survey.")
       return
+    task.lightPhase = lbScanGates
+
+  of lbScanGates:
+    if kind == "region" and reply.len > 0 and not reply.startsWith("error:"):
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len == 4 and parts[3].endsWith("_fence_gate"):
+          try:
+            task.lightGates.add ((parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2])), parts[3])
+          except ValueError:
+            discard
     if task.lightSpots.len > 0 and view.countCarried("torch") > 0:
       let sp = task.lightSpots[0]
       task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 3.2)
@@ -319,7 +346,7 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
       task.lightPhase = lbWalk
       return
     if task.lightSpots.len > 0: task.status = "No torches carried."
-    if task.lightDoors.len > 0:
+    if task.lightDoors.len > 0 or task.lightGates.len > 0:
       advanceLightDoors(task, view)
       return
     finishLightBaseSummary(task)
@@ -350,6 +377,13 @@ proc handleLightBaseReply*(task: var BotTask, view: ActorView, kind, reply: stri
     inc task.lightDoorIdx
     advanceLightDoors(task, view)
 
+  of lbCloseGate:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool():
+      inc task.lightClosedGates
+    inc task.lightGateIdx
+    advanceLightGates(task, view)
+
   else:
     discard
 
@@ -364,6 +398,15 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
   case task.lightPhase
   of lbScan:
     outQuery = some(BotQueryReq(kind: "findDarkSpots", payload: "", radius: task.lightRadius.int32))
+
+  of lbScanGates:
+    let
+      bx = floor(view.x).int
+      by = floor(view.y).int
+      bz = floor(view.z).int
+      r = min(task.lightRadius, 7)
+    outQuery = some(BotQueryReq(kind: "region",
+      payload: &"{bx - r},{by - 2},{bz - r},{bx + r},{by + 2},{bz + r}"))
 
   of lbWalk:
     if task.lightIdx >= task.lightSpots.len or view.countCarried("torch") <= 0:
@@ -409,11 +452,33 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of lbCloseDoor:
     if task.lightDoorIdx >= task.lightDoors.len:
-      finishLightBaseSummary(task)
+      advanceLightGates(task, view)
       return
     if not view.requestCloseDoor(task.lightDoors[task.lightDoorIdx], input, outQuery):
       inc task.lightDoorIdx
       advanceLightDoors(task, view)
+
+  of lbWalkGate:
+    if task.lightGateIdx >= task.lightGates.len:
+      finishLightBaseSummary(task)
+      return
+    let gp = task.lightGates[task.lightGateIdx].pos
+    let d = dist3(view.x, view.y + EyeHeight, view.z, gp.x.float64 + 0.5, gp.y.float64 + 0.5, gp.z.float64 + 0.5)
+    if d <= 3.6 or stepNav(view, task.nav, input, outQuery):
+      task.lightPhase = lbCloseGate
+    elif task.nav.failed:
+      inc task.lightGateIdx
+      advanceLightGates(task, view)
+
+  of lbCloseGate:
+    if task.lightGateIdx >= task.lightGates.len:
+      finishLightBaseSummary(task)
+      return
+    let g = task.lightGates[task.lightGateIdx]
+    aimAt(view, g.pos.x.float64 + 0.5, g.pos.y.float64 + 0.5, g.pos.z.float64 + 0.5, input)
+    let req = %*{"action": "setGate", "x": g.pos.x, "y": g.pos.y, "z": g.pos.z,
+      "open": false, "block": g.name}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
 proc isNaturalPitBlock(name: string): bool =
   ## Natural terrain blocks safe to carve when escaping a pit or ravine (never player buildings).

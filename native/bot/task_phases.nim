@@ -32,7 +32,7 @@ type
     exPoll, exThrowPearl, exJumpWater, exPourBucket, exScoopBucket, exFindWater, exWalkWater, exDrinkFireRes, exEatFood
 
   LightBasePhase* = enum
-    lbScan, lbWalk, lbPlace, lbReadLight, lbWalkDoor, lbCloseDoor
+    lbScan, lbScanGates, lbWalk, lbPlace, lbReadLight, lbWalkDoor, lbCloseDoor, lbWalkGate, lbCloseGate
 
   SignPhase* = enum
     sgCheckChests, sgWalkChest, sgWithdraw, sgFindTable, sgWalkTable, sgCraft,

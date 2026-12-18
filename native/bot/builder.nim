@@ -5,7 +5,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_site, build_supplies, demolition, job_store, nav, types, visual_capture]
+  ./[blueprints, build_checks, build_site, build_supplies, demolition, job_store, nav, perimeter_wall, types, visual_capture]
 
 export demolition
 
@@ -143,9 +143,14 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       pickFlatClearSite(task, view)
 
   of bsCheckChests:
-    if task.buildingKind == "fortress_wall" and task.siteBlocks.len == 0:
+    if task.buildingKind in ["fortress_wall", "perimeter_wall"] and task.siteBlocks.len == 0:
       if kind != "region" or not readSite(reply,task.siteBlocks):
         task.stopBuild("Missing wall terrain survey.")
+      elif task.buildingKind == "perimeter_wall":
+        # Generate terrain-conforming column-by-column wall from real ground/riverbed survey (#113).
+        let segLen = max(task.blueprint.width, task.blueprint.depth)
+        task.blueprint = buildPerimeterWallSegment(task.origin, segLen, task.buildFacing,
+          task.siteBlocks, @[segLen div 2], task.woodPrefix)
       return
     task.chests.setLen(0)
     try:
@@ -535,7 +540,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsCheckChests:
-    if task.buildingKind == "fortress_wall" and task.siteBlocks.len == 0:
+    if task.buildingKind in ["fortress_wall", "perimeter_wall"] and task.siteBlocks.len == 0:
       outQuery = some(task.siteSurvey(view))
     else:
       outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))

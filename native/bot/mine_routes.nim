@@ -50,6 +50,87 @@ proc parseRegionMap*(reply: string): Table[BlockPos, string] =
       except ValueError:
         discard
 
+proc isNaturalMineRock*(name: string): bool =
+  ## Natural unmined rock and ore safe to extend past the end of a signed mine flight (#118).
+  ## Never matches player building blocks, planks, masonry, rails, fluids, or bedrock.
+  name in ["stone", "andesite", "diorite", "granite", "deepslate", "tuff", "calcite",
+    "dirt", "gravel", "coal_ore", "deepslate_coal_ore", "iron_ore", "deepslate_iron_ore",
+    "copper_ore", "deepslate_copper_ore", "gold_ore", "deepslate_gold_ore",
+    "redstone_ore", "deepslate_redstone_ore", "lapis_ore", "deepslate_lapis_ore",
+    "diamond_ore", "deepslate_diamond_ore", "emerald_ore", "deepslate_emerald_ore"]
+
+proc pastRampEnd*(task: BotTask, p: BlockPos): bool =
+  ## True when p lies strictly ahead of the recorded bottom landing of a player-signed ramp.
+  if task.mineRampEndPos.isNone: return false
+  let
+    e = task.mineRampEndPos.get()
+    (dx, dz) = task.mineRampDir
+  if dx == 0 and dz == 0: return false
+  (p.x - e.x) * dx + (p.z - e.z) * dz > 0
+
+proc canContinueSignedRamp*(task: BotTask, blocks: Table[BlockPos, string],
+    curPos, nextPos: BlockPos): bool =
+  ## Allow structured continuation past the bottom of an open marked flight ONLY when
+  ## below the protected surface yard, past the sign halo, after walking a real flight,
+  ## and facing pure natural unmined underground rock (#118).
+  if task.mineSign.isNone or task.mineWaypoints.len < 3: return false
+  if task.inYard(nextPos): return false
+  let sign = task.mineSign.get()
+  if abs(nextPos.x - sign.x) <= 2 and abs(nextPos.z - sign.z) <= 2: return false
+  var sawRock = false
+  for y in nextPos.y .. curPos.y + 2:
+    let b = blocks.getOrDefault((nextPos.x, y, nextPos.z), "")
+    if isAirLike(b): continue
+    if not isNaturalMineRock(b): return false
+    sawRock = true
+  sawRock
+
+proc structuredBranchStep*(task: var BotTask, curPos: BlockPos): bool =
+  ## Drive a deliberate horizontal main gallery with perpendicular 6-block side branches
+  ## spaced every 3 blocks (leaving 2-block solid pillars) at ore depth (#118).
+  ## Returns true when the direction was updated by the structured branch planner.
+  const
+    BranchSpacing = 3
+    BranchDepth = 6
+  if task.mineBranchOrigin.isNone:
+    task.mineBranchOrigin = some(curPos)
+    task.mineBranchDir = (task.mineDirX, task.mineDirZ)
+    task.mineBranchSide = 1
+    task.mineBranchLen = 0
+    task.mineBranchReturning = false
+    return false
+  let (mx, mz) = task.mineBranchDir
+  if mx == 0 and mz == 0: return false
+  let
+    onMain = (task.mineDirX == mx and task.mineDirZ == mz)
+    (sx, sz) = (-mz * task.mineBranchSide, mx * task.mineBranchSide)
+  if onMain:
+    let
+      o = task.mineBranchOrigin.get()
+      along = (curPos.x - o.x) * mx + (curPos.z - o.z) * mz
+    if along > 0 and along mod BranchSpacing == 0:
+      task.mineDirX = sx
+      task.mineDirZ = sz
+      task.mineBranchLen = 0
+      task.mineBranchReturning = false
+      return true
+  elif not task.mineBranchReturning:
+    inc task.mineBranchLen
+    if task.mineBranchLen >= BranchDepth:
+      task.mineDirX = -sx
+      task.mineDirZ = -sz
+      task.mineBranchReturning = true
+      return true
+  else:
+    dec task.mineBranchLen
+    if task.mineBranchLen <= 0:
+      task.mineDirX = mx
+      task.mineDirZ = mz
+      task.mineBranchSide = -task.mineBranchSide
+      task.mineBranchReturning = false
+      return true
+  false
+
 proc insideRamp*(sign,p: BlockPos): bool =
   ## A wall marker may sit two blocks above a three-wide descending lane.
   ## Include the whole grade through a missing tread, not just the sign radius.
@@ -62,7 +143,8 @@ proc insideRamp*(sign,p: BlockPos): bool =
 
 proc protectedTravel*(task: BotTask, p: BlockPos): bool =
   ## Reserve tread, support and jumping clearance also on the neighboring lanes.
-  if task.mineSign.isSome and insideRamp(task.mineSign.get(),p): return true
+  if task.mineSign.isSome and insideRamp(task.mineSign.get(),p) and not task.pastRampEnd(p):
+    return true
   for steps in [task.mineRoute, task.mineWaypoints]:
     for step in steps:
       if step.x == p.x and step.z == p.z and p.y <= step.y+2: return true
@@ -167,7 +249,7 @@ proc readMineSign*(task: var BotTask, reply: string) =
 
 proc markedFlight*(task: BotTask, p: BlockPos): bool =
   ## Stay on the existing grade until the marked flight ends.
-  task.mineSign.isSome and insideRamp(task.mineSign.get(),p)
+  task.mineSign.isSome and insideRamp(task.mineSign.get(),p) and not task.pastRampEnd(p)
 
 proc nextReturnStep(task: var BotTask) =
   ## A wide arrival radius can consume two adjacent steps without climbing either.

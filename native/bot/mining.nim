@@ -957,7 +957,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
 
-    if descending and task.mineSign.isSome and insideRamp(task.mineSign.get(),(nx,ny,nz)):
+    if descending and task.mineSign.isSome and insideRamp(task.mineSign.get(),(nx,ny,nz)) and
+        task.mineRampEndPos.isNone:
       # A sign beside the tread is a hazard for cutting, not for walking.
       # Never turn aside, bridge or clear a cell within the marked flight.
       let floorBlock = blocks.getOrDefault((nx,ny-1,nz))
@@ -965,18 +966,29 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           not ground(blocks.getOrDefault((nx,ny-2,nz))):
         task.transitionToSurfaceReturn(view,"Unsupported marked stair. Returning without digging.")
         return
+      var blockedCell = false
       for h in ny..ny+2:
         let cell = blocks.getOrDefault((nx,h,nz))
         if (nx,h,nz) == task.mineSign.get() and cell.endsWith("_sign"): continue
         if not isAirLike(cell):
+          blockedCell = true
+          break
+      if blockedCell:
+        if task.canContinueSignedRamp(blocks, (bx, by, bz), (nx, ny, nz)):
+          # Player's open signed flight ended cleanly at natural underground rock below base depth (#118):
+          # lock all prior steps at/above (bx, by, bz) and continue the structured lit staircase cleanly.
+          task.mineRampEndPos = some((bx, by, bz))
+          task.mineRampDir = (task.mineDirX, task.mineDirZ)
+        else:
           task.transitionToSurfaceReturn(view,"End of open marked stairs. Returning without digging.")
           return
-      task.mineNextPos = (nx,ny,nz)
-      task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.4)
-      task.nav.radius = 0.18
-      task.minePhase = mnShaftStep
-      task.status = &"walking the signed mine stairs to {nx},{ny},{nz}"
-      return
+      else:
+        task.mineNextPos = (nx,ny,nz)
+        task.nav = initNav(nx.float64+0.5,ny.float64,nz.float64+0.5,0.4)
+        task.nav.radius = 0.18
+        task.minePhase = mnShaftStep
+        task.status = &"walking the signed mine stairs to {nx},{ny},{nz}"
+        return
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
     # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
@@ -1754,15 +1766,11 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       # While branch-mining at ore depth, use an expanding spiral (30, 38, 46, 54, 62...) so
       # tunnels NEVER loop back into already-mined corridors and always sweep fresh rock!
       var shouldTurn = false
+      var branchTurned = false
       if task.mineAscending or curPos.y > task.mineTargetY:
         shouldTurn = (task.mineSteps mod 16 == 0)
       elif task.targetPos == (0, 0, 0):
-        var acc = 30
-        var seg = 30
-        while acc < task.mineSteps:
-          seg += 8
-          acc += seg
-        shouldTurn = (acc == task.mineSteps)
+        branchTurned = task.structuredBranchStep(curPos)
       elif not task.mineAscending:
         # Turn immediately onto the perpendicular axis once aligned with targetPos so we never overshoot and oscillate.
         if curPos.x == task.targetPos.x and task.mineDirX != 0 and curPos.z != task.targetPos.z:
@@ -1771,7 +1779,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         elif curPos.z == task.targetPos.z and task.mineDirZ != 0 and curPos.x != task.targetPos.x:
           task.mineDirX = (if task.targetPos.x > curPos.x: 1 else: -1)
           task.mineDirZ = 0
-      if shouldTurn and not task.markedFlight(curPos):
+      if shouldTurn and not branchTurned and not task.markedFlight(curPos):
         let oldX = task.mineDirX
         task.mineDirX = -task.mineDirZ
         task.mineDirZ = oldX
@@ -1790,7 +1798,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       else:
         task.minePhase = mnShaftCheck
     elif task.nav.failed:
-      if task.mineSign.isSome and insideRamp(task.mineSign.get(),task.mineNextPos):
+      if task.mineSign.isSome and insideRamp(task.mineSign.get(),task.mineNextPos) and
+          not task.pastRampEnd(task.mineNextPos):
         task.transitionToSurfaceReturn(view,"Marked stair obstructed. Returning without digging.")
         return
       # Rotate direction if we couldn't step forward cleanly.

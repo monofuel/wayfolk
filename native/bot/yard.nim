@@ -1,8 +1,8 @@
 ## Plan repairs in observed yard basins without covering an unseen cave or mine.
 
 import
-  std/[algorithm, json, sets, strformat, strutils, tables],
-  ./[breach_audit, mine_routes, rail_audit, types, visual_capture]
+  std/[algorithm, json, options, sets, strformat, strutils, tables],
+  ./[breach_audit, mine_routes, perimeter_wall, rail_audit, types, visual_capture]
 
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -258,6 +258,11 @@ proc auditRemnants*(task: var BotTask) =
       rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 4, c.y + 4, c.z - r, c.z + r, c)
       msg = rep.formatBreach()
     if msg.len > 0: faults.add msg
+    if task.mineHull.isSome:
+      let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(), @[], c.y - 1)
+      if obsolete.len > 0:
+        let p = obsolete[0]
+        faults.add &"obsolete interior wall ({obsolete.len} cols) at {p.x},{p.y},{p.z}"
   if task.buildingKind == "reclaim":
     if task.railCells.len == 0:
       task.finished = true

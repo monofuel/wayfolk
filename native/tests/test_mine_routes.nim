@@ -1,7 +1,7 @@
 ## Regression cases from the two persistent bases.
 
 import
-  std/[json, options, tables],
+  std/[json, options, strformat, strutils, tables],
   bot/[mine_routes, mining, types],
   policy/[actors, mine_memory]
 
@@ -164,3 +164,50 @@ block packedTools:
     task.handleMineReply(actor,"craftIngredients",
       """{"ok":true,"chests":[{"x":0,"y":71,"z":1,"items":{"iron_pickaxe":3,"stone_pickaxe":5}}]}""")
     doAssert not task.finished and task.withdrawQueue.len == 0
+
+block signedRampContinuation:
+  # Softmax ramp (-28,63,-325)..(-13,48,-325) hits solid natural andesite at (-12,47,-325) below base depth (#118).
+  var task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
+    mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineTargetY: 16,
+    mineWaypoints: @[(-28, 63, -325), (-20, 55, -325), (-14, 49, -325), (-13, 48, -325)])
+  let bottom = ActorView(x: -12.5, y: 48.0, z: -324.5, onGround: true)
+  var cells: seq[string]
+  for x in -14.. -11:
+    for y in 45..52:
+      for z in -326.. -324:
+        if x == -12 and y in 47..50 and z == -325:
+          cells.add &"{x},{y},{z},andesite"
+        elif y <= 46:
+          cells.add &"{x},{y},{z},stone"
+  task.handleMineReply(bottom, "region", cells.join(";"))
+  doAssert task.mineRampEndPos == some((-13, 48, -325)), "expected signed ramp continuation at natural rock"
+  doAssert task.minePhase == mnShaftDig and task.clearCells.len > 0
+  # Entire player-built ramp at/behind (-13,48,-325) stays locked forever!
+  doAssert task.protectedDig((-13, 48, -325), "stone")
+  doAssert task.protectedDig((-13, 47, -325), "stone")
+  doAssert task.protectedDig((-20, 55, -325), "stone")
+  # Natural rock strictly ahead of (-13,48,-325) is allowed.
+  doAssert not task.protectedDig((-12, 47, -325), "andesite")
+
+block structuredBranchPattern:
+  var task = BotTask(kind: tkMineResource, mineDirX: 1, mineDirZ: 0, mineTargetY: 16)
+  # Initialize main gallery spine at (0, 16, 0).
+  doAssert not task.structuredBranchStep((0, 16, 0))
+  # Steps 1, 2 stay on main spine (+X).
+  doAssert not task.structuredBranchStep((1, 16, 0))
+  doAssert not task.structuredBranchStep((2, 16, 0))
+  # Step 3 opens first perpendicular side branch (+Z).
+  doAssert task.structuredBranchStep((3, 16, 0))
+  doAssert (task.mineDirX, task.mineDirZ) == (0, 1)
+  # Walk 6 blocks into side branch, then reverse cleanly back to spine.
+  for s in 1..5:
+    doAssert not task.structuredBranchStep((3, 16, s))
+  doAssert task.structuredBranchStep((3, 16, 6))
+  doAssert (task.mineDirX, task.mineDirZ) == (0, -1)
+  for s in countdown(5, 1):
+    doAssert not task.structuredBranchStep((3, 16, s))
+  doAssert task.structuredBranchStep((3, 16, 0))
+  doAssert (task.mineDirX, task.mineDirZ) == (1, 0)
+  # Next branch at X=6 alternates to opposite side (-Z).
+  doAssert task.structuredBranchStep((6, 16, 0))
+  doAssert (task.mineDirX, task.mineDirZ) == (0, -1)
