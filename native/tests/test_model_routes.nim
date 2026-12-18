@@ -29,6 +29,10 @@ proc fakeModel() {.thread.} =
     if suggestion == nil:
       doAssert request["tool_choice"].getStr == "required"
       doAssert request["tools"].len == 1
+      let fields = request["tools"][0]["parameters"]["properties"]
+      doAssert "output item ID" in fields["name"]["description"].getStr
+      doAssert "destination" notin fields and "code" notin fields
+      doAssert "Probe" notin $request["input"]
       suggestion = client
       ports.send(1)
       continue

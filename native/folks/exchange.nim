@@ -90,12 +90,19 @@ proc writeChatDump*(path, content: string) =
   except CatchableError as error:
     stderr.writeLine("Wayfolk chat dump failed: " & error.msg & "\n" & error.getStackTrace())
 
-proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): FunctionTool =
+proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle: bool): FunctionTool =
   ## Advertise only actions the current game adapter can execute.
   var names, descriptions: seq[string]
   for name, description in actions:
     names.add name
     descriptions.add name & ": " & description
+  if idle:
+    return functionTool("game_action", "Choose one settlement task. " & descriptions.join(". "), @[
+      ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
+      ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
+        description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species. Omit for other tasks."))),
+      ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
+      ("count", integerArgument(1, 16))], ["action"])
   let output = objectArgument([
     ("item", ArgumentSchema(`type`: "string")),
     ("count", integerArgument(1, MaxRequestedCount))], ["item", "count"])
@@ -174,7 +181,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
-  if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots)
+  if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots, idle)
   if not idle and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
@@ -188,8 +195,10 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     tool_choice: (if tools.len > 0: some(%(if idle: "required"
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
-    input: some(@[message("system", ChatPrompt)]))
-  let ctxMsg = message("user",
+    input: some(@[message("system", if idle:
+      "You maintain a shared Minecraft settlement. Choose a helpful next step using game_action. Preserve existing work. Use exact Minecraft IDs for supplies."
+      else: ChatPrompt)]))
+  let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
     toJson(job.context))
   if job.transcript.legacyText.isSome:
@@ -409,6 +418,11 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             inc gameActionsCount
             gameActionSubmitted = true
             let action=validateAction(call.arguments, agentActions, job.actionSlots)
+            if idle:
+              let args = action.arguments
+              if args.x.isSome or args.y.isSome or args.z.isSome or args.code.isSome or
+                  args.destination.isSome or args.structure.isSome or args.items.len > 0 or args.count.get(1) notin 1..16:
+                raise newException(ValueError, "unsupported idle action argument")
             if job.captureAction:
               selectedAction = some(action)
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")

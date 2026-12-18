@@ -270,7 +270,7 @@ local IDLE_ACTIONS = {
   light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
-  craft_item = "Craft helpful base supplies (e.g. fishing_rod, bread, torch, iron_pickaxe) when ingredients exist and stock is low. Leave storage to base_upkeep. Set name and count.",
+  craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to the output item ID, for example torch, and count to the quantity. Leave storage to base_upkeep.",
   stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
   build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
@@ -691,6 +691,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local stringTotal = bot.count("string") + (stock.string or 0)
     local _, planksTotal = totalLogsAndPlanks(stock)
     if not itemId(item) or blueprintNames[item] then
+      cfg.lastWork = "craft_item rejected: expected a Minecraft output item ID in name"
+      cfg.failedUntil.craft_item = tick + 1200
+      saveIdleCfg(cfg)
       log("idle: choosing another job after a non-item crafting target")
       return false
     elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
@@ -1122,13 +1125,13 @@ local function startIdleDecision(stock)
   local supplies = string.format("logs %d, planks %d, iron %d, food %d, torches %d",
     logs, planks, ironTotal, breadTotal + fishTotal, torchTotal)
   local context = string.format(
-    "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
+    "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
     "Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
     "Leave players space, keep routes open, and avoid duplicates and excess stock. Work quietly.",
-    me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
+    me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     toolsText, wornArmorText, msText, projText, lmText, villageText, histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
@@ -2372,6 +2375,10 @@ function on_task_done(kind, ok, message)
       local unchanged = empty or (message or ""):find("Verified 0 bank fills", 1, true)
         or (message or ""):find("No changes made", 1, true)
       cfg.lastWork = finishedChoice .. (not ok and " failed" or unchanged and " changed nothing" or " returned successfully")
+      -- This crafting result contains only item IDs and counts, never player context.
+      if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
+        cfg.lastWork = message:sub(1, 240)
+      end
       saveIdleCfg(cfg)
     end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then
