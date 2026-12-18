@@ -414,7 +414,7 @@ block sharedBread:
     result = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[main,spare])
     result.stepUpkeep(actor,input,query,initTable[string,int32]())
   let stash = plan()
-  doAssert stash.upkeepSortDest == some(spare.pos) and stash.upkeepSortCount == 16
+  doAssert stash.upkeepSortDest == some(spare.pos) and stash.upkeepSortCount == 64
   actor.inventory[0].count = 8
   let bake = plan()
   doAssert bake.craftQueue == @[("bread",16)] and bake.withdrawQueue == @[(p,"wheat",48)]
@@ -423,6 +423,8 @@ block sharedBread:
   partial.handleUpkeepReply(actor,"interact","""{"ok":true,"moved":3}""")
   doAssert partial.craftQueue.len == 0 and partial.upkeepPhase == ukRefreshStock
   spare.items["bread"] = 16
+  doAssert plan().craftQueue == @[("bread",16)]
+  spare.items["bread"] = 64
   doAssert plan().craftQueue.len == 0
   spare.items["bread"] = 0
   main.items["wheat"] = 14

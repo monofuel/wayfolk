@@ -737,7 +737,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: " .. cfg.lastWork)
       return false
     elseif item == "bread" then
-      if tick >= (cfg.failedUntil.base_upkeep or 0) and (stock.bread or 0) < 16 then
+      if tick >= (cfg.failedUntil.base_upkeep or 0) and (stock.bread or 0) < 64 then
         return dispatchIdleChoice("base_upkeep", {})
       end
       cfg.lastFailure = "Use the shared bread supply. Upkeep handles baking and delivery."

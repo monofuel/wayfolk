@@ -23,8 +23,12 @@ proc walkToSupply*(task: var BotTask) =
     else: &"fetching {w.item}"
   task.upkeepPhase = ukWalkWithdrawSign
 
+const
+  SharedBreadTarget* = 64
+  MaxBreadBatch = 16
+
 proc stockBread*(task: var BotTask, view: ActorView): bool =
-  ## Keep up to eight existing loaves. Fresh baking goes to the shared shelf.
+  ## Keep up to eight existing loaves. Fresh baking goes to the shared shelf up to one full stack.
   # Stock the actual Food aisle first. A carried stack cannot feed a visitor.
   var
     sharedBread = 0
@@ -39,9 +43,9 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     if c.transferSpace("bread") > room:
       room = c.transferSpace("bread")
       shelf = some(c.pos)
-  if sharedBread < 16 and shelf.isSome and "bread" notin task.upkeepStashSkipped:
+  if sharedBread < SharedBreadTarget and shelf.isSome and "bread" notin task.upkeepStashSkipped:
     let
-      needed = min(room, 16 - sharedBread)
+      needed = min(room, SharedBreadTarget - sharedBread)
       keep = if task.upkeepBreadChecked: task.breadBefore else: 8
       spare = view.countCarried("bread") - keep
     if spare > 0:
@@ -57,7 +61,7 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     if not task.upkeepBreadChecked and wheat >= 15:
       task.upkeepBreadChecked = true
       task.breadBefore = view.countCarried("bread")
-      let loaves = min(needed, (wheat - 12) div 3)
+      let loaves = min(min(needed, MaxBreadBatch), (wheat - 12) div 3)
       if loaves <= 0: return false
       var missing = max(0, loaves * 3 - view.countCarried("wheat"))
       task.withdrawQueue.setLen(0)
