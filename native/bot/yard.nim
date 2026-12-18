@@ -257,17 +257,28 @@ proc auditRemnants*(task: var BotTask) =
       faultPts.add p
   let track = task.railAudit()
   if track.len > 0: faults.add track
+  if task.buildingKind in ["audit", "breach"]:
+    let
+      c = task.tidyCenter
+      r = task.tidyRadius
+      leaks = findBuildingEnclosureLeaks(task.tidyBlocks, task.tidyLight,
+        c.x - r, c.x + r, c.y - 4, c.y + 6, c.z - r, c.z + r)
+    for lk in leaks:
+      faults.add lk.formatBuildingLeak()
+      primaryPts.add lk.pos
   if task.buildingKind == "breach":
     let
       c = task.tidyCenter
       r = task.tidyRadius
-      rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 4, c.y + 4, c.z - r, c.z + r, c)
+      rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 4, c.y + 4,
+        c.z - r, c.z + r, c, task.mineHull, task.tidyLight)
       msg = rep.formatBreach()
     if msg.len > 0:
       faults.add msg
       primaryPts.add rep.breachPos
     if task.mineHull.isSome:
-      let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(), @[], c.y - 1)
+      let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(),
+        task.protectedBuildings, c.y - 1)
       if obsolete.len > 0:
         let p = obsolete[0]
         faults.add &"obsolete interior wall ({obsolete.len} cols) at {p.x},{p.y},{p.z}"
@@ -314,8 +325,13 @@ proc auditRemnants*(task: var BotTask) =
   task.visualLabel = if task.buildingKind.len > 0: task.buildingKind else: "audit"
   task.finished = true
   task.ok = faults.len == 0
-  task.message = if task.ok: "No isolated masonry, unsupported portal bars or track faults found in this survey."
-    else: faults.join("; ")
+  task.message = if task.ok:
+    if task.buildingKind == "breach":
+      "No mob breaches, building enclosure leaks, isolated masonry, unsupported portal bars or track faults found in this breach audit."
+    else:
+      "No isolated masonry, unsupported portal bars or track faults found in this survey."
+  else:
+    faults.join("; ")
 
 proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
   ## Missing light is never evidence that a cavity is safe to close.

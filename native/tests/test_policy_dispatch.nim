@@ -61,6 +61,7 @@ chat = {
   reply = function(to, msg) rec("chat.reply", to, msg) end
 }
 say = function(msg) rec("say", msg) end
+reply = function(...) rec("reply", ...) end
 whisper = function(to, msg) rec("whisper", to, msg) end
 
 world = {
@@ -94,6 +95,9 @@ bot = {
   recover_death = function() rec("recover_death") end,
   base_upkeep = function() rec("base_upkeep") end,
   light_base = function(radius) rec("light_base", radius) end,
+  tidy_base = function(...) rec("tidy_base", ...) end,
+  tend_crops = function() rec("tend_crops") end,
+  breed_animals = function(...) rec("breed_animals", ...) end,
   sleep_bed = function() rec("sleep_bed") end,
   build_near = function(...) rec("build_near", ...) end,
   build = function(kind, a, b, c) rec("build", kind, a, b, c) end,
@@ -624,29 +628,135 @@ do
   me.y, me.inWater = 20, false
   on_chat(7, "Monofuel", "Where are you?", "turn-chat-2", "Monofuel", "Monofuel")
   assert(capturedHint:find("UNDERGROUND / IN A CAVE", 1, true), "#80 missing underground note: " .. capturedHint)
-  -- #92: Live BaseAudit defects surface in on_chat & idle context, lock out autonomous builds when tidy_base is feasible, and clear when clean.
+  -- #92: Live BaseAudit defects surface in on_chat & idle context, unconditionally lock out autonomous builds
+  -- (even when repair is on cooldown or missing supplies), resist partial/unrelated clean scans, block fallback
+  -- builds, preserve human orders, and cleanly resume building once authoritative verification passes.
   on_task_done("tkTidyBase", false, "1-block crawl mob breach at 14,70,-14; masonry hole at -1,66,22")
   local bd = memory.get("base_defects")
   assert(type(bd) == "table" and bd.count == 2, "#92 expected 2 recorded base_defects")
   on_chat(7, "Monofuel", "How is the base?", "turn-chat-3", "Monofuel", "Monofuel")
   assert(capturedHint:find("Active base defects (2):", 1, true), "#92 missing defect telemetry in on_chat: " .. capturedHint)
-  local sawDefectInIdle, sawBuildLocked = false, false
+  local sawDefectInIdle, sawBuildLocked, sawCooldownLocked = false, false, false
   local oldPilot2 = pilotGoal
   local oldCount2 = bot.count
   local oldOnG = me.onGround
   local oldMX, oldMY, oldMZ = me.x, me.y, me.z
+  local oldTidy = bot.tidy_base
+  local tidyCalls = {}
+  bot.tidy_base = function(r, mode) tidyCalls[#tidyCalls + 1] = { r = r, mode = mode } end
   me.x, me.y, me.z, me.onGround = 0, 71, 10, true
+  memory.set("passion_project", { name = "Beacon", kind = "monument", stage = "build" })
   bot.count = function(id) return (id == "dirt" and 16) or (id == "cobblestone" and 200) or (id == "*_log" and 64) or (id == "*_planks" and 64) or 0 end
   pilotGoal = function(key, goal, context, offered, actor)
     sawDefectInIdle = context:find("Active base defects (2):", 1, true) ~= nil
-    sawBuildLocked = (offered.tidy_base ~= nil) and (offered.build_building == nil) and (offered.start_project == nil)
+    sawBuildLocked = (offered.tidy_base ~= nil) and (offered.build_building == nil)
+      and (offered.start_project == nil) and (offered.advance_project == nil)
     return true
   end
   startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
   assert(sawDefectInIdle, "#92 missing defect telemetry in idle context")
-  assert(sawBuildLocked, "#92 build_building/start_project must be locked out while defects > 0 and tidy_base is feasible")
+  assert(sawBuildLocked, "#92 build_building/start_project/advance_project must be locked out while defects > 0")
+
+  -- #92 Gap 1: Cooldown / unavailable repair (no dirt, no torches, tidy_base & light_base on cooldown)
+  -- MUST STILL lock out autonomous build_building, start_project, and advance_project!
+  tick = tick + 500
+  local icfg = memory.get("idle")
+  icfg.failedUntil = { tidy_base = tick + 2000, light_base = tick + 2000 }
+  memory.set("idle", icfg)
+  bot.count = function(id) return (id == "cobblestone" and 200) or (id == "*_log" and 64) or (id == "*_planks" and 64) or 0 end
+  pilotGoal = function(key, goal, context, offered, actor)
+    sawCooldownLocked = (offered.tidy_base == nil) and (offered.light_base == nil)
+      and (offered.build_building == nil) and (offered.start_project == nil) and (offered.advance_project == nil)
+    return true
+  end
+  startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
+  assert(sawCooldownLocked, "#92 new builds/projects must stay locked out even when tidy_base & light_base are on cooldown/unavailable")
+
+  -- #92 Fallback dispatch (useLlm=false): when repair is on cooldown/unavailable, fallback NEVER dispatches
+  -- build_building / start_project / advance_project!
+  _TEST_CLEAR()
+  tidyCalls = {}
+  icfg.useLlm = false
+  memory.set("idle", icfg)
+  startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
+  for _, e in ipairs(_TEST_RECORDED) do
+    assert(e.fn ~= "build" and e.fn ~= "build_near",
+      "#92 fallback must not dispatch new builds during cooldown lockout, got " .. tostring(e.fn))
+  end
+
+  -- #92 Fallback dispatch when repair IS ready: prefers tidy_base(mode="breach") over new builds!
+  _TEST_CLEAR()
+  tidyCalls = {}
+  icfg.failedUntil = {}
+  icfg.lastRun = {}
+  memory.set("idle", icfg)
+  startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
+  assert(#tidyCalls >= 1 and tidyCalls[#tidyCalls].mode == "breach",
+    "#92 fallback should prefer tidy_base(breach) for unresolved breach")
+
+  -- #92 on_goal guard: LLM hallucinating build_building while defects active must be rejected and fall back safely!
+  _TEST_CLEAR()
+  tidyCalls = {}
+  icfg.useLlm = true
+  icfg.lastRun = {}
+  memory.set("idle", icfg)
+  idleDecisionKey = "agent:idle:test92"
+  on_goal("agent:idle:test92", "build_building", { building = "watchtower" })
+  for _, e in ipairs(_TEST_RECORDED) do
+    assert(e.fn ~= "build" and e.fn ~= "build_near",
+      "#92 on_goal must not start build_building while base_defects remain active")
+  end
+  assert(#tidyCalls >= 1 and tidyCalls[#tidyCalls].mode == "breach",
+    "#92 on_goal fallback should dispatch tidy_base(breach)")
+
+  -- #92 Gap 2: Partial "No shallow", surface bank fills, yard pit clean, and unrelated narrow "audit" scan
+  -- MUST NEVER clear an unresolved mob breach!
+  on_task_done("tkTidyBase", true, "No shallow pits found.")
+  assert((memory.get("base_defects") or {}).count == 2, "#92 partial 'No shallow' must NOT clear unresolved defects")
+  on_task_done("tkTidyBase", true, "No enclosed pits identified in the surveyed yard.")
+  assert((memory.get("base_defects") or {}).count == 2, "#92 yard pit clean scan must NOT clear unresolved breach/masonry")
+  on_task_done("tkTidyBase", true, "Verified 0 bank fills within reach. 0 pending.")
+  assert((memory.get("base_defects") or {}).count == 2, "#92 surface bank fill must NOT clear unresolved breach/masonry")
   on_task_done("tkTidyBase", true, "No isolated masonry, unsupported portal bars or track faults found in this survey.")
-  assert((memory.get("base_defects") or {}).count == 0, "#92 clean audit must reset base_defects count to 0")
+  assert((memory.get("base_defects") or {}).count == 1, "#92 narrow masonry audit clears masonry only, leaving unresolved breach active")
+
+  -- #92 Human orders MUST remain completely unblocked even while autonomous builds are locked out!
+  _TEST_CLEAR()
+  on_agent_action("turn-test", "build_building", { building = "large_house" })
+  local sawHumanBuild = false
+  for _, e in ipairs(_TEST_RECORDED) do
+    if e.fn == "build" and e.args[1] == "large_house" then sawHumanBuild = true end
+  end
+  assert(sawHumanBuild, "#92 human build order must bypass autonomous lockout")
+  humanRequestedTask = false
+  actionInFlight = false
+
+  -- #92 Valid repair resumption: authoritative clean breach audit clears breach and unlocks autonomous building!
+  on_task_done("tkTidyBase", true, "No mob breaches, building enclosure leaks, isolated masonry, unsupported portal bars or track faults found in this breach audit.")
+  assert((memory.get("base_defects") or {}).count == 0, "#92 authoritative clean breach audit must reset base_defects count to 0")
+  tick = tick + 500
+  local sawResumed = false
+  memory.set("passion_project", nil)
+  memory.set("base_milestones", {})
+  pilotGoal = function(key, goal, context, offered, actor)
+    sawResumed = (offered.build_building ~= nil)
+    return true
+  end
+  startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
+  assert(sawResumed, "#92 build_building must resume cleanly once base_defects are genuinely resolved")
+
+  -- #92 Yard + dark cavity defects require matching light_base + full yard verification before clearing!
+  on_task_done("tkTidyBase", false, "Verified 1 fills. 2 pending, 1 dark and 1 open or protected depressions deferred.")
+  local bdYard = memory.get("base_defects")
+  assert(type(bdYard) == "table" and bdYard.count == 2, "#92 yard+dark failure should record both yard and lighting defects")
+  on_task_done("tkLightBase", true, "Verified 1/1 torch placements.")
+  assert((memory.get("base_defects") or {}).count == 1, "#92 light_base clears lighting only while yard remains unresolved")
+  on_task_done("tkTidyBase", true, "No shallow pits found.")
+  assert((memory.get("base_defects") or {}).count == 1, "#92 partial 'No shallow' must NOT clear unresolved yard defect")
+  on_task_done("tkTidyBase", true, "Verified 2 fill blocks. 0 planned blocks remain.")
+  assert((memory.get("base_defects") or {}).count == 0, "#92 full yard verification with 0 remaining clears yard defect")
+
+  bot.tidy_base = oldTidy
   pilotGoal, bot.count, me.onGround = oldPilot2, oldCount2, oldOnG
   me.x, me.y, me.z = oldMX, oldMY, oldMZ
   me.y, me.inWater = oldY, oldWater

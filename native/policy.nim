@@ -830,6 +830,9 @@ proc runFolk(folk: Folk, playerCount: int) =
     if luaDir.len > 0:
       let luaSig = if activeBundle.isSome: $hash(activeBundle.get()[lfPolicy]) else: ""
       emitVisualAudit(folk, folk.task, luaDir.parentDir, luaSig, doneOk, doneMsg)
+    if doneOk and folk.task.kind == tkBuild and not folk.lastView.nonOverworld:
+      folk.saveBuildingFootprint(folk.task.buildingKind, folk.task.origin,
+        folk.task.blueprint.width, folk.task.blueprint.depth)
     if folk.task.kind == tkCombat:
       folk.lastCombatEndTick = tickNow
     if folk.task.kind in [tkCombat, tkExtinguish, tkSalvageDrops] and folk.hasSuspendedTask:

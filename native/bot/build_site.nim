@@ -141,6 +141,26 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
 
         let slope = maxGround - minGround
         if slope > maxSlope: continue
+        # #97: Wall-aware site selection — reject buildings straddling the base outer hull or
+        # placed 0..3 blocks outside it (which creates hostile-mob siege ramps against walls),
+        # and prefer clean interior footprints when an exact base hull is known.
+        var hullBonus = 0.0
+        if task.mineHull.isSome and baseBp.name notin ["fortress_wall", "perimeter_wall", "fishing_pier"]:
+          let h = task.mineHull.get()
+          let bx0 = ox
+          let bx1 = ox + w - 1
+          let bz0 = oz
+          let bz1 = oz + d - 1
+          let strictlyInside = bx0 >= h.minX + 1 and bx1 <= h.maxX - 1 and
+            bz0 >= h.minZ + 1 and bz1 <= h.maxZ - 1
+          if strictlyInside:
+            hullBonus = -40.0
+          else:
+            let dxOut = max(0, max(h.minX - bx1, bx0 - h.maxX))
+            let dzOut = max(0, max(h.minZ - bz1, bz0 - h.maxZ))
+            let outerClearance = max(dxOut, dzOut)
+            if outerClearance < 4:
+              continue
         let originY = maxGround + 1
         let cx = ox.float64 + w.float64 * 0.5
         let cz = oz.float64 + d.float64 * 0.5
@@ -216,7 +236,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
           let faceDot = (toHomeX / toLen) * ed.dx.float64 + (toHomeZ / toLen) * ed.dz.float64
           let faceBonus = if roadBonus < 0.0: 0.0 else: -faceDot * 12.0
 
-          let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus
+          let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus + hullBonus
           if score < bestScore:
             bestScore = score
             bestOrigin = (ox, originY, oz)

@@ -1,7 +1,7 @@
 ## Carry observed mine access between jobs in the companion's existing world memory.
 
 import
-  std/[json, options],
+  std/[json, options, strutils],
   ../bot/[mine_routes, types],
   ./[actors, memory_store]
 
@@ -99,10 +99,70 @@ proc saveFarmBed*(folk: Folk, center: BlockPos) =
   folk.memory = candidate
   folk.memoryDirty = true
 
+proc observedBuildings*(folk: Folk): seq[BlockPos] =
+  ## Read recorded building footprint coordinates from shared basePlan (#91).
+  if folk.memory.isNil: return
+  let rows = folk.memory{"basePlan", "buildings"}
+  if rows.isNil or rows.kind != JArray: return
+  for entry in rows:
+    if entry.kind != JObject: continue
+    let x = entry{"x"}.getInt(low(int))
+    let y = entry{"y"}.getInt(low(int))
+    let z = entry{"z"}.getInt(low(int))
+    if x == low(int) or y == low(int) or z == low(int): continue
+    let w = max(1, entry{"w"}.getInt(1))
+    let d = max(1, entry{"d"}.getInt(1))
+    result.add (x, y, z)
+    result.add (x + w - 1, y, z + d - 1)
+    result.add (x + w div 2, y, z + d div 2)
+
+proc saveBuildingFootprint*(folk: Folk, kind: string, origin: BlockPos, width, depth: int) =
+  ## Persist verified completed building footprints in shared basePlan (#91) and extend exact hull.
+  if folk.memory.isNil or folk.memory.kind != JObject or kind.len == 0: return
+  if kind in ["fortress_wall", "perimeter_wall"] or kind.startsWith("ascii:"): return
+  let w = max(1, width)
+  let d = max(1, depth)
+  let candidate = folk.memory.copy()
+  if not candidate.hasKey("basePlan"): candidate["basePlan"] = newJObject()
+  if candidate["basePlan"].kind != JObject: return
+  let plan = candidate["basePlan"]
+  if not plan.hasKey("buildings") or plan["buildings"].kind != JArray:
+    plan["buildings"] = newJArray()
+  var arr = plan["buildings"]
+  for entry in arr:
+    if entry.kind == JObject and entry{"kind"}.getStr() == kind and
+        entry{"x"}.getInt(low(int)) == origin.x and
+        entry{"y"}.getInt(low(int)) == origin.y and
+        entry{"z"}.getInt(low(int)) == origin.z:
+      return
+  arr.add %*{"kind": kind, "x": origin.x, "y": origin.y, "z": origin.z, "w": w, "d": d}
+  while arr.len > 32:
+    arr.elems.delete(0)
+  let curExact = folk.observedExactHull()
+  if curExact.isSome:
+    var ex = curExact.get()
+    ex.minX = min(ex.minX, origin.x)
+    ex.maxX = max(ex.maxX, origin.x + w - 1)
+    ex.minZ = min(ex.minZ, origin.z)
+    ex.maxZ = max(ex.maxZ, origin.z + d - 1)
+    plan["doorHull"] = %*[ex.minX, ex.minZ, ex.maxX, ex.maxZ]
+    plan["hull"] = %*[ex.minX - BuildingDepth, ex.minZ - BuildingDepth,
+      ex.maxX + BuildingDepth, ex.maxZ + BuildingDepth]
+  if ($candidate).len > MaxMemoryBytes: return
+  folk.memory = candidate
+  folk.memoryDirty = true
+
 proc loadMinePlan*(folk: Folk) =
   ## Restore the protected surface and last observed exit without trusting it as a clear path.
-  if folk.task.kind == tkTidyBase and not folk.lastView.nonOverworld and folk.task.mineHull.isNone:
-    folk.task.mineHull = folk.observedExactHull()
+  if folk.task.kind == tkTidyBase and not folk.lastView.nonOverworld:
+    if folk.task.mineHull.isNone:
+      folk.task.mineHull = folk.observedExactHull()
+    if folk.task.protectedBuildings.len == 0:
+      folk.task.protectedBuildings = folk.observedBuildings()
+    return
+  if folk.task.kind == tkBuild and not folk.lastView.nonOverworld:
+    if folk.task.mineHull.isNone:
+      folk.task.mineHull = folk.observedExactHull()
     return
   if folk.task.kind notin {tkMineResource,tkEscapePit} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
   folk.task.minePlanLoaded = true

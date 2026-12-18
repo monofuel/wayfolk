@@ -1,14 +1,16 @@
-## Deterministic exterior-to-interior hostile-mob breach flood-fill (#98).
+## Deterministic exterior-to-interior hostile-mob breach flood-fill (#98)
+## and closed-loop 3D building enclosure/doorway/lighting audit (#85).
 ## Evaluates surveyed perimeter volumes under vanilla hostile-mob movement rules:
 ## step up <= 1 block, drop any solid height, closed doors/gates/fences/walls solid,
 ## plus a separate 1-block crawl check for baby zombies and spiders.
 
 import
-  std/[deques, sets, strformat, strutils, tables],
+  std/[deques, options, sets, strformat, strutils, tables],
   ./types
 
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+  Dirs3D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
 
 type
   BreachKind* = enum
@@ -22,6 +24,17 @@ type
     breachPos*: BlockPos
     pathLen*: int
     wallBlocks*: int
+
+  BuildingLeakKind* = enum
+    blkEnclosureLeak
+    blkMissingDoorway
+    blkDarkInterior
+
+  BuildingLeak* = object
+    kind*: BuildingLeakKind
+    pos*: BlockPos
+    anchor*: BlockPos
+    anchorBlock*: string
 
 proc isPassableMob(name: string): bool =
   ## Non-solid blocks a hostile mob can occupy (closed doors/gates/fences/walls are solid).
@@ -47,6 +60,33 @@ proc isWallMaterial(name: string): bool =
     "deepslate_bricks", "polished_deepslate", "bricks"] or
     name.endsWith("_wall") or name.endsWith("_fence") or name.endsWith("_fence_gate")
 
+proc isInteriorSettlementMarker(name: string): bool =
+  ## Built roads, buildings, stations, walls, or torches proving a tile is active settlement.
+  if name.len == 0: return false
+  isWallMaterial(name) or name.endsWith("_planks") or name.endsWith("_slab") or
+    name.endsWith("_stairs") or name.endsWith("_door") or name.endsWith("_bed") or
+    name in ["dirt_path", "torch", "wall_torch", "chest", "trapped_chest", "barrel",
+      "furnace", "blast_furnace", "smoker", "crafting_table", "enchanting_table",
+      "bookshelf", "farmland", "rail", "powered_rail"]
+
+proc isInteriorCourtyardSeed(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
+    p: BlockPos, hull: Option[BaseHull]): bool =
+  ## Suppress survey-box edge seeds ONLY when strictly inside the observed exact base hull
+  ## AND backed by active lit/built interior settlement evidence. Never skips outside-hull
+  ## edges or unlit wilderness/shoreline approaches inside an L-shaped hull bounding box.
+  if hull.isNone: return false
+  let h = hull.get()
+  if p.x <= h.minX or p.x >= h.maxX or p.z <= h.minZ or p.z >= h.maxZ:
+    return false
+  if light.getOrDefault(p, 0) >= 8:
+    return true
+  for dx in -2..2:
+    for dz in -2..2:
+      for dy in -1..2:
+        if isInteriorSettlementMarker(blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz))):
+          return true
+  false
+
 proc canStandMob(blocks: Table[BlockPos, string], p: BlockPos, height: int): bool =
   if not isSolidSupport(blocks.getOrDefault((p.x, p.y - 1, p.z))): return false
   for dy in 0 ..< height:
@@ -64,19 +104,22 @@ proc findStandY(blocks: Table[BlockPos, string], x, z, fromY, yMin, yMax, height
         return y
   -9999
 
-proc runMobBfs(blocks: Table[BlockPos, string], x0, x1, y0, y1, z0, z1: int,
-    center: BlockPos, height: int): tuple[reached: bool, breach: BlockPos, dist: int] =
+proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
+    x0, x1, y0, y1, z0, z1: int, center: BlockPos, height: int,
+    hull: Option[BaseHull]): tuple[reached: bool, breach: BlockPos, dist: int] =
   var
     q = initDeque[BlockPos]()
     parent: Table[BlockPos, BlockPos]
     visited: HashSet[BlockPos]
-  # Seed all valid standing positions along the outer perimeter ring.
+  # Seed all valid exterior standing positions along the outer perimeter ring.
   for x in x0..x1:
     for z in z0..z1:
       if x != x0 and x != x1 and z != z0 and z != z1: continue
       for y in y0..y1:
         let p: BlockPos = (x, y, z)
-        if p notin visited and canStandMob(blocks, p, height):
+        if p notin visited and canStandMob(blocks, p, height) and
+            not isWallMaterial(blocks.getOrDefault((p.x, p.y - 1, p.z))) and
+            not isInteriorCourtyardSeed(blocks, light, p, hull):
           visited.incl p
           q.addLast p
   while q.len > 0:
@@ -111,16 +154,17 @@ proc runMobBfs(blocks: Table[BlockPos, string], x0, x1, y0, y1, z0, z1: int,
   (false, (0, 0, 0), 0)
 
 proc findMobBreaches*(blocks: Table[BlockPos, string], x0, x1, y0, y1, z0, z1: int,
-    center: BlockPos): BreachReport =
+    center: BlockPos, hull = none(BaseHull),
+    light = initTable[BlockPos, int]()): BreachReport =
   ## Run standard (2-high) and baby-zombie/spider (1-high) exterior-to-interior mob BFS.
   for p, name in blocks:
     if p.x in x0..x1 and p.y in y0..y1 and p.z in z0..z1 and isWallMaterial(name):
       inc result.wallBlocks
-  let walk = runMobBfs(blocks, x0, x1, y0, y1, z0, z1, center, 2)
+  let walk = runMobBfs(blocks, light, x0, x1, y0, y1, z0, z1, center, 2, hull)
   if walk.reached:
     return BreachReport(breached: true, kind: bkWalk, breachPos: walk.breach,
       pathLen: walk.dist, wallBlocks: result.wallBlocks)
-  let crawl = runMobBfs(blocks, x0, x1, y0, y1, z0, z1, center, 1)
+  let crawl = runMobBfs(blocks, light, x0, x1, y0, y1, z0, z1, center, 1, hull)
   if crawl.reached:
     return BreachReport(breached: true, kind: bkCrawl, breachPos: crawl.breach,
       pathLen: crawl.dist, wallBlocks: result.wallBlocks)
@@ -129,3 +173,129 @@ proc formatBreach*(r: BreachReport): string =
   if not r.breached: return ""
   let tag = if r.kind == bkCrawl: "1-block crawl mob breach" else: "mob breach"
   &"{tag} at {r.breachPos.x},{r.breachPos.y},{r.breachPos.z} (path {r.pathLen} steps)"
+
+proc isEnclosureBarrier(name: string): bool =
+  ## Solid wall, roof, floor, window, fence, door, or gate that bounds an enclosed room (#85).
+  if name.len == 0: return false
+  not isPassableMob(name)
+
+proc isStructureShellBlock(name: string): bool =
+  ## Structural wall/roof material distinguishing an indoor room from an outdoor roadside chest.
+  isWallMaterial(name) or name.endsWith("_planks") or name.endsWith("_log") or
+    name.endsWith("_wood") or name.endsWith("_glass") or name == "glass" or
+    name == "glass_pane" or name.endsWith("_glass_pane") or name == "bookshelf"
+
+proc isEnclosureAnchor(blocks: Table[BlockPos, string], p: BlockPos, name: string): bool =
+  ## Identify indoor room anchors: enchanting tables and beds always require shelter;
+  ## chests/furnaces/crafting tables qualify when flanked by at least 2 nearby building blocks.
+  if not isSolidSupport(blocks.getOrDefault((p.x, p.y - 1, p.z))):
+    return false
+  if name == "enchanting_table" or name.endsWith("_bed"):
+    return true
+  if name notin ["chest", "trapped_chest", "furnace", "blast_furnace", "smoker", "crafting_table"]:
+    return false
+  var wallHits = 0
+  for dx in -2..2:
+    for dz in -2..2:
+      if dx == 0 and dz == 0: continue
+      for dy in 0..2:
+        if isStructureShellBlock(blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz))):
+          inc wallHits
+          if wallHits >= 3: return true
+  false
+
+proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
+    x0, x1, y0, y1, z0, z1: int): seq[BuildingLeak] =
+  ## Closed-loop 3D BFS from indoor station/bed anchors (#85).
+  ## Detects missing walls/roof leaks to exterior/sky, missing doorways, and dark (<8) floors.
+  var anchors: seq[BlockPos]
+  for p, name in blocks:
+    if p.x in (x0 + 1)..(x1 - 1) and p.y in (y0 + 1)..(y1 - 2) and p.z in (z0 + 1)..(z1 - 1):
+      if isEnclosureAnchor(blocks, p, name):
+        anchors.add p
+  var checkedAir: HashSet[BlockPos]
+  for anchor in anchors:
+    # Seed BFS from open air cell directly above or cardinally adjacent to the anchor.
+    var seed = none(BlockPos)
+    for raw in [(anchor.x, anchor.y + 1, anchor.z),
+        (anchor.x + 1, anchor.y, anchor.z), (anchor.x - 1, anchor.y, anchor.z),
+        (anchor.x, anchor.y, anchor.z + 1), (anchor.x, anchor.y, anchor.z - 1)]:
+      let cand: BlockPos = raw
+      if cand.x in x0..x1 and cand.y in y0..y1 and cand.z in z0..z1 and
+          not isEnclosureBarrier(blocks.getOrDefault(cand)):
+        seed = some(cand)
+        break
+    if seed.isNone: continue
+    let start = seed.get()
+    if start in checkedAir: continue
+
+    let
+      bx0 = max(x0, anchor.x - 10)
+      bx1 = min(x1, anchor.x + 10)
+      by0 = max(y0, anchor.y)
+      by1 = min(y1, anchor.y + 5)
+      bz0 = max(z0, anchor.z - 10)
+      bz1 = min(z1, anchor.z + 10)
+    var
+      q = initDeque[BlockPos]()
+      visited: HashSet[BlockPos]
+      leaked = false
+      leakPos = start
+      hasDoor = false
+      darkPos = none(BlockPos)
+    visited.incl start
+    q.addLast start
+    while q.len > 0:
+      let cur = q.popFirst()
+      if cur.x == x0 or cur.x == x1 or cur.z == z0 or cur.z == z1 or cur.y >= by1:
+        # Escaping to outer survey edge or rising 5+ blocks without hitting a roof => open/unroofed leak.
+        if cur.y >= by1:
+          var hasRoofAbove = false
+          for ry in cur.y .. y1:
+            if isEnclosureBarrier(blocks.getOrDefault((cur.x, ry, cur.z))):
+              hasRoofAbove = true
+              break
+          if not hasRoofAbove:
+            leaked = true
+            leakPos = cur
+            break
+        else:
+          leaked = true
+          leakPos = cur
+          break
+      if light.len > 0 and cur.y == anchor.y and
+          isSolidSupport(blocks.getOrDefault((cur.x, cur.y - 1, cur.z))):
+        if light.hasKey(cur) and light[cur] < 8 and darkPos.isNone:
+          darkPos = some(cur)
+      for (dx, dy, dz) in Dirs3D:
+        let nxt: BlockPos = (cur.x + dx, cur.y + dy, cur.z + dz)
+        if nxt.x notin bx0..bx1 or nxt.y notin by0..by1 or nxt.z notin bz0..bz1:
+          continue
+        let nb = blocks.getOrDefault(nxt)
+        if nb.endsWith("_door") or nb.endsWith("_fence_gate"):
+          hasDoor = true
+          continue
+        if isEnclosureBarrier(nb):
+          continue
+        if nxt notin visited:
+          visited.incl nxt
+          q.addLast nxt
+    for v in visited:
+      checkedAir.incl v
+    let ab = blocks.getOrDefault(anchor)
+    if leaked:
+      result.add BuildingLeak(kind: blkEnclosureLeak, pos: leakPos, anchor: anchor, anchorBlock: ab)
+    else:
+      if not hasDoor:
+        result.add BuildingLeak(kind: blkMissingDoorway, pos: anchor, anchor: anchor, anchorBlock: ab)
+      if darkPos.isSome:
+        result.add BuildingLeak(kind: blkDarkInterior, pos: darkPos.get(), anchor: anchor, anchorBlock: ab)
+
+proc formatBuildingLeak*(leak: BuildingLeak): string =
+  case leak.kind
+  of blkEnclosureLeak:
+    &"building enclosure leak at {leak.pos.x},{leak.pos.y},{leak.pos.z} (near {leak.anchorBlock} {leak.anchor.x},{leak.anchor.y},{leak.anchor.z})"
+  of blkMissingDoorway:
+    &"missing doorway at {leak.pos.x},{leak.pos.y},{leak.pos.z} ({leak.anchorBlock})"
+  of blkDarkInterior:
+    &"dark building interior at {leak.pos.x},{leak.pos.y},{leak.pos.z} (near {leak.anchorBlock})"

@@ -693,9 +693,97 @@ local function idleBuildReady(kind, stone, logs, planks)
   return true
 end
 
+local function getBaseDefectsState()
+  local bd = memory.get("base_defects")
+  if type(bd) ~= "table" then return { count = 0, summary = "", byKind = {} } end
+  local byKind = {}
+  if type(bd.byKind) == "table" then
+    for k, v in pairs(bd.byKind) do
+      if type(v) == "table" and (tonumber(v.count) or 0) > 0 then
+        byKind[k] = { count = tonumber(v.count) or 1, summary = tostring(v.summary or ""), updatedAt = v.updatedAt or bd.updatedAt or tick }
+      end
+    end
+  elseif (tonumber(bd.count) or 0) > 0 then
+    -- Preserve legacy flat base_defects records until an authoritative full breach audit clears them.
+    byKind.other = { count = tonumber(bd.count) or 1, summary = tostring(bd.summary or "audit issues"), updatedAt = bd.updatedAt or tick }
+  end
+  local total = 0
+  local parts = {}
+  local order = { "breach", "enclosure", "lighting", "masonry", "yard", "nav", "other" }
+  for _, k in ipairs(order) do
+    local entry = byKind[k]
+    if entry and (entry.count or 0) > 0 then
+      total = total + entry.count
+      if entry.summary and entry.summary ~= "" then
+        parts[#parts + 1] = entry.summary
+      end
+    end
+  end
+  return { count = total, summary = table.concat(parts, "; "):sub(1, 220), updatedAt = bd.updatedAt or tick, byKind = byKind }
+end
+
+local function hasActiveBaseDefects()
+  return (getBaseDefectsState().count or 0) > 0
+end
+
+local function saveBaseDefectsState(byKind, nowTick)
+  local total = 0
+  local parts = {}
+  local clean = {}
+  local order = { "breach", "enclosure", "lighting", "masonry", "yard", "nav", "other" }
+  for _, k in ipairs(order) do
+    local entry = byKind[k]
+    if type(entry) == "table" and (tonumber(entry.count) or 0) > 0 then
+      clean[k] = { count = tonumber(entry.count) or 1, summary = tostring(entry.summary or ""):sub(1, 140), updatedAt = entry.updatedAt or nowTick }
+      total = total + clean[k].count
+      if clean[k].summary ~= "" then
+        parts[#parts + 1] = clean[k].summary
+      end
+    end
+  end
+  memory.set("base_defects", {
+    count = total,
+    summary = table.concat(parts, "; "):sub(1, 220),
+    updatedAt = nowTick,
+    byKind = clean
+  })
+end
+
+local function clearBaseDefectKinds(kinds, nowTick)
+  local st = getBaseDefectsState()
+  local changed = false
+  for _, k in ipairs(kinds) do
+    if st.byKind[k] ~= nil then
+      st.byKind[k] = nil
+      changed = true
+    end
+  end
+  if changed or (st.count == 0 and memory.get("base_defects") ~= nil) then
+    saveBaseDefectsState(st.byKind, nowTick)
+  end
+end
+
+local function preferredDefectTidyMode(byKind)
+  if type(byKind) ~= "table" then return "surface" end
+  if byKind.yard and (byKind.yard.count or 0) > 0 then return "yard" end
+  if (byKind.breach and (byKind.breach.count or 0) > 0)
+      or (byKind.enclosure and (byKind.enclosure.count or 0) > 0)
+      or (byKind.masonry and (byKind.masonry.count or 0) > 0)
+      or (byKind.other and (byKind.other.count or 0) > 0) then
+    return "breach"
+  end
+  return "surface"
+end
+
 local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
+  -- #92: Autonomous new builds and landmark projects remain locked out while base defects are unresolved.
+  -- Human orders use on_agent_action / tryQuickVrCommand and are never blocked here.
+  if hasActiveBaseDefects() and (choice == "build_building" or choice == "start_project" or choice == "advance_project") then
+    log("idle: blocked " .. tostring(choice) .. " while base_defects remain unresolved")
+    return false
+  end
   if not choice or choice == "" or choice == "rest" then
     recordIdleChoice("rest")
     idleLastActivityTick = tick
@@ -735,7 +823,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
     bot.base_upkeep()
     started = true
   elseif choice == "tidy_base" then
-    bot.tidy_base(12, "surface")
+    local mode = tostring(args.mode or "")
+    if mode == "" then
+      mode = preferredDefectTidyMode(getBaseDefectsState().byKind)
+    end
+    bot.tidy_base(12, mode)
     started = true
   elseif choice == "light_base" then
     bot.light_base(args.count or 14)
@@ -1035,14 +1127,39 @@ local function pickFallbackIdle(stock)
   end
 
   local isNight = me.canSleepNow and not me.nonOverworld
+  local defectState = getBaseDefectsState()
+  local hasDefects = (defectState.count or 0) > 0
   if isNight then
     -- Stay safely inside/near base during Overworld night/storms instead of wandering out into mobs.
     if ready("base_upkeep", 7200) then return "base_upkeep", {} end
     return "rest", {}
   end
 
+  -- #92: When base defects are active, prefer feasible repair first and NEVER fall through
+  -- to new autonomous builds/projects (even when repair is on cooldown or missing supplies).
+  if hasDefects then
+    local bk = defectState.byKind or {}
+    local home = cfg.home
+    local nearHome = home and home.x and home.z and home.y and me.onGround
+      and math.abs((me.y or home.y) - home.y) < 1.1
+      and (me.x - home.x)^2 + (me.z - home.z)^2 <= 24^2
+    local wantsAudit = (bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil)
+    if bk.yard and nearHome and bot.count("dirt") > 0 and ready("tidy_base", 400) then
+      return "tidy_base", { mode = "yard" }
+    end
+    if bk.lighting and bot.count("torch") > 0 and ready("light_base", 1200) then
+      return "light_base", { count = 14 }
+    end
+    if wantsAudit and nearHome and ready("tidy_base", 400) then
+      return "tidy_base", { mode = "breach" }
+    end
+    if bk.yard and bot.count("dirt") == 0 and (stock.dirt or 0) > 0 and ready("base_upkeep", 1200) then
+      return "base_upkeep", {}
+    end
+  end
+
   local activeProj = memory.get("passion_project")
-  if cfg.mood ~= "chill" and type(activeProj) == "table" and activeProj.kind and ready("advance_project", 1200) then
+  if (not hasDefects) and cfg.mood ~= "chill" and type(activeProj) == "table" and activeProj.kind and ready("advance_project", 1200) then
     return "advance_project", {}
   end
 
@@ -1090,7 +1207,7 @@ local function pickFallbackIdle(stock)
 
   -- Visible base expansion milestones (stone storage hall, watchtower) when supplies exist.
   local cobbleAvail = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
-  if ready("build_building", 4800) then
+  if (not hasDefects) and ready("build_building", 4800) then
     for _, kind in ipairs({"stone_storage_hall", "watchtower"}) do
       if idleBuildReady(kind, cobbleAvail, logs, planks) then
         return "build_building", { building = kind }
@@ -1114,9 +1231,9 @@ local function pickFallbackIdle(stock)
   -- Creative/unhinged mood: spark a new landmark when surplus stone/copper is plentiful!
   local copperTotal = bot.count("copper_ingot") + (stock.copper_ingot or 0) + (bot.count("copper_block") + (stock.copper_block or 0)) * 9
   local stoneTotal = bot.count("stone_bricks") + (stock.stone_bricks or 0) + bot.count("stone") + (stock.stone or 0) + bot.count("cobblestone") + (stock.cobblestone or 0)
-  if cfg.mood == "unhinged" and type(activeProj) ~= "table" and stoneTotal >= 120 and ready("start_project", 7200) then
+  if (not hasDefects) and cfg.mood == "unhinged" and type(activeProj) ~= "table" and stoneTotal >= 120 and ready("start_project", 7200) then
     return "start_project", {}
-  elseif cfg.mood == "creative" and type(activeProj) ~= "table" and (copperTotal >= 180 or stoneTotal >= 300) and ready("start_project", 14400) then
+  elseif (not hasDefects) and cfg.mood == "creative" and type(activeProj) ~= "table" and (copperTotal >= 180 or stoneTotal >= 300) and ready("start_project", 14400) then
     return "start_project", {}
   end
 
@@ -1285,8 +1402,8 @@ local function startIdleDecision(stock)
     end
   end
   local unbuiltBldText = (#unbuiltBld > 0) and table.concat(unbuiltBld, ", ") or "none ready"
-  local defects = memory.get("base_defects")
-  local hasBaseDefects = type(defects) == "table" and (tonumber(defects.count) or 0) > 0
+  local defects = getBaseDefectsState()
+  local hasBaseDefects = (defects.count or 0) > 0
   local defectLine = ""
   if hasBaseDefects then
     defectLine = string.format(" Active base defects (%d): %s.",
@@ -1344,9 +1461,13 @@ local function startIdleDecision(stock)
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
       if name == "tidy_base" then
         -- Include supported banks beyond the local block grid.
+        -- Read-only breach/enclosure re-audits do not require carrying dirt.
         local home = cfg.home
+        local bk = defects.byKind or {}
+        local auditOnly = hasBaseDefects and (bk.yard == nil) and
+          ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
-            and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and bot.count("dirt") > 0
+            and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and (bot.count("dirt") > 0 or auditOnly)
             and (not isNight or worldDifficulty == "peaceful") then
           offered[name] = desc
           offeredNonRest = offeredNonRest + 1
@@ -1398,14 +1519,24 @@ local function startIdleDecision(stock)
       end
     end
   end
+  -- #92: Unconditional autonomous repair-first lockout whenever live BaseAudit defects > 0,
+  -- even if tidy_base / light_base is currently on cooldown or temporarily missing supplies.
+  if hasBaseDefects then
+    if offered.build_building then
+      offered.build_building = nil
+      offeredNonRest = math.max(0, offeredNonRest - 1)
+    end
+    if offered.start_project then
+      offered.start_project = nil
+      offeredNonRest = math.max(0, offeredNonRest - 1)
+    end
+    if offered.advance_project then
+      offered.advance_project = nil
+      offeredNonRest = math.max(0, offeredNonRest - 1)
+    end
+  end
   if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
     offered.rest = IDLE_ACTIONS.rest
-  end
-  -- #92: Repair-first lockout for autonomous new builds whenever live BaseAudit defects > 0
-  -- and a base repair action (tidy_base / light_base) is feasible.
-  if hasBaseDefects and (offered.tidy_base or offered.light_base) then
-    offered.build_building = nil
-    offered.start_project = nil
   end
   -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
   local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
@@ -1776,9 +1907,9 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   if type(idleCfg.home) == "table" and idleCfg.home.x and idleCfg.home.y and idleCfg.home.z then
     builtSummary = string.format(" Base home: (%d, %d, %d).", math.floor(idleCfg.home.x), math.floor(idleCfg.home.y), math.floor(idleCfg.home.z)) .. builtSummary
   end
-  local defects = memory.get("base_defects")
+  local defects = getBaseDefectsState()
   local defectSummary = ""
-  if type(defects) == "table" and (tonumber(defects.count) or 0) > 0 then
+  if (defects.count or 0) > 0 then
     defectSummary = string.format(" Active base defects (%d): %s.",
       tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
   end
@@ -2545,6 +2676,12 @@ function on_goal(key, choice, args)
   if not freeForIdle() or getIdleCfg().useLlm == false then return end
   if choice == "tend_crops" and me.cropBacklog then choice = nil end
   if choice == "start_project" and not nextLandmark(idleLastStock) then choice = nil end
+  if hasActiveBaseDefects() and (choice == "build_building" or choice == "start_project" or choice == "advance_project") then
+    local cfg = getIdleCfg()
+    cfg.lastFailure = "Active base defects must be repaired before starting or advancing new builds."
+    saveIdleCfg(cfg)
+    choice = nil
+  end
   -- A model can name a building outside the offered list. Fall through
   -- without putting eligible builds on cooldown for that suggestion.
   if choice == "build_building" then
@@ -2651,17 +2788,68 @@ function on_task_done(kind, ok, message)
       return
     end
   end
-  -- #92: Record live BaseAudit defect telemetry so LLM context sees active defects and locks out vanity builds.
+  -- #92: Category-scoped BaseAudit defect telemetry so partial/unrelated clean scans never clear
+  -- unresolved breaches/enclosures, while authoritative clean verifications restore normal building.
   if kind == "tkTidyBase" and type(message) == "string" then
-    if ok and (message:find("No isolated masonry", 1, true) or message:find("No shallow", 1, true)) then
-      memory.set("base_defects", { count = 0, summary = "", updatedAt = tick })
-    elseif (not ok) and (message:find("mob breach", 1, true) or message:find("masonry hole", 1, true)
-        or message:find("floating ", 1, true) or message:find("overhanging ", 1, true)
-        or message:find("obsolete interior wall", 1, true) or message:find("partial portal", 1, true)) then
-      local n = 1
-      for _ in message:gmatch(";") do n = n + 1 end
-      memory.set("base_defects", { count = n, summary = message:sub(1, 220), updatedAt = tick })
+    if ok then
+      if message:find("No mob breaches", 1, true) then
+        clearBaseDefectKinds({ "breach", "enclosure", "lighting", "masonry", "other" }, tick)
+      elseif message:find("No isolated masonry", 1, true) then
+        -- Narrow "audit" scan verifies enclosure/masonry only; never clears an unresolved breach or yard pit.
+        clearBaseDefectKinds({ "enclosure", "masonry" }, tick)
+      elseif message:find("No enclosed pits identified in the surveyed yard", 1, true)
+          or message:find("0 planned blocks remain", 1, true) then
+        -- Full yard pit verification clears yard defects only; never clears breach/enclosure/masonry/lighting.
+        clearBaseDefectKinds({ "yard" }, tick)
+      end
+      -- Partial results ("No shallow...", "Other structures not assessed", "Verified N bank fills")
+      -- intentionally do not clear unresolved base defects.
+    else
+      local st = getBaseDefectsState()
+      local buckets = {}
+      local function addClause(cat, clause)
+        local b = buckets[cat]
+        if not b then
+          b = { count = 0, parts = {} }
+          buckets[cat] = b
+        end
+        b.count = b.count + 1
+        b.parts[#b.parts + 1] = clause
+      end
+      for raw in message:gmatch("[^;]+") do
+        local clause = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        if clause ~= "" then
+          if clause:find("mob breach", 1, true) or clause:find("obsolete interior wall", 1, true) then
+            addClause("breach", clause)
+          elseif clause:find("building enclosure leak", 1, true) or clause:find("missing doorway", 1, true) then
+            addClause("enclosure", clause)
+          elseif clause:find("dark building interior", 1, true) then
+            addClause("lighting", clause)
+          elseif clause:find("masonry hole", 1, true) or clause:find("floating ", 1, true)
+              or clause:find("overhanging ", 1, true) or clause:find("partial portal", 1, true)
+              or clause:find("powered corner", 1, true) or clause:find("rail", 1, true) then
+            addClause("masonry", clause)
+          elseif clause:find("depressions deferred", 1, true) or clause:find("planned blocks remain", 1, true)
+              or clause:find("still pending", 1, true) then
+            addClause("yard", clause)
+            local darkN = tonumber(clause:match("(%d+)%s+dark"))
+            if darkN and darkN > 0 then
+              addClause("lighting", tostring(darkN) .. " dark yard cavity(ies)")
+            end
+          end
+        end
+      end
+      local anyAdded = false
+      for cat, b in pairs(buckets) do
+        st.byKind[cat] = { count = b.count, summary = table.concat(b.parts, "; "):sub(1, 140), updatedAt = tick }
+        anyAdded = true
+      end
+      if anyAdded then
+        saveBaseDefectsState(st.byKind, tick)
+      end
     end
+  elseif kind == "tkLightBase" and ok then
+    clearBaseDefectKinds({ "lighting" }, tick)
   end
   -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
   local bname, ox, oy, oz, facing
@@ -2922,6 +3110,18 @@ function on_task_done(kind, ok, message)
         navStuckLastX, navStuckLastY, navStuckLastZ = sx, sy, sz
       end
       if navStuckFails >= 2 then
+        -- #92: Surface repeated base navigation failures in BaseAudit defect telemetry.
+        local cfg = getIdleCfg()
+        if type(cfg.home) == "table" and cfg.home.x and cfg.home.z
+            and ((sx - cfg.home.x)^2 + (sz - cfg.home.z)^2) <= 40^2 then
+          local st = getBaseDefectsState()
+          st.byKind.nav = {
+            count = 1,
+            summary = string.format("repeated nav failure near %d,%d,%d", math.floor(sx), math.floor(sy), math.floor(sz)),
+            updatedAt = tick
+          }
+          saveBaseDefectsState(st.byKind, tick)
+        end
         local rot = (navStuckFails - 2) % 4
         local dirs = { { 12, 0 }, { 0, 12 }, { -12, 0 }, { 0, -12 } }
         local d = dirs[rot + 1]
@@ -2942,6 +3142,7 @@ function on_task_done(kind, ok, message)
       if (not navStuckLastX) or ((sx - navStuckLastX) ^ 2 + (sz - navStuckLastZ) ^ 2) > 64.0 then
         navStuckFails = 0
         navStuckLastX = nil
+        clearBaseDefectKinds({ "nav" }, tick)
       end
     end
     -- Keep autonomous idle anchored near base: if a chore (like tree-chopping or fishing) drifted >30 blocks
