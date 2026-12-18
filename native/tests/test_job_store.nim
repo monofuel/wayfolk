@@ -78,3 +78,52 @@ block occupiedFurnace:
   task.handleSmeltReply(ActorView(), "inspect",
     """{"ok":true,"block":"furnace","containerSlots":3,"items":[]}""")
   doAssert task.smeltPhase == smLoadInput
+
+block furnaceFuelOnlyAndBotOwnedRecovery:
+  # Re-open in-memory job store to test bot-owned recovery vs player-furnace protection.
+  openJobStore("")
+  defer: closeJobStore()
+
+  # 1. Idle furnace holding only leftover compatible fuel in slot 1 is reusable without adding duplicate fuel.
+  var reuse = BotTask(kind: tkSmelt, smeltPhase: smInspectFurnace,
+    furnacePos: some((10, 71, 16)), targetItem: "copper_ingot", targetCount: 8,
+    smeltInput: "raw_copper", smeltFuel: "charcoal", smeltFuelCount: 1)
+  reuse.handleSmeltReply(ActorView(name: "Wayfarer"), "inspect",
+    """{"ok":true,"block":"furnace","containerSlots":3,"burnTicks":0,"cookTicks":0,"storedFuelTicks":1600,"items":[{"slot":1,"item":"charcoal","count":1}]}""")
+  doAssert reuse.smeltPhase == smLoadInput and reuse.smeltFuelCount == 0
+
+  # 2. Never dump input into a furnace when required carried fuel is 0.
+  var noFuel = BotTask(kind: tkSmelt, smeltPhase: smLoadInput, deadlineTick: 1000,
+    furnacePos: some((10, 71, 16)), targetItem: "charcoal", targetCount: 8,
+    smeltInput: "spruce_log", smeltFuel: "charcoal", smeltFuelCount: 1)
+  var inp: ActorInput
+  var q: Option[BotQueryReq]
+  noFuel.stepSmelting(ActorView(name: "Wayfarer", inventory: @[InvItem(item: "spruce_log", count: 8)]), inp, q)
+  doAssert noFuel.finished and not noFuel.ok and "Missing charcoal fuel" in noFuel.message
+
+  # 3. Bot-owned abandoned output in slot 2 is recovered; unowned player furnace stays untouched.
+  let jobId = upsertFurnaceJob("Wayfarer", 18, 71, -11, "raw_copper", "copper_ingot", "charcoal", 9, 9, 100, "")
+  finishAsyncJob(jobId, "done", 0)
+  var rec = BotTask(kind: tkSmelt, smeltPhase: smInspectFurnace,
+    furnacePos: some((18, 71, -11)), targetItem: "copper_ingot", targetCount: 8,
+    smeltInput: "raw_copper", smeltFuel: "charcoal", smeltFuelCount: 1)
+  rec.handleSmeltReply(ActorView(name: "Wayfarer"), "inspect",
+    """{"ok":true,"block":"furnace","containerSlots":3,"burnTicks":0,"cookTicks":0,"storedFuelTicks":0,"items":[{"slot":2,"item":"copper_ingot","count":9}]}""")
+  doAssert rec.kind == tkCollectFurnace and rec.smeltPhase == smCollect and rec.asyncJobId == jobId
+
+  # Unowned furnace with raw_copper in slot 0 must stay untouched.
+  var playerF = BotTask(kind: tkSmelt, smeltPhase: smInspectFurnace,
+    furnacePos: some((10, 71, 15)), targetItem: "copper_ingot", targetCount: 8,
+    smeltInput: "raw_copper", smeltFuel: "charcoal", smeltFuelCount: 1)
+  playerF.handleSmeltReply(ActorView(name: "Wayfarer", inventory: @[InvItem(item: "charcoal", count: 2)]), "inspect",
+    """{"ok":true,"block":"furnace","containerSlots":3,"burnTicks":0,"cookTicks":0,"storedFuelTicks":0,"items":[{"slot":0,"item":"raw_copper","count":7}]}""")
+  doAssert playerF.smeltPhase == smFindFurnace and (10, 71, 15) in playerF.skippedFurnaces
+
+  # 4. Active cooking furnace in tkCollectFurnace reschedules without burning emptyChecks.
+  let activeId = upsertFurnaceJob("Wayfarer", 18, 71, -11, "raw_copper", "copper_ingot", "charcoal", 8, 8, 100, "")
+  var col = BotTask(kind: tkCollectFurnace, smeltPhase: smInspectFurnace, asyncJobId: activeId,
+    furnacePos: some((18, 71, -11)), targetItem: "copper_ingot", smeltLoaded: 8)
+  col.handleSmeltReply(ActorView(name: "Wayfarer"), "inspect",
+    """{"ok":true,"block":"furnace","containerSlots":3,"burnTicks":400,"cookTicks":80,"items":[{"slot":0,"item":"raw_copper","count":8}]}""")
+  doAssert col.finished and col.ok and getAsyncJob(activeId).get().emptyChecks == 0
+  doAssert getAsyncJob(activeId).get().status == "active"

@@ -1,0 +1,132 @@
+## Verify automatic #127 private visual audit capture, pure-Nim PNG rendering,
+## off-tick worker lifecycle, and build/yard before/after hooks.
+
+import
+  std/[json, options, os, strformat, strutils, tables],
+  bot/[build_checks, builder, types, visual_capture, yard],
+  visual_audit
+
+const PngMagic = "\x89PNG\r\n\x1A\n"
+
+block pngEncoderAndMetadata:
+  let tmpDir = getTempDir() / ("wf_test_visual_audit_" & $getCurrentProcessId())
+  removeDir(tmpDir)
+  defer: removeDir(tmpDir)
+
+  var beforeB, afterB: Table[BlockPos, string]
+  var beforeL, afterL: Table[BlockPos, int]
+  for x in 0..4:
+    for z in 0..4:
+      beforeB[(x, 70, z)] = "grass_block"
+      afterB[(x, 70, z)] = "grass_block"
+      for y in 70..73:
+        beforeL[(x, y, z)] = 10
+        afterL[(x, y, z)] = 12
+  afterB[(2, 71, 2)] = "cobblestone"
+  afterB[(2, 72, 2)] = "torch"
+  afterL[(2, 72, 2)] = 14
+
+  let job = VisualAuditJob(
+    folk: "Wayfarer",
+    taskKind: "tkBuild",
+    label: "house",
+    worldTag: "snowhaven",
+    buildId: "gen12",
+    luaBuildId: "c61bc96c",
+    tickBefore: 1000,
+    tickAfter: 1250,
+    x1: 0, y1: 70, z1: 0, x2: 4, y2: 73, z2: 4,
+    beforeBlocks: beforeB, beforeLight: beforeL,
+    afterBlocks: afterB, afterLight: afterL,
+    sliceY: 71, sectionAxis: "z", sectionPlane: 2,
+    eyeX: 2.5, eyeY: 72.62, eyeZ: 7.5, eyeYaw: 0.0,
+    verifiedOk: true,
+    summary: "Finished building house."
+  )
+  let res = writeVisualAuditNow(tmpDir, job, 1)
+  doAssert res.changedCount == 2
+  for p in [res.planPng, res.sectionPng, res.eyePng]:
+    doAssert fileExists(p)
+    let bytes = readFile(p)
+    doAssert bytes.startsWith(PngMagic)
+    doAssert "IHDR" in bytes and "IDAT" in bytes and "IEND" in bytes
+  let metaDoc = parseFile(res.jsonPath)
+  doAssert metaDoc["meta"]["world"].getStr == "snowhaven"
+  doAssert metaDoc["meta"]["buildId"].getStr == "gen12"
+  doAssert metaDoc["meta"]["luaBuildId"].getStr == "c61bc96c"
+  doAssert metaDoc["meta"]["changedCells"].getInt == 2
+  doAssert metaDoc["meta"]["verified"].getBool
+  doAssert metaDoc["region"].len > metaDoc["before"]["region"].len
+  doAssert "chat" notin $metaDoc and "inventory" notin $metaDoc
+
+  # Unchanged volume must produce different rendered PNG bytes from changed volume.
+  var sameJob = job
+  sameJob.afterBlocks = beforeB
+  let resSame = writeVisualAuditNow(tmpDir, sameJob, 2)
+  doAssert resSame.changedCount == 0
+  doAssert readFile(res.planPng) != readFile(resSame.planPng)
+  doAssert readFile(res.eyePng) != readFile(resSame.eyePng)
+
+block workerQueueAndQuiescence:
+  let tmpBase = getTempDir() / ("wf_test_visual_worker_" & $getCurrentProcessId())
+  removeDir(tmpBase)
+  defer: removeDir(tmpBase)
+
+  startVisualAudit(tmpBase)
+  var blocks: Table[BlockPos, string]
+  blocks[(0, 70, 0)] = "stone"
+  let job = VisualAuditJob(
+    folk: "Wayfarer", taskKind: "tkTidyBase", label: "audit",
+    worldTag: "snowhaven", buildId: "gen1", luaBuildId: "abc12345",
+    tickBefore: 10, tickAfter: 10,
+    x1: 0, y1: 70, z1: 0, x2: 2, y2: 72, z2: 2,
+    beforeBlocks: blocks, afterBlocks: blocks,
+    sliceY: 70, sectionAxis: "z", sectionPlane: 0,
+    eyeX: 1.5, eyeY: 71.62, eyeZ: 4.5, eyeYaw: 0.0,
+    verifiedOk: true, summary: "clean audit"
+  )
+  enqueueVisualAudit(job)
+  for _ in 0 ..< 100:
+    if visualAuditQuiescent(): break
+    sleep(20)
+  doAssert visualAuditQuiescent()
+  let logs = takeVisualAuditLogs()
+  doAssert logs.len == 1 and "visual audit saved:" in logs[0]
+  shutdownVisualAudit()
+
+block buildAndYardAutomaticCapture:
+  # tkTidyBase audit captures visualBefore & visualAfter automatically.
+  var auditTask = BotTask(kind: tkTidyBase, buildingKind: "audit", tidyCenter: (0, 71, 0), tidyRadius: 3)
+  for x in -2..2:
+    for z in -2..2:
+      auditTask.tidyBlocks[(x, 70, z)] = "grass_block"
+      for y in 70..72: auditTask.tidyLight[(x, y, z)] = 12
+  auditTask.auditRemnants()
+  doAssert auditTask.finished and auditTask.ok
+  doAssert auditTask.visualBefore.valid and auditTask.visualAfter.valid
+  doAssert auditTask.visualBefore.blocks[(0, 70, 0)] == "grass_block"
+
+  # tkBuild captures visualBefore at bsSurveySite and visualAfter + light at bsReadLight.
+  var buildTask = BotTask(
+    kind: tkBuild, buildingKind: "entrance", origin: (0, 71, 0), buildFacing: 0,
+    blueprint: Blueprint(name: "entrance", width: 3, height: 4, depth: 3, cells: @[
+      BlueprintCell(dx: 1, dy: 1, dz: 0, item: "oak_door", facing: "south")
+    ]),
+    buildPhase: bsSurveySite
+  )
+  let actor = ActorView(tick: 50, inventory: @[InvItem(item: "oak_door", count: 1), InvItem(item: "cobblestone", count: 16)])
+  buildTask.handleBuildReply(actor, "region", "1,70,0,grass_block;1,70,-1,grass_block")
+  doAssert not buildTask.finished and buildTask.visualBefore.valid
+  doAssert buildTask.visualBefore.blocks[(1, 70, 0)] == "grass_block"
+  doAssert buildTask.visualBefore.x2 - buildTask.visualBefore.x1 + 1 <= 16
+  buildTask.entryDoor = BlueprintCell(dx: 1, dy: 1, dz: 0, item: "oak_door", facing: "south")
+  buildTask.visualAfter = captureMatchingVolume(buildTask.visualBefore,
+    {(1, 70, 0): "grass_block", (1, 71, 0): "oak_door"}.toTable, 90)
+  buildTask.buildHome = some((1, 72, -3))
+  buildTask.buildPhase = bsReadLight
+  let lq = buildTask.entryQuery()
+  doAssert lq.kind == "blockLightRegion"
+  doAssert lq.payload == &"{buildTask.visualBefore.x1},{buildTask.visualBefore.y1},{buildTask.visualBefore.z1},{buildTask.visualBefore.x2},{buildTask.visualBefore.y2},{buildTask.visualBefore.z2}"
+  buildTask.entryReply("1,72,1,12;1,71,0,10")
+  doAssert not buildTask.finished and buildTask.buildPhase == bsStreet
+  doAssert buildTask.visualAfter.light[(1, 72, 1)] == 12

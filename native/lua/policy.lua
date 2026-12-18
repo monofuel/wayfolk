@@ -609,13 +609,16 @@ local function idleSite(kind, start)
   local failed = (memory.get("rejected_sites") or {})[kind] or {}
   for _, off in ipairs({
     {0,0},{16,0},{0,-16},{16,-16},{-16,0},{0,16},
-    {-16,-16},{-16,16},{16,16},{0,-32},{32,0},{0,32},
-    {16,-32},{-16,-32},{32,-16},{32,16},{16,32},{-16,32}
+    {-16,-16},{-16,16},{16,16},{0,32},{-16,32},{32,0},
+    {16,32},{32,16},{32,-16},{0,-32},{16,-32},{-16,-32}
   }) do
     local x,y,z = home.x+off[1],home.y or math.floor(me.y),home.z+off[2]
     local key = string.format("%d,%d,%d", x,y,z)
     if not failed[key] then
       if start then
+        local cfg = getIdleCfg()
+        cfg.lastBuildSite = key
+        saveIdleCfg(cfg)
         log("idle survey " .. kind .. " centered " .. key)
         bot.build_near(kind,x,y,z)
       end
@@ -2530,11 +2533,23 @@ function on_task_done(kind, ok, message)
       memory.set("base_milestones", ms)
     end
   elseif idleTaskActive and not ok and kind == "tkBuild" then
-    local building, site = (message or ""):match("flat, clear spot nearby for the ([%w_]+) around ([%d,%-]+)")
-    if building then
+    local msg = message or ""
+    local building, site = msg:match("flat, clear spot nearby for the ([%w_]+) around ([%d,%-]+)")
+    local reason = "no safe footprint"
+    if not building then
+      building, site = msg:match("Couldn't reach build site for ([%w_]+) around ([%d,%-]+)")
+      reason = "unreachable"
+    end
+    if not building and msg:find("No verified street from home", 1, true) then
+      building = msg:match("^Unfinished ([%w_]+) at ")
+      local cfg = getIdleCfg()
+      site = cfg.lastBuildSite
+      reason = "no verified street"
+    end
+    if building and site and site ~= "" then
       local failed = memory.get("rejected_sites") or {}
       failed[building] = failed[building] or {}
-      failed[building][site] = "no safe footprint"
+      failed[building][site] = reason
       memory.set("rejected_sites", failed)
     end
   end
@@ -2665,7 +2680,11 @@ function on_task_done(kind, ok, message)
     end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then
       local cfg = getIdleCfg()
-      local rejKind = (not ok and kind == "tkBuild") and (message or ""):match("flat, clear spot nearby for the ([%w_]+) around")
+      local rejKind = (not ok and kind == "tkBuild") and (
+        (message or ""):match("flat, clear spot nearby for the ([%w_]+) around") or
+        (message or ""):match("Couldn't reach build site for ([%w_]+) around") or
+        ((message or ""):find("No verified street from home", 1, true) and (message or ""):match("^Unfinished ([%w_]+) at "))
+      )
       local delay = (rejKind and idleSite(rejKind)) and 200 or 6000
       cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)

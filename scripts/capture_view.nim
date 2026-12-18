@@ -7,6 +7,7 @@
 ##     --box X1,Y1,Z1,X2,Y2,Z2 \
 ##     --out snapshot.json \
 ##     [--pair before.json] \
+##     [--from-audit server/wayfolk/visual-audits/xxx.json] \
 ##     [--shapes] \
 ##     [--slice y:71:plan.png] \
 ##     [--street -14,66.6,-343,140:eye.png]
@@ -36,6 +37,7 @@ type
     hasBox: bool
     outPath: string
     pairPath: string
+    fromAuditPath: string
     withShapes: bool
     slices: seq[SliceSpec]
     streets: seq[StreetSpec]
@@ -220,6 +222,7 @@ proc parseArgs(): Config =
       of "url": result.baseUrl = p.val
       of "out": result.outPath = p.val
       of "pair": result.pairPath = p.val
+      of "from-audit": result.fromAuditPath = p.val
       of "shapes": result.withShapes = true
       of "box":
         let f = p.val.split(',')
@@ -240,8 +243,10 @@ proc parseArgs(): Config =
       else: die("unknown option: " & p.key)
     of cmdArgument:
       die("unexpected argument: " & p.key)
+  if result.fromAuditPath.len > 0:
+    return
   if result.world.len == 0 or not result.hasBox or result.outPath.len == 0:
-    die("required: --world, --box X1,Y1,Z1,X2,Y2,Z2, --out SNAPSHOT.json")
+    die("required: --world, --box X1,Y1,Z1,X2,Y2,Z2, --out SNAPSHOT.json (or --from-audit AUDIT.json)")
   if result.x1 > result.x2 or result.y1 > result.y2 or result.z1 > result.z2:
     die("box min coordinates must be <= max coordinates")
   let dx = result.x2 - result.x1 + 1
@@ -252,6 +257,37 @@ proc parseArgs(): Config =
 
 proc main() =
   let cfg = parseArgs()
+  let scriptDir = currentSourcePath().parentDir()
+  var tempFiles: seq[string]
+  if cfg.fromAuditPath.len > 0:
+    let doc = parseFile(cfg.fromAuditPath)
+    let tmpBefore = getTempDir() / &"wf_cap_audit_before_{getCurrentProcessId()}.json"
+    let tmpAfter = getTempDir() / &"wf_cap_audit_after_{getCurrentProcessId()}.json"
+    tempFiles.add tmpBefore
+    tempFiles.add tmpAfter
+    try:
+      let beforeDoc = %*{"meta": doc["meta"], "region": doc["before"]["region"], "blockLightRegion": doc["before"]["blockLightRegion"]}
+      let afterDoc = %*{"meta": doc["meta"], "region": doc["region"], "blockLightRegion": doc["blockLightRegion"]}
+      writeFile(tmpBefore, $beforeDoc)
+      writeFile(tmpAfter, $afterDoc)
+      for idx, sl in cfg.slices:
+        let tmpSvg = getTempDir() / &"wf_cap_slice_{getCurrentProcessId()}_{idx}.svg"
+        tempFiles.add tmpSvg
+        discard runChecked("nim", @["r", "--hints:off", "--warnings:off", scriptDir / "site_view.nim",
+          tmpBefore, tmpAfter, sl.axis, $sl.plane, tmpSvg])
+        renderSvgToPng(tmpSvg, sl.outPng)
+        echo &"rendered audit slice {sl.axis}={sl.plane} -> {sl.outPng}"
+      for idx, st in cfg.streets:
+        let tmpSvg = getTempDir() / &"wf_cap_street_{getCurrentProcessId()}_{idx}.svg"
+        tempFiles.add tmpSvg
+        discard runChecked("nim", @["r", "--hints:off", "--warnings:off", scriptDir / "street_view.nim",
+          tmpBefore, tmpAfter, st.ex, st.ey, st.ez, st.yaw, tmpSvg])
+        renderSvgToPng(tmpSvg, st.outPng)
+        echo &"rendered audit street ({st.ex},{st.ey},{st.ez} yaw={st.yaw}) -> {st.outPng}"
+    finally:
+      for f in tempFiles:
+        if fileExists(f): removeFile(f)
+    return
   let status = parseJson(httpGet(cfg, "/status"))
   if not status.hasKey("folks") or status["folks"].len == 0:
     die("no active folk reported by /status")
@@ -288,8 +324,6 @@ proc main() =
   echo &"captured {cfg.world} {regionLabel} ({region.len} blocks, {light.len} light, build={buildId[0 ..< min(8, buildId.len)]}/{luaBuildId[0 ..< min(8, luaBuildId.len)]}) -> {cfg.outPath}"
 
   let beforeJson = if cfg.pairPath.len > 0: cfg.pairPath else: cfg.outPath
-  let scriptDir = currentSourcePath().parentDir()
-  var tempFiles: seq[string]
   try:
     for idx, sl in cfg.slices:
       let tmpSvg = getTempDir() / &"wf_cap_slice_{getCurrentProcessId()}_{idx}.svg"

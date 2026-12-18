@@ -2,7 +2,7 @@
 
 import
   std/[algorithm, json, sets, strformat, strutils, tables],
-  ./[mine_routes, rail_audit, types]
+  ./[mine_routes, rail_audit, types, visual_capture]
 
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -111,6 +111,9 @@ proc planTidyHoles*(task: var BotTask) =
   if task.buildingKind == "surface":
     task.surfaceBanks.setLen(0)
     task.planBank(y)
+    if task.roadCells.len > 0:
+      task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, task.roadCells, task.startedTick)
+      task.visualLabel = "surface"
     return
   for x in c.x-r..c.x+r:
     for z in c.z-r..c.z+r:
@@ -169,6 +172,9 @@ proc planTidyHoles*(task: var BotTask) =
   task.roadCells.sort(proc(a,b: BlockPos): int =
     ## Complete every lower layer before any of its caps.
     cmp((a.y,a.x,a.z), (b.y,b.x,b.z)))
+  if task.roadCells.len > 0 or task.tidyDark + task.tidyUnresolved > 0:
+    task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, task.roadCells, task.startedTick)
+    task.visualLabel = if task.buildingKind.len > 0: task.buildingKind else: "yard"
   task.tidyBlocks.clear()
   task.tidyLight.clear()
 
@@ -242,6 +248,9 @@ proc auditRemnants*(task: var BotTask) =
     task.status = &"replacing powered corner at {task.targetPos}"
     return
   faults.sort()
+  task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, @[], task.startedTick)
+  task.visualAfter = task.visualBefore
+  task.visualLabel = if task.buildingKind.len > 0: task.buildingKind else: "audit"
   task.finished = true
   task.ok = faults.len == 0
   task.message = if task.ok: "No isolated masonry, unsupported portal bars or track faults found in this survey."

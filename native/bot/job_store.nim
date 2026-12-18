@@ -198,6 +198,19 @@ proc finishAsyncJob*(id: int, status: string, collected: int) =
     row.updatedAt = getTime().toUnix()
     db.update(row)
 
+proc findUnfinishedBotFurnaceJob*(folk: string, x, y, z: int): Option[AsyncJobRow] =
+  ## Return the latest bot-owned furnace job at (x, y, z) whose collected count is below loaded count.
+  if not dbOpen or folk == "": return none(AsyncJobRow)
+  let rows = db.filter(AsyncJobRow,
+    it.folk == folk and it.kind == "furnace_smelt" and it.x == x and it.y == y and it.z == z)
+  var latest: AsyncJobRow = nil
+  for row in rows:
+    if latest.isNil or row.id > latest.id:
+      latest = row
+  if not latest.isNil and latest.collectedCount < latest.loadedCount:
+    return some(latest)
+  none(AsyncJobRow)
+
 proc cancelAsyncJobs*(folk: string) =
   ## Cancel all active background jobs for one actor.
   if not dbOpen or folk == "": return

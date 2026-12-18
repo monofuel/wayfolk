@@ -2,7 +2,7 @@
 
 import
   std/[algorithm, math, strformat, strutils, tables],
-  ./[types, yard]
+  ./[types, visual_capture, yard]
 
 const
   Directions = [(0,1),(0,-1),(1,0),(-1,0)]
@@ -241,6 +241,9 @@ proc planFootings*(task: var BotTask) =
   task.roadCells.sort(proc(a,b: BlockPos): int =
     ## Recheck every individual support after preceding lower placements.
     cmp((a.y,a.x,a.z),(b.y,b.x,b.z)))
+  if task.roadCells.len > 0 or task.tidyDark + task.tidyUnresolved > 0:
+    task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, task.roadCells, task.startedTick)
+    task.visualLabel = "foundations"
   task.tidyBlocks.clear()
   task.tidyLight.clear()
 

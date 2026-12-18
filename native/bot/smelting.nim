@@ -406,16 +406,89 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
   of smInspectFurnace, smClearOutput:
     # A furnace outside our job can belong to a player. Never clear its
     # output to make room or compete with a batch already cooking.
+    let doc = try: parseJson(reply) except ValueError: newJObject()
+    let
+      burnTicks = doc{"burnTicks"}.getInt(0)
+      cookTicks = doc{"cookTicks"}.getInt(0)
+      storedFuelTicks = doc{"storedFuelTicks"}.getInt(0)
+    var
+      slot0Item, slot1Item, slot2Item = ""
+      slot0Count, slot1Count, slot2Count = 0
+    if doc{"items"} != nil and doc["items"].kind == JArray:
+      for entry in doc["items"]:
+        let
+          sl = entry{"slot"}.getInt(-1)
+          it = entry{"item"}.getStr("")
+          cnt = max(1, entry{"count"}.getInt(1))
+        case sl
+        of 0: slot0Item = it; slot0Count = cnt
+        of 1: slot1Item = it; slot1Count = cnt
+        of 2: slot2Item = it; slot2Count = cnt
+        else: discard
     if task.kind == tkCollectFurnace:
+      if slot2Count == 0 and (burnTicks > 0 or cookTicks > 0):
+        let jobOpt = getAsyncJob(task.asyncJobId)
+        if jobOpt.isSome:
+          let job = jobOpt.get()
+          job.nextCheckAt = getTime().toUnix() + 25
+          updateAsyncJob(job)
+        task.finished = true
+        task.ok = true
+        task.message = ""
+        return
       task.smeltPhase = smCollect
       return
-    let doc = try: parseJson(reply) except ValueError: newJObject()
-    if doc{"ok"}.getBool and doc{"block"}.getStr == "furnace" and
+    if not (doc{"ok"}.getBool and doc{"block"}.getStr == "furnace" and
         doc{"containerSlots"}.getInt == 3 and doc{"items"} != nil and
-        doc["items"].kind == JArray and doc["items"].len == 0:
-      task.smeltPhase = smLoadInput
-    else:
+        doc["items"].kind == JArray):
       task.nextFurnace()
+      return
+    if burnTicks == 0 and cookTicks == 0 and slot0Count == 0 and slot2Count == 0:
+      # Empty furnace, or idle furnace holding only leftover fuel in slot 1.
+      if slot1Count == 0:
+        task.smeltPhase = smLoadInput
+        return
+      if slot1Item == task.smeltFuel:
+        if storedFuelTicks >= 200 * task.targetCount:
+          task.smeltFuelCount = 0
+        else:
+          task.smeltFuelCount = max(0, task.smeltFuelCount - slot1Count)
+        task.smeltPhase = smLoadInput
+        return
+      if storedFuelTicks >= 200 * task.targetCount:
+        task.smeltFuelCount = 0
+        task.smeltPhase = smLoadInput
+        return
+    if burnTicks == 0 and cookTicks == 0 and task.furnacePos.isSome:
+      let fp = task.furnacePos.get()
+      let owned = findUnfinishedBotFurnaceJob(view.name, fp.x, fp.y, fp.z)
+      if owned.isSome:
+        let job = owned.get()
+        if slot0Count == 0 and slot2Count > 0 and slot2Item == job.outputItem:
+          # Reclaim bot's own finished output abandoned by an earlier full-inventory check.
+          task.kind = tkCollectFurnace
+          task.asyncJobId = job.id
+          task.targetItem = job.outputItem
+          task.smeltInput = job.inputItem
+          task.smeltFuel = job.fuelItem
+          task.smeltLoaded = max(job.loadedCount, job.collectedCount + slot2Count)
+          task.smeltCollected = job.collectedCount
+          task.smeltPhase = smCollect
+          task.status = &"collecting finished {slot2Count} {job.outputItem} from furnace"
+          return
+        if slot0Count > 0 and slot2Count == 0 and slot1Count == 0 and
+            slot0Item == job.inputItem and slot0Item == task.smeltInput and
+            view.countCarried(task.smeltFuel) > 0:
+          # Resume bot's own unburned input batch with carried fuel.
+          task.smeltLoaded = slot0Count
+          task.smeltFuelCount = if task.smeltFuel in ["coal", "charcoal"]:
+            clamp((slot0Count + 7) div 8, 1, 64)
+          else:
+            clamp((slot0Count * 2 + 2) div 3, 1, 64)
+          task.smeltPhase = smLoadFuel
+          task.status = &"adding {task.smeltFuel} to finish {slot0Count} {slot0Item} in furnace"
+          return
+    task.nextFurnace()
 
   of smLoadInput:
     try:
@@ -435,6 +508,11 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     except CatchableError:
       discard
     let fp = task.furnacePos.get()
+    if fuelMoved <= 0 and task.smeltFuelCount > 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Could not load {task.smeltFuel} fuel into furnace at {fp.x}, {fp.y}, {fp.z}."
+      return
     let firstCheck = getTime().toUnix() + (if task.smeltLoaded <= 2: 22 else: 30)
     discard upsertFurnaceJob(view.name, fp.x, fp.y, fp.z, task.smeltInput, task.targetItem,
       task.smeltFuel, task.smeltLoaded, task.smeltLoaded, firstCheck, task.replyRecipient)
@@ -448,6 +526,16 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       moved = parseJson(reply){"moved"}.getInt(0)
     except CatchableError:
       discard
+    if moved == 0 and view.inventory.len >= 36:
+      let jobOpt = getAsyncJob(task.asyncJobId)
+      if jobOpt.isSome:
+        let job = jobOpt.get()
+        job.nextCheckAt = getTime().toUnix() + 60
+        updateAsyncJob(job)
+      task.finished = true
+      task.ok = false
+      task.message = &"Inventory full; left finished {task.targetItem} safe in furnace."
+      return
     let jobOpt = getAsyncJob(task.asyncJobId)
     if jobOpt.isSome:
       let job = jobOpt.get()
@@ -634,6 +722,11 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
   of smLoadInput:
     let fp = task.furnacePos.get()
     aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
+    if task.smeltFuelCount > 0 and view.countCarried(task.smeltFuel) <= 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Missing {task.smeltFuel} fuel to run the furnace."
+      return
     let haveIn = view.countCarried(task.smeltInput)
     let toLoad = min(task.targetCount, haveIn)
     if toLoad <= 0:
@@ -651,15 +744,20 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
   of smLoadFuel:
     let fp = task.furnacePos.get()
     aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
-    let haveFuel = view.countCarried(task.smeltFuel)
-    let toLoad = min(max(1, task.smeltFuelCount), haveFuel)
-    if toLoad <= 0:
-      let firstCheck = getTime().toUnix() + 30
+    if task.smeltFuelCount == 0:
+      let firstCheck = getTime().toUnix() + (if task.smeltLoaded <= 2: 22 else: 30)
       discard upsertFurnaceJob(view.name, fp.x, fp.y, fp.z, task.smeltInput, task.targetItem,
         task.smeltFuel, task.smeltLoaded, task.smeltLoaded, firstCheck, task.replyRecipient)
       task.finished = true
       task.ok = true
-      task.message = &"Loaded {task.smeltLoaded} {task.smeltInput} into the furnace at {fp.x}, {fp.y}, {fp.z} — I'll check on {task.targetItem} in the background."
+      task.message = &"Loaded {task.smeltLoaded} {task.smeltInput} into the pre-fueled furnace at {fp.x}, {fp.y}, {fp.z} — smelting {task.targetItem} in the background."
+      return
+    let haveFuel = view.countCarried(task.smeltFuel)
+    let toLoad = min(max(1, task.smeltFuelCount), haveFuel)
+    if toLoad <= 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Missing {task.smeltFuel} fuel to start the furnace at {fp.x}, {fp.y}, {fp.z}."
       return
     let req = %*{
       "action": "transfer", "direction": "deposit",

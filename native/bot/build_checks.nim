@@ -1,7 +1,7 @@
 ## Completion checks for the existing survival builder, including retry passes.
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, demolition, materials, nav, types, yard]
+  ./[blueprints, demolition, materials, nav, types, visual_capture, yard]
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
@@ -278,6 +278,10 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     return
   inc task.siteTileIdx
   if task.siteTileIdx < task.buildTiles.len: return
+  if not task.visualBefore.valid:
+    task.visualBefore = captureBuildVolume(task.siteBlocks, task.origin,
+      task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick)
+  task.visualAfter = captureMatchingVolume(task.visualBefore, task.siteBlocks, view.tick)
   if task.buildingKind == "fishing_pier" and not task.restoring and
       not task.siteBlocks.fishingShore(task.origin,task.buildFacing):
     task.stopBuild("No safe bank with open casting water at this pier.")
@@ -471,6 +475,10 @@ proc entryQuery*(task: BotTask): BotQueryReq =
     return BotQueryReq(kind:"path", payload: $req)
   let p = task.entryPoint(if task.buildPhase == bsReadLight: -1 else: 0)
   if task.buildPhase == bsReadLight:
+    if task.visualBefore.valid and p.x in task.visualBefore.x1..task.visualBefore.x2 and
+        p.y in task.visualBefore.y1..task.visualBefore.y2 and
+        p.z in task.visualBefore.z1..task.visualBefore.z2:
+      return task.visualBefore.visualRegionQuery("blockLightRegion")
     return BotQueryReq(kind:"blockLightRegion", payload: &"{p.x},{p.y},{p.z},{p.x},{p.y},{p.z}")
   let y = p.y+ord(task.buildPhase == bsReadLintel)
   var doc = %*{"x":p.x,"y":y,"z":p.z}
@@ -511,10 +519,18 @@ proc entryReply*(task: var BotTask, reply: string) =
       task.checkStreet(reply)
       return
     if task.buildPhase == bsReadLight:
-      let
-        p = task.entryPoint(-1)
-        parts = reply.split(',')
-      if parts.len == 4 and parts[0..2] == @[$p.x,$p.y,$p.z] and parseInt(parts[3]) in 1..15:
+      let p = task.entryPoint(-1)
+      var indoorLight = -1
+      if ';' in reply:
+        if task.visualAfter.valid and task.visualAfter.parseVisualLight(reply):
+          indoorLight = task.visualAfter.light.getOrDefault(p, -1)
+      else:
+        let parts = reply.split(',')
+        if parts.len == 4 and parts[0..2] == @[$p.x,$p.y,$p.z]:
+          indoorLight = parseInt(parts[3])
+          if task.visualAfter.valid:
+            task.visualAfter.light[p] = indoorLight
+      if indoorLight in 1..15:
         if task.buildHome.isSome: task.buildPhase = bsStreet
         elif task.buildingKind == "fishing_pier": task.verified()
         else: task.stopBuild("No home observation to verify the street to this door.")

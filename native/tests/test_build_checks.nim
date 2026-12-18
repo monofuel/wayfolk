@@ -304,3 +304,33 @@ block snowLayerRetriesRepair:
   solidTask.beginReview()
   solidTask.reviewReply(carrier, "0,70,0,stone_bricks")
   doAssert solidTask.finished and not solidTask.ok and "Left it intact" in solidTask.message
+
+block siteReachabilityRejectsUnreachable:
+  # Failing to reach an anchor across a wall/lake must abort before bsPickSite.
+  let actor = ActorView(x: 0.5, y: 71.0, z: 10.5, tick: 10)
+  var approachTask: BotTask
+  approachTask.startBuildNear(actor, "large_house", 0, 71, -22, "")
+  doAssert approachTask.buildPhase == bsApproachAnchor
+  approachTask.nav.failed = true
+  approachTask.stepBuild(actor, input, q, initTable[string, int32]())
+  doAssert approachTask.finished and not approachTask.ok
+  doAssert "Couldn't reach build site for large_house around 0,71,-22" in approachTask.message
+
+  # Unreachable candidate footprint must abort at bsCheckSiteReach before pulling supplies.
+  var reachTask: BotTask
+  reachTask.startBuildNear(actor, "large_house", 0, 71, -22, "")
+  reachTask.buildPhase = bsCheckSiteReach
+  reachTask.origin = (-8, 71, -35)
+  reachTask.stepBuild(actor, input, q, initTable[string, int32]())
+  doAssert q.isSome and q.get().kind == "path"
+  reachTask.handleBuildReply(actor, "path", """{"ok":true,"reached":false,"error":"blocked"}""")
+  doAssert reachTask.finished and not reachTask.ok
+  doAssert "around 0,71,-22" in reachTask.message
+
+  # Reachable candidate footprint proceeds cleanly to bsCheckChests.
+  var okReachTask: BotTask
+  okReachTask.startBuildNear(actor, "large_house", 0, 71, 42, "")
+  okReachTask.buildPhase = bsCheckSiteReach
+  okReachTask.origin = (-4, 71, 38)
+  okReachTask.handleBuildReply(actor, "path", """{"ok":true,"reached":true,"nodes":[]}""")
+  doAssert not okReachTask.finished and okReachTask.buildPhase == bsCheckChests

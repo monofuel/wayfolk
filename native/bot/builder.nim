@@ -5,20 +5,9 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_supplies, demolition, job_store, nav, types]
+  ./[blueprints, build_checks, build_site, build_supplies, demolition, job_store, nav, types, visual_capture]
 
 export demolition
-
-proc isCropOrFarmBlock(blockName: string): bool =
-  ## Farmland and planted crops that a new building must never overwrite.
-  blockName in ["farmland", "wheat", "carrots", "potatoes", "beetroots", "sugar_cane",
-    "melon_stem", "pumpkin_stem", "attached_melon_stem", "attached_pumpkin_stem",
-    "sweet_berry_bush", "nether_wart", "cocoa", "bamboo"]
-
-proc preserveSite(name: string): bool =
-  ## Neither planned work nor late changes justify dismantling an unrelated structure.
-  isBuildingBlock(name) or isCropOrFarmBlock(name) or name in ["dirt_path","nether_portal",
-    "obsidian","cobbled_deepslate","rail","ladder"] or name.endsWith("_rail")
 
 proc chooseOrigin(view: ActorView, explicitX, explicitY, explicitZ: Option[int],
     bp: Blueprint): BlockPos =
@@ -100,234 +89,6 @@ proc startBuildNear*(task: var BotTask, view: ActorView, kind: string,
     task.nav = initNav(ax.float64 + 0.5, ay.float64, az.float64 + 0.5, 5.0)
     task.status = &"walking to {ax}, {ay}, {az} to pick a build site"
 
-proc isHazardFluid(name: string): bool =
-  ## Identify water/lava/crop blocks that shouldn't be built on top of.
-  name in ["water", "lava", "flowing_water", "flowing_lava", "ice", "farmland", "wheat", "carrots", "potatoes", "beetroots"]
-
-proc isTreeTrunk(name: string): bool =
-  ## Identify solid natural tree trunks/roots so buildings never clip standing trees.
-  name.endsWith("_log") or name.endsWith("_wood") or name.endsWith("_stem") or
-    name in ["mangrove_roots", "muddy_mangrove_roots"]
-
-proc isSoftFoliage(name: string): bool =
-  ## Identify hanging leaves, vines, or bamboo that can be cleared cleanly on swamp/forest sites.
-  name.endsWith("_leaves") or name in ["vine", "bamboo"]
-
-proc isTreeBlock(name: string): bool =
-  ## Identify natural tree trunks, leaves, roots, and vines so buildings prefer tree-free clearings first.
-  isTreeTrunk(name) or isSoftFoliage(name)
-
-proc isRoadSurface(name: string): bool =
-  ## Also avoid potential gravel-track margins in natural terrain.
-  roadTile(name) or name in ["coarse_dirt","andesite"]
-
-proc isOpenRoad(blocks: Table[BlockPos, string], x, y, z: int): bool =
-  ## True when (x, y, z) is a road/path surface with 2 blocks of open headroom above it.
-  let b = blocks.getOrDefault((x, y, z))
-  if not isRoadSurface(b): return false
-  let a1 = blocks.getOrDefault((x, y + 1, z))
-  let a2 = blocks.getOrDefault((x, y + 2, z))
-  (a1 == "" or isReplaceable(a1)) and (a2 == "" or isReplaceable(a2))
-
-proc anchorCoords(task: BotTask, view: ActorView): BlockPos =
-  ## Resolve the build anchor: saved player spot, live player spot, or bot position.
-  if task.buildAnchorPos.isSome:
-    return task.buildAnchorPos.get()
-  if task.buildAnchorPlayer != "":
-    for p in view.players:
-      if p.name.cmpIgnoreCase(task.buildAnchorPlayer) == 0:
-        return (floor(p.x).int, floor(p.y).int, floor(p.z).int)
-  (floor(view.x).int, floor(view.y).int, floor(view.z).int)
-
-proc groundAt(blocks: Table[BlockPos, string], x, z, ay: int): Option[int] =
-  ## Find highest solid ground Y at (x, z) within [ay-4 .. ay+4].
-  for y in countdown(ay + 4, ay - 4):
-    let b = blocks.getOrDefault((x, y, z))
-    if b != "" and not isReplaceable(b) and not isTreeBlock(b):
-      return some(y)
-
-iterator siteOrigins(ax, az, width, depth: int): tuple[x,z:int] =
-  ## Keep the checked footprint within the tiled survey.
-  for x in ax-13..ax+13-width:
-    for z in az-13..az+13-depth:
-      yield (x,z)
-
-proc pickFlatClearSite(task: var BotTask, view: ActorView) =
-  ## Score candidate footprints and facings around the anchor, avoiding trees/buildings/water
-  ## and attaching the entrance to any nearby road (or facing the requesting player).
-  let blocks = task.siteBlocks
-  let anchor = anchorCoords(task, view)
-  let (ax, ay, az) = anchor
-  let baseBp = task.blueprint
-
-  var bestScore = 1e18
-  var bestOrigin = task.origin
-  var bestFacing = 0
-  var bestRoadConn: seq[BlockPos]
-  var foundAny = false
-
-  # Prefer flat, roomy spots with a 2-block gap from existing buildings (eliminates awkward
-  # 1-block dead-end alleys and floating slope corners), relaxing slope/margin only when needed.
-  for (maxSlope, allowFoliage, margin) in [(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]:
-    if foundAny: break
-    for turn in 0..ord(baseBp.width != baseBp.depth):
-      let
-        w = if turn == 0: baseBp.width else: baseBp.depth
-        d = if turn == 0: baseBp.depth else: baseBp.width
-      for (ox,oz) in siteOrigins(ax,az,w,d):
-        var blocked = false
-        var minGround = 99999
-        var maxGround = -99999
-        var clearPenalty = 0
-        # Reject footprint + margin touching existing buildings, crops, or tree trunks,
-        # never build on or blocking an existing road/slab, and keep a 3-block clearance
-        # in front of any existing building's doors/gates so no doorway is ever walled off!
-        let checkM = max(margin, 3)
-        for dx in -checkM .. (w - 1 + checkM):
-          if blocked: break
-          for dz in -checkM .. (d - 1 + checkM):
-            let inside = dx in 0 ..< w and dz in 0 ..< d
-            let inMargin = dx in -margin .. (w - 1 + margin) and dz in -margin .. (d - 1 + margin)
-            for y in (ay - 3) .. (ay + 6):
-              let b = blocks.getOrDefault((ox + dx, y, oz + dz))
-              if b == "": continue
-              if b.endsWith("_door") or b.endsWith("_fence_gate"):
-                blocked = true
-                break
-              if not inMargin: continue
-              if (isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b):
-                blocked = true
-                break
-              if isSoftFoliage(b):
-                if not allowFoliage:
-                  blocked = true
-                  break
-                elif inside:
-                  inc clearPenalty
-              if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz) or b.endsWith("_slab")):
-                blocked = true
-                break
-              if (not inside) and (b.endsWith("_slab") or isOpenRoad(blocks, ox + dx, y, oz + dz)):
-                # Keep a 1-block road clearance around footprints so buildings/walls never block or sit on half-slab roads!
-                if dx in -1 .. w and dz in -1 .. d:
-                  blocked = true
-                  break
-        if blocked: continue
-
-        for dx in 0 ..< w:
-          for dz in 0 ..< d:
-            let ground = groundAt(blocks, ox + dx, oz + dz, ay)
-            if ground.isNone:
-              blocked = true
-              break
-            let gy = ground.get()
-            minGround = min(minGround, gy)
-            maxGround = max(maxGround, gy)
-            if gy > ay:
-              clearPenalty += gy - ay
-            if isHazardFluid(blocks.getOrDefault((ox + dx, gy, oz + dz))) or
-                isCropOrFarmBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))):
-              blocked = true
-        if blocked: continue
-
-        let slope = maxGround - minGround
-        if slope > maxSlope: continue
-        let originY = maxGround + 1
-        let cx = ox.float64 + w.float64 * 0.5
-        let cz = oz.float64 + d.float64 * 0.5
-        let dPlayer = dist2(ax.float64, az.float64, cx, cz)
-        # Prefer 3..9 blocks from where the player is standing (not right on top of them).
-        let distPen = if dPlayer < 3.0: (3.0 - dPlayer) * 10.0 else: dPlayer * 1.2
-
-        # Score all 4 entrance orientations (0=N, 1=E, 2=S, 3=W).
-        for facing in 0 .. 3:
-          if w != d and facing mod 2 != turn: continue
-          if baseBp.name == "fishing_pier" and not blocks.fishingShore((ox,originY,oz),facing): continue
-          let rotBp = rotateBlueprint(baseBp, facing)
-          var apronBad = false
-          for (adx, adz) in entranceApron(rotBp, facing):
-            let wx = ox + adx
-            let wz = oz + adz
-            let gy = groundAt(blocks, wx, wz, ay).get(low(int))
-            # Entrance apron must be at least at maxGround (never below it!) so the doorway threshold
-            # (originY + 1 = maxGround + 2) is always reachable in <=1 jump, never 2-3 blocks up a wall!
-            if gy < maxGround or gy > maxGround + 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
-                isCropOrFarmBlock(blocks.getOrDefault((wx, gy, wz))):
-              apronBad = true
-              break
-            for y in originY .. (originY + 3):
-              let b = blocks.getOrDefault((wx, y, wz))
-              if (isBuildingBlock(b) and b != "torch") or isTreeTrunk(b) or isHazardFluid(b) or isCropOrFarmBlock(b) or
-                  ((not allowFoliage) and isSoftFoliage(b)):
-                apronBad = true
-                break
-            if apronBad: break
-          if apronBad: continue
-
-          # Check if a road sits in a 5-wide cone (perp in -2..2, step in 1..10) out from the entrance,
-          # aligning doors cleanly toward nearby roads instead of facing away from them!
-          let ec = entranceCenter(rotBp, facing)
-          let ed = entranceDir(facing)
-          let perpX = -ed.dz
-          let perpZ = ed.dx
-          var roadBonus = 0.0
-          var conn: seq[BlockPos]
-          for step in 1 .. 10:
-            var hitRoad = false
-            var directHit = false
-            for perp in [0, -1, 1, -2, 2]:
-              let rx = ox + ec.dx + ed.dx * step + perpX * perp
-              let rz = oz + ec.dz + ed.dz * step + perpZ * perp
-              for ry in (maxGround - 1) .. (maxGround + 1):
-                if isOpenRoad(blocks, rx, ry, rz):
-                  hitRoad = true
-                  if perp == 0: directHit = true
-                  break
-              if directHit: break
-            if hitRoad:
-              roadBonus = (if directHit: -95.0 else: -60.0) + step.float64 * 4.0
-              if directHit:
-                for s in 1 ..< step:
-                  let cx = ox + ec.dx + ed.dx * s
-                  let cz = oz + ec.dz + ed.dz * s
-                  conn.add (cx, maxGround, cz)
-                  if s <= 2:
-                    conn.add (cx + perpX, maxGround, cz + perpZ)
-              break
-
-          # When no road is visible, prefer the settlement over a temporary anchor.
-          let home = task.buildHome.get(anchor)
-          let toHomeX = home.x.float64 - cx
-          let toHomeZ = home.z.float64 - cz
-          let toLen = max(0.01, sqrt(toHomeX * toHomeX + toHomeZ * toHomeZ))
-          let faceDot = (toHomeX / toLen) * ed.dx.float64 + (toHomeZ / toLen) * ed.dz.float64
-          let faceBonus = if roadBonus < 0.0: 0.0 else: -faceDot * 12.0
-
-          let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus
-          if score < bestScore:
-            bestScore = score
-            bestOrigin = (ox, originY, oz)
-            bestFacing = facing
-            bestRoadConn = conn
-            foundAny = true
-
-  if foundAny:
-    task.origin = bestOrigin
-    task.buildFacing = bestFacing
-    task.blueprint = rotateBlueprint(baseBp, bestFacing)
-    task.roadConnector = bestRoadConn
-  else:
-    # Never blindly stamp a building on top of crops, water, trees, or a hillside!
-    task.siteBlocks.clear()
-    task.finished = true
-    task.ok = false
-    task.message = &"I couldn't find a flat, clear spot nearby for the {baseBp.name} around {ax},{ay},{az} without hitting trees, water, buildings, or crops."
-    return
-  task.siteBlocks.clear()
-  let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
-  task.status = &"planning {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z} facing {facingName}"
-  task.buildPhase = bsCheckChests
-
 proc siteSurvey(task: BotTask, view: ActorView): BotQueryReq =
   ## Use identical bounds for the initial masonry budget and pre-placement check.
   let
@@ -357,11 +118,20 @@ proc readSite(reply: string, terrain: var Table[BlockPos,string]): bool =
 
 proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active construction job.
-  if kind == "path" and task.buildPhase != bsStreet:
+  if kind == "path" and task.buildPhase notin {bsStreet, bsCheckSiteReach}:
     applyPathReply(task.nav, reply, view.tick)
     return
 
   case task.buildPhase
+  of bsCheckSiteReach:
+    let doc = (try: parseJson(reply) except CatchableError: newJObject())
+    if doc{"ok"}.getBool() and doc{"reached"}.getBool():
+      task.buildPhase = bsCheckChests
+      task.status = &"planning {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z}"
+    else:
+      let anchor = anchorCoords(task, view)
+      task.stopBuild(&"Couldn't reach build site for {task.buildingKind} around {anchor.x},{anchor.y},{anchor.z}.")
+    return
   of bsPickSite:
     # A valid loaded tile entirely above a lake/valley returns "" (all air),
     # whereas unloaded chunks return "error: chunk unavailable".
@@ -436,6 +206,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     if kind != "region" or not readSite(reply,existing):
       task.stopBuild("Site and support survey unavailable.")
       return
+    if not task.visualBefore.valid:
+      task.visualBefore = captureBuildVolume(existing, task.origin,
+        task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick)
     if task.buildingKind == "fishing_pier" and not task.restoring and
         not existing.fishingShore(task.origin,task.buildFacing):
       task.stopBuild("No safe bank with open casting water at this pier.")
@@ -674,11 +447,29 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   case task.buildPhase
   of bsApproachAnchor:
-    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+    if stepNav(view, task.nav, input, outQuery):
       task.siteTileIdx = 0
       task.siteBlocks.clear()
       task.buildPhase = bsPickSite
       task.status = &"picking a flat clear spot for {task.buildingKind}"
+    elif task.nav.failed:
+      let anchor = anchorCoords(task, view)
+      if dist2(view.x, view.z, anchor.x.float64 + 0.5, anchor.z.float64 + 0.5) > 10.0:
+        task.stopBuild(&"Couldn't reach build site for {task.buildingKind} around {anchor.x},{anchor.y},{anchor.z}.")
+      else:
+        task.siteTileIdx = 0
+        task.siteBlocks.clear()
+        task.buildPhase = bsPickSite
+        task.status = &"picking a flat clear spot for {task.buildingKind}"
+
+  of bsCheckSiteReach:
+    let
+      ec = entranceCenter(task.blueprint, task.buildFacing)
+      ed = entranceDir(task.buildFacing)
+      tx = float64(task.origin.x + ec.dx + ed.dx) + 0.5
+      ty = task.origin.y
+      tz = float64(task.origin.z + ec.dz + ed.dz) + 0.5
+    outQuery = some(BotQueryReq(kind: "path", payload: $(%*{"x": tx, "targetY": ty, "z": tz, "radius": 2.5})))
 
   of bsPickSite:
     let (ax, ay, az) = anchorCoords(task, view)
@@ -907,10 +698,11 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
             # Don't waste 12 minutes failing A* on all 200+ blueprint cells when the build site is unreachable!
             task.finished = true
             task.ok = false
+            let anchor = anchorCoords(task, view)
             task.message = if task.placedCount > 0:
-              &"Stopped building {task.buildingKind} after placing {task.placedCount} block(s)—couldn't reach the site."
+              &"Stopped building {task.buildingKind} after placing {task.placedCount} block(s)—couldn't reach the site around {anchor.x},{anchor.y},{anchor.z}."
             else:
-              &"Couldn't reach the build site for {task.buildingKind}."
+              &"Couldn't reach build site for {task.buildingKind} around {anchor.x},{anchor.y},{anchor.z}."
             return
         task.beginReview()
 

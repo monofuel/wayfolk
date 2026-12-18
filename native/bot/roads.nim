@@ -7,7 +7,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, yard]
+  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, visual_capture, yard]
 
 export farm_site.startBuildFarm, road_geometry
 
@@ -61,7 +61,7 @@ proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient =
     replyRecipient: recipient
   )
 
-proc finishRoadOrFarm(task: var BotTask)
+proc finishRoadOrFarm(task: var BotTask, skipAfterCapture = false)
 
 proc enterNextFarmStage(task: var BotTask, view: ActorView) =
   ## Advance farm preparation through bucket-filling, grass-seed gathering, center water placement,
@@ -104,10 +104,15 @@ proc enterNextFarmStage(task: var BotTask, view: ActorView) =
   else:
     finishRoadOrFarm(task)
 
-proc finishRoadOrFarm(task: var BotTask) =
+proc finishRoadOrFarm(task: var BotTask, skipAfterCapture = false) =
   ## Finish road, village road, base-tidying, or farm-plot construction with an honest summary.
   task.finished = true
   if task.kind == tkTidyBase:
+    if not skipAfterCapture and task.tidyFilled > 0 and task.visualBefore.valid and not task.visualAfter.valid:
+      task.finished = false
+      task.roadPhase = rdTidyAfterBlocks
+      task.status = "capturing post-repair visual audit"
+      return
     task.reportSurvey()
     return
   if task.roadIsFarm:
@@ -632,6 +637,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if doc{"ok"}.getBool() and doc{"block"}.getStr() == task.targetItem:
       inc task.tidyFilled
     advanceRoadCell(task, view)
+  of rdTidyAfterBlocks, rdTidyAfterLight:
+    if task.handleTidyAfter(view, kind, reply):
+      finishRoadOrFarm(task, skipAfterCapture = true)
 
   else:
     discard
@@ -645,7 +653,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.ok = false
       task.message = "Farm deadline reached before the full bed and water could be verified."
       return
-    if task.kind == tkTidyBase: finishRoadOrFarm(task)
+    if task.kind == tkTidyBase: finishRoadOrFarm(task, skipAfterCapture = true)
     else: task.roadBlocked("Deadline before a verified round trip.")
     return
   if task.waitingQueryId != 0: return
@@ -971,6 +979,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.stepCavity(view,input,outQuery)
   of rdTidySupport: outQuery = some(task.checkFill())
   of rdTidyVerify: outQuery = some(task.verifyFill())
+  of rdTidyAfterBlocks, rdTidyAfterLight: outQuery = some(task.stepTidyAfter())
   of rdTidyFill:
     if view.workOccupied(task.targetPos):
       advanceRoadCell(task,view)

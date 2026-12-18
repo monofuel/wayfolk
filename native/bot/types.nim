@@ -3,46 +3,11 @@
 import
   std/[math, options, strutils, tables],
   ../bridge,
-  ./[compass, materials, mine_types, road_phases, task_phases]
+  ./[bot_records, compass, materials, mine_types, road_phases, task_phases]
 
-export compass, materials, mine_types, road_phases, task_phases
+export bot_records, compass, materials, mine_types, road_phases, task_phases
 
 type
-
-  InvItem* = object
-    slot*: int
-    item*: string
-    id*: int32
-    count*: int
-
-  DropInfo* = object
-    x*, y*, z*: float64
-    item*: string
-    count*: int
-
-  PlayerInfo* = object
-    id*: int32
-    name*: string
-    x*, y*, z*: float64
-    hasLook*: bool
-    look*: BlockPos
-    lookBlock*: string
-    inSameParty*: bool
-
-  RedstoneTrigger* = object
-    pos*: BlockPos
-    isLever*: bool
-
-  OpenedDoor* = object
-    pos*: BlockPos
-    startX*, startZ*: float64
-    openedTick*: int64
-    woodenDoor*, isTrapdoor*: bool
-    gateBlock*: string
-    isCeiling*: bool
-    closing*: bool
-    aimIdx*: int
-    closingTicks*: int
 
   ActorView* = object
     tick*: int64
@@ -265,6 +230,8 @@ type
     crossedEntry*, restoring*, ignitionAttempted*: bool
     entryDoor*: BlueprintCell
     subHarvest*: bool
+    visualBefore*, visualAfter*: VisualVolume
+    visualLabel*: string
     # Nether travel
     netherPhase*: NetherPhase
     netherVisited*: bool

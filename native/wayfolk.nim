@@ -13,6 +13,7 @@ from observations/host_version import nil
 from ownership import nil
 from policy import nil
 from remote_mcp import nil
+from visual_audit import nil
 
 type
   Reply* = ref object
@@ -114,6 +115,7 @@ proc start(luaDir: string) {.raises: [WayfolkError].} =
   ## Start the policy runtime and model workers using directories beside the active Lua bundle.
   guard:
     folks.start(luaDir.parentDir / "chat-dumps",luaDir.parentDir / "facts")
+    visual_audit.startVisualAudit(luaDir.parentDir)
     policy.start(luaDir)
 
 proc shutdown() {.raises: [WayfolkError].} =
@@ -121,6 +123,7 @@ proc shutdown() {.raises: [WayfolkError].} =
   guard:
     if not folks.stopped():
       raise newException(ValueError, "native disposal is still pending")
+    visual_audit.shutdownVisualAudit()
     folks.shutdown()
     policy.shutdown()
     brain.reset()
@@ -131,7 +134,7 @@ proc requestQuiescence() {.raises: [WayfolkError].} =
 
 proc quiescent(): bool =
   ## Check both the model workers and ownership writes before an engine swap.
-  folks.quiescent() and ownership.quiescent()
+  folks.quiescent() and ownership.quiescent() and visual_audit.visualAuditQuiescent()
 
 proc workersReady(): bool {.raises: [WayfolkError].} =
   ## Expose model worker startup failures before Java adopts the runtime.
@@ -185,6 +188,7 @@ proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} 
     folks.setGeneration(generation)
     let stateDir = state.policy.directory.parentDir
     folks.start(stateDir / "chat-dumps",stateDir / "facts")
+    visual_audit.startVisualAudit(stateDir)
     requestQuiescence()
     policy.restore(state.policy)
     folks.restore(state.chat.get())
