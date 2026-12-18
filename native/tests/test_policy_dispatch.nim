@@ -398,6 +398,7 @@ do
   assert(not goalMatchesVerifiedOutcome("goal:copper_blocks", "Goal: craft copper_block reserve", "tkCraft", "craft_item", true, false, "Crafted 8 torch and kept it."))
   assert(goalMatchesVerifiedOutcome("goal:copper_blocks", "Goal: craft copper_block reserve", "tkCraft", "craft_item", true, false, "Crafted 2 copper_block and kept it."))
   assert(not goalMatchesVerifiedOutcome("goal:organize dock lanterns", "Goal: organize dock lanterns", "tkFish", "go_fishing", true, false, "Caught 2 cod."))
+  assert(normalizeGoalIdentity("Goal: build:copper_beacon - raise a copper pillar at the monument plaza") == "build:copper_beacon")
   -- Shared bread verification requires actual chest readback increase in startIdleDecision.
   local cb = getIdleCfg()
   cb.goalId = "goal:shared_bread"

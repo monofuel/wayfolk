@@ -2296,12 +2296,18 @@ end
 local function normalizeGoalIdentity(projectText)
   local low = tostring(projectText or ""):lower()
   if low == "" then return "" end
+  local explicit = low:match("build:([%w_]+)")
+  if explicit and explicit ~= "" then return "build:" .. explicit end
+  local explicitGoal = low:match("goal:([%w_]+)")
+  if explicitGoal and explicitGoal ~= "" then return "goal:" .. explicitGoal end
+  local goalClause = low:gsub("next%s*step:.*", ""):gsub("next:.*", ""):gsub("verify:.*", "")
+  local noLoc = goalClause:gsub("at%s+the%s+[%w_%s]-plaza", ""):gsub("near%s+the%s+[%w_]+", ""):gsub("by%s+the%s+[%w_]+", ""):gsub("at%s+[%w_]+%s+site", "")
   for _, kind in ipairs({
     "monument", "pyramid", "hanging_garden", "watchtower", "fishing_pier",
     "stone_storage_hall", "large_house", "enchanting_building", "nether_portal",
     "pasture", "farm_9x9"
   }) do
-    if low:find(kind, 1, true) or low:find(kind:gsub("_", " "), 1, true) then
+    if noLoc:find(kind, 1, true) or noLoc:find(kind:gsub("_", " "), 1, true) then
       return "build:" .. kind
     end
   end
