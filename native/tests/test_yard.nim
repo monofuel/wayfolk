@@ -169,6 +169,19 @@ for lid in ["spruce_trapdoor", "iron_trapdoor", "stone"]:
   if lid == "spruce_trapdoor": doAssert t.roadCells == @[(4,71,14)]
   else: doAssert t.roadCells.len == 0
 
+block frozenShore:
+  var t = BotTask(tidyCenter:(52,63,2),tidyRadius:6,buildingKind:"ascent",goalY:66)
+  for p in [(52,62,2),(51,62,2),(51,62,1)]: t.tidyBlocks[p] = "ice"
+  t.tidyBlocks[(51,63,0)] = "cobblestone"
+  t.tidyBlocks[(50,63,0)] = "cobblestone"
+  t.tidyBlocks[(49,64,0)] = "packed_ice"
+  t.tidyBlocks[(48,65,0)] = "packed_ice"
+  t.planCavityLights()
+  doAssert t.roadCells[^1] == (48,66,0)
+  t.tidyBlocks[(51,62,1)] = "water"
+  t.planCavityLights()
+  doAssert t.roadCells.len == 0
+
 block chasm:
   var t = BotTask(tidyCenter:(-29,57,-357),tidyRadius:12,buildingKind:"ascent",goalY:64)
   t.tidyBlocks[(-29,57,-357)] = "vine"

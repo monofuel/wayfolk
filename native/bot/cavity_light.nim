@@ -18,7 +18,8 @@ proc walkable(task: BotTask, p: BlockPos): bool =
     b = task.tidyBlocks.getOrDefault((p.x,p.y-1,p.z))
     c = task.tidyCenter
   abs(p.x-c.x) < task.tidyRadius and abs(p.z-c.z) < task.tidyRadius and
-    (ground(b) or b.endsWith("_slab") or b.endsWith("_stairs") or b.endsWith("_planks") or b == "dirt_path") and
+    (ground(b) or b.endsWith("_slab") or b.endsWith("_stairs") or b.endsWith("_planks") or b == "dirt_path" or
+      (task.buildingKind == "ascent" and b in ["ice", "packed_ice", "blue_ice"])) and
     passable(task.tidyBlocks.getOrDefault(p)) and passable(task.tidyBlocks.getOrDefault((p.x,p.y+1,p.z)))
 
 proc planCavityLights*(task: var BotTask) =
@@ -91,6 +92,9 @@ proc planCavityLights*(task: var BotTask) =
   else: choices.sort()
   task.lightSpots.setLen(0)
   task.lightIdx = 0
+  if landing or ascending:
+    task.roadCells.setLen(0)
+    task.roadIdx = 0
   for candidate in choices:
     var close = false
     for other in task.lightSpots:
@@ -101,8 +105,6 @@ proc planCavityLights*(task: var BotTask) =
       # Walk each surveyed tread to the first dark floor. A direct diagonal
       # from a ladder can hit the wall and climb back onto the surface.
       var p = candidate.pos
-      task.roadCells.setLen(0)
-      task.roadIdx = 0
       while p in parent:
         task.roadCells.add p
         p = parent[p]
