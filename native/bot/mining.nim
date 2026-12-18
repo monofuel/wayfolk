@@ -1232,6 +1232,15 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         (hasTier2 and b in ["diamond_ore", "deepslate_diamond_ore", "redstone_ore", "deepslate_redstone_ore"])
     if not task.mineAscending:
       var veinQueue: seq[BlockPos]
+      # Seed unoccluded overhead & wall-adjacent ore right beside our current cell (bx,by,bz) first
+      # so ceiling veins like (-105,0,36) from (-105,-2,36) aren't skipped behind the ceiling edge (#118).
+      for (dx, dy, dz) in [(0,2,0), (1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1)]:
+        let p: BlockPos = (bx + dx, by + dy, bz + dz)
+        if p == (bx, by - 1, bz) or p.y < min(by, ny): continue
+        let b = blocks.getOrDefault(p)
+        if (b in task.mineBlocks or isCollectibleOre(b)) and p notin task.clearCells and p notin veinQueue and
+            not task.protectedDig(p, b):
+          veinQueue.add p
       for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0)]:
         let p: BlockPos = (nx + dx, ny + dy, nz + dz)
         if p == (bx, by - 1, bz) or p.y < ny or

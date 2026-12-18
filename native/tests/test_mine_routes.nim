@@ -411,3 +411,16 @@ block depositReportingAndMultiHopApproach:
   branchReturn.handleMineReply(ActorView(x: -89.5, y: 16.0, z: 17.5, health: 20.0, onGround: true),
     "region", "-90,15,16,stone;-90,16,16,air;-90,17,16,air")
   doAssert branchReturn.minePhase == mnShaftStep and branchReturn.mineNextPos == (-90, 16, 16)
+
+  # Unoccluded ceiling ore directly above our current cell (bx,by+2,bz) must be seeded into clearCells (#118).
+  var overheadOre = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 0, mineDirZ: 1,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineRampEndPos: some((-106, -2, 11)),
+    mineRampDir: (-1, 0), mineTargetY: 16, targetCount: 4,
+    mineBlocks: @["iron_ore", "deepslate_iron_ore"], mineDropItem: "raw_iron",
+    mineWaypoints: @[(-105, -2, 35), (-105, -2, 36)])
+  let underIron = ActorView(x: -104.5, y: -2.0, z: 36.5, health: 20.0, onGround: true,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1, slot: 0)])
+  overheadOre.handleMineReply(underIron, "region",
+    "-105,-3,37,granite;-105,-2,37,granite;-105,-1,37,granite;-105,0,36,iron_ore;-105,1,36,iron_ore")
+  doAssert overheadOre.minePhase == mnShaftDig and (-105, 0, 36) in overheadOre.clearCells and
+    (-105, 1, 36) in overheadOre.clearCells
