@@ -259,3 +259,31 @@ block exactStub:
   t.placedRails[(-1,70,22)] = "rail"
   t.auditRemnants()
   doAssert t.kind == tkLayRails and t.railCells.len == 2
+
+block torchRim:
+  var task = basin()
+  for x in -3..3:
+    for z in -2..2:
+      if abs(x) == 3 or abs(z) == 2:
+        task.tidyBlocks[(x,71,z)] = "torch"
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 30
+
+block watersideRemnants:
+  var task: BotTask
+  for x in 17..22:
+    for y in 68..73:
+      for z in 12..17: task.tidyLight[(x,y,z)] = 12
+  for (x,y,z) in [(19,71,15),(20,71,14),(21,71,15)]:
+    task.tidyBlocks[(x,y,z)] = "cobblestone"
+    task.tidyBlocks[(x,y-1,z)] = "cobblestone"
+  task.tidyBlocks[(18,71,14)] = "cobblestone"
+  task.tidyBlocks[(18,71,13)] = "grass_block"
+  task.auditRemnants()
+  doAssert "masonry hole at 20,71,15" in task.message
+  doAssert "overhanging cobblestone at 18,71,14" in task.message
+  task.tidyBlocks[(20,70,15)] = "cobblestone"
+  task.tidyBlocks[(20,71,15)] = "cobblestone"
+  task.tidyBlocks.del((18,71,14))
+  task.auditRemnants()
+  doAssert task.ok

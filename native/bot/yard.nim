@@ -154,7 +154,7 @@ proc planTidyHoles*(task: var BotTask) =
               pending.add n
           elif ground(edge) or edge.endsWith("_planks") or edge == "dirt_path":
             let above = b.getOrDefault((n.x,y+1,n.z))
-            if open(above) or above.endsWith("_sign"): inc rim
+            if open(above) or above.endsWith("_sign") or above in ["torch", "wall_torch"]: inc rim
             for level in floorY+1..<y:
               if not ground(b.getOrDefault((n.x,level,n.z))): enclosed = false
           else:
@@ -193,20 +193,34 @@ proc auditRemnants*(task: var BotTask) =
   var faults: seq[string]
   template empty(p: BlockPos): bool =
     task.tidyLight.hasKey(p) and task.tidyBlocks.getOrDefault(p) in ["","air","snow"]
+  const masonry = ["cobblestone", "cobbled_deepslate", "stone_bricks", "stone"]
+  var masonryHoles: HashSet[BlockPos]
   for p, name in task.tidyBlocks:
     if name notin ["cobblestone","obsidian","dirt"]: continue
     if not empty((p.x,p.y-1,p.z)): continue
-    var isolated = empty((p.x,p.y+1,p.z))
+    let openTop = empty((p.x,p.y+1,p.z))
+    var neighbors = 0
     for (dx,dz) in Cardinal:
       let q: BlockPos = (p.x+dx,p.y,p.z+dz)
       if empty(q): continue
-      isolated = false
+      inc neighbors
       if name == "obsidian" and task.tidyBlocks.getOrDefault(q) == "obsidian" and
-          empty((p.x,p.y+1,p.z)) and empty((q.x,q.y+1,q.z)) and
+          openTop and empty((q.x,q.y+1,q.z)) and
           empty((p.x,p.y+4,p.z)) and empty((q.x,q.y+4,q.z)):
         faults.add &"possible partial portal at {p.x},{p.y},{p.z}"
         break
-    if isolated: faults.add &"floating {name} at {p.x},{p.y},{p.z}"
+    if openTop and neighbors == 0:
+      faults.add &"floating {name} at {p.x},{p.y},{p.z}"
+    elif openTop and name == "cobblestone" and neighbors == 1 and empty((p.x,p.y-2,p.z)):
+      faults.add &"overhanging {name} at {p.x},{p.y},{p.z}"
+  for p, _ in task.tidyLight:
+    if p in masonryHoles or not empty(p) or not empty((p.x,p.y+1,p.z)) or not empty((p.x,p.y-1,p.z)): continue
+    var rim = 0
+    for (dx,dz) in Cardinal:
+      if task.tidyBlocks.getOrDefault((p.x+dx,p.y,p.z+dz)) in masonry: inc rim
+    if rim >= 3:
+      masonryHoles.incl p
+      faults.add &"masonry hole at {p.x},{p.y},{p.z}"
   let track = task.railAudit()
   if track.len > 0: faults.add track
   if task.buildingKind == "reclaim":
