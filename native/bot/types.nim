@@ -37,6 +37,7 @@ type
     startX*, startZ*: float64
     openedTick*: int64
     woodenDoor*, isTrapdoor*: bool
+    gateBlock*: string
     isCeiling*: bool
     closing*: bool
     aimIdx*: int

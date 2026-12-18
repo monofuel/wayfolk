@@ -64,14 +64,15 @@ proc rememberOpenedDoor(view: ActorView, nav: var NavState, pos: BlockPos,
   let
     cx = pos.x.float64 + 0.5
     cz = pos.z.float64 + 0.5
-    pressed = not isTrapdoor and view.lookBlock.endsWith("_door") and
+    pressed = not isTrapdoor and isInteractiveDoorOrGate(view.lookBlock) and
       dist2(view.x, view.z, cx, cz) < 0.8
     heading = degToRad(view.yaw.float64)
   nav.openedDoors.add OpenedDoor(
     pos: pos,
     startX: if pressed: cx + sin(heading) else: view.x,
     startZ: if pressed: cz - cos(heading) else: view.z,
-    woodenDoor: not isTrapdoor and view.lookBlock.endsWith("_door"),
+    woodenDoor: not isTrapdoor and isInteractiveDoorOrGate(view.lookBlock),
+    gateBlock: if view.lookBlock.endsWith("_fence_gate"): view.lookBlock else: "",
     openedTick: view.tick,
     isTrapdoor: isTrapdoor,
     isCeiling: isCeiling
@@ -193,7 +194,10 @@ proc acceptDoorReply*(nav: var NavState, kind, reply: string) =
     if kind == "navClose" and doc{"ok"}.getBool():
       nav.openedDoors[i].aimIdx = 1
       return
-    if kind != "navRead" or not verifiedClosed(doc):
+    let closed = if door.gateBlock == "": verifiedClosed(doc)
+                 else: doc{"ok"}.getBool and doc{"block"}.getStr == door.gateBlock and
+                   not doc{"open"}.getBool(true)
+    if kind != "navRead" or not closed:
       nav.failed = true
       nav.failReason = "Could not verify the door closed behind me."
     nav.openedDoors.delete(i)
@@ -258,6 +262,9 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
   inc door.closingTicks
   let offsetCount = if door.isTrapdoor: TrapdoorAimOffsets.len else: DoorCloseAimOffsets.len
   if door.closingTicks > offsetCount * 2 + 2 or dDoor > DoorCloseMaxDist:
+    if door.gateBlock != "":
+      nav.failed = true
+      nav.failReason = "Could not reach the gate to close it."
     nav.openedDoors.delete(idx)
     return false
 
@@ -276,7 +283,18 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
       aimAt(view,doorCx,p.y.float64+0.5,doorCz,input)
       return true
     var request = %*{"x": p.x, "y": p.y, "z": p.z}
-    if door.aimIdx == 0: request["action"] = %"closeDoor"
+    if door.aimIdx == 0:
+      if door.gateBlock == "":
+        request["action"] = %"closeDoor"
+      else:
+        # setGate uses the actual ray hit. Never toggle the neighboring leaf.
+        aimAt(view,doorCx,p.y.float64+0.5,doorCz,input)
+        if not view.hasLook or view.look != p or view.lookBlock != door.gateBlock:
+          nav.openedDoors[idx] = door
+          return true
+        request["action"] = %"setGate"
+        request["block"] = %door.gateBlock
+        request["open"] = %false
     nav.openedDoors[idx] = door
     outQuery = some(BotQueryReq(kind: (if door.aimIdx == 0: "navClose" else: "navRead"),
       payload: $request))
