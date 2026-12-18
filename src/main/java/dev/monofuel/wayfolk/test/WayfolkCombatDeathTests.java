@@ -278,6 +278,10 @@ public final class WayfolkCombatDeathTests {
         var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
         boolean prevMobGrief = mobGrief.get();
         mobGrief.set(true, server);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        if (prevDiff == Difficulty.PEACEFUL) {
+            server.setDifficulty(Difficulty.NORMAL, true);
+        }
 
         BlockPos origin = helper.absolutePos(new BlockPos(2, 4, 2));
         // Solid obsidian subfloor + stone floor + cobble walls so explosion drops stay inside the test arena.
@@ -314,6 +318,7 @@ public final class WayfolkCombatDeathTests {
         FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 7));
         if (folk == null) {
             mobGrief.set(prevMobGrief, server);
+            server.setDifficulty(prevDiff, true);
             return;
         }
 
@@ -354,6 +359,7 @@ public final class WayfolkCombatDeathTests {
             level.setBlock(safeChestPos, Blocks.AIR.defaultBlockState(), 3);
             Folks.despawn(server, name);
             mobGrief.set(prevMobGrief, server);
+            server.setDifficulty(prevDiff, true);
             if (!victimDestroyed) {
                 helper.fail("test setup invalid: creeper explosion did not destroy victim chest");
                 return;
@@ -514,6 +520,10 @@ public final class WayfolkCombatDeathTests {
         var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
         boolean prevMobGrief = mobGrief.get();
         mobGrief.set(true, server);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        if (prevDiff == Difficulty.PEACEFUL) {
+            server.setDifficulty(Difficulty.NORMAL, true);
+        }
 
         BlockPos origin = helper.absolutePos(new BlockPos(2, 4, 2));
         for (int dx = -1; dx <= 12; dx++) {
@@ -547,6 +557,7 @@ public final class WayfolkCombatDeathTests {
         FolkPlayer folk = spawnAt(helper, name, origin.offset(2, 0, 5));
         if (folk == null) {
             mobGrief.set(prevMobGrief, server);
+            server.setDifficulty(prevDiff, true);
             return;
         }
 
@@ -630,6 +641,7 @@ public final class WayfolkCombatDeathTests {
             }
             Folks.despawn(server, name);
             mobGrief.set(prevMobGrief, server);
+            server.setDifficulty(prevDiff, true);
             if (initialCraterHoles[0] == 0) {
                 helper.fail("test setup invalid: creeper explosion did not create a floor crater");
                 return;
@@ -658,6 +670,10 @@ public final class WayfolkCombatDeathTests {
         var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
         boolean prevMobGrief = mobGrief.get();
         mobGrief.set(true, server);
+        Difficulty prevDiff = server.getWorldData().getDifficulty();
+        if (prevDiff == Difficulty.PEACEFUL) {
+            server.setDifficulty(Difficulty.NORMAL, true);
+        }
 
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 13, 11);
@@ -702,6 +718,7 @@ public final class WayfolkCombatDeathTests {
         FolkPlayer folk = spawnAt(helper, name, origin.offset(11, 0, 9));
         if (folk == null) {
             mobGrief.set(prevMobGrief, server);
+            server.setDifficulty(prevDiff, true);
             return;
         }
 
@@ -759,6 +776,7 @@ public final class WayfolkCombatDeathTests {
             level.setBlock(safeChestPos, Blocks.AIR.defaultBlockState(), 3);
             Folks.despawn(server, name);
             mobGrief.set(prevMobGrief, server);
+            server.setDifficulty(prevDiff, true);
             if (breachedWallCells.isEmpty()) {
                 helper.fail("test setup invalid: creeper explosion did not breach east wall");
                 return;

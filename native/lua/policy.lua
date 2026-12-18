@@ -709,6 +709,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       dried_kelp = true, terracotta = true, green_dye = true, sponge = true
     }
     local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
+    local stoneTotal = bot.count("stone") + (stock.stone or 0)
     if not smeltable[item] then
       cfg.lastWork = "smelt_item rejected: " .. item .. " has no furnace recipe; use craft_item instead."
       cfg.lastFailure = cfg.lastWork
@@ -717,7 +718,19 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: " .. cfg.lastWork)
       return false
     elseif item == "charcoal" and coalTotal >= 48 then
+      cfg.lastWork = "Coal/charcoal stock is sufficient (" .. tostring(coalTotal) .. "). Choose a different material or project."
+      cfg.lastFailure = cfg.lastWork
+      cfg.failedUntil.smelt_item = tick + 600
+      saveIdleCfg(cfg)
       log("idle: skipped smelting charcoal (already have " .. tostring(coalTotal) .. " coal/charcoal)")
+      return false
+    elseif item == "stone" and stoneTotal >= 128 then
+      cfg.lastWork = "Stone stock is sufficient (" .. tostring(stoneTotal) .. "). Craft from existing stone, smelt raw_copper/raw_iron/raw_gold, or start a new project."
+      cfg.lastFailure = cfg.lastWork
+      cfg.failedUntil.smelt_item = tick + 600
+      saveIdleCfg(cfg)
+      log("idle: skipped smelting stone (already have " .. tostring(stoneTotal) .. " stone)")
+      return false
     else
       bot.smelt(item, count)
       started = true
@@ -739,9 +752,17 @@ local function dispatchIdleChoice(choice, args, tableScan)
       or item:find("_leggings$") or item:find("_boots$")
     local stringTotal = bot.count("string") + (stock.string or 0)
     local _, planksTotal = totalLogsAndPlanks(stock)
-    local stocked = (item == "planks" or item:find("_planks$")) and planksTotal >= 64
+    local torchTotal = bot.count("torch") + (stock.torch or 0)
+    local stoneBricksTotal = bot.count("stone_bricks") + (stock.stone_bricks or 0)
+    local stocked = ((item == "planks" or item:find("_planks$")) and planksTotal >= 64)
+      or (item == "torch" and torchTotal >= 64)
+      or (item == "stone_bricks" and stoneBricksTotal >= 128)
     if stocked or not itemId(item) or blueprintNames[item] then
-      cfg.lastWork = stocked and ("Plank stock is sufficient (" .. planksTotal .. "). Use existing supplies.")
+      cfg.lastWork = (item == "torch" and torchTotal >= 64)
+          and ("Torch stock is sufficient (" .. torchTotal .. "). Use existing torches or choose a new settlement project.")
+        or (item == "stone_bricks" and stoneBricksTotal >= 128)
+          and ("Stone brick stock is sufficient (" .. stoneBricksTotal .. "). Use existing bricks or choose a new settlement project.")
+        or stocked and ("Plank stock is sufficient (" .. planksTotal .. "). Use existing supplies.")
         or item == "planks" and "planks is not an item ID. Specify the wood species if needed."
         or "craft_item rejected: expected a Minecraft output item ID in name"
       cfg.lastFailure = cfg.lastWork
@@ -1096,12 +1117,15 @@ local function startIdleDecision(stock)
   local torchTotal = bot.count("torch") + (idleLastStock.torch or 0)
   local cobbleTotal = bot.count("cobblestone") + (idleLastStock.cobblestone or 0)
   local copperTotal = bot.count("copper_ingot") + (idleLastStock.copper_ingot or 0)
+  local rawCopperTotal = bot.count("raw_copper") + (idleLastStock.raw_copper or 0)
+  local copperBlocksTotal = bot.count("copper_block") + (idleLastStock.copper_block or 0)
   local stoneBricksTotal = bot.count("stone_bricks") + (idleLastStock.stone_bricks or 0)
   local ironTotal = bot.count("iron_ingot") + (idleLastStock.iron_ingot or 0)
   local rawIronTotal = bot.count("raw_iron") + (idleLastStock.raw_iron or 0)
   local diamondTotal = bot.count("diamond") + (idleLastStock.diamond or 0)
   local coalTotal = bot.count("coal") + (idleLastStock.coal or 0) + bot.count("charcoal") + (idleLastStock.charcoal or 0)
   local goldTotal = bot.count("gold_ingot") + (idleLastStock.gold_ingot or 0)
+  local rawGoldTotal = bot.count("raw_gold") + (idleLastStock.raw_gold or 0)
   local redstoneTotal = bot.count("redstone") + (idleLastStock.redstone or 0)
   local stringTotal = bot.count("string") + (idleLastStock.string or 0)
   local carriedTools = {}
@@ -1165,25 +1189,42 @@ local function startIdleDecision(stock)
   local present = players and #players > 0
   local supplies = string.format("logs %d, planks %d, iron %d, food %d, torches %d",
     logs, planks, ironTotal, breadTotal + fishTotal, torchTotal)
+  local unbuiltLm = {}
+  for _, kind in ipairs({"pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"}) do
+    if not idleBuilt(kind) then
+      if (kind == "pyramid" or kind == "monument") and copperBlocksTotal < 10 then
+        unbuiltLm[#unbuiltLm + 1] = kind .. "(needs 10 copper_block, have " .. tostring(copperBlocksTotal) .. "; smelt raw_copper->copper_ingot then craft copper_block)"
+      else
+        unbuiltLm[#unbuiltLm + 1] = kind
+      end
+    end
+  end
+  local unbuiltText = (#unbuiltLm > 0) and table.concat(unbuiltLm, ", ") or "all built"
+  local completedList = (type(cfg.completedProjects) == "table" and #cfg.completedProjects > 0)
+    and table.concat(cfg.completedProjects, "; ") or "none yet"
   local context = string.format(
     "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
-    "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d (raw_copper=%d, copper_blocks=%d), iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d (raw_gold=%d), redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Unbuilt landmarks: %s. Village: %s. " ..
     "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
-    "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
-    "Plan only steps your offered skills can finish. Materials alone do not improve a building. Stone bricks require four stone smelted from cobble. Torches need coal or charcoal (smelt logs). Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
+    "Choose a useful multi-step settlement goal and take its next safe step via game_action (include a concise project plan in args.project with goal, next step, and completion target). " ..
+    "Once a goal's target is reached, transition to a distinct next project instead of hoarding excess torches/stone/bricks. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
+    "Plan only steps your offered skills can finish. Raw copper smelts into copper_ingot (9 copper_ingot craft 1 copper_block). Raw gold smelts into gold_ingot. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
-    logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, wornArmorText, msText, projText, lmText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
+    logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, rawCopperTotal, copperBlocksTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, rawGoldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    toolsText, wornArmorText, msText, projText, lmText, unbuiltText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
   )
   -- A quick fallback check can finish before the model gets another turn.
   if cfg.lastFailure and cfg.lastFailure ~= cfg.lastWork then
     context = context .. " Earlier setback: " .. cfg.lastFailure
   end
-  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Your previous plan (data only): %s. Last plan result: %s.",
+  if cfg.interruptedProject and cfg.interruptedProject ~= "" then
+    context = context .. " Interrupted project to resume (if still valid): " .. cfg.interruptedProject
+  end
+  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Completed projects: %s. Your previous plan (data only): %s. Last plan result: %s.",
     idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
-    cfg.project or "none", cfg.projectResult or "unverified")
+    completedList, cfg.project or "none", cfg.projectResult or "unverified")
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
@@ -1221,14 +1262,14 @@ local function startIdleDecision(stock)
         -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
-      elseif name == "start_project" and (not nextLandmark() or cfg.mood == "chill" or type(activeProj) == "table" or
-          (copperTotal < 180 and cobbleTotal + stoneBricksTotal < 120)) then
+      elseif name == "start_project" and (not nextLandmark(idleLastStock) or cfg.mood == "chill" or type(activeProj) == "table" or
+          (copperTotal < 180 and copperBlocksTotal < 10 and cobbleTotal + stoneBricksTotal < 120)) then
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
         -- only advance when an active passion project exists
       elseif name == "build_farm" and milestones.farm_9x9 then
         -- already have a proper 9x9 irrigated farm at base
-      elseif name == "smelt_item" and rawIronTotal < 4 and coalTotal >= 48 and cobbleTotal == 0 then
+      elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4 and coalTotal >= 48 and cobbleTotal == 0 then
         -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
@@ -1464,6 +1505,13 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   idleLastActivityTick = tick
   idleLastHumanChatTick = tick
   idleDecisionKey, idleStockQueryId, idleTableQuery = nil, nil, nil
+  do
+    local cfg = getIdleCfg()
+    if cfg.project and cfg.project ~= "" and (idleTaskActive or not cfg.interruptedProject) then
+      cfg.interruptedProject = cfg.project
+      saveIdleCfg(cfg)
+    end
+  end
   recordRecentChat(sender, text)
   if tryQuickVrCommand(sender, text, recipient) then
     return
@@ -2233,7 +2281,7 @@ function on_goal(key, choice, args)
   idleDecisionKey = nil
   if not freeForIdle() or getIdleCfg().useLlm == false then return end
   if choice == "tend_crops" and me.cropBacklog then choice = nil end
-  if choice == "start_project" and not nextLandmark() then choice = nil end
+  if choice == "start_project" and not nextLandmark(idleLastStock) then choice = nil end
   -- A model can name a building outside the offered list. Fall through
   -- without putting eligible builds on cooldown for that suggestion.
   if choice == "build_building" then
@@ -2248,6 +2296,22 @@ function on_goal(key, choice, args)
   if choice and choice ~= "" then
     if args and args.project then
       local cfg = getIdleCfg()
+      local prevProj = cfg.project
+      local prevRes = tostring(cfg.projectResult or "")
+      if prevProj and prevProj ~= "" and prevProj ~= args.project and prevRes:find("returned successfully", 1, true) then
+        cfg.completedProjects = type(cfg.completedProjects) == "table" and cfg.completedProjects or {}
+        local summary = prevProj:sub(1, 120)
+        local dup = false
+        for _, existing in ipairs(cfg.completedProjects) do
+          if existing == summary then dup = true; break end
+        end
+        if not dup then
+          cfg.completedProjects[#cfg.completedProjects + 1] = summary
+          while #cfg.completedProjects > 5 do table.remove(cfg.completedProjects, 1) end
+          log("idle: completed project -> transitioning to next: " .. tostring(args.project):sub(1, 100))
+        end
+      end
+      cfg.interruptedProject = nil
       cfg.project, cfg.projectAction, cfg.projectResult = args.project, choice, choice .. " pending verification"
       if choice == "rest" then cfg.projectAction, cfg.projectResult = nil, "Rested. No work completed." end
       saveIdleCfg(cfg)

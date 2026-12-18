@@ -348,6 +348,79 @@ do
   query = oldQuery
   players = oldPlayers
 end
+-- #128: hoarding caps, raw_copper visibility, player-present initiative, preemption+resumption,
+-- project completion -> next project, and unavailable-model timeout fallback.
+do
+  local oldPilot = pilotGoal
+  local seenContext = ""
+  pilotGoal = function(key, goal, context, offered, actor)
+    seenContext = context
+    return true
+  end
+  memory.set("idle", {enabled=true, quietDelayTicks=10, project="Goal: stock torches"})
+  idleLastHumanChatTick = tick - 1300
+  idleDecisionSentTick = tick - 500
+  players = {{name="Monofuel", x=2, y=64, z=2}}
+  pending = {}
+  -- Player nearby still permits idle initiative when no chat turn is pending.
+  startIdleDecision({raw_copper=342, copper_block=0, raw_gold=12, cobblestone=200, stone=140, stone_bricks=136, torch=72})
+  assert(seenContext:find("Players nearby: true", 1, true))
+  assert(seenContext:find("raw_copper=342", 1, true))
+  assert(seenContext:find("copper_blocks=0", 1, true))
+  assert(seenContext:find("raw_gold=12", 1, true))
+  assert(seenContext:find("monument(needs 10 copper_block", 1, true))
+  -- Hoarding caps reject redundant torch/stone_bricks/stone and surface setback for revision.
+  assert(dispatchIdleChoice("craft_item", {name="torch", count=8}) == false)
+  assert(getIdleCfg().lastFailure:find("Torch stock is sufficient", 1, true))
+  assert(dispatchIdleChoice("craft_item", {name="stone_bricks", count=8}) == false)
+  assert(getIdleCfg().lastFailure:find("Stone brick stock is sufficient", 1, true))
+  assert(dispatchIdleChoice("smelt_item", {name="stone", count=8}) == false)
+  assert(getIdleCfg().lastFailure:find("Stone stock is sufficient", 1, true))
+  -- Human chat command ("stop") preempts idle and saves interruptedProject for resumption.
+  local oldOwn = ownership
+  ownership = { authority = function() return "full" end }
+  idleTaskActive = true
+  on_chat("p1", "Monofuel", "stop", "chat-stop-1", "", "")
+  ownership = oldOwn
+  assert(not idleTaskActive and getIdleCfg().interruptedProject == "Goal: stock torches")
+  -- Permitted resumption surfaces interruptedProject in context.
+  idleLastHumanChatTick = tick - 1300
+  idleDecisionSentTick = tick - 500
+  idleDecisionKey = nil
+  startIdleDecision({raw_copper=342, copper_block=0})
+  assert(seenContext:find("Interrupted project to resume", 1, true))
+  -- Project completion -> transitioning to a distinct next project records completedProjects and clears interruptedProject.
+  local c = getIdleCfg()
+  c.projectResult = "craft_item returned successfully"
+  saveIdleCfg(c)
+  local oldSmelt = bot.smelt
+  local smeltCalls = 0
+  bot.smelt = function(item, count) smeltCalls = smeltCalls + 1; _TEST_RECORDED[#_TEST_RECORDED+1] = {fn="smelt", args={item, count}} end
+  on_goal(idleDecisionKey, "smelt_item", {name="copper_ingot", count=16, project="Goal: smelt 90 copper_ingot for monument"})
+  bot.smelt = oldSmelt
+  local after = getIdleCfg()
+  assert(smeltCalls == 1 and after.interruptedProject == nil)
+  assert(type(after.completedProjects) == "table" and after.completedProjects[1] == "Goal: stock torches")
+  assert(after.project == "Goal: smelt 90 copper_ingot for monument")
+  -- Unavailable model (timeout >= 600 ticks) falls back cleanly without stalling.
+  idleTaskActive = false
+  idleDecisionKey = "agent:idle:stalled"
+  idleDecisionSentTick = tick - 605
+  local oldQ, oldTend, oldLook = query, bot.tend_crops, lookAt
+  local fallbackRan = false
+  bot.tend_crops = function() fallbackRan = true end
+  lookAt = function() end
+  query = { survival = function() return 1 end, craftIngredients = function() return 9999 end }
+  update()
+  assert(idleDecisionKey == nil and fallbackRan)
+  bot.tend_crops = oldTend
+  lookAt = oldLook
+  query = oldQ
+  pilotGoal = oldPilot
+  players = oldPlayers
+  memory.set("idle", nil)
+  _TEST_CLEAR()
+end
 memory.set("idle", {home={x=-30,y=64,z=-340}})
 idleTaskActive, idleCurrentChoice = true, "advance_project"
 on_task_done("tkBuild", false, "I couldn't find a flat, clear spot nearby for the monument around -30,64,-340 without hitting trees.")

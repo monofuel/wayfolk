@@ -142,7 +142,10 @@ proc isPartyShieldUseful(t: HostileEntry): bool =
     not (t.kind in ["wither", "ender_dragon"] and t.projectileImmune)
 
 proc partyCompanionRank(view: ActorView, leaderName: string, leaderX, leaderZ: float64): tuple[rank, count: int] =
-  ## Deterministic sorted formation rank among nearby non-leader companions around the leader (0 = left, 1 = right, ...).
+  ## Deterministic formation rank among nearby non-leader companions around the leader (0 = left, 1 = right, ...).
+  ## Sort by current bearing around the leader first so flanking bots fan out to their nearest shoulder
+  ## instead of crossing head-on through each other based on name order.
+  let myAngle = arctan2(view.z - leaderZ, view.x - leaderX)
   var rank = 0
   var count = 1
   for p in view.players:
@@ -150,7 +153,10 @@ proc partyCompanionRank(view: ActorView, leaderName: string, leaderX, leaderZ: f
     if leaderName != "" and p.name.cmpIgnoreCase(leaderName) == 0: continue
     if dist2(p.x, p.z, leaderX, leaderZ) <= 14.0:
       inc count
-      if p.name.cmpIgnoreCase(view.name) < 0 or (p.name.cmpIgnoreCase(view.name) == 0 and p.id < view.entityId):
+      let pa = arctan2(p.z - leaderZ, p.x - leaderX)
+      if pa < myAngle - 0.05 or
+          (abs(pa - myAngle) <= 0.05 and (p.name.cmpIgnoreCase(view.name) < 0 or
+            (p.name.cmpIgnoreCase(view.name) == 0 and p.id < view.entityId))):
         inc rank
   (rank, count)
 
