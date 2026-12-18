@@ -25,14 +25,14 @@ type
   NoReadArguments* = object
 
   ReadToolKind* = enum
-    readStockTool, readRecipeTool, readLivestockTool, readSelfTool
+    readStockTool, readRecipeTool, readLivestockTool, readFarmTool, readSelfTool
 
   ReadCall* = object
     case kind*: ReadToolKind
     of readStockTool: stock*: StorageReadArguments
     of readRecipeTool: recipe*: RecipeReadArguments
     of readLivestockTool: entities*: EntityReadArguments
-    of readSelfTool: discard
+    of readSelfTool, readFarmTool: discard
 
 const
   ChestReadTool* = "inspect_chests"
@@ -89,6 +89,9 @@ proc readCall*(name, wire: string): ReadCall =
     if args.scope.get("visible") notin ["visible", "nearby"]:
       raise newException(ValueError, "entity observation scope must be visible or nearby")
     return ReadCall(kind: readLivestockTool, entities: args)
+  of "inspect_farm":
+    discard fromJson(wire, NoReadArguments)
+    return ReadCall(kind: readFarmTool)
   of "inspect_self":
     discard fromJson(wire, NoReadArguments)
     return ReadCall(kind: readSelfTool)
@@ -104,5 +107,5 @@ proc dumpHook*(wire: var string, call: ReadCall) =
     wire.dumpPresent((item: Option[string](call.recipe.item), include_layout: Option[bool](call.recipe.include_layout)))
   of readLivestockTool:
     wire.dumpPresent((scope: call.entities.scope, include_details: Option[bool](call.entities.include_details)))
-  of readSelfTool:
+  of readSelfTool, readFarmTool:
     wire.dumpHook(NoReadArguments())

@@ -1,0 +1,75 @@
+## Shared food provisioning and supply trips for base upkeep.
+import
+  std/[options, strformat, strutils, tables],
+  ./[nav, storage_sites, types]
+
+proc addCoalescedWithdraw*(queue: var seq[tuple[pos: BlockPos, item: string, count: int]],
+    pos: BlockPos, item: string, count: int) =
+  ## Append a chest withdrawal, merging with an existing entry for the same chest and item.
+  if count <= 0: return
+  for i in 0 ..< queue.len:
+    if queue[i].pos == pos and queue[i].item == item:
+      queue[i].count += count
+      return
+  queue.add (pos, item, count)
+
+proc walkToSupply*(task: var BotTask) =
+  ## The same queue can fetch gear, food and a spare sapling.
+  let w = task.withdrawQueue[0]
+  task.nav = initNav(w.pos.x.float + 0.5, w.pos.y.float, w.pos.z.float + 0.5, 3.0)
+  task.status =
+    if w.item.endsWith("_sapling"): &"fetching {w.item} for replanting"
+    elif task.upkeepCraftPurpose == "bread": &"fetching {w.count} wheat to bake bread"
+    else: &"fetching {w.item}"
+  task.upkeepPhase = ukWalkWithdrawSign
+
+proc stockBread*(task: var BotTask, view: ActorView): bool =
+  ## Keep eight carried and sixteen in verified shared food storage.
+  # Stock the actual Food aisle first. A carried stack cannot feed a visitor.
+  var
+    sharedBread = 0
+    wheat = view.countCarried("wheat")
+    shelf: Option[BlockPos]
+    room = 0
+  for c in task.chests:
+    if c.aisle.isNone or c.matchRank("bread") == 0 or c.pos in task.skippedTrees: continue
+    sharedBread += c.items.getOrDefault("bread")
+    wheat += c.items.getOrDefault("wheat")
+    if c.transferSpace("bread") > room:
+      room = c.transferSpace("bread")
+      shelf = some(c.pos)
+  if sharedBread < 16 and shelf.isSome and "bread" notin task.upkeepStashSkipped:
+    let
+      needed = min(room, 16 - sharedBread)
+      spare = view.countCarried("bread") - 8
+    if spare > 0:
+      let p = shelf.get
+      task.targetChest = none(BlockPos)
+      task.upkeepSortDest = shelf
+      task.upkeepSortItem = "bread"
+      task.upkeepSortCount = min(spare, needed)
+      task.nav = initNav(p.x.float + 0.5, p.y.float, p.z.float + 0.5, 3.0)
+      task.status = "stocking bread for the village"
+      task.upkeepPhase = ukWalkSortChest
+      return true
+    if not task.upkeepBreadChecked and wheat >= 15:
+      task.upkeepBreadChecked = true
+      let loaves = min(needed - spare, (wheat - 12) div 3)
+      var missing = max(0, loaves * 3 - view.countCarried("wheat"))
+      task.withdrawQueue.setLen(0)
+      for c in task.chests:
+        if missing == 0: break
+        if c.aisle.isNone or c.matchRank("wheat") == 0 or c.pos in task.skippedTrees: continue
+        let take = min(missing, c.items.getOrDefault("wheat"))
+        if take > 0:
+          addCoalescedWithdraw(task.withdrawQueue, c.pos, "wheat", take)
+          missing -= take
+      task.craftQueue = @[("bread", loaves)]
+      task.upkeepCraftPurpose = "bread"
+      if task.withdrawQueue.len > 0:
+        task.walkToSupply()
+      else:
+        task.tablePos = none(BlockPos)
+        task.status = "finding crafting table to bake bread"
+        task.upkeepPhase = ukFindTable
+      return true

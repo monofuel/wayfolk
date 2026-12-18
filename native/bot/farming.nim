@@ -68,6 +68,17 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   else:
     task.message = "Checked the farm—no crops are ripe yet. I'll keep an eye on them."
 
+proc nextShelf(task: var BotTask, view: ActorView): bool =
+  ## Try another verified food row once the nearest one fills.
+  if task.targetChest.isNone: return false
+  for i in countdown(task.chests.high, 0):
+    if task.chests[i].pos == task.targetChest.get: task.chests.delete(i)
+  task.targetChest = outputChest(task.chests,"wheat",view)
+  if task.targetChest.isNone: return false
+  task.nav = default(typeof(task.nav))
+  task.farmPhase = fmWalkChestOut
+  true
+
 proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for crop tending.
   if kind == "path":
@@ -273,6 +284,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if response{"ok"}.getBool(): moved = response{"moved"}.getInt()
     except CatchableError: discard
     if moved notin 1..task.farmDepositCount: moved = 0
+    if moved == 0 and task.nextShelf(view): return
     task.farmDepositCount = moved
     finishFarming(task, view, depositedChest = moved > 0)
 
@@ -457,7 +469,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.stepToChest(cp,view,input,outQuery):
       task.farmPhase = fmDepositOut
     elif task.nav.failed:
-      finishFarming(task, view, depositedChest = false)
+      if not task.nextShelf(view): finishFarming(task, view, depositedChest = false)
 
   of fmDepositOut:
     let cp = task.targetChest.get()

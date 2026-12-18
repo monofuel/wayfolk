@@ -10,7 +10,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, storage_sites, types]
+  ./[nav, provisions, storage_sites, types]
 export storage_sites.classifyItemCategory, storage_sites.findSortDestination,
   storage_sites.inferChestCategory, storage_sites.isValuableItem, storage_sites.isVaultChest
 
@@ -82,16 +82,6 @@ proc hasCarriedArmorForSlot(view: ActorView, slotIdx: int): bool =
       return true
   false
 
-proc addCoalescedWithdraw(queue: var seq[tuple[pos: BlockPos, item: string, count: int]],
-    pos: BlockPos, item: string, count: int) =
-  ## Append a chest withdrawal, merging with an existing entry for the same chest and item.
-  if count <= 0: return
-  for i in 0 ..< queue.len:
-    if queue[i].pos == pos and queue[i].item == item:
-      queue[i].count += count
-      return
-  queue.add (pos, item, count)
-
 proc startBaseUpkeep*(task: var BotTask, view: ActorView, recipient = "", expand = false) =
   ## Start one batched autonomous base-upkeep pass (dropoff sorting, labels, storage, tools, doors).
   task = BotTask(
@@ -132,16 +122,6 @@ proc finishUpkeep(task: var BotTask) =
     task.message = "Base upkeep done: " & task.upkeepDoneNotes.join("; ") & "."
   else:
     task.message = "Checked the shared room. No changes made."
-
-proc walkToSupply(task: var BotTask) =
-  ## The same queue can fetch gear, food and a spare sapling.
-  let w = task.withdrawQueue[0]
-  task.nav = initNav(w.pos.x.float + 0.5, w.pos.y.float, w.pos.z.float + 0.5, 3.0)
-  task.status =
-    if w.item.endsWith("_sapling"): &"fetching {w.item} for replanting"
-    elif task.upkeepCraftPurpose == "bread": &"fetching {w.count} wheat to bake bread"
-    else: &"fetching {w.item}"
-  task.upkeepPhase = ukWalkWithdrawSign
 
 proc planUpkeepStep(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
@@ -487,7 +467,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
       var wantFood = 16 - curFood
       for foodItem in UpkeepCookedFoods:
         if wantFood <= 0: break
-        let got = pullWithReserve(foodItem, wantFood, UpkeepFoodReserve)
+        let got = pullWithReserve(foodItem, wantFood, if foodItem == "bread": 16 else: UpkeepFoodReserve)
         if got > 0:
           wantFood -= got
           inc kitItemsAdded
@@ -575,6 +555,7 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
         task.upkeepPhase = ukEquipGear
         return
 
+  if task.stockBread(view): return
   # 5g. Bank loose mined/smelted valuables safely into base chests (Vault / Ore & Stone) after kit crafting,
   #     and when carrying >= 16 slots, also declutter non-kit mining/building blocks so inventory stays open.
   if task.chests.len > 0:
@@ -647,42 +628,6 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
           task.status = &"stashing {stashAmt} {stashItem} into base chest"
           task.upkeepPhase = ukWalkSortChest
           return
-
-  # 5h. Auto-bake bread from surplus wheat (keep >=12 wheat reserve in chests for breeding livestock).
-  if not task.upkeepBreadChecked and task.chests.len > 0:
-    task.upkeepBreadChecked = true
-    var totalWheat = view.countCarried("wheat")
-    var totalBread = view.countCarried("bread")
-    for c in task.chests:
-      totalWheat += c.items.getOrDefault("wheat")
-      totalBread += c.items.getOrDefault("bread")
-    if totalWheat >= 24 and totalBread < 16:
-      let loaves = min(8, min((totalWheat - 12) div 3, 16 - totalBread))
-      let needWheat = max(0, loaves * 3 - view.countCarried("wheat"))
-      if loaves > 0:
-        task.withdrawQueue.setLen(0)
-        task.craftQueue.setLen(0)
-        var remW = needWheat
-        for i in 0 ..< task.chests.len:
-          if remW <= 0: break
-          let avail = task.chests[i].items.getOrDefault("wheat")
-          if avail > 0:
-            let take = min(remW, avail)
-            addCoalescedWithdraw(task.withdrawQueue, task.chests[i].pos, "wheat", take)
-            task.chests[i].items["wheat"] = avail - take
-            remW -= take
-        if remW == 0:
-          task.craftQueue.add ("bread", loaves)
-          task.upkeepCraftPurpose = "bread"
-          task.upkeepDoneNotes.add &"baked {loaves} bread from surplus wheat"
-          if task.withdrawQueue.len > 0:
-            task.walkToSupply()
-            return
-          else:
-            task.tablePos = none(BlockPos)
-            task.status = "finding crafting table to bake bread"
-            task.upkeepPhase = ukFindTable
-            return
 
   # 6. Close any wooden base doors left open nearby (excluding plate-controlled doors).
   while task.upkeepOpenDoors.len > 0:

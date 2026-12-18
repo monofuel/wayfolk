@@ -10,7 +10,7 @@ export actor_status, queries
 
 type
   ObservationKind = enum
-    obStock, obRecipe, obLivestock, obSelf
+    obStock, obRecipe, obLivestock, obFarm, obSelf
 
   Observation* = ref object
     request*: ToolRequest
@@ -24,6 +24,7 @@ type
       includeLayout: bool
       recipe: RecipeRead
     of obLivestock: livestock: LivestockRead
+    of obFarm: farm: CropRead
     of obSelf: self: ActorStatus
 
 proc selectItem(name: string): ObservationQuery =
@@ -81,6 +82,14 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
   of readLivestockTool:
     let query = ObservationQuery(kind: oqLivestock, nearby: request.read.entities.scope.get("") == "nearby")
     result = Observation(kind: obLivestock, request: request, queries: @[query])
+  of readFarmTool:
+    result = Observation(kind: obFarm, request: request)
+    if snapshot.bed.isSome:
+      let c = snapshot.bed.get
+      for x in c.x-4..c.x+4:
+        for z in c.z-4..c.z+4:
+          if x != c.x or z != c.z:
+            result.queries.add ObservationQuery(kind: oqBlock, cell: BlockPosition(x:x,y:c.y,z:z))
   of readSelfTool:
     result = Observation(kind: obSelf, request: request,
       self: actorStatus(memory, snapshot, request.folk, request.recipient, tick))
@@ -91,6 +100,7 @@ proc queryKind*(observation: Observation): string =
   of obStock: "inspectLoadedChests"
   of obRecipe: "recipe"
   of obLivestock: "visibleLivestock"
+  of obFarm: "inspect"
   of obSelf: ""
 
 proc queryKind*(observation: Observation, index: int): string =
@@ -106,6 +116,18 @@ proc recordAnswer*(observation: Observation, index: int, encoded: string) =
     else: observation.stock.registry = fromJson(encoded, ItemRegistrySnapshot)
   of obRecipe: observation.recipe = decodeRecipeRead(encoded)
   of obLivestock: observation.livestock = fromJson(encoded, LivestockRead)
+  of obFarm:
+    let cell = parseJson(encoded)
+    if not cell{"ok"}.getBool: return
+    case cell{"block"}.getStr
+    of "wheat", "carrots", "potatoes", "beetroots":
+      let age = cell{"age"}.getInt(-1)
+      let limit = cell{"maxAge"}.getInt
+      if limit <= 0 or age notin 0..limit: return
+      if age == limit: inc observation.farm.mature
+      else: inc observation.farm.growing
+    of "": return
+    else: inc observation.farm.other
   of obSelf: discard
 
 proc recordInvalidAnswer*(observation: Observation, index: int) =
@@ -116,6 +138,7 @@ proc recordInvalidAnswer*(observation: Observation, index: int) =
     else: observation.stock.registry = ItemRegistrySnapshot()
   of obRecipe: observation.recipe = RecipeRead()
   of obLivestock: observation.livestock = LivestockRead()
+  of obFarm: discard
   of obSelf: discard
 
 proc observationFailureWire*(detail: string): string =
@@ -135,6 +158,13 @@ proc completeObservation*(observation: Observation, tick: int64): ReadOutcome =
     if observation.request.id > 0 and not Option[bool](args.include_details).get(false):
       ReadOutcome(kind: readEntitySight, sight: sightAnswer(livestock, not observation.queries[0].nearby))
     else: ReadOutcome(kind: readLivestock, livestock: livestock)
+  of obFarm:
+    var bed = observation.farm
+    if bed.mature + bed.growing + bed.other != 80 or bed.other == 80:
+      return failedRead("No verified current crop count for the surveyed bed.")
+    bed.ok = true
+    bed.observed_at_tick = tick
+    ReadOutcome(kind: readFarm, farm: bed)
   of obSelf:
     ReadOutcome(kind: readSelf, self: actorStatusAnswer(observation.self, tick))
 

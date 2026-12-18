@@ -20,6 +20,7 @@ type
     inventory*: seq[ActorInventoryEntry]
     taskKind*: string
     taskStatus*: string
+    bed*: Option[tuple[x,y,z:int]]
 
   ActorStatus* = object
     ok*: bool

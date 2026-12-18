@@ -279,6 +279,9 @@ proc observedActor*(folk: Folk): ActorSnapshot =
     y: some(world.read[:float64](folk.slot + FolkPosY)),
     z: some(world.read[:float64](folk.slot + FolkPosZ))
   ))
+  if not folk.lastView.nonOverworld:
+    if folk.task.farmBed.isSome: result.bed = folk.task.farmBed
+    elif folk.watchedWheat.len > 0: result.bed = some(folk.watchedCenter)
   result.taskKind = $folk.task.kind
   result.taskStatus = folk.task.status
   for slot in 0 ..< InventorySize:

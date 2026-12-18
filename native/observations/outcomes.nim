@@ -12,8 +12,13 @@ type
     complete: Option[bool]
     error: string
 
+  CropRead* = object
+    ok*: bool
+    mature*, growing*, other*: int
+    observed_at_tick*: int64
+
   ReadKind* = enum
-    readFailure, readStock, readRecipe, readLivestock, readEntitySight, readSelf
+    readFailure, readStock, readRecipe, readLivestock, readEntitySight, readFarm, readSelf
 
   ReadOutcome* = object
     case kind*: ReadKind
@@ -22,6 +27,7 @@ type
     of readRecipe: recipe*: RecipeRead
     of readLivestock: livestock*: LivestockRead
     of readEntitySight: sight*: SightAnswer
+    of readFarm: farm*: CropRead
     of readSelf: self*: ActorStatus
 
 proc failedRead*(detail: string, complete = some(false)): ReadOutcome =
@@ -36,6 +42,7 @@ proc usable*(outcome: ReadOutcome): bool =
   of readRecipe: outcome.recipe.ok
   of readLivestock: outcome.livestock.ok.get(false)
   of readEntitySight: outcome.sight.ok
+  of readFarm: outcome.farm.ok
   of readSelf: outcome.self.ok
 
 proc dumpHook*(wire: var string, outcome: ReadOutcome) =
@@ -46,4 +53,5 @@ proc dumpHook*(wire: var string, outcome: ReadOutcome) =
   of readRecipe: wire.dumpHook(outcome.recipe)
   of readLivestock: wire.dumpHook(outcome.livestock)
   of readEntitySight: wire.dumpHook(outcome.sight)
+  of readFarm: wire.dumpHook(outcome.farm)
   of readSelf: wire.dumpHook(outcome.self)

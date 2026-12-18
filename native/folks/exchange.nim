@@ -418,6 +418,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             inc gameActionsCount
             gameActionSubmitted = true
             let action=validateAction(call.arguments, agentActions, job.actionSlots)
+            if action.choice == "run_lua": allGameActions = false # Answer from the returned observation.
             if idle:
               let args = action.arguments
               if args.x.isSome or args.y.isSome or args.z.isSome or args.code.isSome or

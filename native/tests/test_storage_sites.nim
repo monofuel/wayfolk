@@ -400,3 +400,26 @@ block upperSurveyEdge:
   doAssert request.get.payload == "-65,77,11,-53,92,23"
   tree.handleForestryReply(actor,"region","-59,77,17,dirt;-59,87,17,spruce_log;-59,88,17,spruce_leaves")
   doAssert tree.forestPhase == fsWalk and tree.treeStand == (-59,78,17)
+
+block sharedBread:
+  # Softmax carried 84 while the only Food pair was full and held no bread.
+  var
+    actor = ActorView(inventory: @[InvItem(item:"bread", count:84)])
+    main = ChestInfo(pos:p, labels: @["Food & Crops"], aisle:some((1,65,0)),
+      slots:54,occupied:54,items: {"wheat":960}.toTable)
+    spare = ChestInfo(pos:(2,65,0), labels: @["Food & Crops"], aisle:some((1,65,0)), slots:27)
+    input: ActorInput
+    query: Option[BotQueryReq]
+  proc plan(): BotTask =
+    result = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[main,spare])
+    result.stepUpkeep(actor,input,query,initTable[string,int32]())
+  let stash = plan()
+  doAssert stash.upkeepSortDest == some(spare.pos) and stash.upkeepSortCount == 16
+  actor.inventory[0].count = 8
+  let bake = plan()
+  doAssert bake.craftQueue == @[("bread",16)] and bake.withdrawQueue == @[(p,"wheat",48)]
+  spare.items["bread"] = 16
+  doAssert plan().craftQueue.len == 0
+  spare.items["bread"] = 0
+  main.items["wheat"] = 14
+  doAssert plan().craftQueue.len == 0
