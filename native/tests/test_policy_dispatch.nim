@@ -486,6 +486,15 @@ idleSite("monument",true)
 assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -14)
 idleSite("pasture",true)
 assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -30)
+local innerRej = memory.get("rejected_sites") or {}
+innerRej.large_house = {
+  ["-30,64,-340"]="no safe footprint", ["-14,64,-340"]="no safe footprint",
+  ["-30,64,-356"]="no safe footprint", ["-14,64,-356"]="no safe footprint",
+  ["-46,64,-340"]="no safe footprint", ["-30,64,-324"]="no safe footprint"
+}
+memory.set("rejected_sites", innerRej)
+assert(idleSite("large_house", true))
+assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -46 and _TEST_RECORDED[#_TEST_RECORDED].args[4] == -356)
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns

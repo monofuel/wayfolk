@@ -607,7 +607,11 @@ local function idleSite(kind, start)
     return true
   end
   local failed = (memory.get("rejected_sites") or {})[kind] or {}
-  for _, off in ipairs({{0,0},{16,0},{0,-16},{16,-16},{-16,0},{0,16}}) do
+  for _, off in ipairs({
+    {0,0},{16,0},{0,-16},{16,-16},{-16,0},{0,16},
+    {-16,-16},{-16,16},{16,16},{0,-32},{32,0},{0,32},
+    {16,-32},{-16,-32},{32,-16},{32,16},{16,32},{-16,32}
+  }) do
     local x,y,z = home.x+off[1],home.y or math.floor(me.y),home.z+off[2]
     local key = string.format("%d,%d,%d", x,y,z)
     if not failed[key] then
