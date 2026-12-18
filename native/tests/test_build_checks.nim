@@ -1,6 +1,6 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
-  std/[options, strutils, tables],
+  std/[options, strformat, strutils, tables],
   bot/[blueprints, build_checks, builder, restoration, types]
 
 block pierShore:
@@ -334,3 +334,29 @@ block siteReachabilityRejectsUnreachable:
   okReachTask.origin = (-4, 71, 38)
   okReachTask.handleBuildReply(actor, "path", """{"ok":true,"reached":true,"nodes":[]}""")
   doAssert not okReachTask.finished and okReachTask.buildPhase == bsCheckChests
+
+block pastureFoundationPerimeterAndChestPull:
+  # Pasture only needs dy=-1 foundations under its perimeter fence (not interior natural grass),
+  # and bsSurveySite must pull missing dirt/cobblestone filler from scanned shared chests.
+  let actor = ActorView(tick: 100, inventory: @[
+    InvItem(item: "spruce_fence", count: 32),
+    InvItem(item: "spruce_fence_gate", count: 1),
+    InvItem(item: "torch", count: 4),
+    InvItem(item: "dirt", count: 4)
+  ])
+  var t = BotTask(
+    kind: tkBuild, buildingKind: "pasture", origin: (0, 71, 0), woodPrefix: "spruce",
+    blueprint: pastureBlueprint("spruce"), buildPhase: bsSurveySite,
+    chests: @[ChestInfo(pos: (10, 71, 10), items: {"dirt": 64}.toTable)]
+  )
+  # Sloped site: half of the 9x9 pasture has ground at Y=70, half at Y=69 (snow at Y=70).
+  var rows: seq[string]
+  for dx in 0..8:
+    for dz in 0..4:
+      rows.add &"{dx},70,{dz},grass_block"
+    for dz in 5..8:
+      rows.add &"{dx},70,{dz},snow"
+  t.handleBuildReply(actor, "region", rows.join(";"))
+  # Perimeter on dz in 5..8 has 15 cells (not 36 interior+edge cells); bot carries 4, so withdraws 11 dirt.
+  doAssert not t.finished and t.buildPhase == bsWalkChest
+  doAssert t.withdrawQueue.len == 1 and t.withdrawQueue[0].item == "dirt" and t.withdrawQueue[0].count == 11

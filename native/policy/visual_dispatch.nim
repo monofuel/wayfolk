@@ -11,7 +11,7 @@ proc detectWorldTag(baseDir: string): string =
   let envTag = getEnv("WAYFOLK_WORLD_NAME").strip()
   if envTag.len > 0: return envTag
   let low = baseDir.toLowerAscii()
-  if "softmax" in low: return "softmax"
+  if "softmax" in low or low.startsWith("/srv/wayfolk"): return "softmax"
   if "wayfolk-server" in low or "snowhaven" in low: return "snowhaven"
   let parent = baseDir.parentDir.parentDir.lastPathPart
   if parent.len > 0 and parent != ".": return parent

@@ -266,11 +266,15 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         let b = existing.getOrDefault(p)
         if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
           task.clearCells.add p
-    # Fill 1-block slope gaps directly underneath the floor (dy = -1) without stealing planks needed for walls/roof.
+    # Fill 1-block slope gaps directly underneath cells that actually have a dy=0 base block
+    # (preserving natural grass inside open-floor pastures while grounding every fence/wall/floor).
     var foundations: seq[BlueprintCell]
-    for dx in 0 ..< task.blueprint.width:
-      if task.buildingKind == "fortress_wall": break
-      for dz in 0 ..< task.blueprint.depth:
+    if task.buildingKind != "fortress_wall":
+      var baseCols: seq[tuple[dx, dz: int]]
+      for cell in task.blueprint.cells:
+        if cell.dy == 0 and (cell.dx, cell.dz) notin baseCols:
+          baseCols.add (cell.dx, cell.dz)
+      for (dx, dz) in baseCols:
         let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
         let b = existing.getOrDefault(below)
         if b == "" or isReplaceable(b) or isHazardFluid(b):
@@ -282,8 +286,34 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       if view.countCarried("dirt") >= foundations.len: fillerItem = "dirt"
       elif view.countCarried("cobblestone") >= foundations.len: fillerItem = "cobblestone"
       elif view.countCarried(planks) >= bpPlanks + foundations.len: fillerItem = planks
-      elif view.countCarried("dirt") > 0: fillerItem = "dirt"
-      elif view.countCarried("cobblestone") > 0: fillerItem = "cobblestone"
+      else:
+        # Pull missing foundation filler from already-scanned shared chests (at most once)
+        # instead of aborting a valid sloped build when storage has dirt or cobblestone.
+        if task.placeRetries == 0 and task.chests.len > 0:
+          for cand in ["dirt", "cobblestone"]:
+            let carried = view.countCarried(cand)
+            var inChests = 0
+            for c in task.chests: inChests += c.items.getOrDefault(cand)
+            if carried + inChests >= foundations.len:
+              var need = foundations.len - carried
+              task.withdrawQueue.setLen(0)
+              for i in 0 ..< task.chests.len:
+                if need <= 0: break
+                let avail = task.chests[i].items.getOrDefault(cand)
+                if avail > 0:
+                  let take = min(need, avail)
+                  task.withdrawQueue.add (task.chests[i].pos, cand, take)
+                  task.chests[i].items[cand] = avail - take
+                  need -= take
+              if task.withdrawQueue.len > 0:
+                task.placeRetries = 1
+                let nextW = task.withdrawQueue[0]
+                task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
+                task.buildPhase = bsWalkChest
+                task.status = &"fetching {cand} for {task.buildingKind} foundation"
+                return
+        if view.countCarried("dirt") > 0: fillerItem = "dirt"
+        elif view.countCarried("cobblestone") > 0: fillerItem = "cobblestone"
       if fillerItem != "":
         for i in 0 ..< foundations.len:
           foundations[i].item = fillerItem
