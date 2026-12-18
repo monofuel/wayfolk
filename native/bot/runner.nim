@@ -160,7 +160,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   let kind = task.waitingQueryKind
   task.waitingQueryId = 0
   task.waitingQueryKind = ""
-  if kind in ["navClose", "navRead"]:
+  if kind in ["navClose", "navRead", "navGateScan"]:
     task.nav.acceptDoorReply(kind, reply)
     return
 
@@ -372,7 +372,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     view.idleSurvival(input)
     return
 
-  if task.waitingQueryKind in ["navClose", "navRead"]:
+  if task.waitingQueryKind in ["navClose", "navRead", "navGateScan"]:
     if view.tick >= task.deadlineTick:
       task.finished = true
       task.ok = false

@@ -431,7 +431,7 @@ proc standingSpotFor(origin: BlockPos, bp: Blueprint, cell: BlueprintCell, facin
     sx = (origin.x + ec.dx).float64 + 0.5 + ed.dx.float64 * 1.1
     sz = (origin.z + ec.dz).float64 + 0.5 + ed.dz.float64 * 1.1
     return (sx, float64(origin.y + 1), sz)
-  if cell.item.endsWith("_door"):
+  if cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate"):
     let ed = entranceDir(facing)
     sx = tx.float64 + 0.5 + ed.dx.float64 * 1.8
     sz = tz.float64 + 0.5 + ed.dz.float64 * 1.8
@@ -676,11 +676,14 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let dist = dist3(view.x, view.y + EyeHeight, view.z, wx, wy, wz)
     let feetInside = abs(view.x - wx) < 0.75 and abs(view.z - wz) < 0.75 and
       view.y <= wy + 0.5 and view.y + 1.8 >= wy - 0.5
-    # Step outside before placing doors so the bot never seals itself behind a closed door.
+    # Step outside before placing doors, fence gates, or pasture perimeter blocks so the bot
+    # never seals itself behind a closed door or inside a closed fenced pen.
     let insideFootprint =
       view.x >= task.origin.x.float64 - 0.1 and view.x <= (task.origin.x + task.blueprint.width).float64 + 0.1 and
       view.z >= task.origin.z.float64 - 0.1 and view.z <= (task.origin.z + task.blueprint.depth).float64 + 0.1
-    let mustStepOut = insideFootprint and cell.item.endsWith("_door") and task.blueprint.depth >= 5
+    let mustStepOut = insideFootprint and
+      (cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate")) and
+      task.blueprint.depth >= 5
     if dist <= 4.1 and not feetInside and not mustStepOut:
       task.chopTicks = 0
       task.buildPhase = bsPlaceBlock
@@ -697,12 +700,12 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let goalZ = if task.placeRetries > 0 and not mustStepOut and not feetInside: wz else: stand.z
     let goalR = if mustStepOut or feetInside: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
     let farD = dist2(view.x, view.z, goalX, goalZ)
-    if farD > 32.0:
-      # Returning from a distant bsGatherWood forest run exceeds the 48-block A* bound;
-      # step back toward the build site in bounded 26-block hops.
-      if task.nav.radius < 3.5 or dist2(view.x, view.z, task.nav.targetX, task.nav.targetZ) > 36.0:
-        let hopX = view.x + (goalX - view.x) / farD * 26.0
-        let hopZ = view.z + (goalZ - view.z) / farD * 26.0
+    if farD > 24.0:
+      # Returning from a distant bsGatherWood forest run or base chest supply fetch can exceed
+      # bounded A* reach; step back toward the build site in bounded 20-block hops.
+      if task.nav.radius < 3.5 or dist2(view.x, view.z, task.nav.targetX, task.nav.targetZ) > 30.0:
+        let hopX = view.x + (goalX - view.x) / farD * 22.0
+        let hopZ = view.z + (goalZ - view.z) / farD * 22.0
         task.nav = initNav(hopX, -999.0, hopZ, 4.0)
       if stepNav(view, task.nav, input, outQuery):
         task.nav.radius = 0
@@ -751,6 +754,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
             else:
               &"Couldn't reach build site for {task.buildingKind} around {anchor.x},{anchor.y},{anchor.z}."
             return
+          task.nav.radius = 0
+          return
         task.beginReview()
 
   of bsPlaceBlock:
@@ -766,7 +771,19 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of bsVerifyBuild: outQuery = some(task.reviewQuery())
-  of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight, bsStreet: outQuery = some(task.entryQuery())
+  of bsOpenEntry, bsCloseEntry:
+    if task.entryDoor.item.endsWith("_fence_gate"):
+      let gp: BlockPos = (task.origin.x + task.entryDoor.dx, task.origin.y + task.entryDoor.dy,
+        task.origin.z + task.entryDoor.dz)
+      aimAt(view, gp.x.float64 + 0.5, gp.y.float64 + 0.5, gp.z.float64 + 0.5, input)
+      if not (view.hasLook and view.look == gp and view.lookBlock == task.entryDoor.item):
+        inc task.chopTicks
+        if task.chopTicks <= 20: return
+        task.stopBuild("Unable to aim at the pasture gate.")
+        return
+      task.chopTicks = 0
+    outQuery = some(task.entryQuery())
+  of bsReadEntry, bsReadLintel, bsReadLight, bsStreet: outQuery = some(task.entryQuery())
 
   of bsIgnitePortal:
     let flintSlot = view.findSlot("flint_and_steel")

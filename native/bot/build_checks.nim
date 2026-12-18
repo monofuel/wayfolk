@@ -119,9 +119,10 @@ proc beginReview*(task: var BotTask) =
           let beam: BlockPos = (p.x+dx,p.y+1,p.z+dz)
           includePoint(below)
           includePoint(beam)
-    if cell.item.endsWith("_door"):
-      let above: BlockPos = (p.x,p.y+1,p.z)
-      includePoint(above)
+    if cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate"):
+      if cell.item.endsWith("_door"):
+        let above: BlockPos = (p.x,p.y+1,p.z)
+        includePoint(above)
       if task.entryDoor.item == "": task.entryDoor = cell
       let d = entranceDir(task.buildFacing)
       for side in -2..2:
@@ -358,7 +359,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if issue != "":
     task.stopBuild(issue)
     return
-  if task.entryDoor.item != "":
+  if task.entryDoor.item != "" and task.entryDoor.item.endsWith("_door"):
     task.checkLanding()
     if task.finished: return
   if task.buildingKind == "fishing_pier":
@@ -442,8 +443,9 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
       leg = task.entryLeg
       target = task.entryPoint([1,-1,1][leg])
       offset = target.y.float-view.y
+      pastureGate = task.entryDoor.item.endsWith("_fence_gate")
     if floor(view.x).int != target.x or floor(view.z).int != target.z or
-        offset < -0.1 or offset > (if leg == 1: 0.1 elif pier: 1.05 else: 0.6) or
+        offset < -0.1 or offset > (if pastureGate: 1.05 elif leg == 1: 0.1 elif pier: 1.05 else: 0.6) or
         (leg > 0 and not task.crossedEntry):
       task.stopBuild(&"Could not cross the entrance to {target.x},{target.y},{target.z} on foot.")
     elif pier and leg == 0: task.walkLeg(1)
@@ -483,7 +485,12 @@ proc entryQuery*(task: BotTask): BotQueryReq =
   let y = p.y+ord(task.buildPhase == bsReadLintel)
   var doc = %*{"x":p.x,"y":y,"z":p.z}
   if task.buildPhase in {bsOpenEntry,bsCloseEntry}:
-    doc["action"] = %(if task.buildPhase == bsOpenEntry: "openDoor" else: "closeDoor")
+    if task.entryDoor.item.endsWith("_fence_gate"):
+      doc["action"] = %"setGate"
+      doc["block"] = %task.entryDoor.item
+      doc["open"] = %(task.buildPhase == bsOpenEntry)
+    else:
+      doc["action"] = %(if task.buildPhase == bsOpenEntry: "openDoor" else: "closeDoor")
     return BotQueryReq(kind:"interact",payload: $doc)
   BotQueryReq(kind:"inspect",payload: $doc)
 
@@ -531,12 +538,13 @@ proc entryReply*(task: var BotTask, reply: string) =
           if task.visualAfter.valid:
             task.visualAfter.light[p] = indoorLight
       if indoorLight in 1..15:
-        if task.buildHome.isSome: task.buildPhase = bsStreet
-        elif task.buildingKind == "fishing_pier": task.verified()
+        if task.buildingKind in ["fishing_pier", "pasture"]: task.verified()
+        elif task.buildHome.isSome: task.buildPhase = bsStreet
         else: task.stopBuild("No home observation to verify the street to this door.")
       else: task.stopBuild(&"Indoor light unverified or dark at {p.x},{p.y},{p.z}.")
       return
     let doc = parseJson(reply)
+    let isGate = task.entryDoor.item.endsWith("_fence_gate")
     if not doc{"ok"}.getBool():
       task.stopBuild("Unable to close or inspect the door.")
     elif task.buildPhase == bsOpenEntry:
@@ -544,9 +552,10 @@ proc entryReply*(task: var BotTask, reply: string) =
       task.walkLeg(1)
     elif task.buildPhase == bsCloseEntry: task.buildPhase = bsReadEntry
     elif doc{"block"}.getStr() != task.entryDoor.item or doc{"open"}.getBool(true) or
-        (task.entryDoor.facing != "" and doc{"facing"}.getStr() != task.entryDoor.facing):
+        (not isGate and task.entryDoor.facing != "" and doc{"facing"}.getStr() != task.entryDoor.facing):
       task.stopBuild("Door orientation or closure did not match the design.")
-    elif task.buildPhase == bsReadEntry: task.buildPhase = bsReadLintel
+    elif task.buildPhase == bsReadEntry:
+      task.buildPhase = if isGate: bsReadLight else: bsReadLintel
     else: task.buildPhase = bsReadLight
   except CatchableError:
     task.stopBuild("Invalid entrance observation.")

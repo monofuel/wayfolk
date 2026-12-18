@@ -256,3 +256,30 @@ block downStep:
   actor.z = -361.5
   task.stepGoto(actor,action,request)
   doAssert task.finished and task.ok
+
+block navEscapeClosedFencePen:
+  # When stuck inside a closed fenced pen with no path waypoints, stepNav scans for a nearby
+  # fence gate, walks to it, opens it, and tracks it for automatic closure behind the actor.
+  var
+    actor = ActorView(x: -20.5, y: 71.0, z: 46.5, tick: 100, onGround: true, blocked: true)
+    walk = initNav(0.5, 71.0, 10.5, 1.5)
+    action: ActorInput
+    request: Option[BotQueryReq]
+  walk.lastX = actor.x
+  walk.lastZ = actor.z
+  walk.stuckTicks = 16
+  doAssert not actor.stepNav(walk, action, request)
+  doAssert request.isSome and request.get.kind == "navGateScan"
+  walk.acceptDoorReply("navGateScan", "-24,71,45,spruce_fence_gate;-23,71,45,spruce_fence")
+  doAssert walk.escapeGate == some((-24, 71, 45))
+  # Once within reach and looking at the gate, open it and track it in openedDoors.
+  actor.x = -23.5
+  actor.z = 46.4
+  actor.hasLook = true
+  actor.look = (-24, 71, 45)
+  actor.lookBlock = "spruce_fence_gate"
+  request = none(BotQueryReq)
+  action = ActorInput()
+  doAssert not actor.stepNav(walk, action, request)
+  doAssert action.use and walk.escapeGate.isNone and walk.openedDoors.len == 1
+  doAssert walk.openedDoors[0].gateBlock == "spruce_fence_gate"

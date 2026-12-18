@@ -1,7 +1,7 @@
 ## Survival walking, aiming, and Minecraft path-following controller.
 
 import
-  std/[json, math, options, strutils],
+  std/[json, math, options, strformat, strutils],
   ./types
 
 const
@@ -188,6 +188,35 @@ proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInp
 
 proc acceptDoorReply*(nav: var NavState, kind, reply: string) =
   ## A click is not proof. Inspect the same door before releasing its crossing.
+  if kind == "navGateScan":
+    if reply.len == 0 or reply.startsWith("error:"): return
+    var
+      bestPos: BlockPos
+      bestBlock = ""
+      bestDist = 1e18
+    for row in reply.split(';'):
+      let parts = row.split(',')
+      if parts.len != 4 or not parts[3].endsWith("_fence_gate"): continue
+      try:
+        let
+          gx = parseInt(parts[0])
+          gy = parseInt(parts[1])
+          gz = parseInt(parts[2])
+          d = dist2(nav.lastX, nav.lastZ, gx.float64 + 0.5, gz.float64 + 0.5)
+        if d < bestDist:
+          bestDist = d
+          bestPos = (gx, gy, gz)
+          bestBlock = parts[3]
+      except ValueError:
+        discard
+    if bestBlock.len > 0:
+      nav.escapeGate = some(bestPos)
+      nav.escapeGateBlock = bestBlock
+      nav.stuckTicks = 0
+      nav.noProgressTicks = 0
+      nav.waypoints.setLen(0)
+      nav.repathAt = 0
+    return
   for i, door in nav.openedDoors:
     if not door.woodenDoor or not door.closing: continue
     let doc = try: parseJson(reply) except ValueError: newJObject()
@@ -352,22 +381,70 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         crossing = true
     if not crossing: return true
 
+  # If trapped inside a closed fenced pen (e.g. a pasture), locate the nearest fence gate,
+  # walk up to it, open it cleanly, and let stepCloseOpenedDoor close it behind us.
+  if nav.escapeGate.isSome:
+    let gp = nav.escapeGate.get()
+    var alreadyOpened = false
+    for door in nav.openedDoors:
+      if door.pos == gp:
+        alreadyOpened = true
+        break
+    if alreadyOpened or nav.stuckTicks > 35:
+      nav.escapeGate = none(BlockPos)
+      nav.escapeGateBlock = ""
+    else:
+      let
+        gx = gp.x.float64 + 0.5
+        gz = gp.z.float64 + 0.5
+        dGate = dist2(view.x, view.z, gx, gz)
+      if dGate <= 2.2:
+        aimAt(view, gx, gp.y.float64 + 0.5, gz, input)
+        input.jump = false
+        input.sprint = false
+        input.sneak = false
+        input.strafe = 0.0'f32
+        input.forward = if dGate > 1.05: 0.55'f32 else: 0.0'f32
+        if view.hasLook and view.look == gp and view.lookBlock.endsWith("_fence_gate") and (view.tick mod 4) == 0:
+          input.use = true
+          rememberOpenedDoor(view, nav, gp)
+          nav.escapeGate = none(BlockPos)
+          nav.escapeGateBlock = ""
+          nav.gateScanTick = view.tick
+          nav.stuckTicks = 0
+          nav.waypoints = @[PathPoint(x: gx, y: gp.y.float64, z: gz)]
+          nav.waypointIdx = 0
+          nav.repathAt = 0
+        return false
+
   # Request vanilla pathfinder periodically when farther than 2.5 blocks or blocked.
   # Queries.walkingPath is bounded to +-48 horizontally and +-12 vertically, so for long
   # hikes we request a path to an intermediate point 40 blocks along the direction vector.
-  if not nav.waitingPath and dHoriz > 2.5 and
+  if nav.escapeGate.isNone and not nav.waitingPath and outQuery.isNone and
+      not view.inWater and not view.inLava and nav.waypoints.len == 0 and
+      nav.stuckTicks >= 16 and view.tick - nav.gateScanTick >= 80:
+    nav.gateScanTick = view.tick
+    let
+      bx = floor(view.x).int
+      by = floor(view.y).int
+      bz = floor(view.z).int
+    outQuery = some(BotQueryReq(kind: "navGateScan",
+      payload: &"{bx - 7},{by - 1},{bz - 7},{bx + 7},{by + 1},{bz + 7}", radius: 0))
+  elif not nav.waitingPath and dHoriz > 2.5 and
       (nav.waypoints.len == 0 or view.tick >= nav.repathAt or nav.stuckTicks >= 15):
     nav.waitingPath = true
-    var reqX = nav.targetX
-    var reqZ = nav.targetZ
-    var reqY = if anyY: view.y else: clamp(nav.targetY, view.y - 10.0, view.y + 10.0)
+    var reqX = if nav.escapeGate.isSome: nav.escapeGate.get().x.float64 + 0.5 else: nav.targetX
+    var reqZ = if nav.escapeGate.isSome: nav.escapeGate.get().z.float64 + 0.5 else: nav.targetZ
+    var reqY = if nav.escapeGate.isSome: nav.escapeGate.get().y.float64
+               elif anyY: view.y else: clamp(nav.targetY, view.y - 10.0, view.y + 10.0)
+    let reqDist = dist2(view.x, view.z, reqX, reqZ)
     let stepDist = if anyY: 22.0 else: 40.0
-    if dHoriz > stepDist + 2.0:
-      let scale = stepDist / dHoriz
+    if nav.escapeGate.isNone and reqDist > stepDist + 2.0:
+      let scale = stepDist / reqDist
       reqX = view.x + (nav.targetX - view.x) * scale
       reqZ = view.z + (nav.targetZ - view.z) * scale
       reqY = view.y
-    if anyY and nav.stuckTicks >= 15:
+    if nav.escapeGate.isNone and anyY and nav.stuckTicks >= 15:
       # Probe surface elevation changes (+-6/+-10) and sidestep around hills/trees during overland hikes.
       const yOffsets = [0.0, -6.0, 6.0, -10.0, 10.0]
       let phase = int(view.tick div 20) mod 5
@@ -383,7 +460,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       "x": reqX,
       "z": reqZ,
       "targetY": reqY,
-      "radius": (if anyY and dHoriz > 12.0: 4.5 else: clamp(nav.radius, 0.5, 4.0))
+      "radius": (if nav.escapeGate.isSome: 1.6 elif anyY and dHoriz > 12.0: 4.5 else: clamp(nav.radius, 0.5, 4.0))
     }
     outQuery = some(BotQueryReq(kind: "path", payload: $req, radius: 0))
 
@@ -421,9 +498,9 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       break
 
   var
-    tx = nav.targetX
-    ty = if anyY: view.y else: nav.targetY
-    tz = nav.targetZ
+    tx = if nav.escapeGate.isSome: nav.escapeGate.get().x.float64 + 0.5 else: nav.targetX
+    ty = if nav.escapeGate.isSome: nav.escapeGate.get().y.float64 elif anyY: view.y else: nav.targetY
+    tz = if nav.escapeGate.isSome: nav.escapeGate.get().z.float64 + 0.5 else: nav.targetZ
   if nav.waypointIdx < nav.waypoints.len:
     let wp = nav.waypoints[nav.waypointIdx]
     tx = wp.x

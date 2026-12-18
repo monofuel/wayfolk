@@ -374,3 +374,40 @@ block farBuildHopReturn:
   doAssert not t.finished and t.buildPhase == bsPlaceWalk
   doAssert dist2(farActor.x, farActor.z, t.nav.targetX, t.nav.targetZ) <= 27.0
   doAssert t.nav.targetX > farActor.x + 20.0
+
+block pastureFenceGateVerification:
+  # Pasture verification must treat *_fence_gate as the entry point, use setGate open/close,
+  # skip lintel inspection, and finish cleanly after light verification without needing a paved street.
+  var t = BotTask(
+    kind: tkBuild, buildingKind: "pasture", origin: (-28, 71, 45), buildFacing: 0,
+    woodPrefix: "spruce", deadlineTick: 5000, blueprint: pastureBlueprint("spruce"),
+    buildHome: some((0, 71, 10))
+  )
+  # Standing inside the pasture footprint when placing the fence gate must trigger mustStepOut instead of placing.
+  t.buildPhase = bsPlaceWalk
+  for idx, c in t.blueprint.cells:
+    if c.item == "spruce_fence_gate":
+      t.placeIdx = idx
+      break
+  let insideActor = ActorView(x: -24.5, y: 71.0, z: 46.5, tick: 100,
+    inventory: @[InvItem(item: "spruce_fence", count: 32), InvItem(item: "spruce_fence_gate", count: 1)])
+  q = none(BotQueryReq)
+  t.stepBuild(insideActor, input, q, initTable[string, int32]())
+  doAssert t.buildPhase == bsPlaceWalk
+  # Verify beginReview picks up spruce_fence_gate as entryDoor and uses setGate.
+  t.beginReview()
+  doAssert t.entryDoor.item == "spruce_fence_gate"
+  t.buildPhase = bsOpenEntry
+  let openReq = t.entryQuery()
+  doAssert openReq.kind == "interact" and "\"setGate\"" in openReq.payload and "\"open\":true" in openReq.payload
+  t.entryReply("""{"ok":true}""")
+  doAssert t.buildPhase == bsExitBuilding and t.entryLeg == 1
+  t.buildPhase = bsCloseEntry
+  let closeReq = t.entryQuery()
+  doAssert closeReq.kind == "interact" and "\"setGate\"" in closeReq.payload and "\"open\":false" in closeReq.payload
+  t.entryReply("""{"ok":true}""")
+  doAssert t.buildPhase == bsReadEntry
+  t.entryReply("""{"ok":true,"block":"spruce_fence_gate","open":false,"facing":"north"}""")
+  doAssert t.buildPhase == bsReadLight
+  t.entryReply("-24,71,46,8")
+  doAssert t.finished and t.ok

@@ -36,6 +36,7 @@ proc enqueueBotQuery*(folkName, kind, payload: string, radius = 0): int =
     let wireKind = case kind
       of "navClose": "interact"
       of "navRead": "inspect"
+      of "navGateScan": "region"
       else: kind
     worldRequests.add QueryReq(id: id, folk: folkName, kind: wireKind,
       payload: QueryPayload(shape: rawJson, text: payload), radius: radius)

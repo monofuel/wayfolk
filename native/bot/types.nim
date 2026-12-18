@@ -74,6 +74,9 @@ type
     triggerTarget*: Option[RedstoneTrigger]
     triggerAimIdx*, triggerTicks*: int
     lastTriggerTick*: int64
+    escapeGate*: Option[BlockPos]
+    escapeGateBlock*: string
+    gateScanTick*: int64
 
   BlueprintCell* = object
     dx*, dy*, dz*: int
