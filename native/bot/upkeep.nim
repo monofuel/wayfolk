@@ -560,7 +560,8 @@ proc planUpkeepStep(task: var BotTask, view: ActorView) =
   #     before withdrawing wheat for shared bread baking.
   if task.chests.len > 0:
     const looseValuables = [
-      "diamond", "emerald", "raw_iron", "iron_ingot", "raw_gold", "gold_ingot",
+      "diamond", "diamond_block", "emerald", "emerald_block", "raw_iron", "iron_ingot", "iron_block",
+      "raw_gold", "gold_ingot", "gold_block", "copper_block", "obsidian",
       "ancient_debris", "netherite_scrap", "netherite_ingot"
     ]
     let declutterMode = view.inventory.len >= 16

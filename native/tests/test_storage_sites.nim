@@ -552,3 +552,19 @@ block partyCompanionsFormation:
   let rSolo = partyCompanionRank(soloView, "EscortLeader", leader.x, leader.z)
   doAssert rA.count == 2 and rB.count == 2 and rA.rank == 0 and rB.rank == 1
   doAssert rSolo.count == 1 and rSolo.rank == 0
+
+block declutterMineralAndPlants:
+  doAssert classifyItemCategory("copper_block") == "Ore & Stone"
+  doAssert classifyItemCategory("powered_rail") == "Ore & Stone"
+  doAssert classifyItemCategory("moss_carpet") == "Food & Crops"
+  doAssert storageMatch("Ores & Metals", "copper_block") == 2
+  doAssert storageClutter("furnace") and storageClutter("chest") and storageClutter("big_dripleaf")
+  let
+    oreChest = ChestInfo(pos: (-13, 71, 8), labels: @["Ore & Stone"], slots: 54, occupied: 23)
+    woodChest = ChestInfo(pos: (-11, 71, 9), labels: @["Wood"], slots: 54, occupied: 13)
+    foodChest = ChestInfo(pos: (-7, 71, 4), labels: @["Food & Crops"], slots: 54, occupied: 13)
+    chests = @[oreChest, woodChest, foodChest]
+  doAssert findSortDestination(chests, (0, 0, 0), "copper_block") == some((-13, 71, 8))
+  doAssert findSortDestination(chests, (0, 0, 0), "rail") == some((-13, 71, 8))
+  doAssert findSortDestination(chests, (0, 0, 0), "chest") == some((-11, 71, 9))
+  doAssert findSortDestination(chests, (0, 0, 0), "moss_carpet") == some((-7, 71, 4))

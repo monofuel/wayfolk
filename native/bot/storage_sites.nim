@@ -29,14 +29,18 @@ proc classifyItemCategory*(item: string): string =
   elif clean in ["cobblestone", "stone", "stone_bricks", "deepslate", "cobbled_deepslate", "coal", "charcoal",
       "raw_iron", "iron_ingot", "iron_nugget", "raw_copper", "copper_ingot", "raw_gold", "gold_ingot",
       "gold_nugget", "diamond", "emerald", "lapis_lazuli", "redstone", "obsidian", "flint",
+      "copper_block", "iron_block", "gold_block", "diamond_block", "emerald_block", "coal_block",
+      "redstone_block", "lapis_block", "raw_copper_block", "raw_iron_block", "raw_gold_block",
+      "furnace", "rail", "powered_rail", "redstone_torch", "chain",
       "dirt", "coarse_dirt", "gravel", "sand", "red_sand", "clay_ball", "andesite", "diorite",
-      "granite", "tuff", "calcite", "smooth_basalt", "amethyst_block", "emerald", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
+      "granite", "tuff", "calcite", "smooth_basalt", "amethyst_block", "netherrack", "quartz", "amethyst_shard", "glowstone_dust"]:
     "Ore & Stone"
   elif clean in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds",
       "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
       "cooked_porkchop", "chicken", "cooked_chicken", "cod", "cooked_cod", "salmon",
       "cooked_salmon", "cooked_rabbit", "baked_potato", "dried_kelp", "brown_mushroom", "red_mushroom", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
-      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh"] or
+      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh",
+      "moss_block", "moss_carpet", "azalea", "big_dripleaf", "lily_pad", "vine"] or
       clean.endsWith("_wool"):
     "Food & Crops"
   elif clean.endsWith("_pickaxe") or clean.endsWith("_axe") or clean.endsWith("_shovel") or
@@ -56,7 +60,9 @@ proc storageMatch*(label, item: string): int =
     category = classifyItemCategory(item).toLowerAscii
   if category == "ore & stone":
     let mineral = item in ["coal","charcoal","diamond","emerald","lapis_lazuli","redstone",
-      "amethyst_shard","amethyst_block","quartz","iron_nugget","gold_nugget"] or
+      "amethyst_shard","amethyst_block","quartz","iron_nugget","gold_nugget",
+      "copper_block","iron_block","gold_block","diamond_block","emerald_block","coal_block",
+      "redstone_block","lapis_block"] or
       item.startsWith("raw_") or item.endsWith("_ingot") or item.endsWith("_ore")
     if mineral and name == "ores & metals": return 2
     if not mineral and name in ["stone & building","stone & soil"]: return 2
@@ -461,10 +467,11 @@ proc storageClutter*(item: string): bool =
   const clutterAll = [
     "calcite", "amethyst_block", "amethyst_shard", "smooth_basalt", "tuff", "diorite", "granite", "andesite",
     "clay_ball", "gravel", "sand", "red_sand", "coarse_dirt", "cobbled_deepslate", "deepslate",
-    "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "redstone_torch",
+    "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "powered_rail", "redstone_torch",
     "raw_iron_block", "raw_copper", "copper_ingot", "lapis_lazuli", "redstone", "sugar_cane",
     "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
-    "moss_block", "lily_pad", "vine", "clay", "snowball", "stone", "ladder",
+    "moss_block", "moss_carpet", "azalea", "big_dripleaf", "lily_pad", "vine", "clay", "snowball", "stone", "ladder",
+    "charcoal", "furnace", "chain", "chest",
     "cod", "salmon", "tropical_fish", "pufferfish"
   ]
   item in clutterAll or item.endsWith("_sapling") or item.endsWith("_fence") or
