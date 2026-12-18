@@ -690,11 +690,15 @@ local function dispatchIdleChoice(choice, args, tableScan)
       or item:find("_leggings$") or item:find("_boots$")
     local stringTotal = bot.count("string") + (stock.string or 0)
     local _, planksTotal = totalLogsAndPlanks(stock)
-    if not itemId(item) or blueprintNames[item] then
-      cfg.lastWork = "craft_item rejected: expected a Minecraft output item ID in name"
+    local stocked = (item == "planks" or item:find("_planks$")) and planksTotal >= 64
+    if stocked or not itemId(item) or blueprintNames[item] then
+      cfg.lastWork = stocked and ("Plank stock is sufficient (" .. planksTotal .. "). Use existing supplies.")
+        or item == "planks" and "planks is not an item ID. Specify the wood species if needed."
+        or "craft_item rejected: expected a Minecraft output item ID in name"
+      cfg.lastFailure = cfg.lastWork
       cfg.failedUntil.craft_item = tick + 1200
       saveIdleCfg(cfg)
-      log("idle: choosing another job after a non-item crafting target")
+      log("idle: " .. cfg.lastWork)
       return false
     elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
       cfg.lastFailure = "Storage expansion is off. Use existing capacity or choose unrelated work."
@@ -705,8 +709,6 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: skipped crafting fishing_rod (need 2 string, have " .. tostring(stringTotal) .. ")")
     elseif item == "bow" and stringTotal < 3 then
       log("idle: skipped crafting bow (need 3 string, have " .. tostring(stringTotal) .. ")")
-    elseif item:find("_planks$") and planksTotal >= 64 then
-      log("idle: skipped crafting redundant " .. item .. " (already have " .. tostring(planksTotal) .. " planks)")
     elseif isUniqueTool and (bot.count(item) >= 1 or
         (item:find("_pickaxe$") and (bot.count("netherite_pickaxe") > 0 or
           (item ~= "netherite_pickaxe" and bot.count("diamond_pickaxe") > 0)))) then
@@ -1186,6 +1188,8 @@ local function startIdleDecision(stock)
         end
       elseif name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then
         -- An idle supply run must not search for new shafts around the settlement.
+      elseif name == "harvest_trees" and logs >= 32 and planks >= 64 then
+        -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
       elseif name == "start_project" and (not nextLandmark() or cfg.mood == "chill" or type(activeProj) == "table" or
@@ -2267,19 +2271,14 @@ function on_task_done(kind, ok, message)
     end
   end
   -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
+  local bname, ox, oy, oz, facing
   if ok and type(message) == "string" then
     if kind == "tkBuild" then
-      local bname = message:match("Finished building%s+the%s+([%w_]+)")
-        or message:match("Finished building%s+([%w_]+)")
-        or message:match("blocks of%s+([%w_]+)")
-      if bname and bname ~= "" then
-        local ms = memory.get("base_milestones") or {}
-        ms[bname] = true
-        memory.set("base_milestones", ms)
-      end
-    elseif kind == "tkBuildRoad" and message:find("9x9 farm", 1, true) then
+      bname, ox, oy, oz, facing = message:match("^Finished building the ([%w_]+) at (-?%d+), (-?%d+), (-?%d+) facing (%a+) ")
+    end
+    if bname or (kind == "tkBuildRoad" and message:find("^Verified 9x9 farm at ")) then
       local ms = memory.get("base_milestones") or {}
-      ms.farm_9x9 = true
+      ms[bname or "farm_9x9"] = true
       memory.set("base_milestones", ms)
     end
   elseif (not ok) and kind == "tkBuild" and type(message) == "string" and message:find("couldn't find a flat, clear spot", 1, true) then
@@ -2291,12 +2290,8 @@ function on_task_done(kind, ok, message)
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")
   if type(proj) == "table" and ok then
-    if kind == "tkBuild" and proj.stage == "build" and tostring(message or ""):find("Finished building", 1, true) then
-      local ox, oy, oz, facing = tostring(message or ""):match("at%s+(-?%d+),%s*(-?%d+),%s*(-?%d+)%s+facing%s+(%a+)")
-      ox = tonumber(ox) or math.floor(me.x or 0)
-      oy = tonumber(oy) or math.floor(me.y or 71)
-      oz = tonumber(oz) or math.floor(me.z or 0)
-      facing = facing or "north"
+    if bname and bname == proj.kind and proj.stage == "build" then
+      ox, oy, oz = tonumber(ox), tonumber(oy), tonumber(oz)
       local sx, sz = ox + 4, oz - 1
       if facing == "south" then sx, sz = ox + 4, oz + 9
       elseif facing == "east" then sx, sz = ox + 9, oz + 4
@@ -2385,12 +2380,12 @@ function on_task_done(kind, ok, message)
       local cfg = getIdleCfg()
       local unchanged = empty or (message or ""):find("Verified 0 bank fills", 1, true)
         or (message or ""):find("No changes made", 1, true)
-      cfg.lastWork = finishedChoice .. (not ok and " failed" or unchanged and " changed nothing" or " returned successfully")
+      cfg.lastWork = finishedChoice .. (unchanged and " changed nothing" or not ok and " failed" or " returned successfully")
       -- This crafting result contains only item IDs and counts, never player context.
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
         cfg.lastWork = message:sub(1, 240)
       end
-      if not ok then cfg.lastFailure = cfg.lastWork end
+      if not ok and not unchanged then cfg.lastFailure = cfg.lastWork end
       saveIdleCfg(cfg)
     end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then

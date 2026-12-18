@@ -247,6 +247,22 @@ bot.count = function(id) return ({["*_log"]=16, ["*_planks"]=48})[id] or 0 end
 local logs, planks = totalLogsAndPlanks({spruce_log=294, oak_planks=302})
 assert(logs == 310 and planks == 350)
 bot.count = oldCount
+idleLastStock = {oak_planks=73}
+assert(dispatchIdleChoice("craft_item", {name="planks", count=16}) == false)
+assert(getIdleCfg().lastFailure:find("sufficient (73)", 1, true))
+memory.set("idle", nil)
+memory.set("passion_project", {kind="watchtower", stage="build"})
+on_task_done("tkBuild", true, "Built 42 blocks of watchtower")
+on_task_done("tkBuildRoad", true, "Built a 9x9 farm with 1 tile")
+assert(not (memory.get("base_milestones") or {}).watchtower)
+assert(not (memory.get("base_milestones") or {}).farm_9x9)
+on_task_done("tkBuild", true, "Finished building the large_house at 1, 64, -2 facing west (80 blocks placed).")
+assert(memory.get("passion_project").stage == "build")
+on_task_done("tkBuild", true, "Finished building the watchtower at 27, 68, -22 facing south (80 blocks placed).")
+local project = memory.get("passion_project")
+assert(project.stage == "plaque" and project.x == 27 and project.z == -22)
+memory.set("base_milestones", nil)
+memory.set("passion_project", nil)
 memory.set("built_landmarks", {{name="Private workshop", kind="crafting_building"}})
 local calls = 0
 pilotGoal = function(key, goal, context, offered, actor)
@@ -257,6 +273,7 @@ pilotGoal = function(key, goal, context, offered, actor)
   if calls == 2 then
     assert(context:find("start_project failed", 1, true))
     assert(context:find("light_base changed nothing", 1, true))
+    assert(not offered.harvest_trees)
   end
   return true
 end
@@ -273,9 +290,9 @@ players = {}
 idleTaskActive, idleCurrentChoice = true, "start_project"
 on_task_done("tkBuild", false, "no clear site")
 idleTaskActive, idleCurrentChoice = true, "light_base"
-on_task_done("tkLightBase", true, "No dark tiles")
+on_task_done("tkLightBase", false, "No dark tiles")
 tick = tick + 401
-startIdleDecision({})
+startIdleDecision({spruce_log=294,oak_planks=302})
 assert(calls == 2 and idleDecisionKey)
 on_goal(idleDecisionKey, "base_upkeep", {})
 assert(_TEST_RECORDED[#_TEST_RECORDED].fn == "base_upkeep")
