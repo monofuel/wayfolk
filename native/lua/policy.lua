@@ -1396,16 +1396,25 @@ local function startIdleDecision(stock)
     dispatchIdleChoice("base_upkeep", {})
     return
   end
-  -- Connect any completed-shell doorway missing a street link before resuming verification.
-  if type(cfg.pendingRoad) == "table" and cfg.pendingRoad.x and cfg.pendingRoad.y and cfg.pendingRoad.z and not me.nonOverworld then
+  -- Connect any completed-shell doorway missing a street link with a short (<=8 block) spur before resuming verification.
+  if type(cfg.pendingRoad) == "table" and cfg.pendingRoad.x and cfg.pendingRoad.z and not me.nonOverworld then
     local pr = cfg.pendingRoad
     cfg.pendingRoad = nil
     saveIdleCfg(cfg)
+    local hx = (type(cfg.home) == "table" and cfg.home.x) or pr.x
+    local hz = (type(cfg.home) == "table" and cfg.home.z) or pr.z
+    local dx, dz = hx - pr.x, hz - pr.z
+    local dist = math.sqrt(dx * dx + dz * dz)
+    local tx, tz = hx, hz
+    if dist > 8 then
+      tx = math.floor(pr.x + dx / dist * 8 + 0.5)
+      tz = math.floor(pr.z + dz / dist * 8 + 0.5)
+    end
     idleTaskActive = true
     idleCurrentChoice = "build_road"
     idleLastActivityTick = tick
-    log(string.format("idle: connecting street to %d,%d,%d before verifying %s", pr.x, pr.y, pr.z, tostring(pr.site or "build")))
-    bot.build_road(pr.x, pr.y, pr.z)
+    log(string.format("idle: connecting street spur (%d,%d)->(%d,%d) before verifying %s", pr.x, pr.z, tx, tz, tostring(pr.site or "build")))
+    bot.build_road(pr.x, pr.z, tx, tz)
     return
   end
   -- Never abandon a partial unfinished build shell in-world; resume & verify it in place first.
@@ -2592,8 +2601,14 @@ function on_task_done(kind, ok, message)
     local ubSite = ubKind and string.format("%s/%s/%s,%s,%s", tostring(me.name or ""), ubKind, ux, uy, uz) or nil
     local rx, ry, rz = msg:match("No verified street from home to (-?%d+),(-?%d+),(-?%d+)%.")
     if ubSite and rx and ry and rz then
-      cfg.pendingRoad = {x = tonumber(rx), y = tonumber(ry), z = tonumber(rz), site = ubSite}
-      cfg.failedUntil["resume:" .. ubSite] = tick + 120
+      cfg.roadTried = cfg.roadTried or {}
+      if not cfg.roadTried[ubSite] then
+        cfg.roadTried[ubSite] = true
+        cfg.pendingRoad = {x = tonumber(rx), y = tonumber(ry), z = tonumber(rz), site = ubSite}
+        cfg.failedUntil["resume:" .. ubSite] = tick + 120
+      else
+        cfg.failedUntil["resume:" .. ubSite] = tick + 2400
+      end
       saveIdleCfg(cfg)
     elseif ubSite then
       cfg.failedUntil["resume:" .. ubSite] = tick + 1800
