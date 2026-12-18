@@ -127,7 +127,7 @@ block crossed:
   doAssert t.finished and t.ok
 
 block coveredRamp:
-  # A closed wall spans a real three-high route rising toward the west.
+  # Softmax guardhouse: intact piers and a walkable ramp still leave a floor gap.
   for broken in 0..2:
     var t = BotTask(kind:tkBuild,restoring:true,buildingKind:"tower",origin:(4,8,4))
     t.blueprint = Blueprint(width:5,height:6,depth:5)
@@ -142,8 +142,7 @@ block coveredRamp:
     if broken == 2: discard cells.pop()
     t.beginReview()
     t.reviewReply(view,cells.join(";"))
-    if broken == 0: doAssert not t.finished and t.buildPhase == bsExitBuilding
-    else: doAssert t.finished and not t.ok
+    doAssert t.finished and not t.ok and "Floor gap" in t.message
 
 block shallowCrossing:
   var t = outside()

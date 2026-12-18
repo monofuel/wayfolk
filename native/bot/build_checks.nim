@@ -202,27 +202,6 @@ proc walkLeg(task: var BotTask, leg: int) =
   task.nav.radius = 0.17
   task.status = &"checking entrance at {p.x},{p.y},{p.z}"
 
-proc passage(task: BotTask, p: BlockPos): bool =
-  ## A doorway-sized passage below a masonry lintel can be an intentional
-  ## departure from the original plan. Require intact piers and a rising exit
-  ## to the exterior. Never plug the third air cell needed by a player jumping.
-  template at(dx,dy,dz:int):string =
-    task.siteBlocks.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
-  if at(0,1,0) notin ["cobblestone","stone_bricks","cobbled_deepslate"]: return false
-  for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)]:
-    if p.x+dx in task.origin.x..<task.origin.x+task.blueprint.width and
-        p.z+dz in task.origin.z..<task.origin.z+task.blueprint.depth: continue
-    var valid = true
-    for side in [-1,1]:
-      for y in -3..0:
-        if not ground(at(side*dz,y,side*dx)): valid = false
-    for i in -1..1:
-      let base = i-3
-      if not ground(at(i*dx,base,i*dz)): valid = false
-      for y in base+1..base+3:
-        if at(i*dx,y,i*dz) notin ["","torch","wall_torch"]: valid = false
-    if valid: return true
-
 proc workshopReady(task: BotTask): bool =
   ## Only enclose an occupied, floored pier with intact posts, rails and roof.
   ## Existing workstations are anchors, never replacement or expansion targets.
@@ -332,7 +311,8 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
         return
       continue
     if task.restoring and cell.dy == 0 and got == "air":
-      if task.passage(p): continue
+      # A descending tunnel does not establish permission to omit a floor.
+      # Stop before plugging any opening whose supports are unverified.
       for depth in 1..3:
         let b = task.siteBlocks.getOrDefault((p.x,p.y-depth,p.z))
         if not ground(b):
