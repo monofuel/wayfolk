@@ -710,7 +710,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, c.x.float64 + 0.5, c.y.float64 + clearHeight, c.z.float64 + 0.5, input)
     inc task.chopTicks
     if view.hasLook and view.look == c and not isReplaceable(view.lookBlock):
-      if preserveSite(view.lookBlock):
+      if preserveSite(view.lookBlock) and not (view.lookBlock == "torch" and c.y <= task.origin.y):
         task.stopBuild(&"Protected {view.lookBlock} at {c.x},{c.y},{c.z}.")
         return
       input.mine = true

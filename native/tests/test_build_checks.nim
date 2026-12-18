@@ -568,3 +568,11 @@ block groundTorchClearOnResumeAndAim:
   t.stepBuild(carrier, aim, q, initTable[string, int32]())
   carrier.aimAt(-30.5, 71.25, 52.5, expected)
   doAssert abs(aim.pitch - expected.pitch) < 0.01 and abs(aim.yaw - expected.yaw) < 0.01
+  # Once ray lands on the queued ground torch (c.y <= origin.y), bsClearMine must mine it, not abort as Protected.
+  var hitting = carrier
+  hitting.hasLook = true
+  hitting.look = (-31, 71, 52)
+  hitting.lookBlock = "torch"
+  aim = ActorInput()
+  t.stepBuild(hitting, aim, q, initTable[string, int32]())
+  doAssert not t.finished and aim.mine, "msg=" & t.message
