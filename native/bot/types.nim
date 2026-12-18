@@ -227,6 +227,7 @@ type
     placedCount*: int
     placeRetries*: int
     buildVerifyPasses*: int
+    needsResumeSupplies*: bool
     buildPlan*: seq[BlueprintCell]
     buildTiles*: seq[BlockPos]
     entryLeg*: int

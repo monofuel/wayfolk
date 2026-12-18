@@ -124,6 +124,20 @@ proc luaBotBuild(L: PState): cint {.cdecl.} =
   L.pushbool(false)
   1
 
+proc luaBotUnfinishedBuilds(L: PState): cint {.cdecl.} =
+  ## bot.unfinished_builds() -> array of {site, kind, x, y, z} saved for this actor.
+  let items = listUnfinishedPlans(cur.name)
+  L.createtable(items.len.cint, 0)
+  for i, it in items:
+    L.createtable(0, 5)
+    L.pushstring(it.site); L.setfield(-2, "site")
+    L.pushstring(it.kind); L.setfield(-2, "kind")
+    L.pushinteger(it.x); L.setfield(-2, "x")
+    L.pushinteger(it.y); L.setfield(-2, "y")
+    L.pushinteger(it.z); L.setfield(-2, "z")
+    L.seti(-2, i + 1)
+  1
+
 proc luaBotBuildNear(L: PState): cint {.cdecl.} =
   ## bot.build_near(kind, x, y, z) -> walk near (x,y,z), pick a clean tree-free/road-facing site, and build.
   let kind = L.toString(1)
@@ -726,6 +740,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("harvest_trees", luaBotHarvestTrees)
   L.setFn("build", luaBotBuild)
   L.setFn("build_near", luaBotBuildNear)
+  L.setFn("unfinished_builds", luaBotUnfinishedBuilds)
   L.setFn("build_ascii", luaBotBuildAscii)
   L.setFn("place_sign", luaBotPlaceSign)
   L.setFn("lay_rails", luaBotLayRails)

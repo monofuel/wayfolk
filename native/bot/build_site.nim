@@ -178,15 +178,17 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
           for step in 1 .. 10:
             var hitRoad = false
             var directHit = false
+            var hitPerp = 0
             for perp in [0, -1, 1, -2, 2]:
               let rx = ox + ec.dx + ed.dx * step + perpX * perp
               let rz = oz + ec.dz + ed.dz * step + perpZ * perp
               for ry in (maxGround - 1) .. (maxGround + 1):
                 if isOpenRoad(blocks, rx, ry, rz):
                   hitRoad = true
+                  hitPerp = perp
                   if perp == 0: directHit = true
                   break
-              if directHit: break
+              if hitRoad: break
             if hitRoad:
               roadBonus = (if directHit: -95.0 else: -60.0) + step.float64 * 4.0
               if directHit:
@@ -196,6 +198,15 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
                   conn.add (cx, maxGround, cz)
                   if s <= 2:
                     conn.add (cx + perpX, maxGround, cz + perpZ)
+              elif step <= 6:
+                for s in 1 .. step:
+                  conn.add (ox + ec.dx + ed.dx * s, maxGround, oz + ec.dz + ed.dz * s)
+                let pStep = if hitPerp > 0: 1 else: -1
+                var p = pStep
+                while p != hitPerp:
+                  conn.add (ox + ec.dx + ed.dx * step + perpX * p, maxGround,
+                    oz + ec.dz + ed.dz * step + perpZ * p)
+                  p += pStep
               break
 
           let home = task.buildHome.get(anchor)

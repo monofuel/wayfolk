@@ -2,7 +2,7 @@
 ## (such as furnace smelting watches) using Treeform's Debby ORM.
 
 import
-  std/[options, os, times],
+  std/[options, os, strutils, times],
   debby/sqlite
 
 type
@@ -119,6 +119,23 @@ proc saveUnfinishedPlan*(key, payload: string) =
     for row in db.filter(UnfinishedBuild, it.site == key): db.delete(row)
   elif unfinishedPlan(key).len == 0:
     db.insert(UnfinishedBuild(site: key, payload: payload))
+
+proc listUnfinishedPlans*(actor: string): seq[tuple[site, kind: string, x, y, z: int]] =
+  ## List saved unfinished build shells owned by `actor`, newest first.
+  if not dbOpen or actor.len == 0: return
+  let prefix = actor & "/"
+  let rows = db.filter(UnfinishedBuild, true)
+  for i in countdown(rows.high, 0):
+    let s = rows[i].site
+    if not s.startsWith(prefix): continue
+    let parts = s.split('/')
+    if parts.len != 3: continue
+    let coords = parts[2].split(',')
+    if coords.len != 3: continue
+    try:
+      result.add (s, parts[1], parseInt(coords[0]), parseInt(coords[1]), parseInt(coords[2]))
+    except ValueError:
+      discard
 
 proc upsertFurnaceJob*(folk: string, x, y, z: int, inputItem, outputItem, fuelItem: string,
     targetCount, loadedCount: int, nextCheckAt: int64, recipient: string): int =

@@ -600,8 +600,38 @@ local function idleBuilt(kind)
   return false
 end
 
+local function findUnfinishedBuild(kindFilter, cfg, tick)
+  if type(bot.unfinished_builds) ~= "function" then return nil end
+  local okU, list = pcall(bot.unfinished_builds)
+  if not okU or type(list) ~= "table" then return nil end
+  local rejected = memory.get("rejected_sites") or {}
+  local failedUntil = (type(cfg) == "table" and cfg.failedUntil) or {}
+  for _, ub in ipairs(list) do
+    if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z then
+      local okey = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
+      local rejKind = rejected[ub.kind] or {}
+      local cd = failedUntil["resume:" .. tostring(ub.site)] or 0
+      if not rejKind[okey] and (not tick or tick >= cd) then
+        return ub
+      end
+    end
+  end
+  return nil
+end
+
 local function idleSite(kind, start)
-  local home = getIdleCfg().home
+  local cfg = getIdleCfg()
+  local ub = findUnfinishedBuild(kind, cfg, me.tick or 0)
+  if ub then
+    if start then
+      cfg.lastBuildSite = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
+      saveIdleCfg(cfg)
+      log("idle resume unfinished " .. kind .. " at " .. cfg.lastBuildSite)
+      bot.build(kind, ub.x, ub.y, ub.z)
+    end
+    return true
+  end
+  local home = cfg.home
   if not (home and home.x and home.z) then
     if start then bot.build(kind) end
     return true
@@ -616,7 +646,6 @@ local function idleSite(kind, start)
     local key = string.format("%d,%d,%d", x,y,z)
     if not failed[key] then
       if start then
-        local cfg = getIdleCfg()
         cfg.lastBuildSite = key
         saveIdleCfg(cfg)
         log("idle survey " .. kind .. " centered " .. key)
@@ -1365,6 +1394,30 @@ local function startIdleDecision(stock)
       or inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory"
       or "idle: prioritizing base_upkeep for immediate tool/armor upgrade")
     dispatchIdleChoice("base_upkeep", {})
+    return
+  end
+  -- Connect any completed-shell doorway missing a street link before resuming verification.
+  if type(cfg.pendingRoad) == "table" and cfg.pendingRoad.x and cfg.pendingRoad.y and cfg.pendingRoad.z and not me.nonOverworld then
+    local pr = cfg.pendingRoad
+    cfg.pendingRoad = nil
+    saveIdleCfg(cfg)
+    idleTaskActive = true
+    idleCurrentChoice = "build_road"
+    idleLastActivityTick = tick
+    log(string.format("idle: connecting street to %d,%d,%d before verifying %s", pr.x, pr.y, pr.z, tostring(pr.site or "build")))
+    bot.build_road(pr.x, pr.y, pr.z)
+    return
+  end
+  -- Never abandon a partial unfinished build shell in-world; resume & verify it in place first.
+  local pendingBuild = not me.nonOverworld and findUnfinishedBuild(nil, cfg, tick) or nil
+  if pendingBuild then
+    cfg.lastBuildSite = string.format("%d,%d,%d", pendingBuild.x, pendingBuild.y, pendingBuild.z)
+    saveIdleCfg(cfg)
+    idleTaskActive = true
+    idleCurrentChoice = "build_building"
+    idleLastActivityTick = tick
+    log(string.format("idle: resuming unfinished %s at %d,%d,%d", pendingBuild.kind, pendingBuild.x, pendingBuild.y, pendingBuild.z))
+    bot.build(pendingBuild.kind, pendingBuild.x, pendingBuild.y, pendingBuild.z)
     return
   end
   if offeredNonRest > 0 and tick - idleDecisionSentTick >= 400 and cfg.useLlm ~= false and
@@ -2534,15 +2587,31 @@ function on_task_done(kind, ok, message)
     end
   elseif idleTaskActive and not ok and kind == "tkBuild" then
     local msg = message or ""
+    local cfg = getIdleCfg()
+    local ubKind, ux, uy, uz = msg:match("^Unfinished ([%w_]+) at (-?%d+),(-?%d+),(-?%d+)%.")
+    local ubSite = ubKind and string.format("%s/%s/%s,%s,%s", tostring(me.name or ""), ubKind, ux, uy, uz) or nil
+    local rx, ry, rz = msg:match("No verified street from home to (-?%d+),(-?%d+),(-?%d+)%.")
+    if ubSite and rx and ry and rz then
+      cfg.pendingRoad = {x = tonumber(rx), y = tonumber(ry), z = tonumber(rz), site = ubSite}
+      cfg.failedUntil["resume:" .. ubSite] = tick + 120
+      saveIdleCfg(cfg)
+    elseif ubSite then
+      cfg.failedUntil["resume:" .. ubSite] = tick + 1800
+      saveIdleCfg(cfg)
+    end
     local building, site = msg:match("flat, clear spot nearby for the ([%w_]+) around ([%d,%-]+)")
     local reason = "no safe footprint"
     if not building then
       building, site = msg:match("Couldn't reach build site for ([%w_]+) around ([%d,%-]+)")
       reason = "unreachable"
     end
-    if not building and msg:find("No verified street from home", 1, true) then
+    if not building and ubKind and msg:find("Couldn't reach", 1, true) then
+      building = ubKind
+      site = string.format("%s,%s,%s", ux, uy, uz)
+      reason = "unreachable"
+    end
+    if not building and not ubSite and msg:find("No verified street from home", 1, true) then
       building = msg:match("^Unfinished ([%w_]+) at ")
-      local cfg = getIdleCfg()
       site = cfg.lastBuildSite
       reason = "no verified street"
     end

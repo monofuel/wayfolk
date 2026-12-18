@@ -14,7 +14,8 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
 
   # Pick the most abundant wood species across carried inventory + ordinary chests so we never chop 120 logs
   # of oak/birch while stuck trying to fulfill a blueprint with a 2-plank scrap of another species!
-  let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:")
+  # Never swap species or rewrite blueprint materials when resuming an already-started buildPlan.
+  let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:") or task.buildPlan.len > 0
   if not isCustomBp:
     var woodEquiv = initTable[string, int]()
     for item, count in have:
@@ -48,7 +49,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       task.woodPrefix = bestWood
       task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, bestWood), task.buildFacing)
 
-  if task.buildingKind == "fortress_wall":
+  if task.buildingKind == "fortress_wall" and task.buildPlan.len == 0:
     # A wood-gathering pass may have changed the rotated door design.
     task.blueprint = rotateBlueprint(fortressWallBlueprint(task.woodPrefix),task.buildFacing)
     let footers = task.wallBase(task.siteBlocks)
@@ -149,9 +150,13 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       extraPlanksNeeded += batches * 4
       extraSticksNeeded += batches * 2
     elif item == "furnace":
-      withdrawFromChests("cobblestone", deficit * 8)
-      if virtualHave.getOrDefault("cobblestone") >= deficit * 8:
-        task.craftQueue.add ("furnace", deficit)
+      let reserved = freshNeeded.getOrDefault("cobblestone")
+      withdrawFromChests("cobblestone", reserved + deficit * 8)
+      let availForFurnace = virtualHave.getOrDefault("cobblestone") - reserved
+      let craftable = min(deficit, availForFurnace div 8)
+      if craftable > 0:
+        task.craftQueue.add ("furnace", craftable)
+        virtualHave["cobblestone"] = virtualHave.getOrDefault("cobblestone") - craftable * 8
     elif item == "stone_bricks":
       let batches = (deficit + 3) div 4
       withdrawFromChests("stone", batches * 4)
@@ -282,7 +287,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   # (inventory + chests + planned crafts) before placing a single block—prevents broken partial
   # builds like a 2-obsidian Nether portal or a watchtower/wall missing entire stone layers!
   const mandatoryMaterials = [
-    "obsidian", "enchanting_table", "anvil", "brewing_stand", "beacon",
+    "obsidian", "enchanting_table", "anvil", "brewing_stand", "beacon", "furnace",
     "crying_obsidian", "respawn_anchor", "iron_block", "gold_block", "diamond_block",
     "cobblestone", "stone_bricks", "cobbled_deepslate", "bricks", "copper_block"
   ]

@@ -153,7 +153,13 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
         for c in doc["chests"]:
           let pos: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          if dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64) > 64.0:
+          var minD = dist3(view.x, view.y, view.z, pos.x.float64, pos.y.float64, pos.z.float64)
+          minD = min(minD, dist3(task.origin.x.float64, task.origin.y.float64, task.origin.z.float64,
+            pos.x.float64, pos.y.float64, pos.z.float64))
+          if task.buildHome.isSome:
+            let h = task.buildHome.get()
+            minD = min(minD, dist3(h.x.float64, h.y.float64, h.z.float64, pos.x.float64, pos.y.float64, pos.z.float64))
+          if minD > 96.0:
             continue
           var info = ChestInfo(pos: pos)
           if c{"items"} != nil and c["items"].kind == JObject:
@@ -199,7 +205,16 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
       task.buildPhase = bsWalkTable
     else:
+      task.placeRetries = 0
       task.buildPhase = bsCraftMissing
+
+  of bsCraftMissing:
+    let ok = (try: parseJson(reply){"ok"}.getBool() except CatchableError: false)
+    if not ok:
+      task.tablePos = none(BlockPos)
+      inc task.placeRetries
+    else:
+      task.placeRetries = 0
 
   of bsSurveySite:
     var existing: Table[BlockPos, string]
@@ -213,13 +228,14 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         not existing.fishingShore(task.origin,task.buildFacing):
       task.stopBuild("No safe bank with open casting water at this pier.")
       return
+    let planCells = if task.buildPlan.len > 0: task.buildPlan else: task.blueprint.cells
     for p,b in existing:
       if p.x-task.origin.x in 0..<task.blueprint.width and
           p.z-task.origin.z in 0..<task.blueprint.depth and p.y in task.origin.y-1..task.origin.y and
           (b in ["rail","dirt_path","farmland"] or b.endsWith("_rail") or
            b.endsWith("_slab") or b.endsWith("_stairs")):
         var matches = false
-        for cell in task.blueprint.cells:
+        for cell in planCells:
           if cell.item == b and (cell.dx,cell.dy,cell.dz) ==
               (p.x-task.origin.x,p.y-task.origin.y,p.z-task.origin.z): matches = true
         if matches: continue
@@ -248,7 +264,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           if b != "" and not isReplaceable(b):
             # Don't clear blocks that already match the blueprint cell.
             var matches = false
-            for cell in task.blueprint.cells:
+            for cell in planCells:
               if cell.dx == dx and cell.dz == dz and
                   (cell.dy == dy or (cell.item.endsWith("_door") and cell.dy+1 == dy)) and
                   (cell.item == b or (cell.item == "torch" and b == "wall_torch")):
@@ -269,7 +285,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     # Fill 1-block slope gaps directly underneath cells that actually have a dy=0 base block
     # (preserving natural grass inside open-floor pastures while grounding every fence/wall/floor).
     var foundations: seq[BlueprintCell]
-    if task.buildingKind != "fortress_wall":
+    if task.buildingKind != "fortress_wall" and task.buildPlan.len == 0:
       var baseCols: seq[tuple[dx, dz: int]]
       for cell in task.blueprint.cells:
         if cell.dy == 0 and (cell.dx, cell.dz) notin baseCols:
@@ -318,7 +334,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         for i in 0 ..< foundations.len:
           foundations[i].item = fillerItem
         task.blueprint.cells = foundations & task.blueprint.cells
-    if task.roadConnector.len > 0:
+    if task.roadConnector.len > 0 and task.buildPlan.len == 0:
       var pathItem = ""
       if view.countCarried("cobblestone") >= task.roadConnector.len: pathItem = "cobblestone"
       elif view.countCarried(task.woodPrefix & "_planks") > materialCounts(task.blueprint).getOrDefault(task.woodPrefix & "_planks") + task.roadConnector.len:
@@ -336,11 +352,11 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
               dz: rp.z - task.origin.z,
               item: pathItem
             )
-    # Verify we actually carry required structural materials BEFORE placing a single block,
-    # so we never build a half-finished floating shell (like a pier missing corner pillars/roof planks!).
+    # Verify we actually carry required structural and workstation materials BEFORE placing a single block,
+    # so we never build a half-finished shell missing a furnace, bookshelf, door, or roof planks.
     let reqMap = materialCounts(task.blueprint)
     for item, req in reqMap:
-      if item in ["torch", "wall_torch", "furnace", "bookshelf"]: continue
+      if item in ["torch", "wall_torch"]: continue
       var alreadyPlaced = 0
       for cell in task.blueprint.cells:
         if cell.item == item:
@@ -354,7 +370,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.message = &"I need {needNow} {item} to finish the {task.buildingKind} (only carrying {haveNow})—not starting a partial build."
         return
     # Add a clean exterior entry step outside the doorway when the building floor (dy=0) sits above outside ground.
-    if task.buildingKind != "nether_portal" and task.buildingKind != "pasture":
+    if task.buildPlan.len == 0 and task.buildingKind != "nether_portal" and task.buildingKind != "pasture":
       let ec = entranceCenter(task.blueprint, task.buildFacing)
       let ed = entranceDir(task.buildFacing)
       let stepPos: BlockPos = (task.origin.x + ec.dx + ed.dx, task.origin.y, task.origin.z + ec.dz + ed.dz)
@@ -543,6 +559,27 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.withdrawQueue.len == 0:
       task.buildPhase = if task.craftQueue.len > 0: bsFindTable else: bsSurveySite
       return
+    let cw = task.withdrawQueue[0]
+    let cx = cw.pos.x.float64 + 0.5
+    let cz = cw.pos.z.float64 + 0.5
+    let farChest = dist2(view.x, view.z, cx, cz)
+    if farChest > 24.0:
+      if task.nav.radius < 3.5 or dist2(view.x, view.z, task.nav.targetX, task.nav.targetZ) > 30.0:
+        let hopX = view.x + (cx - view.x) / farChest * 22.0
+        let hopZ = view.z + (cz - view.z) / farChest * 22.0
+        task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+      if stepNav(view, task.nav, input, outQuery):
+        task.nav.radius = 0
+      elif task.nav.failed:
+        task.withdrawQueue.delete(0)
+        if task.withdrawQueue.len > 0:
+          let nextW = task.withdrawQueue[0]
+          task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
+        else:
+          task.buildPhase = if task.craftQueue.len > 0: bsFindTable else: bsSurveySite
+      return
+    if dist2(task.nav.targetX, task.nav.targetZ, cx, cz) > 1.0 or task.nav.radius > 3.5:
+      task.nav = initNav(cx, cw.pos.y.float64, cz, 3.0)
     if stepNav(view, task.nav, input, outQuery):
       task.buildPhase = bsWithdraw
     elif task.nav.failed:
@@ -607,7 +644,13 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.craftQueue.delete(0)
         return
       # Place a temporary crafting table next to the bot (keeping any table needed for the blueprint).
-      let tp: BlockPos = (floor(view.x).int + 1, floor(view.y).int, floor(view.z).int)
+      const TableOffsets = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (-1, 0, 1)]
+      if task.placeRetries >= TableOffsets.len:
+        task.craftQueue.delete(0)
+        task.placeRetries = 0
+        return
+      let off = TableOffsets[task.placeRetries]
+      let tp: BlockPos = (floor(view.x).int + off[0], floor(view.y).int + off[1], floor(view.z).int + off[2])
       task.tablePos = some(tp)
       let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
       outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

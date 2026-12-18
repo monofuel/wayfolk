@@ -127,3 +127,12 @@ block furnaceFuelOnlyAndBotOwnedRecovery:
     """{"ok":true,"block":"furnace","containerSlots":3,"burnTicks":400,"cookTicks":80,"items":[{"slot":0,"item":"raw_copper","count":8}]}""")
   doAssert col.finished and col.ok and getAsyncJob(activeId).get().emptyChecks == 0
   doAssert getAsyncJob(activeId).get().status == "active"
+
+  # 5. listUnfinishedPlans returns saved sites for the matching actor, newest first.
+  saveUnfinishedPlan("Wayfarer/pasture/-28,71,45", """{"kind":"build"}""")
+  saveUnfinishedPlan("Other/house/0,70,0", """{"kind":"build"}""")
+  saveUnfinishedPlan("Wayfarer/large_house/2,70,40", """{"kind":"build"}""")
+  let listed = listUnfinishedPlans("Wayfarer")
+  doAssert listed.len == 2
+  doAssert listed[0].kind == "large_house" and (listed[0].x, listed[0].y, listed[0].z) == (2, 70, 40)
+  doAssert listed[1].kind == "pasture" and (listed[1].x, listed[1].y, listed[1].z) == (-28, 71, 45)

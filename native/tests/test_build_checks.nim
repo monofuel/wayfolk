@@ -411,3 +411,55 @@ block pastureFenceGateVerification:
   doAssert t.buildPhase == bsReadLight
   t.entryReply("-24,71,46,8")
   doAssert t.finished and t.ok
+
+block furnaceMandatoryAndResumeSupplies:
+  # 1. A large_house requiring a furnace must NOT start placing blocks when neither a furnace nor
+  #    8 spare cobblestone are available (prevents 76-block abandoned shells missing a furnace).
+  var noFurnace = BotTask(
+    kind: tkBuild, buildingKind: "large_house", origin: (2, 70, 40), woodPrefix: "spruce",
+    blueprint: resolveBlueprint("large_house", "spruce"), buildPhase: bsCheckChests
+  )
+  noFurnace.handleBuildReply(
+    ActorView(x: 0, y: 71, z: 10, inventory: @[InvItem(item: "spruce_planks", count: 256)]),
+    "craftIngredients", """{"ok":true,"chests":[]}"""
+  )
+  doAssert noFurnace.finished and not noFurnace.ok and "furnace" in noFurnace.message
+
+  # 2. Chests within 96 blocks of build origin or home stay visible even when actor returns from a forest >64 blocks away.
+  var forestReturn = BotTask(
+    kind: tkBuild, buildingKind: "large_house", origin: (2, 70, 40), buildHome: some((0, 71, 10)),
+    woodPrefix: "spruce", blueprint: resolveBlueprint("large_house", "spruce"), buildPhase: bsCheckChests
+  )
+  forestReturn.handleBuildReply(
+    ActorView(x: -62, y: 71, z: 68, inventory: @[
+      InvItem(item: "spruce_planks", count: 256), InvItem(item: "spruce_log", count: 24),
+      InvItem(item: "torch", count: 8)
+    ]),
+    "craftIngredients", """{"ok":true,"chests":[{"x":-11,"y":71,"z":5,"items":{"cobblestone":64}}]}"""
+  )
+  doAssert not forestReturn.finished and forestReturn.withdrawQueue.len > 0
+  doAssert forestReturn.withdrawQueue[0].item == "cobblestone" and forestReturn.withdrawQueue[0].count >= 8
+
+  # 3. Resuming an unfinished partial shell with empty inventory transitions to bsCheckChests for ONLY missing cells.
+  var res = BotTask(
+    kind: tkBuild, buildingKind: "large_house", origin: (2, 70, 40), woodPrefix: "spruce",
+    blueprint: resolveBlueprint("large_house", "spruce"), needsResumeSupplies: true
+  )
+  res.beginReview()
+  # Simulate floor + 1st wall placed, furnace & upper cells missing.
+  var rows: seq[string]
+  for cell in res.buildPlan:
+    if cell.dy == 0:
+      let p: BlockPos = (res.origin.x + cell.dx, res.origin.y + cell.dy, res.origin.z + cell.dz)
+      rows.add &"{p.x},{p.y},{p.z},{cell.item}"
+  while res.buildPhase == bsVerifyBuild and not res.finished:
+    let tile = res.buildTiles[res.siteTileIdx]
+    var tileRows: seq[string]
+    for r in rows:
+      let ps = r.split(',')
+      let x = parseInt(ps[0]); let y = parseInt(ps[1]); let z = parseInt(ps[2])
+      if x in tile.x..tile.x+15 and y in tile.y..tile.y+15 and z in tile.z..tile.z+15:
+        tileRows.add r
+    res.reviewReply(ActorView(tick: 200), tileRows.join(";"))
+  doAssert not res.finished and not res.needsResumeSupplies and res.buildPhase == bsCheckChests
+  doAssert res.blueprint.cells.len > 0 and res.blueprint.cells.len < res.buildPlan.len

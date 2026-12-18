@@ -153,6 +153,7 @@ proc reviewDesign*(task: var BotTask, saved: JsonNode): bool =
   task.buildFacing = facing
   task.woodPrefix = saved{"wood"}.getStr()
   task.restoring = saved{"repair"}.getBool()
+  task.needsResumeSupplies = not task.restoring
   task.beginReview()
   true
 
@@ -293,6 +294,10 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   task.approachStep()
   var
     repairs: seq[BlueprintCell]
+    missing: seq[BlueprintCell]
+    needByItem: Table[string, int]
+    shortItem = ""
+    shortPos: BlockPos
     matched = 0
     issue = ""
   for cell in task.buildPlan:
@@ -327,11 +332,24 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     if not isReplaceable(got):
       task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
       return
-    if view.countCarried(cell.item) > 0:
+    missing.add cell
+    needByItem[cell.item] = needByItem.getOrDefault(cell.item) + 1
+    if view.countCarried(cell.item) >= needByItem[cell.item]:
       repairs.add cell
-    elif cell.item != "torch":
-      task.stopBuild(&"Need {cell.item} at {p.x},{p.y},{p.z} before continuing.")
+    elif cell.item != "torch" and shortItem.len == 0:
+      shortItem = cell.item
+      shortPos = p
+  if shortItem.len > 0:
+    if task.needsResumeSupplies and missing.len > 0:
+      # Resuming an unfinished site after upkeep/reload: fetch & craft only the remaining cells.
+      task.needsResumeSupplies = false
+      task.blueprint.cells = missing
+      task.blueprint.sortBlueprint()
+      task.buildPhase = bsCheckChests
+      task.status = &"fetching supplies to finish {task.buildingKind}"
       return
+    task.stopBuild(&"Need {shortItem} at {shortPos.x},{shortPos.y},{shortPos.z} before continuing.")
+    return
   if task.restoring and task.buildingKind == "fishing_pier":
     if not task.existingPier():
       task.stopBuild("Pier deck, roof cap or accessible supply chest not confirmed.")
@@ -423,6 +441,25 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
     pier = task.buildingKind == "fishing_pier"
   if (hasDoor or pier) and floor(view.x).int == door.x and floor(view.z).int == door.z and
       abs(view.y-door.y.float) < 0.15: task.crossedEntry = true
+  # When resuming an already-placed build from base home (>22 blocks away), approach leg 0
+  # in bounded 20-block hops before tightening onto the exact 0.17-radius entrance threshold.
+  if (hasDoor or pier) and task.entryLeg == 0:
+    let ext = task.entryPoint(1)
+    let ex = ext.x.float64 + 0.5
+    let ez = ext.z.float64 + 0.5
+    let dExt = dist2(view.x, view.z, ex, ez)
+    if dExt > 22.0:
+      if task.nav.radius < 3.5 or dist2(view.x, view.z, task.nav.targetX, task.nav.targetZ) > 30.0:
+        let hopX = view.x + (ex - view.x) / dExt * 20.0
+        let hopZ = view.z + (ez - view.z) / dExt * 20.0
+        task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+      if stepNav(view, task.nav, input, query):
+        task.nav.radius = 0
+      elif task.nav.failed:
+        task.stopBuild("Unable to walk the entrance route. " & task.nav.failReason)
+      return
+    elif task.nav.radius > 1.0:
+      task.walkLeg(0)
   let reached = stepNav(view,task.nav,input,query)
   # Verification must not clear obstructions or hop against a closed door.
   if input.mine:
