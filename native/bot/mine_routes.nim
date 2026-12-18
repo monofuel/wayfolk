@@ -272,6 +272,24 @@ proc transitionToSurfaceReturn*(task: var BotTask, view: ActorView, reason = "")
     task.minePhase = mnFindChestOut
     task.status = &"depositing {task.mineGained} {task.mineDropItem}"
 
+proc recordMineDepth*(task: var BotTask, view: ActorView) =
+  ## Track the deepest actually grounded underground block visited during this mining job (#118).
+  if not view.onGround: return
+  let p: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
+  if not task.mineDeepestGrounded or p.y < task.mineDeepestPos.y:
+    task.mineDeepestPos = p
+    task.mineDeepestGrounded = true
+
+proc depthSummary*(task: BotTask, view: ActorView): string =
+  ## Append observed grounded deepest tread and return position for honest #118 attribution.
+  if not task.mineDeepestGrounded: return ""
+  let
+    d = task.mineDeepestPos
+    rx = floor(view.x).int
+    ry = floor(view.y).int
+    rz = floor(view.z).int
+  &" [deepest={d.x},{d.y},{d.z} onGround=true; return={rx},{ry},{rz} onGround={view.onGround}]"
+
 proc onLanding*(task: var BotTask, view: ActorView, y: float64): bool =
   ## Horizontal arrival can precede the first falling tick. Only record a grounded tread.
   if view.onGround and abs(view.y-y) <= 0.5:
@@ -327,8 +345,12 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.chopTicks = 0
   elif task.nav.failed:
     inc task.chopTicks
-    if task.nav.radius < 1.0 or task.mineWaypoints.len <= 1 or task.chopTicks >= 3:
+    if task.mineWaypoints.len <= 1 or task.chopTicks >= 3:
       task.blockedMine("The return stairs are obstructed. No new shaft was dug.")
+      return
+    if task.nav.radius < 1.0:
+      # Retry transient stair-step stall cleanly on the same tread before failing (#118).
+      task.nextReturnStep()
       return
   else: return
   discard task.mineWaypoints.pop()

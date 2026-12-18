@@ -952,7 +952,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.mineBypassSteps = max(2, task.mineBypassSteps)
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
     let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
-    let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
+    let steppingUp = (not task.mineAscending) and task.mineSign.isNone and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX
     let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
@@ -1262,12 +1262,23 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.targetPos = ore
       let dx = ore.x - bx
       let dz = ore.z - bz
+      var newDx = 0
+      var newDz = 0
       if abs(dx) >= abs(dz) and dx != 0:
-        task.mineDirX = (if dx > 0: 1 else: -1)
-        task.mineDirZ = 0
+        newDx = (if dx > 0: 1 else: -1)
       elif dz != 0:
-        task.mineDirX = 0
-        task.mineDirZ = (if dz > 0: 1 else: -1)
+        newDz = (if dz > 0: 1 else: -1)
+      # Never reverse 180 degrees directly back into our own descending staircase.
+      if (newDx, newDz) == (-task.mineLastDirX, -task.mineLastDirZ) and (newDx != 0 or newDz != 0):
+        if newDx != 0:
+          newDx = 0
+          newDz = (if dz >= 0: 1 else: -1)
+        else:
+          newDz = 0
+          newDx = (if dx >= 0: 1 else: -1)
+      if newDx != 0 or newDz != 0:
+        task.mineDirX = newDx
+        task.mineDirZ = newDz
       task.mineTargetY = clamp(ore.y, -58, 60)
       task.status = &"tunneling toward {task.mineDropItem} vein at {ore.x}, {ore.y}, {ore.z}"
     else:
@@ -1291,8 +1302,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let gained = max(task.mineGained, view.countCarried(task.mineDropItem) - task.mineStartCount)
       task.finished = true
       task.ok = gained > 0
-      task.message = if gained > 0: &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
-        else: &"Didn't find any {task.mineDropItem} in that shaft."
+      task.message = (if gained > 0: &"Mined {gained} {task.mineDropItem}—I'm holding it for you."
+        else: &"Didn't find any {task.mineDropItem} in that shaft.") & task.depthSummary(view)
 
   of mnDepositOut:
     let moved = (try: parseJson(reply){"moved"}.getInt except JsonParsingError: 0)
@@ -1302,8 +1313,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     task.finished = true
     task.ok = task.mineGained > 0 and moved > 0 and task.miningOutput(view).count == 0
-    task.message = if task.ok: &"Mined {task.mineGained} {task.mineDropItem} and stored the last stack."
-      else: "Couldn't verify the mining deposit. I kept the remaining items."
+    task.message = (if task.ok: &"Mined {task.mineGained} {task.mineDropItem} and stored the last stack."
+      else: "Couldn't verify the mining deposit. I kept the remaining items.") & task.depthSummary(view)
 
   else:
     discard
@@ -1316,6 +1327,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
   let carriedNow = view.countCarried(task.mineDropItem)
   if carriedNow > task.mineStartCount:
     task.mineGained = max(task.mineGained, carriedNow - task.mineStartCount)
+  if task.minePhase in {mnShaftCheck, mnShaftDig, mnShaftStep, mnBranchScan, mnMine, mnReturnSurface}:
+    task.recordMineDepth(view)
 
   if view.tick >= task.deadlineTick:
     if task.minePhase in [mnShaftCheck, mnShaftDig, mnShaftStep, mnBranchScan] and task.mineWaypoints.len > 0:
@@ -1654,7 +1667,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let bz = floor(view.z).int
     let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
     let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
-    let steppingUp = (not task.mineAscending) and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
+    let steppingUp = (not task.mineAscending) and task.mineSign.isNone and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX
     let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
@@ -1760,7 +1773,13 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       transitionToSurfaceReturn(task, view, "fleeing underground hazard — retreating to surface")
       return
     if stepNav(view, task.nav, input, outQuery):
-      if task.mineSign.isSome and not task.onLanding(view,task.mineNextPos.y.float64): return
+      if task.mineSign.isSome and not task.onLanding(view,task.mineNextPos.y.float64):
+        # Keep nudging forward off the upper tread lip while waiting to drop onto mineNextPos.y.
+        if abs(view.y - task.mineNextPos.y.float64) > 0.5:
+          aimAt(view, task.mineNextPos.x.float64 + 0.5, task.mineNextPos.y.float64,
+            task.mineNextPos.z.float64 + 0.5, input)
+          input.forward = 0.65'f32
+        return
       inc task.mineSteps
       task.mineTurns = 0
       task.mineLastDirX = task.mineDirX

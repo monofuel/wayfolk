@@ -463,3 +463,19 @@ block furnaceMandatoryAndResumeSupplies:
     res.reviewReply(ActorView(tick: 200), tileRows.join(";"))
   doAssert not res.finished and not res.needsResumeSupplies and res.buildPhase == bsCheckChests
   doAssert res.blueprint.cells.len > 0 and res.blueprint.cells.len < res.buildPlan.len
+
+block staleZeroBlockPlanCleared:
+  # Untouched natural ground with 0 matched blocks and 0 placed blocks flags buildVerifyPasses < 0
+  # so builder.nim clears any stale 0-block UnfinishedBuild entry (e.g. Snowhaven chicken_coop/-19,70,42).
+  var stale = BotTask(
+    kind: tkBuild, buildingKind: "chicken_coop", origin: (-19, 70, 42), woodPrefix: "spruce",
+    blueprint: resolveBlueprint("chicken_coop", "spruce")
+  )
+  stale.beginReview()
+  while stale.buildPhase == bsVerifyBuild and not stale.finished:
+    let tile = stale.buildTiles[stale.siteTileIdx]
+    var tileRows: seq[string]
+    if -19 in tile.x..tile.x+15 and 70 in tile.y..tile.y+15 and 42 in tile.z..tile.z+15:
+      tileRows.add "-19,70,42,dirt"
+    stale.reviewReply(ActorView(tick: 210), tileRows.join(";"))
+  doAssert stale.finished and not stale.ok and stale.buildVerifyPasses < 0

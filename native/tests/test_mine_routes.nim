@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[mine_routes, mining, types],
+  bot/[mine_routes, mining, nav, types],
   policy/[actors, mine_memory]
 
 let view = ActorView(tick: 10, x: 0.5, y: 71, z: 0.5, onGround: true)
@@ -224,3 +224,27 @@ block structuredBranchPattern:
   # Next branch at X=6 alternates to opposite side (-Z).
   doAssert task.structuredBranchStep((6, 16, 0))
   doAssert (task.mineDirX, task.mineDirZ) == (0, -1)
+
+block walkBackNarrowRetryAndDepth:
+  # Narrow-radius return stairs must retry transient nav stalls (up to 3x) instead of 1-strike aborting (#118).
+  var task = BotTask(kind: tkMineResource, minePhase: mnReturnSurface,
+    mineSign: some((-21, 59, -326)), mineWaypoints: @[(-28, 63, -325), (-15, 51, -325), (-14, 50, -325)])
+  task.nav = initNav(-13.5, 50.0, -324.5, 0.4)
+  task.nav.failed = true
+  let climber = ActorView(x: -14.5, y: 50.0, z: -324.5, health: 20.0, onGround: true)
+  var inp = neutralInput(0, 0)
+  var req: Option[BotQueryReq]
+  task.walkBack(climber, inp, req)
+  doAssert not task.finished and task.chopTicks == 1 and task.mineWaypoints.len == 3
+  task.nav.failed = true
+  task.walkBack(climber, inp, req)
+  doAssert not task.finished and task.chopTicks == 2 and task.mineWaypoints.len == 3
+  task.nav.failed = true
+  task.walkBack(climber, inp, req)
+  doAssert task.finished and not task.ok and "return stairs are obstructed" in task.message
+  # Grounded depth telemetry records the deepest onGround=true position.
+  task.recordMineDepth(ActorView(x: -8.5, y: 45.0, z: -324.5, onGround: false))
+  doAssert not task.mineDeepestGrounded
+  task.recordMineDepth(ActorView(x: -8.5, y: 45.0, z: -324.5, onGround: true))
+  doAssert task.mineDeepestGrounded and task.mineDeepestPos == (-9, 45, -325)
+  doAssert "deepest=-9,45,-325 onGround=true" in task.depthSummary(ActorView(x: -27.5, y: 64.0, z: -324.5, onGround: true))

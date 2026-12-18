@@ -174,6 +174,8 @@ type
     mineBranchDir*: tuple[dx, dz: int]
     mineBranchSide*, mineBranchLen*: int
     mineBranchReturning*: bool
+    mineDeepestPos*: BlockPos
+    mineDeepestGrounded*: bool
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string

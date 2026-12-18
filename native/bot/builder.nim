@@ -432,7 +432,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.nav.radius = 0
     task.buildPhase = bsPlaceWalk
 
-  of bsVerifyBuild: task.reviewReply(view,reply)
+  of bsVerifyBuild:
+    task.reviewReply(view,reply)
+    if task.buildVerifyPasses < 0 and not view.nonOverworld:
+      saveUnfinishedPlan(task.siteKey(view.name), "")
   of bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight, bsStreet:
     task.entryReply(reply)
     if task.finished and task.ok and not view.nonOverworld:
