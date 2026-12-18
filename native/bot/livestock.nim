@@ -50,7 +50,7 @@ proc startLivestockCare*(task: var BotTask, view: ActorView, species = "",
     status: if isHerd: "preparing feed to herd animals into pasture" else: "checking livestock supplies",
     startedTick: view.tick,
     deadlineTick: view.tick + 3200,
-    livestockPhase: lvCheckChests,
+    livestockPhase: lvScan,
     livestockHerd: isHerd,
     livestockSpecies: clean,
     livestockPasturePos: herdTarget.get((floor(view.x).int, floor(view.y).int, floor(view.z).int)),
@@ -80,6 +80,7 @@ proc finishLivestock(task: var BotTask, deposited = false) =
 
 proc chooseNextLivestockAction(task: var BotTask, view: ActorView): bool =
   ## Pick the next eligible animal to breed, shear, or herd. Returns true if an action is queued.
+  task.targetCount = 1
   var counts = initTable[string, int]()
   var eligibleBySpecies = initTable[string, seq[LivestockEntry]]()
   for a in task.livestockSeen:
@@ -96,7 +97,7 @@ proc chooseNextLivestockAction(task: var BotTask, view: ActorView): bool =
     var bestDist = 1e9
     for kind, list in eligibleBySpecies:
       let feed = feedItemFor(kind)
-      if feed == "" or view.countCarried(feed) <= 0: continue
+      if feed == "" or (task.livestockSupplyChecked and view.countCarried(feed) <= 0): continue
       for a in list:
         let dPasture = dist2(a.x, a.z, pc.x.float64 + 0.5, pc.z.float64 + 0.5)
         if dPasture <= PastureInsideRadius: continue
@@ -118,7 +119,7 @@ proc chooseNextLivestockAction(task: var BotTask, view: ActorView): bool =
   for kind, list in eligibleBySpecies:
     if counts.getOrDefault(kind) >= MaxAnimalsPerSpecies: continue
     let feed = feedItemFor(kind)
-    if feed == "" or view.countCarried(feed) <= 0: continue
+    if feed == "": continue
     var readyAdults: seq[LivestockEntry]
     for a in list:
       if not a.baby and not a.inLove:
@@ -130,6 +131,8 @@ proc chooseNextLivestockAction(task: var BotTask, view: ActorView): bool =
         anyInLove = true
         break
     if readyAdults.len >= 2 or (readyAdults.len >= 1 and anyInLove):
+      task.targetCount = if anyInLove: 1 else: 2
+      if task.livestockSupplyChecked and view.countCarried(feed) < task.targetCount: continue
       let a = readyAdults[0]
       task.livestockTarget = a
       task.targetItem = feed
@@ -139,11 +142,12 @@ proc chooseNextLivestockAction(task: var BotTask, view: ActorView): bool =
       return true
 
   # Shearing: shear adult sheep if carrying shears.
-  if view.countCarried("shears") > 0 and eligibleBySpecies.hasKey("sheep"):
+  if (not task.livestockSupplyChecked or view.countCarried("shears") > 0) and eligibleBySpecies.hasKey("sheep"):
     for a in eligibleBySpecies["sheep"]:
       if a.baby: continue
       task.livestockTarget = a
       task.targetItem = "shears"
+      task.targetCount = 1
       task.nav = initNav(a.x, a.y, a.z, 2.8)
       task.status = "shearing sheep"
       task.livestockPhase = lvWalkAnimal
@@ -173,9 +177,10 @@ proc handleLivestockReply*(task: var BotTask, view: ActorView, kind, reply: stri
           task.chests.add ci
     except CatchableError:
       discard
-    for (wantItem, wantCount) in [("wheat", 16), ("wheat_seeds", 16), ("shears", 1)]:
+    if task.targetItem != "":
+      let wantItem = task.targetItem
+      let wantCount = task.targetCount
       var rem = wantCount - view.countCarried(wantItem)
-      if rem <= 0: continue
       for i in 0 ..< task.chests.len:
         if rem <= 0: break
         let avail = task.chests[i].items.getOrDefault(wantItem)
@@ -184,6 +189,7 @@ proc handleLivestockReply*(task: var BotTask, view: ActorView, kind, reply: stri
           task.withdrawQueue.add (task.chests[i].pos, wantItem, take)
           task.chests[i].items[wantItem] = avail - take
           rem -= take
+      if rem > 0: task.withdrawQueue.setLen(0)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
       task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
@@ -205,6 +211,12 @@ proc handleLivestockReply*(task: var BotTask, view: ActorView, kind, reply: stri
   of lvScan:
     task.livestockSeen = parseLivestockJson(reply)
     if chooseNextLivestockAction(task, view):
+      # Confirm actual demand before borrowing. Re-scan after the trip, even
+      # when a transfer failed, without repeatedly draining a shared stack.
+      let needed = task.targetCount
+      if not task.livestockSupplyChecked and view.countCarried(task.targetItem) < needed:
+        task.livestockSupplyChecked = true
+        task.livestockPhase = lvCheckChests
       return
     if not task.livestockHerd and (task.livestockBred > 0 or task.livestockSheared > 0):
       task.pickupTicks = 0

@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[crafting, forestry, types, storage_sites, upkeep]
+  bot/[crafting, forestry, livestock, types, storage_sites, upkeep]
 
 let
   view = ActorView(x: 0.5,y: 64,z: 0.5)
@@ -418,8 +418,26 @@ block sharedBread:
   actor.inventory[0].count = 8
   let bake = plan()
   doAssert bake.craftQueue == @[("bread",16)] and bake.withdrawQueue == @[(p,"wheat",48)]
+  var partial = bake
+  partial.upkeepPhase = ukWithdrawSign
+  partial.handleUpkeepReply(actor,"interact","""{"ok":true,"moved":3}""")
+  doAssert partial.craftQueue.len == 0 and partial.upkeepPhase == ukRefreshStock
   spare.items["bread"] = 16
   doAssert plan().craftQueue.len == 0
   spare.items["bread"] = 0
   main.items["wheat"] = 14
   doAssert plan().craftQueue.len == 0
+
+block breedingStock:
+  var care: BotTask
+  care.startLivestockCare(view)
+  doAssert care.livestockPhase == lvScan
+  let pair = """{"ok":true,"animals":[{"id":1,"type":"cow"},{"id":2,"type":"cow"}]}"""
+  care.handleLivestockReply(view,"livestock",pair)
+  doAssert care.livestockPhase == lvCheckChests
+  care.handleLivestockReply(view,"craftIngredients","""{"ok":true,"chests":[{"items":{"wheat":17}}]}""")
+  doAssert care.withdrawQueue == @[((0,0,0),"wheat",2)]
+  care.livestockPhase = lvWithdraw
+  care.handleLivestockReply(view,"interact","""{"ok":false}""")
+  care.handleLivestockReply(view,"livestock",pair)
+  doAssert care.withdrawQueue.len == 0 and care.livestockPhase != lvCheckChests

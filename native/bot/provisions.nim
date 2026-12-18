@@ -24,7 +24,7 @@ proc walkToSupply*(task: var BotTask) =
   task.upkeepPhase = ukWalkWithdrawSign
 
 proc stockBread*(task: var BotTask, view: ActorView): bool =
-  ## Keep eight carried and sixteen in verified shared food storage.
+  ## Keep up to eight existing loaves. Fresh baking goes to the shared shelf.
   # Stock the actual Food aisle first. A carried stack cannot feed a visitor.
   var
     sharedBread = 0
@@ -32,8 +32,9 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     shelf: Option[BlockPos]
     room = 0
   for c in task.chests:
-    if c.aisle.isNone or c.matchRank("bread") == 0 or c.pos in task.skippedTrees: continue
+    if c.aisle.isNone or c.matchRank("bread") == 0: continue
     sharedBread += c.items.getOrDefault("bread")
+    if c.pos in task.skippedTrees: continue
     wheat += c.items.getOrDefault("wheat")
     if c.transferSpace("bread") > room:
       room = c.transferSpace("bread")
@@ -41,7 +42,8 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
   if sharedBread < 16 and shelf.isSome and "bread" notin task.upkeepStashSkipped:
     let
       needed = min(room, 16 - sharedBread)
-      spare = view.countCarried("bread") - 8
+      keep = if task.upkeepBreadChecked: task.breadBefore else: 8
+      spare = view.countCarried("bread") - keep
     if spare > 0:
       let p = shelf.get
       task.targetChest = none(BlockPos)
@@ -54,7 +56,8 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
       return true
     if not task.upkeepBreadChecked and wheat >= 15:
       task.upkeepBreadChecked = true
-      let loaves = min(needed - spare, (wheat - 12) div 3)
+      task.breadBefore = view.countCarried("bread")
+      let loaves = min(needed, (wheat - 12) div 3)
       var missing = max(0, loaves * 3 - view.countCarried("wheat"))
       task.withdrawQueue.setLen(0)
       for c in task.chests:
@@ -73,3 +76,9 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
         task.status = "finding crafting table to bake bread"
         task.upkeepPhase = ukFindTable
       return true
+
+proc cancelBaking*(task: var BotTask) =
+  ## Failed or partial withdrawals must not start a batch against stale stock.
+  task.withdrawQueue.setLen(0)
+  task.craftQueue.setLen(0)
+  task.upkeepPhase = ukRefreshStock

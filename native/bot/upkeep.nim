@@ -811,6 +811,9 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let moved = doc{"moved"}.getInt(0)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
+      if task.upkeepCraftPurpose == "bread" and (not doc{"ok"}.getBool or moved != w.count):
+        task.cancelBaking()
+        return
       if moved > 0:
         if task.upkeepCraftPurpose == "combat kit":
           task.upkeepDoneNotes.add &"withdrew {moved} {w.item}"
@@ -1092,6 +1095,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.stepToChest(w.pos,view,input,outQuery):
       task.upkeepPhase = ukWithdrawSign
     elif task.nav.failed:
+      if task.upkeepCraftPurpose == "bread":
+        task.cancelBaking()
+        return
       task.withdrawQueue.delete(0)
       if task.withdrawQueue.len > 0:
         task.walkToSupply()

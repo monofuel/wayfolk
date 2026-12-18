@@ -274,6 +274,7 @@ type
     # Livestock care & pasture herding
     livestockPhase*: LivestockPhase
     livestockHerd*: bool
+    livestockSupplyChecked*: bool
     livestockSpecies*: string
     livestockPasturePos*: BlockPos
     livestockSeen*: seq[LivestockEntry]
@@ -327,6 +328,7 @@ type
     upkeepExpandChecked*, upkeepBayChecked*: bool
     upkeepKitChecked*: bool
     upkeepBreadChecked*: bool
+    breadBefore*: int
     upkeepArmorTier*: array[4, int]
     upkeepArmorEnchanted*: array[4, bool]
     upkeepArmorWorn*: array[4, bool]
