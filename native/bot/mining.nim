@@ -950,10 +950,27 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
       if task.mineAscending or by > task.mineTargetY:
         task.mineBypassSteps = max(2, task.mineBypassSteps)
-    let openStepDown = (not task.mineAscending) and task.mineSign.isSome and
-      isAirLike(blocks.getOrDefault((bx + task.mineDirX, by - 1, bz + task.mineDirZ))) and
-      isAirLike(blocks.getOrDefault((bx + task.mineDirX, by, bz + task.mineDirZ))) and
-      ground(blocks.getOrDefault((bx + task.mineDirX, by - 2, bz + task.mineDirZ)))
+    template hasOpenStep(dx, dz: int): bool =
+      let np: BlockPos = (bx + dx, by - 1, bz + dz)
+      (np notin task.mineWaypoints) and
+        isAirLike(blocks.getOrDefault((bx + dx, by - 1, bz + dz))) and
+        isAirLike(blocks.getOrDefault((bx + dx, by, bz + dz))) and
+        isAirLike(blocks.getOrDefault((bx + dx, by + 1, bz + dz))) and
+        ground(blocks.getOrDefault((bx + dx, by - 2, bz + dz))) and
+        ground(blocks.getOrDefault((bx + dx, by - 3, bz + dz)))
+    var openStepDown = false
+    if (not task.mineAscending) and task.mineSign.isSome and task.mineBypassSteps <= 0 and by > 20:
+      if hasOpenStep(task.mineDirX, task.mineDirZ):
+        openStepDown = true
+      elif not isAirLike(blocks.getOrDefault((bx + task.mineDirX, by, bz + task.mineDirZ))) and
+          (by <= task.mineTargetY or not task.canContinueSignedRamp(blocks, (bx, by, bz),
+            (bx + task.mineDirX, by - 1, bz + task.mineDirZ))):
+        for (tx, tz) in [(task.mineDirZ, -task.mineDirX), (-task.mineDirZ, task.mineDirX)]:
+          if hasOpenStep(tx, tz):
+            task.mineDirX = tx
+            task.mineDirZ = tz
+            openStepDown = true
+            break
     let descending = (not task.mineAscending) and (by > task.mineTargetY or openStepDown) and task.mineBypassSteps <= 0
     let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
     let steppingUp = (not task.mineAscending) and task.mineSign.isNone and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
@@ -1676,7 +1693,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     let ny = if ascendingStep or steppingUp: by + 1 elif descending: by - 1 else: by
     let nz = bz + task.mineDirZ
     let topY = if task.mineAscending: ny + 8 else: ny + 3
-    let box = &"{nx - 2},{ny - 2},{nz - 2},{nx + 2},{topY},{nz + 2}"
+    let botY = if (not task.mineAscending) and task.mineSign.isSome: min(ny - 2, by - 4) else: ny - 2
+    let box = &"{nx - 2},{botY},{nz - 2},{nx + 2},{topY},{nz + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnShaftBridge:

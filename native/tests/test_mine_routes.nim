@@ -252,10 +252,28 @@ block walkBackNarrowRetryAndDepth:
   var deep = BotTask(kind: tkMineResource, mineWaypoints: @[(-20, 55, -325)])
   doAssert deep.protectedTravel((-20, 53, -325))
   doAssert not deep.protectedTravel((-20, 31, -325))
-  # At mineTargetY (e.g. coal Y=48), an already-open descending step ahead must be walked down rather than bridged over.
+  # At mineTargetY (e.g. coal Y=48), mnShaftCheck must query down to by-4 (so ny-2=45 is visible),
+  # and an already-open descending step ahead (or around a 90-degree spiral corner) must be walked down.
   var coalOpen = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
-    mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineTargetY: 48,
+    mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineTargetY: 48, targetCount: 4, deadlineTick: 9999,
+    mineLight: MineLight(pos: some((-12, 48, -325)), phase: mlReady, checked: 0),
     mineWaypoints: @[(-14, 50, -325), (-13, 49, -325), (-12, 48, -325)])
-  let at48 = ActorView(x: -11.5, y: 48.0, z: -324.5, health: 20.0, onGround: true)
-  coalOpen.handleMineReply(at48, "region", "-11,45,-325,stone;-11,46,-325,stone;-11,47,-325,air;-11,48,-325,air;-11,49,-325,air")
+  let at48 = ActorView(x: -11.5, y: 48.0, z: -324.5, health: 20.0, onGround: true,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1, slot: 0)])
+  var inp2: ActorInput
+  var q2: Option[BotQueryReq]
+  coalOpen.stepMiningResource(at48, inp2, q2, initTable[string, int32]())
+  doAssert q2.isSome and q2.get().kind == "region" and ",44," in q2.get().payload,
+    "mnShaftCheck must include ny-2=45..44 when checking open descending steps at mineTargetY"
+  coalOpen.handleMineReply(at48, "region",
+    "-11,44,-325,stone;-11,45,-325,stone;-11,46,-325,stone;-11,47,-325,air;-11,48,-325,air;-11,49,-325,air")
   doAssert coalOpen.minePhase == mnShaftStep and coalOpen.mineNextPos == (-11, 47, -325)
+  # 90-degree spiral corner at Y=45: stone wall ahead (-8,45,-325), open descending step south (-9,44,-324).
+  var spiral = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
+    mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineTargetY: 48,
+    mineWaypoints: @[(-12, 48, -325), (-11, 47, -325), (-10, 46, -325), (-9, 45, -325)])
+  let at45 = ActorView(x: -8.5, y: 45.0, z: -324.5, health: 20.0, onGround: true)
+  spiral.handleMineReply(at45, "region",
+    "-8,45,-325,stone;-9,41,-324,stone;-9,42,-324,stone;-9,43,-324,stone;-9,44,-324,air;-9,45,-324,air;-9,46,-324,air")
+  doAssert spiral.minePhase == mnShaftStep and spiral.mineDirX == 0 and spiral.mineDirZ == 1 and
+    spiral.mineNextPos == (-9, 44, -324)
