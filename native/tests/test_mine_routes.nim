@@ -175,13 +175,18 @@ block signedRampContinuation:
   for x in -14.. -11:
     for y in 45..52:
       for z in -326.. -324:
-        if x == -12 and y in 47..50 and z == -325:
+        if x == -13 and y in 47..48 and z == -324:
+          # Real Softmax cobblestone retaining wall right beside the bottom step (-13,48,-325).
+          cells.add &"{x},{y},{z},cobblestone"
+        elif x == -12 and y in 47..50 and z == -325:
           cells.add &"{x},{y},{z},andesite"
         elif y <= 46:
           cells.add &"{x},{y},{z},stone"
   task.handleMineReply(bottom, "region", cells.join(";"))
   doAssert task.mineRampEndPos == some((-13, 48, -325)), "expected signed ramp continuation at natural rock"
   doAssert task.minePhase == mnShaftDig and task.clearCells.len > 0
+  # Retaining wall cobblestone and player ramp steps stay 100% locked forever!
+  doAssert (-13, 47, -324) notin task.clearCells and (-13, 48, -324) notin task.clearCells
   # Entire player-built ramp at/behind (-13,48,-325) stays locked forever!
   doAssert task.protectedDig((-13, 48, -325), "stone")
   doAssert task.protectedDig((-13, 47, -325), "stone")

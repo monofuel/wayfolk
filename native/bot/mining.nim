@@ -1017,8 +1017,13 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             hazard = true
             break
           if dy >= 0 and p != (bx, by, bz) and isShaftBuildingHazard(b):
-            hazard = true
-            break
+            # A retaining wall or step on the player's own protected ramp behind us is never dug
+            # (protectedTravel locks it); only treat masonry/structures ahead of the ramp end as hazards.
+            let ownRampWall = task.mineRampEndPos.isSome and task.mineSign.isSome and
+              insideRamp(task.mineSign.get(), p) and not task.pastRampEnd(p)
+            if not ownRampWall:
+              hazard = true
+              break
     # Near the surface during ascent, also scan 4..7 blocks overhead so we sidestep horizontally
     # BEFORE breaking up through a base building floor, road, farm yard, or swamp/river/ocean lakebed!
     if not hazard and task.mineAscending and by >= 50:
