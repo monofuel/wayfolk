@@ -1,7 +1,7 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[blueprints, build_checks, build_supplies, builder, restoration, types]
+  bot/[blueprints, build_checks, build_supplies, builder, nav, restoration, types]
 
 block pierShore:
   var bank: Table[BlockPos,string]
@@ -547,3 +547,24 @@ block deepslateWallAdaptation:
   wall.handleBuildReply(carried, "region", siteRows.join(";"))
   doAssert not wall.finished and wall.buildPhase in {bsCheckSiteReach, bsPlaceWalk},
     "phase=" & $wall.buildPhase & " msg=" & wall.message
+
+block groundTorchClearOnResumeAndAim:
+  # Resuming a wall build over a standing ground torch at dy <= 0 clears it via bsClearWalk/bsClearMine
+  # aiming at y + 0.25 instead of aborting with "found torch. Left it intact."
+  var t = BotTask(kind: tkBuild, buildingKind: "fortress_wall", origin: (-31, 72, 46),
+    deadlineTick: 5000,
+    buildPlan: @[BlueprintCell(dx: 0, dy: -1, dz: 6, item: "cobbled_deepslate")],
+    blueprint: Blueprint(width: 3, height: 5, depth: 9,
+      cells: @[BlueprintCell(dx: 0, dy: -1, dz: 6, item: "cobbled_deepslate")]))
+  let carrier = ActorView(x: -29.5, y: 72.0, z: 52.5,
+    inventory: @[InvItem(item: "cobbled_deepslate", count: 8)])
+  t.beginReview()
+  t.reviewReply(carrier, "-31,71,52,torch")
+  doAssert not t.finished and t.buildPhase == bsClearWalk and t.clearCells == @[(-31, 71, 52)]
+  # In bsClearMine, standing torch in siteBlocks must aim at y + 0.25 right away.
+  t.buildPhase = bsClearMine
+  var aim, expected: ActorInput
+  var q: Option[BotQueryReq]
+  t.stepBuild(carrier, aim, q, initTable[string, int32]())
+  carrier.aimAt(-30.5, 71.25, 52.5, expected)
+  doAssert abs(aim.pitch - expected.pitch) < 0.01 and abs(aim.yaw - expected.yaw) < 0.01

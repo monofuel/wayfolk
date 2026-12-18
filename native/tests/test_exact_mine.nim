@@ -164,3 +164,17 @@ block closedTrapdoor:
   aim = ActorInput()
   t.alignTarget(v, aim, q)
   doAssert not aim.mine and q.get.kind == "inspect"
+
+block standingTorchAim:
+  # Standing ground torch hitbox is 0.0..0.625 tall; exact_mine must aim at y + 0.25.
+  let p: BlockPos = (-31, 71, 52)
+  var
+    t = BotTask(kind: tkMine, targetPos: p)
+    v = ActorView(x: -29.5, y: 72.0, z: 52.5)
+    aim, expected: ActorInput
+    q: Option[BotQueryReq]
+  t.acceptTarget("""{"ok":true,"block":"torch"}""", v)
+  doAssert not t.finished and t.targetItem == "torch"
+  t.alignTarget(v, aim, q)
+  v.aimAt(-30.5, 71.25, 52.5, expected)
+  doAssert abs(aim.pitch - expected.pitch) < 0.01 and abs(aim.yaw - expected.yaw) < 0.01

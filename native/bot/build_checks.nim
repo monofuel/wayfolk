@@ -307,6 +307,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     shortPos: BlockPos
     matched = 0
     issue = ""
+  task.clearCells.setLen(0)
   for cell in task.buildPlan:
     let
       p = task.world(cell)
@@ -337,12 +338,15 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
           return
     if issue.len == 0: issue = &"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}."
     if not isReplaceable(got):
-      if (matched == 0 or cell.dy == 0) and task.placedCount == 0 and
-          got in ["dirt", "grass_block", "stone", "sand", "gravel", "snow_block"]:
-        # Untouched natural ground at origin floor with zero blocks built: clear stale 0-block entry.
-        task.buildVerifyPasses = -1
-      task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
-      return
+      if not task.restoring and got == "torch" and cell.dy <= 0 and cell.item != "torch":
+        task.clearCells.add p
+      else:
+        if (matched == 0 or cell.dy == 0) and task.placedCount == 0 and
+            got in ["dirt", "grass_block", "stone", "sand", "gravel", "snow_block"]:
+          # Untouched natural ground at origin floor with zero blocks built: clear stale 0-block entry.
+          task.buildVerifyPasses = -1
+        task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
+        return
     missing.add cell
     needByItem[cell.item] = needByItem.getOrDefault(cell.item) + 1
     if view.countCarried(cell.item) >= needByItem[cell.item]:
@@ -381,8 +385,15 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     task.placeIdx = 0
     task.placeRetries = 0
     task.chopTicks = 0
-    task.buildPhase = bsPlaceWalk
-    task.status = &"repairing {repairs.len} missing blocks"
+    if task.clearCells.len > 0:
+      task.clearIdx = 0
+      let c = task.clearCells[0]
+      task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.4)
+      task.buildPhase = bsClearWalk
+      task.status = &"clearing {task.clearCells.len} ground torches before repairing"
+    else:
+      task.buildPhase = bsPlaceWalk
+      task.status = &"repairing {repairs.len} missing blocks"
     return
   task.blueprint.cells = task.buildPlan
   if issue != "":

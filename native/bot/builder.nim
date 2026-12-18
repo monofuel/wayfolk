@@ -226,6 +226,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     if kind != "region" or not readSite(reply,existing):
       task.stopBuild("Site and support survey unavailable.")
       return
+    task.siteBlocks = existing
     if not task.visualBefore.valid:
       task.visualBefore = captureBuildVolume(existing, task.origin,
         task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick)
@@ -411,7 +412,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.placeRetries = 0
     if task.clearCells.len > 0:
       let c = task.clearCells[0]
-      task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 3.2)
+      task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.4)
       task.buildPhase = bsClearWalk
       task.status = &"clearing build site for {task.buildingKind}"
     else:
@@ -696,25 +697,28 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       inc task.clearIdx
       if task.clearIdx < task.clearCells.len:
         let c = task.clearCells[task.clearIdx]
-        task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 3.2)
+        task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.4)
 
   of bsClearMine:
     if task.clearIdx >= task.clearCells.len:
       task.buildPhase = bsPlaceWalk
       return
     let c = task.clearCells[task.clearIdx]
-    aimAt(view, c.x.float64 + 0.5, c.y.float64 + 0.5, c.z.float64 + 0.5, input)
+    let clearHeight =
+      if task.siteBlocks.getOrDefault(c) == "torch" or task.chopTicks >= 5: 0.25
+      else: 0.5
+    aimAt(view, c.x.float64 + 0.5, c.y.float64 + clearHeight, c.z.float64 + 0.5, input)
     inc task.chopTicks
     if view.hasLook and view.look == c and not isReplaceable(view.lookBlock):
       if preserveSite(view.lookBlock):
         task.stopBuild(&"Protected {view.lookBlock} at {c.x},{c.y},{c.z}.")
         return
       input.mine = true
-    if task.chopTicks > 80 or (task.chopTicks > 5 and (not view.hasLook or view.look != c)):
+    if task.chopTicks > 80 or (task.chopTicks > 12 and (not view.hasLook or view.look != c)):
       inc task.clearIdx
       if task.clearIdx < task.clearCells.len:
         let nextC = task.clearCells[task.clearIdx]
-        task.nav = initNav(nextC.x.float64 + 0.5, nextC.y.float64, nextC.z.float64 + 0.5, 3.2)
+        task.nav = initNav(nextC.x.float64 + 0.5, nextC.y.float64, nextC.z.float64 + 0.5, 2.4)
         task.buildPhase = bsClearWalk
       else:
         task.chopTicks = 0

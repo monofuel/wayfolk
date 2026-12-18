@@ -89,7 +89,7 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
   var
     x = p.x.float64 + 0.5
     z = p.z.float64 + 0.5
-    height = if task.targetItem == "snow": 0.0625 else: 0.5
+    height = if task.targetItem == "snow": 0.0625 elif task.targetItem == "torch": 0.25 else: 0.5
   let isTrapdoor = task.targetItem.endsWith("_trapdoor")
   if task.targetItem == "vine":
     # A hanging vine can have only a one-pixel outline on one side.
