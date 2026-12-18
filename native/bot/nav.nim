@@ -552,6 +552,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       rememberOpenedDoor(view, nav, tp, isTrapdoor = true, isCeiling = true)
     return false
 
+  # A level ray above a bottom slab passes just over a closed gate.
+  # Look down before jumping so the normal interaction can see its rail.
+  if view.blocked and view.onGround and abs(view.y-floor(view.y)-0.5) < 0.02 and nav.stuckTicks < 6:
+    input.pitch = 38.0'f32
+    aligningDoor = true
+
   # Automatically open closed wooden doors, fence gates, and non-floor wooden trapdoors blocking our path.
   if view.hasLook and (view.blocked or nav.stuckTicks >= 2):
     # The previous close can leave the camera on a door behind the next walk.

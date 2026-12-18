@@ -181,7 +181,19 @@ proc recordDoors(folk: Folk, results: string) =
 proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
   ## Hold the task at its supply step while matching available stacks to the
   ## confirmed room. A failed survey leaves only carried materials available.
-  if folk.task.supplyAt.isSome:
+  template complete(value: string) =
+    if pending.stockCaller == 0:
+      folk.task.handleTaskReply(folk.lastView,id,value)
+    else:
+      let answer = decodeWorldReply(value, wrIngredients)
+      withLock eventLock:
+        folk.events.add Event(kind: ekQuery, queryId: pending.stockCaller, queryResult: answer)
+  template follow(nextId: int) =
+    if pending.stockCaller == 0:
+      folk.task.waitingQueryId = nextId
+    else:
+      outstanding[nextId].stockCaller = pending.stockCaller
+  if pending.stockCaller == 0 and folk.task.supplyAt.isSome:
     folk.task.handleTaskReply(folk.lastView,id,
       sharedIngredients(reply,"","",folk.lastView,folk.task.supplyAt))
     return
@@ -200,10 +212,10 @@ proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
         outstanding[next].stock = pending.stock
         outstanding[next].supplyRows = rows
         outstanding[next].supplyIndex = i
-        folk.task.waitingQueryId = next
+        follow(next)
         return
       rows.setLen(i)
-    folk.task.handleTaskReply(folk.lastView,id,ingredientsFor(pending.stock,rows))
+    complete(ingredientsFor(pending.stock,rows))
     return
   let first = pending.stock.len == 0
   if reply.len > 0 and (first or room.locateInbox(reply)):
@@ -213,9 +225,9 @@ proc supplyReply(folk: Folk, id: int, pending: AwaitedQuery, reply: string) =
     if next > 0:
       outstanding[next].stock = if first: reply else: pending.stock
       if not first: outstanding[next].destinations = reply
-      folk.task.waitingQueryId = next
+      follow(next)
       return
-  folk.task.handleTaskReply(folk.lastView,id,sharedIngredients(pending.stock,reply,"",folk.lastView))
+  complete(sharedIngredients(pending.stock,reply,"",folk.lastView))
 
 proc queryResult*(id: int, folkName, results: string) =
   ## Route Java's world-query reply to either Nim's bot task, an LLM observation, or Lua.
@@ -226,6 +238,11 @@ proc queryResult*(id: int, folkName, results: string) =
   let folk = folkByName[folkName]
   if id == folk.hullQuery and id != 0:
     folk.recordDoors(results)
+    return
+  if awaiting.stockCaller != 0 or awaiting.response == wrIngredients:
+    var supply = awaiting
+    if supply.stockCaller == 0: supply.stockCaller = id
+    folk.supplyReply(id,supply,results)
     return
   if awaiting.forBotTask:
     if id != folk.task.waitingQueryId: return

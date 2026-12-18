@@ -159,6 +159,8 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[("gold_ingot", 7)], outputCount: 1, needsTable: true))
   of "golden_boots":
     some(RecipeSpec(ingredients: @[("gold_ingot", 4)], outputCount: 1, needsTable: true))
+  of "stone_bricks":
+    some(RecipeSpec(ingredients: @[("stone", 4)], outputCount: 4, needsTable: false))
   of "bread":
     some(RecipeSpec(ingredients: @[("wheat", 3)], outputCount: 1, needsTable: true))
   of "arrow":

@@ -1136,13 +1136,13 @@ local function startIdleDecision(stock)
     logs, planks, ironTotal, breadTotal + fishTotal, torchTotal)
   local context = string.format(
     "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
+    "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
     "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
-    "Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
+    "Stone bricks require four stone. Smelt cobblestone to stone first if needed. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
-    logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
+    logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     toolsText, wornArmorText, msText, projText, lmText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
   )
@@ -1197,7 +1197,7 @@ local function startIdleDecision(stock)
         -- only advance when an active passion project exists
       elseif name == "build_farm" and milestones.farm_9x9 then
         -- already have a proper 9x9 irrigated farm at base
-      elseif name == "smelt_item" and rawIronTotal < 4 and coalTotal >= 48 then
+      elseif name == "smelt_item" and rawIronTotal < 4 and coalTotal >= 48 and cobbleTotal == 0 then
         -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available

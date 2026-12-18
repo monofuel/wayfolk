@@ -14,6 +14,7 @@ type
     folk*: string
     response*: WorldReplyKind
     forBotTask*: bool
+    stockCaller*: int  ## Original Lua query awaiting verified shared supplies.
     stock*, destinations*: string  ## Pending ingredients until the shared aisle is verified.
     supplyRows*: seq[ChestInfo]
     supplyIndex*: int
