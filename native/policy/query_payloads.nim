@@ -3,6 +3,7 @@
 import
   std/[algorithm, options, tables],
   jsony,
+  ../bot/materials,
   ../[lua53, lua_values, wire_fields]
 
 type
@@ -27,6 +28,7 @@ type
     targetY: Option[float64]
     avoid: Option[ExcludedArea]
     avoidSupport, streetFrom: Option[ExcludedSupport]
+    paving, pavingSuffixes: Option[seq[string]]
 
   RecipeRead* = object
     item: string
@@ -128,7 +130,10 @@ proc readPath*(L: PState): PathRead =
       let position = L.absIndex(-1)
       let pos = some(ExcludedSupport(x: L.requiredNumber(position, "x").int64,
         y: L.requiredNumber(position, "y").int64, z: L.requiredNumber(position, "z").int64))
-      if key == "streetFrom": result.streetFrom = pos
+      if key == "streetFrom":
+        result.streetFrom = pos
+        result.paving = some(@Paving)
+        result.pavingSuffixes = some(@PavingSuffixes)
       else: result.avoidSupport = pos
     elif field != TNIL:
       raise newException(ValueError, key & " requires a block position")

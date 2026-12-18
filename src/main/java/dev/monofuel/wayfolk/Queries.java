@@ -160,6 +160,12 @@ public final class Queries {
     }
 
     /** A street must have a stable floor and no unguarded two-block drop beside it. */
+    private static String streetSurface(ServerLevel level, BlockPos feet) {
+        var state = level.getBlockState(feet);
+        if (!state.is(net.minecraft.tags.BlockTags.RAILS)) state = level.getBlockState(feet.below());
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+    }
+
     private static boolean safeStreet(ServerLevel level, BlockPos feet, double floor) {
         var support = level.getBlockState(feet.below());
         if (support.hasBlockEntity() || !level.getFluidState(feet).isEmpty()
@@ -196,6 +202,12 @@ public final class Queries {
             double radius=args.get("radius").getAsDouble();
             double targetY=args.has("targetY")?args.get("targetY").getAsDouble():folk.getY();
             boolean street = args.has("streetFrom");
+            var paving = new java.util.HashSet<String>();
+            var suffixes = new ArrayList<String>();
+            if (street) {
+                for (var tile : args.getAsJsonArray("paving")) paving.add(tile.getAsString());
+                for (var suffix : args.getAsJsonArray("pavingSuffixes")) suffixes.add(suffix.getAsString());
+            }
             if(!Double.isFinite(x) || !Double.isFinite(z) || !Double.isFinite(radius) || radius<0.1 || radius>5
                 || (!street && (Math.abs(x-folk.getX())>48 || Math.abs(z-folk.getZ())>48))
                 || !Double.isFinite(targetY) || (!street && Math.abs(targetY-folk.getY())>12))
@@ -238,7 +250,15 @@ public final class Queries {
                         // Stay within the existing player's tested one-block jumps
                         // and two-block descents, including fractional chest tops.
                         if (street && (Math.abs(node.x-from.x)+Math.abs(node.z-from.z)!=1
-                                || start-height>1.001 || !streetCells.computeIfAbsent(node.asBlockPos(), p -> safeStreet(folk.serverLevel(),p,height)))) continue;
+                                || start-height>1.001 || !streetCells.computeIfAbsent(node.asBlockPos(), p -> {
+                                    var world = folk.serverLevel();
+                                    if (!safeStreet(world,p,height)) return false;
+                                    if (world.getBlockState(p).is(net.minecraft.tags.BlockTags.RAILS)) return true;
+                                    String tile = streetSurface(world,p);
+                                    if (paving.contains(tile)) return true;
+                                    for (String suffix : suffixes) if (tile.endsWith(suffix)) return true;
+                                    return false;
+                                }))) continue;
                         if(height-start<=1.001 && start-height<=2.001) neighbors[kept++]=node;
                     }
                     return kept;
@@ -311,6 +331,7 @@ public final class Queries {
                 n.addProperty("x",node.x+0.5); n.addProperty("z",node.z+0.5);
                 double feetY=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(node.x,node.y,node.z));
                 n.addProperty("y",feetY);
+                if (street) n.addProperty("surface",streetSurface(level,node.asBlockPos()));
                 n.addProperty("water",level.getFluidState(BlockPos.containing(node.x,feetY,node.z)).is(net.minecraft.tags.FluidTags.WATER));
                 BlockPos feet=BlockPos.containing(node.x,feetY,node.z);
                 var gate=level.getBlockState(feet);

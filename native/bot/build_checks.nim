@@ -2,7 +2,6 @@
 import
   std/[json, math, options, strformat, strutils, tables],
   ./[blueprints, materials, nav, types, yard]
-from ./mine_routes import parseRegionMap
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
@@ -474,13 +473,11 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
 proc entryQuery*(task: BotTask): BotQueryReq =
   ## Close the door from outside and read back both halves and the indoor light.
   if task.buildPhase == bsStreet:
-    if task.roadCells.len > 0:
-      let p = task.roadCells[^1]
-      return BotQueryReq(kind:"region",payload: &"{p.x},{p.y},{p.z},{p.x},{p.y+1},{p.z}")
     let
       h = task.buildHome.get
       p = task.entryPoint(1)
       req = %*{"streetFrom":{"x":h.x,"y":h.y,"z":h.z},
+        "paving":Paving,"pavingSuffixes":PavingSuffixes,
         "x":p.x.float+0.5,"targetY":p.y,"z":p.z.float+0.5,"radius":0.2}
     # Prove the exterior approach without exiting through a window or back door.
     let
@@ -503,17 +500,7 @@ proc entryQuery*(task: BotTask): BotQueryReq =
   BotQueryReq(kind:"inspect",payload: $doc)
 
 proc checkStreet(task: var BotTask, reply: string) =
-  ## Vanilla checks collision and grade. Read the actual paving back from the
-  ## landing toward home. The home marker itself can stand on grass.
-  if task.roadCells.len > 0:
-    let
-      p = task.roadCells.pop()
-      blocks = parseRegionMap(reply)
-    if not blocks.getOrDefault(p).roadTile and
-        not blocks.getOrDefault((p.x,p.y+1,p.z)).endsWith("rail"):
-      task.stopBuild(&"Street paving missing or unverified at {p.x},{p.y},{p.z}.")
-    elif task.roadCells.len == 0: task.verified()
-    return
+  ## Verify actual supports from the same collision search. Home may be grass.
   let
     doc = parseJson(reply)
     nodes = doc{"nodes"}
@@ -526,9 +513,15 @@ proc checkStreet(task: var BotTask, reply: string) =
         n = nodes[i]
         p: BlockPos = (floor(n["x"].to(float)).int,ceil(n["y"].to(float)).int,floor(n["z"].to(float)).int)
       if abs(p.x-last.x)+abs(p.z-last.z) != ord(i > 0) or abs(p.y-last.y) > 1: break
-      if i > 0 or nodes.len == 1: task.roadCells.add (p.x,p.y-1,p.z)
+      if i > 0 or nodes.len == 1:
+        let surface = n{"surface"}.getStr
+        if not surface.roadTile and not surface.endsWith("rail"):
+          task.stopBuild(&"Street paving missing or unverified at {p.x},{p.y-1},{p.z}.")
+          return
       last = p
-      if i == nodes.len-1 and p == landing: return
+      if i == nodes.len-1 and p == landing:
+        task.verified()
+        return
   task.stopBuild(&"No verified street from home to {landing.x},{landing.y},{landing.z}.")
 
 proc entryReply*(task: var BotTask, reply: string) =

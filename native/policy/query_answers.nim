@@ -15,6 +15,7 @@ type
     wrSurvival, wrLivestock, wrHeldUse, wrAttack, wrName, wrBlockScan
 
   PathNode = object
+    surface: Option[string]
     x, y, z: Option[float64]
     water: Option[bool]
     gateY: Option[int]

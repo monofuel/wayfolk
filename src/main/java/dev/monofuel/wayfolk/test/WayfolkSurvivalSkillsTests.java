@@ -332,7 +332,8 @@ public final class WayfolkSurvivalSkillsTests {
         if (actor==null) return;
         var goal = start.east(4);
         String args = """
-            {"streetFrom":{"x":%d,"y":%d,"z":%d},"x":%s,"targetY":%d,"z":%s,"radius":0.2}
+            {"streetFrom":{"x":%d,"y":%d,"z":%d},"x":%s,"targetY":%d,"z":%s,"radius":0.2,
+             "paving":["cobblestone"],"pavingSuffixes":["_slab"]}
             """.formatted(start.getX(),start.getY(),start.getZ(),goal.getX()+0.5,goal.getY(),goal.getZ()+0.5);
         java.util.function.BooleanSupplier connected = () -> com.google.gson.JsonParser.parseString(
             dev.monofuel.wayfolk.Queries.walkingPath(actor,args)).getAsJsonObject().get("ok").getAsBoolean();
@@ -342,6 +343,16 @@ public final class WayfolkSurvivalSkillsTests {
             if (connected.getAsBoolean()) { helper.fail("accepted a 1.5 block rise"); return; }
             level.setBlock(lip,Blocks.AIR.defaultBlockState(),3);
             if (!connected.getAsBoolean()) { helper.fail("rejected level slab street"); return; }
+            level.setBlock(lip.below(),Blocks.GRASS_BLOCK.defaultBlockState(),3);
+            if (connected.getAsBoolean()) { helper.fail("accepted a gap in paving"); return; }
+            for (int i=1; i<=3; i++) {
+                var turn = start.east(i).south();
+                level.setBlock(turn.below(),Blocks.SPRUCE_SLAB.defaultBlockState(),3);
+                for (int x=-1; x<=1; x++) level.setBlock(turn.offset(x,-1,1),Blocks.STONE.defaultBlockState(),3);
+                for (int y=0; y<=2; y++) level.setBlock(turn.above(y),Blocks.AIR.defaultBlockState(),3);
+            }
+            if (!connected.getAsBoolean()) { helper.fail("missed paved detour around grass"); return; }
+            level.setBlock(lip.south(),Blocks.STONE.defaultBlockState(),3);
             level.setBlock(lip.below(),Blocks.COBBLESTONE.defaultBlockState(),3);
             level.setBlock(lip,Blocks.RAIL.defaultBlockState(),3);
             if (!level.getBlockState(lip).is(Blocks.RAIL) || !connected.getAsBoolean()) {
