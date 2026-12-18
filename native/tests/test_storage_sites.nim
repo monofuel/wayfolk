@@ -427,6 +427,13 @@ block sharedBread:
   spare.items["bread"] = 0
   main.items["wheat"] = 14
   doAssert plan().craftQueue.len == 0
+  # Never queue bread baking when remaining wheat cannot actually cover the batch.
+  var short = ChestInfo(pos:(3,65,0), labels: @["Food & Crops"], aisle:some((1,65,0)), slots:27)
+  var noWheat = BotTask(upkeepPhase:ukRefreshStock, deadlineTick:500, chests: @[short])
+  var hungry = actor
+  hungry.inventory = @[InvItem(item:"bread", count:8, slot:0), InvItem(item:"wheat", count:14, slot:1)]
+  noWheat.stepUpkeep(hungry, input, query, initTable[string,int32]())
+  doAssert noWheat.craftQueue.len == 0
 
 block breedingStock:
   var care: BotTask

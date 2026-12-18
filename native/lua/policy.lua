@@ -688,8 +688,22 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local stock = idleLastStock or {}
     local item = tostring((args.items and args.items[1] and args.items[1].item) or args.name or "charcoal"):lower():gsub("^minecraft:", "")
     local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 8, 16)
+    local smeltable = {
+      charcoal = true, iron_ingot = true, gold_ingot = true, copper_ingot = true,
+      glass = true, stone = true, smooth_stone = true, brick = true, nether_brick = true,
+      cooked_beef = true, cooked_porkchop = true, cooked_mutton = true, cooked_chicken = true,
+      cooked_cod = true, cooked_salmon = true, cooked_rabbit = true, baked_potato = true,
+      dried_kelp = true, terracotta = true, green_dye = true, sponge = true
+    }
     local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
-    if item == "charcoal" and coalTotal >= 48 then
+    if not smeltable[item] then
+      cfg.lastWork = "smelt_item rejected: " .. item .. " has no furnace recipe; use craft_item instead."
+      cfg.lastFailure = cfg.lastWork
+      cfg.failedUntil.smelt_item = tick + 1200
+      saveIdleCfg(cfg)
+      log("idle: " .. cfg.lastWork)
+      return false
+    elseif item == "charcoal" and coalTotal >= 48 then
       log("idle: skipped smelting charcoal (already have " .. tostring(coalTotal) .. " coal/charcoal)")
     else
       bot.smelt(item, count)

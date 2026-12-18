@@ -89,6 +89,8 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
   var
     x = p.x.float64 + 0.5
     z = p.z.float64 + 0.5
+    height = if task.targetItem == "snow": 0.0625 else: 0.5
+  let isTrapdoor = task.targetItem.endsWith("_trapdoor")
   if task.targetItem == "vine":
     # A hanging vine can have only a one-pixel outline on one side.
     # Try the faces without swinging unless the actual ray confirms the vine.
@@ -98,6 +100,19 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     of 2: z -= 0.47
     of 3: z += 0.47
     else: discard
+  elif isTrapdoor:
+    # Closed floor/ceiling trapdoors occupy only 3/16 of the block; open ones hug their hinge face.
+    case task.chopTicks div 3
+    of 0: height = 0.09
+    of 1: height = 0.91
+    of 2:
+      case task.mineFace
+      of "north": z += WallSignOffset
+      of "south": z -= WallSignOffset
+      of "east": x -= WallSignOffset
+      of "west": x += WallSignOffset
+      else: discard
+    else: discard
   if task.targetItem.endsWith("_wall_sign") or task.targetItem in ["wall_torch", "ladder"]:
     let offset = if task.targetItem == "wall_torch": WallTorchOffset else: WallSignOffset
     case task.mineFace
@@ -106,14 +121,12 @@ proc alignTarget*(task: var BotTask, view: ActorView, input: var ActorInput,
     of "east": x -= offset
     of "west": x += offset
     else: discard
-  # Aim inside even a single eighth-block snow layer, never at its support.
-  let height = if task.targetItem == "snow": 0.0625 else: 0.5
   aimAt(view, x, p.y.float64 + height, z, input)
   inc task.chopTicks
   if view.hasLook and view.look == p and view.lookBlock == task.targetItem and
       abs(input.pitch - view.pitch) < AlignmentDegrees and abs(input.yaw - view.yaw) < AlignmentDegrees:
-    # A vine takes several survival swings. Hold the face until the ray changes.
-    if task.targetItem == "vine": dec task.chopTicks
+    # Thin blocks take several survival swings. Hold the hitting face until the ray changes.
+    if task.targetItem == "vine" or isTrapdoor: dec task.chopTicks
     task.mineAttempted = true
     input.mine = true
   elif task.mineAttempted or task.chopTicks > AimTicks:

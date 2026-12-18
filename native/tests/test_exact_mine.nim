@@ -136,3 +136,31 @@ block well:
   v.tick = t.deadlineTick
   t.stepEscapePit(v, a)
   doAssert t.finished and not t.ok
+
+block closedTrapdoor:
+  # Closed floor trapdoors occupy the bottom 3/16 of the cell; aim must hit low and hold across swings.
+  let p: BlockPos = (-12, 71, 23)
+  var
+    t = BotTask(kind: tkMine, targetPos: p)
+    v = ActorView(x: -12.5, y: 71.0, z: 24.5)
+    aim, lowAim: ActorInput
+    q: Option[BotQueryReq]
+  t.acceptTarget("""{"ok":true,"block":"spruce_trapdoor","facing":"north"}""", v)
+  doAssert not t.finished and t.targetItem == "spruce_trapdoor"
+  t.alignTarget(v, aim, q)
+  v.aimAt(-11.5, 71.09, 23.5, lowAim)
+  doAssert abs(aim.pitch - lowAim.pitch) < 0.01 and abs(aim.yaw - lowAim.yaw) < 0.01
+  doAssert not aim.mine
+  v.yaw = aim.yaw
+  v.pitch = aim.pitch
+  v.hasLook = true
+  v.look = p
+  v.lookBlock = "spruce_trapdoor"
+  for swing in 1..6:
+    aim = ActorInput()
+    t.alignTarget(v, aim, q)
+    doAssert aim.mine and q.isNone
+  v.lookBlock = "ladder"
+  aim = ActorInput()
+  t.alignTarget(v, aim, q)
+  doAssert not aim.mine and q.get.kind == "inspect"

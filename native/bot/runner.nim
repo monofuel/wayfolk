@@ -434,13 +434,21 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.targetItem.len == 0:
       outQuery = some(task.inspectTarget())
       return
-    let isCobweb = view.hasLook and view.lookBlock == "cobweb"
-    let softBlock = view.hasLook and view.lookBlock in ["dirt", "grass_block", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
+    let lookName = if view.hasLook: view.lookBlock else: task.targetItem
+    let isCobweb = lookName == "cobweb"
+    let softBlock = lookName in ["dirt", "grass_block", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
+    let woodBlock = lookName in ["ladder", "chest", "trapped_chest", "barrel", "crafting_table", "bookshelf"] or
+      (lookName.endsWith("_trapdoor") and lookName != "iron_trapdoor") or
+      (lookName.endsWith("_door") and lookName != "iron_door") or
+      lookName.endsWith("_fence") or lookName.endsWith("_fence_gate") or
+      lookName.endsWith("_planks") or lookName.endsWith("_log") or lookName.endsWith("_wood") or lookName.endsWith("_sign")
     var toolSlot = -1
     if isCobweb:
       toolSlot = view.findBestSword()
     elif softBlock:
       toolSlot = view.findBestShovel()
+    elif woodBlock:
+      toolSlot = view.findBestAxe()
     if toolSlot < 0:
       toolSlot = view.findBestPickaxe()
     if toolSlot >= 0 and toolSlot < 9 and view.selectedSlot != toolSlot:

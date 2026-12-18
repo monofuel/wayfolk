@@ -58,15 +58,22 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
       task.upkeepBreadChecked = true
       task.breadBefore = view.countCarried("bread")
       let loaves = min(needed, (wheat - 12) div 3)
+      if loaves <= 0: return false
       var missing = max(0, loaves * 3 - view.countCarried("wheat"))
       task.withdrawQueue.setLen(0)
-      for c in task.chests:
+      for i in 0 ..< task.chests.len:
         if missing == 0: break
-        if c.aisle.isNone or c.matchRank("wheat") == 0 or c.pos in task.skippedTrees: continue
-        let take = min(missing, c.items.getOrDefault("wheat"))
+        if task.chests[i].aisle.isNone or task.chests[i].matchRank("wheat") == 0 or
+            task.chests[i].pos in task.skippedTrees: continue
+        let avail = task.chests[i].items.getOrDefault("wheat")
+        let take = min(missing, avail)
         if take > 0:
-          addCoalescedWithdraw(task.withdrawQueue, c.pos, "wheat", take)
+          addCoalescedWithdraw(task.withdrawQueue, task.chests[i].pos, "wheat", take)
+          task.chests[i].items["wheat"] = avail - take
           missing -= take
+      if missing > 0:
+        task.withdrawQueue.setLen(0)
+        return false
       task.craftQueue = @[("bread", loaves)]
       task.upkeepCraftPurpose = "bread"
       if task.withdrawQueue.len > 0:
