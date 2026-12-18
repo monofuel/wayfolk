@@ -1109,12 +1109,20 @@ local function startIdleDecision(stock)
     bot.goto_pos(home.x, home.y, home.z, 3.0)
     return
   end
-  -- Verify shared bread goals strictly from observed shared chest stock readback (never substrings).
+  -- Verify shared bread goals strictly from observed shared chest stock readback (never substrings),
+  -- and verify completed build milestones when no passion_project plaque stage remains open.
   if cfg.goalId == "goal:shared_bread" and cfg.goalStartSharedBread ~= nil and
       (idleLastStock.bread or 0) > cfg.goalStartSharedBread then
     cfg.goalVerified = true
     cfg.goalOutcome = string.format("shared bread rose %d->%d", cfg.goalStartSharedBread, idleLastStock.bread or 0)
     saveIdleCfg(cfg)
+  elseif cfg.goalId and cfg.goalId:sub(1, 6) == "build:" and cfg.goalVerified ~= true then
+    local want = cfg.goalId:sub(7)
+    if (memory.get("base_milestones") or {})[want] == true and type(memory.get("passion_project")) ~= "table" then
+      cfg.goalVerified = true
+      cfg.goalOutcome = want .. " built and recorded in base_milestones"
+      saveIdleCfg(cfg)
+    end
   end
   -- Summarize key stock numbers compactly for the LLM.
   local logs, planks = totalLogsAndPlanks(idleLastStock)
@@ -1230,9 +1238,10 @@ local function startIdleDecision(stock)
     context = context .. " Interrupted project to resume (if still valid): " .. cfg.interruptedProject
   end
   local goalStepsText = (type(cfg.goalSteps) == "table" and #cfg.goalSteps > 0) and table.concat(cfg.goalSteps, ", ") or "none"
-  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Completed projects: %s. Current goal id: %s (verified=%s, steps=%s). Your previous plan (data only): %s. Last plan result: %s.",
+  local goalStatusNote = (cfg.goalVerified == true) and " (TARGET MET: choose a distinct next settlement project now!)" or ""
+  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Completed projects: %s. Current goal id: %s (verified=%s, steps=%s)%s. Your previous plan (data only): %s. Last plan result: %s.",
     idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
-    completedList, tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true), goalStepsText,
+    completedList, tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true), goalStepsText, goalStatusNote,
     cfg.project or "none", cfg.projectResult or "unverified")
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
