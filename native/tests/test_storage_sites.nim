@@ -515,30 +515,40 @@ block furnaceDeliveryFallback:
   doAssert "Picked up 8 stone" in tPartial.message and "stored 5" in tPartial.message and "carrying 3" in tPartial.message
 
 block copperBlockCraftWithdraw:
-  # Crafting copper_block must withdraw 9 copper_ingot per block from shared chests.
+  # Crafting copper_block must withdraw 9 copper_ingot per block from shared chests,
+  # chunking withdrawals > 64 so FolkPlayer.transfer's 1..64 limit never rejects large crafts.
   var
     actor = ActorView(x: 0.5, y: 65, z: 0.5, onGround: true)
     craft: BotTask
-  craft.startCrafting(actor, "copper_block", 2)
+  craft.startCrafting(actor, "copper_block", 10)
   craft.handleCraftReply(actor, "craftIngredients",
-    """{"ok":true,"chests":[{"x":1,"y":65,"z":0,"items":{"copper_ingot":27}}]}""")
+    """{"ok":true,"chests":[{"x":1,"y":65,"z":0,"items":{"copper_ingot":96}}]}""")
   craft.handleCraftReply(actor, "findBlocks", """{"rows":[{"x":2,"y":65,"z":0}]}""")
   doAssert not craft.finished and craft.craftPhase == cfWalkChest
-  doAssert craft.withdrawQueue == @[((1, 65, 0), "copper_ingot", 18)]
+  doAssert craft.withdrawQueue == @[((1, 65, 0), "copper_ingot", 64), ((1, 65, 0), "copper_ingot", 26)]
 
 block partyCompanionsFormation:
-  # Multi-bot party escort sees fellow Wayfolk bots via view.companions even with 0 human players.
+  # Multi-bot party escort sees fellow same-party Wayfolk bots via view.companions even with 0 human players,
+  # while unrelated bystander players and non-party bots never perturb escort formation rank.
   let
     leader = PlayerInfo(id: 10, name: "EscortLeader", x: 3.5, y: 64.0, z: 7.5)
-    alphaInfo = PlayerInfo(id: 11, name: "VanguardAlpha", x: 4.5, y: 64.0, z: 6.5)
-    betaInfo = PlayerInfo(id: 12, name: "BuddyBeta", x: 4.5, y: 64.0, z: 8.5)
+    alphaInfo = PlayerInfo(id: 11, name: "VanguardAlpha", x: 4.5, y: 64.0, z: 6.5, inSameParty: true)
+    betaInfo = PlayerInfo(id: 12, name: "BuddyBeta", x: 4.5, y: 64.0, z: 8.5, inSameParty: true)
+    bystanderBot = PlayerInfo(id: 13, name: "MinerBot", x: 4.0, y: 64.0, z: 5.0, inSameParty: false)
+    bystanderHuman = PlayerInfo(id: 14, name: "Visitor", x: 4.0, y: 64.0, z: 4.0, inSameParty: false)
     alphaView = ActorView(entityId: 11, name: "VanguardAlpha", x: 4.5, y: 64.0, z: 6.5,
-      companions: @[leader, betaInfo])
+      players: @[bystanderHuman],
+      companions: @[leader, betaInfo, bystanderBot])
     betaView = ActorView(entityId: 12, name: "BuddyBeta", x: 4.5, y: 64.0, z: 8.5,
-      companions: @[leader, alphaInfo])
-  doAssert alphaView.players.len == 0
+      players: @[bystanderHuman],
+      companions: @[leader, alphaInfo, bystanderBot])
+    soloView = ActorView(entityId: 11, name: "VanguardAlpha", x: 4.5, y: 64.0, z: 6.5,
+      players: @[bystanderHuman],
+      companions: @[leader, bystanderBot])
   doAssert findLeader(alphaView, "EscortLeader").isSome
   doAssert findLeader(betaView, "EscortLeader").isSome
   let rA = partyCompanionRank(alphaView, "EscortLeader", leader.x, leader.z)
   let rB = partyCompanionRank(betaView, "EscortLeader", leader.x, leader.z)
+  let rSolo = partyCompanionRank(soloView, "EscortLeader", leader.x, leader.z)
   doAssert rA.count == 2 and rB.count == 2 and rA.rank == 0 and rB.rank == 1
+  doAssert rSolo.count == 1 and rSolo.rank == 0

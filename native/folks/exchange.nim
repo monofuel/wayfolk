@@ -189,7 +189,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       job.canEditMemory or job.memoryAccess == "forget")
   let body = CreateResponseReq(
     model: cfg.model,
-    max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation: 4 else: 2))),
+    max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation or idle: 4 else: 2))),
     stream: some(true),
     temperature: some(llmTemperature()),
     top_p: some(llmTopP()),

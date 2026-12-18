@@ -824,18 +824,28 @@ proc runFolk(folk: Folk, playerCount: int) =
   let L = folk.L
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name, folk.entityId, blockNames, itemNames, playerNames)
   let liveFolkCount = clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks)
+  let myPartyLeader =
+    if folk.task.kind == tkParty: folk.task.partyLeader
+    elif folk.hasSuspendedTask and folk.suspendedTask.kind == tkParty: folk.suspendedTask.partyLeader
+    else: ""
   for fi in 0 ..< liveFolkCount:
     let fSlot = folkSlot(fi)
     let fId = world.read[:int32](fSlot + FolkEntityId)
     if fId == folk.entityId: continue
     for other in folkByName.values:
       if other.entityId == fId:
+        let otherPartyLeader =
+          if other.task.kind == tkParty: other.task.partyLeader
+          elif other.hasSuspendedTask and other.suspendedTask.kind == tkParty: other.suspendedTask.partyLeader
+          else: ""
+        let sameParty = myPartyLeader != "" and otherPartyLeader.cmpIgnoreCase(myPartyLeader) == 0
         folk.lastView.companions.add PlayerInfo(
           id: fId,
           name: other.name,
           x: world.read[:float64](fSlot + FolkPosX),
           y: world.read[:float64](fSlot + FolkPosY),
-          z: world.read[:float64](fSlot + FolkPosZ)
+          z: world.read[:float64](fSlot + FolkPosZ),
+          inSameParty: sameParty
         )
         break
   folk.observeBase()

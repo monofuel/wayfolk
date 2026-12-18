@@ -389,6 +389,14 @@ do
   idleDecisionKey = nil
   startIdleDecision({raw_copper=342, copper_block=0})
   assert(seenContext:find("Interrupted project to resume", 1, true))
+  -- Negative checks: unrelated task, wrong target, door-only light_base, harvest-only bread,
+  -- and custom goal with unrelated fishing MUST ALL leave goalVerified == false!
+  assert(not goalMatchesVerifiedOutcome("goal:light_routes", "Goal: keep night routes lit", "tkLightBase", "light_base", true, false, "Closed 1 open door."))
+  assert(goalMatchesVerifiedOutcome("goal:light_routes", "Goal: keep night routes lit", "tkLightBase", "light_base", true, false, "Placed 2 torch(es) on dark tiles."))
+  assert(not goalMatchesVerifiedOutcome("goal:shared_bread", "Goal: stock shared bread from wheat", "tkTendCrops", "tend_crops", true, false, "Harvested 6 and replanted 6."))
+  assert(not goalMatchesVerifiedOutcome("goal:copper_blocks", "Goal: craft copper_block reserve", "tkCraft", "craft_item", true, false, "Crafted 8 torch and kept it."))
+  assert(goalMatchesVerifiedOutcome("goal:copper_blocks", "Goal: craft copper_block reserve", "tkCraft", "craft_item", true, false, "Crafted 2 copper_block and kept it."))
+  assert(not goalMatchesVerifiedOutcome("goal:organize dock lanterns", "Goal: organize dock lanterns", "tkFish", "go_fishing", true, false, "Caught 2 cod."))
   -- Negative check: crafting torches for a lighting-routes goal and then rerolling args.project
   -- MUST NOT record the unlit lighting goal in completedProjects!
   local c = getIdleCfg()
@@ -430,7 +438,7 @@ do
   local afterDone = getIdleCfg()
   assert(type(afterDone.completedProjects) == "table" and #afterDone.completedProjects == 1)
   assert(afterDone.completedProjects[1]:find("build:monument:", 1, true))
-  assert(afterDone.goalId == "goal:gold_stock" and afterDone.goalVerified == false)
+  assert(afterDone.goalId == "goal:gold_blocks" and afterDone.goalVerified == false)
   -- Unavailable model (timeout >= 600 ticks) falls back cleanly without stalling.
   idleTaskActive = false
   idleDecisionKey = "agent:idle:stalled"

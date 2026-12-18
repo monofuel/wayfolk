@@ -724,9 +724,10 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
       # instead of repeatedly "arriving" underneath it and resetting the timeout.
       let overhead = d.y > view.y + 1.2 and d.y <= view.y + 2.2 and
         dist2(view.x, view.z, d.x, d.z) <= 1.2
-      if (dist <= 2.4 and abs(d.y - view.y) <= 1.2) or overhead:
+      if (dist <= 2.8 and abs(d.y - view.y) <= 2.2) or overhead:
         aimAt(view, d.x, d.y, d.z, input)
         input.forward = 1.0'f32
+        input.sprint = true
         if view.blocked and task.chopTicks >= 8:
           input.strafe = if (task.chopTicks div 12) mod 2 == 0: 0.8 else: -0.8
         if (view.blocked or d.y > view.y + 0.4) and view.onGround:
@@ -741,6 +742,12 @@ proc stepSalvageDrops*(task: var BotTask, view: ActorView, input: var ActorInput
         task.nav = initNav(d.x, d.y, d.z, 1.0)
       inc task.chopTicks
       if stepNav(view, task.nav, input, outQuery):
+        # Arrived within horizontal radius while drop is still uncollected (e.g. crater lip/floor delta):
+        # actively step onto the stack instead of idling until maxDropTicks expires.
+        aimAt(view, d.x, d.y, d.z, input)
+        input.forward = 1.0'f32
+        if (view.blocked or d.y > view.y + 0.4) and view.onGround:
+          input.jump = true
         if task.chopTicks > maxDropTicks:
           task.clearCells.add dp
           task.chopTicks = 0

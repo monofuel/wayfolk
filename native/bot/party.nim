@@ -148,14 +148,15 @@ iterator partyMembers(view: ActorView): PlayerInfo =
   for c in view.companions: yield c
 
 proc partyCompanionRank*(view: ActorView, leaderName: string, leaderX, leaderZ: float64): tuple[rank, count: int] =
-  ## Deterministic formation rank among nearby non-leader companions around the leader (0 = left, 1 = right, ...).
+  ## Deterministic formation rank among nearby fellow companions escorting the same leader (0 = left, 1 = right, ...).
   ## Sort by current bearing around the leader first so flanking bots fan out to their nearest shoulder
   ## instead of crossing head-on through each other based on name order.
+  ## Unrelated bystander players or non-party bots never perturb escort formation rank.
   let myAngle = arctan2(view.z - leaderZ, view.x - leaderX)
   var rank = 0
   var count = 1
-  for p in partyMembers(view):
-    if p.id == view.entityId: continue
+  for p in view.companions:
+    if p.id == view.entityId or not p.inSameParty: continue
     if leaderName != "" and p.name.cmpIgnoreCase(leaderName) == 0: continue
     if dist2(p.x, p.z, leaderX, leaderZ) <= 14.0:
       inc count
@@ -534,9 +535,9 @@ proc handlePartyReply*(task: var BotTask, view: ActorView, kind, reply: string) 
             if kind == "evoker": score -= 4.0
             elif kind == "witch": score -= 3.0
             elif kind == "vex": score += 3.0
-            # Soft multi-bot target de-duplication: if a teammate is already in melee with this mob, bias slightly toward splitting threats.
-            for p in partyMembers(view):
-              if p.id == view.entityId: continue
+            # Soft multi-bot target de-duplication: if a party teammate is already in melee with this mob, bias slightly toward splitting threats.
+            for p in view.companions:
+              if p.id == view.entityId or not p.inSameParty: continue
               if leaderOpt.isSome and p.id == leaderOpt.get().id: continue
               let dMate = dist2(p.x, p.z, hx, hz)
               if dMate <= 2.8 and dBot > dMate + 1.0:
@@ -1308,10 +1309,10 @@ proc stepParty*(task: var BotTask, view: ActorView, input: var ActorInput,
         let vz = view.z - p.z
         let norm = max(0.01, hypot(vx, vz))
         p.z + (vz / norm) * PartyFormationMin
-    # Soft teammate separation push if another companion is standing right on top of us.
+    # Soft teammate separation push if another party companion is standing right on top of us.
     var mateTooClose = false
-    for mate in partyMembers(view):
-      if mate.id == view.entityId or mate.id == p.id: continue
+    for mate in view.companions:
+      if mate.id == view.entityId or not mate.inSameParty or mate.id == p.id: continue
       let md = dist2(view.x, view.z, mate.x, mate.z)
       if md < 2.2:
         mateTooClose = true

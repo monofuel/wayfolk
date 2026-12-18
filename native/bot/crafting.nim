@@ -265,12 +265,14 @@ proc pullFromChests(task: var BotTask, virtualHave: var Table[string, int],
   if deficit <= 0: return 0
   for c in task.chests:
     if deficit <= 0: break
-    let avail = c.items.getOrDefault(item)
-    if avail > 0:
-      let take = min(deficit, avail)
+    var avail = c.items.getOrDefault(item)
+    while avail > 0 and deficit > 0:
+      # Java transfer() enforces 1..64 per call; chunk larger ingredient pulls cleanly.
+      let take = min(64, min(deficit, avail))
       task.withdrawQueue.add (c.pos, item, take)
       virtualHave[item] = virtualHave.getOrDefault(item) + take
       deficit -= take
+      avail -= take
   deficit
 
 proc planCraft(task: var BotTask, view: ActorView) =

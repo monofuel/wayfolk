@@ -27,6 +27,7 @@ type
     hasLook*: bool
     look*: BlockPos
     lookBlock*: string
+    inSameParty*: bool
 
   RedstoneTrigger* = object
     pos*: BlockPos

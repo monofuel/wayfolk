@@ -2299,11 +2299,14 @@ local function normalizeGoalIdentity(projectText)
   if low:find("copper_block", 1, true) or low:find("copper block", 1, true) then
     return "goal:copper_blocks"
   end
-  if low:find("gold_block", 1, true) or low:find("gold block", 1, true) or low:find("gold_ingot", 1, true) or low:find("raw_gold", 1, true) then
-    return "goal:gold_stock"
+  if low:find("gold_block", 1, true) or low:find("gold block", 1, true) then
+    return "goal:gold_blocks"
   end
-  if low:find("crop", 1, true) or low:find("wheat", 1, true) or low:find("bread", 1, true) or low:find("harvest", 1, true) then
-    return "goal:crops_food"
+  if low:find("bread", 1, true) then
+    return "goal:shared_bread"
+  end
+  if low:find("crop", 1, true) or low:find("wheat", 1, true) or low:find("harvest", 1, true) then
+    return "goal:crops_harvest"
   end
   if low:find("animal", 1, true) or low:find("livestock", 1, true) or low:find("breed", 1, true) or low:find("wool", 1, true) then
     return "goal:livestock"
@@ -2317,6 +2320,8 @@ local function normalizeGoalIdentity(projectText)
 end
 
 local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedChoice, ok, unchanged, message)
+  -- Require explicit, target-matching outcome evidence for the declared goal.
+  -- Ambiguous, preparatory, or unrelated tasks leave the goal in progress (false).
   if not ok or unchanged then return false end
   if not goalId or goalId == "" then return false end
   if kind == "tkSmelt" or finishedChoice == "rest" then return false end
@@ -2324,7 +2329,7 @@ local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedCho
   local lowMsg = msg:lower()
   if goalId:sub(1, 6) == "build:" then
     local want = goalId:sub(7)
-    if kind == "tkBuild" and lowMsg:find("finished building", 1, true) and lowMsg:find(want, 1, true) then
+    if kind == "tkBuild" and lowMsg:find("finished building the " .. want, 1, true) then
       return true
     end
     if want == "farm_9x9" and kind == "tkBuildRoad" and msg:find("^Verified 9x9 farm at ") then
@@ -2332,31 +2337,27 @@ local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedCho
     end
     return false
   elseif goalId == "goal:light_routes" then
-    return kind == "tkLightBase"
+    return kind == "tkLightBase" and lowMsg:find("placed", 1, true) ~= nil and lowMsg:find("torch", 1, true) ~= nil
   elseif goalId == "goal:tidy_base" then
-    return kind == "tkTidyBase"
+    return kind == "tkTidyBase" and lowMsg:find("verified", 1, true) ~= nil and not lowMsg:find("verified 0 ", 1, true)
   elseif goalId == "goal:copper_blocks" then
-    return kind == "tkCraft" and lowMsg:find("copper_block", 1, true) ~= nil
-  elseif goalId == "goal:gold_stock" then
-    return kind == "tkCraft" and lowMsg:find("gold_block", 1, true) ~= nil
-  elseif goalId == "goal:crops_food" then
-    return kind == "tkTendCrops" or (kind == "tkCraft" and lowMsg:find("bread", 1, true) ~= nil)
+    return kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("copper_block", 1, true) ~= nil
+  elseif goalId == "goal:gold_blocks" then
+    return kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("gold_block", 1, true) ~= nil
+  elseif goalId == "goal:shared_bread" then
+    -- Harvesting wheat alone does not verify shared bread stock; require actual bread crafting/stocking evidence.
+    return (kind == "tkBaseUpkeep" and lowMsg:find("bread", 1, true) ~= nil)
+      or (kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("bread", 1, true) ~= nil
+          and (lowMsg:find("stored", 1, true) ~= nil or lowMsg:find("chest", 1, true) ~= nil))
+  elseif goalId == "goal:crops_harvest" then
+    return kind == "tkTendCrops" and lowMsg:find("harvested", 1, true) ~= nil and not lowMsg:find("harvested 0", 1, true)
   elseif goalId == "goal:livestock" then
-    return kind == "tkTendLivestock"
+    return kind == "tkTendLivestock" and (lowMsg:find("bred", 1, true) ~= nil or lowMsg:find("sheared", 1, true) ~= nil)
   elseif goalId == "goal:village_road" then
-    return kind == "tkBuildRoad"
+    return kind == "tkBuildRoad" and lowMsg:find("road", 1, true) ~= nil
   end
-  -- Custom goal: crafting/upkeep alone must not verify a world-action goal.
-  local lowProj = tostring(projectText or ""):lower()
-  local worldGoal = lowProj:find("build", 1, true) or lowProj:find("place", 1, true) or lowProj:find("light", 1, true)
-    or lowProj:find("lit", 1, true) or lowProj:find("route", 1, true) or lowProj:find("road", 1, true)
-    or lowProj:find("tidy", 1, true) or lowProj:find("breed", 1, true) or lowProj:find("harvest", 1, true)
-  if worldGoal and (kind == "tkCraft" or kind == "tkBaseUpkeep") then
-    return false
-  end
-  return kind == "tkBuild" or kind == "tkBuildRoad" or kind == "tkLightBase" or kind == "tkTidyBase"
-    or kind == "tkTendCrops" or kind == "tkTendLivestock" or kind == "tkFish" or kind == "tkHarvestTrees"
-    or kind == "tkCraft"
+  -- Unrecognized or custom goal without explicit outcome verifier: stay in progress rather than falsely completing.
+  return false
 end
 
 function on_goal(key, choice, args)
