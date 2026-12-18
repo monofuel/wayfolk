@@ -187,11 +187,55 @@ proc wallMasonry(name: string): bool =
   name in ["cobblestone", "stone_bricks", "cobbled_deepslate", "deepslate_bricks",
     "mossy_cobblestone", "mossy_stone_bricks"]
 
+proc settlementEvidence(name: string): bool =
+  ## Built structures, walls, roads, pens, or stations proving a side is active interior settlement.
+  if name.len == 0: return false
+  wallMasonry(name) or name.endsWith("_planks") or name.endsWith("_slab") or
+    name.endsWith("_stairs") or name.endsWith("_door") or name.endsWith("_fence") or
+    name.endsWith("_fence_gate") or name.endsWith("_bed") or
+    name in ["dirt_path", "chest", "trapped_chest", "barrel", "furnace",
+      "blast_furnace", "smoker", "crafting_table", "enchanting_table", "bookshelf", "farmland"]
+
+proc isRoofedBuildingWall(blocks: Table[BlockPos, string], p: BlockPos, ewLine: bool): bool =
+  ## True when either side has a >=2-block-deep roof spanning away from the wall
+  ## (distinguishing real building walls from freestanding 1-thick curtain walls with 1-block overhang lips).
+  for side in [-1, 1]:
+    for roofDy in [2, 3, 4]:
+      let
+        p1 = if ewLine: (p.x, p.y + roofDy, p.z + side) else: (p.x + side, p.y + roofDy, p.z)
+        p2 = if ewLine: (p.x, p.y + roofDy, p.z + side * 2) else: (p.x + side * 2, p.y + roofDy, p.z)
+        b1 = blocks.getOrDefault(p1, "")
+        b2 = blocks.getOrDefault(p2, "")
+      if b1 notin ["", "air", "cave_air", "snow", "torch", "wall_torch"] and
+          b2 notin ["", "air", "cave_air", "snow", "torch", "wall_torch"]:
+        return true
+  false
+
+proc hasTwoSidedSettlement(blocks: Table[BlockPos, string], p: BlockPos, ewLine: bool): bool =
+  ## True only when BOTH perpendicular sides strictly beyond p (>=3 blocks out) contain actual
+  ## settlement structures or outer walls. Prevents exterior walls (including L-shaped hulls) from
+  ## ever being misclassified as obsolete interior walls (#88).
+  var hasNeg = false
+  var hasPos = false
+  for q, name in blocks:
+    if not settlementEvidence(name): continue
+    if abs(q.y - p.y) > 3: continue
+    if ewLine:
+      if abs(q.x - p.x) > 4: continue
+      if q.z <= p.z - 3: hasNeg = true
+      elif q.z >= p.z + 3: hasPos = true
+    else:
+      if abs(q.z - p.z) > 4: continue
+      if q.x <= p.x - 3: hasNeg = true
+      elif q.x >= p.x + 3: hasPos = true
+    if hasNeg and hasPos: return true
+  hasNeg and hasPos
+
 proc findObsoleteInteriorWalls*(blocks: Table[BlockPos, string], hull: BaseHull,
     protectedCenters: seq[BlockPos], floorY: int): seq[BlockPos] =
   ## Detect obsolete 1-thick masonry wall columns sitting strictly inside the
-  ## expanded base hull (such as an old curtain wall slicing through a pasture
-  ## or blocking a guard tower doorway) while preserving building shells (#88, #117).
+  ## unpadded expanded base hull (such as an old curtain wall slicing through a pasture
+  ## or blocking a guard tower doorway) while preserving exterior walls and building shells (#88, #117).
   let
     innerMinX = hull.minX + 3
     innerMaxX = hull.maxX - 3
@@ -224,7 +268,7 @@ proc findObsoleteInteriorWalls*(blocks: Table[BlockPos, string], hull: BaseHull,
           break
       if touchesProtected: break
     if touchesProtected: continue
-    # Must look like a 1-thick linear wall (masonry along one axis, air/fence/door on both sides of perpendicular axis).
+    # Must look like a 1-thick linear wall (masonry along one axis, non-masonry on both perpendicular faces).
     let
       nM = wallMasonry(blocks.getOrDefault((p.x, p.y, p.z - 1), ""))
       sM = wallMasonry(blocks.getOrDefault((p.x, p.y, p.z + 1), ""))
@@ -233,11 +277,17 @@ proc findObsoleteInteriorWalls*(blocks: Table[BlockPos, string], hull: BaseHull,
       nsLine = (nM or sM) and not (eM or wM)
       ewLine = (eM or wM) and not (nM or sM)
     if nsLine or ewLine:
-      # Exclude enclosed roofed interiors (check that ceiling 3 blocks up is NOT a full indoor roof spanning both sides).
+      # Exclude walls of roofed buildings (>=2-block roof span on either side, or enclosed ceiling on both sides).
       let
         perpA = if ewLine: (p.x, p.y + 3, p.z - 1) else: (p.x - 1, p.y + 3, p.z)
         perpB = if ewLine: (p.x, p.y + 3, p.z + 1) else: (p.x + 1, p.y + 3, p.z)
       if blocks.getOrDefault(perpA, "") != "" and blocks.getOrDefault(perpB, "") != "":
+        continue
+      if isRoofedBuildingWall(blocks, p, ewLine):
+        continue
+      # Exterior defensive walls have wild/open ground on their outward side; require verified settlement
+      # structures or outer walls on BOTH perpendicular sides before classifying any wall as obsolete (#88).
+      if not hasTwoSidedSettlement(blocks, p, ewLine):
         continue
       result.add p
   result.sort()

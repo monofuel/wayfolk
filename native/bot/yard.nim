@@ -296,6 +296,21 @@ proc auditRemnants*(task: var BotTask) =
     task.tidyCenter = (auditAnchors[0].x, auditAnchors[0].y + 1, auditAnchors[0].z)
   task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, auditAnchors, task.startedTick)
   task.visualAfter = task.visualBefore
+  task.visualExtras.setLen(0)
+  var uncovered: seq[BlockPos]
+  for p in auditAnchors:
+    if not task.visualBefore.contains(p):
+      uncovered.add p
+  while uncovered.len > 0 and task.visualExtras.len < 3:
+    let extra = captureYardVolume(task.tidyBlocks, task.tidyLight,
+      (uncovered[0].x, uncovered[0].y + 1, uncovered[0].z), uncovered, task.startedTick)
+    task.visualExtras.add extra
+    var nextUncovered: seq[BlockPos]
+    for p in uncovered:
+      if not extra.contains(p):
+        nextUncovered.add p
+    if nextUncovered.len == uncovered.len: break
+    uncovered = nextUncovered
   task.visualLabel = if task.buildingKind.len > 0: task.buildingKind else: "audit"
   task.finished = true
   task.ok = faults.len == 0

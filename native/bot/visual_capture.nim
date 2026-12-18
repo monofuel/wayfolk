@@ -70,6 +70,10 @@ proc captureMatchingVolume*(templateVol: VisualVolume, blocks: Table[BlockPos, s
       templateVol.x2, templateVol.y2, templateVol.z2)
   )
 
+proc contains*(vol: VisualVolume, p: BlockPos): bool =
+  ## True when a world cell lies strictly inside this captured volume.
+  vol.valid and p.x in vol.x1..vol.x2 and p.y in vol.y1..vol.y2 and p.z in vol.z1..vol.z2
+
 proc captureYardVolume*(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
     center: BlockPos, cells: openArray[BlockPos], tick: int64): VisualVolume =
   ## Snapshot a bounded <=16x16x16 before-volume centered on planned yard/foundation/audit cells.
@@ -91,14 +95,42 @@ proc captureYardVolume*(blocks: Table[BlockPos, string], light: Table[BlockPos, 
       minX = min(minX, p.x); maxX = max(maxX, p.x)
       minY = min(minY, p.y); maxY = max(maxY, p.y)
       minZ = min(minZ, p.z); maxZ = max(maxZ, p.z)
-    # Center on the full bounding box when all cells fit within 16x16x16; otherwise anchor on cells[0]
-    # so the primary finding is never clipped outside the bounded audit volume (#127).
-    ax = if maxX - minX + 5 <= MaxVisualSide: (minX + maxX) div 2 else: cells[0].x
-    ay = if maxY - minY + 6 <= MaxVisualSide: (minY + maxY) div 2 else: cells[0].y
-    az = if maxZ - minZ + 5 <= MaxVisualSide: (minZ + maxZ) div 2 else: cells[0].z
-    minX -= 2; maxX += 2
-    minY -= 2; maxY += 3
-    minZ -= 2; maxZ += 2
+    # Fit every cell inside <=16x16x16 with slack-aware padding whenever span <= MaxVisualSide;
+    # otherwise anchor on cells[0] so the primary finding is never clipped (#127).
+    let
+      spanX = maxX - minX + 1
+      spanY = maxY - minY + 1
+      spanZ = maxZ - minZ + 1
+    if spanX <= MaxVisualSide:
+      let
+        slack = MaxVisualSide - spanX
+        padL = min(2, slack div 2)
+        padR = min(2, slack - padL)
+      minX -= padL; maxX += padR
+      ax = (minX + maxX) div 2
+    else:
+      ax = cells[0].x
+      minX -= 2; maxX += 2
+    if spanY <= MaxVisualSide:
+      let
+        slack = MaxVisualSide - spanY
+        padD = min(2, slack div 2)
+        padU = min(3, slack - padD)
+      minY -= padD; maxY += padU
+      ay = (minY + maxY) div 2
+    else:
+      ay = cells[0].y
+      minY -= 2; maxY += 3
+    if spanZ <= MaxVisualSide:
+      let
+        slack = MaxVisualSide - spanZ
+        padL = min(2, slack div 2)
+        padR = min(2, slack - padL)
+      minZ -= padL; maxZ += padR
+      az = (minZ + maxZ) div 2
+    else:
+      az = cells[0].z
+      minZ -= 2; maxZ += 2
   let
     (x1, x2) = clampSpan(minX, maxX, ax)
     (y1, y2) = clampSpan(max(-64, minY), min(319, maxY), ay)

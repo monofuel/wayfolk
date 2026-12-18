@@ -245,6 +245,7 @@ type
     entryDoor*: BlueprintCell
     subHarvest*: bool
     visualBefore*, visualAfter*: VisualVolume
+    visualExtras*: seq[VisualVolume]
     visualLabel*: string
     # Nether travel
     netherPhase*: NetherPhase

@@ -5,6 +5,8 @@ import
   ../bot/[mine_routes, types],
   ./[actors, memory_store]
 
+const BuildingDepth = 10
+
 proc observedHull*(folk: Folk): Option[BaseHull] =
   ## Read the last protected surface extent without assuming unloaded land is empty.
   if folk.memory.isNil: return
@@ -14,10 +16,31 @@ proc observedHull*(folk: Folk): Option[BaseHull] =
     if v.kind != JInt: return
   some(BaseHull(minX:h[0].getInt,minZ:h[1].getInt,maxX:h[2].getInt,maxZ:h[3].getInt))
 
+proc observedExactHull*(folk: Folk): Option[BaseHull] =
+  ## Read the unpadded physical settlement extent (never the +BuildingDepth mine excavation buffer).
+  if folk.memory.isNil: return
+  let dh = folk.memory{"basePlan","doorHull"}
+  if not dh.isNil and dh.kind == JArray and dh.len == 4:
+    var ok = true
+    for v in dh:
+      if v.kind != JInt: ok = false
+    if ok:
+      return some(BaseHull(minX:dh[0].getInt,minZ:dh[1].getInt,maxX:dh[2].getInt,maxZ:dh[3].getInt))
+  let padded = folk.observedHull
+  if padded.isNone: return
+  let h = padded.get()
+  let exact = BaseHull(
+    minX: h.minX + BuildingDepth,
+    minZ: h.minZ + BuildingDepth,
+    maxX: h.maxX - BuildingDepth,
+    maxZ: h.maxZ - BuildingDepth
+  )
+  if exact.minX >= exact.maxX or exact.minZ >= exact.maxZ: return
+  some(exact)
+
 proc includeDoors*(folk: Folk, rows: JsonNode) =
   ## Extend the settlement envelope around real entrances and their building depth.
   ## An incomplete page can add protection but never erases a known outlying site.
-  const BuildingDepth = 10
   let home = folk.memory{"idle","home"}
   if home.isNil or home.kind != JObject or rows.isNil or rows.kind != JArray: return
   for key in ["x","y","z"]:
@@ -26,6 +49,7 @@ proc includeDoors*(folk: Folk, rows: JsonNode) =
     x = home["x"].getInt
     z = home["z"].getInt
   var bounds = folk.observedHull.get(BaseHull(minX:x,maxX:x,minZ:z,maxZ:z))
+  var exact = folk.observedExactHull.get(BaseHull(minX:x,maxX:x,minZ:z,maxZ:z))
   for p in rows:
     for key in ["x","y","z"]:
       if p{key}.isNil or p[key].kind != JInt: return
@@ -37,11 +61,19 @@ proc includeDoors*(folk: Folk, rows: JsonNode) =
     bounds.maxX = max(bounds.maxX,dx+BuildingDepth)
     bounds.minZ = min(bounds.minZ,dz-BuildingDepth)
     bounds.maxZ = max(bounds.maxZ,dz+BuildingDepth)
-  if bounds.minX == bounds.maxX or some(bounds) == folk.observedHull: return
+    exact.minX = min(exact.minX,dx)
+    exact.maxX = max(exact.maxX,dx)
+    exact.minZ = min(exact.minZ,dz)
+    exact.maxZ = max(exact.maxZ,dz)
+  if bounds.minX == bounds.maxX or
+      (some(bounds) == folk.observedHull and some(exact) == folk.observedExactHull and
+       not folk.memory{"basePlan","doorHull"}.isNil): return
   let candidate = folk.memory.copy()
   if not candidate.hasKey("basePlan"): candidate["basePlan"] = newJObject()
   if candidate["basePlan"].kind != JObject: return
   candidate["basePlan"]["hull"] = %*[bounds.minX,bounds.minZ,bounds.maxX,bounds.maxZ]
+  if exact.minX < exact.maxX and exact.minZ < exact.maxZ:
+    candidate["basePlan"]["doorHull"] = %*[exact.minX,exact.minZ,exact.maxX,exact.maxZ]
   if ($candidate).len > MaxMemoryBytes: return
   folk.memory = candidate
   folk.memoryDirty = true
@@ -70,7 +102,7 @@ proc saveFarmBed*(folk: Folk, center: BlockPos) =
 proc loadMinePlan*(folk: Folk) =
   ## Restore the protected surface and last observed exit without trusting it as a clear path.
   if folk.task.kind == tkTidyBase and not folk.lastView.nonOverworld and folk.task.mineHull.isNone:
-    folk.task.mineHull = folk.observedHull
+    folk.task.mineHull = folk.observedExactHull()
     return
   if folk.task.kind notin {tkMineResource,tkEscapePit} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
   folk.task.minePlanLoaded = true

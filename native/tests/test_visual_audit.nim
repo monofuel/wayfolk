@@ -167,3 +167,46 @@ block breachAuditAnchorsOnActualFindings:
     &"breach (-13,70,54) excluded from audit bounds X={v.x1}..{v.x2} Y={v.y1}..{v.y2} Z={v.z1}..{v.z2}"
   doAssert -15 in v.x1..v.x2 and 70 in v.y1..v.y2 and 57 in v.z1..v.z2,
     &"hole (-15,70,57) excluded from audit bounds X={v.x1}..{v.x2} Y={v.y1}..{v.y2} Z={v.z1}..{v.z2}"
+
+block wideSpanFindingsEmitCompanionCaptures:
+  # #127: Regression for T153607 (16-wide span fitting in one <=16 volume) and T153235
+  # (>16-wide findings across a radius-12 survey emitting companion volumes so zero targets are omitted).
+  var fitBlocks: Table[BlockPos, string]
+  var fitLight: Table[BlockPos, int]
+  for x in -18..2:
+    for z in 18..34:
+      fitBlocks[(x, 70, z)] = "grass_block"
+      fitLight[(x, 70, z)] = 12
+  let exact16 = captureYardVolume(fitBlocks, fitLight, (-9, 71, 30),
+    @[(-4, 70, 30), (-16, 70, 23), (-1, 66, 22)], 100)
+  doAssert exact16.x2 - exact16.x1 + 1 <= 16 and exact16.z2 - exact16.z1 + 1 <= 16
+  doAssert exact16.contains((-4, 70, 30))
+  doAssert exact16.contains((-16, 70, 23))
+  doAssert exact16.contains((-1, 66, 22))
+
+  var wide = BotTask(kind: tkTidyBase, buildingKind: "breach", tidyCenter: (7, 71, -10), tidyRadius: 12)
+  for x in -5..19:
+    for z in -22..2:
+      wide.tidyBlocks[(x, 69, z)] = "grass_block"
+      for y in 69..74: wide.tidyLight[(x, y, z)] = 12
+  # Place a masonry hole at (-4, 70, -1) and an overhanging cobblestone at (18, 72, -18) (22 blocks apart in X!).
+  wide.tidyBlocks[(-5, 70, -1)] = "cobblestone"
+  wide.tidyBlocks[(-3, 70, -1)] = "cobblestone"
+  wide.tidyBlocks[(-4, 70, -2)] = "cobblestone"
+  wide.tidyBlocks.del((-4, 69, -1))
+  wide.tidyBlocks[(18, 72, -18)] = "cobblestone"
+  wide.tidyBlocks[(17, 72, -18)] = "cobblestone"
+  wide.tidyBlocks[(17, 71, -18)] = "cobblestone"
+  wide.tidyBlocks[(17, 70, -18)] = "cobblestone"
+  wide.auditRemnants()
+  doAssert wide.finished and not wide.ok
+  doAssert "masonry hole at -4,70,-1" in wide.message
+  doAssert "overhanging cobblestone at 18,72,-18" in wide.message
+  var allVols = @[wide.visualBefore] & wide.visualExtras
+  doAssert allVols.len >= 2, "expected companion capture for 22-wide findings"
+  for target in @[(-4, 70, -1), (18, 72, -18)]:
+    var covered = false
+    for vol in allVols:
+      doAssert vol.x2 - vol.x1 + 1 <= 16 and vol.y2 - vol.y1 + 1 <= 16 and vol.z2 - vol.z1 + 1 <= 16
+      if vol.contains(target): covered = true
+    doAssert covered, "reported target omitted from visual audit + companions: " & $target

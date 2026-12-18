@@ -1,8 +1,9 @@
 ## Unit tests for hull-driven terrain-conforming perimeter walls (#88, #112, #113, #98).
 
 import
-  std/[options, tables],
-  bot/[breach_audit, perimeter_wall, runner, types]
+  std/[json, options, tables],
+  bot/[breach_audit, perimeter_wall, runner, types],
+  policy/[actors, mine_memory]
 
 block hullMargin:
   let anchors: seq[BlockPos] = @[(0, 71, 0), (-28, 71, 53), (18, 71, -12), (10, 71, 48)]
@@ -65,8 +66,10 @@ block obsoleteInteriorWallDetection:
     world[(x, 71, 29)] = "cobblestone"
     world[(x, 72, 29)] = "stone_bricks"
     world[(x, 73, 29)] = "stone_bricks"
-  # Outer hull wall at Z=55 (should NOT be flagged).
+  # Active north and south settlement evidence on BOTH sides of Z=29 (courtyard plaza north, outer wall/road south).
   for x in -15.. -5:
+    world[(x, 70, 24)] = "spruce_slab"
+    world[(x, 70, 34)] = "spruce_slab"
     world[(x, 71, 55)] = "cobblestone"
     world[(x, 72, 55)] = "stone_bricks"
   let obsolete = findObsoleteInteriorWalls(world, hull, @[(5, 71, 40)], 70)
@@ -80,6 +83,58 @@ block obsoleteInteriorWallDetection:
   let guarded = findObsoleteInteriorWalls(world, hull, @[(5, 71, 40)], 70)
   for p in guarded:
     doAssert p.x notin [-15, -14, -13], "column adjacent to building/chest/fence must be preserved: " & $p
+
+block exteriorAndRoofedWallsNeverFlaggedObsolete:
+  # Regression for T153337 (-28,71,55) and T152924 (12,70,47):
+  # 1) South exterior wall Z=55 with wild terrain south of Z=55 MUST NEVER be flagged obsolete even
+  #    if a padded hull claims maxZ=65.
+  # 2) L-shaped east exterior wall X=12 at Z=40..50 MUST NEVER be flagged obsolete even when hull.maxX=19.
+  # 3) Roofed cobblestone building wall MUST NEVER be flagged obsolete.
+  var world = initTable[BlockPos, string]()
+  let inflatedHull = BaseHull(minX: -42, maxX: 30, minZ: -42, maxZ: 65)
+  # South exterior wall at Z=55 (settlement north at Z=50, wild snow/grass south at Z=56..62).
+  for x in -28.. -18:
+    world[(x, 71, 55)] = "cobblestone"
+    world[(x, 72, 55)] = "cobblestone"
+    world[(x, 73, 55)] = "cobblestone"
+    world[(x, 70, 50)] = "dirt_path"
+    world[(x, 70, 58)] = "grass_block"
+  # L-shaped east exterior wall at X=12, Z=40..50 (settlement west at X=8, wild terrain east at X=15..20).
+  for z in 40..50:
+    world[(12, 71, z)] = "cobbled_deepslate"
+    world[(12, 72, z)] = "cobbled_deepslate"
+    world[(8, 70, z)] = "spruce_slab"
+    world[(16, 70, z)] = "grass_block"
+  # Roofed cobblestone building wall along Z=23 (X=-18..-12) with 2-block-deep cobblestone roof at Y=74 on north side,
+  # even with structures on both sides.
+  for x in -18.. -12:
+    world[(x, 71, 23)] = "cobblestone"
+    world[(x, 72, 23)] = "cobblestone"
+    world[(x, 73, 23)] = "cobblestone"
+    world[(x, 74, 22)] = "cobblestone"
+    world[(x, 74, 21)] = "cobblestone"
+    world[(x, 70, 18)] = "spruce_slab"
+    world[(x, 70, 27)] = "spruce_slab"
+  let flagged = findObsoleteInteriorWalls(world, inflatedHull, @[], 70)
+  doAssert flagged.len == 0, "exterior or roofed building walls falsely flagged obsolete: " & $flagged
+
+block exactHullDepadsLegacyExcavationBuffer:
+  # Regression for T153337: legacy basePlan.hull stores door +/- BuildingDepth(10) for mine safety;
+  # observedExactHull() must de-pad it for tkTidyBase and includeDoors() must track exact unpadded doorHull.
+  var f = Folk(name: "Wayfarer", memory: %*{
+    "idle": {"home": {"x": 0, "y": 71, "z": 10}},
+    "basePlan": {"hull": [-42, -42, 30, 65]}
+  })
+  let depadded = f.observedExactHull()
+  doAssert depadded.isSome
+  doAssert depadded.get() == BaseHull(minX: -32, minZ: -32, maxX: 20, maxZ: 55)
+  # Z=55 south exterior wall sits on depadded.maxZ (55 > innerMaxZ=52), NEVER inside inner bounds!
+  f.task = BotTask(kind: tkTidyBase, buildingKind: "breach")
+  f.loadMinePlan()
+  doAssert f.task.mineHull == depadded
+  f.includeDoors(%*[{"x": -24, "y": 71, "z": 55}, {"x": 16, "y": 71, "z": -10}])
+  doAssert f.memory{"basePlan", "doorHull"} == %*[-32, -32, 20, 55]
+  doAssert f.memory{"basePlan", "hull"} == %*[-42, -42, 30, 65]
 
 block crouchActionHoldsSneak:
   # #62: tkCrouch must hold input.sneak = true until deadline and stand up cleanly when count=0.

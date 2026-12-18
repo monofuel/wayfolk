@@ -82,9 +82,43 @@ proc emitVisualAudit*(folk: Folk, task: BotTask, baseDir, luaSig: string, doneOk
     sectionPlane: cam.secPlane,
     eyeX: cam.ex, eyeY: cam.ey, eyeZ: cam.ez, eyeYaw: cam.yaw,
     verifiedOk: doneOk,
-    summary: doneMsg[0 ..< min(doneMsg.len, 160)]
+    summary: doneMsg[0 ..< min(doneMsg.len, 240)]
   )
   enqueueVisualAudit(job)
+  # Emit companion bounded captures for any reported findings spanning wider than 16x16x16 (#127).
+  for idx, extra in task.visualExtras:
+    if not extra.valid: continue
+    let
+      ecx = float64(extra.x1 + extra.x2 + 1) * 0.5
+      ecz = float64(extra.z1 + extra.z2 + 1) * 0.5
+      eex = ecx - 4.5
+      eez = ecz + 5.5
+      eMidY = (extra.y1 + extra.y2) div 2
+      eey = float64(clamp(eMidY + 1, extra.y1, extra.y2)) + 1.62
+      eyaw = radToDeg(arctan2(ecx - eex, -(ecz - eez)))
+    var cjob = VisualAuditJob(
+      folk: folk.name,
+      taskKind: $task.kind,
+      label: label & "_c" & $(idx + 1),
+      worldTag: detectWorldTag(baseDir),
+      buildId: buildTag,
+      luaBuildId: luaTag,
+      tickBefore: extra.tick,
+      tickAfter: extra.tick,
+      x1: extra.x1, y1: extra.y1, z1: extra.z1,
+      x2: extra.x2, y2: extra.y2, z2: extra.z2,
+      beforeBlocks: extra.blocks,
+      beforeLight: extra.light,
+      afterBlocks: extra.blocks,
+      afterLight: extra.light,
+      sliceY: clamp(eMidY, extra.y1, extra.y2),
+      sectionAxis: "z",
+      sectionPlane: int(floor(ecz)),
+      eyeX: eex, eyeY: eey, eyeZ: eez, eyeYaw: eyaw,
+      verifiedOk: doneOk,
+      summary: doneMsg[0 ..< min(doneMsg.len, 240)]
+    )
+    enqueueVisualAudit(cjob)
 
 proc drainVisualAuditLogs*() =
   ## Forward background visual audit diagnostics to the server DevLog (never player chat).
