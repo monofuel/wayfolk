@@ -110,7 +110,10 @@ proc needsLight*(task: var BotTask, view: ActorView, input: var ActorInput,
   if task.mineLight.pos != some(p):
     task.mineLight = MineLight(pos: some(p), phase: mlMeasure)
   if task.mineLight.phase == mlReady:
-    if view.tick - task.mineLight.checked < 20: return false
+    # Do not abort an in-progress block break (e.g. iron_ore/deepslate 23-34t, obsidian 188t)
+    # on an already verified-lit cell every 20 ticks, which wipes FolkPlayer.miningProgress (#118).
+    let recheck = if task.minePhase in {mnShaftDig, mnMine} and view.mining > 0.0'f32: 220 else: 20
+    if view.tick - task.mineLight.checked < recheck: return false
     task.mineLight.phase = mlMeasure
   result = true
   if task.mineLight.phase == mlCraft:

@@ -87,6 +87,28 @@ block commonFloors:
   for floor in ["coal_ore","iron_ore","sandstone","calcite","gravel","oak_planks","blackstone","polished_deepslate"]:
     doAssert torchSites((2,8,1),"2,7,1," & floor)[0] == (2,8,1)
   doAssert torchSites((2,8,1),"2,8,1,stone_stairs;3,7,1,gravel").contains((3,8,1))
+
+block activeDigNotWipedAt20Ticks:
+  # An already verified-lit cell (mlReady) must not abort an active mnShaftDig swing at tick 20
+  # (which wipes miningProgress on 23-tick iron_ore/deepslate and 188-tick obsidian), while still
+  # re-checking once mining completes (mining == 0) or immediately upon stepping to a new cell (#118).
+  var
+    task = BotTask(kind: tkMineResource, minePhase: mnShaftDig, deadlineTick: 500,
+      mineLight: MineLight(pos: some((2, 8, 1)), phase: mlReady, checked: 10))
+    inp = neutralInput(0, 0)
+    q: Option[BotQueryReq]
+  var digging = view
+  digging.tick = 32
+  digging.mining = 0.8'f32
+  doAssert not task.needsLight(digging, inp, q, ids) and q.isNone
+  digging.mining = 0.0'f32
+  doAssert task.needsLight(digging, inp, q, ids) and q.isSome and q.get().kind == "survival"
+  # Moving to a new cell always measures immediately even if mining > 0.
+  task.mineLight = MineLight(pos: some((2, 8, 1)), phase: mlReady, checked: 32)
+  digging.x = 3.5
+  digging.mining = 0.5'f32
+  q = none(BotQueryReq)
+  doAssert task.needsLight(digging, inp, q, ids) and q.isSome and q.get().kind == "survival"
   doAssert torchSites((2,8,1),"2,7,1,cobblestone_stairs;1,8,1,stone").contains((2,8,1))
   for count in 1..3:
     var actor = view
