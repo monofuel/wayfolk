@@ -469,6 +469,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.smeltJobDone = true
 
     task.smeltBatch = moved
+    task.smeltDeposited = 0
     if moved > 0:
       task.smeltPhase = smFindChestOut
       task.status = &"storing {task.targetItem} in chest"
@@ -476,7 +477,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.finished = true
       task.ok = true
       task.message = if task.smeltJobDone and task.smeltCollected > 0:
-        &"Finished smelting {task.smeltCollected} {task.targetItem}!"
+        &"Furnace clear after {task.smeltCollected} {task.targetItem} picked up."
       else:
         ""
 
@@ -486,18 +487,38 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.smeltPhase = smWalkChestOut
     else:
       task.finished = true
-      task.ok = true
-      task.message = if task.smeltJobDone:
-        &"Finished smelting {task.smeltCollected} {task.targetItem}—I'm holding it for you."
-      else:
-        ""
+      task.ok = false
+      task.message = &"Picked up {task.smeltBatch} {task.targetItem} from furnace; carrying {task.smeltBatch} (no verified storage chest)."
 
   of smDepositOut:
-    let moved = try: parseJson(reply){"moved"}.getInt except JsonParsingError: 0
+    let moved = try: max(0, parseJson(reply){"moved"}.getInt) except JsonParsingError: 0
+    let actualMoved = min(moved, task.smeltBatch)
+    task.smeltDeposited += actualMoved
+    task.smeltBatch -= actualMoved
+    if task.smeltBatch > 0:
+      # Current chest is full or only accepted a partial stack: try another verified matching chest.
+      if task.targetChest.isSome:
+        let fullPos = task.targetChest.get
+        for i in countdown(task.chests.high, 0):
+          if task.chests[i].pos == fullPos: task.chests.delete(i)
+      task.targetChest = outputChest(task.chests, task.targetItem, view)
+      if task.targetChest.isSome:
+        let np = task.targetChest.get
+        task.nav = initNav(np.x.float64 + 0.5, np.y.float64, np.z.float64 + 0.5, 3.0)
+        task.smeltPhase = smWalkChestOut
+        return
+      task.finished = true
+      task.ok = false
+      let picked = task.smeltDeposited + task.smeltBatch
+      task.message = if task.smeltDeposited > 0:
+        &"Picked up {picked} {task.targetItem} from furnace; stored {task.smeltDeposited} and carrying {task.smeltBatch} (shared chests full)."
+      else:
+        &"Picked up {picked} {task.targetItem} from furnace; carrying {task.smeltBatch} (shared chests full)."
+      return
     task.finished = true
-    task.ok = moved == task.smeltBatch and moved > 0
+    task.ok = task.smeltDeposited > 0
     if not task.ok: task.message = "Couldn't verify the full furnace delivery."
-    elif task.smeltJobDone: task.message = &"Stored {moved} {task.targetItem} from the furnace."
+    else: task.message = &"Picked up and stored {task.smeltDeposited} {task.targetItem} from the furnace."
 
   else:
     discard
@@ -670,11 +691,20 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.stepToChest(cp,view,input,outQuery):
       task.smeltPhase = smDepositOut
     elif task.nav.failed:
+      for i in countdown(task.chests.high, 0):
+        if task.chests[i].pos == cp: task.chests.delete(i)
+      task.targetChest = outputChest(task.chests, task.targetItem, view)
+      if task.targetChest.isSome:
+        let np = task.targetChest.get
+        task.nav = initNav(np.x.float64 + 0.5, np.y.float64, np.z.float64 + 0.5, 3.0)
+        return
       task.finished = true
-      task.ok = true
-      task.message = if task.smeltJobDone:
-        &"Finished smelting {task.smeltCollected} {task.targetItem}—I'm holding it for you."
-      else: ""
+      task.ok = false
+      let picked = task.smeltDeposited + task.smeltBatch
+      task.message = if task.smeltDeposited > 0:
+        &"Picked up {picked} {task.targetItem} from furnace; stored {task.smeltDeposited} and carrying {task.smeltBatch} (couldn't reach next chest)."
+      else:
+        &"Picked up {picked} {task.targetItem} from furnace; carrying {task.smeltBatch} (couldn't reach shared storage)."
 
   of smDepositOut:
     let cp = task.targetChest.get()

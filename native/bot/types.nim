@@ -165,7 +165,7 @@ type
     smeltFuelCount*: int
     skippedFurnaces*: seq[BlockPos]
     smeltLoaded*: int
-    smeltCollected*, smeltBatch*: int
+    smeltCollected*, smeltBatch*, smeltDeposited*: int
     deliveryPending*: bool
     smeltJobDone*: bool
     asyncJobId*: int

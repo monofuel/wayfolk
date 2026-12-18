@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[crafting, forestry, livestock, types, storage_sites, upkeep]
+  bot/[crafting, forestry, livestock, smelting, types, storage_sites, upkeep]
 
 let
   view = ActorView(x: 0.5,y: 64,z: 0.5)
@@ -473,3 +473,43 @@ block breedingStock:
   care.handleLivestockReply(view,"interact","""{"ok":false}""")
   care.handleLivestockReply(view,"livestock",pair)
   doAssert care.withdrawQueue.len == 0 and care.livestockPhase != lvCheckChests
+
+block furnaceDeliveryFallback:
+  # Full/partial first stone chest must fall through to another verified matching chest
+  # without losing or double-withdrawing collected furnace output.
+  let
+    cFull: BlockPos = (-22, 67, -349)
+    cNext: BlockPos = (-21, 67, -346)
+    carrier = ActorView(x: -20.5, y: 67, z: -348.5, onGround: true,
+      inventory: @[InvItem(slot: 0, item: "stone", count: 8)])
+  var
+    t = BotTask(kind: tkCollectFurnace, smeltPhase: smDepositOut, targetItem: "stone",
+      smeltBatch: 8, smeltDeposited: 0, smeltJobDone: true, targetChest: some(cFull),
+      chests: @[
+        ChestInfo(pos: cFull, labels: @["Stone & Soil"], aisle: some((-21, 67, -349))),
+        ChestInfo(pos: cNext, labels: @["Ore & Stone"], aisle: some((-21, 67, -347)))
+      ])
+  # Case 1: first chest completely full (moved=0) -> tries second verified matching chest.
+  t.handleSmeltReply(carrier, "interact", """{"ok":true,"moved":0}""")
+  doAssert not t.finished and t.smeltPhase == smWalkChestOut and t.targetChest == some(cNext)
+  doAssert t.smeltBatch == 8 and t.smeltDeposited == 0
+  # Case 2: second chest accepts full remaining batch -> ok=true, honest stored message.
+  t.smeltPhase = smDepositOut
+  t.handleSmeltReply(carrier, "interact", """{"ok":true,"moved":8}""")
+  doAssert t.finished and t.ok and t.smeltDeposited == 8 and t.smeltBatch == 0
+  doAssert "Picked up and stored 8 stone" in t.message
+  # Case 3: partial transfer across two chests (3 then 5) succeeds cleanly.
+  var tPartial = BotTask(kind: tkCollectFurnace, smeltPhase: smDepositOut, targetItem: "stone",
+    smeltBatch: 8, smeltDeposited: 0, smeltJobDone: true, targetChest: some(cFull),
+    chests: @[
+      ChestInfo(pos: cFull, labels: @["Stone & Soil"], aisle: some((-21, 67, -349))),
+      ChestInfo(pos: cNext, labels: @["Ore & Stone"], aisle: some((-21, 67, -347)))
+    ])
+  tPartial.handleSmeltReply(carrier, "interact", """{"ok":true,"moved":3}""")
+  doAssert not tPartial.finished and tPartial.smeltBatch == 5 and tPartial.smeltDeposited == 3
+  doAssert tPartial.targetChest == some(cNext)
+  tPartial.smeltPhase = smDepositOut
+  tPartial.handleSmeltReply(carrier, "interact", """{"ok":true,"moved":2}""")
+  # Last chest only accepted 2 of remaining 5 -> honest partial/undelivered custody report.
+  doAssert tPartial.finished and not tPartial.ok and tPartial.smeltDeposited == 5 and tPartial.smeltBatch == 3
+  doAssert "Picked up 8 stone" in tPartial.message and "stored 5" in tPartial.message and "carrying 3" in tPartial.message
