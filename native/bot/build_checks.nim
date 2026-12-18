@@ -1,7 +1,8 @@
 ## Completion checks for the existing survival builder, including retry passes.
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, nav, types, yard]
+  ./[blueprints, materials, nav, types, yard]
+from ./mine_routes import parseRegionMap
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
@@ -425,7 +426,7 @@ proc verified(task: var BotTask) =
     if task.buildingKind == "fishing_pier":
       task.message = "Checked the deck, railing, roof, light and two-way pier entrance."
       return
-    task.message = &"Checked {task.buildingKind} shell, door, entry light and two-way crossing. {task.placedCount} placements. Road and visual review separate."
+    task.message = &"Checked {task.buildingKind} shell, door, entry light and two-way crossing. {task.placedCount} placements. Visual review separate."
     return
   task.message = &"Finished building the {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z} facing {facing} ({task.placedCount} blocks placed)."
 
@@ -473,6 +474,9 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
 proc entryQuery*(task: BotTask): BotQueryReq =
   ## Close the door from outside and read back both halves and the indoor light.
   if task.buildPhase == bsStreet:
+    if task.roadCells.len > 0:
+      let p = task.roadCells[^1]
+      return BotQueryReq(kind:"region",payload: &"{p.x},{p.y},{p.z},{p.x},{p.y+1},{p.z}")
     let
       h = task.buildHome.get
       p = task.entryPoint(1)
@@ -498,17 +502,40 @@ proc entryQuery*(task: BotTask): BotQueryReq =
     return BotQueryReq(kind:"interact",payload: $doc)
   BotQueryReq(kind:"inspect",payload: $doc)
 
+proc checkStreet(task: var BotTask, reply: string) =
+  ## Vanilla checks collision and grade. Read the actual paving back from the
+  ## landing toward home. The home marker itself can stand on grass.
+  if task.roadCells.len > 0:
+    let
+      p = task.roadCells.pop()
+      blocks = parseRegionMap(reply)
+    if not blocks.getOrDefault(p).roadTile and
+        not blocks.getOrDefault((p.x,p.y+1,p.z)).endsWith("rail"):
+      task.stopBuild(&"Street paving missing or unverified at {p.x},{p.y},{p.z}.")
+    elif task.roadCells.len == 0: task.verified()
+    return
+  let
+    doc = parseJson(reply)
+    nodes = doc{"nodes"}
+    landing = task.entryPoint(1)
+  var last = task.buildHome.get
+  if doc{"ok"}.getBool and doc{"reached"}.getBool and doc{"source"}.getStr == "Minecraft street" and
+      nodes != nil and nodes.kind == JArray and nodes.len in 1..128:
+    for i in 0..<nodes.len:
+      let
+        n = nodes[i]
+        p: BlockPos = (floor(n["x"].to(float)).int,ceil(n["y"].to(float)).int,floor(n["z"].to(float)).int)
+      if abs(p.x-last.x)+abs(p.z-last.z) != ord(i > 0) or abs(p.y-last.y) > 1: break
+      if i > 0 or nodes.len == 1: task.roadCells.add (p.x,p.y-1,p.z)
+      last = p
+      if i == nodes.len-1 and p == landing: return
+  task.stopBuild(&"No verified street from home to {landing.x},{landing.y},{landing.z}.")
+
 proc entryReply*(task: var BotTask, reply: string) =
   ## A missing state or rejected query cannot satisfy the postcondition.
   try:
     if task.buildPhase == bsStreet:
-      let
-        doc = parseJson(reply)
-        p = task.entryPoint(1)
-      if doc{"ok"}.getBool and doc{"reached"}.getBool and doc{"source"}.getStr == "Minecraft street":
-        task.verified()
-      else:
-        task.stopBuild(&"No verified street from home to {p.x},{p.y},{p.z}.")
+      task.checkStreet(reply)
       return
     if task.buildPhase == bsReadLight:
       let
@@ -516,7 +543,8 @@ proc entryReply*(task: var BotTask, reply: string) =
         parts = reply.split(',')
       if parts.len == 4 and parts[0..2] == @[$p.x,$p.y,$p.z] and parseInt(parts[3]) in 1..15:
         if task.buildHome.isSome: task.buildPhase = bsStreet
-        else: task.verified()
+        elif task.buildingKind == "fishing_pier": task.verified()
+        else: task.stopBuild("No home observation to verify the street to this door.")
       else: task.stopBuild(&"Indoor light unverified or dark at {p.x},{p.y},{p.z}.")
       return
     let doc = parseJson(reply)

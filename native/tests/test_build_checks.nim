@@ -112,7 +112,20 @@ block crossed:
   doAssert not street.finished and street.entryQuery.kind == "path"
   street.entryReply("""{"ok":true,"reached":true,"source":"Minecraft PathFinder/WalkNodeEvaluator"}""")
   doAssert street.finished and not street.ok
+  var missing = t
+  missing.entryReply("1,1,1,9")
+  doAssert missing.finished and not missing.ok
+  t.buildHome = some((1,1,-3))
   t.entryReply("1,1,1,9")
+  t.entryReply("""{"ok":true,"reached":true,"source":"Minecraft street","nodes":[
+    {"x":1.5,"y":1,"z":-2.5},{"x":1.5,"y":1,"z":-1.5},{"x":1.5,"y":0.5,"z":-0.5}]}""")
+  doAssert not t.finished and t.entryQuery.kind == "region"
+  t.entryReply("1,0,-1,cobblestone_slab")
+  doAssert not t.finished
+  var gap = t
+  gap.entryReply("1,0,-2,grass_block")
+  doAssert gap.finished and not gap.ok and "1,0,-2" in gap.message
+  t.entryReply("1,0,-2,dirt_path")
   doAssert t.finished and t.ok
 
 block coveredRamp:
