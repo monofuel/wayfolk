@@ -1,7 +1,7 @@
 ## Project matched live regions at standing eye height. Schematic material
 ## swatches only. Supply shape observations from inspect in each volume.
 import
-  std/[algorithm,json,math,os,strformat,strutils]
+  std/[algorithm,json,math,os,strformat,strutils,xmltree]
 
 type
   Pos = tuple[x,y,z:int]
@@ -43,7 +43,13 @@ proc tile(v: View, p: Pos, name,shape: string): string =
     of "dirt": ["#99734f","#866142","#684933"]
     of "torch","wall_torch": ["#fff1ac","#ffc353","#ffac33"]
     of "snow": ["#eff6ff","#c4d5e3","#a5b6ce"]
-    of "spruce_fence","spruce_planks","spruce_slab": ["#b28960","#936a45","#714c34"]
+    of "spruce_fence","spruce_planks","spruce_slab","spruce_stairs","spruce_fence_gate","spruce_trapdoor": ["#b28960","#936a45","#714c34"]
+    of "oak_stairs","oak_fence_gate","oak_trapdoor": ["#ceb17e","#b89460","#8b7049"]
+    of "stone_bricks","stone_brick_stairs","stone_brick_slab": ["#939aa3","#7b828c","#616873"]
+    of "copper_block","exposed_copper","cut_copper": ["#d98a5b","#b86d45","#8e5132"]
+    of "farmland": ["#7b573b","#65462e","#513723"]
+    of "wheat": ["#d9c557","#bda73e","#9e8a2e"]
+    of "water","ice": ["#6ba8df","#5390c7","#3f78ad"]
     of "grass","tall_grass": return ""
     of "spruce_wall_sign","oak_wall_sign": ["#d5b481","#b47942","#885739"]
     else: ["#7c8790","#66707d","#525861"]
@@ -111,6 +117,25 @@ proc render(v: View, doc: JsonNode): string =
     let key = &"{p.x},{p.y},{p.z}"
     result.add v.tile(p,name,doc{"shapes",key}.getStr)
 
+proc metaCaption(label: string, doc: JsonNode): string =
+  if not doc.hasKey("meta") or doc["meta"].kind != JObject: return label
+  let m = doc["meta"]
+  var parts: seq[string]
+  let w = m{"world"}.getStr
+  if w.len > 0: parts.add w
+  let ts = m{"capturedAt"}.getStr
+  if ts.len > 0: parts.add ts
+  let b = m{"buildId"}.getStr
+  let l = m{"luaBuildId"}.getStr
+  if b.len > 0 or l.len > 0:
+    let bs = if b.len > 8: b[0 ..< 8] else: b
+    let ls = if l.len > 8: l[0 ..< 8] else: l
+    parts.add bs & "/" & ls
+  let t = m{"tick"}.getBiggestInt
+  if t > 0: parts.add "t=" & $t
+  if parts.len == 0: return label
+  label & " — " & parts.join(" · ")
+
 proc main() =
   ## Inputs are the two site_view volumes, X/Y/Z eye, heading degrees and output SVG.
   let
@@ -120,15 +145,18 @@ proc main() =
     a = parseFile(paramStr(1))
     b = parseFile(paramStr(2))
   doAssert a["blockLightRegion"].len > 0 and a["blockLightRegion"].len == b["blockLightRegion"].len
-  var svg = """<svg xmlns="http://www.w3.org/2000/svg" width="1624" height="612" font-family="DejaVu Sans"><rect width="100%" height="100%" fill="#101c2b"/>"""
+  var svg = """<svg xmlns="http://www.w3.org/2000/svg" width="1624" height="632" font-family="DejaVu Sans"><rect width="100%" height="100%" fill="#101c2b"/>"""
   for i,doc in [a,b]:
     let
       x = 8+i*808
-      caption = ["Before","After"][i]
-    svg.add &"""<text fill="#aff3d6" font-size="20" x="{x}" y="30">{caption}</text><svg x="{x}" y="44" width="800" height="514" overflow="hidden"><rect width="100%" height="100%" fill="#aec7dc"/>"""
+      caption = xmltree.escape(metaCaption(["Before","After"][i], doc))
+    svg.add &"""<text fill="#aff3d6" font-size="16" x="{x}" y="28">{caption}</text><svg x="{x}" y="44" width="800" height="514" overflow="hidden"><rect width="100%" height="100%" fill="#aec7dc"/>"""
     svg.add v.render(doc)
     svg.add "</svg>"
-  svg.add &"""<text fill="#deecff" font-size="17" x="16" y="590">Eye {v.eye.x}, {v.eye.y}, {v.eye.z}   ·   Matched block geometry   ·   Fence posts only, simplified fixtures and snow depth   ·   Plain blue beyond survey</text></svg>"""
+  let reg = if b.hasKey("meta"): b["meta"]{"region"}.getStr elif a.hasKey("meta"): a["meta"]{"region"}.getStr else: ""
+  let regNote = if reg.len > 0: "   ·   " & xmltree.escape(reg) else: ""
+  svg.add &"""<text fill="#deecff" font-size="16" x="16" y="590">Eye {v.eye.x}, {v.eye.y}, {v.eye.z}{regNote}   ·   Matched block geometry</text>"""
+  svg.add """<text fill="#a3b5cb" font-size="14" x="16" y="614">Fence posts only, simplified fixtures and snow depth   ·   Plain blue beyond survey</text></svg>"""
   writeFile(paramStr(7),svg)
 
 when isMainModule: main()

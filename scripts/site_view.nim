@@ -5,18 +5,48 @@ import
 
 type
   Pos = tuple[x,y,z:int]
+  Meta = object
+    present: bool
+    world, buildId, luaBuildId, region, capturedAt: string
+    tick: int64
   Sample = object
     blocks, light: Table[Pos,string]
     points: seq[Pos]
+    meta: Meta
 
 const
   Pitch = 60
   Paper = "#0d1827"
   Ink = "#ecf2f8"
 
+proc shortHash(s: string): string =
+  if s.len <= 8: s else: s[0 ..< 8]
+
+proc metaLine(tag: string, m: Meta): string =
+  if not m.present: return ""
+  var parts: seq[string]
+  if m.world.len > 0: parts.add m.world
+  if m.capturedAt.len > 0: parts.add m.capturedAt
+  if m.buildId.len > 0 or m.luaBuildId.len > 0:
+    parts.add "build " & shortHash(m.buildId) & "/" & shortHash(m.luaBuildId)
+  if m.tick > 0: parts.add "t=" & $m.tick
+  if m.region.len > 0: parts.add m.region
+  tag & ": " & parts.join(" · ")
+
 proc sample(path: string): Sample =
   ## A missing block in a volume with complete light coverage represents air.
   let doc = parseFile(path)
+  if doc.hasKey("meta") and doc["meta"].kind == JObject:
+    let m = doc["meta"]
+    result.meta = Meta(
+      present: true,
+      world: m{"world"}.getStr,
+      buildId: m{"buildId"}.getStr,
+      luaBuildId: m{"luaBuildId"}.getStr,
+      region: m{"region"}.getStr,
+      capturedAt: m{"capturedAt"}.getStr,
+      tick: m{"tick"}.getBiggestInt
+    )
   for key in ["blockLightRegion","region"]:
     for row in doc[key]:
       let
@@ -49,24 +79,31 @@ proc main() =
     horizontal = if axis == "x": first.z else: first.x
     cols = (if axis == "x": last.z else: last.x)-horizontal+1
     rows = if axis != "y": last.y-first.y+1 else: last.z-first.z+1
+    hasMeta = a.meta.present or b.meta.present
+    metaExtra = if hasMeta: 42 else: 0
     panel = max(315,90+cols*Pitch)
-    width = panel*2+16
-    height = 177+rows*Pitch
+    width = max(if hasMeta: 960 else: 0, panel*2+16)
+    height = 177+metaExtra+rows*Pitch
   doAssert a.points == b.points and axis in ["z","y","x"]
   doAssert a.points.len == (last.x-first.x+1)*(last.y-first.y+1)*(last.z-first.z+1)
   var svg = &"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect width="100%" height="100%" fill="{Paper}"/>"""
   let title = if axis == "y": "Floor plan   Y = " else: "Vertical section   " & axis.toUpperAscii & " = "
   svg.add label(20,30,21,title & $plane)
+  if hasMeta:
+    let bLine = metaLine("Before", a.meta)
+    let aLine = metaLine("After", b.meta)
+    if bLine.len > 0: svg.add label(20, 50, 12, bLine, "#a3b5cb")
+    if aLine.len > 0: svg.add label(20, 66, 12, aLine, "#a3b5cb")
   for idx,obs in [a,b]:
     let start = 64+panel*idx
-    svg.add label(start,63,17,["Before","After"][idx],"#5fe7c7")
-    svg.add label(start-48,89,13,if axis == "x": "Y / Z" elif axis == "z": "Y / X" else: "Z / X")
+    svg.add label(start,63+metaExtra,17,["Before","After"][idx],"#5fe7c7")
+    svg.add label(start-48,89+metaExtra,13,if axis == "x": "Y / Z" elif axis == "z": "Y / X" else: "Z / X")
     for col in 0..<cols:
-      svg.add label(start+col*Pitch+10,89,14,$(horizontal+col))
+      svg.add label(start+col*Pitch+10,89+metaExtra,14,$(horizontal+col))
     for row in 0..<rows:
       let
         v = if axis != "y": last.y-row else: first.z+row
-        top = 100+row*Pitch
+        top = 100+metaExtra+row*Pitch
       svg.add label(start-48,top+34,14,$v)
       for col in 0..<cols:
         let
