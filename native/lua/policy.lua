@@ -1231,7 +1231,9 @@ local function pickFallbackIdle(stock)
     if bk.lighting and bot.count("torch") > 0 and ready("light_base", 1200) then
       return "light_base", { count = 14 }
     end
-    if wantsAudit and nearHome and ready("tidy_base", 400) then
+    local needsReaudit = (bk.breach and bk.breach.repaired) or (bk.enclosure and bk.enclosure.repaired)
+      or (bk.obsolete and bk.obsolete.repaired)
+    if wantsAudit and nearHome and ready("tidy_base", needsReaudit and 40 or 400) then
       return "tidy_base", { mode = "breach" }
     end
     if bk.yard and bot.count("dirt") == 0 and (stock.dirt or 0) > 0 and ready("base_upkeep", 1200) then

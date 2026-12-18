@@ -369,7 +369,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     if not task.existingPier():
       task.stopBuild("Pier deck, roof cap or accessible supply chest not confirmed.")
       return
-  elif task.restoring and matched*4 < task.buildPlan.len*3:
+  elif task.restoring and task.buildingKind != "remodel" and matched*4 < task.buildPlan.len*3:
     task.stopBuild("Too few matching blocks to safely identify this structure.")
     return
   if task.restoring and repairs.len > 0:

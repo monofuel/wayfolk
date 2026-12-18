@@ -15,7 +15,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   # Pick the most abundant wood species across carried inventory + ordinary chests so we never chop 120 logs
   # of oak/birch while stuck trying to fulfill a blueprint with a 2-plank scrap of another species!
   # Never swap species or rewrite blueprint materials when resuming an already-started buildPlan.
-  let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:") or task.buildPlan.len > 0
+  let isCustomBp = task.buildingKind in ["custom", "remodel"] or task.buildingKind.startsWith("ascii:") or task.buildPlan.len > 0
   if not isCustomBp:
     var woodEquiv = initTable[string, int]()
     for item, count in have:
