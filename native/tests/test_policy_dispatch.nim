@@ -244,9 +244,12 @@ idleLastHumanChatTick = tick - 1300
 startIdleDecision({})
 assert(calls == 1 and idleDecisionKey)
 pending = playerTurns
+agentPending = function() return true end
 on_goal(idleDecisionKey, "breed_animals", {})
 assert(#_TEST_RECORDED == 0)
-pending, players = {}, {}
+agentPending = function() return false end
+assert(freeForIdle())
+players = {}
 idleTaskActive, idleCurrentChoice = true, "light_base"
 on_task_done("tkLightBase", false, "no supplies")
 tick = tick + 401

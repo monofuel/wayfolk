@@ -47,13 +47,18 @@ Long-running goals only run while idle if the player opts in (stored in `memory`
 
 Keep the idle scheduler in hot-reloadable `native/lua/policy.lua` calling the existing Nim `bot.*` skills. That allows tuning weights, cooldowns, and hangout spots live (`scripts/wf reload lua`) without restarting Minecraft.
 
-### LLM-Driven Choice + Memory Influence
-When the quiet window elapses, `policy.lua` gathers:
-- **Real chest stock** via `query.craftIngredients()` (logs, planks, cobble, torches, bread, fish, rods/string).
-- **Persistent memories** via `recallMemories(12)` (player-taught facts from `memories.nim`) plus `memory.recent_chats` (last 8 player messages) and `memory.nearest_village`.
-- **Recent idle history** (`memory.idle.history`) so the bot naturally varies its routine.
+### How the companion chooses work
 
-It submits a silent `pilotGoal("agent:idle:<tick>", ..., IDLE_ACTIONS)` turn (`captureAction = true`, zero chat spam) so the configured LLM chooses a fun, context-aware idle activity via `game_action` (for example, choosing `go_fishing` when the player recently mentioned wanting fish, or `rest` for a quiet breather). When no LLM planner is running (offline or headless GameTests), `policy.lua` falls back to a memory-weighted deterministic picker that still honors keywords from remembered facts and recent chats.
+After the quiet window, the configured model can choose a safe next step even
+with players nearby. It sees recent attempts, the last outcome, stock changes,
+equipment, landmarks and the active project. The suggestion omits chat history,
+private memories and player identities.
+
+One background request can be in flight per server. Each companion waits at
+least 400 ticks between requests. The model can suggest one offered action.
+Only the game thread can start it, after checking for player work and hazards.
+New orders invalidate outstanding suggestions. If the model is unavailable or
+the choice takes 600 ticks, the existing local picker can handle safe chores.
 
 ### Persistent State (`memory`)
 ```lua
@@ -62,8 +67,8 @@ idle = {
   home = { x = 0, y = 71, z = 10 },
   dock = nil,                  -- optional preferred fishing spot
   project = nil,               -- optional chunked project, e.g. { action = "village_road", x = -736, z = 80 }
-  quietDelayTicks = 1800,      -- ~90s idle before starting a background chore
-  pauseTicks = 600,            -- ~30s relaxed breather between idle activities
+  quietDelayTicks = 400,       -- about 20s at normal tick rate
+  pauseTicks = 300,
   lastRun = {                  -- per-chore cooldown timestamps (in ticks)
     go_fishing = 0,
     tend_crops = 0,
@@ -82,10 +87,8 @@ idle = {
    - `not me.nonOverworld` (never wander off autonomously in the Nether/End)
    - At least `quietDelayTicks` have elapsed since the last human chat order or task finish.
 2. Query `query.craftIngredients()` once before picking a resource-sensitive chore so stock caps are real rather than guessed.
-3. Score eligible chores whose cooldown has expired, adding small variety jitter so the bot doesn't repeat the exact same loop order every day:
-   - Prefer **fishing** during daytime/sunset when a rod (or string) and open water are available.
-   - Prefer **crops / livestock / upkeep** when due and under stock caps.
-   - Fall back to a short relaxed pause near `idle.home` rather than inventing busywork.
+3. Handle immediate safety and supply needs first. Offer eligible skills whose
+   cooldowns have expired for the next discretionary choice.
 4. Mark the launched task as an idle background run so `on_task_done` suppresses routine chat chatter unless the outcome is notable or an explicit player request is active.
 
 ## Implementation Roadmap

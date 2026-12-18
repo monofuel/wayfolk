@@ -1018,7 +1018,11 @@ local function leaveLadder(cfg)
 end
 
 local function freeForIdle()
-  return not actionInFlight and #pending == 0 and not me.nonOverworld and getIdleCfg().enabled
+  -- Saved chat context can outlive the corresponding model request.
+  for _, turn in ipairs(pending) do
+    if agentPending((turn.key:gsub("^intent:", "agent:"))) then return false end
+  end
+  return not actionInFlight and not me.nonOverworld and getIdleCfg().enabled
     and not me.threatPresent and not me.inLava and not me.headInWater
     and not bot.task().active and #bot.queued() == 0
 end
@@ -2932,16 +2936,14 @@ function update()
   end
 
   -- Autonomous idle scheduler (Overworld only, quiet window, zero chat spam).
-  if not me.nonOverworld and idleStockQueryId == nil and idleDecisionKey == nil and not idleTableQuery and
-      not actionInFlight and #pending == 0 then
+  if not me.nonOverworld and idleStockQueryId == nil and idleDecisionKey == nil and not idleTableQuery then
     local cfg = getIdleCfg()
     if cfg.enabled then
-      local queued = bot.queued() or {}
       local waitTicks = idleTriggerNow and 0 or math.max(10, cfg.quietDelayTicks or 1200)
       if tick - idleLastHumanChatTick < 1200 and not idleTriggerNow then
         waitTicks = math.max(waitTicks, 1200)
       end
-      if #queued == 0 and (idleTriggerNow or (tick - idleLastActivityTick >= waitTicks)) then
+      if (idleTriggerNow or tick - idleLastActivityTick >= waitTicks) and freeForIdle() then
         idleTriggerNow = false
         idleLastActivityTick = tick
         idleStockQueryId = query.craftIngredients()
