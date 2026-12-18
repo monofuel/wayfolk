@@ -62,12 +62,12 @@ proc groundSurfaceY*(terrain: Table[BlockPos, string], x, z, refY: int,
 
 proc wallBasis(facing: int): tuple[alongX, alongZ, outX, outZ: int, doorFacing: string] =
   ## Return unit axis along the wall, outward exterior normal, and gate door facing.
-  ## facing: 0=South (+Z out), 1=West (-X out), 2=North (-Z out), 3=East (+X out).
-  case facing mod 4
-  of 0: (1, 0, 0, 1, "south")
-  of 1: (0, 1, -1, 0, "west")
-  of 2: (1, 0, 0, -1, "north")
-  else: (0, 1, 1, 0, "east")
+  ## Matches blueprints.entranceDir: 0=North (-Z out), 1=East (+X out), 2=South (+Z out), 3=West (-X out).
+  case ((facing mod 4) + 4) mod 4
+  of 0: (1, 0, 0, -1, "north")
+  of 1: (0, 1, 1, 0, "east")
+  of 2: (1, 0, 0, 1, "south")
+  else: (0, 1, -1, 0, "west")
 
 proc buildPerimeterWallSegment*(origin: BlockPos, length, facing: int,
     terrain: Table[BlockPos, string], roadCrossings: seq[int] = @[],
@@ -119,8 +119,8 @@ proc buildPerimeterWallSegment*(origin: BlockPos, length, facing: int,
     let
       lx = i * basis.alongX
       lz = i * basis.alongZ
-      wx = origin.x + lx
-      wz = origin.z + lz
+      wx = origin.x + lx - minLx
+      wz = origin.z + lz - minLz
       gOpt = groundSurfaceY(terrain, wx, wz, origin.y)
       gY = if gOpt.isSome: gOpt.get() else: origin.y - 1
       baseDy = gY + 1 - origin.y
@@ -135,6 +135,9 @@ proc buildPerimeterWallSegment*(origin: BlockPos, length, facing: int,
     if baseDy < 0:
       for dy in baseDy ..< 0:
         put(lx, dy, lz, "cobblestone")
+        if isGateOpening:
+          put(lx + basis.outX, dy, lz + basis.outZ, "cobblestone")
+          put(lx - basis.outX, dy, lz - basis.outZ, "cobblestone")
     # Solid ground-level sill along wall & gate threshold (including 1-block interior/exterior aprons at gates).
     put(lx, 0, lz, "cobblestone")
     if isGateOpening:

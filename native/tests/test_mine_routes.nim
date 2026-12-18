@@ -252,3 +252,10 @@ block walkBackNarrowRetryAndDepth:
   var deep = BotTask(kind: tkMineResource, mineWaypoints: @[(-20, 55, -325)])
   doAssert deep.protectedTravel((-20, 53, -325))
   doAssert not deep.protectedTravel((-20, 31, -325))
+  # At mineTargetY (e.g. coal Y=48), an already-open descending step ahead must be walked down rather than bridged over.
+  var coalOpen = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
+    mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineTargetY: 48,
+    mineWaypoints: @[(-14, 50, -325), (-13, 49, -325), (-12, 48, -325)])
+  let at48 = ActorView(x: -11.5, y: 48.0, z: -324.5, health: 20.0, onGround: true)
+  coalOpen.handleMineReply(at48, "region", "-11,45,-325,stone;-11,46,-325,stone;-11,47,-325,air;-11,48,-325,air;-11,49,-325,air")
+  doAssert coalOpen.minePhase == mnShaftStep and coalOpen.mineNextPos == (-11, 47, -325)

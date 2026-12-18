@@ -12,16 +12,17 @@ block hullMargin:
 
 block riverAndSlopeConformingWall:
   var terrain = initTable[BlockPos, string]()
-  # Flat dry ground at Y=70 for x=0..8, except a 3-deep frozen stream at x=3..5 (riverbed at Y=66, water Y=67..69, ice Y=70).
+  # Flat dry ground at Y=70 for x=0..8, except a 3-deep frozen stream along the wall centerline z=1 at x=3..5
+  # (non-uniform across Z to verify exact-column terrain lookup at origin.z + lz - minLz).
   for x in -2..10:
     for z in -2..4:
-      if x in 3..5:
+      if x in 3..5 and z == 1:
         for y in 64..66: terrain[(x, y, z)] = "stone"
         for y in 67..69: terrain[(x, y, z)] = "water"
         terrain[(x, 70, z)] = "ice"
       else:
         for y in 64..70: terrain[(x, y, z)] = "dirt"
-  let bp = buildPerimeterWallSegment((0, 71, 0), 9, 0, terrain, @[4], "spruce")
+  let bp = buildPerimeterWallSegment((0, 71, 0), 9, 2, terrain, @[4], "spruce")
   # Must extend solid cobblestone foundation columns down through ice/water to riverbed Y=67 (dy = -4) at stream columns!
   var hasRiverFooting = false
   var hasDoor = false

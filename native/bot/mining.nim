@@ -950,7 +950,11 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
       if task.mineAscending or by > task.mineTargetY:
         task.mineBypassSteps = max(2, task.mineBypassSteps)
-    let descending = (not task.mineAscending) and by > task.mineTargetY and task.mineBypassSteps <= 0
+    let openStepDown = (not task.mineAscending) and task.mineSign.isSome and
+      isAirLike(blocks.getOrDefault((bx + task.mineDirX, by - 1, bz + task.mineDirZ))) and
+      isAirLike(blocks.getOrDefault((bx + task.mineDirX, by, bz + task.mineDirZ))) and
+      ground(blocks.getOrDefault((bx + task.mineDirX, by - 2, bz + task.mineDirZ)))
+    let descending = (not task.mineAscending) and (by > task.mineTargetY or openStepDown) and task.mineBypassSteps <= 0
     let ascendingStep = task.mineAscending and task.mineBypassSteps <= 0
     let steppingUp = (not task.mineAscending) and task.mineSign.isNone and by < task.mineTargetY - 1 and task.mineBypassSteps <= 0 and task.mineSteps > 4
     let nx = bx + task.mineDirX

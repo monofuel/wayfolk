@@ -94,6 +94,20 @@ proc luaBotBuild(L: PState): cint {.cdecl.} =
         L.toString(1),L.toString(7),L.toString(8),recip,L.toInt(6).int))
       return 1
     startBuilding(cur.task, cur.lastView, L.toString(1), ox, oy, oz, recip, anchorPlayer = anchor)
+    if ox.isSome and oy.isSome and oz.isSome and L.gettop() >= 5:
+      var f = -1
+      if L.kind(5) == TNUMBER:
+        f = ((L.toInt(5).int mod 4) + 4) mod 4
+      elif L.kind(5) == TSTRING:
+        case L.toString(5).toLowerAscii()
+        of "north", "n": f = 0
+        of "east", "e": f = 1
+        of "south", "s": f = 2
+        of "west", "w": f = 3
+        else: discard
+      if f in 1..3 and cur.task.buildPhase != bsVerifyBuild:
+        cur.task.buildFacing = f
+        cur.task.blueprint = rotateBlueprint(cur.task.blueprint, f)
     L.pushbool(true)
     return 1
   elif L.kind(1) == TTABLE:
