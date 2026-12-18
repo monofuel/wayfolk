@@ -101,6 +101,9 @@ bot = {
   sleep_bed = function() rec("sleep_bed") end,
   build_near = function(...) rec("build_near", ...) end,
   build = function(kind, a, b, c) rec("build", kind, a, b, c) end,
+  remodel_building = function(...) rec("remodel_building", ...) end,
+  place_block = function(...) rec("place_block", ...) end,
+  demolish = function(...) rec("demolish", ...) end,
   join_party = function(leader, role, goal, ore) rec("join_party", leader, role, goal, ore) end,
   eat_food = function(pref) rec("eat_food", pref) end
 }
@@ -684,15 +687,22 @@ do
       "#92 fallback must not dispatch new builds during cooldown lockout, got " .. tostring(e.fn))
   end
 
-  -- #92 Fallback dispatch when repair IS ready: prefers tidy_base(mode="breach") over new builds!
+  -- #92/#94 Fallback dispatch when repair IS ready: seals 1-block crawl breach via place_block first,
+  -- then after repair completes re-audits via tidy_base(breach)!
   _TEST_CLEAR()
   tidyCalls = {}
   icfg.failedUntil = {}
   icfg.lastRun = {}
   memory.set("idle", icfg)
   startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
-  assert(#tidyCalls >= 1 and tidyCalls[#tidyCalls].mode == "breach",
-    "#92 fallback should prefer tidy_base(breach) for unresolved breach")
+  local sawRepairPlace = false
+  for _, e in ipairs(_TEST_RECORDED) do
+    if e.fn == "place_block" and e.args[1] == 14 and e.args[2] == 70 and e.args[3] == -14 then
+      sawRepairPlace = true
+    end
+  end
+  assert(sawRepairPlace, "#94 fallback should seal 1-block crawl breach via place_block first")
+  on_task_done("tkPlace", true, "Placed cobblestone at 14,70,-14.")
 
   -- #92 on_goal guard: LLM hallucinating build_building while defects active must be rejected and fall back safely!
   _TEST_CLEAR()
@@ -707,7 +717,21 @@ do
       "#92 on_goal must not start build_building while base_defects remain active")
   end
   assert(#tidyCalls >= 1 and tidyCalls[#tidyCalls].mode == "breach",
-    "#92 on_goal fallback should dispatch tidy_base(breach)")
+    "#92 on_goal fallback should re-audit via tidy_base(breach) after crawl breach repair")
+
+  -- #64 Ordinary player remodel_building action dispatches bot.remodel_building (never build_building)!
+  _TEST_CLEAR()
+  on_agent_action("turn-test", "remodel_building", { x = -11, y = 71, z = 37 })
+  local sawRemodel = false
+  for _, e in ipairs(_TEST_RECORDED) do
+    if e.fn == "remodel_building" and e.args[1] == -11 and e.args[2] == 71 and e.args[3] == 37 then
+      sawRemodel = true
+    end
+    assert(e.fn ~= "build", "#64 remodel_building must never call build_building")
+  end
+  assert(sawRemodel, "#64 remodel_building player request must call bot.remodel_building")
+  humanRequestedTask = false
+  actionInFlight = false
 
   -- #92 Gap 2: Partial "No shallow", surface bank fills, yard pit clean, and unrelated narrow "audit" scan
   -- MUST NEVER clear an unresolved mob breach!

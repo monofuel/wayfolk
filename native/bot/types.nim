@@ -237,6 +237,8 @@ type
     placeIdx*: int
     placedCount*: int
     placeRetries*: int
+    scaffoldCells*: seq[BlockPos]
+    scaffoldTarget*: BlockPos
     buildVerifyPasses*: int
     needsResumeSupplies*: bool
     buildPlan*: seq[BlueprintCell]

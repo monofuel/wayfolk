@@ -11,7 +11,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  bot/[blueprints, breach_audit, build_site, nav, perimeter_wall, types, yard],
+  bot/[blueprints, breach_audit, build_site, nav, perimeter_wall, remodel, types, yard],
   policy/[actors, mine_memory]
 
 proc makeBaseWorld(): tuple[blocks: Table[BlockPos, string], light: Table[BlockPos, int], hull: BaseHull] =
@@ -116,7 +116,9 @@ block defect3_crawlBreachVsInteriorCourtyardSeed:
   #   z=-6 is strictly inside hull along lit dirt_path courtyard (must NOT false-positive).
   let repBefore = findMobBreaches(w.blocks, -10, 10, 62, 68, -6, 14, (0, 64, 4), some(w.hull), w.light)
   doAssert repBefore.breached and repBefore.kind == bkCrawl
-  doAssert repBefore.breachPos.z in 11..13
+  doAssert repBefore.breachPos == (0, 64, 12) and repBefore.hasTorch,
+    "expected exact torch crawl-gap cell (0,64,12), got " & repBefore.formatBreach()
+  doAssert "(torch, " in repBefore.formatBreach()
 
   # Seal the 1-block torch crawl gap -> 0 breaches AND 0 courtyard survey-edge false positives!
   w.blocks[(0, 64, 12)] = "cobbled_deepslate"
@@ -211,4 +213,38 @@ block defect6_roofReachGeometry95:
       let d = sqrt((sx - (cell.dx.float64 + 0.5))^2 + ((1.0 + EyeHeight) - (cell.dy.float64 + 0.5))^2 + (sz - (cell.dz.float64 + 0.5))^2)
       doAssert d <= 4.2, &"#95 roof cell ({cell.dx},{cell.dy},{cell.dz}) of {kind} out of reach: {d:.2f}"
 
-echo "PASS broken_base_audit (#94, #85, #91, #95, #97, #98)"
+block defect7_inPlaceRemodelPlanner64:
+  # Verify planRemodel detects Snowhaven-style open-west 5x4x5 spruce storage shed,
+  # preserves chests/crafting_table, fences 1x1 windows, and installs a west-facing spruce_door.
+  var shed: Table[BlockPos, string]
+  for x in -15..(-7):
+    for z in 33..41:
+      shed[(x, 69, z)] = "grass_block"
+  for x in -13..(-9):
+    for z in 35..39:
+      shed[(x, 70, z)] = "spruce_planks"
+      shed[(x, 73, z)] = "spruce_planks"
+      if x == -9 or z == 35 or z == 39:
+        for y in 71..72:
+          if (z in [35, 39] and x == -11 and y == 72) or (x == -9 and z == 37 and y == 72): continue
+          shed[(x, y, z)] = "spruce_planks"
+  shed[(-13, 71, 38)] = "crafting_table"
+  shed[(-10, 71, 36)] = "chest"
+  shed[(-11, 71, 36)] = "chest"
+  shed[(-10, 71, 38)] = "chest"
+  shed[(-11, 71, 38)] = "chest"
+  shed[(-10, 71, 37)] = "torch"
+  let planOpt = planRemodel(shed, (-11, 71, 37), "oak")
+  doAssert planOpt.isSome
+  let plan = planOpt.get()
+  doAssert plan.origin == (-13, 70, 35) and plan.wood == "spruce" and plan.facing == 3
+  var hasDoor = false
+  var fenceCount = 0
+  for c in plan.blueprint.cells:
+    # Must NEVER overwrite existing crafting_table at (-13, 71, 38) -> dx=0, dy=1, dz=3!
+    doAssert not (c.dx == 0 and c.dy == 1 and c.dz == 3), "remodel must preserve existing crafting_table"
+    if c.item == "spruce_door" and c.dx == 0 and c.dy == 1 and c.dz == 2: hasDoor = true
+    if c.item == "spruce_fence": inc fenceCount
+  doAssert hasDoor and fenceCount == 3, "expected west spruce_door and 3 fenced windows, got fences=" & $fenceCount
+
+echo "PASS broken_base_audit (#94, #85, #91, #95, #97, #98, #64)"

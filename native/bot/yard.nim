@@ -276,12 +276,43 @@ proc auditRemnants*(task: var BotTask) =
     if msg.len > 0:
       faults.add msg
       primaryPts.add rep.breachPos
+    # Detect enclosed 2-deep yard pits inside the breach survey so autonomous repair (#94)
+    # discovers deep surface hazards in the same audit pass without false-flagging natural 1-block slopes.
+    let gy = grade(task.tidyBlocks, c, r)
+    var deepPits = 0
+    var firstPit: BlockPos = (0, 0, 0)
+    for x in (c.x - r + 1)..(c.x + r - 1):
+      for z in (c.z - r + 1)..(c.z + r - 1):
+        if task.mineAccess(x, z) or task.tidyBlocks.protected(x, gy, z): continue
+        if not open(task.tidyBlocks.getOrDefault((x, gy + 1, z))): continue
+        if not open(task.tidyBlocks.getOrDefault((x, gy, z))): continue
+        if not open(task.tidyBlocks.getOrDefault((x, gy - 1, z))): continue
+        if not ground(task.tidyBlocks.getOrDefault((x, gy - 2, z))): continue
+        var rim = 0
+        for (dx, dz) in Cardinal:
+          if ground(task.tidyBlocks.getOrDefault((x + dx, gy, z + dz))) and
+              ground(task.tidyBlocks.getOrDefault((x + dx, gy - 1, z + dz))):
+            inc rim
+        if rim >= 3:
+          if deepPits == 0: firstPit = (x, gy, z)
+          inc deepPits
+    if deepPits > 0:
+      faults.add &"{deepPits} deep yard pit(s) at {firstPit.x},{firstPit.y},{firstPit.z}"
+      primaryPts.add firstPit
     if task.mineHull.isSome:
       let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(),
         task.protectedBuildings, c.y - 1)
       if obsolete.len > 0:
         let p = obsolete[0]
-        faults.add &"obsolete interior wall ({obsolete.len} cols) at {p.x},{p.y},{p.z}"
+        var q = p
+        for cand in obsolete:
+          if (cand.x == p.x and cand.y == p.y) or (cand.z == p.z and cand.y == p.y):
+            if (cand.x == p.x and q.x == p.x) or (cand.z == p.z and q.z == p.z):
+              q = cand
+        if p == q:
+          faults.add &"obsolete interior wall ({obsolete.len} cols) at {p.x},{p.y},{p.z}"
+        else:
+          faults.add &"obsolete interior wall ({obsolete.len} cols) at {p.x},{p.y},{p.z}..{q.x},{q.y},{q.z}"
         primaryPts.add p
   if task.buildingKind == "reclaim":
     if task.railCells.len == 0:

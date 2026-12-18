@@ -6,7 +6,7 @@ import
   ./[blueprints, boating, build_checks, builder, cavity_light, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farm_terrace, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
-  startMiningResource, startBuildNear, startDemolish, startVisitNether, startLivestockCare,
+  startMiningResource, startBuildNear, startRemodelBuilding, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
   startFishing, startSailBoat, startCombat, startDeathRecovery, startSalvageDrops, startSleep, startNetherScout,
   startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, startParty,
@@ -943,6 +943,20 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "tidy_base", "fill_holes":
       let r = doc{"radius"}.getInt(doc{"count"}.getInt(12))
       startTidyBase(task, view, r, recipient)
+      return (true, task.status)
+    of "remodel_building", "remodel_house", "mob_proof_house":
+      let ox = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)
+      let oy = if doc.hasKey("y"): some(doc["y"].getInt()) else: none(int)
+      let oz = if doc.hasKey("z"): some(doc["z"].getInt()) else: none(int)
+      let anchor = doc{"anchor_player"}.getStr()
+      startRemodelBuilding(task, view, ox, oy, oz, recipient, anchorPlayer = anchor)
+      return (true, task.status)
+    of "place_block":
+      let px = doc{"x"}.getInt()
+      let py = doc{"y"}.getInt()
+      let pz = doc{"z"}.getInt()
+      let item = doc{"item"}.getStr(doc{"name"}.getStr("cobblestone"))
+      startPlaceBlock(task, view, (px, py, pz), item, recipient)
       return (true, task.status)
     of "village_road", "connect_village":
       let vx = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)

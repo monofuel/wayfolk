@@ -244,6 +244,17 @@ proc luaBotBuildDwarvenHall(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
+proc luaBotRemodelBuilding(L: PState): cint {.cdecl.} =
+  ## bot.remodel_building([x, y, z | anchor_player]) -> inspect and remodel/mob-proof an existing building in place (#64).
+  let ox = if L.gettop() >= 1 and L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+  let oy = if L.gettop() >= 2 and L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  let oz = if L.gettop() >= 3 and L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  let anchor = if ox.isNone and L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startRemodelBuilding(cur.task, cur.lastView, ox, oy, oz, recip, anchorPlayer = anchor)
+  L.pushbool(true)
+  1
+
 proc luaBotDemolish(L: PState): cint {.cdecl.} =
   ## bot.demolish(x1, y1, z1, x2, y2, z2) -> dismantle placed building blocks inside a box (never trees).
   let lo: BlockPos = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -768,6 +779,7 @@ proc registerBotApi*(L: PState) =
   L.setFn("place_sign", luaBotPlaceSign)
   L.setFn("lay_rails", luaBotLayRails)
   L.setFn("build_dwarven_hall", luaBotBuildDwarvenHall)
+  L.setFn("remodel_building", luaBotRemodelBuilding)
   L.setFn("demolish", luaBotDemolish)
   L.setFn("craft", luaBotCraft)
   L.setFn("smelt", luaBotSmelt)

@@ -4,7 +4,8 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and roads. Keep the footprint dry. A fishing_pier requires a walkable shore with open casting water beside the entrance (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, enlarge, wall off, or add a door to an EXISTING house—that would build a second separate house; instead use run_lua to modify the existing structure in-place, or tell the player and ask before building a separate new large_house. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and roads. Keep the footprint dry. A fishing_pier requires a walkable shore with open casting water beside the entrance (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, remodel, mob-proof, or add a door to an EXISTING house—use remodel_building instead. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  remodel_building = "Inspect an existing house, shed, or room in place and remodel or mob-proof it: seals missing wall cutouts and roof gaps with matching materials, glazes 1x1 windows with fences, installs or preserves a ground-flush 1x2 walkable door from outside (never trapping yourself inside), lights dark interiors, and preserves all existing chests, stations, and crops. Optional x, y, z (defaults to the player's location).",
   place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
@@ -612,7 +613,7 @@ local function findUnfinishedBuild(kindFilter, cfg, tick)
   local best, bestD2 = nil, nil
   for _, ub in ipairs(list) do
     if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z
-        and not tostring(ub.kind):find("^ascii:") then
+        and ub.kind ~= "custom" and ub.kind ~= "remodel" and not tostring(ub.kind):find("^ascii:") then
       local okey = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
       local rkey = string.format("%s/%d,%d,%d", ub.kind, ub.x, ub.y, ub.z)
       local rejKind = rejected[ub.kind] or {}
@@ -700,7 +701,17 @@ local function getBaseDefectsState()
   if type(bd.byKind) == "table" then
     for k, v in pairs(bd.byKind) do
       if type(v) == "table" and (tonumber(v.count) or 0) > 0 then
-        byKind[k] = { count = tonumber(v.count) or 1, summary = tostring(v.summary or ""), updatedAt = v.updatedAt or bd.updatedAt or tick }
+        byKind[k] = {
+          count = tonumber(v.count) or 1,
+          summary = tostring(v.summary or ""),
+          updatedAt = v.updatedAt or bd.updatedAt or tick,
+          x = v.x, y = v.y, z = v.z,
+          x2 = v.x2, y2 = v.y2, z2 = v.z2,
+          crawl = v.crawl == true,
+          hasTorch = v.hasTorch == true,
+          cols = v.cols,
+          repaired = v.repaired == true
+        }
       end
     end
   elseif (tonumber(bd.count) or 0) > 0 then
@@ -709,7 +720,7 @@ local function getBaseDefectsState()
   end
   local total = 0
   local parts = {}
-  local order = { "breach", "enclosure", "lighting", "masonry", "yard", "nav", "other" }
+  local order = { "breach", "enclosure", "obsolete", "lighting", "masonry", "yard", "nav", "other" }
   for _, k in ipairs(order) do
     local entry = byKind[k]
     if entry and (entry.count or 0) > 0 then
@@ -730,11 +741,21 @@ local function saveBaseDefectsState(byKind, nowTick)
   local total = 0
   local parts = {}
   local clean = {}
-  local order = { "breach", "enclosure", "lighting", "masonry", "yard", "nav", "other" }
+  local order = { "breach", "enclosure", "obsolete", "lighting", "masonry", "yard", "nav", "other" }
   for _, k in ipairs(order) do
     local entry = byKind[k]
     if type(entry) == "table" and (tonumber(entry.count) or 0) > 0 then
-      clean[k] = { count = tonumber(entry.count) or 1, summary = tostring(entry.summary or ""):sub(1, 140), updatedAt = entry.updatedAt or nowTick }
+      clean[k] = {
+        count = tonumber(entry.count) or 1,
+        summary = tostring(entry.summary or ""):sub(1, 140),
+        updatedAt = entry.updatedAt or nowTick,
+        x = entry.x, y = entry.y, z = entry.z,
+        x2 = entry.x2, y2 = entry.y2, z2 = entry.z2,
+        crawl = entry.crawl == true or nil,
+        hasTorch = entry.hasTorch == true or nil,
+        cols = entry.cols,
+        repaired = entry.repaired == true or nil
+      }
       total = total + clean[k].count
       if clean[k].summary ~= "" then
         parts[#parts + 1] = clean[k].summary
@@ -768,6 +789,7 @@ local function preferredDefectTidyMode(byKind)
   if byKind.yard and (byKind.yard.count or 0) > 0 then return "yard" end
   if (byKind.breach and (byKind.breach.count or 0) > 0)
       or (byKind.enclosure and (byKind.enclosure.count or 0) > 0)
+      or (byKind.obsolete and (byKind.obsolete.count or 0) > 0)
       or (byKind.masonry and (byKind.masonry.count or 0) > 0)
       or (byKind.other and (byKind.other.count or 0) > 0) then
     return "breach"
@@ -829,6 +851,32 @@ local function dispatchIdleChoice(choice, args, tableScan)
     end
     bot.tidy_base(12, mode)
     started = true
+  elseif choice == "repair_breach" and args.x and args.y and args.z then
+    local mat = (bot.count("cobbled_deepslate") > 0 and "cobbled_deepslate")
+      or (bot.count("cobblestone") > 0 and "cobblestone")
+      or (bot.count("stone_bricks") > 0 and "stone_bricks")
+      or nil
+    if mat then
+      if args.hasTorch then
+        bot.mine_block(args.x, args.y, args.z)
+        bot.queue({ action = "place_block", x = args.x, y = args.y, z = args.z, item = mat }, "seal crawl gap")
+      else
+        bot.place_block(args.x, args.y, args.z, mat)
+      end
+      started = true
+    end
+  elseif choice == "remodel_building" and args.x and args.y and args.z then
+    bot.remodel_building(args.x, args.y, args.z)
+    started = true
+  elseif choice == "repair_obsolete" and args.x and args.y and args.z then
+    local x1 = math.min(args.x, args.x2 or args.x)
+    local x2 = math.max(args.x, args.x2 or args.x)
+    local z1 = math.min(args.z, args.z2 or args.z)
+    local z2 = math.max(args.z, args.z2 or args.z)
+    if x1 == x2 or z1 == z2 then
+      bot.demolish(x1, args.y, z1, x2, args.y + 3, z2)
+      started = true
+    end
   elseif choice == "light_base" then
     bot.light_base(args.count or 14)
     started = true
@@ -968,6 +1016,22 @@ local function dispatchIdleChoice(choice, args, tableScan)
     elseif type(v) == "table" and v.x and v.z then
       bot.village_road(v.x, v.z)
       started = true
+    end
+  elseif choice == "remodel_building" then
+    if busy then
+      local payload = { action = "remodel_building", anchor_player = speakerName }
+      if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
+      bot.queue(payload, "remodel and mob-proof the building in place")
+      say("I'll finish this first, then inspect and remodel the building in place.")
+    else
+      if args.x and args.y and args.z then
+        bot.remodel_building(args.x, args.y, args.z)
+      else
+        bot.remodel_building(speakerName)
+      end
+      actionInFlight = true
+      deferredDone = nil
+      say("Inspecting the building now to remodel and mob-proof it in place.")
     end
   elseif choice == "build_building" then
     local stock = idleLastStock or {}
@@ -1135,17 +1199,34 @@ local function pickFallbackIdle(stock)
     return "rest", {}
   end
 
-  -- #92: When base defects are active, prefer feasible repair first and NEVER fall through
-  -- to new autonomous builds/projects (even when repair is on cooldown or missing supplies).
+  -- #92/#94: When base defects are active, prioritize concrete autonomous repairs first
+  -- (seal crawl gap -> fill yard holes -> remodel open enchanting/bed shelter -> open obsolete divider
+  -- wall once outer perimeter is sealed -> re-audit) and NEVER fall through to new autonomous builds/projects.
   if hasDefects then
     local bk = defectState.byKind or {}
     local home = cfg.home
     local nearHome = home and home.x and home.z and home.y and me.onGround
       and math.abs((me.y or home.y) - home.y) < 1.1
       and (me.x - home.x)^2 + (me.z - home.z)^2 <= 24^2
-    local wantsAudit = (bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil)
-    if bk.yard and nearHome and bot.count("dirt") > 0 and ready("tidy_base", 400) then
+    local hasMasonry = (bot.count("cobbled_deepslate") + bot.count("cobblestone") + bot.count("stone_bricks")) > 0
+    local wantsAudit = (bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil)
+    if bk.breach and bk.breach.crawl and bk.breach.x and (not bk.breach.repaired) and hasMasonry and ready("repair_breach", 200) then
+      return "repair_breach", { x = bk.breach.x, y = bk.breach.y, z = bk.breach.z, hasTorch = bk.breach.hasTorch }
+    end
+    if bk.yard and nearHome and bot.count("dirt") > 0 and ready("tidy_base", 200) then
       return "tidy_base", { mode = "yard" }
+    end
+    if bk.enclosure and bk.enclosure.x and (not bk.enclosure.repaired)
+        and (bk.enclosure.summary:find("enchanting_table", 1, true) or bk.enclosure.summary:find("_bed", 1, true))
+        and ready("remodel_building", 400) then
+      return "remodel_building", { x = bk.enclosure.x, y = bk.enclosure.y, z = bk.enclosure.z }
+    end
+    if bk.obsolete and (not bk.breach) and bk.obsolete.x and (not bk.obsolete.repaired)
+        and (tonumber(bk.obsolete.cols) or 0) >= 4
+        and (bk.obsolete.x == (bk.obsolete.x2 or bk.obsolete.x) or bk.obsolete.z == (bk.obsolete.z2 or bk.obsolete.z))
+        and ready("repair_obsolete", 400) then
+      return "repair_obsolete", { x = bk.obsolete.x, y = bk.obsolete.y, z = bk.obsolete.z,
+        x2 = bk.obsolete.x2 or bk.obsolete.x, z2 = bk.obsolete.z2 or bk.obsolete.z }
     end
     if bk.lighting and bot.count("torch") > 0 and ready("light_base", 1200) then
       return "light_base", { count = 14 }
@@ -1465,7 +1546,7 @@ local function startIdleDecision(stock)
         local home = cfg.home
         local bk = defects.byKind or {}
         local auditOnly = hasBaseDefects and (bk.yard == nil) and
-          ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
+          ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
             and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and (bot.count("dirt") > 0 or auditOnly)
             and (not isNight or worldDifficulty == "peaceful") then
@@ -1962,6 +2043,22 @@ function on_agent_action(turnKey, choice, args)
       actionInFlight = true
       deferredDone = nil
       say("Heading out now to chop about " .. tostring(count) .. " logs.")
+    end
+  elseif choice == "remodel_building" then
+    if busy then
+      local payload = { action = "remodel_building", anchor_player = speakerName }
+      if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
+      bot.queue(payload, "remodel and mob-proof the building in place")
+      say("I'll finish this first, then inspect and remodel the building in place.")
+    else
+      if args.x and args.y and args.z then
+        bot.remodel_building(args.x, args.y, args.z)
+      else
+        bot.remodel_building(speakerName)
+      end
+      actionInFlight = true
+      deferredDone = nil
+      say("Inspecting the building now to remodel and mob-proof it in place.")
     end
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"
@@ -2793,7 +2890,7 @@ function on_task_done(kind, ok, message)
   if kind == "tkTidyBase" and type(message) == "string" then
     if ok then
       if message:find("No mob breaches", 1, true) then
-        clearBaseDefectKinds({ "breach", "enclosure", "lighting", "masonry", "other" }, tick)
+        clearBaseDefectKinds({ "breach", "enclosure", "obsolete", "lighting", "masonry", "other" }, tick)
       elseif message:find("No isolated masonry", 1, true) then
         -- Narrow "audit" scan verifies enclosure/masonry only; never clears an unresolved breach or yard pit.
         clearBaseDefectKinds({ "enclosure", "masonry" }, tick)
@@ -2807,7 +2904,7 @@ function on_task_done(kind, ok, message)
     else
       local st = getBaseDefectsState()
       local buckets = {}
-      local function addClause(cat, clause)
+      local function addClause(cat, clause, extra)
         local b = buckets[cat]
         if not b then
           b = { count = 0, parts = {} }
@@ -2815,14 +2912,36 @@ function on_task_done(kind, ok, message)
         end
         b.count = b.count + 1
         b.parts[#b.parts + 1] = clause
+        if type(extra) == "table" then
+          for ek, ev in pairs(extra) do
+            if b[ek] == nil then b[ek] = ev end
+          end
+        end
       end
       for raw in message:gmatch("[^;]+") do
         local clause = raw:gsub("^%s+", ""):gsub("%s+$", "")
         if clause ~= "" then
-          if clause:find("mob breach", 1, true) or clause:find("obsolete interior wall", 1, true) then
-            addClause("breach", clause)
+          if clause:find("mob breach", 1, true) then
+            local bx, by, bz = clause:match("mob breach at (-?%d+),(-?%d+),(-?%d+)")
+            addClause("breach", clause, {
+              x = tonumber(bx), y = tonumber(by), z = tonumber(bz),
+              crawl = clause:find("1-block crawl", 1, true) ~= nil,
+              hasTorch = clause:find("torch,", 1, true) ~= nil
+            })
+          elseif clause:find("obsolete interior wall", 1, true) then
+            local cols, ox, oy, oz, ox2, oy2, oz2 = clause:match("obsolete interior wall %((%d+) cols%) at (-?%d+),(-?%d+),(-?%d+)%.%.(-?%d+),(-?%d+),(-?%d+)")
+            if not cols then
+              cols, ox, oy, oz = clause:match("obsolete interior wall %((%d+) cols%) at (-?%d+),(-?%d+),(-?%d+)")
+              ox2, oy2, oz2 = ox, oy, oz
+            end
+            addClause("obsolete", clause, {
+              cols = tonumber(cols), x = tonumber(ox), y = tonumber(oy), z = tonumber(oz),
+              x2 = tonumber(ox2), y2 = tonumber(oy2), z2 = tonumber(oz2)
+            })
           elseif clause:find("building enclosure leak", 1, true) or clause:find("missing doorway", 1, true) then
-            addClause("enclosure", clause)
+            local ax, ay, az = clause:match("%(near [%w_]+ (-?%d+),(-?%d+),(-?%d+)%)")
+            if not ax then ax, ay, az = clause:match("at (-?%d+),(-?%d+),(-?%d+)") end
+            addClause("enclosure", clause, { x = tonumber(ax), y = tonumber(ay), z = tonumber(az) })
           elseif clause:find("dark building interior", 1, true) then
             addClause("lighting", clause)
           elseif clause:find("masonry hole", 1, true) or clause:find("floating ", 1, true)
@@ -2830,18 +2949,42 @@ function on_task_done(kind, ok, message)
               or clause:find("powered corner", 1, true) or clause:find("rail", 1, true) then
             addClause("masonry", clause)
           elseif clause:find("depressions deferred", 1, true) or clause:find("planned blocks remain", 1, true)
-              or clause:find("still pending", 1, true) then
-            addClause("yard", clause)
-            local darkN = tonumber(clause:match("(%d+)%s+dark"))
-            if darkN and darkN > 0 then
-              addClause("lighting", tostring(darkN) .. " dark yard cavity(ies)")
+              or clause:find("still pending", 1, true) or clause:find("deep yard pit", 1, true) then
+            local filledN = tonumber(clause:match("Verified (%d+) fills%. 0 pending, 0 dark"))
+            if filledN and filledN > 0 then
+              -- All fillable enclosed yard pits in this survey were filled; remaining deferred depression is protected/exterior.
+              clearBaseDefectKinds({ "yard" }, tick)
+            else
+              addClause("yard", clause)
+              local darkN = tonumber(clause:match("(%d+)%s+dark"))
+              if darkN and darkN > 0 then
+                addClause("lighting", tostring(darkN) .. " dark yard cavity(ies)")
+              end
             end
           end
         end
       end
+      -- A completed breach audit that did NOT re-report an earlier breach/enclosure/obsolete/masonry
+      -- category clears the resolved categories while updating any still-present ones.
+      local wasBreachOrAudit = (buckets.breach ~= nil or buckets.enclosure ~= nil or buckets.obsolete ~= nil or buckets.masonry ~= nil)
+      if wasBreachOrAudit then
+        if not buckets.breach and st.byKind.breach and st.byKind.breach.repaired then st.byKind.breach = nil end
+        if not buckets.enclosure and st.byKind.enclosure and st.byKind.enclosure.repaired then st.byKind.enclosure = nil end
+        if not buckets.obsolete and st.byKind.obsolete and st.byKind.obsolete.repaired then st.byKind.obsolete = nil end
+      end
       local anyAdded = false
       for cat, b in pairs(buckets) do
-        st.byKind[cat] = { count = b.count, summary = table.concat(b.parts, "; "):sub(1, 140), updatedAt = tick }
+        st.byKind[cat] = {
+          count = b.count,
+          summary = table.concat(b.parts, "; "):sub(1, 140),
+          updatedAt = tick,
+          x = b.x, y = b.y, z = b.z,
+          x2 = b.x2, y2 = b.y2, z2 = b.z2,
+          crawl = b.crawl,
+          hasTorch = b.hasTorch,
+          cols = b.cols,
+          repaired = false
+        }
         anyAdded = true
       end
       if anyAdded then
@@ -2850,6 +2993,27 @@ function on_task_done(kind, ok, message)
     end
   elseif kind == "tkLightBase" and ok then
     clearBaseDefectKinds({ "lighting" }, tick)
+  elseif kind == "tkPlace" and ok then
+    local st = getBaseDefectsState()
+    if st.byKind.breach and (idleCurrentChoice == "repair_breach"
+        or (st.byKind.breach.x and type(message) == "string"
+            and message:find(string.format("%d, %d, %d", st.byKind.breach.x, st.byKind.breach.y, st.byKind.breach.z), 1, true))) then
+      st.byKind.breach.repaired = true
+      saveBaseDefectsState(st.byKind, tick)
+    end
+  elseif kind == "tkBuild" and ok and type(message) == "string" and
+      (message:find("Finished building the remodel", 1, true) or message:find("Checked remodel shell", 1, true)) then
+    local st = getBaseDefectsState()
+    if st.byKind.enclosure then
+      st.byKind.enclosure.repaired = true
+      saveBaseDefectsState(st.byKind, tick)
+    end
+  elseif kind == "tkDemolish" and ok and idleCurrentChoice == "repair_obsolete" then
+    local st = getBaseDefectsState()
+    if st.byKind.obsolete then
+      st.byKind.obsolete.repaired = true
+      saveBaseDefectsState(st.byKind, tick)
+    end
   end
   -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
   local bname, ox, oy, oz, facing
@@ -3059,6 +3223,12 @@ function on_task_done(kind, ok, message)
     elseif finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then
       local cfg = getIdleCfg()
       cfg.failedUntil.tidy_base = tick + 3600
+      saveIdleCfg(cfg)
+      idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
+    elseif finishedChoice == "tidy_base" and tonumber((message or ""):match("Verified (%d+) fills%. 0 pending")) ~= nil
+        and tonumber((message or ""):match("Verified (%d+) fills%. 0 pending")) > 0 then
+      local cfg = getIdleCfg()
+      cfg.failedUntil.tidy_base = tick + 100
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
     elseif not ok and finishedChoice then

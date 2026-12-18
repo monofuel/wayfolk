@@ -598,7 +598,7 @@ proc entryReply*(task: var BotTask, reply: string) =
           if task.visualAfter.valid:
             task.visualAfter.light[p] = indoorLight
       if indoorLight in 1..15:
-        if task.buildingKind in ["fishing_pier", "pasture"]: task.verified()
+        if task.buildingKind in ["fishing_pier", "pasture", "remodel"]: task.verified()
         elif task.buildingKind in ["fortress_wall", "perimeter_wall"] and task.buildHome.isSome and
             abs(task.entryPoint(task.approachSide()).x - task.buildHome.get.x) +
             abs(task.entryPoint(task.approachSide()).z - task.buildHome.get.z) > 56:

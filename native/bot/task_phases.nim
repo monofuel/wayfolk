@@ -123,9 +123,10 @@ type
     fsScan, fsScout, fsInspectTrunk, fsWalk, fsChop, fsClimb, fsCrown, fsDescend, fsVerifyTree, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit, fsCheckStump, fsOverhead
 
   BuildPhase* = enum
-    bsApproachAnchor, bsPickSite, bsCheckSiteReach, bsSurveySite, bsCheckChests, bsGatherWood,
+    bsApproachAnchor, bsPickSite, bsRemodelScan, bsCheckSiteReach, bsSurveySite, bsCheckChests, bsGatherWood,
     bsWalkChest, bsWithdraw, bsFindTable, bsWalkTable, bsCraftMissing, bsClearWalk, bsClearMine,
-    bsPickupDrops, bsPlaceWalk, bsPlaceBlock, bsVerifyBuild, bsIgnitePortal, bsExitBuilding,
+    bsPickupDrops, bsPlaceWalk, bsPlaceBlock, bsScaffoldPlace, bsScaffoldCleanWalk, bsScaffoldCleanMine,
+    bsVerifyBuild, bsIgnitePortal, bsExitBuilding,
     bsOpenEntry, bsCloseEntry, bsReadEntry, bsReadLintel, bsReadLight, bsStreet
 
   CraftPhase* = enum

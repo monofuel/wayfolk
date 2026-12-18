@@ -22,6 +22,7 @@ type
     breached*: bool
     kind*: BreachKind
     breachPos*: BlockPos
+    hasTorch*: bool
     pathLen*: int
     wallBlocks*: int
 
@@ -125,20 +126,29 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
   while q.len > 0:
     let cur = q.popFirst()
     if abs(cur.x - center.x) <= 1 and abs(cur.z - center.z) <= 1 and abs(cur.y - center.y) <= 2:
-      # Backtrack path to report the breach cell adjacent to a perimeter wall (or first interior step).
+      # Backtrack path to report the exact wall-opening cell first (sandwiched between walls
+      # or directly beneath overhead wall masonry for a 1-block crawl gap), falling back to
+      # the first wall-adjacent step only on open un-walled flanks.
       var path: seq[BlockPos] = @[cur]
       var node = cur
       while parent.hasKey(node):
         node = parent[node]
         path.add node
-      var breach = cur
+      for i in countdown(path.len - 1, 0):
+        let p = path[i]
+        let ewFlank = isWallMaterial(blocks.getOrDefault((p.x - 1, p.y, p.z))) and
+          isWallMaterial(blocks.getOrDefault((p.x + 1, p.y, p.z)))
+        let nsFlank = isWallMaterial(blocks.getOrDefault((p.x, p.y, p.z - 1))) and
+          isWallMaterial(blocks.getOrDefault((p.x, p.y, p.z + 1)))
+        let overheadWall = isWallMaterial(blocks.getOrDefault((p.x, p.y + 1, p.z)))
+        if ewFlank or nsFlank or overheadWall:
+          return (true, p, path.len)
       for i in countdown(path.len - 1, 0):
         let p = path[i]
         for (dx, dz) in Cardinal:
           if isWallMaterial(blocks.getOrDefault((p.x + dx, p.y, p.z + dz))) or
               isWallMaterial(blocks.getOrDefault((p.x + dx, p.y + 1, p.z + dz))):
-            breach = p
-            return (true, breach, path.len)
+            return (true, p, path.len)
       return (true, path[path.len div 2], path.len)
     for (dx, dz) in Cardinal:
       let nx = cur.x + dx
@@ -163,16 +173,19 @@ proc findMobBreaches*(blocks: Table[BlockPos, string], x0, x1, y0, y1, z0, z1: i
   let walk = runMobBfs(blocks, light, x0, x1, y0, y1, z0, z1, center, 2, hull)
   if walk.reached:
     return BreachReport(breached: true, kind: bkWalk, breachPos: walk.breach,
+      hasTorch: blocks.getOrDefault(walk.breach) in ["torch", "wall_torch"],
       pathLen: walk.dist, wallBlocks: result.wallBlocks)
   let crawl = runMobBfs(blocks, light, x0, x1, y0, y1, z0, z1, center, 1, hull)
   if crawl.reached:
     return BreachReport(breached: true, kind: bkCrawl, breachPos: crawl.breach,
+      hasTorch: blocks.getOrDefault(crawl.breach) in ["torch", "wall_torch"],
       pathLen: crawl.dist, wallBlocks: result.wallBlocks)
 
 proc formatBreach*(r: BreachReport): string =
   if not r.breached: return ""
   let tag = if r.kind == bkCrawl: "1-block crawl mob breach" else: "mob breach"
-  &"{tag} at {r.breachPos.x},{r.breachPos.y},{r.breachPos.z} (path {r.pathLen} steps)"
+  let torchNote = if r.hasTorch: "torch, " else: ""
+  &"{tag} at {r.breachPos.x},{r.breachPos.y},{r.breachPos.z} ({torchNote}path {r.pathLen} steps)"
 
 proc isEnclosureBarrier(name: string): bool =
   ## Solid wall, roof, floor, window, fence, door, or gate that bounds an enclosed room (#85).

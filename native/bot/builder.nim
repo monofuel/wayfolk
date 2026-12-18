@@ -4,10 +4,10 @@
 ## automatically harvests nearby trees if short on wood, clears site, places layer by layer.
 
 import
-  std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_site, build_supplies, demolition, job_store, nav, perimeter_wall, types, visual_capture]
+  std/[algorithm, json, math, options, strformat, strutils, tables],
+  ./[blueprints, build_checks, build_site, build_supplies, demolition, job_store, nav, perimeter_wall, remodel, types, visual_capture]
 
-export demolition
+export demolition, remodel
 
 proc chooseOrigin(view: ActorView, explicitX, explicitY, explicitZ: Option[int],
     bp: Blueprint): BlockPos =
@@ -100,7 +100,7 @@ proc siteSurvey(task: BotTask, view: ActorView): BotQueryReq =
     minZ = o.z + min(0, ed.dz * 2)
     maxZ = o.z + bp.depth - 1 + max(0, ed.dz * 2)
     floorY = if view.nonOverworld: 0 else: -64
-    depth = if task.buildingKind == "fortress_wall": min(WallDepth,o.y-floorY) else: 1
+    depth = if task.buildingKind == "fortress_wall": min(WallDepth,o.y-floorY) else: 2
   BotQueryReq(kind:"region", payload: &"{minX},{o.y-depth},{minZ},{maxX},{o.y+bp.height-1},{maxZ}")
 
 proc readSite(reply: string, terrain: var Table[BlockPos,string]): bool =
@@ -141,6 +141,26 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     inc task.siteTileIdx
     if task.siteTileIdx >= 4:
       pickFlatClearSite(task, view)
+
+  of bsRemodelScan:
+    var surveyed: Table[BlockPos, string]
+    if kind != "region" or reply.startsWith("error:") or (reply.len > 0 and not readSite(reply, surveyed)):
+      task.stopBuild("Couldn't survey the existing building to remodel.")
+      return
+    let anchor = anchorCoords(task, view)
+    let planOpt = planRemodel(surveyed, anchor, task.woodPrefix)
+    if planOpt.isNone:
+      task.stopBuild(&"Couldn't find an existing building structure near {anchor.x},{anchor.y},{anchor.z} to remodel.")
+      return
+    let plan = planOpt.get()
+    task.origin = plan.origin
+    task.buildFacing = plan.facing
+    task.woodPrefix = plan.wood
+    task.blueprint = plan.blueprint
+    task.siteBlocks.clear()
+    task.restoring = true
+    task.buildPhase = bsCheckChests
+    task.status = &"planning in-place remodel at {plan.origin.x} {plan.origin.y} {plan.origin.z}"
 
   of bsCheckChests:
     if task.buildingKind in ["fortress_wall", "perimeter_wall"] and task.siteBlocks.len == 0:
@@ -235,18 +255,19 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.stopBuild("No safe bank with open casting water at this pier.")
       return
     let planCells = if task.buildPlan.len > 0: task.buildPlan else: task.blueprint.cells
-    for p,b in existing:
-      if p.x-task.origin.x in 0..<task.blueprint.width and
-          p.z-task.origin.z in 0..<task.blueprint.depth and p.y in task.origin.y-1..task.origin.y and
-          (b in ["rail","dirt_path","farmland"] or b.endsWith("_rail") or
-           b.endsWith("_slab") or b.endsWith("_stairs")):
-        var matches = false
-        for cell in planCells:
-          if cell.item == b and (cell.dx,cell.dy,cell.dz) ==
-              (p.x-task.origin.x,p.y-task.origin.y,p.z-task.origin.z): matches = true
-        if matches: continue
-        task.stopBuild(&"Keep {b} clear at {p.x},{p.y},{p.z}.")
-        return
+    if task.buildingKind != "remodel":
+      for p,b in existing:
+        if p.x-task.origin.x in 0..<task.blueprint.width and
+            p.z-task.origin.z in 0..<task.blueprint.depth and p.y in task.origin.y-1..task.origin.y and
+            (b in ["rail","dirt_path","farmland"] or b.endsWith("_rail") or
+             b.endsWith("_slab") or b.endsWith("_stairs")):
+          var matches = false
+          for cell in planCells:
+            if cell.item == b and (cell.dx,cell.dy,cell.dz) ==
+                (p.x-task.origin.x,p.y-task.origin.y,p.z-task.origin.z): matches = true
+          if matches: continue
+          task.stopBuild(&"Keep {b} clear at {p.x},{p.y},{p.z}.")
+          return
     task.clearCells.setLen(0)
     task.clearIdx = 0
     if task.buildingKind == "fortress_wall":
@@ -267,30 +288,31 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         if not matched:
           task.stopBuild("Wall support moved during gathering.")
           return
-    for cell in planCells:
-      if cell.dy <= 0 and cell.item != "torch":
-        let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
-        if existing.getOrDefault(p) == "torch":
-          task.clearCells.add p
-    for dy in 1 ..< task.blueprint.height:
-      for dx in 0 ..< task.blueprint.width:
-        for dz in 0 ..< task.blueprint.depth:
-          let p: BlockPos = (task.origin.x + dx, task.origin.y + dy, task.origin.z + dz)
-          let b = existing.getOrDefault(p)
-          if b != "" and not isReplaceable(b):
-            # Don't clear blocks that already match the blueprint cell.
-            var matches = false
-            for cell in planCells:
-              if cell.dx == dx and cell.dz == dz and
-                  (cell.dy == dy or (cell.item.endsWith("_door") and cell.dy+1 == dy)) and
-                  (cell.item == b or (cell.item == "torch" and b == "wall_torch")):
-                matches = true
-                break
-            if not matches:
-              if preserveSite(b):
-                task.stopBuild(&"Existing {b} at {p.x},{p.y},{p.z} conflicts with the plan.")
-                return
-              task.clearCells.add p
+    if task.buildingKind != "remodel":
+      for cell in planCells:
+        if cell.dy <= 0 and cell.item != "torch":
+          let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+          if existing.getOrDefault(p) == "torch":
+            task.clearCells.add p
+      for dy in 1 ..< task.blueprint.height:
+        for dx in 0 ..< task.blueprint.width:
+          for dz in 0 ..< task.blueprint.depth:
+            let p: BlockPos = (task.origin.x + dx, task.origin.y + dy, task.origin.z + dz)
+            let b = existing.getOrDefault(p)
+            if b != "" and not isReplaceable(b):
+              # Don't clear blocks that already match the blueprint cell.
+              var matches = false
+              for cell in planCells:
+                if cell.dx == dx and cell.dz == dz and
+                    (cell.dy == dy or (cell.item.endsWith("_door") and cell.dy+1 == dy)) and
+                    (cell.item == b or (cell.item == "torch" and b == "wall_torch")):
+                  matches = true
+                  break
+              if not matches:
+                if preserveSite(b):
+                  task.stopBuild(&"Existing {b} at {p.x},{p.y},{p.z} conflicts with the plan.")
+                  return
+                task.clearCells.add p
     # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
     for (adx, adz) in entranceApron(task.blueprint, task.buildFacing):
       for dy in 1 .. 3:
@@ -385,19 +407,32 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.ok = false
         task.message = &"I need {needNow} {item} to finish the {task.buildingKind} (only carrying {haveNow})—not starting a partial build."
         return
-    # Add a clean exterior entry step outside the doorway when the building floor (dy=0) sits above outside ground.
+    # #95: Access-first entry landing & stepped ramp outside the doorway BEFORE walls when
+    # the building floor (dy=0) sits 1..2 blocks above outside ground.
     if task.buildPlan.len == 0 and task.buildingKind != "nether_portal" and task.buildingKind != "pasture":
-      let ec = entranceCenter(task.blueprint, task.buildFacing)
+      var ec = entranceCenter(task.blueprint, task.buildFacing)
+      if task.buildingKind == "remodel":
+        for cell in task.blueprint.cells:
+          if cell.item.endsWith("_door"):
+            ec = (cell.dx, cell.dz)
+            break
       let ed = entranceDir(task.buildFacing)
       let stepPos: BlockPos = (task.origin.x + ec.dx + ed.dx, task.origin.y, task.origin.z + ec.dz + ed.dz)
       let belowStep = existing.getOrDefault((stepPos.x, stepPos.y - 1, stepPos.z))
+      let belowStep2 = existing.getOrDefault((stepPos.x, stepPos.y - 2, stepPos.z))
       let atStep = existing.getOrDefault(stepPos)
+      let step2Pos: BlockPos = (stepPos.x + ed.dx, task.origin.y - 1, stepPos.z + ed.dz)
+      let atStep2 = existing.getOrDefault(step2Pos)
+      let belowStep2Out = existing.getOrDefault((step2Pos.x, step2Pos.y - 1, step2Pos.z))
+      var stepMat = ""
+      let extraCobble = view.countCarried("cobblestone") - reqMap.getOrDefault("cobblestone")
+      let extraPlanks = view.countCarried(task.woodPrefix & "_planks") - reqMap.getOrDefault(task.woodPrefix & "_planks")
+      let extraDirt = view.countCarried("dirt") - reqMap.getOrDefault("dirt")
       if isReplaceable(atStep) and belowStep != "" and not isReplaceable(belowStep) and
           not belowStep.endsWith("_slab") and not isHazardFluid(belowStep):
-        var stepMat = ""
-        if view.countCarried("cobblestone") > reqMap.getOrDefault("cobblestone"): stepMat = "cobblestone"
-        elif view.countCarried(task.woodPrefix & "_planks") > reqMap.getOrDefault(task.woodPrefix & "_planks"):
-          stepMat = task.woodPrefix & "_planks"
+        if extraCobble > 0: stepMat = "cobblestone"
+        elif extraPlanks > 0: stepMat = task.woodPrefix & "_planks"
+        elif extraDirt > 0: stepMat = "dirt"
         if stepMat == "":
           for cell in task.blueprint.cells:
             if cell.item.endsWith("_door"):
@@ -406,6 +441,24 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         if stepMat != "":
           task.blueprint.cells.insert(BlueprintCell(
             dx: stepPos.x - task.origin.x, dy: 0, dz: stepPos.z - task.origin.z, item: stepMat
+          ), 0)
+      elif isReplaceable(atStep) and isReplaceable(belowStep) and
+          belowStep2 != "" and not isReplaceable(belowStep2) and not isHazardFluid(belowStep2) and
+          isReplaceable(atStep2) and belowStep2Out != "" and not isReplaceable(belowStep2Out) and not isHazardFluid(belowStep2Out):
+        # Floor sits 2 blocks above outside ground: place bottom-up 2-step entry ramp BEFORE walls.
+        if extraCobble >= 3: stepMat = "cobblestone"
+        elif extraDirt >= 3: stepMat = "dirt"
+        elif extraPlanks >= 3: stepMat = task.woodPrefix & "_planks"
+        if stepMat != "":
+          # Insert in bottom-up order (dy = -1 steps first, then dy = 0 top landing).
+          task.blueprint.cells.insert(BlueprintCell(
+            dx: stepPos.x - task.origin.x, dy: 0, dz: stepPos.z - task.origin.z, item: stepMat
+          ), 0)
+          task.blueprint.cells.insert(BlueprintCell(
+            dx: step2Pos.x - task.origin.x, dy: -1, dz: step2Pos.z - task.origin.z, item: stepMat
+          ), 0)
+          task.blueprint.cells.insert(BlueprintCell(
+            dx: stepPos.x - task.origin.x, dy: -1, dz: stepPos.z - task.origin.z, item: stepMat
           ), 0)
     task.placeIdx = 0
     task.placedCount = 0
@@ -436,11 +489,32 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     else:
       inc task.placeRetries
       if task.placeRetries >= 3:
+        if task.scaffoldCells.len > 0:
+          task.scaffoldCells.sort(proc(a, b: BlockPos): int = cmp(b.y, a.y))
+          task.buildPhase = bsScaffoldCleanWalk
+          task.status = &"removing temporary roof scaffold for {task.buildingKind}"
+          return
         task.beginReview()
         return
       else:
         # Force a closer reposition instead of retrying from an out-of-reach spot.
         task.nav.radius = 0
+    task.buildPhase = bsPlaceWalk
+
+  of bsScaffoldPlace:
+    var ok = false
+    try:
+      let doc = parseJson(reply)
+      ok = doc{"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok:
+      if task.scaffoldTarget notin task.scaffoldCells:
+        task.scaffoldCells.add task.scaffoldTarget
+      task.placeRetries = 0
+      task.nav.radius = 0
+    else:
+      inc task.placeRetries
     task.buildPhase = bsPlaceWalk
 
   of bsVerifyBuild:
@@ -515,8 +589,12 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if stepNav(view, task.nav, input, outQuery):
       task.siteTileIdx = 0
       task.siteBlocks.clear()
-      task.buildPhase = bsPickSite
-      task.status = &"picking a flat clear spot for {task.buildingKind}"
+      if task.buildingKind == "remodel":
+        task.buildPhase = bsRemodelScan
+        task.status = "inspecting existing building to remodel in place"
+      else:
+        task.buildPhase = bsPickSite
+        task.status = &"picking a flat clear spot for {task.buildingKind}"
     elif task.nav.failed:
       let anchor = anchorCoords(task, view)
       if dist2(view.x, view.z, anchor.x.float64 + 0.5, anchor.z.float64 + 0.5) > 10.0:
@@ -524,8 +602,17 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       else:
         task.siteTileIdx = 0
         task.siteBlocks.clear()
-        task.buildPhase = bsPickSite
-        task.status = &"picking a flat clear spot for {task.buildingKind}"
+        if task.buildingKind == "remodel":
+          task.buildPhase = bsRemodelScan
+          task.status = "inspecting existing building to remodel in place"
+        else:
+          task.buildPhase = bsPickSite
+          task.status = &"picking a flat clear spot for {task.buildingKind}"
+
+  of bsRemodelScan:
+    let (ax, ay, az) = anchorCoords(task, view)
+    let box = &"{ax - 7},{ay - 2},{az - 7},{ax + 7},{ay + 7},{az + 7}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsCheckSiteReach:
     let
@@ -732,6 +819,11 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     # Check the actual lower layer before continuing past a failed placement.
     if task.placeIdx >= task.blueprint.cells.len or
         view.countCarried(task.blueprint.cells[task.placeIdx].item) == 0:
+      if task.scaffoldCells.len > 0:
+        task.scaffoldCells.sort(proc(a, b: BlockPos): int = cmp(b.y, a.y))
+        task.buildPhase = bsScaffoldCleanWalk
+        task.status = &"removing temporary roof scaffold for {task.buildingKind}"
+        return
       task.beginReview()
       return
     let cell = task.blueprint.cells[task.placeIdx]
@@ -749,11 +841,70 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let mustStepOut = insideFootprint and
       (cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate")) and
       task.blueprint.depth >= 5
+    # Before installing the door (leaving the interior), always clean up any temporary interior scaffold first!
+    if (cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate")) and task.scaffoldCells.len > 0:
+      task.scaffoldCells.sort(proc(a, b: BlockPos): int = cmp(b.y, a.y))
+      task.buildPhase = bsScaffoldCleanWalk
+      task.status = &"removing temporary roof scaffold before placing door"
+      return
     if dist <= 4.1 and not feetInside and not mustStepOut:
       task.chopTicks = 0
       task.buildPhase = bsPlaceBlock
       return
     var stand = standingSpotFor(task.origin, task.blueprint, cell, task.buildFacing)
+    # #95: If a high roof/peak cell (dy >= 4) exceeds ground-floor arm reach from stand,
+    # build a 1-to-2-block temporary dirt scaffold inside the room (step-up + pillar) so the bot
+    # climbs up, places every elevated roof cell cleanly, and removes all scaffold blocks afterward.
+    let floorEyeDist = dist3(stand.x, float64(task.origin.y + 1) + EyeHeight, stand.z, wx, wy, wz)
+    let needsElevation = cell.dy >= 4 and (floorEyeDist > 4.0 or wy - (float64(task.origin.y + 1) + EyeHeight) > 3.55)
+    if needsElevation and task.blueprint.width >= 3 and task.blueprint.depth >= 3:
+      var bestScTop = none(BlockPos)
+      for sc in task.scaffoldCells:
+        let dFromTop = dist3(sc.x.float64 + 0.5, float64(sc.y + 1) + EyeHeight, sc.z.float64 + 0.5, wx, wy, wz)
+        if dFromTop <= 4.05:
+          if bestScTop.isNone or sc.y > bestScTop.get().y:
+            bestScTop = some(sc)
+      if bestScTop.isSome:
+        let topSc = bestScTop.get()
+        stand = (topSc.x.float64 + 0.5, float64(topSc.y + 1), topSc.z.float64 + 0.5)
+      elif view.countCarried("dirt") > 0:
+        # Pick an open interior column near the target cell (never colliding with dy=1..2 blueprint cells).
+        let scX = clamp(task.origin.x + cell.dx, task.origin.x + 1, task.origin.x + task.blueprint.width - 2)
+        let scZ = clamp(task.origin.z + cell.dz, task.origin.z + 1, task.origin.z + task.blueprint.depth - 2)
+        var nextSc = none(BlockPos)
+        let p1: BlockPos = (scX, task.origin.y + 1, scZ)
+        let p2: BlockPos = (scX, task.origin.y + 2, scZ)
+        let needY2 = wy - (float64(task.origin.y + 2) + EyeHeight) > 3.55
+        if p1 notin task.scaffoldCells:
+          nextSc = some(p1)
+        elif needY2:
+          # Place an adjacent 1-high step-up block before stacking y+2 so the bot walks straight up!
+          var stepUp = (scX, task.origin.y + 1, scZ)
+          for (sdx, sdz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+            let cx = scX + sdx
+            let cz = scZ + sdz
+            if cx in (task.origin.x + 1)..(task.origin.x + task.blueprint.width - 2) and
+                cz in (task.origin.z + 1)..(task.origin.z + task.blueprint.depth - 2):
+              stepUp = (cx, task.origin.y + 1, cz)
+              break
+          if stepUp != p1 and stepUp notin task.scaffoldCells:
+            nextSc = some(stepUp)
+          elif p2 notin task.scaffoldCells:
+            nextSc = some(p2)
+        if nextSc.isSome:
+          let sp = nextSc.get()
+          let sdist = dist3(view.x, view.y + EyeHeight, view.z, sp.x.float64 + 0.5, sp.y.float64 + 0.5, sp.z.float64 + 0.5)
+          let onSp = abs(view.x - (sp.x.float64 + 0.5)) < 0.75 and abs(view.z - (sp.z.float64 + 0.5)) < 0.75 and
+            view.y <= sp.y.float64 + 0.9 and view.y + 1.8 >= sp.y.float64 - 0.1
+          if sdist <= 4.1 and not onSp:
+            task.scaffoldTarget = sp
+            task.buildPhase = bsScaffoldPlace
+            return
+          # Step slightly aside from sp so we can place the scaffold cleanly.
+          var sideX = sp.x.float64 + 0.5
+          var sideZ = sp.z.float64 + 0.5
+          if sp.x > task.origin.x + 1: sideX -= 1.5 else: sideX += 1.5
+          stand = (sideX, float64(task.origin.y + 1), sideZ)
     if feetInside and dist2(stand.x, stand.z, wx, wz) < 1.25:
       # Never clamp back onto a corner block's own center; step inward toward the building center.
       let cx = task.origin.x.float64 + task.blueprint.width.float64 * 0.5
@@ -834,6 +985,54 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     aimAt(view, tx.float64 + 0.5, ty.float64 + 0.5, tz.float64 + 0.5, input)
     let req = %*{"action": "placeBlock", "x": tx, "y": ty, "z": tz, "item": cell.item, "facing": cell.facing}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of bsScaffoldPlace:
+    let sp = task.scaffoldTarget
+    aimAt(view, sp.x.float64 + 0.5, sp.y.float64 + 0.5, sp.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": sp.x, "y": sp.y, "z": sp.z, "item": "dirt"}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of bsScaffoldCleanWalk:
+    if task.scaffoldCells.len == 0:
+      if task.placeIdx < task.blueprint.cells.len:
+        task.buildPhase = bsPlaceWalk
+      else:
+        task.beginReview()
+      return
+    let sc = task.scaffoldCells[0]
+    let d = dist3(view.x, view.y + EyeHeight, view.z, sc.x.float64 + 0.5, sc.y.float64 + 0.5, sc.z.float64 + 0.5)
+    let standingOnTop = abs(view.x - (sc.x.float64 + 0.5)) < 0.7 and abs(view.z - (sc.z.float64 + 0.5)) < 0.7 and
+      view.y >= sc.y.float64 + 0.8
+    if d <= 4.1 and not standingOnTop:
+      task.chopTicks = 0
+      task.buildPhase = bsScaffoldCleanMine
+      return
+    var gx = sc.x.float64 + 0.5
+    var gz = sc.z.float64 + 0.5
+    if standingOnTop:
+      if sc.x > task.origin.x + 1: gx -= 1.5 else: gx += 1.5
+    if dist2(task.nav.targetX, task.nav.targetZ, gx, gz) > 0.5 or task.nav.radius == 0:
+      task.nav = initNav(gx, float64(task.origin.y + 1), gz, 1.4)
+    if stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      task.chopTicks = 0
+      task.buildPhase = bsScaffoldCleanMine
+
+  of bsScaffoldCleanMine:
+    if task.scaffoldCells.len == 0:
+      task.buildPhase = bsScaffoldCleanWalk
+      return
+    let sc = task.scaffoldCells[0]
+    let shovel = view.findBestShovel()
+    if shovel >= 0 and shovel < 9 and view.selectedSlot != shovel:
+      input.selectSlot = shovel.int8
+    aimAt(view, sc.x.float64 + 0.5, sc.y.float64 + 0.5, sc.z.float64 + 0.5, input)
+    inc task.chopTicks
+    if view.hasLook and view.look == sc and not isReplaceable(view.lookBlock):
+      input.mine = true
+    if task.chopTicks > 45 or (task.chopTicks > 6 and (not view.hasLook or view.look != sc or isReplaceable(view.lookBlock))):
+      task.scaffoldCells.delete(0)
+      task.nav.radius = 0
+      task.buildPhase = bsScaffoldCleanWalk
 
   of bsVerifyBuild: outQuery = some(task.reviewQuery())
   of bsOpenEntry, bsCloseEntry:

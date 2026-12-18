@@ -7,25 +7,40 @@ import
 
 const BuildingDepth = 10
 
+proc jsonInt(v: JsonNode, res: var int): bool =
+  ## Accept both JInt and whole-number JFloat (from Lua 5.3 memory.set tables).
+  if v.isNil: return false
+  if v.kind == JInt:
+    res = v.getInt()
+    return true
+  if v.kind == JFloat:
+    let f = v.getFloat()
+    if f == float64(int(f)):
+      res = int(f)
+      return true
+  false
+
 proc observedHull*(folk: Folk): Option[BaseHull] =
   ## Read the last protected surface extent without assuming unloaded land is empty.
   if folk.memory.isNil: return
   let h = folk.memory{"basePlan","hull"}
   if h.isNil or h.kind != JArray or h.len != 4: return
-  for v in h:
-    if v.kind != JInt: return
-  some(BaseHull(minX:h[0].getInt,minZ:h[1].getInt,maxX:h[2].getInt,maxZ:h[3].getInt))
+  var vals: array[4, int]
+  for i in 0..3:
+    if not jsonInt(h[i], vals[i]): return
+  some(BaseHull(minX: vals[0], minZ: vals[1], maxX: vals[2], maxZ: vals[3]))
 
 proc observedExactHull*(folk: Folk): Option[BaseHull] =
   ## Read the unpadded physical settlement extent (never the +BuildingDepth mine excavation buffer).
   if folk.memory.isNil: return
   let dh = folk.memory{"basePlan","doorHull"}
   if not dh.isNil and dh.kind == JArray and dh.len == 4:
+    var vals: array[4, int]
     var ok = true
-    for v in dh:
-      if v.kind != JInt: ok = false
+    for i in 0..3:
+      if not jsonInt(dh[i], vals[i]): ok = false
     if ok:
-      return some(BaseHull(minX:dh[0].getInt,minZ:dh[1].getInt,maxX:dh[2].getInt,maxZ:dh[3].getInt))
+      return some(BaseHull(minX: vals[0], minZ: vals[1], maxX: vals[2], maxZ: vals[3]))
   let padded = folk.observedHull
   if padded.isNone: return
   let h = padded.get()
