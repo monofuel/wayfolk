@@ -47,6 +47,7 @@ local ACTIONS = {
   party_point = "Act on the exact block the player is currently pointing at (set name to 'dig', 'torch', or 'place', and optional items[1].item for block to place), then stay in party.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are (pauses idle chores until resumed).",
+  crouch = "Actually crouch/sneak in-game for a few seconds (set count to seconds, default 5; set count=0 to stand up). Never claim to crouch or perform a physical pose without calling this tool.",
   relax_idle = "Control autonomous idle behavior (fishing, tending crops, caring for livestock, tidying base, or resting based on memories and base stock). Set name to 'off' to pause idle chores, 'on' to resume, or 'now' to pick an idle activity immediately.",
   cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
   choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
@@ -1688,8 +1689,15 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
   local idleCfg = getIdleCfg()
   local refSurfY = (type(idleCfg.home) == "table" and idleCfg.home.y) or 64
-  if (not me.nonOverworld) and (me.y or refSurfY) < refSurfY - 4 and (me.y or 0) > -55 then
-    phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
+  if not me.nonOverworld then
+    if (me.y or refSurfY) < refSurfY - 4 and (me.y or 0) > -55 then
+      phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
+    else
+      phys[#phys + 1] = "ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)"
+    end
+  end
+  if task and task.active and task.kind == "tkCrouch" then
+    phys[#phys + 1] = "CURRENTLY CROUCHING/SNEAKING"
   end
   local wornList = {}
   for _, slotKey in ipairs({ "head", "chest", "legs", "feet", "offhand" }) do
@@ -1703,7 +1711,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   end
   local wornLine = (#wornList > 0) and (" Worn/equipped gear: " .. table.concat(wornList, ", ") .. ".") or " Worn/equipped gear: none."
   local physLine = string.format(" Physical status: health=%.0f/20%s.%s",
-    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or ", ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)", wornLine)
+    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or "", wornLine)
   local speakerLine = ""
   if p then
     local sdx, sdy, sdz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
@@ -1727,22 +1735,37 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     end
   end
   local builtSummary = ""
+  local seenBuilt = {}
+  local bnames = {}
+  local function addBuilt(bk)
+    local label = (bk == "farm" or bk == "farm_9x9") and "9x9 irrigated crop farm" or tostring(bk)
+    if not seenBuilt[label] then
+      seenBuilt[label] = true
+      bnames[#bnames + 1] = label
+    end
+  end
   if type(idleCfg.built) == "table" then
-    local bnames = {}
     for bk, bv in pairs(idleCfg.built) do
-      if bv then
-        bnames[#bnames + 1] = (bk == "farm") and "9x9 irrigated crop farm" or tostring(bk)
-      end
+      if bv then addBuilt(bk) end
     end
-    table.sort(bnames)
-    if #bnames > 0 then
-      builtSummary = " Base structures already built at home: " .. table.concat(bnames, ", ") .. "."
+  end
+  local chatMilestones = memory.get("base_milestones")
+  if type(chatMilestones) == "table" then
+    for bk, bv in pairs(chatMilestones) do
+      if bv then addBuilt(bk) end
     end
+  end
+  table.sort(bnames)
+  if #bnames > 0 then
+    builtSummary = " Base structures already built at home: " .. table.concat(bnames, ", ") .. "."
+  end
+  if type(idleCfg.home) == "table" and idleCfg.home.x and idleCfg.home.y and idleCfg.home.z then
+    builtSummary = string.format(" Base home: (%d, %d, %d).", math.floor(idleCfg.home.x), math.floor(idleCfg.home.y), math.floor(idleCfg.home.z)) .. builtSummary
   end
   lmSummary = builtSummary .. lmSummary
   local hint = string.format(
     "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s). Idle mood: %s.%s%s " ..
-    "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). " ..
+    "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). Never claim you crouched, sneaked, jumped, waved, or performed any physical pose unless you actually called the real tool (e.g., crouch). " ..
     "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
     "If %s asks about Minecraft PC or Vivecraft VR controls (or Wayfolk voice controls), call lookup_minecraft_fact('VR controls') or lookup_minecraft_fact('flatscreen controls') so you give accurate bindings. " ..
     "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
@@ -2210,6 +2233,16 @@ function on_agent_action(turnKey, choice, args)
       say("On my way.")
     else
       say("I can't see you nearby right now.")
+    end
+  elseif choice == "crouch" then
+    local secs = tonumber(args.count)
+    if secs == nil then secs = 5 end
+    local ticks = (secs <= 0) and 0 or math.floor(secs * 20)
+    bot.crouch(ticks)
+    if ticks <= 0 then
+      say("Standing back up.")
+    else
+      say("Crouching now.")
     end
   elseif choice == "stay" then
     bot.stop()

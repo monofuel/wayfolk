@@ -144,6 +144,28 @@ proc startChestTransfer*(task: var BotTask, view: ActorView, pos: BlockPos,
     replyRecipient: recipient
   )
 
+proc startCrouch*(task: var BotTask, view: ActorView, ticks = 100, recipient = "") =
+  ## Actually hold sneak/crouch in-game for `ticks` ticks (0 stands up immediately) (#62).
+  if ticks <= 0:
+    task = BotTask(
+      kind: tkNone,
+      status: "idle",
+      startedTick: view.tick,
+      finished: true,
+      ok: true,
+      message: "Stood up.",
+      replyRecipient: recipient
+    )
+    return
+  let dur = clamp(ticks, 20, 600)
+  task = BotTask(
+    kind: tkCrouch,
+    status: "crouching",
+    startedTick: view.tick,
+    deadlineTick: view.tick + dur.int64,
+    replyRecipient: recipient
+  )
+
 proc startHarvest*(task: var BotTask, view: ActorView, count = 8, species = "", chestHint = "", recipient = "") =
   ## Start the survival tree-harvesting skill.
   startForestry(task, view, count, species, chestHint, recipient)
@@ -165,7 +187,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     return
 
   case task.kind
-  of tkNone: discard
+  of tkNone, tkCrouch: discard
   of tkGoto, tkFollow, tkMine:
     if kind == "path": applyPathReply(task.nav, reply, view.tick)
     elif kind == "region" and task.kind == tkGoto: task.acceptAscent(reply)
@@ -691,6 +713,12 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepDwarvenHall(task, view, input, outQuery)
   of tkSalvageDrops:
     stepSalvageDrops(task, view, input, outQuery, itemIds)
+  of tkCrouch:
+    input.sneak = true
+    if view.tick >= task.deadlineTick:
+      task.finished = true
+      task.ok = true
+      task.message = "Finished crouching."
 
 proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, recipient = ""): tuple[ok: bool, message: string] =
   ## Start any unified Nim bot action from a JSON command (shared by Remote HTTP, LLM tools, and Lua).
@@ -945,6 +973,11 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "escape_pit":
       startEscapePit(task, view, recipient)
       return (true, task.status)
+    of "crouch", "sneak":
+      let secs = doc{"count"}.getInt(5)
+      let ticks = if secs <= 0: 0 else: secs * 20
+      startCrouch(task, view, ticks, recipient)
+      return (true, if task.finished: task.message else: task.status)
     of "party_point":
       let leader = doc{"leader"}.getStr(doc{"player"}.getStr())
       let verb = doc{"verb"}.getStr(doc{"name"}.getStr("dig")).strip().toLowerAscii()

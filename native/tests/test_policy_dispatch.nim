@@ -74,13 +74,21 @@ llm = {
   decide = function(...) rec("llm.decide", ...) end,
   reply = function(...) rec("llm.reply", ...) end
 }
+ownership = {
+  authority = function() return "owner" end,
+  owner = function() return "Monofuel" end,
+  change = function() return true, "" end
+}
 
 bot = {
   task = function() return { active = false, kind = "tkNone", status = "idle", ok = false, suspended = false } end,
+  jobs = function() return {} end,
+  queued = function() return {} end,
   queue = function(payload, label) rec("queue", payload, label) end,
   count = function(item) return 0 end,
   goto_pos = function(...) rec("goto_pos", ...) end,
   stop = function() rec("stop") end,
+  crouch = function(ticks) rec("crouch", ticks) end,
   defend = function() rec("defend") end,
   salvage_drops = function() rec("salvage_drops") end,
   recover_death = function() rec("recover_death") end,
@@ -580,6 +588,50 @@ do
   players = oldPlayers
   memory.set("base_milestones", nil)
   memory.set("rejected_sites", nil)
+end
+do
+  -- #62 crouch action, #74 worn armor/offhand, #78 base_milestones + home, #80 surface status even in water.
+  local capturedHint = ""
+  local oldAgentTurn = agentTurn
+  agentTurn = function(agentKey, intentKey, hint, actions)
+    capturedHint = tostring(hint or "")
+    return true
+  end
+  memory.set("idle", { enabled = true, home = { x = 0, y = 71, z = 10 } })
+  memory.set("base_milestones", { farm_9x9 = true, stone_storage_hall = true, large_house = true })
+  on_query(999, {
+    health = 20, food = 20,
+    equipment = {
+      head = { item = "minecraft:iron_helmet" },
+      chest = { item = "minecraft:iron_chestplate" },
+      legs = { item = "minecraft:iron_leggings" },
+      feet = { item = "minecraft:iron_boots" },
+      offhand = { item = "minecraft:shield" }
+    }
+  })
+  local oldY, oldWater = me.y, me.inWater
+  me.y, me.inWater = 71, true
+  on_chat(7, "Monofuel", "How is the farm and your armor?", "turn-chat-1", "Monofuel", "Monofuel")
+  assert(capturedHint:find("head=iron_helmet", 1, true), "#74 missing helmet: " .. capturedHint)
+  assert(capturedHint:find("offhand=shield", 1, true), "#74 missing offhand: " .. capturedHint)
+  assert(capturedHint:find("9x9 irrigated crop farm", 1, true), "#78 missing farm milestone: " .. capturedHint)
+  assert(capturedHint:find("stone_storage_hall", 1, true), "#78 missing storage hall: " .. capturedHint)
+  assert(capturedHint:find("Base home: (0, 71, 10)", 1, true), "#78 missing home coords: " .. capturedHint)
+  assert(capturedHint:find("ABOVE GROUND on the surface", 1, true), "#80 missing surface note while inWater: " .. capturedHint)
+  assert(capturedHint:find("Never claim you crouched", 1, true), "#62 missing honest-pose rule: " .. capturedHint)
+  me.y, me.inWater = 20, false
+  on_chat(7, "Monofuel", "Where are you?", "turn-chat-2", "Monofuel", "Monofuel")
+  assert(capturedHint:find("UNDERGROUND / IN A CAVE", 1, true), "#80 missing underground note: " .. capturedHint)
+  me.y, me.inWater = oldY, oldWater
+  agentTurn = oldAgentTurn
+  memory.set("base_milestones", nil)
+  _TEST_CLEAR()
+  on_agent_action("turn-test", "crouch", { count = 4 })
+  local sawCrouch = false
+  for _, e in ipairs(_TEST_RECORDED) do
+    if e.fn == "crouch" and e.args[1] == 80 then sawCrouch = true end
+  end
+  assert(sawCrouch, "#62 crouch must call bot.crouch(80)")
 end
 memory.set("idle",nil)
 _TEST_CLEAR()

@@ -69,6 +69,9 @@ proc saveFarmBed*(folk: Folk, center: BlockPos) =
 
 proc loadMinePlan*(folk: Folk) =
   ## Restore the protected surface and last observed exit without trusting it as a clear path.
+  if folk.task.kind == tkTidyBase and not folk.lastView.nonOverworld and folk.task.mineHull.isNone:
+    folk.task.mineHull = folk.observedHull
+    return
   if folk.task.kind notin {tkMineResource,tkEscapePit} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
   folk.task.minePlanLoaded = true
   folk.task.mineHull = folk.observedHull

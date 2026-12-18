@@ -7,7 +7,7 @@ type
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
     tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
     tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase, tkEscapePit,
-    tkPlaceSign, tkLayRails, tkDwarvenHall, tkSalvageDrops
+    tkPlaceSign, tkLayRails, tkDwarvenHall, tkSalvageDrops, tkCrouch
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward

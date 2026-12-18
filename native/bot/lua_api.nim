@@ -745,10 +745,19 @@ proc luaBotRunAction(L: PState): cint {.cdecl.} =
   L.pushstring(msg)
   2
 
+proc luaBotCrouch(L: PState): cint {.cdecl.} =
+  ## bot.crouch([ticks]) -> actually crouch/sneak in-game for `ticks` (default 100 = 5s; 0 stands up) (#62).
+  let ticks = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 100
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startCrouch(cur.task, cur.lastView, ticks, recip)
+  L.pushbool(true)
+  1
+
 proc registerBotApi*(L: PState) =
   ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
   L.createtable(0, 22)
   L.setFn("stop", luaBotStop)
+  L.setFn("crouch", luaBotCrouch)
   L.setFn("goto_pos", luaBotGoto)
   L.setFn("follow", luaBotFollow)
   L.setFn("harvest_trees", luaBotHarvestTrees)

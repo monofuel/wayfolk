@@ -91,9 +91,11 @@ proc captureYardVolume*(blocks: Table[BlockPos, string], light: Table[BlockPos, 
       minX = min(minX, p.x); maxX = max(maxX, p.x)
       minY = min(minY, p.y); maxY = max(maxY, p.y)
       minZ = min(minZ, p.z); maxZ = max(maxZ, p.z)
-    ax = (minX + maxX) div 2
-    ay = (minY + maxY) div 2
-    az = (minZ + maxZ) div 2
+    # Center on the full bounding box when all cells fit within 16x16x16; otherwise anchor on cells[0]
+    # so the primary finding is never clipped outside the bounded audit volume (#127).
+    ax = if maxX - minX + 5 <= MaxVisualSide: (minX + maxX) div 2 else: cells[0].x
+    ay = if maxY - minY + 6 <= MaxVisualSide: (minY + maxY) div 2 else: cells[0].y
+    az = if maxZ - minZ + 5 <= MaxVisualSide: (minZ + maxZ) div 2 else: cells[0].z
     minX -= 2; maxX += 2
     minY -= 2; maxY += 3
     minZ -= 2; maxZ += 2

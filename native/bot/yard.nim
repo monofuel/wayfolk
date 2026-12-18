@@ -219,6 +219,8 @@ proc yardScan*(task: BotTask): BotQueryReq =
 proc auditRemnants*(task: var BotTask) =
   ## Report suspended masonry and partial portal bars. Never infer permission to mine.
   var faults: seq[string]
+  var faultPts: seq[BlockPos]
+  var primaryPts: seq[BlockPos]
   template empty(p: BlockPos): bool =
     task.tidyLight.hasKey(p) and task.tidyBlocks.getOrDefault(p) in ["","air","snow"]
   const masonry = ["cobblestone", "cobbled_deepslate", "stone_bricks", "stone"]
@@ -236,11 +238,14 @@ proc auditRemnants*(task: var BotTask) =
           openTop and empty((q.x,q.y+1,q.z)) and
           empty((p.x,p.y+4,p.z)) and empty((q.x,q.y+4,q.z)):
         faults.add &"possible partial portal at {p.x},{p.y},{p.z}"
+        faultPts.add p
         break
     if openTop and neighbors == 0:
       faults.add &"floating {name} at {p.x},{p.y},{p.z}"
+      faultPts.add p
     elif openTop and name == "cobblestone" and neighbors == 1 and empty((p.x,p.y-2,p.z)):
       faults.add &"overhanging {name} at {p.x},{p.y},{p.z}"
+      faultPts.add p
   for p, _ in task.tidyLight:
     if p in masonryHoles or not empty(p) or not empty((p.x,p.y+1,p.z)) or not empty((p.x,p.y-1,p.z)): continue
     var rim = 0
@@ -249,6 +254,7 @@ proc auditRemnants*(task: var BotTask) =
     if rim >= 3:
       masonryHoles.incl p
       faults.add &"masonry hole at {p.x},{p.y},{p.z}"
+      faultPts.add p
   let track = task.railAudit()
   if track.len > 0: faults.add track
   if task.buildingKind == "breach":
@@ -257,12 +263,15 @@ proc auditRemnants*(task: var BotTask) =
       r = task.tidyRadius
       rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 4, c.y + 4, c.z - r, c.z + r, c)
       msg = rep.formatBreach()
-    if msg.len > 0: faults.add msg
+    if msg.len > 0:
+      faults.add msg
+      primaryPts.add rep.breachPos
     if task.mineHull.isSome:
       let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(), @[], c.y - 1)
       if obsolete.len > 0:
         let p = obsolete[0]
         faults.add &"obsolete interior wall ({obsolete.len} cols) at {p.x},{p.y},{p.z}"
+        primaryPts.add p
   if task.buildingKind == "reclaim":
     if task.railCells.len == 0:
       task.finished = true
@@ -282,7 +291,10 @@ proc auditRemnants*(task: var BotTask) =
     task.status = &"replacing powered corner at {task.targetPos}"
     return
   faults.sort()
-  task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, @[], task.startedTick)
+  let auditAnchors = primaryPts & faultPts
+  if auditAnchors.len > 0:
+    task.tidyCenter = (auditAnchors[0].x, auditAnchors[0].y + 1, auditAnchors[0].z)
+  task.visualBefore = captureYardVolume(task.tidyBlocks, task.tidyLight, task.tidyCenter, auditAnchors, task.startedTick)
   task.visualAfter = task.visualBefore
   task.visualLabel = if task.buildingKind.len > 0: task.buildingKind else: "audit"
   task.finished = true

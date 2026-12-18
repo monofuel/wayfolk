@@ -130,3 +130,40 @@ block buildAndYardAutomaticCapture:
   buildTask.entryReply("1,72,1,12;1,71,0,10")
   doAssert not buildTask.finished and buildTask.buildPhase == bsStreet
   doAssert buildTask.visualAfter.light[(1, 72, 1)] == 12
+
+block breachAuditAnchorsOnActualFindings:
+  # #127: Repro of T142123 breach audit bug — tidyCenter at (-23,71,54) inside a walled perimeter
+  # with the only mob breach at (-13,70,54) and a masonry hole at (-15,70,57) (10 blocks east).
+  # Automatic visualBefore/visualAfter MUST anchor on the actual reported findings so BOTH
+  # (-13,70,54) and (-15,70,57) lie strictly inside the bounded <=16x16x16 audit volume.
+  var task = BotTask(kind: tkTidyBase, buildingKind: "breach", tidyCenter: (-23, 71, 54), tidyRadius: 12)
+  for x in -35.. -11:
+    for z in 42..66:
+      task.tidyBlocks[(x, 69, z)] = "grass_block"
+      for y in 69..72: task.tidyLight[(x, y, z)] = 12
+  # Enclose (-26..-13, 50..56) with a solid 3-high wall leaving a single breach gap at (-13, 70..71, 54).
+  for x in -26.. -13:
+    for dy in 0..2:
+      task.tidyBlocks[(x, 70 + dy, 50)] = "cobblestone"
+      task.tidyBlocks[(x, 70 + dy, 56)] = "cobblestone"
+  for z in 50..56:
+    for dy in 0..2:
+      task.tidyBlocks[(-26, 70 + dy, z)] = "cobblestone"
+      if z != 54:
+        task.tidyBlocks[(-13, 70 + dy, z)] = "cobblestone"
+  # Also place a masonry hole at (-15, 70, 57) surrounded on 3 sides by cobblestone.
+  task.tidyBlocks[(-16, 70, 57)] = "cobblestone"
+  task.tidyBlocks[(-14, 70, 57)] = "cobblestone"
+  task.tidyBlocks[(-15, 70, 56)] = "cobblestone"
+  task.tidyBlocks.del((-15, 69, 57))
+  task.auditRemnants()
+  doAssert task.finished and not task.ok
+  doAssert "mob breach at -13,70,54" in task.message, "msg=" & task.message
+  doAssert "masonry hole at -15,70,57" in task.message, "msg=" & task.message
+  let v = task.visualBefore
+  doAssert v.valid
+  doAssert v.x2 - v.x1 + 1 <= 16 and v.y2 - v.y1 + 1 <= 16 and v.z2 - v.z1 + 1 <= 16
+  doAssert -13 in v.x1..v.x2 and 70 in v.y1..v.y2 and 54 in v.z1..v.z2,
+    &"breach (-13,70,54) excluded from audit bounds X={v.x1}..{v.x2} Y={v.y1}..{v.y2} Z={v.z1}..{v.z2}"
+  doAssert -15 in v.x1..v.x2 and 70 in v.y1..v.y2 and 57 in v.z1..v.z2,
+    &"hole (-15,70,57) excluded from audit bounds X={v.x1}..{v.x2} Y={v.y1}..{v.y2} Z={v.z1}..{v.z2}"

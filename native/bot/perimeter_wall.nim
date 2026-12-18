@@ -212,6 +212,18 @@ proc findObsoleteInteriorWalls*(blocks: Table[BlockPos, string], hull: BaseHull,
         nearBuilding = true
         break
     if nearBuilding: continue
+    # Never flag wall columns directly adjacent to wooden building shells, animal pens, storage chests, or signs (#88).
+    var touchesProtected = false
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+      for dy in -1..1:
+        let adj = blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz), "")
+        if adj.endsWith("_planks") or adj.endsWith("_log") or adj.endsWith("_fence") or
+            adj.endsWith("_fence_gate") or adj.endsWith("_sign") or
+            adj in ["chest", "trapped_chest", "barrel", "furnace", "crafting_table", "bookshelf", "enchanting_table"]:
+          touchesProtected = true
+          break
+      if touchesProtected: break
+    if touchesProtected: continue
     # Must look like a 1-thick linear wall (masonry along one axis, air/fence/door on both sides of perpendicular axis).
     let
       nM = wallMasonry(blocks.getOrDefault((p.x, p.y, p.z - 1), ""))

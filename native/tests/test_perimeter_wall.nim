@@ -1,8 +1,8 @@
 ## Unit tests for hull-driven terrain-conforming perimeter walls (#88, #112, #113, #98).
 
 import
-  std/tables,
-  bot/[breach_audit, perimeter_wall, types]
+  std/[options, tables],
+  bot/[breach_audit, perimeter_wall, runner, types]
 
 block hullMargin:
   let anchors: seq[BlockPos] = @[(0, 71, 0), (-28, 71, 53), (18, 71, -12), (10, 71, 48)]
@@ -73,3 +73,27 @@ block obsoleteInteriorWallDetection:
   doAssert obsolete.len > 0 and obsolete[0].z == 29
   for p in obsolete:
     doAssert p.z == 29, "only obsolete interior wall should be flagged"
+  # Columns touching wooden buildings, fences, chests, or signs must never be flagged as obsolete (#88).
+  world[(-15, 71, 28)] = "spruce_planks"
+  world[(-14, 71, 30)] = "chest"
+  world[(-13, 71, 30)] = "spruce_fence"
+  let guarded = findObsoleteInteriorWalls(world, hull, @[(5, 71, 40)], 70)
+  for p in guarded:
+    doAssert p.x notin [-15, -14, -13], "column adjacent to building/chest/fence must be preserved: " & $p
+
+block crouchActionHoldsSneak:
+  # #62: tkCrouch must hold input.sneak = true until deadline and stand up cleanly when count=0.
+  var t: BotTask
+  var v = ActorView(tick: 100)
+  var inp: ActorInput
+  var q: Option[BotQueryReq]
+  startCrouch(t, v, 40)
+  doAssert t.kind == tkCrouch and not t.finished
+  stepTask(t, v, inp, q, initTable[string, int32]())
+  doAssert inp.sneak and not t.finished
+  v.tick = 140
+  inp = ActorInput()
+  stepTask(t, v, inp, q, initTable[string, int32]())
+  doAssert inp.sneak and t.finished and t.ok
+  startCrouch(t, v, 0)
+  doAssert t.kind == tkNone and t.finished and t.ok
