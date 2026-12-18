@@ -271,7 +271,7 @@ local IDLE_ACTIONS = {
   light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
-  craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to the output item ID, for example torch, and count to the quantity. Leave storage to base_upkeep.",
+  craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to an exact Minecraft output item ID (for example torch, copper_block, or oak_planks — never bare 'planks') and count to the quantity. Leave storage to base_upkeep.",
   stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
   build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
@@ -606,17 +606,25 @@ local function findUnfinishedBuild(kindFilter, cfg, tick)
   if not okU or type(list) ~= "table" then return nil end
   local rejected = memory.get("rejected_sites") or {}
   local failedUntil = (type(cfg) == "table" and cfg.failedUntil) or {}
+  local rx = me.x or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.x) or 0
+  local rz = me.z or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.z) or 0
+  local best, bestD2 = nil, nil
   for _, ub in ipairs(list) do
     if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z then
       local okey = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
+      local rkey = string.format("%s/%d,%d,%d", ub.kind, ub.x, ub.y, ub.z)
       local rejKind = rejected[ub.kind] or {}
-      local cd = failedUntil["resume:" .. tostring(ub.site)] or 0
+      local cd = math.max(failedUntil["resume:" .. rkey] or 0, failedUntil["resume:" .. tostring(ub.site)] or 0)
       if not rejKind[okey] and (not tick or tick >= cd) then
-        return ub
+        local dx, dz = ub.x - rx, ub.z - rz
+        local d2 = dx * dx + dz * dz
+        if not best or d2 < bestD2 then
+          best, bestD2 = ub, d2
+        end
       end
     end
   end
-  return nil
+  return best
 end
 
 local function idleSite(kind, start)
@@ -793,6 +801,14 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local stocked = ((item == "planks" or item:find("_planks$")) and planksTotal >= 64)
       or (item == "torch" and torchTotal >= 64)
       or (item == "stone_bricks" and stoneBricksTotal >= 128)
+    if item == "planks" and not stocked then
+      local bestWood, bestLogCount = nil, 0
+      for _, w in ipairs({"oak", "spruce", "birch", "dark_oak", "acacia", "jungle", "cherry", "mangrove"}) do
+        local lc = bot.count(w .. "_log") + (stock[w .. "_log"] or 0)
+        if lc > bestLogCount then bestWood, bestLogCount = w, lc end
+      end
+      if bestWood then item = bestWood .. "_planks" end
+    end
     if stocked or not itemId(item) or blueprintNames[item] then
       cfg.lastWork = (item == "torch" and torchTotal >= 64)
           and ("Torch stock is sufficient (" .. torchTotal .. "). Use existing torches or choose a new settlement project.")
@@ -1262,7 +1278,7 @@ local function startIdleDecision(stock)
   local unbuiltText = (#unbuiltLm > 0) and table.concat(unbuiltLm, ", ") or "all built"
   local unbuiltBld = {}
   for _, kind in ipairs({"stone_storage_hall", "watchtower", "large_house", "pasture"}) do
-    if idleBuildReady(kind, cobbleTotal + stoneBricksTotal, logs, planks) then
+    if not idleBuilt(kind) and idleBuildReady(kind, cobbleTotal + stoneBricksTotal, logs, planks) then
       unbuiltBld[#unbuiltBld + 1] = kind
     end
   end
@@ -1339,7 +1355,7 @@ local function startIdleDecision(stock)
         -- only advance when an active passion project exists
       elseif name == "build_farm" and milestones.farm_9x9 then
         -- already have a proper 9x9 irrigated farm at base
-      elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4 and coalTotal >= 48 and cobbleTotal == 0 then
+      elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4 and coalTotal >= 48 and (cobbleTotal == 0 or bot.count("stone") + (idleLastStock.stone or 0) >= 128) then
         -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
@@ -1356,7 +1372,11 @@ local function startIdleDecision(stock)
           bopts[#bopts + 1] = "nether_portal"
         end
         for i = #bopts, 1, -1 do
-          if not idleBuildReady(bopts[i], cobbleTotal + stoneBricksTotal, logs, planks) then table.remove(bopts, i) end
+          local bk = bopts[i]
+          if ((bk == "pasture" or bk == "stone_storage_hall") and idleBuilt(bk))
+              or not idleBuildReady(bk, cobbleTotal + stoneBricksTotal, logs, planks) then
+            table.remove(bopts, i)
+          end
         end
         if #bopts > 0 then
           for _, kind in ipairs(bopts) do idleBuildings[kind] = true end
@@ -2598,20 +2618,35 @@ function on_task_done(kind, ok, message)
     local msg = message or ""
     local cfg = getIdleCfg()
     local ubKind, ux, uy, uz = msg:match("^Unfinished ([%w_]+) at (-?%d+),(-?%d+),(-?%d+)%.")
-    local ubSite = ubKind and string.format("%s/%s/%s,%s,%s", tostring(me.name or ""), ubKind, ux, uy, uz) or nil
+    local rkey = ubKind and string.format("%s/%s,%s,%s", ubKind, ux, uy, uz) or nil
     local rx, ry, rz = msg:match("No verified street from home to (-?%d+),(-?%d+),(-?%d+)%.")
-    if ubSite and rx and ry and rz then
+    if rkey and rx and ry and rz then
       cfg.roadTried = cfg.roadTried or {}
-      if not cfg.roadTried[ubSite] then
-        cfg.roadTried[ubSite] = true
-        cfg.pendingRoad = {x = tonumber(rx), y = tonumber(ry), z = tonumber(rz), site = ubSite}
-        cfg.failedUntil["resume:" .. ubSite] = tick + 120
+      if not cfg.roadTried[rkey] then
+        cfg.roadTried[rkey] = true
+        cfg.pendingRoad = {x = tonumber(rx), y = tonumber(ry), z = tonumber(rz), site = rkey}
+        cfg.failedUntil["resume:" .. rkey] = tick + 120
       else
-        cfg.failedUntil["resume:" .. ubSite] = tick + 2400
+        cfg.failedUntil["resume:" .. rkey] = tick + 2400
       end
       saveIdleCfg(cfg)
-    elseif ubSite then
-      cfg.failedUntil["resume:" .. ubSite] = tick + 1800
+    elseif rkey then
+      cfg.failedUntil["resume:" .. rkey] = tick + 1800
+      if msg:find("Unable to walk the entrance route", 1, true) and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+        local hdx = (me.x or cfg.home.x) - cfg.home.x
+        local hdz = (me.z or cfg.home.z) - cfg.home.z
+        local hdy = math.abs((me.y or cfg.home.y or 0) - (cfg.home.y or 0))
+        if hdx * hdx + hdz * hdz <= 28 * 28 and hdy <= 2.5 then
+          cfg.unreachableCounts = type(cfg.unreachableCounts) == "table" and cfg.unreachableCounts or {}
+          cfg.unreachableCounts[rkey] = (cfg.unreachableCounts[rkey] or 0) + 1
+          if cfg.unreachableCounts[rkey] >= 2 then
+            local failed = memory.get("rejected_sites") or {}
+            failed[ubKind] = failed[ubKind] or {}
+            failed[ubKind][string.format("%s,%s,%s", ux, uy, uz)] = "unreachable"
+            memory.set("rejected_sites", failed)
+          end
+        end
+      end
       saveIdleCfg(cfg)
     end
     local building, site = msg:match("flat, clear spot nearby for the ([%w_]+) around ([%d,%-]+)")
@@ -2625,7 +2660,7 @@ function on_task_done(kind, ok, message)
       site = string.format("%s,%s,%s", ux, uy, uz)
       reason = "unreachable"
     end
-    if not building and not ubSite and msg:find("No verified street from home", 1, true) then
+    if not building and not rkey and msg:find("No verified street from home", 1, true) then
       building = msg:match("^Unfinished ([%w_]+) at ")
       site = cfg.lastBuildSite
       reason = "no verified street"

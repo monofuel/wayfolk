@@ -511,6 +511,59 @@ assert(dispatchIdleChoice("craft_item", {name="bread", count=8}) == false)
 assert((getIdleCfg().failedUntil.craft_item or 0) > tick)
 assert((getIdleCfg().lastFailure or ""):find("Upkeep handles baking", 1, true) ~= nil)
 itemId = oldItemId
+-- Already-built pasture is excluded from Unbuilt structures ready & build_building offers.
+do
+  local oldPilot = pilotGoal
+  local seenCtx, seenOff = "", nil
+  pilotGoal = function(key, goal, ctx, off, actor)
+    seenCtx, seenOff = ctx, off
+    return true
+  end
+  memory.set("base_milestones", {pasture=true})
+  memory.set("idle", {enabled=true, quietDelayTicks=10})
+  idleLastHumanChatTick = tick - 1300
+  idleDecisionSentTick = tick - 500
+  players = {}
+  startIdleDecision({oak_log=24, oak_planks=20, cobblestone=120, stone=140, coal=60})
+  assert(not seenCtx:find("Unbuilt structures ready: .*pasture"))
+  assert(seenOff and not seenOff.smelt_item)
+  assert(seenOff and seenOff.build_building and not seenOff.build_building:find("pasture", 1, true))
+  -- Bare 'planks' resolves to dominant log species when plank stock < 64.
+  local oldId2, oldCraft, craftedItem = itemId, bot.craft, nil
+  itemId = function(name) return name == "oak_planks" and 5 or nil end
+  bot.craft = function(it) craftedItem = it end
+  idleLastStock = {oak_log=12, oak_planks=8}
+  assert(dispatchIdleChoice("craft_item", {name="planks", count=16}) ~= false)
+  assert(craftedItem == "oak_planks")
+  itemId, bot.craft = oldId2, oldCraft
+  -- findUnfinishedBuild picks nearest site, ignores identity/name mismatch on cooldown, and rejects near-home unreachable after 2 failures.
+  local oldUB = bot.unfinished_builds
+  local oldMeX, oldMeY, oldMeZ, oldMeName = me.x, me.y, me.z, me.name
+  me.x, me.y, me.z, me.name = 0, 71, 10, "Racha"
+  memory.set("rejected_sites", nil)
+  memory.set("idle", {enabled=true, home={x=0, y=71, z=10}})
+  bot.unfinished_builds = function()
+    return {
+      {site="Monofarer/large_house/-8,71,-35", kind="large_house", x=-8, y=71, z=-35},
+      {site="Monofarer/pasture/-28,71,45", kind="pasture", x=-28, y=71, z=45},
+      {site="Monofarer/large_house/2,70,40", kind="large_house", x=2, y=70, z=40}
+    }
+  end
+  local pick1 = findUnfinishedBuild(nil, getIdleCfg(), tick)
+  assert(pick1 and pick1.x == 2 and pick1.z == 40)
+  idleTaskActive, idleCurrentChoice = true, "build_building"
+  on_task_done("tkBuild", false, "Unfinished large_house at -8,71,-35. Unable to walk the entrance route. Dead end.")
+  assert(not (memory.get("rejected_sites") or {}).large_house)
+  idleTaskActive, idleCurrentChoice = true, "build_building"
+  on_task_done("tkBuild", false, "Unfinished large_house at -8,71,-35. Unable to walk the entrance route. Dead end.")
+  assert((memory.get("rejected_sites") or {}).large_house["-8,71,-35"] == "unreachable")
+  bot.unfinished_builds = oldUB
+  me.x, me.y, me.z, me.name = oldMeX, oldMeY, oldMeZ, oldMeName
+  pilotGoal = oldPilot
+  players = oldPlayers
+  memory.set("base_milestones", nil)
+  memory.set("rejected_sites", nil)
+end
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns
