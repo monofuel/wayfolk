@@ -424,3 +424,23 @@ block depositReportingAndMultiHopApproach:
     "-105,-3,37,granite;-105,-2,37,granite;-105,-1,37,granite;-105,0,36,iron_ore;-105,1,36,iron_ore")
   doAssert overheadOre.minePhase == mnShaftDig and (-105, 0, 36) in overheadOre.clearCells and
     (-105, 1, 36) in overheadOre.clearCells
+
+  # mnBranchScan must ignore ore behind mineRampEndPos (e.g. (-98,1,3) east of Snowhaven (-106,-2,11)),
+  # and turning toward the protected ramp past mineRampEndPos must steer forward into fresh rock instead
+  # of aborting to surface (#118).
+  var scanGuard = BotTask(kind: tkMineResource, minePhase: mnBranchScan, mineDirX: 0, mineDirZ: -1,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)),
+    mineRampEndPos: some((-106, -2, 11)), mineRampDir: (-1, 0),
+    mineTargetY: 16, mineBlocks: @["iron_ore"], mineDropItem: "raw_iron")
+  let atDeep = ActorView(x: -106.5, y: -2.0, z: 10.5, health: 20.0, onGround: true)
+  scanGuard.handleMineReply(atDeep, "findBlocks",
+    """{"rows":[{"x":-98,"y":1,"z":3},{"x":-112,"y":-1,"z":10}]}""")
+  doAssert scanGuard.targetPos == (-112, -1, 10)
+  var turnAway = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
+    mineLastDirX: 0, mineLastDirZ: -1, mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)),
+    mineRampEndPos: some((-106, -2, 11)), mineRampDir: (-1, 0), mineTargetY: 16,
+    mineWaypoints: @[(-106, -2, 11), (-107, -2, 11), (-107, -2, 10)])
+  turnAway.handleMineReply(atDeep, "region",
+    "-106,-3,10,deepslate;-106,-2,10,deepslate;-106,-1,10,deepslate")
+  doAssert turnAway.minePhase == mnShaftCheck and turnAway.mineDirX == -1 and turnAway.mineDirZ == 0 and
+    turnAway.clearCells.len == 0

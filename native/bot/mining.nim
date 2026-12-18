@@ -1279,6 +1279,22 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     for p in task.clearCells:
       if task.protectedDig(p,blocks.getOrDefault(p)):
         task.clearCells.setLen(0)
+        if not task.mineAscending and task.mineRampEndPos.isSome and not task.inYard(p) and task.mineTurns < 3:
+          let (rdx, rdz) = task.mineRampDir
+          let cur = (task.mineDirX, task.mineDirZ)
+          let rev = (-task.mineLastDirX, -task.mineLastDirZ)
+          var turned = false
+          for cand in [(rdx, rdz), (-task.mineDirZ, task.mineDirX), (task.mineDirZ, -task.mineDirX)]:
+            if cand != (0, 0) and cand != cur and cand != rev:
+              task.mineDirX = cand[0]
+              task.mineDirZ = cand[1]
+              turned = true
+              break
+          if turned:
+            task.targetPos = (0, 0, 0)
+            inc task.mineTurns
+            task.status = &"turning away from protected ramp at Y={by}"
+            return
         task.transitionToSurfaceReturn(view,"protected block in proposed shaft")
         return
     task.mineNextPos = (nx, ny, nz)
@@ -1342,6 +1358,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
           if p in task.skippedTrees or p.y < -58 or abs(p.y - by) > maxDy: continue
+          if task.protectedDig(p, "stone"): continue
+          if task.mineRampEndPos.isSome and not task.pastRampEnd(p): continue
           let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
           if d < bestDist:
             bestDist = d
