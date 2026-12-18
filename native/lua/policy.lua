@@ -697,6 +697,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: choosing another job after a non-item crafting target")
       return false
     elseif item == "chest" or item == "trapped_chest" or item == "barrel" then
+      cfg.lastFailure = "Storage expansion is off. Use existing capacity or choose unrelated work."
       log("idle: leaving storage capacity to shared room upkeep")
     elseif isArmorPiece then
       log("idle: skipped crafting " .. item .. " directly (base_upkeep handles armor upgrades)")
@@ -1130,7 +1131,7 @@ local function startIdleDecision(stock)
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
     "Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
-    "Leave players space, keep routes open, and avoid duplicates and excess stock. Work quietly.",
+    "Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     toolsText, wornArmorText, msText, projText, lmText, villageText, histText,
@@ -2205,7 +2206,12 @@ function on_goal(key, choice, args)
   -- without putting eligible builds on cooldown for that suggestion.
   if choice == "build_building" then
     local kind = tostring(args and (args.building or args.name) or ""):lower():gsub("%s+", "_")
-    if not idleBuildings[kind] or idleBuilt(kind) then choice = nil end
+    if not idleBuildings[kind] or idleBuilt(kind) then
+      local cfg = getIdleCfg()
+      cfg.lastFailure = "Building unavailable. Use an exact offered building kind or pick a different skill."
+      saveIdleCfg(cfg)
+      choice = nil
+    end
   end
   if choice and choice ~= "" then
     log("idle: model selected " .. choice)
