@@ -975,7 +975,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
     let previous = (task.mineLastDirX, task.mineLastDirZ)
     if previous != (0, 0) and previous != (task.mineDirX, task.mineDirZ):
-      if previous == (-task.mineDirX, -task.mineDirZ):
+      if previous == (-task.mineDirX, -task.mineDirZ) and not task.mineBranchReturning:
         transitionToSurfaceReturn(task, view, "backtracking instead of undermining the exit")
         return
       if task.mineAscending or by > task.mineTargetY:
@@ -1883,7 +1883,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       var branchTurned = false
       if task.mineAscending or curPos.y > task.mineTargetY:
         shouldTurn = (task.mineSteps mod 16 == 0)
-      elif task.targetPos == (0, 0, 0):
+      elif task.targetPos == (0, 0, 0) and not task.markedFlight(curPos):
         branchTurned = task.structuredBranchStep(curPos)
       elif not task.mineAscending:
         # Turn immediately onto the perpendicular axis once aligned with targetPos so we never overshoot and oscillate.

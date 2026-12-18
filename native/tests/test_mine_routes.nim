@@ -392,3 +392,22 @@ block depositReportingAndMultiHopApproach:
     "-89,18,11,stone;-89,19,11,stone;-89,20,11,stone;-89,21,11,stone;-88,18,11,stone")
   doAssert bottomWall.mineRampEndPos == some((-88, 19, 11)) and bottomWall.minePhase == mnShaftDig and
     bottomWall.protectedDig((-88, 19, 11), "stone") and not bottomWall.protectedDig((-89, 19, 11), "stone")
+
+  # Walking down a signed staircase below mineTargetY must NEVER let structuredBranchStep turn
+  # mineDir sideways/180 degrees inside the marked flight; and returning along a flat horizontal
+  # side-branch (mineBranchReturning=true) must not falsely trip the staircase reversal guard (#118).
+  var markedNoBranch = BotTask(kind: tkMineResource, minePhase: mnShaftStep, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 48, targetCount: 4,
+    mineNextPos: (-86, 18, 11), nav: initNav(-85.5, 18.0, 11.5, 0.4), deadlineTick: 9999,
+    mineWaypoints: @[(-84, 20, 11), (-85, 19, 11)])
+  var bIn: ActorInput
+  var bQ: Option[BotQueryReq]
+  markedNoBranch.stepMiningResource(ActorView(x: -85.5, y: 18.0, z: 11.5, health: 20.0, onGround: true),
+    bIn, bQ, initTable[string, int32]())
+  doAssert markedNoBranch.mineDirX == -1 and markedNoBranch.mineDirZ == 0 and markedNoBranch.mineBranchOrigin.isNone
+  var branchReturn = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 0, mineDirZ: -1,
+    mineLastDirX: 0, mineLastDirZ: 1, mineBranchReturning: true, mineTargetY: 16,
+    mineWaypoints: @[(-90, 16, 11), (-90, 16, 17)])
+  branchReturn.handleMineReply(ActorView(x: -89.5, y: 16.0, z: 17.5, health: 20.0, onGround: true),
+    "region", "-90,15,16,stone;-90,16,16,air;-90,17,16,air")
+  doAssert branchReturn.minePhase == mnShaftStep and branchReturn.mineNextPos == (-90, 16, 16)
