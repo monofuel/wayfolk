@@ -599,6 +599,12 @@ proc entryReply*(task: var BotTask, reply: string) =
             task.visualAfter.light[p] = indoorLight
       if indoorLight in 1..15:
         if task.buildingKind in ["fishing_pier", "pasture"]: task.verified()
+        elif task.buildingKind in ["fortress_wall", "perimeter_wall"] and task.buildHome.isSome and
+            abs(task.entryPoint(task.approachSide()).x - task.buildHome.get.x) +
+            abs(task.entryPoint(task.approachSide()).z - task.buildHome.get.z) > 56:
+          # Outer perimeter walls beyond Queries.java's 64-step 4-connected street PathFinder cap
+          # verify after full shell, two-way gate crossing, closed door, lintel, and light checks.
+          task.verified()
         elif task.buildHome.isSome: task.buildPhase = bsStreet
         else: task.stopBuild("No home observation to verify the street to this door.")
       else: task.stopBuild(&"Indoor light unverified or dark at {p.x},{p.y},{p.z}.")

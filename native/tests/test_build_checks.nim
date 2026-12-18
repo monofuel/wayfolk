@@ -500,6 +500,26 @@ block fortressWallInteriorEntry:
   # Regular house still uses exterior side (+1).
   var house = BotTask(kind: tkBuild, buildingKind: "house")
   doAssert house.approachSide() == 1
+  # Outer perimeter fortress_wall (>56 Manhattan blocks from home, past Queries.java's 64-step cap)
+  # completes cleanly after passing door, lintel, and light checks, while inner fortress_wall still runs bsStreet.
+  var outerWall = BotTask(
+    kind: tkBuild, buildingKind: "fortress_wall", origin: (-28, 70, 54), buildFacing: 2,
+    buildHome: some((0, 71, 10)),
+    blueprint: rotateBlueprint(fortressWallBlueprint("spruce"), 2),
+    entryDoor: BlueprintCell(dx: 4, dy: 1, dz: 1, item: "spruce_door", facing: "south"),
+    buildPhase: bsReadLight
+  )
+  outerWall.entryReply("-24,71,54,10")
+  doAssert outerWall.finished and outerWall.ok
+  var innerWall = BotTask(
+    kind: tkBuild, buildingKind: "fortress_wall", origin: (-10, 70, 20), buildFacing: 2,
+    buildHome: some((0, 71, 10)),
+    blueprint: rotateBlueprint(fortressWallBlueprint("spruce"), 2),
+    entryDoor: BlueprintCell(dx: 4, dy: 1, dz: 1, item: "spruce_door", facing: "south"),
+    buildPhase: bsReadLight
+  )
+  innerWall.entryReply("-6,71,20,10")
+  doAssert not innerWall.finished and innerWall.buildPhase == bsStreet
 
 block deepslateWallAdaptation:
   # When shared chests hold abundant cobbled_deepslate but lack cobblestone/stone_bricks,
