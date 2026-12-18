@@ -363,7 +363,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   case task.buildPhase
   of bsPickSite:
-    if kind != "region" or not readSite(reply,task.siteBlocks):
+    # A valid loaded tile entirely above a lake/valley returns "" (all air),
+    # whereas unloaded chunks return "error: chunk unavailable".
+    if kind != "region" or reply.startsWith("error:") or (reply.len > 0 and not readSite(reply, task.siteBlocks)):
       task.stopBuild("Missing footprint survey.")
       return
     inc task.siteTileIdx

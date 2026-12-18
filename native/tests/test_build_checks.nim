@@ -268,3 +268,19 @@ block lakeBelowSurvey:
     for z in [-1,1]:
       t.handleBuildReply(actor,"region",[$x,"70",$z,"stone"].join(","))
   doAssert t.finished and not t.ok and "flat, clear spot" in t.message
+
+block allAirQuadrantSurvey:
+  # An all-air tile over a valley/lake must not abort bsPickSite as a missing survey,
+  # while an unloaded chunk error must still stop honestly.
+  var t: BotTask
+  let actor = ActorView(y:71)
+  t.startBuild(actor,"pasture",none(int),none(int),none(int),"")
+  t.handleBuildReply(actor,"region","-1,70,-1,stone")
+  t.handleBuildReply(actor,"region","1,70,-1,stone")
+  t.handleBuildReply(actor,"region","-1,70,1,stone")
+  t.handleBuildReply(actor,"region","")
+  doAssert t.finished and not t.ok and "flat, clear spot" in t.message
+  var errTask: BotTask
+  errTask.startBuild(actor,"pasture",none(int),none(int),none(int),"")
+  errTask.handleBuildReply(actor,"region","error: chunk unavailable")
+  doAssert errTask.finished and not errTask.ok and "Missing footprint survey" in errTask.message
