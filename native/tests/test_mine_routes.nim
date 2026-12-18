@@ -321,3 +321,21 @@ block depositReportingAndMultiHopApproach:
   farMine.nav.failed = true
   farMine.walkToShaft(inBase, hopIn, hopQ)
   doAssert not farMine.finished and farMine.mineShaftRetries == 1 and not farMine.nav.failed
+
+  # Snowhaven signed mine (-38,69,10) under hilltop: arriving at Y=72 above the sign must still find
+  # the descending -X staircase along Z=11 (floor Y=68..65) by centering mnPickShaft on the sign (#118).
+  var hillPick = BotTask(kind: tkMineResource, minePhase: mnPickShaft, mineSign: some((-38, 69, 10)),
+    mineHome: some((-3, 71, 6)), targetCount: 4, deadlineTick: 9999)
+  let onHill = ActorView(x: -36.5, y: 72.0, z: 10.5, health: 20.0, onGround: true)
+  var pickQ: Option[BotQueryReq]
+  hillPick.stepMiningResource(onHill, hopIn, pickQ, initTable[string, int32]())
+  doAssert pickQ.isSome and "-45,64,3,-31,73,17" == pickQ.get().payload
+  var stairCells: seq[string]
+  for s in 0..3:
+    let sx = -35 - s
+    let sy = 68 - s
+    stairCells.add &"{sx},{sy},11,stone"
+    stairCells.add &"{sx},{sy - 1},11,stone"
+  hillPick.handleMineReply(onHill, "region", stairCells.join(";"))
+  doAssert not hillPick.finished and hillPick.minePhase == mnWalkShaft and
+    hillPick.mineDirX == -1 and hillPick.mineDirZ == 0 and hillPick.mineWaypoints == @[(-35, 69, 11)]

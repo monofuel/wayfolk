@@ -691,21 +691,29 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     var relaxedFound = false
     const dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)]
     # 1. Reuse an existing carved descending staircase mineshaft nearby BEFORE digging a brand-new hole!
+    # When anchored to a Mine sign, center the scan on the sign's own coordinates so approaching from
+    # a hilltop/arch 2-3 blocks above the sign never hides the staircase beneath by-2 (#118).
+    let
+      scanX = if task.mineSign.isSome: task.mineSign.get().x else: bx
+      scanY = if task.mineSign.isSome: task.mineSign.get().y else: by
+      scanZ = if task.mineSign.isSome: task.mineSign.get().z else: bz
+      yUp = if task.mineSign.isSome: 3 else: 2
+      yDn = if task.mineSign.isSome: 4 else: 2
     var existingMineFound = false
     var existingMinePos: BlockPos = (bx, by, bz)
     var existingMineDir = (1, 0)
     var existingMineScore = 1e18
-    for ox in (bx - 6) .. (bx + 6):
-      for oz in (bz - 6) .. (bz + 6):
-        var gy = by - 1
+    for ox in (scanX - 6) .. (scanX + 6):
+      for oz in (scanZ - 6) .. (scanZ + 6):
+        var gy = scanY - 1
         var hasSolid = false
-        for y in countdown(by + 2, by - 2):
+        for y in countdown(scanY + yUp, scanY - yDn):
           let b = blocks.getOrDefault((ox, y, oz))
           if not isAirLike(b) and not isUnsafeFluid(b):
             gy = y
             hasSolid = true
             break
-        if not hasSolid or abs((gy + 1) - by) > 2 or not task.reusableEntrance((ox,gy+1,oz)): continue
+        if not hasSolid or abs((gy + 1) - scanY) > yDn or not task.reusableEntrance((ox,gy+1,oz)): continue
         for (ddx, ddz) in dirs:
           # Check if (ox, gy+1, oz) leads straight down >=2 already-carved descending steps
           # (open air at (s, -s) and (s, -s+1) with solid step floor at (s, -s-1) and zero water/lava).
@@ -1628,11 +1636,12 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "inspect", payload: $req, radius: 0))
 
   of mnPickShaft:
-    let bx = floor(view.x).int
-    let by = floor(view.y).int
-    let bz = floor(view.z).int
-    # 15x9x15 box (span <= 14 < MAX_REGION_SIDE = 16).
-    let box = &"{bx - 7},{by - 5},{bz - 7},{bx + 7},{by + 4},{bz + 7}"
+    let
+      cx = if task.mineSign.isSome: task.mineSign.get().x else: floor(view.x).int
+      cy = if task.mineSign.isSome: task.mineSign.get().y else: floor(view.y).int
+      cz = if task.mineSign.isSome: task.mineSign.get().z else: floor(view.z).int
+    # 15x10x15 box (span <= 14 < MAX_REGION_SIDE = 16).
+    let box = &"{cx - 7},{cy - 5},{cz - 7},{cx + 7},{cy + 4},{cz + 7}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of mnWalkShaft:
