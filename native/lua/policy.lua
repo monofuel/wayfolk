@@ -2665,7 +2665,9 @@ function on_task_done(kind, ok, message)
     end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then
       local cfg = getIdleCfg()
-      cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + 6000)
+      local rejKind = (not ok and kind == "tkBuild") and (message or ""):match("flat, clear spot nearby for the ([%w_]+) around")
+      local delay = (rejKind and idleSite(rejKind)) and 200 or 6000
+      cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks
     elseif finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then

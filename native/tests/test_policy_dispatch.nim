@@ -482,6 +482,7 @@ memory.set("idle", {home={x=-30,y=64,z=-340}})
 idleTaskActive, idleCurrentChoice = true, "advance_project"
 on_task_done("tkBuild", false, "I couldn't find a flat, clear spot nearby for the monument around -30,64,-340 without hitting trees.")
 assert(memory.get("rejected_sites").monument["-30,64,-340"])
+assert((getIdleCfg().failedUntil.advance_project or 0) <= tick + 200)
 idleSite("monument",true)
 assert(_TEST_RECORDED[#_TEST_RECORDED].args[2] == -14)
 idleSite("pasture",true)
