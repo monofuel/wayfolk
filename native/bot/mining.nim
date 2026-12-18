@@ -1705,6 +1705,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     if task.clearIdx >= task.clearCells.len:
       let np = task.mineNextPos
       task.nav = initNav(np.x.float64 + 0.5, np.y.float64, np.z.float64 + 0.5, 0.35)
+      # Clear the 0.30 player hitbox trailing edge so onLanding drops cleanly onto the new tread.
+      if task.mineSign.isSome: task.nav.radius = 0.18
       task.minePhase = mnShaftStep
       return
     let c = task.clearCells[task.clearIdx]

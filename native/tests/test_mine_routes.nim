@@ -170,7 +170,7 @@ block signedRampContinuation:
   var task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
     mineHome: some((-30, 64, -340)), mineSign: some((-21, 59, -326)), mineTargetY: 16,
     mineWaypoints: @[(-28, 63, -325), (-20, 55, -325), (-14, 49, -325), (-13, 48, -325)])
-  let bottom = ActorView(x: -12.5, y: 48.0, z: -324.5, onGround: true)
+  let bottom = ActorView(x: -12.5, y: 48.0, z: -324.5, health: 20.0, onGround: true)
   var cells: seq[string]
   for x in -14.. -11:
     for y in 45..52:
@@ -187,6 +187,14 @@ block signedRampContinuation:
   doAssert task.minePhase == mnShaftDig and task.clearCells.len > 0
   # Retaining wall cobblestone and player ramp steps stay 100% locked forever!
   doAssert (-13, 47, -324) notin task.clearCells and (-13, 48, -324) notin task.clearCells
+  # Finishing mnShaftDig on a signed-mine continuation must set nav.radius <= 0.20 to clear the 0.30 trailing lip.
+  task.deadlineTick = 100
+  task.mineLight = MineLight(pos: some((-13, 48, -325)), phase: mlReady, checked: 0)
+  task.clearIdx = task.clearCells.len
+  var digInput = neutralInput(0, 0)
+  var digQuery: Option[BotQueryReq]
+  task.stepMiningResource(bottom, digInput, digQuery, initTable[string, int32]())
+  doAssert task.minePhase == mnShaftStep and task.nav.radius <= 0.20
   # Entire player-built ramp at/behind (-13,48,-325) stays locked forever!
   doAssert task.protectedDig((-13, 48, -325), "stone")
   doAssert task.protectedDig((-13, 47, -325), "stone")
