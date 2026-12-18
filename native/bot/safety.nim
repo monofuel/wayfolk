@@ -283,7 +283,8 @@ proc advanceLightGates(task: var BotTask, view: ActorView) =
   ## Walk to the next nearby fence gate to verify it is shut, or finish the audit cleanly.
   if task.lightGateIdx < task.lightGates.len:
     let gp = task.lightGates[task.lightGateIdx].pos
-    task.nav = initNav(gp.x.float64 + 0.5, gp.y.float64, gp.z.float64 + 0.5, 2.8)
+    task.nav = initNav(gp.x.float64 + 0.5, gp.y.float64, gp.z.float64 + 0.5, 2.2)
+    task.chopTicks = 0
     task.status = &"securing fence gate {task.lightGateIdx + 1}/{task.lightGates.len}"
     task.lightPhase = lbWalkGate
   else:
@@ -464,7 +465,9 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let gp = task.lightGates[task.lightGateIdx].pos
     let d = dist3(view.x, view.y + EyeHeight, view.z, gp.x.float64 + 0.5, gp.y.float64 + 0.5, gp.z.float64 + 0.5)
-    if d <= 3.6 or stepNav(view, task.nav, input, outQuery):
+    if d <= 2.6 or stepNav(view, task.nav, input, outQuery):
+      aimAt(view, gp.x.float64 + 0.5, gp.y.float64 + 0.5, gp.z.float64 + 0.5, input)
+      task.chopTicks = 0
       task.lightPhase = lbCloseGate
     elif task.nav.failed:
       inc task.lightGateIdx
@@ -476,6 +479,11 @@ proc stepLightBase*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let g = task.lightGates[task.lightGateIdx]
     aimAt(view, g.pos.x.float64 + 0.5, g.pos.y.float64 + 0.5, g.pos.z.float64 + 0.5, input)
+    # Wait for the host look ray to lock onto this exact gate panel before sending setGate,
+    # preventing 1-tick stale raycasts from toggling adjacent panels on 3-wide road gates (#88).
+    if (not view.hasLook or view.look != g.pos) and task.chopTicks < 5:
+      inc task.chopTicks
+      return
     let req = %*{"action": "setGate", "x": g.pos.x, "y": g.pos.y, "z": g.pos.z,
       "open": false, "block": g.name}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

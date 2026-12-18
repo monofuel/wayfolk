@@ -1,7 +1,7 @@
 ## Unit tests for hull-driven terrain-conforming perimeter walls (#88, #112, #113, #98).
 
 import
-  std/[json, options, tables],
+  std/[json, options, strutils, tables],
   bot/[breach_audit, perimeter_wall, runner, types],
   policy/[actors, mine_memory]
 
@@ -144,6 +144,27 @@ block exactHullDepadsLegacyExcavationBuffer:
   f.includeDoors(%*[{"x": -24, "y": 71, "z": 55}, {"x": 16, "y": 71, "z": -10}])
   doAssert f.memory{"basePlan", "doorHull"} == %*[-32, -32, 20, 55]
   doAssert f.memory{"basePlan", "hull"} == %*[-42, -42, 30, 65]
+
+block lightBaseAimsBeforeClosingAdjacentGatePanel:
+  # Regression for 3-wide road gate panels: lbCloseGate must wait for look ray to lock onto
+  # the target panel instead of firing setGate on a stale look target from the previous panel.
+  var t = BotTask(
+    kind: tkLightBase,
+    lightPhase: lbCloseGate,
+    lightGates: @[((-29, 72, 30), "spruce_fence_gate")],
+    lightGateIdx: 0,
+    deadlineTick: 500
+  )
+  var v = ActorView(tick: 100, x: -27.5, y: 72.0, z: 30.5, hasLook: true, look: (-29, 72, 29))
+  var inp: ActorInput
+  var q: Option[BotQueryReq]
+  stepTask(t, v, inp, q, initTable[string, int32]())
+  doAssert q.isNone, "must not fire setGate while still looking at neighbor gate panel (-29,72,29)"
+  v.tick = 101
+  v.look = (-29, 72, 30)
+  q = none(BotQueryReq)
+  stepTask(t, v, inp, q, initTable[string, int32]())
+  doAssert q.isSome and q.get().kind == "interact" and "\"setGate\"" in q.get().payload
 
 block crouchActionHoldsSneak:
   # #62: tkCrouch must hold input.sneak = true until deadline and stand up cleanly when count=0.
