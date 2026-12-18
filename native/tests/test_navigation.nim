@@ -258,8 +258,8 @@ block downStep:
   doAssert task.finished and task.ok
 
 block navEscapeClosedFencePen:
-  # When stuck inside a closed fenced pen with no path waypoints, stepNav scans for a nearby
-  # fence gate, walks to it, opens it, and tracks it for automatic closure behind the actor.
+  # When stuck inside a closed fenced pen (even with a partial path stopping at the fence),
+  # stepNav scans for a nearby fence gate, walks to it, opens it, steps through, and tracks closure.
   var
     actor = ActorView(x: -20.5, y: 71.0, z: 46.5, tick: 100, onGround: true, blocked: true)
     walk = initNav(0.5, 71.0, 10.5, 1.5)
@@ -268,11 +268,12 @@ block navEscapeClosedFencePen:
   walk.lastX = actor.x
   walk.lastZ = actor.z
   walk.stuckTicks = 16
+  walk.waypoints = @[PathPoint(x: -20.5, y: 71.0, z: 46.0)]
   doAssert not actor.stepNav(walk, action, request)
   doAssert request.isSome and request.get.kind == "navGateScan"
   walk.acceptDoorReply("navGateScan", "-24,71,45,spruce_fence_gate;-23,71,45,spruce_fence")
   doAssert walk.escapeGate == some((-24, 71, 45))
-  # Once within reach and looking at the gate, open it and track it in openedDoors.
+  # Once within reach and looking at the gate, open it, queue through-step waypoints, and track closure.
   actor.x = -23.5
   actor.z = 46.4
   actor.hasLook = true
@@ -283,3 +284,4 @@ block navEscapeClosedFencePen:
   doAssert not actor.stepNav(walk, action, request)
   doAssert action.use and walk.escapeGate.isNone and walk.openedDoors.len == 1
   doAssert walk.openedDoors[0].gateBlock == "spruce_fence_gate"
+  doAssert walk.waypoints.len == 2 and walk.waypoints[1].z < 45.0

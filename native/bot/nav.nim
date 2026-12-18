@@ -412,17 +412,27 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
           nav.escapeGateBlock = ""
           nav.gateScanTick = view.tick
           nav.stuckTicks = 0
-          nav.waypoints = @[PathPoint(x: gx, y: gp.y.float64, z: gz)]
+          let
+            sdx = gx - view.x
+            sdz = gz - view.z
+            sd = max(0.01, hypot(sdx, sdz))
+            outX = gx + (sdx / sd) * 1.25
+            outZ = gz + (sdz / sd) * 1.25
+          nav.waypoints = @[
+            PathPoint(x: gx, y: gp.y.float64, z: gz),
+            PathPoint(x: outX, y: gp.y.float64, z: outZ)
+          ]
           nav.waypointIdx = 0
-          nav.repathAt = 0
+          nav.repathAt = view.tick + 20
         return false
 
   # Request vanilla pathfinder periodically when farther than 2.5 blocks or blocked.
   # Queries.walkingPath is bounded to +-48 horizontally and +-12 vertically, so for long
   # hikes we request a path to an intermediate point 40 blocks along the direction vector.
   if nav.escapeGate.isNone and not nav.waitingPath and outQuery.isNone and
-      not view.inWater and not view.inLava and nav.waypoints.len == 0 and
-      nav.stuckTicks >= 16 and view.tick - nav.gateScanTick >= 80:
+      not view.inWater and not view.inLava and
+      (nav.stuckTicks >= 16 or (nav.repathRetries >= 1 and nav.stuckTicks >= 8)) and
+      view.tick - nav.gateScanTick >= 80:
     nav.gateScanTick = view.tick
     let
       bx = floor(view.x).int
