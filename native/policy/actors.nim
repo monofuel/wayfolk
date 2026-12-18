@@ -28,6 +28,7 @@ type
     nextHullScan*: int64
     watchedWheat*: seq[BlockPos]
     watchedCenter*: BlockPos
+    hasWatchedCenter*: bool
     staging*: bool
     activeChat*: Event
     inChat*: bool

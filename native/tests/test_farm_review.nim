@@ -1,7 +1,8 @@
 ## Exercise final farm inspection independently of unreliable action counts.
 import
-  std/[options,strformat,strutils],
-  bot/[roads,types]
+  std/[json,options,strformat,strutils],
+  bot/[roads,types],
+  policy/[actors,mine_memory]
 
 var samples: seq[string]
 for x in -4..4:
@@ -33,3 +34,13 @@ var
   query: Option[BotQueryReq]
 task.stepRoadOrFarm(ActorView(),input,query)
 doAssert task.finished and not task.ok
+
+# Verified 9x9 farm bed center persists in basePlan independently of watchedWheat (cleared when players join).
+var f = Folk(name: "Monofarer", memory: newJObject())
+doAssert f.observedFarmBed().isNone
+f.saveFarmBed((-20, 64, -335))
+doAssert f.memoryDirty
+doAssert f.observedFarmBed() == some((-20, 64, -335))
+f.memoryDirty = false
+f.saveFarmBed((-20, 64, -335))
+doAssert not f.memoryDirty

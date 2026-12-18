@@ -336,6 +336,36 @@ proc pcmSpeechStats*(pcm: string): tuple[rms: float64, peak: int, activePct: flo
     i += 2
   (sqrt(sumSq / float64(n)), peak, float64(active) * 100.0 / float64(n))
 
+proc trimQuietEdgesForAsr*(pcm: string, leadPadMs = 160, tailPadMs = 240,
+    frameMs = 20, rmsThresh = 320.0): string =
+  ## Trim leading pre-roll and trailing VR silence-hold padding (e.g. 1520 ms) before
+  ## uploading to ASR while preserving generous speech padding and untouched short/quiet clips.
+  let frameSamples = (SampleRate * frameMs) div 1000
+  let frameBytes = frameSamples * 2
+  if frameBytes <= 0 or pcm.len <= SampleRate: # <= 500 ms: keep intact
+    return pcm
+  let totalFrames = pcm.len div frameBytes
+  var firstActive = -1
+  var lastActive = -1
+  for f in 0 ..< totalFrames:
+    let off = f * frameBytes
+    var sumSq = 0.0
+    for j in 0 ..< frameSamples:
+      let lo = uint16(ord(pcm[off + j * 2]))
+      let hi = uint16(ord(pcm[off + j * 2 + 1]))
+      let s = float64(cast[int16](lo or (hi shl 8)))
+      sumSq += s * s
+    if sqrt(sumSq / float64(frameSamples)) >= rmsThresh:
+      if firstActive < 0: firstActive = f
+      lastActive = f
+  if firstActive < 0:
+    return pcm
+  let startFrame = max(0, firstActive - (leadPadMs div frameMs))
+  let endFrame = min(totalFrames - 1, lastActive + (tailPadMs div frameMs))
+  if startFrame == 0 and endFrame == totalFrames - 1:
+    return pcm
+  pcm[startFrame * frameBytes ..< (endFrame + 1) * frameBytes]
+
 proc isTooQuietForSpeech*(pcm: string): bool =
   ## Reject muted/room-hiss/click clips before invoking ASR so the model never hallucinates on silence.
   let s = pcmSpeechStats(pcm)
@@ -629,10 +659,11 @@ proc workerLoop() {.thread.} =
         if skip: continue
         var text: string
         var failed = false
-        let stats = pcmSpeechStats(job.audio)
+        let asrAudio = trimQuietEdgesForAsr(job.audio)
+        let stats = pcmSpeechStats(asrAudio)
         let t0 = getMonoTime().ticks
-        if not isTooQuietForSpeech(job.audio):
-          try: text = transcribe(speechConfig, job.audio, speechApi)
+        if not isTooQuietForSpeech(asrAudio):
+          try: text = transcribe(speechConfig, asrAudio, speechApi)
           except CatchableError as error:
             stderr.writeLine("Wayfolk voice recognition failed: " & error.msg)
             failed = true

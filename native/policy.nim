@@ -945,18 +945,21 @@ proc runFolk(folk: Folk, playerCount: int) =
     folks.setStatus(folk.name, folk.task.status)
   if folk.task.kind != tkNone and folk.task.finished:
     taskDoneNow = true
-    if folk.task.kind == tkTendCrops and folk.task.farmBed.isSome and playerCount == 0 and
+    if folk.task.kind in {tkTendCrops, tkBuildRoad} and folk.task.farmBed.isSome and
         not folk.lastView.nonOverworld:
       folk.watchedCenter = folk.task.farmBed.get
-      folk.watchedWheat = move(folk.task.priorWheat)
-      let c = folk.watchedCenter
-      for x in c.x-4..c.x+4:
-        for z in c.z-4..c.z+4:
-          let p: BlockPos = (x,c.y,z)
-          if folk.task.farmSurveyBlocks.getOrDefault(p) == "wheat" and
-              folk.task.farmSurveyBlocks.getOrDefault((x,c.y-1,z)) == "farmland" and
-              p notin folk.watchedWheat:
-            folk.watchedWheat.add p
+      folk.hasWatchedCenter = true
+      folk.saveFarmBed(folk.watchedCenter)
+      if folk.task.kind == tkTendCrops and playerCount == 0:
+        folk.watchedWheat = move(folk.task.priorWheat)
+        let c = folk.watchedCenter
+        for x in c.x-4..c.x+4:
+          for z in c.z-4..c.z+4:
+            let p: BlockPos = (x,c.y,z)
+            if folk.task.farmSurveyBlocks.getOrDefault(p) == "wheat" and
+                folk.task.farmSurveyBlocks.getOrDefault((x,c.y-1,z)) == "farmland" and
+                p notin folk.watchedWheat:
+              folk.watchedWheat.add p
 
   if L == nil:
     if taskDoneNow and folk.task.message != "" and not folk.memory{"__remote"}.getBool():

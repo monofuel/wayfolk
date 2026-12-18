@@ -46,6 +46,27 @@ proc includeDoors*(folk: Folk, rows: JsonNode) =
   folk.memory = candidate
   folk.memoryDirty = true
 
+proc observedFarmBed*(folk: Folk): Option[BlockPos] =
+  ## Read the last verified 9x9 farm bed center so live inspect_farm survives player presence and restarts.
+  if folk.memory.isNil: return
+  let b = folk.memory{"basePlan", "farmBed"}
+  if b.isNil or b.kind != JArray or b.len != 3: return
+  for v in b:
+    if v.kind != JInt: return
+  some((b[0].getInt, b[1].getInt, b[2].getInt))
+
+proc saveFarmBed*(folk: Folk, center: BlockPos) =
+  ## Persist the verified 9x9 farm center without storing stale plant states.
+  if folk.memory.isNil or folk.memory.kind != JObject: return
+  if some(center) == folk.observedFarmBed(): return
+  let candidate = folk.memory.copy()
+  if not candidate.hasKey("basePlan"): candidate["basePlan"] = newJObject()
+  if candidate["basePlan"].kind != JObject: return
+  candidate["basePlan"]["farmBed"] = %*[center.x, center.y, center.z]
+  if ($candidate).len > MaxMemoryBytes: return
+  folk.memory = candidate
+  folk.memoryDirty = true
+
 proc loadMinePlan*(folk: Folk) =
   ## Restore the protected surface and last observed exit without trusting it as a clear path.
   if folk.task.kind notin {tkMineResource,tkEscapePit} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return

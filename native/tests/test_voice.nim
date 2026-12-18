@@ -596,6 +596,22 @@ proc main() =
   let shapedStats = pcmSpeechStats(shapedTts)
   doAssert shapedStats.rms >= 6000.0 and shapedStats.peak <= 32500,
     "expected loud, soft-limited TTS output, got " & $shapedStats
+  # Verify VR trailing-silence trimming (1520 ms hold) shrinks ASR payload without cutting speech
+  # or falsely dropping short spoken commands, while pure room-hiss clips stay rejected.
+  let quietLead = speechPcm((SampleRate * 2 * 240) div 1000, 20'i16)
+  let shortSpeech = speechPcm((SampleRate * 2 * 300) div 1000, 3600'i16)
+  let vrTail = speechPcm((SampleRate * 2 * 1520) div 1000, 20'i16)
+  let vrClip = quietLead & shortSpeech & vrTail
+  let trimmedClip = trimQuietEdgesForAsr(vrClip)
+  doAssert trimmedClip.len < vrClip.len div 2,
+    "expected >50% reduction of trailing VR silence, got " & $trimmedClip.len & " vs " & $vrClip.len
+  doAssert trimmedClip.len >= shortSpeech.len + ((SampleRate * 2 * 360) div 1000),
+    "expected lead+tail speech padding preserved, got " & $trimmedClip.len
+  doAssert not isTooQuietForSpeech(trimmedClip),
+    "short VR command must not be falsely rejected after trimming trailing silence"
+  let pureQuiet = speechPcm(SampleRate * 2 * 2, 40'i16)
+  doAssert isTooQuietForSpeech(trimQuietEdgesForAsr(pureQuiet)),
+    "pure silence/room-hiss must stay rejected"
 
 when isMainModule:
   main()
