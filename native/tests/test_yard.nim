@@ -289,14 +289,16 @@ block watersideRemnants:
   doAssert task.ok
 
 block wallAdjacentPitSoftmax125:
-  ## Reproduces Softmax (-17, 62, -344): solid 2-block pit between storage wall & dirt_path street.
-  var task = BotTask(kind: tkTidyBase, buildingKind: "surface", tidyCenter: (-17, 65, -343), tidyRadius: 4)
+  ## Reproduces Softmax (-17, 62, -344) including standing on dirt_path (c.y == y == 64)
+  ## and storage hall cobblestone wall resting on dirt footing at Y=64.
+  var task = BotTask(kind: tkTidyBase, buildingKind: "surface", tidyCenter: (-17, 64, -343), tidyRadius: 4)
   for x in -20.. -14:
     for z in -347.. -340:
       for y in 60..61: task.tidyBlocks[(x, y, z)] = "dirt"
       task.tidyBlocks[(x, 62, z)] = "grass_block"
       if z == -345:
-        for y in 63..66: task.tidyBlocks[(x, y, z)] = "cobblestone"
+        for y in 63..64: task.tidyBlocks[(x, y, z)] = "dirt"
+        for y in 65..66: task.tidyBlocks[(x, y, z)] = "cobblestone"
       elif z == -343:
         task.tidyBlocks[(x, 63, z)] = "dirt"
         task.tidyBlocks[(x, 64, z)] = "dirt_path"

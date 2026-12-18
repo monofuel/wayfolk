@@ -66,15 +66,13 @@ proc grade(b: Survey, c: BlockPos, r: int): int =
   heights[heights.len div 2]
 
 proc wallFace(b: Survey, x, y, z, floor: int): bool =
-  ## Solid vertical building wall (cobble/bricks/planks/logs) that encloses an adjacent pit.
+  ## Solid vertical building wall (or ground footing under a masonry/plank wall) enclosing a pit.
   let
     atY = b.getOrDefault((x, y, z))
     above = b.getOrDefault((x, y + 1, z))
-  let solidWall = (atY in ["cobblestone", "cobbled_deepslate", "stone_bricks", "bricks",
-      "mossy_cobblestone", "polished_deepslate"] or atY.endsWith("_planks") or atY.endsWith("_log")) and
-    (above in ["cobblestone", "cobbled_deepslate", "stone_bricks", "bricks",
-      "mossy_cobblestone", "polished_deepslate"] or above.endsWith("_planks") or above.endsWith("_log"))
-  if not solidWall: return false
+  let wallAbove = above in ["cobblestone", "cobbled_deepslate", "stone_bricks", "bricks",
+      "mossy_cobblestone", "polished_deepslate"] or above.endsWith("_planks") or above.endsWith("_log")
+  if not (wallAbove and (ground(atY) or atY.endsWith("_planks") or atY.endsWith("_log"))): return false
   for h in floor..y:
     let blk = b.getOrDefault((x, h, z))
     if not (ground(blk) or blk.endsWith("_planks") or blk.endsWith("_log")): return false
@@ -84,7 +82,7 @@ proc planBank(task: var BotTask, y: int) =
   ## Trim blind turf notches from the lip, even beside a larger open cut or building wall.
   ## Require an exit at the same grade on the low side, never a descending step.
   let c = task.tidyCenter
-  if c.y != y+1: return
+  if c.y notin y..y+1: return
   template at(x,h,z: int): string = task.tidyBlocks.getOrDefault((x,h,z))
   let r = task.tidyRadius - 1
   for x in c.x-r..c.x+r:
