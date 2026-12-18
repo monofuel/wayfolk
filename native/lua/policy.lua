@@ -896,7 +896,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
   end
 end
 
-local function pickFallbackIdle(stock, memFacts, recentChats)
+local function pickFallbackIdle(stock)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
@@ -905,14 +905,6 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
-
-  local combined = {}
-  for _, f in ipairs(memFacts or {}) do combined[#combined + 1] = tostring(f):lower() end
-  for _, c in ipairs(recentChats or {}) do
-    if type(c) == "table" and c.text then combined[#combined + 1] = tostring(c.text):lower() end
-  end
-  for _, n in ipairs(cfg.notes or {}) do combined[#combined + 1] = tostring(n):lower() end
-  local blob = table.concat(combined, " | ")
 
   local isNight = me.canSleepNow and not me.nonOverworld
   if isNight then
@@ -1000,20 +992,6 @@ local function pickFallbackIdle(stock, memFacts, recentChats)
     return "start_project", {}
   end
 
-  -- Memory-weighted preferences first (e.g. player asked for fish, wood, wool, crops, or village road).
-  if fishable and ready("go_fishing", 2400) and (blob:find("fish") or blob:find("salmon") or blob:find("cod") or blob:find("rod")) then
-    return "go_fishing", { count = 2 }
-  end
-  if ready("breed_animals", 3600) and (blob:find("wool") or blob:find("bed") or blob:find("sheep") or blob:find("cow") or blob:find("leather")) then
-    return "breed_animals", {}
-  end
-  if ready("tend_crops", 3600) and (blob:find("wheat") or blob:find("crop") or blob:find("farm") or blob:find("bread")) then
-    return "tend_crops", {}
-  end
-  if ready("harvest_trees", 4800) and logs < 48 and planks < 96 and (blob:find("wood") or blob:find("log") or blob:find("tree")) then
-    return "harvest_trees", { count = 6 }
-  end
-
   -- General lived-in rotation favoring fishing when available, then light base chores, then resting.
   if fishable and ready("go_fishing", 4800) then return "go_fishing", { count = 2 } end
   if ready("tend_crops", 6000) then return "tend_crops", {} end
@@ -1039,6 +1017,12 @@ local function leaveLadder(cfg)
   return true
 end
 
+local function freeForIdle()
+  return not actionInFlight and #pending == 0 and not me.nonOverworld and getIdleCfg().enabled
+    and not me.threatPresent and not me.inLava and not me.headInWater
+    and not bot.task().active and #bot.queued() == 0
+end
+
 local function startIdleDecision(stock)
   idleLastStock = stock or {}
   local cfg = getIdleCfg()
@@ -1056,9 +1040,6 @@ local function startIdleDecision(stock)
     bot.goto_pos(home.x, home.y, home.z, 3.0)
     return
   end
-  local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
-  local recentChats = memory.get("recent_chats") or {}
-
   -- Summarize key stock numbers compactly for the LLM.
   local logs, planks = totalLogsAndPlanks(idleLastStock)
   local fishTotal = bot.count("cod") + bot.count("salmon") + (idleLastStock.cod or 0) + (idleLastStock.salmon or 0)
@@ -1093,15 +1074,6 @@ local function startIdleDecision(stock)
   local projText = (type(activeProj) == "table" and activeProj.name)
     and (tostring(activeProj.name) .. " (" .. tostring(activeProj.stage or "build") .. ")") or "none"
 
-  local chatLines = {}
-  for i = math.max(1, #recentChats - 5), #recentChats do
-    local c = recentChats[i]
-    if type(c) == "table" and c.text then
-      chatLines[#chatLines + 1] = string.format("%s: %s", tostring(c.sender or "player"), tostring(c.text))
-    end
-  end
-  local memText = (#memFacts > 0) and table.concat(memFacts, "; ") or "none"
-  local chatText = (#chatLines > 0) and table.concat(chatLines, " | ") or "none"
   local histText = (#cfg.history > 0) and table.concat(cfg.history, " -> ") or "none"
   local village = memory.get("nearest_village")
   local villageText = (type(village) == "table" and village.x and village.z)
@@ -1134,7 +1106,6 @@ local function startIdleDecision(stock)
     end
   end
   local wornArmorText = (#wornParts > 0) and table.concat(wornParts, ", ") or "none"
-  local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
   local hasIronOrBetterSword = (bot.count("iron_sword") + bot.count("diamond_sword") + bot.count("netherite_sword")) > 0
   local needsDiamondArmorUpgrade = (diamArmorPieces < 4 and diamondTotal >= 6)
@@ -1143,36 +1114,22 @@ local function startIdleDecision(stock)
     or ((not hasIronOrBetterSword) and ironTotal >= 2)
     or needsDiamondArmorUpgrade
     or needsIronArmorUpgrade
-  local nextGoal = "expand base landmarks or gather surplus resources"
-  if rawIronTotal >= 6 then
-    nextGoal = "smelt raw_iron into iron_ingot (smelt_item)"
-  elseif needsDiamondArmorUpgrade then
-    nextGoal = "run base_upkeep to craft & equip diamond armor (chestplate/leggings/helmet/boots)"
-  elseif (not hasIronOrBetterSword and ironTotal >= 2) or (not hasDiamondPick and diamondTotal >= 3) or needsIronArmorUpgrade then
-    nextGoal = "run base_upkeep to craft & equip iron/diamond sword, diamond pickaxe, and armor"
-  elseif idleBuildReady("stone_storage_hall", cobbleTotal + stoneBricksTotal, logs, planks) then
-    nextGoal = "expand base by building a stone_storage_hall (build_building)"
-  elseif hasIronPick and (diamondTotal < 16 or diamArmorPieces < 4) then
-    nextGoal = "mine diamonds for diamond tools & armor (stockpile_resources name='diamond')"
-  elseif ironTotal < 24 then
-    nextGoal = "mine iron for armor & tools (stockpile_resources name='iron')"
-  elseif idleBuildReady("watchtower", cobbleTotal + stoneBricksTotal, logs, planks) then
-    nextGoal = "build a base watchtower (build_building building='watchtower')"
-  end
-
+  local present = players and #players > 0
+  local supplies = string.format("logs %d, planks %d, iron %d, food %d, torches %d",
+    logs, planks, ironTotal, breadTotal + fishTotal, torchTotal)
   local context = string.format(
     "You are %s, a lively Minecraft survival companion with a moment of free time at base (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
-    "Carried tools: %s. Worn armor: %s. Completed base milestones: %s. NEXT SURVIVAL PROGRESSION PRIORITY: %s. " ..
-    "Active passion project: %s. Built landmarks: %s. Remembered facts: %s. Recent player chats: %s. Remembered village: %s. Recent idle activities: %s. " ..
-    "Actively advance survival progression (iron armor & sword -> stone_storage_hall -> diamonds & diamond tools/armor -> base expansion & landmarks) rather than only strolling or doing tiny chores. " ..
-    "Pick ONE concrete idle activity via game_action that advances progression, base expansion, or food/safety. Do NOT craft duplicate tools you already carry, do NOT craft fishing_rod when string<2, and do NOT smelt charcoal when coal>=48. Avoid repeating the exact same chore back-to-back.",
+    "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
+    "Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
+    "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
+    "Leave players space, keep routes open, and avoid duplicates and excess stock. Work quietly.",
     me.displayName or me.name, me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, wornArmorText, msText, nextGoal, projText, lmText, memText, chatText, villageText, histText
+    toolsText, wornArmorText, msText, projText, lmText, villageText, histText,
+    cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
   )
   local key = "agent:idle:" .. tostring(tick)
-  local actor = (lastSpeaker and lastSpeaker.actor) or ""
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
   idleBuildings = {}
@@ -1260,7 +1217,6 @@ local function startIdleDecision(stock)
   if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
     offered.rest = IDLE_ACTIONS.rest
   end
-  local humanActiveRecently = (tick - idleLastHumanChatTick < 6000) or (players and #players > 0)
   -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
   local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
   local upkeepLast = cfg.lastRun["base_upkeep"]
@@ -1285,14 +1241,18 @@ local function startIdleDecision(stock)
     dispatchIdleChoice("base_upkeep", {})
     return
   end
-  if not humanActiveRecently and cfg.useLlm ~= false and type(pilotGoal) == "function" and pilotGoal(key, "Pick one fun, realistic idle activity for right now based on memories and base stock.", context, offered, actor) then
+  if offeredNonRest > 0 and tick - idleDecisionSentTick >= 400 and cfg.useLlm ~= false and
+      type(pilotGoal) == "function" and pilotGoal(key, "Choose the next step for this settlement.", context, offered, "") then
     idleDecisionKey = key
     idleDecisionSentTick = tick
-    log("idle: asking LLM to choose an idle activity")
+    cfg.previousStock = supplies
+    saveIdleCfg(cfg)
+    log("idle: requested model choice, players nearby=" .. tostring(present))
     return
   end
 
-  local choice, args = pickFallbackIdle(idleLastStock, memFacts, recentChats)
+  local choice, args = pickFallbackIdle(idleLastStock)
+  log("idle: fallback " .. choice)
   dispatchIdleChoice(choice, args)
 end
 
@@ -1458,7 +1418,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   lastSpeaker = { id = senderId, name = sender, recipient = recipient or "", actor = actor or "" }
   idleLastActivityTick = tick
   idleLastHumanChatTick = tick
-  idleDecisionKey = nil
+  idleDecisionKey, idleStockQueryId, idleTableQuery = nil, nil, nil
   recordRecentChat(sender, text)
   if tryQuickVrCommand(sender, text, recipient) then
     return
@@ -2226,12 +2186,7 @@ function on_goal(key, choice, args)
   if type(key) ~= "string" or key:sub(1, 11) ~= "agent:idle:" then return end
   if idleDecisionKey ~= key then return end
   idleDecisionKey = nil
-  local curTask = bot.task()
-  local busy = curTask and curTask.active and curTask.kind ~= "tkNone"
-  local queued = bot.queued() or {}
-  if busy or #queued > 0 or me.nonOverworld or not getIdleCfg().enabled then
-    return
-  end
+  if not freeForIdle() or getIdleCfg().useLlm == false then return end
   if choice == "tend_crops" and me.cropBacklog then choice = nil end
   if choice == "start_project" and not nextLandmark() then choice = nil end
   -- A model can name a building outside the offered list. Fall through
@@ -2240,10 +2195,12 @@ function on_goal(key, choice, args)
     local kind = tostring(args and (args.building or args.name) or ""):lower():gsub("%s+", "_")
     if not idleBuildings[kind] or idleBuilt(kind) then choice = nil end
   end
-  if choice and choice ~= "" and dispatchIdleChoice(choice, args or {}) ~= false then return end
-  local memFacts = (type(recallMemories) == "function") and (recallMemories(12) or {}) or {}
-  local recentChats = memory.get("recent_chats") or {}
-  local fbChoice, fbArgs = pickFallbackIdle(idleLastStock, memFacts, recentChats)
+  if choice and choice ~= "" then
+    log("idle: model selected " .. choice)
+    if dispatchIdleChoice(choice, args or {}) ~= false then return end
+  end
+  local fbChoice, fbArgs = pickFallbackIdle(idleLastStock)
+  log("idle: fallback " .. fbChoice)
   dispatchIdleChoice(fbChoice, fbArgs)
 end
 
@@ -2406,6 +2363,13 @@ function on_task_done(kind, ok, message)
     local empty = (message or ""):find("No marked crop bed", 1, true) or
       (message or ""):find("No dark tiles", 1, true) or
       (message or ""):find("none needed breeding", 1, true)
+    if finishedChoice then
+      local cfg = getIdleCfg()
+      local unchanged = empty or (message or ""):find("Verified 0 bank fills", 1, true)
+        or (message or ""):find("No changes made", 1, true)
+      cfg.lastWork = finishedChoice .. (not ok and " failed" or unchanged and " changed nothing" or " returned successfully")
+      saveIdleCfg(cfg)
+    end
     if finishedChoice and (empty or (not ok and kind == "tkBuild")) then
       local cfg = getIdleCfg()
       cfg.failedUntil[finishedChoice] = tick + 6000
@@ -2596,17 +2560,14 @@ function on_query(id, reply)
   if idleTableQuery and id == idleTableQuery.id then
     local args = idleTableQuery.args
     idleTableQuery = nil
-    if getIdleCfg().enabled and not bot.task().active and #bot.queued() == 0 and not me.nonOverworld then
+    if freeForIdle() then
       dispatchIdleChoice("build_building", args, reply)
     end
     return
   end
   if idleStockQueryId ~= nil and id == idleStockQueryId then
     idleStockQueryId = nil
-    local curTask = bot.task()
-    local idleNow = not curTask or not curTask.active or curTask.kind == "tkNone"
-    local queued = bot.queued() or {}
-    if idleNow and #queued == 0 and not me.nonOverworld and getIdleCfg().enabled then
+    if freeForIdle() then
       startIdleDecision(summarizeChestStock(reply))
     end
     return
@@ -2942,9 +2903,8 @@ function update()
   if idleDecisionKey ~= nil and (tick - idleDecisionSentTick >= 600) then
     idleDecisionKey = nil
     idleLastActivityTick = tick
-    local t = bot.task()
-    if (not t or not t.active or t.kind == "tkNone") and not actionInFlight then
-      local choice, args = pickFallbackIdle(idleLastStock or {}, {}, {})
+    if freeForIdle() then
+      local choice, args = pickFallbackIdle(idleLastStock)
       log("idle: LLM decision timed out — falling back to " .. tostring(choice))
       dispatchIdleChoice(choice, args)
     end
@@ -2972,7 +2932,8 @@ function update()
   end
 
   -- Autonomous idle scheduler (Overworld only, quiet window, zero chat spam).
-  if not me.nonOverworld and idleStockQueryId == nil and idleDecisionKey == nil then
+  if not me.nonOverworld and idleStockQueryId == nil and idleDecisionKey == nil and not idleTableQuery and
+      not actionInFlight and #pending == 0 then
     local cfg = getIdleCfg()
     if cfg.enabled then
       local queued = bot.queued() or {}

@@ -166,15 +166,16 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   ## Request a chat reply and retain its complete context and raw response.
   alreadySpoken = false
   let
+    idle = job.storageKey.startsWith("agent:idle:")
     companion = job.agentActions.available and not job.captureAction
     agentActions = job.agentActions.descriptions
   var tools = if companion: chattools.definitions()
-    elif job.memoryOnly: @[]
+    elif job.memoryOnly or idle: @[]
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
   if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots)
-  if (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
+  if not idle and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
   let body = CreateResponseReq(
@@ -184,7 +185,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     temperature: some(llmTemperature()),
     top_p: some(llmTopP()),
     tools: (if tools.len > 0: some(tools) else: none(seq[FunctionTool])),
-    tool_choice: (if tools.len > 0: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
+    tool_choice: (if tools.len > 0: some(%(if idle: "required"
+      elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", ChatPrompt)]))
   let ctxMsg = message("user",
@@ -230,6 +232,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
 
   var selfOutputIndex= -1
   for round in 0..<MaxToolRounds:
+    if idle and round > 0: return
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
       body.tools = none(seq[FunctionTool])
       body.tool_choice = none(JsonNode)

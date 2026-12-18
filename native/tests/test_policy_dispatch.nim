@@ -229,6 +229,34 @@ proc main() =
 
 bot.queued = function() return {} end
 itemId = function() return nil end
+local playerTurns = pending
+pending = {}
+local oldPlayers = players
+local calls = 0
+pilotGoal = function(key, goal, context, offered, actor)
+  calls = calls + 1
+  assert(actor == "" and offered.breed_animals)
+  assert(context:find("Players nearby: " .. tostring(#players > 0), 1, true))
+  if calls == 2 then assert(context:find("light_base failed", 1, true)) end
+  return true
+end
+idleLastHumanChatTick = tick - 1300
+startIdleDecision({})
+assert(calls == 1 and idleDecisionKey)
+pending = playerTurns
+on_goal(idleDecisionKey, "breed_animals", {})
+assert(#_TEST_RECORDED == 0)
+pending, players = {}, {}
+idleTaskActive, idleCurrentChoice = true, "light_base"
+on_task_done("tkLightBase", false, "no supplies")
+tick = tick + 401
+startIdleDecision({})
+assert(calls == 2 and idleDecisionKey)
+on_goal(idleDecisionKey, "base_upkeep", {})
+assert(_TEST_RECORDED[#_TEST_RECORDED].fn == "base_upkeep")
+_TEST_CLEAR()
+memory.set("idle", nil)
+idleTaskActive, idleCurrentChoice, players, pilotGoal = false, nil, oldPlayers, nil
 memory.set("built_landmarks", {{kind="stone_storage_hall"}})
 for _, choice in ipairs({"build_building","craft_item"}) do
   idleLastStock = {cobblestone=96,oak_log=12}
@@ -246,6 +274,7 @@ end
 memory.set("built_landmarks", {{kind="pyramid"},{kind="monument"},{kind="hanging_garden"},{kind="watchtower"},{kind="fishing_pier"}})
 assert(nextLandmark() == nil)
 memory.set("built_landmarks", nil)
+pending = playerTurns
 """, "policy.lua")
   doAssert policyErr == "", "policy.lua load failed: " & policyErr
   let verifyErr = L.load(VerifyLua, "verify")

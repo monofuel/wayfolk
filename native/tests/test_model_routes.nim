@@ -1,5 +1,5 @@
 import
-  std/[json, monotimes, net, os, strutils, tempfiles, times],
+  std/[json, monotimes, net, os, strutils, tables, tempfiles, times],
   folks, modelconfig, modelgate
 
 var ports: Channel[int]
@@ -11,7 +11,8 @@ proc fakeModel() {.thread.} =
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
-  for alias in ["local", "local-max"]:
+  var suggestion: Socket
+  for alias in ["local", "local", "local-max", "local-max"]:
     var client: Socket
     listener.accept(client)
     doAssert client.recvLine().startsWith("POST /v1/responses ")
@@ -25,10 +26,18 @@ proc fakeModel() {.thread.} =
     doAssert request["model"].getStr == alias
     doAssert request["max_output_tokens"].getInt == RoutedOutputTokens
     doAssert request["stream"].getBool
+    if suggestion == nil:
+      doAssert request["tool_choice"].getStr == "required"
+      doAssert request["tools"].len == 1
+      suggestion = client
+      ports.send(1)
+      continue
     let response = """{"output":[{"type":"message","content":[{"type":"output_text","text":"Hello, Alex."}]}]}"""
     client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " &
       $response.len & "\r\n\r\n" & response)
     client.close()
+    suggestion.close()
+    suggestion = nil
 
 proc waitFor(predicate: proc(): bool) =
   ## Cap fixture and disposal waits without contacting an external service.
@@ -43,6 +52,13 @@ proc replyThroughWorker() =
   defer: removeDir(scratch)
   start(dumpDir = scratch)
   addFolk("Probe")
+  var actions = OfferedActions(available: true)
+  actions.descriptions["base_upkeep"] = "sort shared supplies"
+  reply("Probe", "", "Choose", includeStatus = false, storageKey = "agent:idle:1",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool = ports.peek() > 0)
+  doAssert ports.recv() == 1
+  # The server withholds the idle response until chat is answered.
   reply("Probe", "", "Hello", includeStatus = false)
   waitFor(proc(): bool = pendingReplies() > 0)
   let answer = takeReply()

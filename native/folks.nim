@@ -17,22 +17,23 @@ const
   ChatContextVersion = 3
 
 var
-  jobs: Channel[Job]
+  jobs, idleJobs: Channel[Job]
   results: Channel[FolkReply]
   speechChunks: Channel[SpeechChunk]
   storageTurns: Channel[StorageTurn]
-  worker: Thread[WorkerConfig]
+  worker, idleWorker: Thread[WorkerConfig]
   running: bool
   stateLock: Lock
   folks: OrderedTable[string, seq[string]]
   privateHistory: Table[string, seq[string]]
   toolHistory: Table[string, seq[ToolExchange]]
   statuses: Table[string, string]
-  gate: ModelGate
+  gate, idleGate: ModelGate
   generation* = 1
 
 initLock(stateLock)
 gate.initialize()
+idleGate.initialize()
 
 proc remember(history: var seq[string], line: string) =
   ## Bound conversational history to its existing window.
@@ -60,6 +61,7 @@ proc publishReply(reply: FolkReply) =
 proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
   ## Add completed replies to queued context without pulling in future human messages.
   let original = job.transcript.messages
+  if job.storageKey.startsWith("agent:idle:"): return original
   let prior = original.len - (if job.message != "" and original.len > 0: 1 else: 0)
   result = original[0..<prior]
   {.cast(gcsafe).}:
@@ -117,7 +119,7 @@ proc rememberAgentTools*(folk, recipient: string, evidence: ToolExchangeMessages
       if history.len>2: history.delete(0)
       toolHistory[route]=history
 
-proc workerLoop(cfg: WorkerConfig) {.thread.} =
+proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], idle: bool) =
   ## Process current-generation turns and memory loads on the worker thread.
   try:
     let api = openModelConnection(cfg.baseUrl, cfg.apiKey)
@@ -137,7 +139,7 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
             job = item.msg
             received = job.generation == gate.generation
             gate.active = received
-          else:
+          elif not idle:
             (loading, loadPath) = memories.nextLoad()
             gate.active = loading
       if stopping:
@@ -206,6 +208,17 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
     withLock gate.lock:
       gate.active = false
 
+proc workerLoop(cfg: WorkerConfig) {.thread.} =
+  runWorker(cfg, gate, jobs, false)
+
+proc idleLoop(cfg: WorkerConfig) {.thread.} =
+  ## One silent suggestion at a time. No player turn waits behind this HTTP call.
+  runWorker(cfg, idleGate, idleJobs, true)
+
+proc enqueue(job: Job) =
+  if job.storageKey.startsWith("agent:idle:"): idleJobs.send(job)
+  else: jobs.send(job)
+
 proc start*(dumpDir="chat-dumps",memoryDir="") =
   ## Start the chat worker with the configured endpoint, model and dump directory.
   if running:
@@ -214,11 +227,13 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
   let model=llmModel()
   let timeout = requestTimeout(if model.routedModel:RoutedTimeoutSeconds else:30)
   jobs.open()
+  idleJobs.open()
   results.open()
   speechChunks.open()
   storageTurns.open()
   chattools.start()
   gate.reset()
+  idleGate.reset()
   let cfg: WorkerConfig = (
     baseUrl: baseUrl,
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
@@ -228,11 +243,17 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
   )
   memories.start(memoryDir)
   try:
+    createThread(idleWorker, idleLoop, cfg)
     createThread(worker, workerLoop, cfg)
   except Exception:
+    if idleWorker.running():
+      idleGate.stop()
+      joinThread(idleWorker)
     memories.shutdown()
     chattools.shutdown()
     jobs.close()
+    idleJobs.close()
+    idleJobs = default(Channel[Job])
     results.close()
     speechChunks.close()
     storageTurns.close()
@@ -246,51 +267,58 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
 proc requestQuiescence*() =
   ## Pause new turns so the current one can settle before checkpointing.
   gate.pause()
+  idleGate.pause()
 
 proc workerReady*(): bool =
   ## Report whether the worker has opened its model connection.
-  not running or gate.ready()
+  not running or (gate.ready() and idleGate.ready())
 
 proc workerFault*(): string =
   ## Read the worker's recorded terminal error, if any.
-  gate.failureMessage()
+  result = gate.failureMessage()
+  if result == "": result = idleGate.failureMessage()
 
 proc setGeneration*(value: int) =
   ## Bind subsequent turns and results to the selected runtime generation.
   withLock gate.lock:
     generation = value
     gate.generation = value
+  withLock idleGate.lock: idleGate.generation = value
 
 proc quiescent*(): bool =
   ## Report whether the worker has settled for a checkpoint.
-  not running or gate.quiet()
+  not running or (gate.quiet() and idleGate.quiet())
 
 proc resume*() =
   ## Allow the worker to pick up queued turns again.
   gate.resume()
+  idleGate.resume()
 
 proc requestStop*() =
   ## Signal the worker to exit when its active operation has settled.
   if running:
     gate.stop()
+    idleGate.stop()
 
 proc stopped*(): bool =
   ## Report whether it is safe to join and dispose of the worker.
-  not running or not worker.running()
+  not running or (not worker.running() and not idleWorker.running())
 
 proc shutdown*() =
   ## Disposes a stopped worker; never waits for network IO.
   if not running:
     return
-  gate.pause()
-  gate.stop()
-  if worker.running():
+  requestQuiescence()
+  requestStop()
+  if not stopped():
     raise newException(ValueError, "worker shutdown is still pending")
   joinThread(worker)
+  joinThread(idleWorker)
   chattools.shutdown()
   memories.shutdown()
   while jobs.tryRecv().dataAvailable:
     discard
+  while idleJobs.tryRecv().dataAvailable: discard
   while results.tryRecv().dataAvailable:
     discard
   while speechChunks.tryRecv().dataAvailable:
@@ -298,6 +326,8 @@ proc shutdown*() =
   while storageTurns.tryRecv().dataAvailable:
     discard
   jobs.close()
+  idleJobs.close()
+  idleJobs = default(Channel[Job])
   results.close()
   speechChunks.close()
   storageTurns.close()
@@ -363,6 +393,13 @@ proc reply*(name, hint: string, message = "", includeStatus = true, requireObser
   if not running:
     return
   if jobs.peek() >= 64: raise newException(ValueError, "chat queue is full")
+  let idle = storageKey.startsWith("agent:idle:")
+  if idle:
+    if not captureAction: raise newException(ValueError, "idle suggestions require capture")
+    withLock gate.lock:
+      if gate.active or jobs.peek() > 0: raise newException(ValueError, "chat busy")
+    withLock idleGate.lock:
+      if idleGate.active or idleJobs.peek() > 0: raise newException(ValueError, "idle suggestion pending")
   let fault = workerFault()
   if fault != "": raise newException(ValueError, fault)
   var job: Job
@@ -374,7 +411,7 @@ proc reply*(name, hint: string, message = "", includeStatus = true, requireObser
         activity: if includeStatus: statuses.getOrDefault(name) else: "",
         detail: hint, referenceOnly: referenceOnly, memoryOnly: memoryOnly)
       history: seq[string]
-    let source = if recipient == "": folks[name] else: privateHistory.getOrDefault(name & ":" & recipient)
+    let source = if idle: @[] elif recipient == "": folks[name] else: privateHistory.getOrDefault(name & ":" & recipient)
     if recipient != "":
       context.recipient = speaker
       if context.recipient == "":
@@ -418,7 +455,7 @@ proc reply*(name, hint: string, message = "", includeStatus = true, requireObser
       canEditMemory:canEditMemory,
       allowQuestions:includeStatus or not recentQuestion, requireObservation:requireObservation,queuedAt:getMonoTime().ticks,
       transcript: ChatTranscript(messages: input))
-  jobs.send(job)
+  enqueue(job)
 
 proc storagePlannerRunning*(): bool =
   ## Local policy can enqueue storage turns only while its chat worker exists.
@@ -475,7 +512,11 @@ proc checkpoint*(): ChatState =
     let item = jobs.tryRecv()
     if not item.dataAvailable: break
     state.jobs.add item.msg
-  for job in state.jobs: jobs.send(job)
+  while true:
+    let item = idleJobs.tryRecv()
+    if not item.dataAvailable: break
+    state.jobs.add item.msg
+  for job in state.jobs: enqueue(job)
   while true:
     let item = results.tryRecv()
     if not item.dataAvailable: break
@@ -509,7 +550,7 @@ proc restore*(state: ChatState) =
     if job.storageKey.startsWith("storage_plan:"): continue
     var job = job
     job.generation = generation
-    jobs.send(job)
+    enqueue(job)
   for reply in state.results:
     var reply = reply
     reply.generation = generation
