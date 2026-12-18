@@ -291,6 +291,13 @@ proc startCollectFurnace*(task: var BotTask, view: ActorView, job: AsyncJobRow) 
     replyRecipient: job.recipient
   )
 
+proc nextFurnace(task: var BotTask) =
+  ## Keep the carried batch. Bound the search and never expand on rejection.
+  if task.furnacePos.isSome: task.skippedFurnaces.add task.furnacePos.get
+  task.furnacePos = none(BlockPos)
+  task.smeltPhase = smFindFurnace
+  task.status = "looking for an empty, reachable furnace"
+
 proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for loading or collecting from a furnace.
   if kind == "path":
@@ -328,18 +335,30 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           if j.kind == "furnace_smelt":
             busySet.add (j.x, j.y, j.z)
         var chosen = none(BlockPos)
-        var fallback = none(BlockPos)
         for row in doc["rows"]:
           let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          if p in task.skippedTrees: continue
-          if fallback.isNone: fallback = some(p)
+          if p in task.skippedFurnaces: continue
           if p notin busySet:
             chosen = some(p)
             break
-        task.furnacePos = if chosen.isSome: chosen else: fallback
+        task.furnacePos = chosen
+        if chosen.isNone or task.skippedFurnaces.len >= 5:
+          task.finished = true
+          task.ok = false
+          task.message = "No empty reachable furnace available. Existing batches left in place."
+          return
     except CatchableError:
       discard
-    planSmelt(task, view)
+    if task.skippedFurnaces.len == 0:
+      planSmelt(task, view)
+    elif task.furnacePos.isSome:
+      let fp = task.furnacePos.get
+      task.nav = initNav(fp.x.float + 0.5, fp.y.float, fp.z.float + 0.5, 3.0)
+      task.smeltPhase = smWalkFurnace
+    else:
+      task.finished = true
+      task.ok = false
+      task.message = "No other furnace in reach."
 
   of smPlaceFurnace:
     var placed = false
@@ -378,41 +397,19 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.smeltPhase = smWalkFurnace
       task.status = &"walking to furnace to smelt {task.targetItem}"
 
-  of smInspectFurnace:
-    task.smeltStaleOut = ""
-    try:
-      let doc = parseJson(reply)
-      if doc{"items"} != nil and doc["items"].kind == JArray:
-        for entry in doc["items"]:
-          if entry{"slot"}.getInt(-1) == 2:
-            let item = entry{"item"}.getStr()
-            if item != "" and (task.kind != tkCollectFurnace or item != task.targetItem):
-              task.smeltStaleOut = item
-              break
-    except CatchableError:
-      discard
-    if task.smeltStaleOut != "":
-      task.smeltPhase = smClearOutput
-      task.status = &"clearing {task.smeltStaleOut} from furnace output"
-    else:
-      task.smeltPhase = if task.kind == tkCollectFurnace: smCollect else: smLoadInput
-
-  of smClearOutput:
-    task.smeltStaleOut = ""
+  of smInspectFurnace, smClearOutput:
+    # A furnace outside our job can belong to a player. Never clear its
+    # output to make room or compete with a batch already cooking.
     if task.kind == tkCollectFurnace:
-      # Clearing stale output unblocks smelting; check back once items finish cooking.
-      if task.asyncJobId > 0:
-        let jobOpt = getAsyncJob(task.asyncJobId)
-        if jobOpt.isSome:
-          let job = jobOpt.get()
-          job.emptyChecks = 0
-          job.nextCheckAt = getTime().toUnix() + 35
-          updateAsyncJob(job)
-      task.finished = true
-      task.ok = true
-      task.message = ""
-    else:
+      task.smeltPhase = smCollect
+      return
+    let doc = try: parseJson(reply) except ValueError: newJObject()
+    if doc{"ok"}.getBool and doc{"block"}.getStr == "furnace" and
+        doc{"containerSlots"}.getInt == 3 and doc{"items"} != nil and
+        doc["items"].kind == JArray and doc["items"].len == 0:
       task.smeltPhase = smLoadInput
+    else:
+      task.nextFurnace()
 
   of smLoadInput:
     try:
@@ -420,9 +417,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     except CatchableError:
       task.smeltLoaded = 0
     if task.smeltLoaded <= 0:
-      task.finished = true
-      task.ok = false
-      task.message = &"Couldn't load {task.smeltInput} into the furnace (slot may be full or occupied)."
+      task.nextFurnace()
     else:
       task.smeltPhase = smLoadFuel
       task.status = &"loading {task.smeltFuel} into furnace"
@@ -590,12 +585,8 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
       task.smeltPhase = smInspectFurnace
     elif task.nav.failed:
-      if task.kind == tkSmelt and fp notin task.skippedTrees and task.skippedTrees.len < 4:
-        # Try another reachable base furnace instead of giving up on the first blocked one.
-        task.skippedTrees.add fp
-        task.furnacePos = none(BlockPos)
-        task.smeltPhase = smFindFurnace
-        task.status = "looking for another reachable furnace"
+      if task.kind == tkSmelt:
+        task.nextFurnace()
         return
       if task.kind == tkCollectFurnace and task.asyncJobId > 0:
         let jobOpt = getAsyncJob(task.asyncJobId)
@@ -608,22 +599,11 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.message = if task.kind == tkCollectFurnace: ""
         else: &"Couldn't reach the furnace at {fp.x}, {fp.y}, {fp.z}."
 
-  of smInspectFurnace:
+  of smInspectFurnace, smClearOutput:
     let fp = task.furnacePos.get()
     aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
     let req = %*{"x": fp.x, "y": fp.y, "z": fp.z}
     outQuery = some(BotQueryReq(kind: "inspect", payload: $req, radius: 0))
-
-  of smClearOutput:
-    let fp = task.furnacePos.get()
-    aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
-    let req = %*{
-      "action": "transfer", "direction": "withdraw",
-      "x": fp.x, "y": fp.y, "z": fp.z, "slot": 2,
-      "item": "minecraft:" & task.smeltStaleOut, "count": 64
-    }
-    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
-
   of smLoadInput:
     let fp = task.furnacePos.get()
     aimAt(view, fp.x.float64 + 0.5, fp.y.float64 + 0.5, fp.z.float64 + 0.5, input)
@@ -667,7 +647,8 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{
       "action": "transfer", "direction": "withdraw",
       "x": fp.x, "y": fp.y, "z": fp.z, "slot": 2,
-      "item": "minecraft:" & task.targetItem, "count": 64
+      "item": "minecraft:" & task.targetItem, "requirePlain": true,
+      "count": clamp(task.smeltLoaded - task.smeltCollected, 1, 64)
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 

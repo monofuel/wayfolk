@@ -163,7 +163,7 @@ type
     smeltInput*: string
     smeltFuel*: string
     smeltFuelCount*: int
-    smeltStaleOut*: string
+    skippedFurnaces*: seq[BlockPos]
     smeltLoaded*: int
     smeltCollected*, smeltBatch*: int
     deliveryPending*: bool

@@ -2,7 +2,7 @@
 
 import
   std/[options, os, strutils, tempfiles],
-  ../bot/job_store
+  ../bot/[job_store, smelting, types]
 
 proc main() =
   ## Run SQLite/Debby active-task and async-job persistence checks.
@@ -65,3 +65,16 @@ proc main() =
   echo "PASS job_store SQLite/Debby persistence, FIFO queue, and async job scheduling"
 
 main()
+
+block occupiedFurnace:
+  # An unclaimed result must stay put while we seek an empty furnace.
+  var task = BotTask(kind: tkSmelt, smeltPhase: smInspectFurnace,
+    furnacePos: some((1,71,2)), targetItem: "charcoal")
+  task.handleSmeltReply(ActorView(), "inspect",
+    """{"ok":true,"block":"furnace","containerSlots":3,"items":[{"slot":2,"item":"iron_ingot"}]}""")
+  doAssert task.smeltPhase == smFindFurnace and task.skippedFurnaces == @[(1,71,2)]
+  task.smeltPhase = smInspectFurnace
+  task.furnacePos = some((2,71,2))
+  task.handleSmeltReply(ActorView(), "inspect",
+    """{"ok":true,"block":"furnace","containerSlots":3,"items":[]}""")
+  doAssert task.smeltPhase == smLoadInput
