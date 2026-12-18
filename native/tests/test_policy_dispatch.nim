@@ -3,7 +3,7 @@
 ## with zero nil/signature errors.
 
 import
-  std/[os],
+  std/[os, strutils],
   ../lua53
 
 const HarnessLua = """
@@ -618,13 +618,48 @@ do
   assert(capturedHint:find("stone_storage_hall", 1, true), "#78 missing storage hall: " .. capturedHint)
   assert(capturedHint:find("Base home: (0, 71, 10)", 1, true), "#78 missing home coords: " .. capturedHint)
   assert(capturedHint:find("ABOVE GROUND on the surface", 1, true), "#80 missing surface note while inWater: " .. capturedHint)
-  assert(capturedHint:find("Never claim you crouched", 1, true), "#62 missing honest-pose rule: " .. capturedHint)
+  -- #103: Static tutorial rules moved out of per-turn Companion context into cached conversation.md.
+  assert(not capturedHint:find("Early-game survival basics", 1, true), "#103 static tutorial wall leaked into per-turn hint: " .. capturedHint)
+  assert(#capturedHint < 900, "#103 per-turn hint should stay compact, got len=" .. tostring(#capturedHint))
   me.y, me.inWater = 20, false
   on_chat(7, "Monofuel", "Where are you?", "turn-chat-2", "Monofuel", "Monofuel")
   assert(capturedHint:find("UNDERGROUND / IN A CAVE", 1, true), "#80 missing underground note: " .. capturedHint)
+  -- #92: Live BaseAudit defects surface in on_chat & idle context, lock out autonomous builds when tidy_base is feasible, and clear when clean.
+  on_task_done("tkTidyBase", false, "1-block crawl mob breach at 14,70,-14; masonry hole at -1,66,22")
+  local bd = memory.get("base_defects")
+  assert(type(bd) == "table" and bd.count == 2, "#92 expected 2 recorded base_defects")
+  on_chat(7, "Monofuel", "How is the base?", "turn-chat-3", "Monofuel", "Monofuel")
+  assert(capturedHint:find("Active base defects (2):", 1, true), "#92 missing defect telemetry in on_chat: " .. capturedHint)
+  local sawDefectInIdle, sawBuildLocked = false, false
+  local oldPilot2 = pilotGoal
+  local oldCount2 = bot.count
+  local oldOnG = me.onGround
+  local oldMX, oldMY, oldMZ = me.x, me.y, me.z
+  me.x, me.y, me.z, me.onGround = 0, 71, 10, true
+  bot.count = function(id) return (id == "dirt" and 16) or (id == "cobblestone" and 200) or (id == "*_log" and 64) or (id == "*_planks" and 64) or 0 end
+  pilotGoal = function(key, goal, context, offered, actor)
+    sawDefectInIdle = context:find("Active base defects (2):", 1, true) ~= nil
+    sawBuildLocked = (offered.tidy_base ~= nil) and (offered.build_building == nil) and (offered.start_project == nil)
+    return true
+  end
+  startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
+  assert(sawDefectInIdle, "#92 missing defect telemetry in idle context")
+  assert(sawBuildLocked, "#92 build_building/start_project must be locked out while defects > 0 and tidy_base is feasible")
+  on_task_done("tkTidyBase", true, "No isolated masonry, unsupported portal bars or track faults found in this survey.")
+  assert((memory.get("base_defects") or {}).count == 0, "#92 clean audit must reset base_defects count to 0")
+  pilotGoal, bot.count, me.onGround = oldPilot2, oldCount2, oldOnG
+  me.x, me.y, me.z = oldMX, oldMY, oldMZ
   me.y, me.inWater = oldY, oldWater
   agentTurn = oldAgentTurn
+  -- #71: Backend errors in on_agent_reply must surface explicit player-facing feedback instead of failing silently.
+  local spokenErr = ""
+  local oldSay = say
+  say = function(msg) spokenErr = tostring(msg or "") end
+  on_agent_reply("agent:err-test", { error = "HTTP 502 Bad Gateway" })
+  assert(spokenErr:find("backend hit an error", 1, true), "#71 replyObj.error must speak explicit error feedback")
+  say = oldSay
   memory.set("base_milestones", nil)
+  memory.set("base_defects", nil)
   _TEST_CLEAR()
   on_agent_action("turn-test", "crouch", { count = 4 })
   local sawCrouch = false
@@ -632,12 +667,24 @@ do
     if e.fn == "crouch" and e.args[1] == 80 then sawCrouch = true end
   end
   assert(sawCrouch, "#62 crouch must call bot.crouch(80)")
+  -- Regression: custom one-shot ascii:* entries must never be auto-resumed as default "house".
+  local oldUB2 = bot.unfinished_builds
+  bot.unfinished_builds = function()
+    return {{ site = "Wayfarer/ascii:hull_east_n/12,70,30", kind = "ascii:hull_east_n", x = 12, y = 70, z = 30 }}
+  end
+  assert(findUnfinishedBuild(nil, {}, 100) == nil, "ascii:* entries must be skipped by autonomous unfinished resume")
+  bot.unfinished_builds = oldUB2
 end
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns
 """, "policy.lua")
   doAssert policyErr == "", "policy.lua load failed: " & policyErr
+  let convPrompt = readFile(currentSourcePath().parentDir().parentDir() / "prompts" / "conversation.md")
+  doAssert "Never claim you crouched" in convPrompt
+  doAssert "Early-game survival basics:" in convPrompt
+  doAssert "lookup_minecraft_fact" in convPrompt
+  doAssert "Never use `build_building`" in convPrompt
   let verifyErr = L.load(VerifyLua, "verify")
   doAssert verifyErr == "", "policy dispatch verify failed: " & verifyErr
 

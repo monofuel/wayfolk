@@ -114,9 +114,12 @@ proc unfinishedPlan*(key: string): string =
 
 proc saveUnfinishedPlan*(key, payload: string) =
   ## Keep the original plan until the builder verifies this exact site.
+  ## Skip custom one-shot `ascii:*` grids whose blueprint name cannot be resolved on autonomous resume.
   if not dbOpen: return
   if payload.len == 0:
     for row in db.filter(UnfinishedBuild, it.site == key): db.delete(row)
+  elif "/ascii:" in key:
+    return
   elif unfinishedPlan(key).len == 0:
     db.insert(UnfinishedBuild(site: key, payload: payload))
 
@@ -129,7 +132,7 @@ proc listUnfinishedPlans*(actor: string): seq[tuple[site, kind: string, x, y, z:
     let s = rows[i].site
     if not s.startsWith(prefix): continue
     let parts = s.split('/')
-    if parts.len != 3: continue
+    if parts.len != 3 or parts[1].startsWith("ascii:"): continue
     let coords = parts[2].split(',')
     if coords.len != 3: continue
     try:

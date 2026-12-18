@@ -611,7 +611,8 @@ local function findUnfinishedBuild(kindFilter, cfg, tick)
   local rz = me.z or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.z) or 0
   local best, bestD2 = nil, nil
   for _, ub in ipairs(list) do
-    if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z then
+    if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z
+        and not tostring(ub.kind):find("^ascii:") then
       local okey = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
       local rkey = string.format("%s/%d,%d,%d", ub.kind, ub.x, ub.y, ub.z)
       local rejKind = rejected[ub.kind] or {}
@@ -1284,17 +1285,24 @@ local function startIdleDecision(stock)
     end
   end
   local unbuiltBldText = (#unbuiltBld > 0) and table.concat(unbuiltBld, ", ") or "none ready"
+  local defects = memory.get("base_defects")
+  local hasBaseDefects = type(defects) == "table" and (tonumber(defects.count) or 0) > 0
+  local defectLine = ""
+  if hasBaseDefects then
+    defectLine = string.format(" Active base defects (%d): %s.",
+      tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
+  end
   local completedList = (type(cfg.completedProjects) == "table" and #cfg.completedProjects > 0)
     and table.concat(cfg.completedProjects, "; ") or "none yet"
   local context = string.format(
-    "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
+    "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s.%s " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d (raw_copper=%d, copper_blocks=%d), iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d (raw_gold=%d), redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Unbuilt landmarks: %s. Unbuilt structures ready: %s. Village: %s. " ..
     "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful multi-step settlement goal and take its next safe step via game_action (include a concise project plan in args.project with goal, next step, and completion target). " ..
     "Once a goal's target is reached, transition to a distinct next project instead of hoarding excess torches/stone/bricks. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
     "Plan only steps your offered skills can finish. Raw copper smelts into copper_ingot (9 copper_ingot craft 1 copper_block). Raw gold smelts into gold_ingot. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
-    me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
+    me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"), defectLine,
     logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, rawCopperTotal, copperBlocksTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, rawGoldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
     toolsText, wornArmorText, msText, projText, lmText, unbuiltText, unbuiltBldText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
@@ -1392,6 +1400,12 @@ local function startIdleDecision(stock)
   end
   if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
     offered.rest = IDLE_ACTIONS.rest
+  end
+  -- #92: Repair-first lockout for autonomous new builds whenever live BaseAudit defects > 0
+  -- and a base repair action (tidy_base / light_base) is feasible.
+  if hasBaseDefects and (offered.tidy_base or offered.light_base) then
+    offered.build_building = nil
+    offered.start_project = nil
   end
   -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
   local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
@@ -1762,20 +1776,19 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   if type(idleCfg.home) == "table" and idleCfg.home.x and idleCfg.home.y and idleCfg.home.z then
     builtSummary = string.format(" Base home: (%d, %d, %d).", math.floor(idleCfg.home.x), math.floor(idleCfg.home.y), math.floor(idleCfg.home.z)) .. builtSummary
   end
-  lmSummary = builtSummary .. lmSummary
+  local defects = memory.get("base_defects")
+  local defectSummary = ""
+  if type(defects) == "table" and (tonumber(defects.count) or 0) > 0 then
+    defectSummary = string.format(" Active base defects (%d): %s.",
+      tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
+  end
+  lmSummary = builtSummary .. lmSummary .. defectSummary
+  -- #103: Static rules live once in the cached system prompt (conversation.md);
+  -- keep per-turn Companion context compact so adjacent user/assistant turns preserve pronoun resolution.
   local hint = string.format(
-    "You are %s talking to player %s.%s Your position is (%.1f, %.1f, %.1f).%s%s Current task: %s (%s). Idle mood: %s.%s%s " ..
-    "Be 100%% honest about your physical status (if you are in water, underwater, under ice, or blocked, admit it clearly and take action to get out). Never claim you crouched, sneaked, jumped, waved, or performed any physical pose unless you actually called the real tool (e.g., crouch). " ..
-    "Speak naturally for voice—avoid reading raw coordinates like 'y=71' or '(x, y, z)' aloud unless %s specifically asks for coordinates. " ..
-    "If %s asks about Minecraft PC or Vivecraft VR controls (or Wayfolk voice controls), call lookup_minecraft_fact('VR controls') or lookup_minecraft_fact('flatscreen controls') so you give accurate bindings. " ..
-    "Ordinary Minecraft chests work without permissions. When you start a task, tell %s you are starting on it—do not say it is already finished. " ..
-    "Never assume a crop farm, furnace, Nether portal, or vault already exists unless you actually built, verified, or remembered it—just say you haven't built one yet if unsure. " ..
-    "Early-game survival basics: make your own tools as needed (wooden_pickaxe, wooden_axe, wooden_shovel, wooden_hoe, or stone upgrades) via craft_item with destination='self' instead of waiting for the player; mine_resource('cobblestone') auto-crafts a wooden_pickaxe and seeks a safe mine; smelt logs into charcoal using logs or planks as fuel (smelt_item('charcoal') auto-bootstraps a furnace), then craft torches from charcoal+sticks; for craft_item set destination='self' to keep tools, destination='place' to place chests/tables/furnaces, or destination='chest' to store in the base chest. " ..
-    "Players and bots are 1 block wide by 2 blocks tall: any doorway or room needs at least 1x2 clear air above the floor (3 blocks of interior height is best), and never place a new building on top of crops or farmland. " ..
-    "Never use build_building to 'expand' or 'make an existing house bigger'—build_building always builds a brand-new separate structure; to edit/enlarge/mob-proof an existing house in place, use run_lua at its actual coordinates or ask first before building a new large_house. " ..
-    "If %s asks for multiple tasks in order (for example mining then tending crops), call game_action once for each task in order—extra tasks queue automatically.",
+    "You are %s talking to player %s.%s Pos: (%.1f, %.1f, %.1f).%s%s Task: %s (%s). Mood: %s.%s%s",
     me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary, sender, sender, sender, sender
+    speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary
   )
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
@@ -2636,6 +2649,18 @@ function on_task_done(kind, ok, message)
       bot.sleep_bed()
       log("safety: retrying sleep now that nearby monsters are cleared")
       return
+    end
+  end
+  -- #92: Record live BaseAudit defect telemetry so LLM context sees active defects and locks out vanity builds.
+  if kind == "tkTidyBase" and type(message) == "string" then
+    if ok and (message:find("No isolated masonry", 1, true) or message:find("No shallow", 1, true)) then
+      memory.set("base_defects", { count = 0, summary = "", updatedAt = tick })
+    elseif (not ok) and (message:find("mob breach", 1, true) or message:find("masonry hole", 1, true)
+        or message:find("floating ", 1, true) or message:find("overhanging ", 1, true)
+        or message:find("obsolete interior wall", 1, true) or message:find("partial portal", 1, true)) then
+      local n = 1
+      for _ in message:gmatch(";") do n = n + 1 end
+      memory.set("base_defects", { count = n, summary = message:sub(1, 220), updatedAt = tick })
     end
   end
   -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
