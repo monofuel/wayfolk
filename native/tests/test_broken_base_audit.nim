@@ -81,6 +81,14 @@ block defect1_enclosureAuditAndRepair:
   doAssert leaksNoDoor.len == 1 and leaksNoDoor[0].kind == blkMissingDoorway
   doAssert "missing doorway at" in leaksNoDoor[0].formatBuildingLeak()
 
+  # Outdoor chest sitting on grass outside a building wall must NOT trigger an indoor enclosure leak,
+  # and a tall enclosed hall whose roof sits above a truncated survey top (y1 < anchor.y + 5) must NOT false-flag.
+  w.blocks[(0, 64, -2)] = "spruce_door"
+  w.blocks[(0, 65, -2)] = "spruce_door"
+  w.blocks[(0, 64, -4)] = "chest" # outdoor chest on grass outside north wall
+  let leaksOutdoor = findBuildingEnclosureLeaks(w.blocks, w.light, -10, 10, 62, 66, -10, 10)
+  doAssert leaksOutdoor.len == 0, "outdoor chest & truncated roof ceiling must not false-flag, got " & $leaksOutdoor.len
+
 block defect2_threeDeepYardHoles:
   var task = BotTask(kind: tkTidyBase, tidyCenter: (-6, 64, -6), tidyRadius: 6)
   for x in -12..0:

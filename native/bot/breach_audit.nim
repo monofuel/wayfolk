@@ -187,22 +187,28 @@ proc isStructureShellBlock(name: string): bool =
 
 proc isEnclosureAnchor(blocks: Table[BlockPos, string], p: BlockPos, name: string): bool =
   ## Identify indoor room anchors: enchanting tables and beds always require shelter;
-  ## chests/furnaces/crafting tables qualify when flanked by at least 2 nearby building blocks.
-  if not isSolidSupport(blocks.getOrDefault((p.x, p.y - 1, p.z))):
+  ## chests/furnaces/crafting tables qualify when sitting on a built floor (not outdoor grass/dirt)
+  ## and flanked by building structure on at least 2 distinct cardinal sides.
+  let floorBlk = blocks.getOrDefault((p.x, p.y - 1, p.z))
+  if not isSolidSupport(floorBlk):
     return false
   if name == "enchanting_table" or name.endsWith("_bed"):
     return true
   if name notin ["chest", "trapped_chest", "furnace", "blast_furnace", "smoker", "crafting_table"]:
     return false
-  var wallHits = 0
-  for dx in -2..2:
-    for dz in -2..2:
-      if dx == 0 and dz == 0: continue
+  if not (isStructureShellBlock(floorBlk) or floorBlk.endsWith("_slab")):
+    return false
+  var sides = 0
+  for (sdx, sdz) in Cardinal:
+    var sideHit = false
+    for dist in 1..3:
       for dy in 0..2:
-        if isStructureShellBlock(blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz))):
-          inc wallHits
-          if wallHits >= 3: return true
-  false
+        if isStructureShellBlock(blocks.getOrDefault((p.x + sdx * dist, p.y + dy, p.z + sdz * dist))):
+          sideHit = true
+          break
+      if sideHit: break
+    if sideHit: inc sides
+  sides >= 2
 
 proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
     x0, x1, y0, y1, z0, z1: int): seq[BuildingLeak] =
@@ -210,7 +216,7 @@ proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[B
   ## Detects missing walls/roof leaks to exterior/sky, missing doorways, and dark (<8) floors.
   var anchors: seq[BlockPos]
   for p, name in blocks:
-    if p.x in (x0 + 1)..(x1 - 1) and p.y in (y0 + 1)..(y1 - 2) and p.z in (z0 + 1)..(z1 - 1):
+    if p.x in (x0 + 2)..(x1 - 2) and p.y in (y0 + 1)..(y1 - 2) and p.z in (z0 + 2)..(z1 - 2):
       if isEnclosureAnchor(blocks, p, name):
         anchors.add p
   var checkedAir: HashSet[BlockPos]
@@ -247,19 +253,19 @@ proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[B
     q.addLast start
     while q.len > 0:
       let cur = q.popFirst()
-      if cur.x == x0 or cur.x == x1 or cur.z == z0 or cur.z == z1 or cur.y >= by1:
-        # Escaping to outer survey edge or rising 5+ blocks without hitting a roof => open/unroofed leak.
-        if cur.y >= by1:
-          var hasRoofAbove = false
-          for ry in cur.y .. y1:
-            if isEnclosureBarrier(blocks.getOrDefault((cur.x, ry, cur.z))):
-              hasRoofAbove = true
-              break
-          if not hasRoofAbove:
-            leaked = true
-            leakPos = cur
+      if cur.x == x0 or cur.x == x1 or cur.z == z0 or cur.z == z1:
+        leaked = true
+        leakPos = cur
+        break
+      if cur.y >= anchor.y + 5:
+        # Rising 5+ blocks above anchor floor with no solid roof in the surveyed volume => unroofed leak.
+        # Do not false-flag high-ceiling halls when the survey box itself truncates below anchor.y + 5.
+        var hasRoofAbove = false
+        for ry in cur.y .. y1:
+          if isEnclosureBarrier(blocks.getOrDefault((cur.x, ry, cur.z))):
+            hasRoofAbove = true
             break
-        else:
+        if not hasRoofAbove:
           leaked = true
           leakPos = cur
           break

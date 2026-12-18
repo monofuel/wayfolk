@@ -262,7 +262,7 @@ proc auditRemnants*(task: var BotTask) =
       c = task.tidyCenter
       r = task.tidyRadius
       leaks = findBuildingEnclosureLeaks(task.tidyBlocks, task.tidyLight,
-        c.x - r, c.x + r, c.y - 4, c.y + 6, c.z - r, c.z + r)
+        c.x - r, c.x + r, c.y - 4, c.y + 7, c.z - r, c.z + r)
     for lk in leaks:
       faults.add lk.formatBuildingLeak()
       primaryPts.add lk.pos
