@@ -431,6 +431,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # hikes we request a path to an intermediate point 40 blocks along the direction vector.
   if nav.escapeGate.isNone and not nav.waitingPath and outQuery.isNone and
       not view.inWater and not view.inLava and
+      view.nearIronPassage.isNone and nav.triggerTarget.isNone and
       (nav.stuckTicks >= 16 or (nav.repathRetries >= 1 and nav.stuckTicks >= 8)) and
       view.tick - nav.gateScanTick >= 80:
     nav.gateScanTick = view.tick

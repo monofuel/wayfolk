@@ -285,3 +285,15 @@ block navEscapeClosedFencePen:
   doAssert action.use and walk.escapeGate.isNone and walk.openedDoors.len == 1
   doAssert walk.openedDoors[0].gateBlock == "spruce_fence_gate"
   doAssert walk.waypoints.len == 2 and walk.waypoints[1].z < 45.0
+  # Never trigger navGateScan while waiting on an iron door passage/redstone trigger.
+  var
+    ironActor = ActorView(x: 10.5, y: 71.0, z: 5.5, tick: 200, onGround: true, blocked: true,
+      nearIronPassage: some((11, 71, 5)))
+    ironWalk = initNav(13.5, 71.0, 5.5, 1.0)
+  ironWalk.lastX = ironActor.x
+  ironWalk.lastZ = ironActor.z
+  ironWalk.stuckTicks = 16
+  request = none(BotQueryReq)
+  action = ActorInput()
+  discard ironActor.stepNav(ironWalk, action, request)
+  doAssert request.isNone or request.get.kind != "navGateScan"

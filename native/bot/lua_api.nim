@@ -562,7 +562,7 @@ proc luaBotTidyBase(L: PState): cint {.cdecl.} =
       if item notin ["rail","powered_rail"] or p in placed: raise newException(LuaError, sig)
       placed[p] = item
       inc i,4
-  elif mode notin ["yard","surface","foundations","audit","rails"]: raise newException(LuaError, "Unknown survey mode")
+  elif mode notin ["yard","surface","foundations","audit","breach","rails"]: raise newException(LuaError, "Unknown survey mode")
   startTidyBase(cur.task, cur.lastView, r, recip)
   if mode != "yard": cur.task.buildingKind = mode
   cur.task.placedRails = move(placed)
