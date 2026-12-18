@@ -1,6 +1,6 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
-  std/[options, strformat, strutils, tables],
+  std/[json, options, strformat, strutils, tables],
   bot/[blueprints, build_checks, builder, restoration, types]
 
 block pierShore:
@@ -480,3 +480,23 @@ block staleZeroBlockPlanCleared:
       tileRows.add "-19,70,42,dirt"
     stale.reviewReply(ActorView(tick: 210), tileRows.join(";"))
   doAssert stale.finished and not stale.ok and stale.buildVerifyPasses < 0
+
+block fortressWallInteriorEntry:
+  # South-facing fortress_wall (-28,70,54) has outward overhang at Z=56 and interior apron at Z=54.
+  # Settlement street verification (bsStreet) and gate crossing legs must start/end on the interior side (-1).
+  var wall = BotTask(
+    kind: tkBuild, buildingKind: "fortress_wall", origin: (-28, 70, 54), buildFacing: 2,
+    woodPrefix: "spruce", buildHome: some((-10, 71, 36)),
+    blueprint: rotateBlueprint(fortressWallBlueprint("spruce"), 2),
+    entryDoor: BlueprintCell(dx: 4, dy: 1, dz: 1, item: "spruce_door", facing: "south"),
+    buildPhase: bsStreet
+  )
+  doAssert wall.approachSide() == -1
+  let req = wall.entryQuery()
+  doAssert req.kind == "path"
+  let doc = parseJson(req.payload)
+  doAssert abs(doc["x"].getFloat() - (-23.5)) < 0.01 and doc["targetY"].getInt() == 71 and
+    abs(doc["z"].getFloat() - 54.5) < 0.01
+  # Regular house still uses exterior side (+1).
+  var house = BotTask(kind: tkBuild, buildingKind: "house")
+  doAssert house.approachSide() == 1

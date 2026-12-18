@@ -194,9 +194,16 @@ proc checkLanding(task: var BotTask) =
           return
         if not ground(below): break
 
+proc approachSide*(task: BotTask): int =
+  ## Buildings face the settlement street (+1); fortress walls face outward toward
+  ## the wilderness, so their settlement-side gate approach and street link sit at -1.
+  if task.buildingKind == "fortress_wall": -1 else: 1
+
 proc walkLeg(task: var BotTask, leg: int) =
-  ## Visit the exterior, interior and exterior again via the same threshold.
-  let p = task.entryPoint([1,-1,1][leg])
+  ## Visit the approach side, far side and approach side again via the same threshold.
+  let
+    side = task.approachSide()
+    p = task.entryPoint([side, -side, side][leg])
   task.entryLeg = leg
   task.crossedEntry = false
   task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5)
@@ -448,7 +455,7 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
   # When resuming an already-placed build from base home (>22 blocks away), approach leg 0
   # in bounded 20-block hops before tightening onto the exact 0.17-radius entrance threshold.
   if (hasDoor or pier) and task.entryLeg == 0:
-    let ext = task.entryPoint(1)
+    let ext = task.entryPoint(task.approachSide())
     let ex = ext.x.float64 + 0.5
     let ez = ext.z.float64 + 0.5
     let dExt = dist2(view.x, view.z, ex, ez)
@@ -482,7 +489,8 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let
       leg = task.entryLeg
-      target = task.entryPoint([1,-1,1][leg])
+      side = task.approachSide()
+      target = task.entryPoint([side, -side, side][leg])
       offset = target.y.float-view.y
       pastureGate = task.entryDoor.item.endsWith("_fence_gate")
     if floor(view.x).int != target.x or floor(view.z).int != target.z or
@@ -502,7 +510,7 @@ proc entryQuery*(task: BotTask): BotQueryReq =
   if task.buildPhase == bsStreet:
     let
       h = task.buildHome.get
-      p = task.entryPoint(1)
+      p = task.entryPoint(task.approachSide())
       req = %*{"streetFrom":{"x":h.x,"y":h.y,"z":h.z},
         "paving":Paving,"pavingSuffixes":PavingSuffixes,
         "x":p.x.float+0.5,"targetY":p.y,"z":p.z.float+0.5,"radius":0.2}
@@ -540,7 +548,7 @@ proc checkStreet(task: var BotTask, reply: string) =
   let
     doc = parseJson(reply)
     nodes = doc{"nodes"}
-    landing = task.entryPoint(1)
+    landing = task.entryPoint(task.approachSide())
   var last = task.buildHome.get
   if doc{"ok"}.getBool and doc{"reached"}.getBool and doc{"source"}.getStr == "Minecraft street" and
       nodes != nil and nodes.kind == JArray and nodes.len in 1..128:

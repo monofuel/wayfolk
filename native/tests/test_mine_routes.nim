@@ -359,3 +359,36 @@ block depositReportingAndMultiHopApproach:
     mineWaypoints: @[(-42, 62, 11), (-43, 61, 11)])
   dirtBridge.handleMineReply(at61, "region", "-44,58,11,air;-44,59,11,dirt;-44,60,11,air;-44,61,11,air;-44,62,11,air")
   doAssert dirtBridge.minePhase == mnReturnSurface and "Unsupported marked stair" in dirtBridge.status
+
+  # Snowhaven signed mine gravel treads (-66..-68,37..35,11) supported by gravel/stone must walk cleanly
+  # below mineTargetY, while floating gravel over air must still reject (#118).
+  var gravelStep = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 48, targetCount: 4,
+    mineWaypoints: @[(-64, 40, 11), (-65, 39, 11)])
+  let at39 = ActorView(x: -64.5, y: 39.0, z: 11.5, health: 20.0, onGround: true)
+  gravelStep.handleMineReply(at39, "region", "-66,36,11,gravel;-66,37,11,gravel;-66,38,11,air;-66,39,11,air;-66,40,11,air")
+  doAssert gravelStep.minePhase == mnShaftStep and gravelStep.mineNextPos == (-66, 38, 11)
+  var floatingGravel = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 30, targetCount: 4,
+    mineWaypoints: @[(-64, 40, 11), (-65, 39, 11)])
+  floatingGravel.handleMineReply(at39, "region", "-66,36,11,air;-66,37,11,gravel;-66,38,11,air;-66,39,11,air;-66,40,11,air")
+  doAssert floatingGravel.minePhase == mnReturnSurface and "Unsupported marked stair" in floatingGravel.status
+
+  # Open flat landing inside a signed mine (-74,30,11 -> -75,30,11) walks without digging; hitting natural
+  # rock at the bottom (-88,19,11 -> -89,19,11) locks mineRampEndPos so ramp stays protected while mining ahead.
+  var flatLanding = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 48, targetCount: 4,
+    mineWaypoints: @[(-72, 32, 11), (-73, 31, 11), (-74, 30, 11)])
+  let at30 = ActorView(x: -73.5, y: 30.0, z: 11.5, health: 20.0, onGround: true)
+  flatLanding.handleMineReply(at30, "region", "-75,28,11,dirt;-75,29,11,dirt;-75,30,11,air;-75,31,11,air;-75,32,11,air")
+  doAssert flatLanding.minePhase == mnShaftStep and flatLanding.mineNextPos == (-75, 30, 11) and flatLanding.mineRampEndPos.isNone
+
+  var bottomWall = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: 48, targetCount: 4,
+    mineBlocks: @["coal_ore"], mineDropItem: "coal",
+    mineWaypoints: @[(-86, 19, 11), (-87, 19, 11), (-88, 19, 11)])
+  let at19 = ActorView(x: -87.5, y: 19.0, z: 11.5, health: 20.0, onGround: true)
+  bottomWall.handleMineReply(at19, "region",
+    "-89,18,11,stone;-89,19,11,stone;-89,20,11,stone;-89,21,11,stone;-88,18,11,stone")
+  doAssert bottomWall.mineRampEndPos == some((-88, 19, 11)) and bottomWall.minePhase == mnShaftDig and
+    bottomWall.protectedDig((-88, 19, 11), "stone") and not bottomWall.protectedDig((-89, 19, 11), "stone")

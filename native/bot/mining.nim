@@ -980,16 +980,22 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
       if task.mineAscending or by > task.mineTargetY:
         task.mineBypassSteps = max(2, task.mineBypassSteps)
+    template mineTread(b: string): bool =
+      ground(b) or b in ["gravel", "sand", "red_sand"]
+    template rigidRockTread(b: string): bool =
+      b in ["stone", "cobblestone", "andesite", "diorite", "granite",
+        "deepslate", "cobbled_deepslate", "stone_bricks", "tuff"] or b.endsWith("_stairs")
     template hasOpenStep(dx, dz: int): bool =
       let np: BlockPos = (bx + dx, by - 1, bz + dz)
+      let fl = blocks.getOrDefault((bx + dx, by - 2, bz + dz))
+      let sf = blocks.getOrDefault((bx + dx, by - 3, bz + dz))
       (np notin task.mineWaypoints) and
         isAirLike(blocks.getOrDefault((bx + dx, by - 1, bz + dz))) and
         isAirLike(blocks.getOrDefault((bx + dx, by, bz + dz))) and
         isAirLike(blocks.getOrDefault((bx + dx, by + 1, bz + dz))) and
-        ground(blocks.getOrDefault((bx + dx, by - 2, bz + dz))) and
-        ground(blocks.getOrDefault((bx + dx, by - 3, bz + dz)))
+        ((mineTread(fl) and mineTread(sf)) or (rigidRockTread(fl) and not isUnsafeFluid(sf)))
     var openStepDown = false
-    if (not task.mineAscending) and task.mineSign.isSome and task.mineBypassSteps <= 0 and by > 20:
+    if (not task.mineAscending) and task.mineSign.isSome and task.mineBypassSteps <= 0 and by > -50:
       if hasOpenStep(task.mineDirX, task.mineDirZ):
         openStepDown = true
       elif not isAirLike(blocks.getOrDefault((bx + task.mineDirX, by, bz + task.mineDirZ))) and
@@ -1014,10 +1020,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       # Never turn aside, bridge or clear a cell within the marked flight.
       let floorBlock = blocks.getOrDefault((nx,ny-1,nz))
       let subFloor = blocks.getOrDefault((nx,ny-2,nz))
-      let rigidRockTread = floorBlock in ["stone", "cobblestone", "andesite", "diorite", "granite",
-        "deepslate", "cobbled_deepslate", "stone_bricks", "tuff"] or floorBlock.endsWith("_stairs")
-      let hasSupport = ground(subFloor) or (rigidRockTread and not isUnsafeFluid(subFloor))
-      if not (ground(floorBlock) or floorBlock.endsWith("_stairs") or floorBlock.endsWith("_planks")) or
+      let hasSupport = mineTread(subFloor) or (rigidRockTread(floorBlock) and not isUnsafeFluid(subFloor))
+      if not (mineTread(floorBlock) or floorBlock.endsWith("_stairs") or floorBlock.endsWith("_planks")) or
           not hasSupport:
         task.transitionToSurfaceReturn(view,"Unsupported marked stair. Returning without digging.")
         return
@@ -1044,6 +1048,26 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.minePhase = mnShaftStep
         task.status = &"walking the signed mine stairs to {nx},{ny},{nz}"
         return
+    elif (not task.mineAscending) and (not descending) and task.mineSign.isSome and
+        insideRamp(task.mineSign.get(), (nx, ny, nz)) and task.mineRampEndPos.isNone:
+      # Handle open flat landings (e.g. a 1-block landing between flights or a bottom mine chamber)
+      # and clean natural-rock end walls below target depth without digging or aborting on ramp walls (#118).
+      let floorBlock = blocks.getOrDefault((nx, ny - 1, nz))
+      let subFloor = blocks.getOrDefault((nx, ny - 2, nz))
+      let flatOpen = isAirLike(blocks.getOrDefault((nx, ny, nz))) and
+        isAirLike(blocks.getOrDefault((nx, ny + 1, nz))) and
+        ((mineTread(floorBlock) and mineTread(subFloor)) or
+          (rigidRockTread(floorBlock) and not isUnsafeFluid(subFloor)))
+      if flatOpen:
+        task.mineNextPos = (nx, ny, nz)
+        task.nav = initNav(nx.float64 + 0.5, ny.float64, nz.float64 + 0.5, 0.4)
+        task.nav.radius = 0.18
+        task.minePhase = mnShaftStep
+        task.status = &"walking the signed mine landing to {nx},{ny},{nz}"
+        return
+      elif task.canContinueSignedRamp(blocks, (bx, by, bz), (nx, ny, nz)):
+        task.mineRampEndPos = some((bx, by, bz))
+        task.mineRampDir = (task.mineDirX, task.mineDirZ)
 
     # Safety check: require the full 3x5x3 shell around the next step to be completely free of
     # water/lava (prevents flooding from diagonals/ceilings!) and free of player buildings.
@@ -1214,7 +1238,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
           continue
         let b = blocks.getOrDefault(p)
-        if (b in task.mineBlocks or isCollectibleOre(b)) and p notin task.clearCells and p notin veinQueue:
+        if (b in task.mineBlocks or isCollectibleOre(b)) and p notin task.clearCells and p notin veinQueue and
+            not task.protectedDig(p, b):
           veinQueue.add p
       var qIdx = 0
       var extraAdded = 0
@@ -1237,8 +1262,9 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if isCollectibleOre(blocks.getOrDefault(p)):
           for (ndx, ndy, ndz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (0,1,0)]:
             let np: BlockPos = (p.x + ndx, p.y + ndy, p.z + ndz)
+            let nb = blocks.getOrDefault(np)
             if np != (bx, by - 1, bz) and np.y >= ny and np notin task.clearCells and np notin veinQueue and
-                isCollectibleOre(blocks.getOrDefault(np)):
+                isCollectibleOre(nb) and not task.protectedDig(np, nb):
               veinQueue.add np
 
     for p in task.clearCells:
