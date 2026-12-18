@@ -242,6 +242,11 @@ itemId = function() return nil end
 local playerTurns = pending
 pending = {}
 local oldPlayers = players
+local oldCount = bot.count
+bot.count = function(id) return ({["*_log"]=16, ["*_planks"]=48})[id] or 0 end
+local logs, planks = totalLogsAndPlanks({spruce_log=294, oak_planks=302})
+assert(logs == 310 and planks == 350)
+bot.count = oldCount
 memory.set("built_landmarks", {{name="Private workshop", kind="crafting_building"}})
 local calls = 0
 pilotGoal = function(key, goal, context, offered, actor)

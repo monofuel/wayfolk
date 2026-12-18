@@ -568,7 +568,7 @@ local function summarizeChestStock(reply)
 end
 
 local function totalLogsAndPlanks(stock)
-  local logs, planks = bot.count("_log"), bot.count("_planks")
+  local logs, planks = bot.count("*_log"), bot.count("*_planks")
   for k, v in pairs(stock) do
     if k:sub(-4) == "_log" then logs = logs + v end
     if k:sub(-7) == "_planks" then planks = planks + v end
@@ -1129,12 +1129,12 @@ local function startIdleDecision(stock)
     "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s. " ..
     "Base stock: logs=%d, planks=%d, cobble=%d, stone_bricks=%d, copper_ingots=%d, iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d, redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Village: %s. " ..
-    "Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
+    "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
     "Choose a useful settlement goal and take its next safe step via game_action. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
     "Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"),
     logs, planks, cobbleTotal, stoneBricksTotal, copperTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, wornArmorText, msText, projText, lmText, villageText, histText,
+    toolsText, wornArmorText, msText, projText, lmText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
     cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
   )
   -- A quick fallback check can finish before the model gets another turn.
