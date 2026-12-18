@@ -58,6 +58,20 @@ final class PlacementInteraction {
             || (requested instanceof StandingAndWallBlockItem && state.getBlock().asItem() == requested);
     }
 
+    private static boolean isInteractiveSupport(net.minecraft.world.level.block.Block block) {
+        return block instanceof net.minecraft.world.level.block.DoorBlock
+            || block instanceof net.minecraft.world.level.block.CraftingTableBlock
+            || block instanceof net.minecraft.world.level.block.ChestBlock
+            || block instanceof net.minecraft.world.level.block.BarrelBlock
+            || block instanceof net.minecraft.world.level.block.AbstractFurnaceBlock
+            || block instanceof net.minecraft.world.level.block.EnchantmentTableBlock
+            || block instanceof net.minecraft.world.level.block.BedBlock
+            || block instanceof net.minecraft.world.level.block.FenceGateBlock
+            || block instanceof net.minecraft.world.level.block.TrapDoorBlock
+            || block instanceof net.minecraft.world.level.block.AnvilBlock
+            || block instanceof net.minecraft.world.level.block.SignBlock;
+    }
+
     /** Place a carried block item at pos using ordinary survival placement on a nearby support face. */
     static void placeSurvivalBlock(FolkPlayer folk, ServerLevel level, BlockPos pos, String itemName, String facingName) {
         String keyName = itemName.contains(":") ? itemName : "minecraft:" + itemName;
@@ -136,26 +150,36 @@ final class PlacementInteraction {
             folk.setShiftKeyDown(false);
         }
         try {
-            // Find an adjacent solid support block face (preferring below, then horizontals, then above).
+            // Find an adjacent solid support block face (preferring non-interactive supports first so we
+            // never accidentally open a crafting table/chest/furnace GUI or toggle a door instead of placing).
             Direction[] order = {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP};
             BlockHitResult hit = null;
-            for (Direction dir : order) {
-                BlockPos support = pos.relative(dir);
-                var supportState = level.getBlockState(support);
-                // Clicking the top half of a door toggles it instead of placing
-                // the lintel. Use the adjacent jamb or roof as the support.
-                if (supportState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) continue;
-                if (!supportState.isAir() && !LoadedChests.reserved(level, support)) {
-                    Direction face = dir.getOpposite();
-                    net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
-                        .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
-                    BlockHitResult candidate = new BlockHitResult(hitPos, face, support, false);
-                    var ctx = new net.minecraft.world.item.context.BlockPlaceContext(folk, InteractionHand.MAIN_HAND, stack, candidate);
-                    if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) {
-                        hit = candidate;
-                        break;
+            boolean needSneak = false;
+            for (int pass = 0; pass < 2 && hit == null; pass++) {
+                for (Direction dir : order) {
+                    BlockPos support = pos.relative(dir);
+                    var supportState = level.getBlockState(support);
+                    // Never click a door as support (toggles it instead of placing the lintel).
+                    if (supportState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) continue;
+                    boolean interactive = isInteractiveSupport(supportState.getBlock());
+                    if (pass == 0 && interactive) continue;
+                    if (pass == 1 && (!interactive || blockItem.getBlock() instanceof net.minecraft.world.level.block.ChestBlock)) continue;
+                    if (!supportState.isAir() && !LoadedChests.reserved(level, support)) {
+                        Direction face = dir.getOpposite();
+                        net.minecraft.world.phys.Vec3 hitPos = net.minecraft.world.phys.Vec3.atCenterOf(support)
+                            .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+                        BlockHitResult candidate = new BlockHitResult(hitPos, face, support, false);
+                        var ctx = new net.minecraft.world.item.context.BlockPlaceContext(folk, InteractionHand.MAIN_HAND, stack, candidate);
+                        if (ctx.getClickedPos().equals(pos) && ctx.canPlace()) {
+                            hit = candidate;
+                            needSneak = interactive;
+                            break;
+                        }
                     }
                 }
+            }
+            if (needSneak) {
+                folk.setShiftKeyDown(true);
             }
             if (hit == null) {
                 BlockHitResult fallback = new BlockHitResult(pos.getCenter(), Direction.UP, pos, false);

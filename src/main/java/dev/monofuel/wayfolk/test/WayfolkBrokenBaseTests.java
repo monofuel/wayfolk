@@ -319,8 +319,10 @@ public final class WayfolkBrokenBaseTests {
         }
         BlockPos chest1 = new BlockPos(ox + 7, gy + 1, oz + 4);
         BlockPos furnace1 = new BlockPos(ox + 7, gy + 1, oz + 6);
+        BlockPos table1 = new BlockPos(ox + 4, gy + 1, oz + 6);
         level.setBlock(chest1, Blocks.CHEST.defaultBlockState(), 3);
         level.setBlock(furnace1, Blocks.FURNACE.defaultBlockState(), 3);
+        level.setBlock(table1, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
         // Dirt path directly outside west entrance.
         level.setBlock(new BlockPos(ox + 3, gy, oz + 5), Blocks.DIRT_PATH.defaultBlockState(), 2);
         level.setBlock(new BlockPos(ox + 2, gy, oz + 5), Blocks.DIRT_PATH.defaultBlockState(), 2);
@@ -355,7 +357,8 @@ public final class WayfolkBrokenBaseTests {
                 && !level.getBlockState(new BlockPos(ox + 4, gy + 3, oz + 5)).isAir();
             boolean doorOk = doorState.is(Blocks.SPRUCE_DOOR) && !doorState.getValue(DoorBlock.OPEN);
             boolean stationsOk = level.getBlockState(chest1).is(Blocks.CHEST)
-                && level.getBlockState(furnace1).is(Blocks.FURNACE);
+                && level.getBlockState(furnace1).is(Blocks.FURNACE)
+                && level.getBlockState(table1).is(Blocks.CRAFTING_TABLE);
             boolean botOutside = folk.getX() < ox + 4.0 || folk.getX() > ox + 9.0
                 || folk.getZ() < oz + 3.0 || folk.getZ() > oz + 8.0;
             boolean noSecondHouse = level.getBlockState(new BlockPos(ox + 1, gy + 1, oz + 1)).isAir()
