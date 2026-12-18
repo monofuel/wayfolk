@@ -2431,7 +2431,7 @@ function on_task_done(kind, ok, message)
     -- Keep the route bounded even when the navigator keeps changing X/Z.
     local home = getIdleCfg().home
     if type(home) == "table" and home.x and home.y and home.z and me.y
-        and (me.y < home.y - 6 or (finishedChoice == "return_up" and me.y < home.y - 0.5))
+        and (me.y < home.y - 2 or (finishedChoice == "return_up" and me.y < home.y - 0.5))
         and (finishedChoice == "return_up" or tick >= (getIdleCfg().failedUntil.return_up or 0))
         and not me.inWater and not me.nonOverworld then
       if finishedChoice == "return_up" and (not ok or returnHomeHops >= 6) then
@@ -2445,6 +2445,8 @@ function on_task_done(kind, ok, message)
       log("idle: following surveyed steps up from " .. math.floor(me.y))
       return
     end
+    -- A failed ascent cooldown must not authorize a downhill detour.
+    if home and home.y and me.y and me.y < home.y - 2 and not me.inWater then return end
     if finishedChoice == "return_up" then
       finishedChoice = "return_home"
       returnHomeHops = 0
@@ -2473,7 +2475,7 @@ function on_task_done(kind, ok, message)
         end
         idleTaskActive = true
         idleCurrentChoice = "return_home"
-        bot.goto_pos(sx + d[1], -999, sz + d[2], 2.5)
+        bot.goto_pos(sx + d[1], sy, sz + d[2], 2.5)
         log("stuck-watchdog: nav failed " .. tostring(navStuckFails) .. "x at same spot — trying lateral detour #" .. tostring(rot + 1))
         return
       end
@@ -2513,7 +2515,7 @@ function on_task_done(kind, ok, message)
           local directHome = (returnHomeRot == 0 and hdist <= 28.0)
           local tx = directHome and cfg.home.x or ((me.x or 0) + rx * stepDist)
           local tz = directHome and cfg.home.z or ((me.z or 0) + rz * stepDist)
-          local ty = (directHome and cfg.home.y) and cfg.home.y or -999
+          local ty = homeY
           returnHomeHops = chainReturn and (returnHomeHops + 1) or 1
           idleTaskActive = true
           idleCurrentChoice = "return_home"
