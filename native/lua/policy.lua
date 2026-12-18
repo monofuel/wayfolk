@@ -85,6 +85,7 @@ local partyWarnTick = -999
 -- Idle autonomy state (LLM-picked with memory-aware deterministic fallback)
 local idleTaskActive = false
 local idleStockQueryId = nil
+local idleStockQueryTick = -9999
 local idleDecisionKey = nil
 local idleBuildings = {}
 local idleDecisionSentTick = -9999
@@ -805,7 +806,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     if not idleBuildReady(bkind, stone, logs, planks) then
       log("idle: already built or short on supplies for " .. bkind)
     elseif station and not tableScan then
-      idleTableQuery = {id=query.findBlocks(station, 64), args=args}
+      idleTableQuery = {id=query.findBlocks(station, 64), args=args, sentTick=tick}
       return
     elseif station and (tableScan[1] or not tableScan.complete) then
       log("idle: skipped " .. bkind .. (tableScan[1] and " (station nearby)" or " (incomplete survey)"))
@@ -2993,6 +2994,15 @@ function update()
     end
   end
 
+  if idleStockQueryId ~= nil and (tick - idleStockQueryTick >= 200) then
+    idleStockQueryId = nil
+    log("idle: stock query timed out — retrying on next idle cycle")
+  end
+  if idleTableQuery ~= nil and (tick - (idleTableQuery.sentTick or 0) >= 200) then
+    idleTableQuery = nil
+    log("idle: station scan query timed out — clearing pending build lookup")
+  end
+
   -- Expire a stalled LLM idle decision after ~30s and fall back to deterministic survival idle so
   -- the bot never sits frozen when the LLM router is busy or temporarily offline.
   if idleDecisionKey ~= nil and (tick - idleDecisionSentTick >= 600) then
@@ -3037,6 +3047,7 @@ function update()
       if (idleTriggerNow or tick - idleLastActivityTick >= waitTicks) and freeForIdle() then
         idleTriggerNow = false
         idleLastActivityTick = tick
+        idleStockQueryTick = tick
         idleStockQueryId = query.craftIngredients()
       end
     end

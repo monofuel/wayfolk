@@ -317,6 +317,37 @@ end
 memory.set("built_landmarks", {{kind="pyramid"},{kind="monument"},{kind="hanging_garden"},{kind="watchtower"},{kind="fishing_pier"}})
 assert(nextLandmark() == nil)
 memory.set("built_landmarks", nil)
+-- Stock-gated #128 landmarks skip copper-requiring monument/pyramid when copper_block == 0.
+assert(not idleLandmarkReady("monument", {cobblestone=200, oak_planks=64, copper_block=0}))
+assert(nextLandmark({cobblestone=200, oak_planks=64, copper_block=0}) == "hanging_garden")
+assert(nextLandmark({cobblestone=200, oak_planks=64, copper_block=10}) == "pyramid")
+-- Dropped idle stock/station queries expire after 200 ticks instead of deadlocking #128.
+do
+  local oldQuery = query
+  local stockCalls = 0
+  query = {
+    survival = function() return 1 end,
+    craftIngredients = function() stockCalls = stockCalls + 1; return 9000 + stockCalls end
+  }
+  memory.set("idle", {enabled=true, quietDelayTicks=10})
+  idleDecisionKey, idleStockQueryId, idleTableQuery = nil, nil, nil
+  idleLastActivityTick = tick - 20
+  idleLastHumanChatTick = tick - 1300
+  players = {}
+  update()
+  assert(stockCalls == 1 and idleStockQueryId == 9001)
+  tick = tick + 205
+  update()
+  assert(stockCalls == 2 and idleStockQueryId == 9002)
+  idleTableQuery = {id=9999, args={}, sentTick=tick - 205}
+  idleStockQueryId = nil
+  idleLastActivityTick = tick
+  update()
+  assert(idleTableQuery == nil)
+  idleStockQueryId, idleTableQuery = nil, nil
+  query = oldQuery
+  players = oldPlayers
+end
 memory.set("idle", {home={x=-30,y=64,z=-340}})
 idleTaskActive, idleCurrentChoice = true, "advance_project"
 on_task_done("tkBuild", false, "I couldn't find a flat, clear spot nearby for the monument around -30,64,-340 without hitting trees.")
