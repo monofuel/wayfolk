@@ -115,6 +115,15 @@ block exteriorAndRoofedWallsNeverFlaggedObsolete:
     world[(x, 74, 21)] = "cobblestone"
     world[(x, 70, 18)] = "spruce_slab"
     world[(x, 70, 27)] = "spruce_slab"
+  # L-shaped west exterior wall at X=-29, Z=36..41 with a southwest corner step-out at X=-32, Z=43..47
+  # (must NOT be flagged obsolete via lateral corner reach).
+  for z in 36..41:
+    world[(-29, 71, z)] = "cobbled_deepslate"
+    world[(-29, 72, z)] = "cobbled_deepslate"
+    world[(-25, 70, z)] = "spruce_slab"
+  for z in 43..47:
+    world[(-32, 71, z)] = "cobblestone"
+    world[(-32, 72, z)] = "cobblestone"
   let flagged = findObsoleteInteriorWalls(world, inflatedHull, @[], 70)
   doAssert flagged.len == 0, "exterior or roofed building walls falsely flagged obsolete: " & $flagged
 

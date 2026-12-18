@@ -212,24 +212,25 @@ proc isRoofedBuildingWall(blocks: Table[BlockPos, string], p: BlockPos, ewLine: 
   false
 
 proc hasTwoSidedSettlement(blocks: Table[BlockPos, string], p: BlockPos, ewLine: bool): bool =
-  ## True only when BOTH perpendicular sides strictly beyond p (>=3 blocks out) contain actual
-  ## settlement structures or outer walls. Prevents exterior walls (including L-shaped hulls) from
-  ## ever being misclassified as obsolete interior walls (#88).
-  var hasNeg = false
-  var hasPos = false
+  ## True only when BOTH perpendicular sides strictly beyond p (>=3 blocks out, aligned within
+  ## +-1 laterally so adjacent corner returns of the same exterior wall never match) contain
+  ## >=2 settlement blocks. Prevents exterior walls (including L-shaped hulls and step-outs)
+  ## from ever being misclassified as obsolete interior walls (#88).
+  var negCount = 0
+  var posCount = 0
   for q, name in blocks:
     if not settlementEvidence(name): continue
     if abs(q.y - p.y) > 3: continue
     if ewLine:
-      if abs(q.x - p.x) > 4: continue
-      if q.z <= p.z - 3: hasNeg = true
-      elif q.z >= p.z + 3: hasPos = true
+      if abs(q.x - p.x) > 1: continue
+      if q.z <= p.z - 3: inc negCount
+      elif q.z >= p.z + 3: inc posCount
     else:
-      if abs(q.z - p.z) > 4: continue
-      if q.x <= p.x - 3: hasNeg = true
-      elif q.x >= p.x + 3: hasPos = true
-    if hasNeg and hasPos: return true
-  hasNeg and hasPos
+      if abs(q.z - p.z) > 1: continue
+      if q.x <= p.x - 3: inc negCount
+      elif q.x >= p.x + 3: inc posCount
+    if negCount >= 2 and posCount >= 2: return true
+  negCount >= 2 and posCount >= 2
 
 proc findObsoleteInteriorWalls*(blocks: Table[BlockPos, string], hull: BaseHull,
     protectedCenters: seq[BlockPos], floorY: int): seq[BlockPos] =
