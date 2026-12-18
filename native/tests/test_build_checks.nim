@@ -360,3 +360,17 @@ block pastureFoundationPerimeterAndChestPull:
   # Perimeter on dz in 5..8 has 15 cells (not 36 interior+edge cells); bot carries 4, so withdraws 11 dirt.
   doAssert not t.finished and t.buildPhase == bsWalkChest
   doAssert t.withdrawQueue.len == 1 and t.withdrawQueue[0].item == "dirt" and t.withdrawQueue[0].count == 11
+
+block farBuildHopReturn:
+  # After bsGatherWood leaves the bot >32 blocks away from the build site, bsPlaceWalk must
+  # schedule a bounded 26-block intermediate hop instead of failing A* on a 100-block jump.
+  var t = BotTask(
+    kind: tkBuild, buildingKind: "pasture", origin: (-28, 71, 45), deadlineTick: 5000,
+    blueprint: pastureBlueprint("spruce"), buildPhase: bsPlaceWalk
+  )
+  let farActor = ActorView(x: -120.5, y: 71.0, z: 45.5, tick: 100,
+    inventory: @[InvItem(item: "spruce_fence", count: 32), InvItem(item: "spruce_fence_gate", count: 1)])
+  t.stepBuild(farActor, input, q, initTable[string, int32]())
+  doAssert not t.finished and t.buildPhase == bsPlaceWalk
+  doAssert dist2(farActor.x, farActor.z, t.nav.targetX, t.nav.targetZ) <= 27.0
+  doAssert t.nav.targetX > farActor.x + 20.0

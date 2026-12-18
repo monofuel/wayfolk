@@ -30,21 +30,21 @@ proc clipLight(src: Table[BlockPos, int], x1, y1, z1, x2, y2, z2: int): Table[Bl
 
 proc captureBuildVolume*(blocks: Table[BlockPos, string], origin: BlockPos,
     width, height, depth, facing: int, tick: int64): VisualVolume =
-  ## Snapshot a bounded <=16x16x16 volume covering a building footprint, foundation, and doorway apron.
+  ## Snapshot a bounded <=16x16x16 volume matching siteSurvey bounds (zero unsurveyed border cells).
   let
     d = case facing mod 4
       of 0: (dx: 0, dz: -1)
       of 1: (dx: 1, dz: 0)
       of 2: (dx: 0, dz: 1)
       else: (dx: -1, dz: 0)
-    rawX1 = origin.x + min(-1, d.dx * 3)
-    rawX2 = origin.x + max(width, width - 1 + d.dx * 3)
-    rawY1 = origin.y - 2
-    rawY2 = origin.y + max(5, height)
-    rawZ1 = origin.z + min(-1, d.dz * 3)
-    rawZ2 = origin.z + max(depth, depth - 1 + d.dz * 3)
+    rawX1 = origin.x + min(0, d.dx * 2)
+    rawX2 = origin.x + width - 1 + max(0, d.dx * 2)
+    rawY1 = origin.y - 1
+    rawY2 = origin.y + max(1, height - 1)
+    rawZ1 = origin.z + min(0, d.dz * 2)
+    rawZ2 = origin.z + depth - 1 + max(0, d.dz * 2)
     cx = origin.x + width div 2
-    cy = origin.y + 2
+    cy = origin.y + max(0, (height - 1) div 2)
     cz = origin.z + depth div 2
     (x1, x2) = clampSpan(rawX1, rawX2, cx)
     (y1, y2) = clampSpan(rawY1, rawY2, cy)

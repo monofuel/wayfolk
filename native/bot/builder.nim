@@ -696,7 +696,24 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let goalX = if task.placeRetries > 0 and not mustStepOut and not feetInside: wx else: stand.x
     let goalZ = if task.placeRetries > 0 and not mustStepOut and not feetInside: wz else: stand.z
     let goalR = if mustStepOut or feetInside: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
-    if dist2(task.nav.targetX, task.nav.targetZ, goalX, goalZ) > 0.5 or task.nav.radius == 0:
+    let farD = dist2(view.x, view.z, goalX, goalZ)
+    if farD > 32.0:
+      # Returning from a distant bsGatherWood forest run exceeds the 48-block A* bound;
+      # step back toward the build site in bounded 26-block hops.
+      if task.nav.radius < 3.5 or dist2(view.x, view.z, task.nav.targetX, task.nav.targetZ) > 36.0:
+        let hopX = view.x + (goalX - view.x) / farD * 26.0
+        let hopZ = view.z + (goalZ - view.z) / farD * 26.0
+        task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+      if stepNav(view, task.nav, input, outQuery):
+        task.nav.radius = 0
+      elif task.nav.failed:
+        inc task.chopTicks
+        task.nav.radius = 0
+        if task.chopTicks >= 5:
+          let anchor = anchorCoords(task, view)
+          task.stopBuild(&"Couldn't reach build site for {task.buildingKind} around {anchor.x},{anchor.y},{anchor.z}.")
+      return
+    if dist2(task.nav.targetX, task.nav.targetZ, goalX, goalZ) > 0.5 or task.nav.radius == 0 or task.nav.radius > 3.0:
       task.nav = initNav(goalX, stand.y, goalZ, goalR)
     if stepNav(view, task.nav, input, outQuery):
       if dist <= 4.35 and not feetInside and not mustStepOut:
