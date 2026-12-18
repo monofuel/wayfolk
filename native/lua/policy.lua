@@ -2576,9 +2576,11 @@ function on_task_done(kind, ok, message)
         log("safety: clearing nearby monsters blocking sleep before retrying bed")
         return
       elseif low:find("couldn't find a bed", 1, true) or low:find("no bed", 1, true) then
-        -- No bed exists near base: back off for the rest of this night (cleared automatically at dawn)
-        -- instead of interrupting idle tasks every 2 minutes all night.
-        sleepRetryTick = tick + 12000
+        local cfg = getIdleCfg()
+        local h = type(cfg.home) == "table" and cfg.home or nil
+        local nearHome = not (h and h.x and h.z) or ((me.x - h.x)^2 + (me.z - h.z)^2 <= 24^2)
+        -- Only back off for the rest of the night when actually near base home; if away from base, retry after walking home.
+        sleepRetryTick = nearHome and (tick + 12000) or (tick + 200)
       elseif low:find("could not reach the bed", 1, true) then
         -- Away from base or temporarily obstructed: back off 2 minutes instead of spamming every 20s.
         sleepRetryTick = tick + 2400
@@ -3087,6 +3089,16 @@ function on_query(id, reply)
   local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
   if idle and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+    local cfg = getIdleCfg()
+    local h = type(cfg.home) == "table" and cfg.home or nil
+    if h and h.x and h.z and not me.nonOverworld and ((me.x - h.x)^2 + (me.z - h.z)^2 > 20^2) then
+      sleepRetryTick = tick - 250
+      idleTaskActive = true
+      idleCurrentChoice = "return_home"
+      bot.goto_pos(h.x, h.y or -999, h.z, 4.0)
+      log("safety: returning toward base home before sleeping")
+      return
+    end
     sleepRetryTick = tick
     idleTaskActive = false
     bot.sleep_bed()

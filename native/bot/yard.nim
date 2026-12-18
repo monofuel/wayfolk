@@ -2,7 +2,7 @@
 
 import
   std/[algorithm, json, sets, strformat, strutils, tables],
-  ./[mine_routes, rail_audit, types, visual_capture]
+  ./[breach_audit, mine_routes, rail_audit, types, visual_capture]
 
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -65,8 +65,23 @@ proc grade(b: Survey, c: BlockPos, r: int): int =
   heights.sort()
   heights[heights.len div 2]
 
+proc wallFace(b: Survey, x, y, z, floor: int): bool =
+  ## Solid vertical building wall (cobble/bricks/planks/logs) that encloses an adjacent pit.
+  let
+    atY = b.getOrDefault((x, y, z))
+    above = b.getOrDefault((x, y + 1, z))
+  let solidWall = (atY in ["cobblestone", "cobbled_deepslate", "stone_bricks", "bricks",
+      "mossy_cobblestone", "polished_deepslate"] or atY.endsWith("_planks") or atY.endsWith("_log")) and
+    (above in ["cobblestone", "cobbled_deepslate", "stone_bricks", "bricks",
+      "mossy_cobblestone", "polished_deepslate"] or above.endsWith("_planks") or above.endsWith("_log"))
+  if not solidWall: return false
+  for h in floor..y:
+    let blk = b.getOrDefault((x, h, z))
+    if not (ground(blk) or blk.endsWith("_planks") or blk.endsWith("_log")): return false
+  true
+
 proc planBank(task: var BotTask, y: int) =
-  ## Trim blind turf notches from the lip, even beside a larger open cut.
+  ## Trim blind turf notches from the lip, even beside a larger open cut or building wall.
   ## Require an exit at the same grade on the low side, never a descending step.
   let c = task.tidyCenter
   if c.y != y+1: return
@@ -80,18 +95,24 @@ proc planBank(task: var BotTask, y: int) =
       if at(x,floor,z) notin ["grass_block","dirt","stone"] or
           not ground(at(x,floor-1,z)) or not ground(at(x,floor-2,z)): continue
       var banks = 0
+      var walkable = 0
       var landing: BlockPos
       for (dx,dz) in Cardinal:
         let a = x+dx
         let b = z+dz
         if at(a,y,b) in ["grass_block","dirt","dirt_path"] and ground(at(a,y-1,b)) and
             ground(at(a,floor,b)) and open(at(a,y+1,b)) and open(at(a,y+2,b)):
-          if banks == 0 or abs(a-c.x)+abs(b-c.z) < abs(landing.x-c.x)+abs(landing.z-c.z):
+          if walkable == 0 or abs(a-c.x)+abs(b-c.z) < abs(landing.x-c.x)+abs(landing.z-c.z):
             landing = (a,y+1,b)
+          inc walkable
           inc banks
-        elif at(a,y,b) notin ["","snow"] or not ground(at(a,floor,b)) or
-            (floor == y-2 and at(a,y-1,b) notin ["","snow"]): banks = -4
-      if banks >= 3:
+        elif task.tidyBlocks.wallFace(a, y, b, floor):
+          inc banks
+        elif at(a,y,b) in ["","snow"] and ground(at(a,floor,b)) and
+            (floor != y-2 or (ground(at(a,y-1,b)) and open(at(a,y+1,b))) or at(a,y-1,b) in ["","snow"]):
+          discard
+        else: banks = -4
+      if banks >= 3 and walkable >= 1:
         # Walk only to the surveyed rim. Keep both layers of a column together.
         for h in floor+1..y:
           task.roadCells.add (x,h,z)
@@ -155,11 +176,14 @@ proc planTidyHoles*(task: var BotTask) =
             if n notin seen:
               seen.incl n
               pending.add n
-          elif ground(edge) or edge.endsWith("_planks") or edge == "dirt_path":
+          elif ground(edge) or edge.endsWith("_planks") or edge == "dirt_path" or edge.endsWith("_log"):
             let above = b.getOrDefault((n.x,y+1,n.z))
-            if open(above) or above.endsWith("_sign") or above in ["torch", "wall_torch"]: inc rim
+            if open(above) or above.endsWith("_sign") or above in ["torch", "wall_torch"] or
+                b.wallFace(n.x, y, n.z, floorY):
+              inc rim
             for level in floorY+1..<y:
-              if not ground(b.getOrDefault((n.x,level,n.z))): enclosed = false
+              let sub = b.getOrDefault((n.x,level,n.z))
+              if not (ground(sub) or sub.endsWith("_planks") or sub.endsWith("_log")): enclosed = false
           else:
             enclosed = false
       if enclosed and rim >= 3:
@@ -188,7 +212,7 @@ proc yardScan*(task: BotTask): BotQueryReq =
     x2 = if (q and 1) == 0: c.x else: c.x + r
     z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     z2 = if (q and 2) == 0: c.z else: c.z + r
-    below = if task.buildingKind == "ascent": 4 elif task.buildingKind in ["audit","rails","reclaim"]: 8 else: ScanBelow
+    below = if task.buildingKind == "ascent": 4 elif task.buildingKind in ["audit","breach","rails","reclaim"]: 8 else: ScanBelow
     bottom = max(-64, c.y - below)
     top = min(319, c.y + 15 - below)
     box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
@@ -229,6 +253,13 @@ proc auditRemnants*(task: var BotTask) =
       faults.add &"masonry hole at {p.x},{p.y},{p.z}"
   let track = task.railAudit()
   if track.len > 0: faults.add track
+  if task.buildingKind == "breach":
+    let
+      c = task.tidyCenter
+      r = task.tidyRadius
+      rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 4, c.y + 4, c.z - r, c.z + r, c)
+      msg = rep.formatBreach()
+    if msg.len > 0: faults.add msg
   if task.buildingKind == "reclaim":
     if task.railCells.len == 0:
       task.finished = true
@@ -289,7 +320,7 @@ proc acceptYardScan*(task: var BotTask, kind, reply: string): bool =
     for p, level in samples: task.tidyLight[p] = level
   inc task.tidyTileIdx
   if task.tidyTileIdx == 8:
-    if task.buildingKind in ["audit","rails","reclaim"]:
+    if task.buildingKind in ["audit","breach","rails","reclaim"]:
       task.auditRemnants()
       return true
     task.roadPhase = rdYardSigns

@@ -559,6 +559,23 @@ do
   assert((memory.get("rejected_sites") or {}).large_house["-8,71,-35"] == "unreachable")
   bot.unfinished_builds = oldUB
   me.x, me.y, me.z, me.name = oldMeX, oldMeY, oldMeZ, oldMeName
+  -- Far-from-home dusk returns toward home first instead of calling sleep_bed 56 blocks from beds,
+  -- and far-from-home 'couldn't find a bed' does not lock out sleep for 12000 ticks.
+  local oldGoto = bot.goto_pos
+  local sleepGoto = nil
+  bot.goto_pos = function(x, y, z) sleepGoto = {x, y, z} end
+  me.x, me.y, me.z = 1, 71, 43
+  memory.set("idle", {enabled=true, home={x=0, y=71, z=10}})
+  tick = 2000
+  sleepRetryTick = 0
+  idleTaskActive = false
+  on_task_done("tkSleep", false, "I couldn't find a bed nearby.")
+  assert(sleepRetryTick < tick + 1000)
+  me.x, me.y, me.z = 2, 71, 10
+  on_task_done("tkSleep", false, "I couldn't find a bed nearby.")
+  assert(sleepRetryTick >= tick + 10000)
+  bot.goto_pos = oldGoto
+  me.x, me.y, me.z = oldMeX, oldMeY, oldMeZ
   pilotGoal = oldPilot
   players = oldPlayers
   memory.set("base_milestones", nil)

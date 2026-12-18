@@ -287,3 +287,27 @@ block watersideRemnants:
   task.tidyBlocks.del((18,71,14))
   task.auditRemnants()
   doAssert task.ok
+
+block wallAdjacentPitSoftmax125:
+  ## Reproduces Softmax (-17, 62, -344): solid 2-block pit between storage wall & dirt_path street.
+  var task = BotTask(kind: tkTidyBase, buildingKind: "surface", tidyCenter: (-17, 65, -343), tidyRadius: 4)
+  for x in -20.. -14:
+    for z in -347.. -340:
+      for y in 60..61: task.tidyBlocks[(x, y, z)] = "dirt"
+      task.tidyBlocks[(x, 62, z)] = "grass_block"
+      if z == -345:
+        for y in 63..66: task.tidyBlocks[(x, y, z)] = "cobblestone"
+      elif z == -343:
+        task.tidyBlocks[(x, 63, z)] = "dirt"
+        task.tidyBlocks[(x, 64, z)] = "dirt_path"
+      elif z == -344 and x <= -18:
+        task.tidyBlocks[(x, 63, z)] = "dirt"
+        task.tidyBlocks[(x, 64, z)] = "grass_block"
+      elif z == -344 and x >= -16:
+        task.tidyBlocks[(x, 63, z)] = "grass_block"
+      elif z >= -342:
+        task.tidyBlocks[(x, 63, z)] = "dirt"
+        task.tidyBlocks[(x, 64, z)] = "grass_block"
+  task.planTidyHoles()
+  doAssert task.roadCells == @[(-17, 63, -344), (-17, 64, -344)]
+  doAssert task.surfaceBanks.len == 2 and task.surfaceBanks[0] == (-17, 65, -343)

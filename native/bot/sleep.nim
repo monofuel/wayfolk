@@ -4,7 +4,7 @@
 ## 100-tick night transition when sleeping at dusk or during thunderstorms.
 
 import
-  std/[json, options],
+  std/[json, math, options],
   ./[nav, types]
 
 proc startSleep*(task: var BotTask, view: ActorView, recipient = "") =
@@ -76,7 +76,14 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       return
     let bp = bestPos.get()
     task.sleepBedPos = some(bp)
-    task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 2.0)
+    let dx = bp.x.float64 + 0.5 - view.x
+    let dz = bp.z.float64 + 0.5 - view.z
+    let d = hypot(dx, dz)
+    if d > 24.0:
+      let s = 20.0 / d
+      task.nav = initNav(view.x + dx * s, -999.0, view.z + dz * s, 2.5)
+    else:
+      task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 2.0)
     task.sleepPhase = slWalkBed
     task.status = "walking to bed"
 
@@ -152,7 +159,7 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
 
   of slFindBed:
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "*_bed", radius: 36))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "*_bed", radius: 48))
 
   of slWalkBed:
     if task.sleepBedPos.isNone:
@@ -165,7 +172,18 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.status = "checking shelter door before sleeping"
       return
     if stepNav(view, task.nav, input, outQuery):
-      task.sleepPhase = slCheckDoor
+      let d2 = dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5)
+      if d2 <= 3.2:
+        task.sleepPhase = slCheckDoor
+      else:
+        let dx = bp.x.float64 + 0.5 - view.x
+        let dz = bp.z.float64 + 0.5 - view.z
+        let hd = hypot(dx, dz)
+        if hd > 24.0:
+          let s = 20.0 / hd
+          task.nav = initNav(view.x + dx * s, -999.0, view.z + dz * s, 2.5)
+        else:
+          task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 2.0)
     elif task.nav.failed:
       if d <= 3.2:
         task.sleepPhase = slCheckDoor
