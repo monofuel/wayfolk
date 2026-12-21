@@ -16,7 +16,7 @@ const
   MaxReplyLen = 256
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
-  IdleDecisionSeconds = 18
+  IdleDecisionSeconds = 45 # Total budget across up to 3 idle tool rounds (e.g. inspect_block_map -> build_design) on local models.
   LiveChatSeconds = 30
   MaxToolRounds = 6
   MaxToolCalls = 8
