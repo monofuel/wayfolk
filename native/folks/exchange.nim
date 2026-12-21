@@ -219,6 +219,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     alreadySpoken: var bool,
     onSpeechChunk: proc(chunk: string) {.closure, gcsafe.} = nil): string =
   ## Request a chat reply and retain its complete context and raw response.
+  const
+    RecoverySurveyTokens = 1536
+    RecoveryDecisionTokens = 4096
   alreadySpoken = false
   let
     idle = job.storageKey.startsWith("agent:idle:")
@@ -240,7 +243,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
   let outputBudget = if "build_design" in agentActions: MaxSettlementDesignTokens
-    elif recovery: 1536
+    elif recovery: RecoverySurveyTokens
     elif job.requireObservation or idle: MaxReplyTokens * 4
     else: MaxReplyTokens * 2
   let body = CreateResponseReq(
@@ -306,6 +309,12 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var recoveryIncomplete = false
   for round in 0..<rounds:
     if recovery: body.tool_choice = some(%"required")
+    if recovery and answered:
+      # Direct reasoning models can spend the entire survey allowance interpreting
+      # the map before emitting coordinates. Reserve room for the actual decision.
+      body.max_output_tokens = some(min(RecoveryDecisionTokens, cfg.model.outputTokens(RecoveryDecisionTokens)))
+      if reasoning == "":
+        body.reasoning = some(fromJson(toJson(ModelReasoning(effort: "low")), JsonNode))
     if (idle and round == rounds - 1) or (recovery and (answered or round == rounds - 1)):
       body.tools = some(tools.filterIt(it.name == "game_action"))
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:

@@ -27,14 +27,16 @@ proc recoveryProvider() {.thread.} =
         size = parseInt(line.split(':')[1].strip())
     let req = parseJson(client.recv(size, timeout = 3000))
     doAssert req["model"].getStr == "alternate-recovery-fixture"
-    doAssert req["max_output_tokens"].getInt == 1536
     doAssert req["tool_choice"].getStr == "required"
     let tools = req["tools"]
     doAssert tools[0]["name"].getStr == "game_action"
     doAssert tools[0]["parameters"]["properties"].len == 4
     if round == 0:
+      doAssert req["max_output_tokens"].getInt == 1536
       doAssert tools.len == 2 and tools[1]["name"].getStr == "inspect_block_map"
     else:
+      doAssert req["max_output_tokens"].getInt == 4096
+      doAssert req["reasoning"]["effort"].getStr == "low"
       doAssert tools.len == 1
       doAssert "surveyed alternate landing" in $req["input"]
     let contentType = if round == 1: "text/event-stream" else: "application/json"
@@ -68,6 +70,7 @@ proc main() =
   putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $fixturePort.recv() & "/v1")
   putEnv("WAYFOLK_LLM_MODEL", "alternate-recovery-fixture")
   delEnv("WAYFOLK_LLM_MAX_OUTPUT_TOKENS")
+  delEnv("WAYFOLK_LLM_REASONING")
   start(dumpDir = scratch)
   addFolk("Probe")
   var actions = OfferedActions(available: true)
