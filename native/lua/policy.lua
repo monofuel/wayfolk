@@ -1945,14 +1945,19 @@ local function startIdleDecision(stock)
     bot.build(pendingBuild.kind, pendingBuild.x, pendingBuild.y, pendingBuild.z)
     return
   end
-  if offeredNonRest > 0 and tick - idleDecisionSentTick >= 400 and cfg.useLlm ~= false and
-      type(pilotGoal) == "function" and pilotGoal(key, "Choose the next step for this settlement.", context, offered, "") then
-    idleDecisionKey = key
-    idleDecisionSentTick = tick
-    cfg.previousStock = supplies
-    saveIdleCfg(cfg)
-    log("idle: requested model choice, players nearby=" .. tostring(present))
-    return
+  if offeredNonRest > 0 and cfg.useLlm ~= false and type(pilotGoal) == "function" then
+    if tick - idleDecisionSentTick < 400 then
+      idleLastActivityTick = tick
+      return
+    end
+    if pilotGoal(key, "Choose the next step for this settlement.", context, offered, "") then
+      idleDecisionKey = key
+      idleDecisionSentTick = tick
+      cfg.previousStock = supplies
+      saveIdleCfg(cfg)
+      log("idle: requested model choice, players nearby=" .. tostring(present))
+      return
+    end
   end
 
   local choice, args = pickFallbackIdle(idleLastStock)
@@ -3557,6 +3562,14 @@ function on_task_done(kind, ok, message)
       elseif (message or ""):find("End of open marked stairs",1,true) then
         cfg.lastWork = "Signed route exhausted. No ore recovered. Use existing stock or another skill."
         cfg.failedUntil.stockpile_resources = tick + 24000
+      elseif kind == "tkMineResource" and not ok then
+        local result = message or ""
+        cfg.lastWork = result:sub(1, 200)
+        if result:find("return stairs are obstructed", 1, true) then
+          cfg.failedUntil.stockpile_resources = tick + 24000
+        elseif result:find("Returned without", 1, true) then
+          cfg.failedUntil.stockpile_resources = tick + 6000
+        end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
       end
