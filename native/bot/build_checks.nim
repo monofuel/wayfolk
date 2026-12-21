@@ -114,6 +114,13 @@ proc beginReview*(task: var BotTask) =
   template includePoint(p: BlockPos) =
     let tile: BlockPos = (p.x and not 15, p.y and not 15, p.z and not 15)
     if tile notin task.buildTiles: task.buildTiles.add tile
+  if task.buildAdditive:
+    let o = task.origin
+    let bp = task.blueprint
+    for x in countup((o.x - 2) and not 15, o.x + bp.width + 1, 16):
+      for y in countup((o.y - 2) and not 15, o.y + bp.height - 1, 16):
+        for z in countup((o.z - 2) and not 15, o.z + bp.depth + 1, 16):
+          includePoint((x: x, y: y, z: z))
   if task.buildingKind == "fishing_pier" and not task.restoring:
     let d = entranceDir(task.buildFacing)
     for step in 4..5:
@@ -287,6 +294,41 @@ proc approachStep(task: var BotTask) =
     task.buildPlan.add step
     return
 
+proc openAuthoredFaces*(task: BotTask): set[0..3] =
+  ## Actual doors and gates retain their own crossing and closure checks.
+  if not task.buildAdditive: return
+  for cell in task.blueprint.cells:
+    if cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate"): return
+  try: return task.blueprint.authoredEntrances()
+  except ValueError: return
+
+proc openAuthoredApproach*(task: BotTask, faces: set[0..3]):
+    Option[tuple[facing: int, feet: BlockPos]] =
+  ## Find a supported, two-step walk from an authored opening to the street.
+  let o = task.origin
+  template at(p: BlockPos): string = task.siteBlocks.getOrDefault(p)
+  template clear(b: string): bool =
+    b in ["", "air", "cave_air", "snow", "grass", "tall_grass", "fern", "torch", "wall_torch"]
+  for i in 0..3:
+    let facing = (task.buildFacing + i) mod 4
+    if facing notin faces: continue
+    let center = task.blueprint.entranceCenter(facing)
+    let dir = entranceDir(facing)
+    var previousY = o.y + 1
+    for step in 1..2:
+      let x = o.x + center.dx + dir.dx * step
+      let z = o.z + center.dz + dir.dz * step
+      var foot = none(BlockPos)
+      for y in [o.y, o.y + 1, o.y - 1]:
+        let below = at((x, y - 1, z))
+        if abs(y - previousY) <= 1 and (ground(below) or below.endsWith("_planks") or below == "dirt_path") and
+            clear(at((x, y, z))) and clear(at((x, y + 1, z))):
+          foot = some((x, y, z))
+          break
+      if foot.isNone: break
+      previousY = foot.get().y
+      if step == 2: return some((facing, foot.get()))
+
 proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   ## Repair only genuinely missing cells. An unexpected solid is never a license to mine.
   if reply.startsWith("error:"):
@@ -429,6 +471,17 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if task.entryDoor.item != "" or task.buildingKind == "fishing_pier":
     task.buildPhase = bsExitBuilding
     task.walkLeg(0)
+    return
+  let faces = task.openAuthoredFaces()
+  if faces != {}:
+    let approach = task.openAuthoredApproach(faces)
+    if approach.isNone:
+      task.stopBuild("No dry, clear approach to an authored entrance.")
+      return
+    let (facing, feet) = approach.get()
+    task.buildFacing = facing
+    task.nav = initNav(feet.x.float + 0.5, feet.y.float, feet.z.float + 0.5, 0.45)
+    task.buildPhase = bsExitBuilding
     return
   if task.buildingKind == "nether_portal":
     # Check the opening above the two rotated sill blocks, including resumed builds.

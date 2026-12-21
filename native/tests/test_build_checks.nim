@@ -281,8 +281,37 @@ block outdoorFixtureApproach:
   t.handleBuildReply(actor, "region", "1,63,1,grass_block;1,63,0,grass_block")
   doAssert not t.finished and t.blueprint.cells == cells
   t.beginReview()
-  t.reviewReply(actor, "1,64,1,cobblestone;1,65,1,oak_fence;1,66,1,torch;1,64,0,oak_planks")
+  for tile in t.buildTiles:
+    t.reviewReply(actor, if tile == (0,64,0):
+      "1,64,1,cobblestone;1,65,1,oak_fence;1,66,1,torch;1,64,0,oak_planks" else: "")
   doAssert not t.finished and t.nav.targetX == 1.5 and t.nav.targetZ == 1.5
+  t.stepEntry(actor, input, q)
+  doAssert t.finished and t.ok, t.message
+
+block authoredOpeningNextToPortal:
+  let design = parseAsciiBlueprint("snow_shelter", {'C': "cobblestone", 'S': "spruce_planks"}.toTable,
+    @["CCC\nCCC\nCCC", "C.S\nC..\nC.C", "C.S\nC..\nC.C", "SSS\nSSS\nSSS"])
+  doAssert design.ok
+  var t = BotTask(kind: tkBuild, buildingKind: design.bp.name,
+    buildPhase: bsCheckSiteReach, buildAdditive: true, deadlineTick: 100,
+    origin: (-15, 71, 25), blueprint: design.bp)
+  let site = "-14,70,23,cobblestone;-14,71,23,cobblestone;-14,73,23,obsidian;" &
+    "-14,71,24,cobblestone;-14,70,28,grass_block;-14,70,29,grass_block"
+  let actor = ActorView(x: -13.5, y: 71, z: 29.5, onGround: true)
+  t.handleBuildReply(actor, "region", site)
+  doAssert not t.finished and t.buildFacing == 2
+  t.stepBuild(actor, input, q, initTable[string, int32]())
+  doAssert q.isSome and q.get().kind == "path"
+  let route = parseJson(q.get().payload)
+  doAssert route["z"].getFloat == 29.5
+  t.buildFacing = 0 # Interrupted builds can have the old blocked approach saved.
+  t.beginReview()
+  var finishedCells = site
+  for cell in design.bp.cells:
+    finishedCells.add &";{cell.dx-15},{cell.dy+71},{cell.dz+25},{cell.item}"
+  for tile in t.buildTiles:
+    t.reviewReply(actor, if tile == (-16,64,16): finishedCells else: "")
+  doAssert not t.finished and t.buildFacing == 2 and t.nav.targetZ == 29.5
   t.stepEntry(actor, input, q)
   doAssert t.finished and t.ok, t.message
 

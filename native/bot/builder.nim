@@ -145,6 +145,16 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   case task.buildPhase
   of bsCheckSiteReach:
+    if kind == "region":
+      if not readSite(reply, task.siteBlocks):
+        task.stopBuild("Missing terrain around the authored entrance.")
+      else:
+        task.planClearance(task.siteBlocks, task.blueprint.cells)
+        if task.finished: return
+        let approach = task.openAuthoredApproach(task.openAuthoredFaces())
+        if approach.isNone: task.stopBuild("No dry, clear approach to an authored entrance.")
+        else: task.buildFacing = approach.get().facing
+      return
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool() and doc{"reached"}.getBool():
       task.buildPhase = bsCheckChests
@@ -423,6 +433,22 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       let tz = o.z.float + task.blueprint.depth.float / 2
       outQuery = some(BotQueryReq(kind: "path",
         payload: $(%*{"x": tx, "targetY": o.y, "z": tz, "radius": 2.5})))
+      return
+    let faces = task.openAuthoredFaces()
+    if faces != {}:
+      if task.siteBlocks.len == 0:
+        let o = task.origin
+        let bp = task.blueprint
+        outQuery = some(BotQueryReq(kind: "region",
+          payload: &"{o.x-2},{o.y-2},{o.z-2},{o.x+bp.width+1},{o.y+bp.height-1},{o.z+bp.depth+1}"))
+      else:
+        let approach = task.openAuthoredApproach(faces)
+        if approach.isNone:
+          task.stopBuild("No dry, clear approach to an authored entrance.")
+        else:
+          let feet = approach.get().feet
+          outQuery = some(BotQueryReq(kind: "path",
+            payload: $(%*{"x": feet.x.float + 0.5, "targetY": feet.y, "z": feet.z.float + 0.5, "radius": 0.65})))
       return
     let
       ec = entranceCenter(task.blueprint, task.buildFacing)
