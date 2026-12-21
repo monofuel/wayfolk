@@ -345,6 +345,27 @@ local function dispatchIdleChoice(choice, args, tableScan)
       bot.smelt(item, count)
       started = true
     end
+  elseif choice == "place_sign" then
+    local okS, a, b, c, d, e, f, g =
+      _WF.goalVerify.validateIdlePlaceSign(me.x, me.y, me.z, args, blocks, bot)
+    if not okS then
+      cfg.lastFailure = a
+      saveIdleCfg(cfg)
+      log("idle: " .. tostring(a))
+      return false
+    end
+    bot.place_sign(a, b, c, d, e, f, g)
+    started = true
+  elseif choice == "build_road" then
+    local okR, a, b, c, d = _WF.goalVerify.validateIdleBuildRoad(me.x, me.z, args)
+    if not okR then
+      cfg.lastFailure = a
+      saveIdleCfg(cfg)
+      log("idle: " .. tostring(a))
+      return false
+    end
+    bot.build_road(a, b, c, d)
+    started = true
   elseif choice == "craft_item" then
     local stock = idleLastStock or {}
     local item = tostring((args.items and args.items[1] and args.items[1].item) or args.name or ""):lower():gsub("^minecraft:", "")
@@ -741,6 +762,12 @@ local function startIdleDecision(stock)
   local rawGoldTotal = bot.count("raw_gold") + (idleLastStock.raw_gold or 0)
   local redstoneTotal = bot.count("redstone") + (idleLastStock.redstone or 0)
   local stringTotal = bot.count("string") + (idleLastStock.string or 0)
+  local sandTotal = bot.count("sand") + (idleLastStock.sand or 0)
+  local clayBallTotal = bot.count("clay_ball") + (idleLastStock.clay_ball or 0)
+  local rawFoodTotal = bot.count("beef") + bot.count("porkchop") + bot.count("chicken")
+    + bot.count("mutton") + bot.count("cod") + bot.count("salmon")
+    + (idleLastStock.beef or 0) + (idleLastStock.porkchop or 0) + (idleLastStock.chicken or 0)
+    + (idleLastStock.mutton or 0) + (idleLastStock.cod or 0) + (idleLastStock.salmon or 0)
   local carriedTools = {}
   for _, tn in ipairs({ "netherite_pickaxe", "diamond_pickaxe", "iron_pickaxe", "stone_pickaxe",
       "iron_axe", "stone_axe", "iron_shovel", "stone_shovel", "iron_hoe", "stone_hoe",
@@ -900,11 +927,11 @@ local function startIdleDecision(stock)
     if safeAtLitBase then
       -- Inside/beside the lit settlement with no active threat: keep building/crafting/upkeep active,
       -- only hold dark outdoor excursions (fishing, boating, trading, forestry, village roads, new outer farms).
-      nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, build_farm = true }
+      nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, build_farm = true, build_road = true }
     else
       nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, breed_animals = true,
         tidy_base = true, start_project = true, advance_project = true, build_building = true,
-        build_design = true, place_block = true, break_block = true, use_held = true, build_farm = true, stockpile_resources = true }
+        build_design = true, place_block = true, break_block = true, use_held = true, build_farm = true, stockpile_resources = true, build_road = true }
     end
   end
   local idleCooldowns = {
@@ -916,7 +943,9 @@ local function startIdleDecision(stock)
     go_fishing = 1400,
     sail_boat = 2400,
     trade_villager = 2400,
-    tend_crops = 1800
+    tend_crops = 1800,
+    place_sign = 1800,
+    build_road = 1200
   }
   local hasBoatSupply = (bot.count("*_boat") > 0) or (planks >= 5) or (logs >= 2)
   if not hasBoatSupply and type(idleLastStock) == "table" then
@@ -980,6 +1009,13 @@ local function startIdleDecision(stock)
       elseif name == "place_block" and (type(bot.place_block) ~= "function" or not _WF.goalVerify.hasPlaceableBlockInInventory(inventory)) then
       elseif name == "break_block" and type(bot.mine_block) ~= "function" then
       elseif name == "use_held" and (type(bot.use_item_at) ~= "function" or not _WF.goalVerify.canOfferUseHeld(inventory, nearHome)) then
+      elseif name == "place_sign" and not _WF.goalVerify.canOfferPlaceSign({
+          botApi = bot, isNight = isNight, safeAtLitBase = safeAtLitBase,
+          planks = planks, logs = logs, inventory = inventory, stock = idleLastStock }) then
+        -- No wood/sign plaque stock, or unsafe night placement away from the lit base
+      elseif name == "build_road" and not _WF.goalVerify.canOfferBuildRoad({
+          botApi = bot, cobbleTotal = cobbleTotal, stoneBricksTotal = stoneBricksTotal, planks = planks }) then
+        -- Not enough cobblestone/stone bricks/planks for a connecting road
       elseif name == "drop_item" and (type(bot.drop_item) ~= "function" or type(inventory) ~= "table" or #inventory == 0) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
         -- only pitch a new creative project when no project is already active
@@ -987,7 +1023,9 @@ local function startIdleDecision(stock)
         -- only advance when an active passion project exists
       elseif name == "build_farm" and (memory.get("basePlan") or {}).farmBed then
         -- already have a proper 9x9 irrigated farm at base
-      elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4 and coalTotal >= 48 and (cobbleTotal == 0 or bot.count("stone") + (idleLastStock.stone or 0) >= 128) then
+      elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4
+          and sandTotal < 4 and clayBallTotal < 4 and rawFoodTotal < 2
+          and coalTotal >= 48 and (cobbleTotal == 0 or bot.count("stone") + (idleLastStock.stone or 0) >= 128) then
         -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available

@@ -910,6 +910,73 @@ end
     memory.set("basePlan", nil)
     memory.set("idle", nil)
   end
+  -- Phase 7 (#128): place_sign/build_road are offered with proper stock, dispatched cleanly,
+  -- and smelt_item is offered for decorative/food materials (sand, clay, raw meat).
+  do
+    local oldPilot, oldSign, oldRoad, oldWorldName, oldSleep = pilotGoal, bot.place_sign, bot.build_road, blocks.world_name, me.canSleepNow
+    local signCalls, roadCalls, lastOffered = {}, {}, nil
+    -- Return true so startIdleDecision records the offer and skips pickFallbackIdle dispatch.
+    pilotGoal = function(key, goal, ctx, offered, actor) lastOffered = offered; return true end
+    bot.place_sign = function(x, y, z, l1, l2, l3, l4) signCalls[#signCalls+1] = {x=x,y=y,z=z,l1=l1,l2=l2,l3=l3,l4=l4} end
+    bot.build_road = function(x1, z1, x2, z2) roadCalls[#roadCalls+1] = {x1=x1,z1=z1,x2=x2,z2=z2} end
+    me.x, me.y, me.z = 0, 64, 0
+    me.canSleepNow = false
+    memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 64, z = 0 } })
+    idleTaskActive, idleCurrentChoice = false, nil
+    idleDecisionKey, idleDecisionSentTick = nil, tick - 5000
+    idleStockQueryId, idleStockQueryTick = nil, nil
+    idleTableQuery = nil
+    idleLastHumanChatTick = tick - 5000
+    idleLastActivityTick = tick - 5000
+
+    -- Offers: wood stock -> place_sign; cobble stock in daytime -> build_road; sand -> smelt_item.
+    startIdleDecision({ oak_planks = 10, cobblestone = 20, coal = 60, stone = 140, sand = 8 })
+    assert(lastOffered and lastOffered.place_sign ~= nil, "place_sign must be offered with wood stock")
+    assert(lastOffered and lastOffered.build_road ~= nil, "build_road must be offered in daytime with cobble stock")
+    assert(lastOffered and lastOffered.smelt_item ~= nil, "smelt_item must be offered with sand stock")
+
+    -- Reset call counters: startIdleDecision above may have dispatched a fallback choice.
+    signCalls, roadCalls = {}, {}
+
+    -- place_sign dispatches sanitized plaque lines.
+    _TEST_CLEAR()
+    dispatchIdleChoice("place_sign", { name = "Home|Wayfarer", x = 2, y = 64, z = 0 })
+    assert(#signCalls == 1 and signCalls[1].l1 == "Home" and signCalls[1].l2 == "Wayfarer",
+      "place_sign must dispatch sanitized plaque lines")
+
+    -- Protected blocks and far targets are rejected with clear feedback.
+    blocks.world_name = function() return "chest" end
+    assert(dispatchIdleChoice("place_sign", { name = "Home", x = 2, y = 64, z = 0 }) == false
+      and (getIdleCfg().lastFailure or ""):find("rejected:", 1, true), "protected block must reject place_sign")
+    blocks.world_name = oldWorldName
+    assert(dispatchIdleChoice("place_sign", { name = "Home", x = 20, y = 64, z = 0 }) == false
+      and (getIdleCfg().lastFailure or ""):find("rejected:", 1, true), "far target must reject place_sign")
+
+    -- build_road dispatches clamped coordinates and rejects short roads.
+    _TEST_CLEAR()
+    dispatchIdleChoice("build_road", { x = 20, z = 0 })
+    assert(#roadCalls == 1 and roadCalls[1].x1 == 0 and roadCalls[1].z1 == 0
+      and roadCalls[1].x2 == 20 and roadCalls[1].z2 == 0, "build_road must dispatch destination coords")
+    dispatchIdleChoice("build_road", { x = 50, z = 0 })
+    assert(#roadCalls == 2 and roadCalls[2].x2 == 32, "build_road must clamp to 32 blocks")
+    assert(dispatchIdleChoice("build_road", { x = 2, z = 0 }) == false
+      and (getIdleCfg().lastFailure or ""):find("rejected:", 1, true), "short road must reject")
+
+    -- build_road is hidden at night.
+    me.canSleepNow = true
+    idleDecisionSentTick = tick - 5000
+    startIdleDecision({ oak_planks = 10, cobblestone = 20 })
+    assert(lastOffered == nil or lastOffered.build_road == nil, "build_road must be hidden at night")
+    me.canSleepNow = oldSleep
+
+    -- smelt_item is offered for raw food when ores are absent.
+    idleDecisionSentTick = tick - 5000
+    startIdleDecision({ beef = 4, coal = 60, stone = 140 })
+    assert(lastOffered and lastOffered.smelt_item ~= nil, "smelt_item must be offered with raw food stock")
+
+    pilotGoal, bot.place_sign, bot.build_road, blocks.world_name = oldPilot, oldSign, oldRoad, oldWorldName
+    memory.set("idle", nil)
+  end
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns

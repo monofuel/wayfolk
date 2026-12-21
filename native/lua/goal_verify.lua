@@ -941,6 +941,95 @@ local function canOfferUseHeld(invTbl, nearHome)
   return false
 end
 
+local function canOfferPlaceSign(opts)
+  opts = opts or {}
+  if type(opts.botApi) ~= "table" or type(opts.botApi.place_sign) ~= "function" then return false end
+  if opts.isNight and not opts.safeAtLitBase then return false end
+  if ((opts.planks or 0) + (opts.logs or 0)) >= 2 then return true end
+  local inv = opts.inventory
+  if type(inv) == "table" then
+    for _, slot in ipairs(inv) do
+      local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+      if item:sub(-5) == "_sign" and (slot.count or 0) > 0 then return true end
+    end
+  end
+  local stock = opts.stock
+  if type(stock) == "table" then
+    for k, v in pairs(stock) do
+      if type(k) == "string" and k:sub(-5) == "_sign" and (tonumber(v) or 0) > 0 then return true end
+    end
+  end
+  return false
+end
+
+local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
+  args = args or {}
+  if type(botApi) ~= "table" or type(botApi.place_sign) ~= "function" then
+    return false, "rejected: place_sign API is unavailable right now."
+  end
+  local sx = math.floor(tonumber(args.x) or math.floor(meX or 0))
+  local sy = math.floor(tonumber(args.y) or math.floor(meY or 64))
+  local sz = math.floor(tonumber(args.z) or math.floor(meZ or 0))
+  local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  local dx, dz = sx - mx, sz - mz
+  if dx * dx + dz * dz > 16 * 16 then
+    return false, string.format("rejected: place_sign target (%d,%d,%d) is more than 16 blocks away; pick a nearby spot.", sx, sy, sz)
+  end
+  if blocksApi and type(blocksApi.world_name) == "function" then
+    local existing = blocksApi.world_name(sx, sy, sz)
+    if existing and isProtectedBlockName(existing) then
+      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, sx, sy, sz)
+    end
+    if existing and existing ~= "air" and existing ~= "cave_air"
+        and existing ~= "snow" and existing ~= "snow_layer" then
+      return false, string.format("rejected: target (%d,%d,%d) is occupied by %s; pick an open cell.", sx, sy, sz, existing)
+    end
+  end
+  local raw = tostring(args.name or args.code or ""):gsub("^[|%s]+", ""):gsub("[|%s]+$", "")
+  if raw == "" then
+    return false, "rejected: place_sign requires 1-4 short plaque lines in name (separate with '|')."
+  end
+  local lines, count = {}, 0
+  for part in (raw .. "|"):gmatch("([^|]*)|") do
+    local line = part:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 15)
+    if line ~= "" and count < 4 then
+      count = count + 1
+      lines[count] = line
+    end
+  end
+  if count == 0 then
+    return false, "rejected: place_sign plaque lines are empty; give 1-4 short lines (<= 15 chars each)."
+  end
+  while count < 4 do count = count + 1; lines[count] = "" end
+  return true, sx, sy, sz, lines[1], lines[2], lines[3], lines[4]
+end
+
+local function canOfferBuildRoad(opts)
+  opts = opts or {}
+  if opts.isNight then return false end
+  if opts.nonOverworld then return false end
+  if type(opts.botApi) ~= "table" or type(opts.botApi.build_road) ~= "function" then return false end
+  if ((opts.cobbleTotal or 0) + (opts.stoneBricksTotal or 0)) >= 12 then return true end
+  return (opts.planks or 0) >= 16
+end
+
+local function validateIdleBuildRoad(meX, meZ, args)
+  args = args or {}
+  local x1, z1 = math.floor(meX or 0), math.floor(meZ or 0)
+  local x2 = math.floor(tonumber(args.x) or x1)
+  local z2 = math.floor(tonumber(args.z) or z1)
+  local dx, dz = x2 - x1, z2 - z1
+  local dist = math.sqrt(dx * dx + dz * dz)
+  if dist < 4 then
+    return false, string.format("rejected: build_road destination (%d,%d) is under 4 blocks away; pick a farther target.", x2, z2)
+  end
+  if dist > 32 then
+    x2 = x1 + math.floor(dx * 32 / dist + 0.5)
+    z2 = z1 + math.floor(dz * 32 / dist + 0.5)
+  end
+  return true, x1, z1, x2, z2
+end
+
 local function nextPostTaskActivityTick(tickNow, quietDelayTicks, lastHumanChatTick, cfg, ok, finishedChoice, health, hasThreat)
   if not ok or finishedChoice == "rest" then return tickNow end
   if (health or 20) < 16 or hasThreat then return tickNow end
@@ -1247,6 +1336,10 @@ _WF.goalVerify = {
   validateFreeUseHeld = validateFreeUseHeld,
   hasPlaceableBlockInInventory = hasPlaceableBlockInInventory,
   canOfferUseHeld = canOfferUseHeld,
+  canOfferPlaceSign = canOfferPlaceSign,
+  validateIdlePlaceSign = validateIdlePlaceSign,
+  canOfferBuildRoad = canOfferBuildRoad,
+  validateIdleBuildRoad = validateIdleBuildRoad,
   nextPostTaskActivityTick = nextPostTaskActivityTick,
   dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,
   dispatchChatDesignOrFree = dispatchChatDesignOrFree,
