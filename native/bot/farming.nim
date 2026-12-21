@@ -279,8 +279,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           substrate notin ["dirt","grass_block","farmland"] or
           (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland" and
             not current.farmSurveyBlocks.wornWheatSoil(c,p)) or
-          not current.farmSurveyBlocks.plantingSupport(p) or
-          (substrate != "farmland" and view.findCarriedHoe() < 0):
+          not current.farmSurveyBlocks.plantingSupport(p):
         task.skippedTrees.add p
         if failedCell.isNone: failedCell = some(p)
         continue
@@ -523,6 +522,11 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.farmPhase = fmCheckLevel
   of fmTillLevel:
     let p = task.farmCropPos.get()
+    if view.findCarriedHoe() < 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Need a hoe to till the soil before replanting at {p}."
+      return
     if not view.canReachPlantingCell(p):
       task.nav = plantingNav(p, task.farmBed.isSome)
       task.farmPhase = if task.farmChecking: fmReturnCell else: fmWalkReplant

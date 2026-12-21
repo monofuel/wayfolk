@@ -1,7 +1,7 @@
 ## The actor stalled above a covered void despite the walker considering it reached.
 import
-  std/[options, strutils],
-  bot/[nav, placement, types]
+  std/[options, strutils, tables],
+  bot/[nav, placement, runner, types]
 
 var
   task = BotTask(kind:tkPlace,targetPos:(-24,62,-332),targetItem:"dirt",deadlineTick:400,
@@ -31,3 +31,27 @@ view.tick = 401
 q = none(BotQueryReq)
 task.stepPlacement(view,input,q)
 doAssert task.finished and not task.ok and q.isNone
+
+block unreachableLedge:
+  let ledge = ActorView(x: -20.3, y: 58, z: -337.7, tick: 5, onGround: true)
+  let target: BlockPos = (-19,56,-343)
+  for kind in [tkPlace,tkMine]:
+    var action: BotTask
+    if kind == tkPlace: startPlaceBlock(action,ledge,target,"torch")
+    else: startMineBlock(action,ledge,target,protectStructures=true)
+    # Navigation may move sideways on the same ledge without gaining distance.
+    action.nav.bestDist = 4.0
+    action.nav.noProgressTicks = 99
+    q = none(BotQueryReq)
+    input = neutralInput(0,0)
+    action.stepTask(ledge,input,q,initTable[string,int32]())
+    doAssert action.finished and not action.ok and not input.mine
+    doAssert "Cannot reach" in action.message and "Move closer" in action.message
+
+    action.finished = false
+    action.nav.noProgressTicks = 0
+    action.nav.failed = true
+    action.nav.failReason = "I hit a dead end trying to get over there."
+    q = none(BotQueryReq)
+    action.stepTask(ledge,input,q,initTable[string,int32]())
+    doAssert action.finished and "dead end" in action.message and q.isNone

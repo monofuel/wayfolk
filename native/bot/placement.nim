@@ -94,6 +94,32 @@ proc handlePlacementReply*(task: var BotTask, view: ActorView, kind, reply: stri
     task.message = (if task.ok: "Placed " else: "Could not place ") & task.targetItem &
       &" at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
 
+proc stepBlockApproach*(task: var BotTask, view: ActorView, reach: float64,
+    input: var ActorInput, outQuery: var Option[BotQueryReq]): bool =
+  ## Walk within eye reach and stop when the route fails or stops getting closer.
+  const ApproachNoProgressTicks = 100
+  let
+    p = task.targetPos
+    x = p.x.float64 + 0.5
+    z = p.z.float64 + 0.5
+    dy = view.y + EyeHeight - (p.y.float64 + 0.5)
+  if dist3(view.x, view.y + EyeHeight, view.z, x, p.y.float64 + 0.5, z) <= reach:
+    return true
+
+  # Horizontal motion alone can keep a walker alive while it circles a ledge.
+  let radius = sqrt(max(0.0, reach*reach-dy*dy))
+  task.nav.radius = min(task.nav.radius, max(1.05, radius-0.15))
+  task.nav.guardDrops = true
+  if not task.nav.failed and dist2(view.x, view.z, x, z) > 1.05 and
+      not stepNav(view, task.nav, input, outQuery) and
+      not task.nav.failed and task.nav.noProgressTicks < ApproachNoProgressTicks:
+    return false
+
+  task.finished = true
+  task.ok = false
+  task.message = &"Cannot reach {p} from here. Move closer by a safe route or choose a reachable block."
+  if task.nav.failReason != "": task.message.add " " & task.nav.failReason
+
 proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## A horizontal navigation arrival on a ledge is not arm's reach.
@@ -105,22 +131,11 @@ proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     return
   if task.waitingQueryId != 0: return
   if view.headInWater: input.jump = true
+  if not task.stepBlockApproach(view,4.3,input,outQuery): return
   let
     x = p.x.float64 + 0.5
     y = p.y.float64 + 0.5
     z = p.z.float64 + 0.5
-    dy = view.y + EyeHeight - y
-  const Reach = 4.3
-  if dist3(view.x, view.y + EyeHeight, view.z, x, y, z) > Reach:
-    # Keep a standing margin beside the cell. If no angle remains, stop.
-    let radius = sqrt(max(0.0, Reach*Reach-dy*dy))
-    task.nav.radius = min(task.nav.radius, max(1.05, radius-0.15))
-    if dist2(view.x, view.z, x, z) <= 1.05 or
-        stepNav(view, task.nav, input, outQuery) or task.nav.failed:
-      task.finished = true
-      task.ok = false
-      task.message = &"Cannot reach the placement at {p} from this level."
-    return
   if task.joinSlab:
     task.stepJoin(view,input,outQuery)
     return

@@ -226,10 +226,15 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.status = &"replacing the rotated gate at {p}"
         task.roadPhase = rdGatePlace
       else:
-        if task.nav.radius > 0.12 or abs(task.nav.targetX-stand.x.float64-0.5) > 0.1 or
-            abs(task.nav.targetZ-stand.z.float64-0.5) > 0.1:
-          task.nav = initNav(stand.x.float64+0.5,stand.y.float64,stand.z.float64+0.5,0.12)
+        # The walker accepts a minimum 0.4 radius. Aim farther into the
+        # surveyed stand so even the near edge of arrival clears the gate.
+        let
+          x = stand.x.float64+0.5+(stand.x-p.x).float64*0.25
+          z = stand.z.float64+0.5+(stand.z-p.z).float64*0.25
+        if task.nav.targetX != x or task.nav.targetZ != z:
+          task.nav = initNav(x,stand.y.float64,z,0.4)
         discard stepNav(view,task.nav,input,query)
+        if task.nav.failed: task.endGate(&"Could not step clear to replace the gate at {p}.")
       return
     inc task.chopTicks
     var dropTarget: Option[DropInfo]

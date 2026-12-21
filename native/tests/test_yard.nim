@@ -19,6 +19,21 @@ block rotatedGateLane:
   layout[(5,71,4)] = "spruce_fence"
   doAssert layout.gateLane(p).facing == ""
 
+block stepClearAfterGatePickup:
+  let view = ActorView(x: 3.71,y:71,z:4.57,onGround:true,
+    inventory: @[InvItem(item:"spruce_fence_gate",count:1)])
+  var task = BotTask(roadPhase:rdGatePickup,targetPos:(4,71,4),roadStart:(3,71,4),
+    targetItem:"spruce_fence_gate")
+  var input: ActorInput
+  var req: Option[BotQueryReq]
+  task.stepGateAudit(view,input,req)
+  doAssert task.nav.targetX == 3.25 and input.forward > 0 and task.roadPhase == rdGatePickup
+  task.nav.stuckTicks = 6
+  task.nav.lastX = view.x
+  task.nav.lastZ = view.z
+  task.stepGateAudit(view,input,req)
+  doAssert task.nav.stuckTicks == 7
+
 block closeOpenGateDuringPatrol:
   let gate = (-29,72,29)
   var task = BotTask(roadPhase:rdGateNeighbors,targetPos:gate)

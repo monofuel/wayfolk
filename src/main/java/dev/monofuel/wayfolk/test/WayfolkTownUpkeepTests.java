@@ -8,15 +8,19 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.FarmBlock;
 import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -97,8 +101,22 @@ public final class WayfolkTownUpkeepTests {
         String name = "GateRepairFolk";
         var folk = spawnAt(helper, name, middle.west(3));
         folk.getInventory().setItem(0, new ItemStack(Items.IRON_AXE));
+        var sawGateDrop = new boolean[1];
+        helper.onEachTick(() -> {
+            if (sawGateDrop[0] || !level.getBlockState(middle).isAir()) return;
+            var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(middle).inflate(1),
+                entity -> entity.getItem().is(Items.SPRUCE_FENCE_GATE));
+            helper.assertTrue(drops.size() == 1 && drops.get(0).getItem().getCount() == 1,
+                "The broken center gate must produce one real survival drop");
+            // Keep vanilla pickup delay and inventory handling. Remove random launch offset and motion.
+            var drop = drops.get(0);
+            drop.setPos(middle.getX() + 0.25, middle.getY() + 0.15, middle.getZ() + 0.5);
+            drop.setDeltaMovement(Vec3.ZERO);
+            sawGateDrop[0] = true;
+        });
         helper.runAfterDelay(5, () -> {
-            var accepted = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.tidy_base(12, 'gates')");
+            var accepted = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                "memory.set('idle',{enabled=false}); return bot.tidy_base(12, 'gates')");
             if (accepted == null || !accepted.contains("true")) helper.fail("gate audit did not start: " + accepted);
         });
         helper.runAfterDelay(390, () -> {
@@ -109,10 +127,80 @@ public final class WayfolkTownUpkeepTests {
             var center = level.getBlockState(middle);
             if (!center.is(Blocks.SPRUCE_FENCE_GATE) || center.getValue(FenceGateBlock.FACING) != Direction.WEST
                     || center.getValue(FenceGateBlock.OPEN)
+                    || !sawGateDrop[0] || folk.getInventory().countItem(Items.SPRUCE_FENCE_GATE) != 0
                     || !level.getBlockState(middle.north()).equals(correct)
                     || !level.getBlockState(middle.south()).equals(correct)) {
                 throw new net.minecraft.gametest.framework.GameTestAssertException("the center gate has not been repaired");
             }
+            Folks.despawn(level.getServer(), name);
+        });
+    }
+
+    @GameTest(template = "empty16", batch = "grass_farm_recovery", timeoutTicks = 900)
+    public static void reTillGrassAboveAnIrrigatedBedPassage(GameTestHelper helper) {
+        var origin = helper.absolutePos(new BlockPos(2, 3, 2));
+        flatFloor(helper, origin, 9, 9);
+        var level = helper.getLevel();
+        var center = origin.offset(4, 0, 4);
+        var gap = center.offset(-4, 0, -1);
+        var wetSoil = Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 7);
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) {
+                var cell = center.offset(x, 0, z);
+                level.setBlock(cell.below(2), Blocks.DIRT.defaultBlockState(), 3);
+                if (cell.equals(center)) {
+                    level.setBlock(cell.below(), Blocks.WATER.defaultBlockState(), 3);
+                } else if (cell.equals(gap)) {
+                    level.setBlock(cell.below(), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                } else {
+                    level.setBlock(cell.below(), wetSoil, 3);
+                    level.setBlock(cell, Blocks.WHEAT.defaultBlockState(), 3);
+                }
+            }
+        }
+        for (int z = -1; z <= 1; z++) {
+            level.setBlock(gap.offset(-1, -2, z), Blocks.DIRT.defaultBlockState(), 3);
+            level.setBlock(gap.offset(0, -2, z), Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(gap.offset(0, -3, z), Blocks.AIR.defaultBlockState(), 3);
+        }
+        level.setBlock(gap.below(5), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(gap.below(4), Blocks.TORCH.defaultBlockState(), 3);
+        String name = "GrassRecoveryFolk";
+        var folk = spawnAt(helper, name, gap.west(2));
+        var hoe = new ItemStack(Items.IRON_HOE);
+        folk.getInventory().setItem(12, hoe);
+        folk.getInventory().setItem(1, new ItemStack(Items.WHEAT_SEEDS, 1));
+        helper.runAfterDelay(5, () -> {
+            String command = """
+                memory.set('idle',{enabled=false})
+                memory.set('basePlan',{farmBed={x=%d,y=%d,z=%d}})
+                local previous = on_task_done
+                on_task_done = function(kind,ok,message)
+                  if kind == 'tkTendCrops' then farmResult = ok and 'verified' or message end
+                  if previous then previous(kind,ok,message) end
+                end
+                return bot.tend_crops()
+                """.formatted(center.getX(), center.getY(), center.getZ());
+            helper.assertTrue("true".equals(dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, command)),
+                "Crop tending did not start");
+        });
+        helper.succeedWhen(() -> {
+            String result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return farmResult or ''");
+            if (!"verified".equals(result)) throw new net.minecraft.gametest.framework.GameTestAssertException(
+                "Farm audit has not verified recovery: " + result);
+            for (int x = -4; x <= 4; x++) {
+                for (int z = -4; z <= 4; z++) {
+                    if (x == 0 && z == 0) continue;
+                    var cell = center.offset(x, 0, z);
+                    helper.assertTrue(level.getBlockState(cell).is(Blocks.WHEAT)
+                        && level.getBlockState(cell.below()).is(Blocks.FARMLAND), "Missing wheat at " + cell);
+                }
+            }
+            helper.assertTrue(hoe.getDamageValue() == 1 && folk.getInventory().countItem(Items.WHEAT_SEEDS) == 0,
+                "The repair did not use the carried hoe and one seed");
+            helper.assertTrue(level.getBlockState(gap.below(2)).isAir()
+                && level.getBlockState(gap.below(4)).is(Blocks.TORCH)
+                && level.getBlockState(center.below()).is(Blocks.WATER), "The passage or irrigation changed");
             Folks.despawn(level.getServer(), name);
         });
     }

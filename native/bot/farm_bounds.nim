@@ -142,7 +142,8 @@ proc plantingSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
         blocks.getOrDefault((x+dz,y-2,z+dx)) notin ["dirt","stone","cobblestone"]: continue
     for sign in [-1,0,1]:
       let (a,b) = (x+dx*sign,z+dz*sign)
-      if blocks.getOrDefault((a,y-1,b)) == "farmland" and
+      if (blocks.getOrDefault((a,y-1,b)) == "farmland" or
+          (sign == 0 and blocks.getOrDefault((a,y-1,b)) in ["dirt","grass_block"])) and
           blocks.getOrDefault((a,y-2,b)) in ["","air","vine"] and
           blocks.getOrDefault((a,y-3,b)) in ["","air","vine"] and
           blocks.getOrDefault((a,y-4,b)) in ["torch","wall_torch"]: return true

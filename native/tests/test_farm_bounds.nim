@@ -1,7 +1,7 @@
 ## A split bed with a blocked edge must not move, absorb stray wheat or unload cargo.
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[farm_bounds, farming, roads, task_resume, types]
+  bot/[farm_bounds, farm_terrace, farming, roads, task_resume, types]
 
 var
   rows = newJArray()
@@ -320,6 +320,54 @@ block wornSoilOnEstablishedBed:
   t.farmPhase = fmTillLevel
   t.handleFarmReply(equipped,"interact","""{"ok":false,"block":"grass_block"}""")
   doAssert t.finished and not t.ok
+
+block grassAboveLitFarmPassage:
+  let
+    center: BlockPos = (-30,70,-22)
+    gap: BlockPos = (-34,70,-23)
+    withSeeds = ActorView(x: -33.5,y:70,z: -23.5,
+      inventory: @[InvItem(item:"wheat_seeds",count:1)])
+  var withHoe = withSeeds
+  withHoe.inventory.add InvItem(item:"stone_hoe",count:1)
+  var surveyed: seq[string]
+  for dx in -4..4:
+    for dz in -4..4:
+      let (x,z) = (center.x+dx,center.z+dz)
+      if dx == 0 and dz == 0: surveyed.add &"{x},69,{z},water"
+      elif (x,70,z) == gap: surveyed.add &"{x},69,{z},grass_block"
+      else:
+        surveyed.add &"{x},69,{z},farmland"
+        surveyed.add &"{x},70,{z},wheat"
+      if x != gap.x or abs(z-gap.z) > 1: surveyed.add &"{x},68,{z},dirt"
+  for z in gap.z-1..gap.z+1: surveyed.add &"{gap.x-1},68,{z},dirt"
+  let
+    shallow = surveyed.join(";")
+    complete = shallow & &";{gap.x},66,{gap.z},torch"
+  for actor in [withSeeds,withHoe]:
+    startFarming(t,actor,bed=some(center))
+    t.surveyRim(complete)
+    doAssert t.farmBed == some(center)
+    t.farmPhase = fmAudit
+    t.farmChecking = true
+    doAssert t.terraceQuery().payload.split(',')[1] == "66"
+    doAssert not t.farmSurveyBlocks.wornWheatSoil(center,(gap.x-1,gap.y,gap.z))
+    t.handleFarmReply(actor,"region",shallow)
+    doAssert t.farmCropPos.isNone
+    t.finished = false
+    t.handleFarmReply(actor,"region",complete)
+    doAssert t.farmPhase == fmTillLevel and t.farmCropPos == some(gap)
+    q = none(BotQueryReq)
+    t.stepFarming(actor,input,q)
+    if actor.findCarriedHoe() < 0:
+      doAssert t.finished and not t.ok and "Need a hoe" in t.message and q.isNone
+      continue
+    doAssert parseJson(q.get.payload) == %*{"action":"till","x":gap.x,"y":69,"z":gap.z}
+    t.handleFarmReply(actor,"interact","""{"ok":true,"block":"farmland"}""")
+    t.stepFarming(actor,input,q)
+    doAssert parseJson(q.get.payload) == %*{"action":"placeBlock","x":gap.x,"y":70,"z":gap.z,"item":"wheat_seeds"}
+    t.handleFarmReply(actor,"interact","""{"ok":true}""")
+    t.handleFarmReply(actor,"inspect","""{"ok":true,"block":"wheat","age":0,"maxAge":7}""")
+    doAssert t.farmRestored == 1 and t.farmPhase == fmAudit
 
 block irrigatedBedAutoRecognition:
   # An existing irrigated base farm bed (center water + >=20 farmland) is recognized even if rim torches

@@ -77,7 +77,8 @@ proc raisedWheat*(task: BotTask, view: ActorView): bool =
 proc terraceQuery*(task: BotTask): BotQueryReq =
   ## Refresh the entire marked rim, irrigation and soil after collecting drops.
   let c = task.farmBed.get()
-  BotQueryReq(kind: "region", payload: &"{c.x-5},{c.y-2},{c.z-5},{c.x+5},{c.y+1},{c.z+5}")
+  # Planting support can depend on the floor and lighting of a passage under the bed.
+  BotQueryReq(kind: "region", payload: &"{c.x-5},{c.y-4},{c.z-5},{c.x+5},{c.y+1},{c.z+5}")
 
 proc checkTerrace*(task: var BotTask, view: ActorView, reply: string) =
   ## Require unchanged soil and a clear harvest cell before cutting or tilling.
