@@ -23,12 +23,10 @@ block modelDesign:
   let action = validateAction("""{"action":"build_design","name":"arch",
     "design":{"palette":[{"symbol":"S","item":"cobblestone"}],"layers":[["S.S","S.S"],["SSS"]]}}""",
     offered, 8, idle = true)
-  try:
-    discard validateAction("""{"action":"build_design","name":"annex","design":{"palette":[{"symbol":"S","item":"cobblestone"},
-      {"symbol":"D","item":"oak_door"}],"layers":[["SSS","S.S"],["SSS"]]}}""", offered, 8, idle = true)
-    doAssert false, "a design with an unused door symbol must return actionable feedback"
-  except ValueError as error:
-    doAssert "palette entry" in error.msg
+  let annex = validateAction("""{"action":"build_design","name":"annex",
+    "design":{"palette":[{"symbol":"S","item":"cobblestone"},{"symbol":"D","item":"oak_door"}],
+      "layers":[["SSS","S.S"],["SSS"]]}}""", offered, 8, idle = true)
+  doAssert annex.arguments.design.get().palette == @[PaletteEntry(symbol: "S", item: "cobblestone")]
   let spec = action.arguments.design.get()
   let parsed = parseAsciiBlueprint("arch", {'S': "cobblestone"}.toTable,
     @[spec.layers[0].replace('/', '\n'), spec.layers[1]])

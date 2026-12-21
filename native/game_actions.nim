@@ -127,9 +127,10 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
         for symbol in row:
           if symbol != '.': used.incl symbol
       encodedLayers.add rows.join("/")
-    if used != seen:
-      raise newException(ValueError, "use every palette entry in the design, including any promised door or lighting, or remove unused entries")
-    decodedDesign = some(DesignSpec(palette: design.palette, layers: encodedLayers))
+    if used == {}:
+      raise newException(ValueError, "the design must place at least one block")
+    decodedDesign = some(DesignSpec(
+      palette: design.palette.filterIt(it.symbol[0] in used), layers: encodedLayers))
   elif input.design.isSome:
     raise newException(ValueError, "design is only supported for build_design")
   let coordinateCount = ord(input.x.isSome) + ord(input.y.isSome) + ord(input.z.isSome)
