@@ -135,7 +135,13 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
   var bestRoadConn: seq[BlockPos]
   var foundAny = false
 
-  for (maxSlope, allowFoliage, margin) in [(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]:
+  let plots = if task.buildAdditive:
+    @[(0, false, 2), (1, false, 1), (1, false, 0)]
+  else:
+    @[(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]
+  # Additions can share an edge with masonry. The footprint, roads and door
+  # approaches are still checked, and additive construction never clears blocks.
+  for (maxSlope, allowFoliage, margin) in plots:
     if foundAny: break
     for turn in 0..ord(baseBp.width != baseBp.depth):
       let
@@ -158,11 +164,12 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
               if b.endsWith("_door") or b.endsWith("_fence_gate"):
                 blocked = true
                 break
-              if not inMargin: continue
-              if (isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b):
+              let alongside = dx in -1 .. w and dz in -1 .. d
+              if not inMargin and not alongside: continue
+              if inMargin and ((isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b)):
                 blocked = true
                 break
-              if isSoftFoliage(b):
+              if inMargin and isSoftFoliage(b):
                 if not allowFoliage:
                   blocked = true
                   break
@@ -171,10 +178,11 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
               if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz) or b.endsWith("_slab")):
                 blocked = true
                 break
-              if (not inside) and (b.endsWith("_slab") or isOpenRoad(blocks, ox + dx, y, oz + dz)):
-                if dx in -1 .. w and dz in -1 .. d:
-                  blocked = true
-                  break
+              # With a shared edge, a high wall cap isn't ground-level paving.
+              if not inside and alongside and (margin > 0 or y <= ay) and
+                  (b.endsWith("_slab") or isOpenRoad(blocks, ox + dx, y, oz + dz)):
+                blocked = true
+                break
         if blocked: continue
 
         for dx in 0 ..< w:
@@ -308,6 +316,8 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
     task.finished = true
     task.ok = false
     task.message = &"I couldn't find a flat, clear spot nearby for the {baseBp.name} around {ax},{ay},{az} without hitting trees, water, buildings, or crops."
+    if task.buildAdditive:
+      task.message.add &" That design needs a {baseBp.width}x{baseBp.depth} plot. Try a smaller footprint or walk toward an open clearing and survey again."
     return
   task.siteBlocks.clear()
   let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]

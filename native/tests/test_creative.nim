@@ -55,6 +55,24 @@ block spatialObservation:
   doAssert "Y=68\n?..\n?A.\n?..\nY=67\nBBB" in scan.map
   doAssert "A water, B stone" in scan.map
 
+block additivePlotBetweenWalls:
+  let parsed = parseAsciiBlueprint("shelter", {'S': "cobblestone"}.toTable, @["SSS\nS.S\nSSS"])
+  doAssert parsed.ok
+  let view = ActorView(x: 1.5, y: 64, z: 3.5)
+  var ground: Table[BlockPos, string]
+  for z in 0 .. 4:
+    for x in 0 .. 2: ground[(x, 63, z)] = "grass_block"
+    for y in 64 .. 66:
+      ground[(-1, y, z)] = "stone_bricks"
+      ground[(3, y, z)] = "stone_bricks"
+  var task = BotTask(blueprint: parsed.bp, buildAdditive: true, siteBlocks: ground)
+  pickFlatClearSite(task, view)
+  doAssert task.buildPhase == bsCheckSiteReach and task.origin.x == 0, task.message
+  for z in 0 .. 4: ground[(1, 63, z)] = "dirt_path"
+  task = BotTask(blueprint: parsed.bp, buildAdditive: true, siteBlocks: ground)
+  pickFlatClearSite(task, view)
+  doAssert task.finished and not task.ok and "3x3 plot" in task.message
+
 block asciiBlueprintSafety:
   let pal = {'S': "minecraft:stone_bricks", 'C': "copper_block", 'T': "torch"}.toTable
   let layers = @[
