@@ -16,7 +16,12 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   # of oak/birch while stuck trying to fulfill a blueprint with a 2-plank scrap of another species!
   # Never swap species or rewrite blueprint materials when resuming an already-started buildPlan.
   let isCustomBp = task.buildingKind in ["custom", "remodel"] or task.buildingKind.startsWith("ascii:") or task.buildPlan.len > 0
-  if not isCustomBp:
+  if task.buildingKind.startsWith("ascii:"):
+    for cell in task.blueprint.cells:
+      if cell.item.endsWith("_log"):
+        task.woodPrefix = cell.item[0 ..< cell.item.len - "_log".len]
+        break
+  elif not isCustomBp:
     var woodEquiv = initTable[string, int]()
     for item, count in have:
       if count <= 0: continue
@@ -348,13 +353,13 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   let logsAvailable = virtualHave.getOrDefault(logItem)
   if totalLogsNeeded > logsAvailable:
     task.logsWanted = clamp(totalLogsNeeded - logsAvailable, 4, 64)
-    task.startLogs = view.countCarried("*_log")
+    task.species = if task.buildingKind.startsWith("ascii:"): logItem else: ""
+    task.startLogs = view.countCarried(if task.species == "": "*_log" else: task.species)
     task.logsGained = 0
     task.forestScoutIdx = 0
     task.candidates.setLen(0)
     task.candidateIdx = 0
     task.skippedTrees.setLen(0)
-    task.species = ""
     task.forestPhase = fsScan
     task.subHarvest = true
     task.buildPhase = bsGatherWood

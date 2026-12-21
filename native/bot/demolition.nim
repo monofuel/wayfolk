@@ -50,7 +50,9 @@ proc handleDemolishReply*(task: var BotTask, view: ActorView, kind, reply: strin
   if task.buildPhase == bsVerifyBuild:
     task.finished = true
     task.ok = observed.len == 0
-    task.placedCount = task.clearCells.len - observed.len
+    task.placedCount = 0
+    for p in task.clearCells:
+      if p notin observed: inc task.placedCount
     task.message = if task.ok: &"Verified {task.placedCount} building blocks removed."
       else: &"Dismantling incomplete. {observed.len} building blocks remain, first at {observed[0]}."
     return

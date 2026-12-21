@@ -659,7 +659,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of bsGatherWood:
     # Sub-phase: chop trees until we have enough logs, then re-plan supplies.
-    let gained = max(0, view.countCarried("*_log") - task.startLogs)
+    let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
     if gained >= task.logsWanted:
       task.subHarvest = false
       let wood = view.findAnyWoodPrefix()
