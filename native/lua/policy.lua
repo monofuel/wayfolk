@@ -3866,7 +3866,7 @@ function on_query(id, reply)
   if reply.hostiles and type(reply.hostiles) == "table" then
     local nearBase = (type(bot.near_structure) == "function") and bot.near_structure()
     for _, h in ipairs(reply.hostiles) do
-      if h.attackable and nearBase and (h.distance or 99) <= 14.0 then
+      if h.attackable and h.visible and nearBase and (h.distance or 99) <= 14.0 then
         if not memory.get("base_intrusion_pending") then
           memory.set("base_intrusion_pending", true)
           log("base intrusion: " .. tostring(h.type or "mob") .. " spotted near base structures — scheduling lighting/perimeter check")
