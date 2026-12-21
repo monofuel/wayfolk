@@ -115,9 +115,14 @@ block buildAndYardAutomaticCapture:
     buildPhase: bsSurveySite
   )
   let actor = ActorView(tick: 50, inventory: @[InvItem(item: "oak_door", count: 1), InvItem(item: "cobblestone", count: 16)])
-  buildTask.handleBuildReply(actor, "region", "1,70,0,grass_block;1,70,-1,grass_block")
+  var site = "1,70,0,grass_block"
+  for x in 0..2:
+    for z in -3.. -1:
+      site.add &";{x},70,{z},grass_block"
+  buildTask.handleBuildReply(actor, "region", site)
   doAssert not buildTask.finished and buildTask.visualBefore.valid
   doAssert buildTask.visualBefore.blocks[(1, 70, 0)] == "grass_block"
+  doAssert buildTask.visualBefore.blocks[(2, 70, -3)] == "grass_block"
   doAssert buildTask.visualBefore.x2 - buildTask.visualBefore.x1 + 1 <= 16
   buildTask.entryDoor = BlueprintCell(dx: 1, dy: 1, dz: 0, item: "oak_door", facing: "south")
   buildTask.visualAfter = captureMatchingVolume(buildTask.visualBefore,

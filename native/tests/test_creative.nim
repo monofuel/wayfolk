@@ -523,6 +523,7 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   shop.del((-17,74,10))
   shop.del((-18,71,10))
   shop[(-18,70,10)] = "spruce_slab"
+  shop.del((-17,71,10))
   doAssert "Missing" in shop.roadDefect((-18,70,10),false,obstacle)
 
   let road = buildRoadCells(0, 0, 5, 0, 64)

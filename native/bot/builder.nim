@@ -5,7 +5,8 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_preflight, build_site, build_supplies, demolition, job_store, nav, perimeter_wall, remodel, supply_stash, types]
+  ./[blueprints, build_checks, build_preflight, build_site, build_supplies, demolition, door_landings,
+     job_store, nav, perimeter_wall, remodel, supply_stash, types]
 
 export demolition, remodel
 
@@ -129,13 +130,15 @@ proc siteSurvey(task: BotTask, view: ActorView): BotQueryReq =
     o = task.origin
     bp = task.blueprint
     ed = entranceDir(task.buildFacing)
-    minX = o.x + min(0, ed.dx * 2)
-    maxX = o.x + bp.width - 1 + max(0, ed.dx * 2)
-    minZ = o.z + min(0, ed.dz * 2)
-    maxZ = o.z + bp.depth - 1 + max(0, ed.dz * 2)
     floorY = if view.nonOverworld: 0 else: -64
-    depth = if task.buildingKind == "fortress_wall": min(WallDepth,o.y-floorY) else: 2
-  BotQueryReq(kind:"region", payload: &"{minX},{o.y-depth},{minZ},{maxX},{o.y+bp.height-1},{maxZ}")
+    depth = if task.buildingKind == "fortress_wall": WallDepth else: 2
+  var
+    lo: BlockPos = (o.x+min(0,ed.dx*2),o.y-depth,o.z+min(0,ed.dz*2))
+    hi: BlockPos = (o.x+bp.width-1+max(0,ed.dx*2),o.y+bp.height-1,o.z+bp.depth-1+max(0,ed.dz*2))
+  for (p, _) in task.landingSurface():
+    lo = (min(lo.x,p.x),min(lo.y,p.y-LandingSupportDepth),min(lo.z,p.z))
+    hi = (max(hi.x,p.x),max(hi.y,p.y+2),max(hi.z,p.z))
+  BotQueryReq(kind:"region", payload: &"{lo.x},{max(floorY,lo.y)},{lo.z},{hi.x},{hi.y},{hi.z}")
 
 proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active construction job.

@@ -13,7 +13,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -76,10 +78,25 @@ public final class WayfolkTerrainRepairTests {
         for (int z = -4; z <= -2; z++) {
             level.setBlock(center.offset(0, -1, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
         }
+        var deeperGap = center.offset(-1, -1, -1);
+        var outerGap = center.offset(1, -1, -2);
+        level.setBlock(deeperGap, Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(deeperGap.below(), Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(outerGap, Blocks.AIR.defaultBlockState(), 3);
+        var stair = center.offset(1, 0, -1);
+        var slab = center.offset(-1, 0, -3);
+        var rail = center.offset(1, 0, -3);
+        var stairState = Blocks.STONE_BRICK_STAIRS.defaultBlockState();
+        var slabState = Blocks.STONE_BRICK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
+        var railState = Blocks.RAIL.defaultBlockState();
+        level.setBlock(stair, stairState, 3);
+        level.setBlock(slab, slabState, 3);
+        level.setBlock(rail.below(), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        level.setBlock(rail, railState, 3);
         level.setBlock(landing, Blocks.GRASS.defaultBlockState(), 3);
         level.setBlock(supply, Blocks.CHEST.defaultBlockState(), 3);
         var chest = (ChestBlockEntity) level.getBlockEntity(supply);
-        chest.setItem(0, new ItemStack(Items.COBBLESTONE));
+        chest.setItem(0, new ItemStack(Items.COBBLESTONE, 4));
         chest.setItem(1, new ItemStack(Items.APPLE, 3));
 
         String name = "LandingKitFolk";
@@ -119,6 +136,13 @@ public final class WayfolkTerrainRepairTests {
                 "Entrance did not complete an observed walk in both directions and close");
             test.assertTrue(level.getBlockState(landing).is(Blocks.COBBLESTONE), "Missing flush landing");
             test.assertTrue(level.getBlockState(landing.below()).is(Blocks.GRASS_BLOCK), "Landing lacks support");
+            test.assertTrue(level.getBlockState(deeperGap).is(Blocks.COBBLESTONE)
+                && level.getBlockState(deeperGap.below()).is(Blocks.COBBLESTONE)
+                && level.getBlockState(deeperGap.below(2)).is(Blocks.STONE), "A side of the landing lacks solid support");
+            test.assertTrue(level.getBlockState(outerGap).is(Blocks.COBBLESTONE), "Outer landing gap remains open");
+            test.assertTrue(level.getBlockState(stair).equals(stairState)
+                && level.getBlockState(slab).equals(slabState)
+                && level.getBlockState(rail).equals(railState), "A stair, slab, or rail changed");
             test.assertTrue(level.getBlockState(home.below()).is(Blocks.STONE_BRICKS), "Street was changed");
             test.assertTrue(chest.getItem(0).isEmpty() && chest.getItem(1).getCount() == 3,
                 "Landing material was not fetched cleanly");
@@ -142,6 +166,66 @@ public final class WayfolkTerrainRepairTests {
         test.runAfterDelay(900, () -> test.fail(run(name, """
             local t=bot.task(); return tostring(t.status)..' '..tostring(t.message)..' at '..me.x..','..me.y..','..me.z
             """)));
+    }
+
+    @GameTest(template = "empty16", batch = "slab_road_gap", timeoutTicks = 960)
+    public static void survivalRoadRestoresTheMissingShoulder(GameTestHelper test) {
+        slabRoad(test, false);
+    }
+
+    @GameTest(template = "empty16", batch = "slab_road_lip", timeoutTicks = 960)
+    public static void roadAuditRejectsAnOuterSlabLip(GameTestHelper test) {
+        slabRoad(test, true);
+    }
+
+    private static void slabRoad(GameTestHelper test, boolean brokenLip) {
+        var level = test.getLevel();
+        var center = test.absolutePos(new BlockPos(8, 12, 8));
+        floor(test, center);
+        var bottom = Blocks.STONE_BRICK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
+        for (int x = -5; x <= 5; x++) {
+            for (int z = -1; z <= 1; z++) {
+                level.setBlock(center.offset(x, 0, z), bottom, 3);
+            }
+        }
+        var defect = center.offset(0, 0, -1);
+        var lip = defect.above();
+        var top = bottom.setValue(SlabBlock.TYPE, SlabType.TOP);
+        level.setBlock(defect, (brokenLip ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3);
+        if (brokenLip) level.setBlock(lip, top, 3);
+        var sign = center.offset(0, 0, 2);
+        level.setBlock(sign, Blocks.OAK_SIGN.defaultBlockState(), 3);
+        var track = center.offset(1, 0, 2);
+        level.setBlock(track.below(), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        level.setBlock(track, Blocks.RAIL.defaultBlockState(), 3);
+
+        var from = center.west(4);
+        var to = center.east(4);
+        String name = brokenLip ? "SlabLipFolk" : "SlabGapFolk";
+        var folk = start(test, name, from.above());
+        if (!brokenLip) folk.getInventory().add(new ItemStack(Items.STONE_BRICK_SLAB));
+        test.runAfterDelay(5, () -> {
+            String command = "memory.set('idle',{enabled=false}); return bot.build_road(%d,%d,%d,%d)"
+                .formatted(from.getX(), from.getZ(), to.getX(), to.getZ());
+            test.assertTrue(run(name, watchTask("tkBuildRoad") + command).equals("true"), "Could not start road work");
+        });
+        test.onEachTick(() -> {
+            if (test.getTick() < 5) return;
+            String result = run(name, "return terrainResult or 'pending'");
+            if (result.equals("pending")) return;
+            if (brokenLip) {
+                test.assertTrue(result.contains("Broken slab-road transition"), result);
+                test.assertTrue(level.getBlockState(lip).equals(top), "Existing top slab was replaced");
+            } else {
+                test.assertTrue(result.equals("verified"), result);
+                test.assertTrue(level.getBlockState(defect).equals(bottom), "Shoulder gap was not paved");
+                test.assertTrue(folk.getInventory().countItem(Items.STONE_BRICK_SLAB) == 0, "The repair did not spend a slab");
+            }
+            test.assertTrue(level.getBlockState(sign).is(Blocks.OAK_SIGN), "Road work changed a sign");
+            test.assertTrue(level.getBlockState(track).is(Blocks.RAIL), "Road work changed a rail");
+            Folks.despawn(level.getServer(), name);
+            test.succeed();
+        });
     }
 
     @GameTest(template = "empty16", batch = "short_perimeter_footings", timeoutTicks = 720)

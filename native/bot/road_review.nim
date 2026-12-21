@@ -1,7 +1,7 @@
 ## Prove the requested L route on foot after laying the three-wide road.
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[exact_mine, farm_terrace, nav, types]
+  ./[exact_mine, farm_terrace, nav, slab_roads, types]
 from ./mine_routes import parseRegionMap
 
 proc roadBlocked*(task: var BotTask, reason: string) =
@@ -18,6 +18,8 @@ proc nextStep(task: var BotTask) =
   task.nav.radius = 0.28
   task.nav.openedDoors = opened
   task.roadRetried = false
+  task.roadSlabReads.setLen(0)
+  task.roadSlabHeights.clear()
   task.pickupTicks = 0
   task.roadPhase = rdWalkRoad
   task.status = &"checking road at {p.x}, {p.z}"
@@ -58,8 +60,12 @@ proc walkRoad*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action":"path","x":g.x,"y":g.y,"z":g.z}
     query = some(BotQueryReq(kind:"interact",payload: $req))
   elif task.roadPhase == rdReadRoad:
-    let y = floor(view.y).int
-    query = some(BotQueryReq(kind:"region",payload: &"{p.x - 1},{y - 3},{p.z - 1},{p.x + 1},{y + 4},{p.z + 1}"))
+    if task.roadSlabReads.len > 0:
+      let slab = task.roadSlabReads[0]
+      query = some(BotQueryReq(kind:"inspect",payload: $(%*{"x":slab.x,"y":slab.y,"z":slab.z})))
+    else:
+      let y = floor(view.y).int
+      query = some(BotQueryReq(kind:"region",payload: &"{p.x - 1},{y - 3},{p.z - 1},{p.x + 1},{y + 4},{p.z + 1}"))
   else:
     let reached = stepNav(view,task.nav,input,query)
     input.sprint = false
@@ -96,8 +102,6 @@ proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool,
         if blocks.getOrDefault((x-dz,h,z-dx)) == "dirt_path" and
             blocks.getOrDefault((x+dz,h,z+dx)) == "dirt_path":
           return &"Isolated change of grade at {x},{y},{z}."
-    if y != p.y and tile.endsWith("_slab"):
-      return &"Missing or uneven slab near {p.x},{p.y},{p.z}."
     if not tile.roadTile and not blocks.getOrDefault((x,y+1,z)).endsWith("rail"):
       return &"Missing road tile at {x},{y},{z}."
     for h in countdown(y+3,y+1):
@@ -135,6 +139,18 @@ proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
     return
   if task.roadPhase == rdRetryPath:
     task.roadPhase = rdReadRoad
+    return
+  if task.roadSlabReads.len > 0:
+    let
+      p = task.roadSlabReads[0]
+      doc = (try: parseJson(reply) except CatchableError: newJObject())
+      shape = doc{"slabType"}.getStr()
+    if kind != "inspect" or not doc{"ok"}.getBool() or not doc{"block"}.getStr().endsWith("_slab") or
+        shape notin ["top", "bottom", "double"]:
+      task.roadBlocked(&"Unverified slab surface at {p}.")
+      return
+    task.roadSlabHeights[p] = if shape == "bottom": 0.5 else: 1.0
+    task.roadSlabReads.delete(0)
     return
   let
     i = task.roadIdx
@@ -184,6 +200,13 @@ proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
         else:
           task.roadBlocked(defect)
         return
+    let slab = checkSlabRoad(blocks, (p.x,y-1,p.z), a, b, task.roadSlabHeights)
+    if slab.issue != "":
+      task.roadBlocked(slab.issue)
+      return
+    if slab.inspect.len > 0:
+      task.roadSlabReads = slab.inspect
+      return
   if feet.endsWith("_door"):
     task.roadDoor = some((p.x,y,p.z))
   task.roadHeight = view.y

@@ -181,19 +181,28 @@ public final class WayfolkEndgameTests {
         folk.getInventory().add(new ItemStack(Items.GOLD_INGOT, 4));
 
         Piglin piglin = EntityType.PIGLIN.create(helper.getLevel());
+        piglin.setBaby(false);
         piglin.setImmuneToZombification(true);
+        // Prevent a pre-equipment target from surviving into the neutrality check.
+        // The survival task must still equip the boots before the Piglin can act.
+        piglin.setNoAi(true);
         piglin.setPos(origin.getX() + 6.5, origin.getY(), origin.getZ() + 5.5);
         helper.getLevel().addFreshEntity(piglin);
 
         helper.runAfterDelay(5, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua("BarterFolk", "bot.barter_piglins(1)"));
 
         final int[] ticks = {0};
+        final int[] activeSince = {-1};
         final boolean[] sawToss = {false};
         helper.onEachTick(() -> {
             ticks[0]++;
             int goldLeft = countItem(folk, Items.GOLD_INGOT);
             if (goldLeft < 4) sawToss[0] = true;
             boolean wearingGold = PiglinAi.isWearingGold(folk);
+            if (wearingGold && activeSince[0] < 0) {
+                activeSince[0] = ticks[0];
+                piglin.setNoAi(false);
+            }
             boolean piglinAggro = piglin.isAlive() && piglin.getTarget() == folk;
             if (wearingGold && piglinAggro) {
                 piglin.discard();
@@ -203,7 +212,7 @@ public final class WayfolkEndgameTests {
                 return;
             }
             // Wait until gold was equipped, an ingot was tossed to the Piglin, and the Piglin stayed neutral.
-            if (wearingGold && sawToss[0] && ticks[0] > 40) {
+            if (wearingGold && sawToss[0] && activeSince[0] >= 0 && ticks[0] - activeSince[0] > 40) {
                 piglin.discard();
                 Folks.despawn(server, "BarterFolk");
                 server.setDifficulty(prevDiff, true);

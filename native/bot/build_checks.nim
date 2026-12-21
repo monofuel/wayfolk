@@ -1,7 +1,7 @@
 ## Completion checks for the existing survival builder, including retry passes.
 import
-  std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[blueprints, coop_shell, demolition, materials, nav, types, visual_capture, yard]
+  std/[algorithm, json, jsonutils, math, options, strformat, strutils, tables],
+  ./[blueprints, coop_shell, demolition, door_landings, materials, nav, types, visual_capture, yard]
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
@@ -12,7 +12,7 @@ proc buildSnapshot*(task: BotTask): JsonNode =
     if task.buildPlan.len > 0: design.cells = task.buildPlan
     %*{"kind": "build", "building": task.buildingKind, "design": design,
        "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
-       "wood": task.woodPrefix, "repair": task.restoring, "additive": task.buildAdditive,
+       "wood": task.woodPrefix, "repair": task.restoring, "additive": task.buildAdditive, "landing": toJson(task.buildLanding),
        "findSite": task.buildAdditive and task.buildPhase == bsPickSite,
        "facing": task.buildFacing, "recipient": task.replyRecipient}
   elif task.buildPhase in [bsApproachAnchor, bsPickSite] and not task.buildHasExplicitOrigin:
@@ -185,6 +185,11 @@ proc beginReview*(task: var BotTask) =
           for h in -4..2:
             let lane: BlockPos = (p.x+i*d.dx,p.y+h,p.z+i*d.dz)
             includePoint(lane)
+  for column in task.buildLanding:
+    includePoint(column.support)
+    includePoint(column.tread)
+    let head: BlockPos = (column.tread.x,column.tread.y+2,column.tread.z)
+    includePoint(head)
   if task.buildTiles.len == 0:
     task.stopBuild("No planned cells to verify.")
     return
@@ -195,7 +200,9 @@ proc reviewDesign*(task: var BotTask, saved: JsonNode): bool =
   ## Resume from a stored shell without clearing or rotating it a second time.
   let facing = saved{"facing"}.getInt(-1)
   var design: Blueprint
-  try: design = saved["design"].to(Blueprint)
+  try:
+    design = saved["design"].to(Blueprint)
+    if saved.hasKey("landing"): task.buildLanding = saved["landing"].jsonTo(seq[LandingColumn])
   except CatchableError: return false
   if design.name != task.buildingKind or design.cells.len == 0 or facing notin 0..3:
     return false
@@ -391,8 +398,12 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   inc task.siteTileIdx
   if task.siteTileIdx < task.buildTiles.len: return
   if not task.visualBefore.valid:
+    let apron = task.buildLanding.len > 0
+    let floorY = if view.nonOverworld: 0 else: -64
     task.visualBefore = captureBuildVolume(task.siteBlocks, task.origin,
-      task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick)
+      task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick,
+      apronDepth = (if apron: LandingDepth else: 2),
+      supportDepth = min((if apron: LandingSupportDepth else: 1), max(0,task.origin.y-floorY)))
   task.visualAfter = captureMatchingVolume(task.visualBefore, task.siteBlocks, view.tick)
   task.requireTorchSupport(task.buildPlan)
   if task.finished: return
@@ -510,7 +521,11 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
       task.stopBuild(enclosure)
       return
   if task.entryDoor.item != "" and task.entryDoor.item.endsWith("_door"):
-    task.checkLanding()
+    if task.buildLanding.len == 0:
+      task.checkLanding()
+    else:
+      let landing = landingIssue(task.buildLanding, task.siteBlocks)
+      if landing != "": task.stopBuild(landing)
     if task.finished: return
   if task.buildingKind == "fishing_pier":
     let ec = entranceCenter(task.blueprint, task.buildFacing)

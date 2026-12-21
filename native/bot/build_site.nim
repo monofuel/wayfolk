@@ -2,7 +2,7 @@
 
 import
   std/[math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_plots, demolition, types]
+  ./[blueprints, build_checks, build_plots, demolition, door_landings, types]
 
 proc protectCompletedPlot*(task: var BotTask) =
   ## Reject new authored plots before travel or placement; a resumed shell keeps its own site.
@@ -250,8 +250,9 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
           if w != d and facing mod 2 != turn: continue
           if baseBp.name == "fishing_pier" and not blocks.fishingShore((ox,originY,oz),facing): continue
           let rotBp = rotateBlueprint(baseBp, facing)
+          let apronDepth = if rotBp.hasDoorLanding(task.buildingKind, facing): LandingDepth else: 2
           var apronBad = false
-          for (adx, adz) in entranceApron(rotBp, facing):
+          for (adx, adz) in entranceApron(rotBp, facing, apronDepth):
             if task.buildAdditive and margin == 0:
               let ec = entranceCenter(rotBp, facing)
               if (facing mod 2 == 0 and adx != ec.dx) or (facing mod 2 == 1 and adz != ec.dz):

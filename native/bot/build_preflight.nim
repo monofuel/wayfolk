@@ -2,7 +2,7 @@
 
 import
   std/[strformat, strutils, tables],
-  ./[blueprints, build_checks, build_entry, build_site, demolition, nav, types, visual_capture]
+  ./[blueprints, build_checks, build_entry, build_site, demolition, door_landings, nav, types, visual_capture]
 
 proc readSite*(reply: string, terrain: var Table[BlockPos,string]): bool =
   ## A malformed survey cannot be interpreted as empty space.
@@ -27,8 +27,12 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     return
   task.siteBlocks = existing
   if not task.visualBefore.valid:
+    let apron = task.blueprint.hasDoorLanding(task.buildingKind, task.buildFacing)
+    let floorY = if view.nonOverworld: 0 else: -64
     task.visualBefore = captureBuildVolume(existing, task.origin,
-      task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick)
+      task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick,
+      apronDepth = (if apron: LandingDepth else: 2),
+      supportDepth = min((if apron: LandingSupportDepth else: 1), max(0,task.origin.y-floorY)))
   if task.buildingKind == "fishing_pier" and not task.restoring and
       not existing.fishingShore(task.origin,task.buildFacing):
     task.stopBuild("No safe bank with open casting water at this pier.")
@@ -129,7 +133,11 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
       for i in 0 ..< foundations.len:
         foundations[i].item = fillerItem
       planned.cells = foundations & planned.cells
-  let landing = task.entranceLanding(existing)
+  let entrance = if task.buildPlan.len == 0: task.planDoorLanding(existing) else: DoorLanding()
+  if entrance.issue != "":
+    task.stopBuild(entrance.issue)
+    return
+  let landing = entrance.fill
   if not task.buildAdditive and task.roadConnector.len > 0 and task.buildPlan.len == 0:
     var pathItem = ""
     if view.countCarried("cobblestone") >= task.roadConnector.len: pathItem = "cobblestone"
@@ -188,17 +196,10 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     for p in landing:
       apron.add BlueprintCell(dx: p.x - task.origin.x, dy: p.y - task.origin.y,
         dz: p.z - task.origin.z, item: material)
-      if entranceClutter(existing.getOrDefault(p)) and p notin task.clearCells:
-        task.clearCells.add p
-    let
-      top = landing[^1]
-      direction = entranceDir(task.buildFacing)
-    for distance in 0..1:
-      for height in 1..2:
-        let p: BlockPos = (top.x + direction.dx * distance, top.y + height, top.z + direction.dz * distance)
-        if entranceClutter(existing.getOrDefault(p)) and p notin task.clearCells:
-          task.clearCells.add p
     planned.cells = apron & planned.cells
+  for p in entrance.clutter:
+    if p notin task.clearCells: task.clearCells.add p
+  if task.buildPlan.len == 0: task.buildLanding = entrance.columns
   task.landingSupply = default(typeof(task.landingSupply))
   task.blueprint = move(planned)
   task.placeIdx = 0

@@ -886,13 +886,13 @@ proc prepareAuthoredBlueprint*(bp: Blueprint): Blueprint =
     for facing in entrances: return rotateBlueprint(bp, (4 - facing) mod 4)
   bp
 
-proc entranceApron*(bp: Blueprint, facing: int): seq[tuple[dx, dz: int]] =
-  ## Local (dx, dz) coordinates covering a 3-wide, 2-deep clear apron directly outside the entrance.
+proc entranceApron*(bp: Blueprint, facing: int, depth = 2): seq[tuple[dx, dz: int]] =
+  ## Local (dx, dz) coordinates covering a three-wide apron directly outside the entrance.
   let c = entranceCenter(bp, facing)
   let d = entranceDir(facing)
   let perpX = -d.dz
   let perpZ = d.dx
-  for step in 1 .. 2:
+  for step in 1 .. depth:
     for side in -1 .. 1:
       result.add (c.dx + d.dx * step + perpX * side, c.dz + d.dz * step + perpZ * side)
 

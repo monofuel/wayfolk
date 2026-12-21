@@ -216,6 +216,7 @@ type
     buildFailedSources*: seq[BlockPos]
     buildFetchedBeforeGather*, buildTriedWood*, buildRecheckedSupplies*: bool
     landingSupply*: tuple[item: string, count: int]
+    buildLanding*: seq[LandingColumn]
     chests*: seq[ChestInfo]
     withdrawQueue*: seq[tuple[pos: BlockPos, item: string, count: int]]
     craftQueue*: seq[tuple[item: string, count: int]]
@@ -268,6 +269,8 @@ type
     roadCenter*, roadStart*: BlockPos
     roadReturn*, roadRetried*: bool
     roadHeight*: float64
+    roadSlabReads*: seq[BlockPos]
+    roadSlabHeights*: Table[BlockPos, float]
     roadDoor*: Option[BlockPos]
     farmWaterPlaced*: bool
     farmWaterSource*: BlockPos

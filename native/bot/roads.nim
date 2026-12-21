@@ -2,23 +2,13 @@
 ## Uses cobblestone, slabs, or dirt_path for roads, preserving buildings, chests, and crops.
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, visual_capture, yard, yard_gates, yard_obstructions]
+  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry,
+     road_review, slab_roads, types, visual_capture, yard, yard_gates, yard_obstructions]
 
 export farm_site.startBuildFarm, road_geometry
 
 const
   TorchRoadStride = 30
-
-proc isProtectedRoadCell(name: string): bool =
-  ## Return true when a block belongs to a building, player slab/path road, container, crop, or hazard fluid.
-  name in [
-    "lava", "flowing_lava", "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace",
-    "smoker", "enchanting_table", "bookshelf", "farmland", "wheat", "carrots", "potatoes",
-    "beetroots", "sugar_cane", "obsidian", "nether_portal", "bed", "cobblestone", "mossy_cobblestone",
-    "stone_bricks", "bricks", "dirt_path", "gravel", "polished_andesite", "torch", "wall_torch"
-  ] or name.endsWith("rail") or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
-    name.endsWith("_slab") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
-    name.endsWith("_sign") or name.endsWith("_bed") or name.endsWith("_stairs")
 
 proc findFillBlock(view: ActorView): string =
   ## Prefer natural dirt first when filling stray base holes, falling back to cobblestone.
@@ -497,6 +487,16 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       else:
         advanceRoadCell(task, view)
     else:
+      let tile = (p.x, groundY, p.z)
+      let slab = task.slabGap(support, tile)
+      if slab != "":
+        if not nearDoor and not view.occupiedCrop(tile) and view.countCarried(slab) > 0:
+          task.targetPos = (p.x, groundY + 1, p.z)
+          task.targetItem = slab
+          task.roadPhase = rdPlaceCobble
+        else:
+          advanceRoadCell(task, view)
+        return
       if isProtectedRoadCell(surf) or isProtectedRoadCell(above):
         advanceRoadCell(task, view)
         return

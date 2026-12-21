@@ -5,6 +5,10 @@ import
   ./mine_types
 
 type
+  LandingColumn* = object
+    tread*, support*: BlockPos
+    threshold*: bool
+
   InvItem* = object
     slot*: int
     item*: string

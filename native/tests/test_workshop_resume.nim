@@ -13,6 +13,7 @@ proc restart(task: BotTask, view: ActorView, dir: string): BotTask =
   doAssert result.origin == task.origin and result.replyRecipient == task.replyRecipient
   doAssert result.restoring == task.restoring and result.woodPrefix == task.woodPrefix
   doAssert result.buildFacing == task.buildFacing
+  doAssert result.buildLanding == task.buildLanding
 
 proc main() =
   ## Check partial new construction and an occupied, rotated pier conversion.
@@ -33,10 +34,11 @@ proc main() =
   t.handleBuildReply(view,"craftIngredients","""{"ok":true,"chests":[]}""")
   var site: seq[string]
   for x in 2..10:
-    for z in 2..10: site.add &"{x},3,{z},stone"
+    for z in 1..10: site.add &"{x},3,{z},stone"
   doAssert t.buildPhase == bsSurveySite, $t.buildPhase
   t.handleBuildReply(view,"region",site.join(";"))
   doAssert t.buildPhase == bsPlaceWalk
+  doAssert t.buildLanding.len == 9
   let design = t.blueprint.cells
   doAssert design.len > 80
   var

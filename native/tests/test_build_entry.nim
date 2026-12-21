@@ -2,7 +2,7 @@
 
 import
   std/[sequtils, strformat, strutils, tables],
-  bot/[build_entry, build_preflight, build_supplies, types]
+  bot/[build_preflight, build_supplies, door_landings, types]
 
 const origin: BlockPos = (0, 70, 0)
 const top: BlockPos = (1, 70, -1)
@@ -23,7 +23,10 @@ proc region(blocks: Table[BlockPos, string]): string =
 
 let exactPack = ActorView(inventory: @[InvItem(item: "oak_planks", count: 1),
   InvItem(item: "oak_door", count: 1)])
-let floor = { (1, 69, 0): "dirt", (1, 69, -1): "grass_block" }.toTable
+var floor = { (1, 69, 0): "dirt" }.toTable
+for x in 0..2:
+  for z in -3.. -1:
+    floor[(x,69,z)] = "grass_block"
 
 block withdrawBeforeAnyPlacements:
   var
@@ -55,23 +58,42 @@ block gatherForLandingAfterBlueprintSupply:
   task.planSupplies(exactPack)
   doAssert task.buildPhase == bsGatherWood and task.species == "oak_log"
 
-block rampAndPreservedApproaches:
+block supportedApronAndPreservedApproaches:
   let task = entryTask()
-  var ground = { (1, 68, -1): "dirt", (1, 68, -2): "dirt" }.toTable
-  doAssert task.entranceLanding(ground) == @[(1, 69, -1), (1, 69, -2), top]
-  for name in ["dirt_path", "rail", "oak_slab", "stone_brick_wall", "chest", "water"]:
-    ground[(1, 69, -1)] = name
-    doAssert task.entranceLanding(ground).len == 0
-    ground.del((1, 69, -1))
-  for name in ["rail", "stone_slab", "oak_planks", "chest"]:
-    ground[top] = name
-    doAssert task.entranceLanding(ground).len == 0
+  var ground = floor
+  ground.del((1,69,-1))
+  ground[(1,68,-1)] = "dirt"
+  ground.del((0,69,-2))
+  ground[(0,67,-2)] = "stone"
+  ground[(2,69,-1)] = "dirt_path"
+  ground[(2,70,-1)] = "rail"
+  ground[(0,69,-1)] = "stone_slab"
+  ground[(2,70,-3)] = "stone_brick_stairs"
+  let apron = task.planDoorLanding(ground)
+  doAssert apron.issue == "" and apron.columns.len == 9
+  doAssert apron.fill == @[(1,69,-1), top, (0,68,-2), (0,69,-2)]
+  for p in apron.fill: ground[p] = "cobblestone"
+  doAssert landingIssue(apron.columns, ground) == ""
+  ground.del((0,67,-2))
+  doAssert "Unsupported" in landingIssue(apron.columns, ground)
+  ground.del((0,69,-2))
+  doAssert "Missing" in landingIssue(apron.columns, ground)
+  ground.del((0,68,-2))
+  doAssert "No solid support" in task.planDoorLanding(ground).issue
+
+block connectorDoesNotCoverPlayerPath:
   var reserved = entryTask()
   reserved.roadConnector = @[top, (1, 70, -2)]
   var loaded = exactPack
   loaded.inventory.add InvItem(item: "cobblestone", count: 2)
-  ground = floor
+  var ground = floor
   ground[(1, 69, -2)] = "dirt_path"
   reserved.prepareBuildSite(loaded, "region", ground.region)
   doAssert reserved.blueprint.cells.countIt(it.dz == -1 and it.dy == 0) == 1
   doAssert reserved.blueprint.cells.countIt(it.dz == -2) == 0
+
+block exteriorLandingAcceptsNetherTerrain:
+  var terrain = floor
+  for blockName in terrain.mvalues: blockName = "netherrack"
+  let landing = entryTask().planDoorLanding(terrain)
+  doAssert landing.issue == "" and landing.columns.len == 9 and landing.fill == @[top]

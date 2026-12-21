@@ -151,3 +151,13 @@ proc missingShoulder*(blocks: Table[BlockPos,string], p: BlockPos): bool =
       if q.x == p.x and abs(q.z-p.z) == 1: along = true
       if q.z == p.z and abs(q.x-p.x) == 1: across = true
   across and along
+proc isProtectedRoadCell*(name: string): bool =
+  ## Return true when a block belongs to a building, player slab/path road, container, crop, or hazard fluid.
+  name in [
+    "lava", "flowing_lava", "chest", "trapped_chest", "crafting_table", "furnace", "blast_furnace",
+    "smoker", "enchanting_table", "bookshelf", "farmland", "wheat", "carrots", "potatoes",
+    "beetroots", "sugar_cane", "obsidian", "nether_portal", "bed", "cobblestone", "mossy_cobblestone",
+    "stone_bricks", "bricks", "dirt_path", "gravel", "polished_andesite", "torch", "wall_torch"
+  ] or name.endsWith("rail") or name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_door") or
+    name.endsWith("_slab") or name.endsWith("_fence") or name.endsWith("_fence_gate") or
+    name.endsWith("_sign") or name.endsWith("_bed") or name.endsWith("_stairs")
