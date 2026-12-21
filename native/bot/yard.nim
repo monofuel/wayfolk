@@ -223,6 +223,7 @@ proc auditRemnants*(task: var BotTask) =
   var primaryPts: seq[BlockPos]
   template empty(p: BlockPos): bool =
     task.tidyLight.hasKey(p) and task.tidyBlocks.getOrDefault(p) in ["","air","snow"]
+  const craftedMasonry = ["cobblestone", "cobbled_deepslate", "stone_bricks"]
   const masonry = ["cobblestone", "cobbled_deepslate", "stone_bricks", "stone"]
   var masonryHoles: HashSet[BlockPos]
   for p, name in task.tidyBlocks:
@@ -249,9 +250,15 @@ proc auditRemnants*(task: var BotTask) =
   for p, _ in task.tidyLight:
     if p in masonryHoles or not empty(p) or not empty((p.x,p.y+1,p.z)) or not empty((p.x,p.y-1,p.z)): continue
     var rim = 0
+    var craftedRim = 0
     for (dx,dz) in Cardinal:
-      if task.tidyBlocks.getOrDefault((p.x+dx,p.y,p.z+dz)) in masonry: inc rim
-    if rim >= 3:
+      let nb = task.tidyBlocks.getOrDefault((p.x+dx,p.y,p.z+dz))
+      if nb in masonry:
+        inc rim
+        if nb in craftedMasonry: inc craftedRim
+    # Require at least 1 crafted masonry block in the rim so natural underground stone caves
+    # beneath solid terrain are never false-flagged as masonry holes.
+    if rim >= 3 and craftedRim >= 1:
       masonryHoles.incl p
       faults.add &"masonry hole at {p.x},{p.y},{p.z}"
       faultPts.add p

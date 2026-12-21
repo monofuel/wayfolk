@@ -201,7 +201,8 @@ proc isStructureShellBlock(name: string): bool =
 proc isEnclosureAnchor(blocks: Table[BlockPos, string], p: BlockPos, name: string): bool =
   ## Identify indoor room anchors: enchanting tables and beds always require shelter;
   ## chests/furnaces/crafting tables qualify when sitting on a built floor (not outdoor grass/dirt)
-  ## and flanked by building structure on at least 2 distinct cardinal sides.
+  ## and flanked by real 2-high building walls on at least 2 distinct cardinal sides
+  ## (requiring 3 wall sides on waterfront pier decks so open-sided fishing piers are not false-flagged).
   let floorBlk = blocks.getOrDefault((p.x, p.y - 1, p.z))
   if not isSolidSupport(floorBlk):
     return false
@@ -214,13 +215,26 @@ proc isEnclosureAnchor(blocks: Table[BlockPos, string], p: BlockPos, name: strin
   var sides = 0
   for (sdx, sdz) in Cardinal:
     var sideHit = false
-    for dist in 1..3:
-      for dy in 0..2:
-        if isStructureShellBlock(blocks.getOrDefault((p.x + sdx * dist, p.y + dy, p.z + sdz * dist))):
-          sideHit = true
-          break
-      if sideHit: break
+    for dist in 1..4:
+      let wx = p.x + sdx * dist
+      let wz = p.z + sdz * dist
+      let b0 = blocks.getOrDefault((wx, p.y, wz))
+      let b1 = blocks.getOrDefault((wx, p.y + 1, wz))
+      if isStructureShellBlock(b0) and (isStructureShellBlock(b1) or b1.endsWith("_fence") or b1.endsWith("_glass")):
+        sideHit = true
+        break
     if sideHit: inc sides
+  var nearWater = false
+  for dx in -2..2:
+    for dz in -2..2:
+      for dy in -2 .. -1:
+        if blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz)) == "water":
+          nearWater = true
+          break
+      if nearWater: break
+    if nearWater: break
+  if nearWater:
+    return sides >= 3
   sides >= 2
 
 proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
@@ -259,6 +273,7 @@ proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[B
       q = initDeque[BlockPos]()
       visited: HashSet[BlockPos]
       leaked = false
+      truncated = false
       leakPos = start
       hasDoor = false
       darkPos = none(BlockPos)
@@ -267,6 +282,18 @@ proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[B
     while q.len > 0:
       let cur = q.popFirst()
       if cur.x == x0 or cur.x == x1 or cur.z == z0 or cur.z == z1:
+        # Do not false-flag a horizontal survey boundary that slices through the interior
+        # of a still-roofed, built-floor room (e.g. a 9x9 storage hall partly outside r=10).
+        var hasRoofHere = false
+        for ry in (cur.y + 1) .. min(y1, anchor.y + 5):
+          if isStructureShellBlock(blocks.getOrDefault((cur.x, ry, cur.z))):
+            hasRoofHere = true
+            break
+        let flHere = blocks.getOrDefault((cur.x, anchor.y - 1, cur.z))
+        let hasFloorHere = isStructureShellBlock(flHere) or flHere.endsWith("_slab")
+        if hasRoofHere and hasFloorHere:
+          truncated = true
+          continue
         leaked = true
         leakPos = cur
         break
@@ -305,7 +332,7 @@ proc findBuildingEnclosureLeaks*(blocks: Table[BlockPos, string], light: Table[B
     if leaked:
       result.add BuildingLeak(kind: blkEnclosureLeak, pos: leakPos, anchor: anchor, anchorBlock: ab)
     else:
-      if not hasDoor:
+      if not hasDoor and not truncated:
         result.add BuildingLeak(kind: blkMissingDoorway, pos: anchor, anchor: anchor, anchorBlock: ab)
       if darkPos.isSome:
         result.add BuildingLeak(kind: blkDarkInterior, pos: darkPos.get(), anchor: anchor, anchorBlock: ab)
