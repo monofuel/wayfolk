@@ -83,7 +83,7 @@ public final class WayfolkTownUpkeepTests {
         }
     }
 
-    @GameTest(template = "empty16", batch = "gate_repair", timeoutTicks = 360)
+    @GameTest(template = "empty16", batch = "gate_repair", timeoutTicks = 420)
     public static void repairRotatedGateInSurvival(GameTestHelper helper) {
         var origin = helper.absolutePos(new BlockPos(2, 2, 2));
         flatFloor(helper, origin, 8, 7);
@@ -97,8 +97,14 @@ public final class WayfolkTownUpkeepTests {
         String name = "GateRepairFolk";
         var folk = spawnAt(helper, name, middle.west(3));
         folk.getInventory().setItem(0, new ItemStack(Items.IRON_AXE));
-        helper.runAfterDelay(5, () ->
-            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.tidy_base(12, 'gates')"));
+        helper.runAfterDelay(5, () -> {
+            var accepted = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.tidy_base(12, 'gates')");
+            if (accepted == null || !accepted.contains("true")) helper.fail("gate audit did not start: " + accepted);
+        });
+        helper.runAfterDelay(390, () -> {
+            helper.fail("center gate " + level.getBlockState(middle) + " near " + folk.position()
+                + " task=" + dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.task()"));
+        });
         helper.succeedWhen(() -> {
             var center = level.getBlockState(middle);
             if (!center.is(Blocks.SPRUCE_FENCE_GATE) || center.getValue(FenceGateBlock.FACING) != Direction.WEST

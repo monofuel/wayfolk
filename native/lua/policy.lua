@@ -4343,7 +4343,7 @@ function update()
         local lastGate, lastYard = cfg.lastRun.gate_audit or -3600, cfg.lastRun.yard_obstructions or -3600
         if not humanNearby and not closeThreatIdle and h and h.x and h.y and h.z and
             math.abs(h.y-me.y) < 4 and (h.x-me.x)^2 + (h.z-me.z)^2 <= 32^2 and
-            tick - botSpawnTick >= 1200 and
+            tick - botSpawnTick >= 6000 and
             tick - math.max(lastGate, lastYard) >= 2000 then
           local gates = lastGate <= lastYard
           local audit = gates and "gate_audit" or "yard_obstructions"
