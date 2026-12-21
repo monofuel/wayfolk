@@ -1943,7 +1943,13 @@ function on_goal(key, choice, args, reason)
     if choice == "rest" then cfg.projectAction = nil end
     saveIdleCfg(cfg)
     log("idle: model selected " .. choice)
-    if dispatchIdleChoice(choice, args or {}) ~= false then return end
+    if dispatchIdleChoice(choice, args or {}) ~= false then
+      local cfgOk = getIdleCfg()
+      cfgOk.rejectAction = nil
+      cfgOk.rejectStreak = 0
+      saveIdleCfg(cfgOk)
+      return
+    end
   end
   scheduleIdleRetry(60)
   idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 120)
@@ -1959,6 +1965,15 @@ function on_goal(key, choice, args, reason)
     local fallback, fallbackArgs = pickFallbackIdle(idleLastStock)
     if fallback and fallback ~= "rest" then dispatchIdleChoice(fallback, fallbackArgs) end
   elseif diag:sub(1, 9) == "rejected:" then
+    if type(choice) == "string" and choice ~= "" then
+      local cfg = getIdleCfg()
+      cfg.rejectStreak = (cfg.rejectAction == choice and (cfg.rejectStreak or 0) or 0) + 1
+      cfg.rejectAction = choice
+      if cfg.rejectStreak >= 2 then
+        cfg.failedUntil[choice] = math.max(cfg.failedUntil[choice] or 0, tick + 200)
+      end
+      saveIdleCfg(cfg)
+    end
     log("idle: model schema/arg rejected (" .. diag:sub(10):gsub("^%s+", "") .. "); will reassess shortly")
   elseif diag ~= "" then
     log("idle: no executable model choice (" .. tostring(choice) .. ", " .. diag .. "); will reassess shortly")
@@ -2590,7 +2605,9 @@ function on_task_done(kind, ok, message)
         local homeY = cfg.home.y or (me.y or 64)
         local vdist = math.abs(homeY - (me.y or 64))
         local belowBase = (me.y or 64) < homeY - 6.0
-        if hdist > 30.0 or belowBase or (vdist > 12.0) then
+        local safeDay = (not me.canSleepNow) and (not nearbyThreat()) and ((me.health or 20) >= 14)
+        local maxDrift = safeDay and 96.0 or 48.0
+        if hdist > maxDrift or belowBase or (not safeDay and vdist > 12.0) or (vdist > 20.0) then
           local ux, uz = hdx / math.max(hdist, 0.01), hdz / math.max(hdist, 0.01)
           local rx, rz = ux, uz
           if returnHomeRot == 1 then rx, rz = -uz, ux

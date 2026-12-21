@@ -18,6 +18,11 @@ block creativeBlueprints:
   doAssert materialCounts(resolveBlueprint("monument")).getOrDefault("copper_block") >= 8
   doAssert materialCounts(resolveBlueprint("hanging_garden", "spruce")).getOrDefault("dirt") == 9
 
+block fluidPaletteRejected:
+  let parsed = parseAsciiBlueprint("pool", {'W': "water"}.toTable, @["WWW", "WWW"])
+  doAssert not parsed.ok
+  doAssert "fluids cannot be placed in build_design" in parsed.err
+
 block modelDesign:
   let offered = {"build_design": "build an original design"}.toOrderedTable
   let action = validateAction("""{"action":"build_design","name":"arch",

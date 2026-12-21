@@ -636,6 +636,46 @@ block luaAdventureLoggingAndPreDuskSafety:
       "use_held bare-hand must refuse non-interactive chest")
     assert(#_usedItems == preUse + 3, "refused use_held calls must never dispatch bot.use_item_at")
     blocks.world_name = origW3
+    -- 13. Phase 8: 2nd consecutive build_design rejection backs off 200 ticks, and daytime home leash is 96 blocks.
+    do
+      local cReset = memory.get("idle") or {}
+      cReset.rejectAction, cReset.rejectStreak = nil, 0
+      cReset.failedUntil = {}
+      cReset.home = { x = 0, y = 64, z = 0 }
+      memory.set("idle", cReset)
+      _curTask = { active = false, kind = "tkNone" }
+      idleDecisionKey = "agent:idle:p8a"
+      on_goal("agent:idle:p8a", "build_design", { name = "bad1", design = "{bad" }, "")
+      local c1 = memory.get("idle")
+      assert(c1.rejectStreak == 1 and (c1.failedUntil.build_design or 0) < tick + 200,
+        "1st rejection keeps immediate retry open")
+      idleDecisionKey = "agent:idle:p8b"
+      on_goal("agent:idle:p8b", "build_design", { name = "bad2", design = "{bad" }, "")
+      local c2 = memory.get("idle")
+      assert(c2.rejectStreak == 2 and (c2.failedUntil.build_design or 0) >= tick + 200,
+        "2nd consecutive rejection sets 200-tick cooldown")
+      local oldGoto, gotos = bot.goto_pos, 0
+      bot.goto_pos = function() gotos = gotos + 1 end
+      me.x, me.y, me.z, me.canSleepNow, me.health, me.inWater, me.nonOverworld = 45, 64, 0, false, 20, false, false
+      idleTaskActive, idleCurrentChoice = true, "tend_crops"
+      on_task_done("tkTendCrops", true, "Harvested")
+      assert(gotos == 0, "daytime 45-block drift must not trigger return_home")
+      me.y = 50
+      idleTaskActive, idleCurrentChoice = true, "tend_crops"
+      on_task_done("tkTendCrops", true, "Harvested")
+      assert(gotos == 1, "belowBase must still trigger return_home")
+      gotos = 0
+      me.x, me.y, me.z = 100, 64, 0
+      idleTaskActive, idleCurrentChoice = true, "tend_crops"
+      on_task_done("tkTendCrops", true, "Harvested")
+      assert(gotos == 1, "daytime >96-block drift triggers return_home")
+      gotos = 0
+      me.x, me.y, me.z, me.canSleepNow = 60, 64, 0, true
+      idleTaskActive, idleCurrentChoice = true, "tend_crops"
+      on_task_done("tkTendCrops", true, "Harvested")
+      assert(gotos == 1, "night >48-block drift triggers return_home")
+      bot.goto_pos = oldGoto
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
