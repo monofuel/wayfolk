@@ -29,7 +29,7 @@ if jni:
       "dev.monofuel.wayfolk.voicenim", "dev.monofuel.wayfolk.mcpnim"
     ]
     outputs = [
-      "build/reload-v1/candidate.tmp.so", "build/native/libwayfolk_autopilot.so",
+      "build/native/companion/candidate.tmp.so", "build/native/libwayfolk_autopilot.so",
       "build/native/libwayfolk_voice.so", "build/native/libwayfolk_mcp.so"
     ]
     index = nativeLibraries.find(name)

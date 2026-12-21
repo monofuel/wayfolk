@@ -43,7 +43,7 @@ minecraft {
         gameTestServer {
             workingDirectory project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
             property 'forge.enabledGameTestNamespaces', providers.gradleProperty('wayfolkTestNamespace').getOrElse(mod_id)
-            environment 'WAYFOLK_DEV_NATIVE', project.file('build/reload-v1/current.json').absolutePath
+            environment 'WAYFOLK_DEV_NATIVE', project.file('build/native/companion/current.json').absolutePath
         }
 
         data {
@@ -79,14 +79,14 @@ def buildNative = tasks.register('buildNative', Exec) {
     inputs.dir 'native'
     inputs.files fileTree('knowledge') { include '*.md' }
     inputs.dir '../genny/src'
-    outputs.dir 'build/reload-v1'
+    outputs.dir 'build/native/companion'
     outputs.dir 'build/genny'
     workingDir projectDir
     commandLine 'nim', 'c', 'native/wayfolk.nim'
     doLast {
-        def bytes = file('build/reload-v1/candidate.tmp.so').bytes
+        def bytes = file('build/native/companion/candidate.tmp.so').bytes
         def buildId = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
-        def dir = file('build/reload-v1').toPath()
+        def dir = file('build/native/companion').toPath()
         def immutable = dir.resolve("libwayfolk-${buildId}.so")
         if (!java.nio.file.Files.exists(immutable)) {
             java.nio.file.Files.move(dir.resolve('candidate.tmp.so'), immutable,
@@ -106,15 +106,40 @@ def buildNative = tasks.register('buildNative', Exec) {
     }
 }
 
+// The persistent server watches only this explicitly published manifest.
+tasks.register('publishNative') {
+    dependsOn buildNative
+    doLast {
+        def staged = file('build/native/companion')
+        def live = file('build/reload-v1')
+        live.mkdirs()
+        def manifest = new groovy.json.JsonSlurper().parse(new File(staged, 'current.json'))
+        copy {
+            from staged
+            include manifest.library as String
+            into live
+        }
+        def temp = java.nio.file.Files.createTempFile(live.toPath(), '.manifest-', '.json')
+        try {
+            java.nio.file.Files.copy(new File(staged, 'current.json').toPath(), temp,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            java.nio.file.Files.move(temp, live.toPath().resolve('current.json'),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp)
+        }
+    }
+}
+
 def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
     dependsOn buildNative
     inputs.dir 'build/genny'
-    outputs.file 'build/reload-v1/libwayfolk_loader.so'
+    outputs.file 'build/native/companion/libwayfolk_loader.so'
     workingDir projectDir
     def javaHome = System.getenv('JAVA_HOME')
     commandLine 'cc', '-shared', '-fPIC', '-O2', '-DGENNY_JAVA_HOT_RELOAD',
         "-I${javaHome}/include", "-I${javaHome}/include/linux",
-        'build/genny/wayfolk_jni.c', '-ldl', '-o', 'build/reload-v1/libwayfolk_loader.so'
+        'build/genny/wayfolk_jni.c', '-ldl', '-o', 'build/native/companion/libwayfolk_loader.so'
 }
 
 sourceSets.main.java { srcDir 'build/genny/java' }
@@ -188,7 +213,7 @@ tasks.named('processResources', ProcessResources).configure {
     }
     dependsOn buildNative, buildNativeLoader, buildVoice, buildAutopilotNative
     from('native/autopilot.lua') { into 'assets/wayfolk' }
-    from('build/reload-v1') {
+    from('build/native/companion') {
         include 'libwayfolk.so', 'libwayfolk_loader.so'
         into 'natives/linux-x86_64'
     }
@@ -236,16 +261,16 @@ tasks.register('testNativeLifecycle', JavaExec) {
     dependsOn testClasses, buildNativeLoader
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.NativeLifecycleTest'
-    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
-        file('build/reload-v1/libwayfolk.so').absolutePath
+    args file('build/native/companion/libwayfolk_loader.so').absolutePath,
+        file('build/native/companion/libwayfolk.so').absolutePath
 }
 
 tasks.register('testLuaSafety', JavaExec) {
     dependsOn testClasses, buildNativeLoader
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.LuaSafetyTest'
-    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
-        file('build/reload-v1/libwayfolk.so').absolutePath
+    args file('build/native/companion/libwayfolk_loader.so').absolutePath,
+        file('build/native/companion/libwayfolk.so').absolutePath
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 
@@ -253,8 +278,8 @@ tasks.register('testNativeTransactions', JavaExec) {
     dependsOn testClasses, buildNativeLoader
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.NativeTransactionTest'
-    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
-        file('build/reload-v1/libwayfolk.so').absolutePath
+    args file('build/native/companion/libwayfolk_loader.so').absolutePath,
+        file('build/native/companion/libwayfolk.so').absolutePath
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 
@@ -263,8 +288,8 @@ tasks.register('testAutopilotIsolation', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.AutopilotIsolationTest'
     jvmArgs '-XX:-CreateCoredumpOnCrash'
-    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
-        file('build/reload-v1/libwayfolk.so').absolutePath,
+    args file('build/native/companion/libwayfolk_loader.so').absolutePath,
+        file('build/native/companion/libwayfolk.so').absolutePath,
         file('build/native/libwayfolk_autopilot.so').absolutePath
 }
 
@@ -273,8 +298,8 @@ tasks.register('testMcpLifecycle', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.McpLifecycleTest'
     args file('build/native/libwayfolk_mcp.so').absolutePath,
-        file('build/reload-v1/libwayfolk_loader.so').absolutePath,
-        file('build/reload-v1/libwayfolk.so').absolutePath
+        file('build/native/companion/libwayfolk_loader.so').absolutePath,
+        file('build/native/companion/libwayfolk.so').absolutePath
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 
@@ -283,8 +308,8 @@ tasks.register('testVoiceLifecycle', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.VoiceLifecycleTest'
     args file('build/native/libwayfolk_voice.so').absolutePath,
-        file('build/reload-v1/libwayfolk_loader.so').absolutePath,
-        file('build/reload-v1/libwayfolk.so').absolutePath
+        file('build/native/companion/libwayfolk_loader.so').absolutePath,
+        file('build/native/companion/libwayfolk.so').absolutePath
     environment 'WAYFOLK_VOICE_BASE_URL', 'http://127.0.0.1:9/v1'
     environment 'WAYFOLK_LLM_BASE_URL', 'http://127.0.0.1:9/v1'
     environment 'WAYFOLK_VOICE_ORIGINS', ''

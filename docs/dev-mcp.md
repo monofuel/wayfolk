@@ -12,6 +12,10 @@ The MCP library uses libc allocation (`useMalloc`): retained event buffers
 outlive journal threads and must not refer to an exited thread's Nim allocator.
 Changing its JNI bindings, Java code or MCPort requires a closed-client jar
 update. There is no companion process, SSE endpoint or Codex daemon.
+Native compilation, packaging and tests use `build/native/companion`. They
+leave the continuing server's manifest in `build/reload-v1` alone. Run
+`nix develop -c ./gradlew publishNative` to explicitly publish a tested
+local build to that watched manifest, then verify the active generation.
 World-dependent requests carry `worldId` and `generation` from `status`.
 Refresh after stale-runtime errors. A timed-out dispatched mutation has an
 uncertain outcome: inspect it before choosing whether to retry.
