@@ -131,6 +131,19 @@ proc fakeModel() {.thread.} =
       checkPrefix(request, failReq)
       failConn.sendSseDrop("response.failed")
 
+    # Phase 3: stringified JSON build_design and free-form place_block keep static KV-cache prefix byte-identical!
+    let (strConn, strReq) = listener.acceptRequest()
+    checkPrefix(request, strReq)
+    strConn.sendCall("build_design", %*{
+      "name": "snow_arch",
+      "design": """{"palette":{"S":"minecraft:stone_bricks"},"layers":[["SS","SS"]]}"""
+    })
+
+    let (placeConn, placeReq) = listener.acceptRequest()
+    checkPrefix(request, placeReq)
+    doAssert "- place_block: place one carried block" in $placeReq["input"]
+    placeConn.sendCall("game_action", %*{"action": "place_block", "name": "minecraft:lantern", "x": 4, "y": 71, "z": -6})
+
     let (chatAgain, changedChat) = listener.acceptRequest()
     checkPrefix(chat, changedChat)
     doAssert "- build_design: build an original shelter" in $changedChat["input"]
@@ -218,6 +231,27 @@ proc replyThroughWorker() =
     turns = pollStorageTurns()
     turns.len > 0)
   doAssert turns.len == 1 and turns[0].key == "agent:idle:5" and turns[0].failed and turns[0].selectedAction.isNone
+
+  # Phase 3: stringified JSON design executes cleanly and place_block normalizes item ID with byte-identical static prefix.
+  reply("Probe", "", "Choose stringified design", includeStatus = false, storageKey = "agent:idle:6",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:6" and not turns[0].failed
+  doAssert turns[0].selectedAction.isSome and turns[0].selectedAction.get().choice == "build_design"
+  doAssert turns[0].selectedAction.get().arguments.design.get().layers == @["SS/SS"]
+
+  actions.descriptions["place_block"] = "place one carried block"
+  reply("Probe", "", "Place decorative lantern", includeStatus = false, storageKey = "agent:idle:7",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:7" and not turns[0].failed
+  let placed = turns[0].selectedAction.get()
+  doAssert placed.choice == "place_block" and placed.arguments.name == "lantern" and placed.arguments.y.get() == 71
+  actions.descriptions.del("place_block")
 
   reply("Probe", "", "Hello again", includeStatus = false, agentActions = actions, actor = FixtureActor)
   waitFor(proc(): bool = pendingReplies() > 0)

@@ -151,9 +151,12 @@ proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
       var above = 0
       for y in countdown(height - 1, 0):
         case blockAt((bounds.xMin + x, bounds.yMin + y, bounds.zMin + z))
-        of "air", "cave_air", "grass", "tall_grass", "snow":
+        of "air", "cave_air", "grass", "short_grass", "tall_grass", "snow", "snow_layer",
+            "fern", "large_fern", "dandelion", "poppy", "azure_bluet", "oxeye_daisy",
+            "cornflower", "lily_of_the_valley", "pink_petals":
           inc above
-        of "grass_block", "dirt", "coarse_dirt", "podzol", "stone":
+        of "grass_block", "dirt", "coarse_dirt", "podzol", "stone", "snow_block",
+            "sand", "red_sand", "gravel", "moss_block":
           if y + 1 < height: headroom[y + 1][x][z] = min(above, 8)
           above = 0
         else:

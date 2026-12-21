@@ -550,6 +550,260 @@ local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
   return true, x + 0.5, y, z + 0.5, (floor and feet and head) and 0.5 or 1.0
 end
 
+local function parseMiniJson(str)
+  local pos, len = 1, #str
+  local function skipWs()
+    while pos <= len do
+      local b = str:byte(pos)
+      if b == 32 or b == 9 or b == 10 or b == 13 then pos = pos + 1 else break end
+    end
+  end
+  local parseValue
+  local function parseString()
+    if str:byte(pos) ~= 34 then return nil, "expected string" end
+    pos = pos + 1
+    local out = {}
+    while pos <= len do
+      local c = str:sub(pos, pos)
+      if c == '"' then pos = pos + 1; return table.concat(out) end
+      if c == "\\" then
+        pos = pos + 1
+        local esc = str:sub(pos, pos)
+        if esc == '"' or esc == "\\" or esc == "/" then out[#out + 1] = esc
+        elseif esc == "n" then out[#out + 1] = "\n"
+        elseif esc == "r" then out[#out + 1] = "\r"
+        elseif esc == "t" then out[#out + 1] = "\t"
+        else return nil, "unsupported escape" end
+        pos = pos + 1
+      else
+        out[#out + 1] = c
+        pos = pos + 1
+      end
+    end
+    return nil, "unterminated string"
+  end
+  local function parseArray()
+    pos = pos + 1
+    local arr = {}
+    skipWs()
+    if str:sub(pos, pos) == "]" then pos = pos + 1; return arr end
+    while pos <= len do
+      local v, err = parseValue()
+      if err then return nil, err end
+      arr[#arr + 1] = v
+      skipWs()
+      local ch = str:sub(pos, pos)
+      if ch == "," then pos = pos + 1; skipWs()
+      elseif ch == "]" then pos = pos + 1; return arr
+      else return nil, "expected ',' or ']'" end
+    end
+    return nil, "unterminated array"
+  end
+  local function parseObject()
+    pos = pos + 1
+    local obj = {}
+    skipWs()
+    if str:sub(pos, pos) == "}" then pos = pos + 1; return obj end
+    while pos <= len do
+      local k, kerr = parseString()
+      if kerr then return nil, kerr end
+      skipWs()
+      if str:sub(pos, pos) ~= ":" then return nil, "expected ':'" end
+      pos = pos + 1
+      skipWs()
+      local v, verr = parseValue()
+      if verr then return nil, verr end
+      obj[k] = v
+      skipWs()
+      local ch = str:sub(pos, pos)
+      if ch == "," then pos = pos + 1; skipWs()
+      elseif ch == "}" then pos = pos + 1; return obj
+      else return nil, "expected ',' or '}'" end
+    end
+    return nil, "unterminated object"
+  end
+  parseValue = function()
+    skipWs()
+    if pos > len then return nil, "unexpected end of json" end
+    local ch = str:sub(pos, pos)
+    if ch == '"' then return parseString()
+    elseif ch == "{" then return parseObject()
+    elseif ch == "[" then return parseArray()
+    elseif str:sub(pos, pos + 3) == "true" then pos = pos + 4; return true
+    elseif str:sub(pos, pos + 4) == "false" then pos = pos + 5; return false
+    elseif str:sub(pos, pos + 3) == "null" then pos = pos + 4; return nil
+    else
+      local num = str:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", pos)
+      if num and #num > 0 then pos = pos + #num; return tonumber(num) end
+      return nil, "unexpected json token"
+    end
+  end
+  local val, err = parseValue()
+  if err then return nil, err end
+  skipWs()
+  if pos <= len then return nil, "trailing json characters" end
+  return val, nil
+end
+
+local function normalizeBuildDesign(raw)
+  local design = raw
+  if type(design) == "string" then
+    local trimmed = design:match("^%s*(.-)%s*$") or ""
+    if trimmed == "" then
+      return nil, "rejected: build_design design JSON string was empty; pass design { palette, layers }."
+    end
+    local parsed, err = parseMiniJson(trimmed)
+    if type(parsed) ~= "table" then
+      return nil, "rejected: build_design design JSON could not be parsed (" .. tostring(err or "invalid") .. "); pass a design object with palette and layers."
+    end
+    design = parsed
+  end
+  if type(design) ~= "table" then
+    return nil, "rejected: build_design requires a design object with non-empty palette and layers."
+  end
+  local rawPal = design.palette
+  local pal = {}
+  if type(rawPal) == "table" then
+    if #rawPal > 0 then
+      for _, entry in ipairs(rawPal) do
+        if type(entry) == "table" and type(entry.symbol) == "string" and type(entry.item) == "string" then
+          local sym = entry.symbol:match("^%s*(.-)%s*$")
+          local item = entry.item:match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+          if sym ~= "" and item ~= "" then pal[sym] = item end
+        end
+      end
+    else
+      for k, v in pairs(rawPal) do
+        if type(k) == "string" and type(v) == "string" then
+          local sym = k:match("^%s*(.-)%s*$")
+          local item = v:match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+          if sym ~= "" and item ~= "" then pal[sym] = item end
+        end
+      end
+    end
+  end
+  if next(pal) == nil then
+    return nil, "rejected: build_design design.palette is missing or empty; map symbols to exact block item IDs."
+  end
+  local rawLayers = design.layers
+  local layers = {}
+  if type(rawLayers) == "table" then
+    for _, layer in ipairs(rawLayers) do
+      if type(layer) == "string" and layer ~= "" then
+        layers[#layers + 1] = layer
+      elseif type(layer) == "table" and #layer > 0 then
+        local rows = {}
+        for _, row in ipairs(layer) do
+          if type(row) == "string" and row ~= "" then rows[#rows + 1] = row end
+        end
+        if #rows > 0 then layers[#layers + 1] = table.concat(rows, "/") end
+      end
+    end
+  end
+  if #layers == 0 then
+    return nil, "rejected: build_design design.layers is missing or empty; provide bottom-up ASCII layers."
+  end
+  return { palette = pal, layers = layers }, nil
+end
+
+local PROTECTED_BLOCKS = {
+  chest = true, trapped_chest = true, ender_chest = true, barrel = true, shulker_box = true,
+  nether_portal = true, end_portal = true, end_portal_frame = true, obsidian = true,
+  crafting_table = true, furnace = true, blast_furnace = true, smoker = true, enchanting_table = true,
+  anvil = true, chipped_anvil = true, damaged_anvil = true, smithing_table = true, stonecutter = true,
+  grindstone = true, loom = true, cartography_table = true, brewing_stand = true, beacon = true,
+  lectern = true, jukebox = true, bell = true, spawner = true, respawn_anchor = true
+}
+
+local FORBIDDEN_PLACE_ITEMS = {
+  air = true, cave_air = true, void_air = true, water = true, lava = true,
+  bedrock = true, tnt = true, fire = true, soul_fire = true, end_crystal = true, respawn_anchor = true
+}
+
+local REPLACEABLE_PLACE_CELLS = {
+  air = true, cave_air = true, snow = true, snow_layer = true, grass = true, short_grass = true,
+  tall_grass = true, fern = true, large_fern = true, dead_bush = true, vine = true, water = true
+}
+
+local function isProtectedBlockName(name)
+  if type(name) ~= "string" or name == "" then return false end
+  local low = name:lower():gsub("^minecraft:", "")
+  if PROTECTED_BLOCKS[low] then return true end
+  return low:sub(-12) == "_shulker_box" or low:sub(-5) == "_sign" or low:sub(-13) == "_hanging_sign" or low:sub(-4) == "_bed"
+end
+
+local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi, botApi)
+  local item = tostring(rawItem or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+  if item == "" or not item:match("^[a-z0-9_]+$") or FORBIDDEN_PLACE_ITEMS[item] then
+    return false, "rejected: place_block requires a safe placeable block item ID in name."
+  end
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    return false, "rejected: place_block requires exact coordinates x, y, z."
+  end
+  local tx, ty, tz = math.floor(x), math.floor(y), math.floor(z)
+  local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
+    return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
+  end
+  if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
+    return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.", item, tx, ty, tz)
+  end
+  if blocksApi and type(blocksApi.world_name) == "function" then
+    local existing = blocksApi.world_name(tx, ty, tz)
+    if existing and isProtectedBlockName(existing) then
+      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz)
+    end
+    if existing and not REPLACEABLE_PLACE_CELLS[existing] then
+      return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; pick an open cell.", tx, ty, tz, existing)
+    end
+    local dirs = { {0,-1,0}, {0,1,0}, {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
+    local allObserved, hasSupport = true, false
+    for _, d in ipairs(dirs) do
+      local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
+      if nb == nil then
+        allObserved = false
+      elseif nb ~= "air" and nb ~= "cave_air" and nb ~= "water" and nb ~= "lava" then
+        hasSupport = true
+      end
+    end
+    if allObserved and not hasSupport then
+      return false, string.format("rejected: target (%d,%d,%d) floats in mid-air with no adjacent solid support.", tx, ty, tz)
+    end
+  end
+  return true, item, tx, ty, tz
+end
+
+local PLACEABLE_DECOR_EXACT = {
+  lantern = true, soul_lantern = true, torch = true, soul_torch = true, campfire = true, soul_campfire = true,
+  flower_pot = true, cobblestone = true, stone_bricks = true, stone = true, glass = true, glass_pane = true,
+  bookshelf = true, hay_block = true, moss_block = true, moss_carpet = true, chain = true, bell = true,
+  copper_block = true, cut_copper = true, glowstone = true, sea_lantern = true, ladder = true,
+  iron_bars = true, scaffolding = true, poppy = true, dandelion = true, cornflower = true,
+  azure_bluet = true, oxeye_daisy = true, lily_of_the_valley = true, pink_petals = true,
+  azalea = true, flowering_azalea = true, painting = true, item_frame = true, glow_item_frame = true,
+  rail = true, powered_rail = true
+}
+
+local PLACEABLE_DECOR_SUFFIXES = {
+  "_planks", "_log", "_wood", "_stairs", "_slab", "_fence", "_fence_gate", "_wall",
+  "_door", "_trapdoor", "_wool", "_carpet", "_banner", "_sign", "_hanging_sign",
+  "_stained_glass", "_stained_glass_pane", "_terracotta", "_concrete", "_bricks", "_tulip"
+}
+
+local function hasPlaceableBlockInInventory(invTbl)
+  if type(invTbl) ~= "table" then return false end
+  for _, slot in ipairs(invTbl) do
+    local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+    if item ~= "" and (slot.count or 0) > 0 then
+      if PLACEABLE_DECOR_EXACT[item] then return true end
+      for _, suf in ipairs(PLACEABLE_DECOR_SUFFIXES) do
+        if #item > #suf and item:sub(-#suf) == suf then return true end
+      end
+    end
+  end
+  return false
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -568,5 +822,9 @@ _WF.goalVerify = {
   isSiteBlockReason = isSiteBlockReason,
   applyGoalProjectUpdate = applyGoalProjectUpdate,
   pickFallbackIdle = pickFallbackIdle,
-  planWalkHop = planWalkHop
+  planWalkHop = planWalkHop,
+  normalizeBuildDesign = normalizeBuildDesign,
+  isProtectedBlockName = isProtectedBlockName,
+  validateFreePlaceBlock = validateFreePlaceBlock,
+  hasPlaceableBlockInInventory = hasPlaceableBlockInInventory
 }

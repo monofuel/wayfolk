@@ -2,9 +2,10 @@
 ## and daytime exploration pre-dusk return safety.
 
 import
-  std/[json, os, strutils, tables],
-  ../lua53,
-  ../observations/[adventure_stories, discoveries, settlement_brief],
+  std/[json, options, os, strutils, tables],
+  ../[game_actions, lua53],
+  ../bot/[nav, placement, types],
+  ../observations/[adventure_stories, block_map, discoveries, settlement_brief],
   ./lua_test_helper
 
 block adventureStoryCreationAndDedup:
@@ -160,6 +161,9 @@ block luaAdventureLoggingAndPreDuskSafety:
     _sleepCalls = 0
     _adventures = {}
     _discoveries = 0
+    _placedBlocks = {}
+    _asciiCalls = {}
+    _carried = { lantern = 4, oak_planks = 12 }
     _lastOffered = nil
     _curTask = { active = false, kind = "tkNone", status = "idle" }
     log = function(m) _log[#_log + 1] = tostring(m) end
@@ -208,17 +212,25 @@ block luaAdventureLoggingAndPreDuskSafety:
     end
     bot = {
       task = function() return _curTask end,
-      count = function() return 0 end,
+      count = function(item) return _carried[item] or 0 end,
       stop = function() _curTask = { active = false, kind = "tkNone" } end,
       goto_pos = function(x, y, z, r)
         _gotopos[#_gotopos + 1] = { x = x, y = y, z = z, r = r }
         _curTask = { active = true, kind = "tkGoto" }
       end,
+      place_block = function(x, y, z, item)
+        _placedBlocks[#_placedBlocks + 1] = { x = x, y = y, z = z, item = item }
+        _curTask = { active = true, kind = "tkPlace" }
+        return true
+      end,
       sail_boat = function() return true end,
       trade_villager = function() return true end,
       go_fishing = function() return true end,
       breed_animals = function() return true end,
-      build_ascii = function() return true, "" end,
+      build_ascii = function(name, pal, layers, x, y, z, add)
+        _asciiCalls[#_asciiCalls + 1] = { name = name, pal = pal, layers = layers, x = x, y = y, z = z, add = add }
+        return true, ""
+      end,
       sleep_bed = function() _sleepCalls = _sleepCalls + 1; return true end,
       near_structure = function() return false end,
       jobs = function() return {} end,
@@ -423,6 +435,76 @@ block luaAdventureLoggingAndPreDuskSafety:
     local okNightFar = dispatchIdleChoice("walk_to", { x = 40, y = 64, z = 0 })
     assert(okNightFar == false, "nighttime walk_to >24 blocks must still enforce tight 24-block leash")
     me.canSleepNow = false
+
+    -- 9. Phase 3 stringified JSON args.design executes cleanly; malformed/missing build_design
+    --    surfaces an explicit actionable rejected: diagnostic instead of opaque silent drop.
+    tick = 25000
+    me.x, me.y, me.z = 0, 64, 0
+    local preAscii = #_asciiCalls
+    local okStrDesign = dispatchIdleChoice("build_design", {
+      name = "snow_lantern_post",
+      x = 4, y = 64, z = 4,
+      design = '{"palette":{"L":"minecraft:lantern","F":"spruce_fence"},"layers":[["F"],["F"],["L"]]}'
+    })
+    assert(okStrDesign ~= false and #_asciiCalls == preAscii + 1,
+      "stringified JSON build_design must normalize and dispatch cleanly")
+    assert(_asciiCalls[#_asciiCalls].pal["L"] == "lantern" and _asciiCalls[#_asciiCalls].layers[3] == "L",
+      "normalized stringified design must strip minecraft: prefix and flatten layers")
+
+    local preLogCount = #_log
+    idleDecisionKey = "agent:idle:bad_design"
+    _curTask = { active = false, kind = "tkNone" }
+    on_goal("agent:idle:bad_design", "build_design", { name = "broken_shed", design = "{not-json" }, "")
+    local badFail = memory.get("idle").lastFailure or ""
+    assert(badFail:find("rejected:", 1, true) and badFail:find("design JSON", 1, true),
+      "invalid build_design must record actionable rejected: hint, got: " .. tostring(badFail))
+    local sawRejectLog = false
+    for i = preLogCount + 1, #_log do
+      if _log[i]:find("model schema/arg rejected", 1, true) then sawRejectLog = true end
+    end
+    assert(sawRejectLog, "on_goal must log explicit rejection instead of opaque no executable model choice")
+
+    -- 10. Phase 3 free-form place_block: places carried decorative block on clear supported cell,
+    --     refuses protected blocks (chest/sign/bed/portal/crafting_table), uncarried items, and floating air!
+    local prePlace = #_placedBlocks
+    local okPlace = dispatchIdleChoice("place_block", { name = "minecraft:lantern", x = 2, y = 64, z = 2 })
+    assert(okPlace ~= false and #_placedBlocks == prePlace + 1 and _placedBlocks[#_placedBlocks].item == "lantern",
+      "carried lantern on supported clear cell must dispatch bot.place_block")
+
+    local origWorldName = blocks.world_name
+    blocks.world_name = function(x, y, z)
+      if x == 3 and y == 64 and z == 2 then return "chest" end
+      if x == 4 and y == 64 and z == 2 then return "oak_sign" end
+      if x == 5 and y == 64 and z == 2 then return "crafting_table" end
+      if x == 6 and y == 68 and z == 2 then return "air" end
+      if x == 6 and y >= 67 and y <= 69 and z >= 1 and z <= 3 then return "air" end
+      if x >= 5 and x <= 7 and y == 68 and z == 2 then return "air" end
+      return y <= 63 and "grass_block" or "air"
+    end
+    assert(dispatchIdleChoice("place_block", { name = "lantern", x = 3, y = 64, z = 2 }) == false,
+      "place_block must refuse replacing a chest")
+    assert((memory.get("idle").lastFailure or ""):find("protected block chest", 1, true))
+    assert(dispatchIdleChoice("place_block", { name = "lantern", x = 4, y = 64, z = 2 }) == false,
+      "place_block must refuse replacing a sign")
+    assert(dispatchIdleChoice("place_block", { name = "lantern", x = 5, y = 64, z = 2 }) == false,
+      "place_block must refuse replacing a crafting_table")
+    assert(dispatchIdleChoice("place_block", { name = "flower_pot", x = 2, y = 64, z = 2 }) == false,
+      "place_block must refuse uncarried item cleanly")
+    assert((memory.get("idle").lastFailure or ""):find("not carrying flower_pot", 1, true))
+    assert(dispatchIdleChoice("place_block", { name = "lantern", x = 6, y = 68, z = 2 }) == false,
+      "place_block must refuse mid-air floating cell with no adjacent support")
+    assert(#_placedBlocks == prePlace + 1, "rejected place_block calls must never call bot.place_block")
+    blocks.world_name = origWorldName
+
+    -- startIdleDecision offers place_block when carrying decorative/building blocks.
+    inventory = { { slot = 0, item = "lantern", count = 4 } }
+    _curTask = { active = false, kind = "tkNone" }
+    idleTaskActive = false
+    idleDecisionKey = nil
+    tick = 26000
+    startIdleDecision({ oak_planks = 24 })
+    assert(_lastOffered ~= nil and _lastOffered.place_block ~= nil,
+      "startIdleDecision must offer place_block when carrying decorative/building blocks")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
@@ -469,6 +551,60 @@ block decorativePaletteLowStockAndDesignTwists:
     doAssert not (10 >= pl.x and 10 < pl.x + pl.side and -20 >= pl.z and -20 < pl.z + pl.side)
   let briefWithPlots = formatSettlementBrief(@[], lowStock, newJArray(), newJArray(), plots)
   doAssert "Surveyed clear build_design plots nearby (use x,y,z directly):" in briefWithPlots, briefWithPlots
+
+block phase3SnowClearPlotsAndPlacementValidation:
+  # Snowhaven thin snow layers (`snow`, `snow_layer`), `short_grass`, and `snow_block` ground
+  # must still yield valid clear plots in BOTH block_map.renderBlockMap AND settlement_brief.findLocalClearPlots!
+  let snowyBlockAt = proc(p: BlockPos): string =
+    if p.y == 70:
+      return (if p.x < 0: "snow_block" else: "grass_block")
+    elif p.y == 71:
+      let m = (p.x + p.z) and 3
+      if m == 0: return "snow_layer"
+      elif m == 1: return "snow"
+      elif m == 2: return "short_grass"
+      else: return "poppy"
+    "air"
+  let rendered = renderBlockMap(
+    BlockMapArguments(x: some(0), y: some(71), z: some(0), radius: some(4), vertical: some(3)),
+    (0, 71, 0), 100, snowyBlockAt)
+  doAssert rendered.ok and rendered.clear_plots.len > 0,
+    "renderBlockMap clear_plots must allow thin snow_layer/snow/short_grass over grass_block & snow_block"
+  doAssert rendered.clear_plots[0].origin.y == 71
+
+  let localSnowPlots = findLocalClearPlots((0, 71, 0), snowyBlockAt, maxPlots = 3)
+  doAssert localSnowPlots.len > 0 and localSnowPlots[0].y == 71,
+    "findLocalClearPlots must allow thin snow_layer and short_grass"
+
+  # validateIdleAction parses stringified JSON `design` (object palette + minecraft: prefix + slash layers)
+  # and validates free-form `place_block` safely.
+  let offered = {"build_design": "Build original", "place_block": "Place one block"}.toOrderedTable
+  let strDesign = validateIdleAction("build_design",
+    """{"name":"snow_shrine","x":4,"y":71,"z":-6,"design":"{\"palette\":{\"S\":\"minecraft:stone_bricks\",\"L\":\"lantern\"},\"layers\":[\"SSS/S.S/SSS\",\"L.L/.../L.L\"]}"}""",
+    offered, 0)
+  doAssert strDesign.choice == "build_design" and strDesign.arguments.design.isSome
+  doAssert strDesign.arguments.design.get().layers == @["SSS/S.S/SSS", "L.L/.../L.L"]
+
+  let placeAct = validateIdleAction("game_action",
+    """{"action":"place_block","name":"minecraft:lantern","x":4,"y":71,"z":-6}""", offered, 0)
+  doAssert placeAct.choice == "place_block" and placeAct.arguments.name == "lantern"
+  try:
+    discard validateIdleAction("game_action",
+      """{"action":"place_block","name":"tnt","x":4,"y":71,"z":-6}""", offered, 0)
+    doAssert false, "place_block must reject forbidden item tnt"
+  except ValueError: discard
+
+  # Nim stepPlacement refuses replacing protected blocks (chest/barrel/sign/bed/portal/crafting_table).
+  for prot in ["chest", "barrel", "oak_sign", "red_bed", "nether_portal", "crafting_table", "obsidian"]:
+    doAssert isProtectedPlacementTarget(prot), "must protect " & prot
+  doAssert not isProtectedPlacementTarget("air") and not isProtectedPlacementTarget("snow_layer")
+  var pTask = BotTask(kind: tkPlace, targetPos: (2, 71, 2), targetItem: "lantern", deadlineTick: 400,
+    nav: initNav(2.5, 71.5, 2.5, 3.2))
+  let pView = ActorView(x: 1.5, y: 71.0, z: 1.5, onGround: true, hasLook: true, look: (2, 71, 2), lookBlock: "chest")
+  var pIn = neutralInput(0, 0)
+  var pQ: Option[BotQueryReq]
+  pTask.stepPlacement(pView, pIn, pQ)
+  doAssert pTask.finished and not pTask.ok and "protected block chest" in pTask.message and pQ.isNone
 
 block morningCheckinFormatting:
   let mPitch = formatMorningCheckin("Monofuel", "With what we've got in stock, we could build a covered market stall!", newJArray())

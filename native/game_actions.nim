@@ -89,10 +89,67 @@ proc renameHook(value: var ActionInput, key: var string) =
   if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure", "design"]:
     raise newException(ValueError, "unknown action argument: " & key)
 
+proc normalizeBuildDesignJson*(encoded: string): string =
+  ## Normalize LLM build_design arguments before strict Jsony decoding:
+  ## - parses stringified JSON `design` objects (common on local Qwen4),
+  ## - accepts object-map `palette` (`{"W":"oak_planks"}`) or `minecraft:` item prefixes,
+  ## - accepts slash-delimited string layers (`["WWW/W.W/WWW"]`) alongside nested row arrays.
+  var doc: JsonNode
+  try:
+    doc = parseJson(encoded)
+  except CatchableError:
+    return encoded
+  if doc == nil or doc.kind != JObject or not doc.hasKey("design"):
+    return encoded
+  var design = doc["design"]
+  if design.kind == JString:
+    let raw = design.getStr().strip()
+    if raw.len == 0:
+      raise newException(ValueError, "design JSON string is empty; pass a design object with palette and layers.")
+    try:
+      design = parseJson(raw)
+    except CatchableError:
+      raise newException(ValueError, "design JSON string could not be parsed; pass a valid design object with palette and layers.")
+    if design.kind != JObject:
+      raise newException(ValueError, "design must decode to a JSON object with palette and layers.")
+    doc["design"] = design
+  if design.kind == JObject:
+    if design.hasKey("palette"):
+      let pal = design["palette"]
+      if pal.kind == JObject:
+        var arr = newJArray()
+        for k, v in pal.pairs:
+          var item = v.getStr().strip().toLowerAscii()
+          if item.startsWith("minecraft:"): item = item[10..^1]
+          arr.add(%*{"symbol": k.strip(), "item": item})
+        design["palette"] = arr
+      elif pal.kind == JArray:
+        for entry in pal:
+          if entry.kind == JObject:
+            if entry.hasKey("symbol") and entry["symbol"].kind == JString:
+              entry["symbol"] = %entry["symbol"].getStr().strip()
+            if entry.hasKey("item") and entry["item"].kind == JString:
+              var item = entry["item"].getStr().strip().toLowerAscii()
+              if item.startsWith("minecraft:"): item = item[10..^1]
+              entry["item"] = %item
+    if design.hasKey("layers") and design["layers"].kind == JArray:
+      var normLayers = newJArray()
+      for layer in design["layers"]:
+        if layer.kind == JString:
+          var rows = newJArray()
+          for row in layer.getStr().split('/'):
+            rows.add(%row)
+          normLayers.add(rows)
+        else:
+          normLayers.add(layer)
+      design["layers"] = normLayers
+  $doc
+
 proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int,
     idle = false): GameAction =
   ## Decode and validate a game action tool call before executing it.
-  let input = fromJson(encoded, ActionInput)
+  let normalized = normalizeBuildDesignJson(encoded)
+  let input = fromJson(normalized, ActionInput)
   if input.action.len == 0 or input.action notin offered:
     raise newException(ValueError, "the selected game action was not offered")
   if string(input.name).len > 64:
@@ -140,9 +197,19 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   let coordinateCount = ord(input.x.isSome) + ord(input.y.isSome) + ord(input.z.isSome)
   if input.action == "build_design" and coordinateCount notin [0, 3]:
     raise newException(ValueError, "Supply all three build coordinates (lowest X, floor Y, lowest Z), or omit all three to let the builder choose.")
+  if input.action == "place_block":
+    if coordinateCount != 3:
+      raise newException(ValueError, "place_block requires exact target coordinates x, y, z.")
+    var blockItem = string(input.name).strip().toLowerAscii()
+    if blockItem.len == 0 and input.items.len > 0:
+      blockItem = input.items[0].item.strip().toLowerAscii()
+    if blockItem.startsWith("minecraft:"): blockItem = blockItem[10..^1]
+    if not blockItem.shortItemId or blockItem in ["air", "cave_air", "void_air", "water", "lava",
+        "bedrock", "tnt", "fire", "soul_fire", "end_crystal", "respawn_anchor"]:
+      raise newException(ValueError, "place_block requires a safe placeable Minecraft block item ID in name.")
   if idle:
-    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat"]:
-      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat or build_design.")
+    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block"]:
+      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block or build_design.")
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
     if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
@@ -150,10 +217,14 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if code != "" or destination != "" or input.structure.isSome or
         input.items.len > 0 or input.count.get(1) notin 1..16:
       raise newException(ValueError, "Unsupported idle action argument.")
+  var cleanName = string(input.name).strip()
+  if input.action == "place_block":
+    cleanName = cleanName.toLowerAscii()
+    if cleanName.startsWith("minecraft:"): cleanName = cleanName[10..^1]
   result = GameAction(
     choice: input.action,
     arguments: ActionArguments(
-      name: string(input.name).strip(),
+      name: cleanName,
       structure: input.structure,
       design: decodedDesign,
       count: input.count,
@@ -189,4 +260,4 @@ proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, st
     return validateAction($args, offered, itemSlots, idle = true)
   result = validateAction(encoded, offered, itemSlots, idle = true)
   if result.choice == "build_design":
-    raise newException(ValueError, "Call the separate build_design tool for your blueprint.")
+    raise newException(ValueError, "Call the separate build_design tool with name and design { palette, layers }.")

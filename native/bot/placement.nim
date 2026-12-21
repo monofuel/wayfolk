@@ -3,6 +3,20 @@ import
   std/[json, math, options, strformat, strutils],
   ./[nav, slab_join, types]
 
+proc isProtectedPlacementTarget*(blockName: string): bool =
+  ## Refuse free-form placement over player storage, signage, beds, portals, or crafting blocks.
+  let name = blockName.strip().toLowerAscii()
+  if name.len == 0: return false
+  if name in ["chest", "trapped_chest", "ender_chest", "barrel", "shulker_box",
+      "nether_portal", "end_portal", "end_portal_frame", "obsidian",
+      "crafting_table", "furnace", "blast_furnace", "smoker", "enchanting_table",
+      "anvil", "chipped_anvil", "damaged_anvil", "smithing_table", "stonecutter",
+      "grindstone", "loom", "cartography_table", "brewing_stand", "beacon",
+      "lectern", "jukebox", "bell", "spawner", "respawn_anchor"]:
+    return true
+  name.endsWith("_shulker_box") or name.endsWith("_sign") or
+    name.endsWith("_hanging_sign") or name.endsWith("_bed")
+
 proc gateFacing(p: BlockPos, reply: string): string =
   ## Same-height flanks determine the fence line independently of approach yaw.
   if reply.startsWith("error:"): return ""
@@ -67,6 +81,11 @@ proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     return
   if task.joinSlab:
     task.stepJoin(view,input,outQuery)
+    return
+  if view.hasLook and view.look == p and isProtectedPlacementTarget(view.lookBlock):
+    task.finished = true
+    task.ok = false
+    task.message = &"Refused to replace protected block {view.lookBlock} at {p.x}, {p.y}, {p.z}."
     return
   if task.targetItem.endsWith("_fence_gate") and not task.placementSurveyed:
     let box = &"{p.x-1},{p.y},{p.z-1},{p.x+1},{p.y},{p.z+1}"

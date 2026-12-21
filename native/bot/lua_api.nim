@@ -3,8 +3,8 @@
 import
   std/[json, math, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
-  ../policy/[actor_safety, actors, mine_memory],
-  ./[blueprints, build_plots, restoration, runner, types, upkeep]
+  ../policy/[actor_safety, actors, game_view, mine_memory],
+  ./[blueprints, build_plots, placement, restoration, runner, types, upkeep]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
   ## Require an integer Minecraft coordinate and name the exact signature on mismatch.
@@ -406,12 +406,19 @@ proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
   ## bot.place_block(x, y, z, item) -> walk near and place a carried block.
   const Sig = "bot.place_block(x, y, z, item)"
   let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
-  let item = L.reqNonEmptyStr(4, Sig, "item")
+  var item = L.reqNonEmptyStr(4, Sig, "item").toLowerAscii()
+  if item.startsWith("minecraft:"): item = item[10..^1]
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   # An explicit "double" requests an in-place slab merge, never an ordinary placement.
   let join = L.gettop() == 5 and L.kind(5) == TSTRING and L.toString(5) == "double"
   if join and not item.endsWith("_slab"):
     raise newException(LuaError, "A double slab requires a slab item.")
+  if not join:
+    let existing = cur.localBlockAt(pos)
+    if isProtectedPlacementTarget(existing):
+      L.pushbool(false)
+      L.pushstring("Refused to replace protected block " & existing & " at (" & $pos.x & "," & $pos.y & "," & $pos.z & ").")
+      return 2
   startPlaceBlock(cur.task, cur.lastView, pos, item, recip)
   cur.task.joinSlab = join
   L.pushbool(true)

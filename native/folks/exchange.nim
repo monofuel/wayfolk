@@ -137,12 +137,12 @@ proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
         description: some("Optional short self-authored multi-step plan/intent to persist across turns (objective, next step, and how to verify it)."))),
       ("action", action),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
-        description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species."))),
+        description: some("Minecraft output item ID for crafting or smelting, block ID for place_block, resource for gathering, or animal species."))),
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
       ("count", integerArgument(1, 16)),
-      ("x", integerArgument(-30_000_000, 30_000_000, "Destination X for walk_to or sail_boat.")),
-      ("y", integerArgument(-64, 319, "Required supported foot Y for walk_to. Omit for sailing.")),
-      ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z for walk_to or sail_boat. Keep its sign."))],
+      ("x", integerArgument(-30_000_000, 30_000_000, "Destination X for walk_to, sail_boat, or place_block.")),
+      ("y", integerArgument(-64, 319, "Required supported foot Y for walk_to or target Y for place_block. Omit for sailing.")),
+      ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z for walk_to, sail_boat, or place_block. Keep its sign."))],
       ["action"])
   let output = objectArgument([
     ("item", ArgumentSchema(`type`: "string")),

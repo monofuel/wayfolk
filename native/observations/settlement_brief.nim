@@ -290,7 +290,7 @@ proc isLocalFlatSupport(name: string): bool =
     "sand", "red_sand", "gravel", "snow_block", "moss_block", "mud", "clay", "sandstone"]
 
 proc isLocalClearSpace(name: string): bool =
-  name in ["air", "cave_air", "grass", "short_grass", "tall_grass", "snow", "fern", "large_fern",
+  name in ["air", "cave_air", "grass", "short_grass", "tall_grass", "snow", "snow_layer", "fern", "large_fern",
     "dandelion", "poppy", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley", "pink_petals"]
 
 proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string,
