@@ -24,7 +24,7 @@ proc fakeModel() {.thread.} =
         size = parseInt(line.split(':')[1].strip())
     let request = parseJson(client.recv(size, timeout = 3000))
     doAssert request["model"].getStr == alias
-    doAssert request["max_output_tokens"].getInt == RoutedOutputTokens
+    doAssert request["max_output_tokens"].getInt == (if suggestion == nil: 1024 else: RoutedOutputTokens)
     doAssert request["stream"].getBool
     if suggestion == nil:
       doAssert request["tool_choice"].getStr == "required"

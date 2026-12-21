@@ -31,20 +31,31 @@ proc handleDemolishReply*(task: var BotTask, view: ActorView, kind, reply: strin
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
-  if task.buildPhase != bsSurveySite: return
-  task.clearCells.setLen(0)
+  if task.buildPhase notin {bsSurveySite, bsVerifyBuild}: return
+  var observed: seq[BlockPos]
+  try:
+    if kind != "region" or reply.startsWith("error:"): raise newException(ValueError, "missing region")
+    if reply.len > 0:
+      for entry in reply.split(';'):
+        let parts = entry.split(',')
+        if parts.len != 4: raise newException(ValueError, "bad region row")
+        let p: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
+        if not p.inBox(task.targetPos, task.origin): raise newException(ValueError, "outside region")
+        if isBuildingBlock(parts[3]): observed.add p
+  except ValueError:
+    task.finished = true
+    task.ok = false
+    task.message = "Could not verify the dismantling area."
+    return
+  if task.buildPhase == bsVerifyBuild:
+    task.finished = true
+    task.ok = observed.len == 0
+    task.placedCount = task.clearCells.len - observed.len
+    task.message = if task.ok: &"Verified {task.placedCount} building blocks removed."
+      else: &"Dismantling incomplete. {observed.len} building blocks remain, first at {observed[0]}."
+    return
+  task.clearCells = move(observed)
   task.clearIdx = 0
-  task.placedCount = 0
-  if not reply.startsWith("error:") and reply.len > 0:
-    for entry in reply.split(';'):
-      let parts = entry.split(',')
-      if parts.len == 4:
-        try:
-          let p: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
-          if isBuildingBlock(parts[3]):
-            task.clearCells.add p
-        except ValueError:
-          discard
   if task.clearCells.len == 0:
     task.finished = true
     task.ok = true
@@ -71,13 +82,13 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
   ## Advance survival dismantling by one tick.
   if view.tick >= task.deadlineTick:
     task.finished = true
-    task.ok = task.placedCount > 0
-    task.message = &"Dismantled {task.placedCount} blocks before hitting the time limit."
+    task.ok = false
+    task.message = "Dismantling timed out before the final survey."
     return
   if task.waitingQueryId != 0: return
 
   case task.buildPhase
-  of bsSurveySite:
+  of bsSurveySite, bsVerifyBuild:
     let lo = task.targetPos
     let hi = task.origin
     let box = &"{lo.x},{lo.y},{lo.z},{hi.x},{hi.y},{hi.z}"
@@ -136,7 +147,6 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
         inc task.clearIdx
         task.buildPhase = bsClearWalk
     elif task.chopTicks > 5:
-      inc task.placedCount
       inc task.clearIdx
       if task.clearIdx < task.clearCells.len:
         let nc = task.clearCells[task.clearIdx]
@@ -156,9 +166,7 @@ proc stepDemolish*(task: var BotTask, view: ActorView, input: var ActorInput,
           nearestDist = dist
           targetDrop = some(d)
     if targetDrop.isNone or task.pickupTicks > 120:
-      task.finished = true
-      task.ok = true
-      task.message = &"Dismantled {task.placedCount} building blocks and picked up salvaged items."
+      task.buildPhase = bsVerifyBuild
       return
     let d = targetDrop.get()
     if dist2(task.nav.targetX, task.nav.targetZ, d.x, d.z) > 0.8 or task.nav.radius == 0:
