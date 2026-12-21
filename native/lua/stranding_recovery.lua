@@ -71,6 +71,9 @@ local function initStrandingRecovery(deps)
     for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
       if rock[blocks.name(d[1], 1, d[2])] then walls = walls + 1 end
     end
+    -- A surface courtyard or hillside near home is not underground stranding,
+    -- even when walls make it look like a buried room.
+    if type(home) == "table" and type(home.y) == "number" and me.y >= home.y - 3 then return false end
     return walls >= 3
   end
 

@@ -250,6 +250,29 @@ on_query(5, { canSleepNow = true, timeOfDay = 12000, health = 20, food = 20 })
 assert(#_TEST_RECORDED == 0, "under-yard cave must not trigger a dusk lighting or shelter trip")
 update()
 assertLastCall("escape_underground")
+
+-- Snowhaven Y=67 false positive: a walled surface courtyard near home must NOT
+-- strand, while a real deep cave with the same walled profile still does.
+memory.set("stranding", nil)
+memory.set("assistance_alert", nil)
+me.x, me.y, me.z, me.nearStructure = 0, 67, 0, false
+memory.set("idle", { enabled = true, home = { x = 100, y = 70, z = 100 } })
+blocks.name = function(dx, dy, dz) return (dy == 1 or dy == 2) and "stone" or "air" end
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assert(memory.get("stranding") == nil, "Y=67 walled courtyard near home must not trigger false stranding")
+for _, e in ipairs(_TEST_RECORDED) do
+  assert(e.fn ~= "escape_underground", "surface courtyard must not dispatch underground escape")
+end
+
+-- A real deep cave at Y=50 with the same walls is still underground stranding.
+memory.set("stranding", nil)
+me.x, me.y, me.z = 0, 50, 0
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assertLastCall("escape_underground")
 pilotGoal = nil
 """
 
