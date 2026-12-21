@@ -5,9 +5,10 @@
 ## stands in for the LFM speech service.
 
 import
-  std/[base64, json, locks, nativesockets, net, options, os, strutils, times],
+  std/[base64, json, locks, nativesockets, net, options, os, strutils, tables, times],
   curly, mummy,
-  voice/service
+  voice/service,
+  voice/service/[session_types, tts_cache]
 
 const
   Owner = "42608fe9-04b1-4a05-a918-dcf0f792ae1a"
@@ -612,6 +613,14 @@ proc main() =
   let pureQuiet = speechPcm(SampleRate * 2 * 2, 40'i16)
   doAssert isTooQuietForSpeech(trimQuietEdgesForAsr(pureQuiet)),
     "pure silence/room-hiss must stay rejected"
+  # Verify extracted voice/service/{session_types,tts_cache} helpers directly.
+  doAssert splitBotSpeaker("Wayfarer|Racha") == ("Wayfarer", "Racha")
+  doAssert splitBotSpeaker("Wayfarer") == ("Wayfarer", "")
+  doAssert validText("Hello VR!") and not validText("")
+  var lru = initOrderedTable[string, TtsCacheEntry]()
+  for i in 0 .. MaxTtsCacheEntries:
+    storeTtsCache(lru, "k" & $i, TtsCacheEntry(format: "pcm", sampleRate: 24000, data: "ab"))
+  doAssert lru.len == MaxTtsCacheEntries and lookupTtsCache(lru, "k0").isNone and lookupTtsCache(lru, "k1").isSome
 
 when isMainModule:
   main()

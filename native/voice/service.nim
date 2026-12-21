@@ -10,79 +10,15 @@
 ## WebSocket frames (Mummy sends them on its own thread) and wake workers.
 
 import
-  std/[locks, math, monotimes, options, os, strutils, tables, times, unicode],
+  std/[locks, monotimes, options, os, strutils, tables],
   curly, jsony, mummy, openai_leap,
   ./[speech, wire],
-  service/[browser_http, pairing, recording, session_store, timing]
+  service/[audio_filters, browser_http, pairing, recording, session_store, session_types, timing, tts_cache]
 
-export speech, wire
+export speech, wire, audio_filters
 
 when not defined(useMalloc):
   {.error: "The voice service hands buffers between threads that can exit; build with useMalloc.".}
-
-type
-  Session = object
-    id, tokenHash, code: string
-    codeExpires, pairedAt, expiresAt: int64
-    playerUuid, playerName, bot, botName: string
-    ## Store revision that must be durable before a new pairing is active;
-    ## zero once confirmed.
-    pairRevision: int
-    ## Speech epoch: interruption advances it and drops older audio. It never
-    ## affects recognized input.
-    epoch: int
-    turn: string
-    turnOpen, speaking: bool
-    speech: seq[string]
-    ## Optional speaker display override per queued speech item (empty uses session.botName).
-    speechSpeakers: seq[string]
-    ## Timing record ID for each queued speech item, or -1.
-    speechTimings: seq[int]
-    ## Open per-turn developer timings, oldest first.
-    timing: TimingQueue
-    ## Committed audio turns are numbered and delivered in commit order, even
-    ## when recognition finishes out of order on different workers.
-    nextCommit, nextDelivery: int
-    recognized: seq[Recognized]
-
-  Recognized = object
-    turn: int
-    failed: bool
-    text: string
-    rms: float64
-
-  JobKind = enum
-    jkTranscribe, jkSpeak, jkStop
-
-  Job = object
-    kind: JobKind
-    session: string
-    turn: int
-    audio: string
-
-  TtsCacheEntry = object
-    format: string
-    sampleRate: int
-    data: string
-
-
-const
-  PairingSeconds = 300
-  SessionSeconds = 30 * 24 * 60 * 60
-  MaxSessions = 256
-  MaxSessionsPerPlayer = 4
-  MaxSockets = 128
-  MinTurnBytes = SampleRate * 2 div 4
-  MaxTurnBytes = SampleRate * 2 * 30
-  MaxQueuedTurns = 64
-  MaxQueuedSpeech = 24
-  MaxTimingRecords = 32
-  MaxTtsCacheEntries = 64
-  MaxCachedSpeechLen = 80
-  MaxCachedAudioBytes = 256_000
-  CachedPcmFrameBytes = StreamChunkBytes * 4
-  WorkerCount = 3
-  WriteRetryMs = 2_000
 
 var
   pairingSeconds* = PairingSeconds ## Pairing code lifetime; tests shorten it.
@@ -90,7 +26,7 @@ var
   sessions: OrderedTable[string, Session]
   tokens: Table[string, string]
   sockets: Table[WebSocket, string]
-  ttsCache: OrderedTable[string, TtsCacheEntry]
+  speechAudioCache: OrderedTable[string, TtsCacheEntry]
   turns: seq[tuple[turn: VoiceTurn, timing: int]]
   notices: seq[VoiceNotice]
   ## Finished timing records kept for developer inspection.
@@ -113,38 +49,6 @@ var
 initLock(stateLock)
 initLock(lifecycleLock)
 
-proc splitBotSpeaker(spec: string): tuple[bot, speaker: string] =
-  ## Allow `sessionBot|SpeakerName` so a paired session can speak as another speaker (e.g. Racha).
-  let bar = spec.find('|')
-  if bar > 0 and bar < spec.high:
-    (spec[0 ..< bar], spec[bar + 1 .. ^1])
-  else:
-    (spec, "")
-
-proc now(): int64 =
-  ## Read the wall clock for durable session expiry.
-  getTime().toUnix
-
-proc copyString(value: string): string =
-  ## Copy a string into the calling thread's allocation.
-  result = newString(value.len)
-  if value.len > 0: copyMem(addr result[0], unsafeAddr value[0], value.len)
-
-proc paired(session: Session): bool =
-  ## True once a pairing is durably saved and may carry turns.
-  session.playerUuid != "" and session.pairRevision == 0
-
-proc document(): string =
-  ## Paired sessions, including pairings waiting to be saved; pending pairing
-  ## codes are deliberately short-lived. The caller holds the state lock.
-  var saved: seq[SavedVoiceSession]
-  for session in sessions.values:
-    if session.playerUuid != "":
-      saved.add SavedVoiceSession(id: session.id, tokenHash: session.tokenHash,
-        playerUuid: session.playerUuid, playerName: session.playerName, bot: session.bot,
-        botName: session.botName, pairedAt: session.pairedAt, expiresAt: session.expiresAt)
-  storeDocument(saved)
-
 proc markDirty() =
   ## Schedule the session store for writing; the caller holds the state lock.
   ## Without a directory there is nothing to write and changes are final.
@@ -160,32 +64,14 @@ proc loadSessions() =
       expiresAt: item.expiresAt)
     if session.id.len != 32 or session.tokenHash.len != 64 or session.playerUuid.len != 36 or session.bot == "":
       raise newException(ValueError, "voice session record is unreadable")
-    if session.expiresAt > now():
+    if session.expiresAt > nowUnix():
       sessions[session.id] = session
       tokens[session.tokenHash] = session.id
     else: inc revision
 
-proc waitingState(session: Session): BrowserWaiting =
-  ## Report the pairing command and remaining lifetime to its own browser.
-  let code = displayCode(session.code)
-  BrowserWaiting(`type`: "state", state: "waiting", code: code, command: "/wayfolk pair " & code,
-    expiresIn: session.codeExpires - now(), epoch: session.epoch)
-
-proc stateJson(session: Session): string =
-  ## Encode a session for its own browser.
-  if session.paired:
-    toJson BrowserPaired(`type`: "state", state: "paired", player: session.playerName,
-      bot: session.botName, epoch: session.epoch)
-  elif session.playerUuid != "":
-    toJson BrowserPairing(`type`: "state", state: "pairing", bot: session.botName, epoch: session.epoch)
-  elif session.codeExpires > now():
-    toJson session.waitingState()
-  else:
-    toJson expiredState
-
 proc prune(changed: var bool) =
   ## Remove expired sessions; the caller holds the state lock.
-  let at = now()
+  let at = nowUnix()
   var dead: seq[string]
   for id, session in sessions:
     if (session.playerUuid == "" and session.codeExpires + 60 < at) or
@@ -234,7 +120,7 @@ proc createSession(): BrowserSessionCreated =
   ## Start a browser session that waits for an in-game pairing command.
   let token = newToken()
   var session = Session(id: newSessionId(), tokenHash: tokenHash(token),
-    code: newCode(), codeExpires: now() + pairingSeconds)
+    code: newCode(), codeExpires: nowUnix() + pairingSeconds)
   withLock stateLock:
     var changed = false
     prune(changed)
@@ -316,96 +202,6 @@ proc interrupt(id: string) =
   inc sessions[id].epoch
   dropSpeech(id, "speech interrupted")
 
-proc pcmSpeechStats*(pcm: string): tuple[rms: float64, peak: int, activePct: float64] =
-  ## Measure 16-bit little-endian mono PCM RMS, peak sample, and % of active (>400) samples.
-  let n = pcm.len div 2
-  if n <= 0:
-    return (0.0, 0, 0.0)
-  var sumSq = 0.0
-  var peak = 0
-  var active = 0
-  var i = 0
-  while i + 1 < pcm.len:
-    let lo = uint16(ord(pcm[i]))
-    let hi = uint16(ord(pcm[i + 1]))
-    let s = int(cast[int16](lo or (hi shl 8)))
-    let a = abs(s)
-    if a > peak: peak = a
-    if a > 400: inc active
-    sumSq += float64(s) * float64(s)
-    i += 2
-  (sqrt(sumSq / float64(n)), peak, float64(active) * 100.0 / float64(n))
-
-proc trimQuietEdgesForAsr*(pcm: string, leadPadMs = 160, tailPadMs = 240,
-    frameMs = 20, rmsThresh = 320.0): string =
-  ## Trim leading pre-roll and trailing VR silence-hold padding (e.g. 1520 ms) before
-  ## uploading to ASR while preserving generous speech padding and untouched short/quiet clips.
-  let frameSamples = (SampleRate * frameMs) div 1000
-  let frameBytes = frameSamples * 2
-  if frameBytes <= 0 or pcm.len <= SampleRate: # <= 500 ms: keep intact
-    return pcm
-  let totalFrames = pcm.len div frameBytes
-  var firstActive = -1
-  var lastActive = -1
-  for f in 0 ..< totalFrames:
-    let off = f * frameBytes
-    var sumSq = 0.0
-    for j in 0 ..< frameSamples:
-      let lo = uint16(ord(pcm[off + j * 2]))
-      let hi = uint16(ord(pcm[off + j * 2 + 1]))
-      let s = float64(cast[int16](lo or (hi shl 8)))
-      sumSq += s * s
-    if sqrt(sumSq / float64(frameSamples)) >= rmsThresh:
-      if firstActive < 0: firstActive = f
-      lastActive = f
-  if firstActive < 0:
-    return pcm
-  let startFrame = max(0, firstActive - (leadPadMs div frameMs))
-  let endFrame = min(totalFrames - 1, lastActive + (tailPadMs div frameMs))
-  if startFrame == 0 and endFrame == totalFrames - 1:
-    return pcm
-  pcm[startFrame * frameBytes ..< (endFrame + 1) * frameBytes]
-
-proc isTooQuietForSpeech*(pcm: string): bool =
-  ## Reject muted/room-hiss/click clips before invoking ASR so the model never hallucinates on silence.
-  let s = pcmSpeechStats(pcm)
-  s.rms < 400.0 or s.peak < 3000 or s.activePct < 5.0
-
-proc isWeakSignalHallucination*(text: string, rms: float64): bool =
-  ## Drop classic 1-3 word ASR silence/bump hallucinations ("Thank you.", "Alright.") when clip energy is weak.
-  if rms >= 1800.0: return false
-  var cleaned = ""
-  for ch in text.toLowerAscii:
-    if ch in {'a'..'z', '0'..'9', ' '}:
-      cleaned.add ch
-    elif ch in {'-', '_', '\'', '.', ',', '!', '?', '[', ']', '(', ')'}:
-      cleaned.add ' '
-  let phrase = strutils.splitWhitespace(cleaned).join(" ")
-  if phrase.len == 0: return true
-  const phantoms = [
-    "thank you", "thanks", "thank you very much", "thanks for watching",
-    "alright", "all right", "okay", "ok", "bye", "goodbye", "you",
-    "yeah", "yep", "yes", "no", "oh", "mm hmm", "uh huh", "mhm",
-    "you re welcome", "subtitles", "music", "applause", "silence"
-  ]
-  phrase in phantoms
-
-proc isCoughOrFiller*(text: string): bool =
-  ## Drop pure cough/throat-clear/laughter interjections from ASR without touching VAD/pause detection.
-  var cleaned = ""
-  for ch in text.toLowerAscii:
-    if ch in {'a'..'z', '0'..'9', ' '}:
-      cleaned.add ch
-    elif ch in {'-', '_', '\'', '.', ',', '!', '?', '[', ']', '(', ')'}:
-      cleaned.add ' '
-  let words = strutils.splitWhitespace(cleaned)
-  if words.len == 0 or words.len > 3: return false
-  const fillers = ["heh", "he", "ha", "hah", "haha", "huh", "hm", "hmm", "hmmm",
-    "uh", "um", "umm", "eh", "ah", "ahem", "cough", "coughs", "coughing", "sniff", "sigh", "throat"]
-  for w in words:
-    if w notin fillers: return false
-  true
-
 proc deliverRecognized(id: string, result: Recognized, started, beforeAsr, afterAsr: int64) =
   ## Record one finished recognition and hand every turn that is next in
   ## commit order to the server thread; caller holds the lock.
@@ -431,10 +227,6 @@ proc deliverRecognized(id: string, result: Recognized, started, beforeAsr, after
         else: queueTurn(id, waiting.text, timing)
         found = true
         break
-
-proc validText(text: string): bool =
-  ## Typed turns are non-empty UTF-8 of at most MaxTextLen bytes.
-  text.len in 1..MaxTextLen and validateUtf8(text) < 0
 
 proc handleMessage(socket: WebSocket, message: mummy.Message) =
   ## Apply one browser message under the state lock.
@@ -512,35 +304,6 @@ proc handleSocket(socket: WebSocket, event: WebSocketEvent, message: mummy.Messa
       stderr.writeLine("Wayfolk voice socket failure: " & error.msg)
       socket.close()
 
-proc sentences*(text: string): seq[string] =
-  ## Split a reply into sentences so playback can start before all audio exists.
-  var current = ""
-  for i, c in text:
-    current.add c
-    if c in {'.', '!', '?'} and (i == text.high or text[i + 1] == ' ') and current.strip.len >= 12:
-      result.add current.strip
-      current = ""
-  if current.strip.len > 0: result.add current.strip
-
-proc lookupTtsCache(key: string): Option[TtsCacheEntry] =
-  ## Fetch a cached short TTS clip and refresh its LRU position; caller holds stateLock.
-  if not ttsCache.hasKey(key): return none(TtsCacheEntry)
-  let entry = ttsCache[key]
-  ttsCache.del(key)
-  ttsCache[key] = entry
-  some(entry)
-
-proc storeTtsCache(key: string, entry: TtsCacheEntry) =
-  ## Save a short TTS clip in the bounded LRU cache; caller holds stateLock.
-  if ttsCache.hasKey(key): ttsCache.del(key)
-  elif ttsCache.len >= MaxTtsCacheEntries:
-    var oldest = ""
-    for k in ttsCache.keys:
-      oldest = k
-      break
-    if oldest != "": ttsCache.del(oldest)
-  ttsCache[key] = entry
-
 proc sendAudioChunk(id: string, epoch: int, format: string, sampleRate: int,
     data: string, timing: var int, speaker = ""): bool =
   ## Send one audio frame if the session is still live on the same speech epoch.
@@ -585,7 +348,7 @@ proc speakSession(id: string) =
       if spoken.len == 0: continue
       let cacheKey = activeProfile(speechConfig, speaker).cacheTag() & "\x00" & spoken
       var cached: Option[TtsCacheEntry]
-      withLock stateLock: cached = lookupTtsCache(cacheKey)
+      withLock stateLock: cached = lookupTtsCache(speechAudioCache, cacheKey)
       if cached.isSome:
         let entry = cached.get()
         if entry.format == "pcm":
@@ -633,7 +396,7 @@ proc speakSession(id: string) =
       if wantCache and cacheBuf.len > 0 and cacheFmt != "":
         withLock stateLock:
           if not stopping:
-            storeTtsCache(cacheKey, TtsCacheEntry(format: cacheFmt, sampleRate: cacheRate, data: cacheBuf))
+            storeTtsCache(speechAudioCache, cacheKey, TtsCacheEntry(format: cacheFmt, sampleRate: cacheRate, data: cacheBuf))
     if timing >= 0:
       withLock stateLock:
         if sessions.hasKey(id): closeTiming(id, timing, "speech interrupted")
@@ -706,7 +469,7 @@ proc flushStore(): bool =
   var wanted: int
   withLock stateLock:
     if revision == durableRevision: return true
-    contents = document()
+    contents = encodeSessionsDocument(sessions)
     wanted = revision
   var error = ""
   try: writeVoiceStore(directory, contents)
@@ -787,7 +550,7 @@ proc stopService*() =
       sessions.clear()
       tokens.clear()
       sockets.clear()
-      ttsCache.clear()
+      speechAudioCache.clear()
       turns.setLen(0)
       timingRecords.setLen(0)
       notices.setLen(0)
@@ -853,7 +616,7 @@ proc pairCode*(code, playerUuid, playerName, bot, botName: string): PairingResul
     var found = ""
     for id, session in sessions:
       if session.playerUuid == "" and session.code == wanted and wanted.len == CodeLength: found = id
-    if found == "" or sessions[found].codeExpires <= now():
+    if found == "" or sessions[found].codeExpires <= nowUnix():
       return PairingResult(message: "That code isn't valid. Codes work once and expire after five minutes.")
     var owned: seq[string]
     for id, session in sessions:
@@ -869,8 +632,8 @@ proc pairCode*(code, playerUuid, playerName, bot, botName: string): PairingResul
     sessions[found].playerName = playerName
     sessions[found].bot = bot
     sessions[found].botName = botName
-    sessions[found].pairedAt = now()
-    sessions[found].expiresAt = now() + SessionSeconds
+    sessions[found].pairedAt = nowUnix()
+    sessions[found].expiresAt = nowUnix() + SessionSeconds
     markDirty()
     sessions[found].pairRevision = revision
     if directory == "": confirmWrite(revision, "")

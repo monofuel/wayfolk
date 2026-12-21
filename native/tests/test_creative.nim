@@ -566,3 +566,21 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   handleMineReply(ascTask, dryDeep, "region", wetCeiling)
   doAssert ascTask.mineAscending and ascTask.mineBypassSteps == 8 and ascTask.minePhase == mnShaftCheck,
     "dry ascending must bypass overhead aquifer horizontally instead of carving into water"
+
+block runnerSplitRoundtrip:
+  var t: BotTask
+  let v = ActorView(tick: 400, x: 2.0, y: 64.0, z: 3.0, health: 20, onGround: true,
+    players: @[PlayerInfo(id: 7, name: "Monofuel", x: 10.0, y: 64.0, z: 3.0)])
+  let res = dispatchActionJson(t, v, """{"action":"join_party","leader":"Monofuel","role":"scout","goal":"explore"}""")
+  doAssert res.ok and t.kind == tkParty and t.partyRole == "scout" and t.partyGoal == "explore"
+  let saved = serializeTask(t)
+  doAssert saved != nil and saved{"kind"}.getStr == "party" and saved{"leader"}.getStr == "Monofuel"
+  var resumed: BotTask
+  doAssert resumeTask(resumed, v, saved)
+  doAssert resumed.kind == tkParty and resumed.partyRole == "scout" and resumed.partyGoal == "explore"
+  var inp = neutralInput(0, 0)
+  var q = none(BotQueryReq)
+  stepTask(resumed, v, inp, q, initTable[string, int32]())
+  doAssert q.isSome and q.get().kind == "survival"
+  clearTask(resumed)
+  doAssert resumed.kind == tkNone
