@@ -93,3 +93,23 @@ block countDarkStandingFloor:
   doAssert darkCoveredFloors(terrain,light,(0,64,0),63,4) == (1,(0,60,0))
 
 echo "PASS breach_audit (#98 exterior-to-interior mob flood-fill)"
+
+block mixedLintelAndMissingCourse:
+  let gap: BlockPos = (0, 64, 4)
+  var terrain = walledBox(crawlGap = true)
+  terrain[(0,65,4)] = "stone_brick_slab"
+  terrain[(-1,65,4)] = "andesite"
+  doAssert terrain.masonryOpeningMaterial(gap) == "cobbled_deepslate"
+  let report = findMobBreaches(terrain, -6, 6, 63, 68, -6, 6, (0,64,0))
+  doAssert report.kind == bkCrawl and report.breachPos == gap
+  terrain[gap] = "torch"
+  let litGap = findMobBreaches(terrain, -6, 6, 63, 68, -6, 6, (0,64,0))
+  doAssert litGap.breachPos == gap and litGap.hasTorch and terrain.isMasonryCrawlOpening(gap)
+  terrain = walledBox(gap = true)
+  doAssert terrain.masonryOpeningMaterial(gap) == ""
+  for x in -2..2:
+    terrain.del((x,65,4))
+    terrain.del((x,66,4))
+  doAssert terrain.masonryOpeningMaterial(gap) == "cobbled_deepslate"
+  terrain[(0,63,5)] = "dirt_path"
+  doAssert terrain.masonryOpeningMaterial(gap) == ""

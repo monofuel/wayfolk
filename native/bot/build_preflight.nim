@@ -2,7 +2,7 @@
 
 import
   std/[strformat, strutils, tables],
-  ./[blueprints, build_checks, build_site, demolition, nav, types, visual_capture]
+  ./[blueprints, build_checks, build_entry, build_site, demolition, nav, types, visual_capture]
 
 proc readSite*(reply: string, terrain: var Table[BlockPos,string]): bool =
   ## A malformed survey cannot be interpreted as empty space.
@@ -74,9 +74,10 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
   # Fill 1-block slope gaps directly underneath cells that actually have a dy=0 base block
   # (preserving natural grass inside open-floor pastures while grounding every fence/wall/floor).
   var foundations: seq[BlueprintCell]
+  var planned = task.blueprint
   if task.buildingKind != "fortress_wall" and task.buildPlan.len == 0:
     var baseCols: seq[tuple[dx, dz: int]]
-    for cell in task.blueprint.cells:
+    for cell in planned.cells:
       if cell.dy == 0 and (cell.dx, cell.dz) notin baseCols:
         baseCols.add (cell.dx, cell.dz)
     for (dx, dz) in baseCols:
@@ -127,7 +128,8 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     if fillerItem != "":
       for i in 0 ..< foundations.len:
         foundations[i].item = fillerItem
-      task.blueprint.cells = foundations & task.blueprint.cells
+      planned.cells = foundations & planned.cells
+  let landing = task.entranceLanding(existing)
   if not task.buildAdditive and task.roadConnector.len > 0 and task.buildPlan.len == 0:
     var pathItem = ""
     if view.countCarried("cobblestone") >= task.roadConnector.len: pathItem = "cobblestone"
@@ -135,12 +137,12 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
       pathItem = task.woodPrefix & "_planks"
     if pathItem != "":
       for rp in task.roadConnector:
+        if rp in landing: continue
         let b = existing.getOrDefault(rp)
         let belowB = existing.getOrDefault((rp.x, rp.y - 1, rp.z))
-        # Never place floating connector blocks on top of half-height slabs or over air!
-        if not isRoadSurface(b) and not b.endsWith("_slab") and not belowB.endsWith("_slab") and
-            belowB != "" and not isReplaceable(belowB):
-          task.blueprint.cells.add BlueprintCell(
+        if isReplaceable(b) and not isReplaceable(belowB) and not isHazardFluid(belowB) and
+            not isRoadSurface(belowB) and not preserveSite(belowB):
+          planned.cells.add BlueprintCell(
             dx: rp.x - task.origin.x,
             dy: rp.y - task.origin.y,
             dz: rp.z - task.origin.z,
@@ -148,12 +150,12 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
           )
   # Verify we actually carry required structural and workstation materials BEFORE placing a single block,
   # so we never build a half-finished shell missing a furnace, bookshelf, door, or roof planks.
-  let reqMap = materialCounts(task.blueprint)
+  let reqMap = materialCounts(planned)
   for item, req in reqMap:
     if item in ["air", "minecraft:air", "cave_air", "void_air"] or
         (not task.buildAdditive and item in ["torch", "wall_torch"]): continue
     var alreadyPlaced = 0
-    for cell in task.blueprint.cells:
+    for cell in planned.cells:
       if cell.item == item:
         let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
         if cell.matchesBuildCell(existing.getOrDefault(p)): inc alreadyPlaced
@@ -169,60 +171,36 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.ok = false
       task.message = &"I need {needNow} {item} to finish the {task.buildingKind} (only carrying {haveNow})—not starting a partial build."
       return
-  # #95: Access-first entry landing & stepped ramp outside the doorway BEFORE walls when
-  # the building floor (dy=0) sits 1..2 blocks above outside ground.
-  if task.buildPlan.len == 0 and task.buildingKind notin ["nether_portal", "pasture"] and
-      not (task.buildAdditive and task.blueprint.outdoorFixture()):
-    var ec = entranceCenter(task.blueprint, task.buildFacing)
-    if task.buildingKind == "remodel":
-      for cell in task.blueprint.cells:
-        if cell.item.endsWith("_door"):
-          ec = (cell.dx, cell.dz)
-          break
-    let ed = entranceDir(task.buildFacing)
-    let stepPos: BlockPos = (task.origin.x + ec.dx + ed.dx, task.origin.y, task.origin.z + ec.dz + ed.dz)
-    let belowStep = existing.getOrDefault((stepPos.x, stepPos.y - 1, stepPos.z))
-    let belowStep2 = existing.getOrDefault((stepPos.x, stepPos.y - 2, stepPos.z))
-    let atStep = existing.getOrDefault(stepPos)
-    let step2Pos: BlockPos = (stepPos.x + ed.dx, task.origin.y - 1, stepPos.z + ed.dz)
-    let atStep2 = existing.getOrDefault(step2Pos)
-    let belowStep2Out = existing.getOrDefault((step2Pos.x, step2Pos.y - 1, step2Pos.z))
-    var stepMat = ""
-    let extraCobble = view.countCarried("cobblestone") - reqMap.getOrDefault("cobblestone")
-    let extraPlanks = view.countCarried(task.woodPrefix & "_planks") - reqMap.getOrDefault(task.woodPrefix & "_planks")
-    let extraDirt = view.countCarried("dirt") - reqMap.getOrDefault("dirt")
-    if isReplaceable(atStep) and belowStep != "" and not isReplaceable(belowStep) and
-        not belowStep.endsWith("_slab") and not isHazardFluid(belowStep):
-      if extraCobble > 0: stepMat = "cobblestone"
-      elif extraPlanks > 0: stepMat = task.woodPrefix & "_planks"
-      elif extraDirt > 0: stepMat = "dirt"
-      if stepMat == "":
-        for cell in task.blueprint.cells:
-          if cell.item.endsWith("_door"):
-            task.stopBuild("Need one more cobblestone or plank for the entrance landing.")
-            return
-      if stepMat != "":
-        task.blueprint.cells.insert(BlueprintCell(
-          dx: stepPos.x - task.origin.x, dy: 0, dz: stepPos.z - task.origin.z, item: stepMat
-        ), 0)
-    elif isReplaceable(atStep) and isReplaceable(belowStep) and
-        belowStep2 != "" and not isReplaceable(belowStep2) and not isHazardFluid(belowStep2) and
-        isReplaceable(atStep2) and belowStep2Out != "" and not isReplaceable(belowStep2Out) and not isHazardFluid(belowStep2Out):
-      # Floor sits 2 blocks above outside ground: place bottom-up 2-step entry ramp BEFORE walls.
-      if extraCobble >= 3: stepMat = "cobblestone"
-      elif extraDirt >= 3: stepMat = "dirt"
-      elif extraPlanks >= 3: stepMat = task.woodPrefix & "_planks"
-      if stepMat != "":
-        # Insert in bottom-up order (dy = -1 steps first, then dy = 0 top landing).
-        task.blueprint.cells.insert(BlueprintCell(
-          dx: stepPos.x - task.origin.x, dy: 0, dz: stepPos.z - task.origin.z, item: stepMat
-        ), 0)
-        task.blueprint.cells.insert(BlueprintCell(
-          dx: step2Pos.x - task.origin.x, dy: -1, dz: step2Pos.z - task.origin.z, item: stepMat
-        ), 0)
-        task.blueprint.cells.insert(BlueprintCell(
-          dx: stepPos.x - task.origin.x, dy: -1, dz: stepPos.z - task.origin.z, item: stepMat
-        ), 0)
+  if landing.len > 0:
+    let material = if task.landingSupply.count > 0: task.landingSupply.item
+                   else: task.landingMaterial(view, reqMap, landing.len)
+    if view.countCarried(material) - reqMap.getOrDefault(material) < landing.len:
+      if task.landingSupply.count > 0:
+        task.stopBuild(&"Need {landing.len} spare {material} for the supported entrance landing.")
+        return
+      let otherFill = reqMap.getOrDefault(material) - materialCounts(task.blueprint).getOrDefault(material)
+      task.landingSupply = (material, landing.len + max(0, otherFill))
+      task.buildTriedWood = false
+      task.buildPhase = bsCheckChests
+      task.status = &"fetching {landing.len} {material} for the entrance landing"
+      return
+    var apron: seq[BlueprintCell]
+    for p in landing:
+      apron.add BlueprintCell(dx: p.x - task.origin.x, dy: p.y - task.origin.y,
+        dz: p.z - task.origin.z, item: material)
+      if entranceClutter(existing.getOrDefault(p)) and p notin task.clearCells:
+        task.clearCells.add p
+    let
+      top = landing[^1]
+      direction = entranceDir(task.buildFacing)
+    for distance in 0..1:
+      for height in 1..2:
+        let p: BlockPos = (top.x + direction.dx * distance, top.y + height, top.z + direction.dz * distance)
+        if entranceClutter(existing.getOrDefault(p)) and p notin task.clearCells:
+          task.clearCells.add p
+    planned.cells = apron & planned.cells
+  task.landingSupply = default(typeof(task.landingSupply))
+  task.blueprint = move(planned)
   task.placeIdx = 0
   task.placedCount = 0
   task.placeRetries = 0

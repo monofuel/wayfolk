@@ -290,9 +290,11 @@ proc auditRemnants*(task: var BotTask) =
       rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 7, c.y + 4,
         c.z - r, c.z + r, c, task.mineHull, task.tidyLight)
       p = rep.breachPos
-      repairableCrawl = rep.kind == bkCrawl and p.y > gy and
+      repairableCrawl = rep.kind in {bkCrawl, bkWalk} and p.y >= gy and
         not task.mineAccess(p.x, p.z) and task.tidyBlocks.isMasonryCrawlOpening(p)
-      msg = if rep.kind == bkCrawl and not repairableCrawl:
+      msg = if repairableCrawl and rep.kind != bkCrawl:
+        rep.formatBreach().replace("mob breach", "1-block crawl mob breach")
+      elif rep.kind == bkCrawl and not repairableCrawl:
         rep.formatBreach().replace("1-block crawl mob breach", "mob breach") &
           " (narrow route needs review)"
       else: rep.formatBreach()

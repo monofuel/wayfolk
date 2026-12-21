@@ -11,6 +11,7 @@ import
 const
   Cardinal = [(1, 0), (-1, 0), (0, 1), (0, -1)]
   Dirs3D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+  RepairMasonry = ["cobblestone", "cobbled_deepslate", "stone_bricks", "deepslate_bricks", "bricks"]
 
 type
   BreachKind* = enum
@@ -101,6 +102,32 @@ proc canTraverseMob(blocks: Table[BlockPos, string], p: BlockPos, height: int): 
       isPassableMob(blocks.getOrDefault((p.x, p.y + 1, p.z))): return true
   blocks.canStandMob(p, height)
 
+proc masonryOpeningMaterial*(blocks: Table[BlockPos, string], p: BlockPos): string =
+  ## Identify an interrupted wall course while preserving doorway-shaped and marked passages.
+  template at(dx,dy,dz: int): string =
+    blocks.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
+  if at(0,0,0) notin ["","air","cave_air","snow","grass","tall_grass","fern","torch","wall_torch"] or
+      not isSolidSupport(at(0,-1,0)): return
+  for dx in -1..1:
+    for dz in -1..1:
+      for y in -2..2:
+        if dx == 0 and dz == 0 and y == 1 and at(dx,y,dz).endsWith("_slab"): continue
+        let b = at(dx,y,dz)
+        if b in ["ladder","dirt_path","rail","nether_portal","obsidian"] or
+            b.endsWith("_rail") or b.endsWith("_stairs") or b.endsWith("_door") or
+            b.endsWith("_trapdoor") or b.endsWith("_sign") or b.endsWith("_fence_gate"): return
+  let cap = at(0,1,0)
+  for (dx,dz) in [(1,0),(0,1)]:
+    let a = at(dx,0,dz)
+    if a notin RepairMasonry or at(-dx,0,-dz) != a: continue
+    if cap in RepairMasonry or cap.endsWith("_slab"): return a
+    # An open notch in a continuous low wall has a single missing course.
+    # A two-high opening flanked by upright jambs is treated as a passage.
+    if isPassableMob(cap) and isPassableMob(at(0,2,0)) and
+        isPassableMob(at(dx,1,dz)) and isPassableMob(at(-dx,1,-dz)) and
+        at(dx*2,0,dz*2) == a and at(-dx*2,0,-dz*2) == a:
+      return a
+
 proc findStandY(blocks: Table[BlockPos, string], start: BlockPos, x, z, yMin, yMax, height: int): int =
   ## A step needs headroom above both feet; a drop must stay in the open destination column.
   let step: BlockPos = (x, start.y + 1, z)
@@ -146,6 +173,13 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
       while parent.hasKey(node):
         node = parent[node]
         path.add node
+      for i in countdown(path.len - 2, 1):
+        let p = path[i]
+        if blocks.masonryOpeningMaterial(p).len == 0: continue
+        let a = path[i+1]
+        let b = path[i-1]
+        if (a.x+b.x,a.z+b.z) == (2*p.x,2*p.z):
+          return (true, p, path)
       for i in countdown(path.len - 1, 0):
         let p = path[i]
         if not isPassableMob(blocks.getOrDefault(p)): continue
@@ -223,20 +257,8 @@ proc formatBreach*(r: BreachReport): string =
   &"{tag} at {r.breachPos.x},{r.breachPos.y},{r.breachPos.z} ({torchNote}path {r.pathLen} steps)"
 
 proc isMasonryCrawlOpening*(blocks: Table[BlockPos,string], p: BlockPos): bool =
-  ## Confirm a floored one-cell gap flanked by the same solid masonry as its lintel.
-  template at(dx,dy,dz: int): string =
-    blocks.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
-  let wall = at(0,1,0)
-  if wall notin ["cobblestone","cobbled_deepslate","stone_bricks","deepslate_bricks"] or
-      not isPassableMob(at(0,0,0)) or not isSolidSupport(at(0,-1,0)): return false
-  for (dx,dz) in Cardinal:
-    for y in -2..2:
-      let b = at(dx,y,dz)
-      if b in ["ladder","dirt_path","rail","powered_rail"] or b.endsWith("_stairs") or
-          b.endsWith("_door") or b.endsWith("_sign") or b.endsWith("_fence_gate"): return false
-  for (dx,dz) in [(1,0),(0,1)]:
-    if at(dx,0,dz) == wall and at(-dx,0,-dz) == wall and
-        at(dx,1,dz) == wall and at(-dx,1,-dz) == wall: return true
+  ## Confirm the observed missing wall course before authorizing a repair.
+  blocks.masonryOpeningMaterial(p).len > 0
 
 proc isEnclosureBarrier(name: string): bool =
   ## Solid wall, roof, floor, window, fence, door, or gate that bounds an enclosed room (#85).

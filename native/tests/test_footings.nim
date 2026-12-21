@@ -119,3 +119,29 @@ block wallGap:
     t.planFootings()
     if doorway: doAssert t.roadCells.len == 0
     else: doAssert t.siteBlocks[(-25,71,-6)] == "cobbled_deepslate"
+
+block singlePocketAndGradeToe:
+  for lintel in ["stone_brick_slab", ""]:
+    var t = BotTask(kind: tkTidyBase, tidyCenter: (9, 69, 29), tidyRadius: 5)
+    for x in 6..12:
+      for y in 65..67:
+        t.tidyBlocks[(x,y,29)] = "stone"
+      if x != 9: t.tidyBlocks[(x,68,29)] = "stone_bricks"
+    if lintel != "": t.tidyBlocks[(9,69,29)] = lintel
+    t.tidyLight[(9,68,29)] = 0
+    t.planFootings()
+    doAssert t.roadCells == @[(9,68,29)]
+    doAssert t.siteBlocks[(9,68,29)] == "stone_bricks"
+
+block singleUnderWallPocket:
+  for upperCourse in [true, false]:
+    var t = cut()
+    for y in 62..64: t.tidyBlocks[(-18,y,-345)] = "stone"
+    # A narrow exposed pocket can be approached from either side, with masonry above
+    # and solid terrain throughout the footprint below.
+    t.tidyBlocks.del((-18,65,-346))
+    t.tidyLight[(-18,65,-345)] = 0
+    if not upperCourse:
+      for x in -19.. -17: t.tidyBlocks.del((x,67,-345))
+    t.planFootings()
+    doAssert t.roadCells == @[(-18,65,-345)]

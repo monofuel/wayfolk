@@ -68,7 +68,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       if cell.item.endsWith("_log"):
         task.woodPrefix = cell.item[0 ..< cell.item.len - "_log".len]
         break
-  elif not isCustomBp:
+  elif not isCustomBp and task.landingSupply.count == 0:
     var woodEquiv = initTable[string, int]()
     for item, count in have:
       if count <= 0: continue
@@ -151,6 +151,8 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       let pos: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
       if cell.matchesBuildCell(task.siteBlocks.getOrDefault(pos)):
         freshNeeded[cell.item] = freshNeeded.getOrDefault(cell.item) - 1
+  if task.landingSupply.count > 0:
+    freshNeeded[task.landingSupply.item] = freshNeeded.getOrDefault(task.landingSupply.item) + task.landingSupply.count
   var virtualHave = have
 
   template withdrawFromChests(itemName: string, wantCount: int) =
@@ -406,7 +408,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   if totalLogsNeeded > logsAvailable and not task.buildTriedWood and task.withdrawQueue.len == 0:
     task.buildTriedWood = true
     task.logsWanted = clamp(totalLogsNeeded - logsAvailable, 4, 64)
-    task.species = if isCustomBp: logItem else: ""
+    task.species = if isCustomBp or task.landingSupply.count > 0: logItem else: ""
     task.startLogs = view.countCarried(if task.species == "": "*_log" else: task.species)
     task.logsGained = 0
     task.forestScoutIdx = 0

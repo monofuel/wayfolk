@@ -25,6 +25,11 @@ proc isHazardFluid*(name: string): bool =
   ## Identify water/lava/crop blocks that shouldn't be built on top of.
   name in ["water", "lava", "flowing_water", "flowing_lava", "ice", "farmland", "wheat", "carrots", "potatoes", "beetroots"]
 
+proc entranceClutter*(name: string): bool =
+  ## Clear only soft natural clutter. Entrance work never cuts a solid obstruction.
+  name notin ["", "air", "cave_air", "void_air"] and
+    (isReplaceable(name) or name.endsWith("_leaves") or name == "vine")
+
 proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCells: seq[BlueprintCell]) =
   ## Check the footprint and collect any allowed clearance work before placing blocks.
   if task.buildAdditive:
@@ -79,7 +84,7 @@ proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCe
       for dy in 1 .. 3:
         let p: BlockPos = (task.origin.x + adx, task.origin.y + dy, task.origin.z + adz)
         let b = existing.getOrDefault(p)
-        if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
+        if entranceClutter(b):
           task.clearCells.add p
 
 proc isTreeTrunk*(name: string): bool =

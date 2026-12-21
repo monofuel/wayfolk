@@ -507,7 +507,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.subHarvest = false
       let wood = view.findAnyWoodPrefix()
       let isCustomBp = task.buildingKind == "custom" or task.buildingKind.startsWith("ascii:")
-      if not isCustomBp and wood != task.woodPrefix:
+      if not isCustomBp and task.landingSupply.count == 0 and wood != task.woodPrefix:
         task.woodPrefix = wood
         task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, wood), task.buildFacing)
       task.buildPhase = bsCheckChests
@@ -678,13 +678,14 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let c = task.clearCells[task.clearIdx]
     let clearHeight =
-      if task.siteBlocks.getOrDefault(c) == "torch": 0.25
+      if task.siteBlocks.getOrDefault(c) == "torch" or entranceClutter(task.siteBlocks.getOrDefault(c)): 0.25
       elif c.y <= task.origin.y: 0.95
       elif task.chopTicks >= 5: 0.25
       else: 0.5
     aimAt(view, c.x.float64 + 0.5, c.y.float64 + clearHeight, c.z.float64 + 0.5, input)
     inc task.chopTicks
-    if view.hasLook and view.look == c and not isReplaceable(view.lookBlock):
+    if view.hasLook and view.look == c and (not isReplaceable(view.lookBlock) or
+        (entranceClutter(view.lookBlock) and entranceClutter(task.siteBlocks.getOrDefault(c)))):
       let isStation = view.lookBlock in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace",
         "smoker", "crafting_table", "enchanting_table", "bookshelf", "anvil", "brewing_stand",
         "smithing_table", "lectern", "grindstone", "loom", "cartography_table", "stonecutter"] or
