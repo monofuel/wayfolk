@@ -1,14 +1,96 @@
 package dev.monofuel.wayfolk;
 
+import com.google.gson.JsonObject;
 import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public final class LuaSafetyTest {
+    private static final String[] BUNDLE_FILES = {
+        "catalog.lua", "vr_social.lua", "stranding_recovery.lua", "goal_verify.lua", "policy.lua"
+    };
+
     private static void rejected(String code) {
         String error = Wayfolk.evalLua("Probe", code);
         if (!error.startsWith("error:")) throw new AssertionError("unsafe Lua accepted: " + code + " => " + error);
         if (!Wayfolk.evalLua("Probe", "6 * 7").equals("42")) throw new AssertionError("Lua unusable after rejected input");
+    }
+
+    private static JsonObject readBundle() throws Exception {
+        JsonObject bundle = new JsonObject();
+        for (String name : BUNDLE_FILES) {
+            bundle.addProperty(name, Files.readString(Path.of("native", "lua", name), StandardCharsets.UTF_8));
+        }
+        return bundle;
+    }
+
+    private static void commitBundle(JsonObject bundle) {
+        Wayfolk.prepareLua(bundle.toString());
+        while (!Wayfolk.stageLua()) {}
+        Wayfolk.commitLua();
+    }
+
+    private static void rejectBundle(String label, JsonObject bundle) {
+        boolean failed = false;
+        try {
+            Wayfolk.prepareLua(bundle.toString());
+            while (!Wayfolk.stageLua()) {}
+            Wayfolk.cancelLua();
+        } catch (RuntimeException expected) {
+            failed = true;
+            Wayfolk.cancelLua();
+        }
+        if (!failed) throw new AssertionError("invalid Lua bundle accepted: " + label);
+    }
+
+    private static void verifyMultiFileHotReload() throws Exception {
+        if (!Wayfolk.evalLua("Probe",
+            "return type(_WF) == 'table' and type(_WF.catalog.ACTIONS) == 'table'"
+                + " and type(_WF.vrSocial.init) == 'function'"
+                + " and type(_WF.stranding.init) == 'function'"
+                + " and type(_WF.goalVerify.normalizeGoalIdentity) == 'function'").equals("true")) {
+            throw new AssertionError("embedded multi-file Lua bundle failed to load all modules");
+        }
+        JsonObject rev1 = readBundle();
+        rev1.addProperty("catalog.lua", rev1.get("catalog.lua").getAsString() + "\n_WF.catalog._hotReloadRev = 1\n");
+        rev1.addProperty("vr_social.lua", rev1.get("vr_social.lua").getAsString() + "\n_WF.vrSocial._hotReloadRev = 1\n");
+        commitBundle(rev1);
+        if (!Wayfolk.evalLua("Probe", "_staleProbe = 99; return _WF.catalog._hotReloadRev == 1 and _WF.vrSocial._hotReloadRev == 1").equals("true")) {
+            throw new AssertionError("multi-file hot reload rev1 did not take effect");
+        }
+        JsonObject rev2 = readBundle();
+        rev2.addProperty("catalog.lua", rev2.get("catalog.lua").getAsString() + "\n_WF.catalog._hotReloadRev = 2\n");
+        rev2.addProperty("vr_social.lua", rev2.get("vr_social.lua").getAsString() + "\n_WF.vrSocial._hotReloadRev = 2\n");
+        commitBundle(rev2);
+        if (!Wayfolk.evalLua("Probe", "return _WF.catalog._hotReloadRev == 2 and _WF.vrSocial._hotReloadRev == 2 and _staleProbe == nil").equals("true")) {
+            throw new AssertionError("multi-file hot reload rev2 retained stale state or missed submodule edit");
+        }
+        JsonObject missingSub = readBundle();
+        missingSub.remove("vr_social.lua");
+        rejectBundle("missing vr_social.lua", missingSub);
+
+        JsonObject unknownKey = readBundle();
+        unknownKey.addProperty("extra.lua", "-- unexpected\n");
+        rejectBundle("unknown file key", unknownKey);
+
+        JsonObject oversized = readBundle();
+        oversized.addProperty("catalog.lua", "a".repeat(262145));
+        rejectBundle("oversized catalog.lua", oversized);
+
+        JsonObject infiniteSub = readBundle();
+        infiniteSub.addProperty("vr_social.lua", "while true do end\n");
+        rejectBundle("infinite loop in vr_social.lua", infiniteSub);
+
+        JsonObject mutatingSub = readBundle();
+        mutatingSub.addProperty("catalog.lua", "memory.set('bootstrap_bad', 1)\n" + mutatingSub.get("catalog.lua").getAsString());
+        rejectBundle("bootstrap memory mutation in catalog.lua", mutatingSub);
+
+        if (!Wayfolk.evalLua("Probe", "return _WF.catalog._hotReloadRev == 2 and _WF.vrSocial._hotReloadRev == 2").equals("true")) {
+            throw new AssertionError("rejected multi-file bundle corrupted active Lua state");
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -22,6 +104,11 @@ public final class LuaSafetyTest {
             world.putDouble((int)(Wayfolk.FOLKS_OFFSET + Wayfolk.FOLK_POS_Y), 64);
             world.put((int)(Wayfolk.FOLKS_OFFSET + Wayfolk.FOLK_ON_GROUND), (byte)1);
             Wayfolk.bindBuffers(world, world.capacity(), actions, actions.capacity()); Wayfolk.tick();
+            try {
+                verifyMultiFileHotReload();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
             if (!Wayfolk.evalLua("Probe", "memory.set('deleted', 1); memory.set('deleted', (function() end)()); return memory.get('deleted') == nil").equals("true")) {
                 throw new AssertionError("omitted Lua value did not delete memory key");
             }

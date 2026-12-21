@@ -16,6 +16,10 @@ export QueryReq, name, devInspect, devInspectCancel, devInspectResult, devSignal
 const
   SaveMemoryEveryTicks = 100
   DefaultFiles: LuaBundle = [
+    lfCatalog: staticRead("lua/catalog.lua"),
+    lfVrSocial: staticRead("lua/vr_social.lua"),
+    lfStranding: staticRead("lua/stranding_recovery.lua"),
+    lfGoalVerify: staticRead("lua/goal_verify.lua"),
     lfPolicy: staticRead("lua/policy.lua")
   ]
   ProfileEveryTicks = 1200
@@ -199,16 +203,6 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
   cur = context
   defer: cur = previous
   try:
-    var code = DefaultFiles[lfPolicy]
-    if folk.policyOverride != "":
-      code = folk.policyOverride
-    elif bundle.isSome:
-      code = bundle.get()[lfPolicy]
-    elif activeBundle.isSome:
-      code = activeBundle.get()[lfPolicy]
-    elif luaDir != "":
-      try: code = readFile(filePath($lfPolicy))
-      except IOError: discard
     L.openSandbox()
     L.registerApi()
     if world != nil and folk.slot > 0:
@@ -223,13 +217,33 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
         L.setglobal(name.cstring)
       L.pushinteger(0)
       L.setglobal("tick")
-    let compileErr = L.compile(code, $lfPolicy)
-    if compileErr != "":
-      raise newException(LuaError, $lfPolicy & ": " & compileErr)
-    L.budget()
-    let runErr = L.call(0)
-    if runErr != "":
-      raise newException(LuaError, $lfPolicy & ": " & runErr)
+    if folk.policyOverride != "":
+      let compileErr = L.compile(folk.policyOverride, $lfPolicy)
+      if compileErr != "":
+        raise newException(LuaError, $lfPolicy & ": " & compileErr)
+      L.budget()
+      let runErr = L.call(0)
+      if runErr != "":
+        raise newException(LuaError, $lfPolicy & ": " & runErr)
+    else:
+      var sources = DefaultFiles
+      if bundle.isSome:
+        sources = bundle.get()
+      elif activeBundle.isSome:
+        sources = activeBundle.get()
+      elif luaDir != "":
+        for file in LuaFile:
+          try: sources[file] = readFile(filePath($file))
+          except IOError: discard
+      for file in LuaFile:
+        let name = $file
+        let compileErr = L.compile(sources[file], name)
+        if compileErr != "":
+          raise newException(LuaError, name & ": " & compileErr)
+        L.budget()
+        let runErr = L.call(0)
+        if runErr != "":
+          raise newException(LuaError, name & ": " & runErr)
     for name in ["update", "on_chat", "on_agent_reply", "on_agent_action", "on_goal", "on_query", "on_task_done", "on_damage"]:
       let kind = L.getglobal(name.cstring)
       L.pop()
@@ -252,7 +266,7 @@ proc rebuild(folk: Folk) =
   folk.lastError = ""
 
 proc start*(dir: string) =
-  ## Materialize the default policy.lua into dir without overwriting user edits.
+  ## Materialize the default multi-file Lua bundle into dir without overwriting user edits.
   luaDir = dir
   openLogs()
   let baseDir = if dir == "": "" else: dir.parentDir
@@ -264,18 +278,19 @@ proc start*(dir: string) =
   var record: DefaultLuaHashes
   try: record = fromJson(readFile(recordPath), DefaultLuaHashes)
   except CatchableError: discard
-  let path = filePath($lfPolicy)
-  let code = DefaultFiles[lfPolicy]
-  var shouldWrite = not fileExists(path)
-  if not shouldWrite and record.files[lfPolicy].isSome:
-    try: shouldWrite = $hash(readFile(path)) == record.files[lfPolicy].get()
-    except IOError: discard
-  if shouldWrite:
-    writeFile(path, code)
-    record.files[lfPolicy] = some($hash(code))
-  writeFile(recordPath, toJson(record))
   var bundle: LuaBundle
-  bundle[lfPolicy] = if fileExists(path): readFile(path) else: code
+  for file in LuaFile:
+    let path = filePath($file)
+    let code = DefaultFiles[file]
+    var shouldWrite = not fileExists(path)
+    if not shouldWrite and record.files[file].isSome:
+      try: shouldWrite = $hash(readFile(path)) == record.files[file].get()
+      except IOError: discard
+    if shouldWrite:
+      writeFile(path, code)
+      record.files[file] = some($hash(code))
+    bundle[file] = if fileExists(path): readFile(path) else: code
+  writeFile(recordPath, toJson(record))
   activeBundle = some(bundle)
 
 proc shutdown*() =
@@ -373,11 +388,12 @@ proc cancelLua*() =
   candidateBundle = none(LuaBundle)
 
 proc prepareLua*(bundle: string) =
-  ## Validate a candidate Lua bundle before staging actors.
+  ## Validate a candidate multi-file Lua bundle before staging actors.
   cancelLua()
   let candidate = fromJson(bundle, LuaBundle)
-  if candidate[lfPolicy].len > 262_144:
-    raise newException(ValueError, "policy.lua exceeds 256 KiB reload limit")
+  for file in LuaFile:
+    if candidate[file].len > 262_144:
+      raise newException(ValueError, $file & " exceeds 256 KiB reload limit")
   candidateBundle = some(candidate)
 
 proc stageLua*(): bool =
@@ -763,7 +779,7 @@ proc runFolk(folk: Folk, playerCount: int) =
     let doneKind = $folk.task.kind
     let doneRecip = folk.task.replyRecipient
     if luaDir.len > 0:
-      let luaSig = if activeBundle.isSome: $hash(activeBundle.get()[lfPolicy]) else: ""
+      let luaSig = if activeBundle.isSome: $hash(toJson(activeBundle.get())) else: ""
       emitVisualAudit(folk, folk.task, luaDir.parentDir, luaSig, doneOk, doneMsg)
     if doneOk and folk.task.kind == tkBuild and not folk.lastView.nonOverworld:
       folk.saveBuildingFootprint(folk.task.buildingKind, folk.task.origin,

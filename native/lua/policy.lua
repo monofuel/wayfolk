@@ -1,65 +1,18 @@
--- Wayfolk reflexive Lua policy (~165 lines).
--- All heavy survival mechanics live in Nim (`bot.*`).
--- Edit this file live while Minecraft runs; it hot-reloads in under a second.
+-- Wayfolk reflexive Lua policy.
+-- Heavy survival mechanics live in Nim (`bot.*`); shared catalogs, VR social/tours,
+-- underground stranding recovery, and goal verifiers load from sibling `native/lua/` modules.
+-- Edit any file in the Lua bundle live while Minecraft runs; it hot-reloads transactionally.
 
-local ACTIONS = {
-  harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and roads. Keep the footprint dry. A fishing_pier requires a walkable shore with open casting water beside the entrance (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, remodel, mob-proof, or add a door to an EXISTING house—use remodel_building instead. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
-  build_design = "Design and build an original survival structure (up to 11x8x11: gazebo, bridge, fountain, shrine, arch, lookout, custom cabin). Set name (short lowercase id), design { palette, layers } bottom-up, and optional x, y, z; pulls/crafts real stock and picks a clear additive plot if coordinates are omitted.",
-  remodel_building = "Inspect an existing house, shed, or room in place to remodel, mob-proof, expand, or add a balcony: set name/feature to 'balcony' (attached 3x2 fenced balcony deck with doorway, supports, and lighting), 'expand' (+3-block contiguous in-place wing with shared archway, walls, windows, roof, and lighting), or omit/'mob_proof' (seal wall/roof gaps, glaze windows with fences, install ground-flush 1x2 door from outside, preserve all chests/stations/crops). Optional x, y, z (defaults to the player's location).",
-  place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
-  lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
-  dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
-  set_idle_mood = "Change your autonomous idle ambition/chaos dial: set name to 'chill' (chores/fishing only), 'creative' (mixes chores with cool builds & plaques), or 'unhinged' (ambitious monuments, pyramids, rails, and cheeky plaques).",
-  start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) and remember it with a plaque for tours. Optional building/name.",
-  stockpile_resources = "Stockpile critical base resources into base storage: smelts raw iron, mines iron or diamonds when low (enough for armor and tools), gathers coal/charcoal, or chops wood when stock dips below target thresholds. Optional name (diamond, iron, coal, wood).",
-  give_tour = "Lead the player on a guided walking tour stop-by-stop through recent builds and scenic world discoveries, pacing with them and fighting reachable zombies along the way. Optional name (specific build or spot like 'gazebo', 'waterfront', 'overlook', 'grove', or 'cave').",
-  craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table/wooden_pickaxe as needed). Set items to [{item, count}]. Set destination to 'self' (keep in your own inventory, e.g. a pickaxe or hoe for yourself), 'place' (place crafted blocks like crafting_table, chest, furnace, or bed nearby/in the house), 'chest' (put crafted items into the base chest), or omit / pass a player name to bring and toss to the player.",
-  smelt_item = "Smelt items in a furnace in the background (e.g. charcoal from logs using logs/planks as fuel, iron_ingot, glass, cooked_beef), automatically crafting/placing a furnace (mining 8 cobblestone if needed) or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
-  mine_resource = "Solo resource gathering: safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (auto-crafts a wooden_pickaxe if needed and checks for a signed Mine before descending). Do NOT use this when the player asks you to help dig/mine with them at their existing hole—use join_party (destination='mine_assist') or party_point (name='dig') instead. Set items to [{item, count}, ...] or name + count.",
-  tend_crops = "Harvest any nearby planted mature wheat, carrots, potatoes, or beetroots if a crop farm exists, replant immediately, and store extras in an ordinary chest.",
-  enchant_gear = "Get enchanted gear: locate or craft/place an enchanting table + optional bookshelves, pull lapis lazuli and iron/diamond tools or armor from ordinary chests (or craft them), enchant using real XP and lapis, and equip armor or deliver a requested item. Set name or items[1].item to gear, armor, tools, or a specific item like iron_pickaxe.",
-  light_portal = "Light or relight a nearby Nether portal frame with flint_and_steel (auto-finds the nearest obsidian portal frame, or uses optional x, y, z).",
-  visit_nether = "Travel through a nearby lit Nether portal into the Nether, step out onto safe ground, and return through the portal to the overworld.",
-  breed_animals = "Feed and breed nearby cows, sheep, or chickens (respecting population bounds and preserving named/leashed pets), shear sheep if carrying shears, and store supplies in chests. Optional name (cow, sheep, chicken).",
-  herd_animals = "Lure nearby cows, sheep, or chickens into a pasture using wheat or seeds. Optional x, y, z and name (species).",
-  build_road = "Build a connecting road from your current position (or x, z) to a destination coordinate using cobblestone or shovel paths while avoiding buildings and crops. Set x, z.",
-  build_farm = "Build a proper 9x9 irrigated, lit survival crop farm (up to 80 hydrated tiles around center water, auto-surveying an open site, digging/pouring center water with a bucket, gathering wild grass seeds if short, leveling minor dips, and lighting the perimeter with torches; auto-crafts a hoe if needed). Optional x, y, z.",
-  base_upkeep = "Run a batched base upkeep pass: sort Dropoff chests, use existing labeled storage, replenish worn pickaxes, assemble/equip a baseline combat kit (sword, offhand shield, iron armor, cooked food, torches) without downgrading superior gear or draining reserves, and close open base doors.",
-  trade_villager = "Find a nearby adult villager, inspect their shop offers, and execute legitimate survival trades for requested or useful settlement supplies. Optional name (desired item) and count.",
-  go_fishing = "Get or craft a fishing rod, stand on shore by open water, cast and reel bites using survival mechanics, and store caught fish in an ordinary chest. Optional count.",
-  sail_boat = "Place and board a wooden boat to travel across water toward (x, z) and dismount safely on shore. Set x, z.",
-  defend = "Defend against nearby hostile mobs (equipping armor/weapons/shield, kiting creepers away from structures, fighting manageable threats, or retreating safely).",
-  recover_death = "Return to your last death site (when keepInventory is off) to pick up dropped gear, re-equip armor, and resume work.",
-  salvage_drops = "Immediately sweep up loose spilled items on the ground (e.g. from a creeper-destroyed chest or house) before 5-minute despawn and store them safely in a surviving or newly placed chest.",
-  sleep_bed = "Find a nearby Overworld bed and sleep at dusk or during thunderstorms (or set your bed respawn point in daytime). Never uses beds in the Nether or End.",
-  scout_nether = "Scout the Nether for Nether Fortress bricks while safely sneak-bridging cobblestone over gaps and lava. Optional x (dirX), z (dirZ), count (steps).",
-  barter_piglins = "Equip gold armor, approach a neutral adult Piglin (avoiding Piglin Brutes), toss gold ingots, and collect Ender Pearls, Fire Resistance potions, and barter drops. Optional count.",
-  hunt_blazes = "Drink a Fire Resistance potion if carried, equip shield/bow/armor, hunt nearby Blazes in a Nether Fortress, and collect blaze rods. Optional count.",
-  hunt_endermen = "Equip armor/weapon and hunt nearby Endermen to collect Ender Pearls. Optional count.",
-  open_end_portal = "In a Stronghold portal room, break the Silverfish spawner and fill empty End Portal frames with Eyes of Ender; outdoors, throw two Eyes of Ender to triangulate the Stronghold.",
-  eat_food = "Eat the best carried safe food item (or optional golden_apple) to restore hunger and health.",
-  tidy_base = "Scan around the base and neatly fill stray 1-2 block surface pits with dirt or cobblestone while protecting buildings, crops, water, and mines. Optional count (radius).",
-  light_base = "Scan around the base for dark spawnable blockLight==0 spots and place carried torches (also checks for open doors or perimeter gaps that let mobs into base). Optional count (radius).",
-  village_road = "Locate the nearest Overworld village (or use optional x, z) and build a lit connecting road with cobblestone bridges across water.",
-  upgrade_netherite = "Upgrade diamond armor or a tool to Netherite at a nearby Smithing Table using a template and netherite ingot (preserving all enchantments). Optional name (item).",
-  follow = "Follow the requesting player continuously until asked to stop.",
-  join_party = "Join the requesting player's RPG party to adventure or mine together at their location (defending them, auto-torching dark caves, mining nearby exposed ores and helping at their mine/hole, and sweeping drops; pauses solo idle chores). Use this when the player asks you to help them dig/mine here. Set name to optional role ('vanguard', 'scout', 'quartermaster', 'buddy'), destination to goal ('escort', 'mine_assist', 'explore', 'point_assist'), and optional items[1].item for target ore (e.g. 'diamond', 'iron').",
-  leave_party = "Leave the current RPG party and return to normal base life.",
-  party_point = "Act on the exact block the player is currently pointing at (set name to 'dig', 'torch', or 'place', and optional items[1].item for block to place), then stay in party.",
-  come = "Walk over to the requesting player once and wait.",
-  stay = "Stop the current task and wait where you are (pauses idle chores until resumed).",
-  crouch = "Actually crouch/sneak in-game for a few seconds (set count to seconds, default 5; set count=0 to stand up). Never claim to crouch or perform a physical pose without calling this tool.",
-  relax_idle = "Control autonomous idle behavior (fishing, tending crops, caring for livestock, tidying base, or resting based on memories and base stock). Set name to 'off' to pause idle chores, 'on' to resume, or 'now' to pick an idle activity immediately.",
-  cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
-  choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
-  set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
-  set_persona = "Switch, randomize, or reset your personality persona (gruff_protector, gentle_giant, brooding_loner, comic_relief, golden_retriever, tsundere, kuudere, dandere, yandere, random, default, or a custom vibe). Put the persona name or vibe in name.",
-  grant_access = "Owner-only: allow another player (supply their Minecraft name in name) to give you tasks and pair voice with you.",
-  revoke_access = "Owner-only: revoke another player's delegated access to give you tasks (supply their Minecraft name in name).",
-  run_lua = "For status questions never invent helpers such as bot.scan_blocks or default missing observations to empty. Report when you cannot verify. Run a short Lua snippet against the bot.* API and sandbox globals (me.x/y/z, inventory, blocks, memory). Call lookup_minecraft_fact('lua-api') first if unsure of exact signatures (note: coordinates x, y, z come before item names, e.g. bot.place_block(x, y, z, item)). When building/editing rooms, remember players/bots are 1 wide x 2 tall (leave >=1x2 clear doorways and 3-block headroom, and enclose/light with doors for mob-proofing). Put Lua in code.",
-  set_lua_policy = "Replace this bot's reflexive policy.lua defining update() and on_* callbacks (call lookup_minecraft_fact('policy callbacks') for exact signatures). Put Lua in code."
-}
+local ACTIONS = _WF.catalog.ACTIONS
+local IDLE_ACTIONS = _WF.catalog.IDLE_ACTIONS
+local PERSONA_ORDER = _WF.catalog.PERSONA_ORDER
+local PERSONAS = _WF.catalog.PERSONAS
+local CREATIVE_IDEAS = _WF.catalog.CREATIVE_IDEAS
+local normalizePersonaKey = _WF.catalog.normalizePersonaKey
+local pickRandomPersonaId = _WF.catalog.pickRandomPersonaId
+local getPersona = _WF.catalog.getPersona
+local setPersona = _WF.catalog.setPersona
+local personaPromptBlock = _WF.catalog.personaPromptBlock
 
 local pending = memory.get("pending_chats") or {}
 local survivalTick = -999
@@ -104,194 +57,11 @@ local idleCurrentChoice = nil
 local returnHomeHops = 0
 local returnHomeRot = 0
 
--- Guided VR tour state (stop-by-stop walking tour waiting for guest at each landmark)
-local tourState = nil
-
 local function nearbyThreat()
   local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
   return me.threatPresent and (me.reachableThreatDist or me.threatDist or 0) <= reach
 end
 local findPlayer
-
--- Bot persona roster & helpers (docs/personas.md)
-local PERSONA_ORDER = {
-  "gruff_protector", "gentle_giant", "brooding_loner", "comic_relief",
-  "golden_retriever", "tsundere", "kuudere", "dandere", "yandere"
-}
-
-local PERSONAS = {
-  default = {
-    label = "Friendly Teammate",
-    voice = "Warm, casual, helpful Minecraft teammate.",
-    idleBias = "Excited to scout new terrain with walk_to, design original landmarks with build_design, and mix in creative settlement upgrades."
-  },
-  gruff_protector = {
-    label = "Gruff Protector",
-    voice = "Terse, weathered, practical veteran who grumbles affectionately while watching the player's back, checking armor and torches, and keeping the base safe.",
-    idleBias = "Loves building watchtowers, gatehouses, fortified overlooks (build_design), and patrolling scenic borders via walk_to."
-  },
-  gentle_giant = {
-    label = "Gentle Giant",
-    voice = "Calm, warm, soft-spoken protector who loves animals, trees, fishing, and cozy builds and dislikes unnecessary destruction.",
-    idleBias = "Loves designing cozy garden pavilions, wooden footbridges, and riverside docks (build_design) and scouting groves and streams via walk_to."
-  },
-  brooding_loner = {
-    label = "Brooding Loner",
-    voice = "Quiet, dry, slightly dramatic about deep caves and the Nether; acts aloof but always shows up loyally when needed.",
-    idleBias = "Drawn to scouting cliffs, cave mouths, and ridge overlooks via walk_to and crafting dramatic stone shrines or basalt towers with build_design."
-  },
-  comic_relief = {
-    label = "Comic Relief",
-    voice = "Upbeat and dryly witty; drops a quick Minecraft joke about creepers, lava, or digging straight down while getting real work done.",
-    idleBias = "Loves quirky original build_design monuments, scenic village_road adventures, and scouting odd landmarks via walk_to."
-  },
-  golden_retriever = {
-    label = "Golden Retriever",
-    voice = "Enthusiastic, upbeat, endlessly eager to help with anything and thrilled to show off every catch, harvest, or craft.",
-    idleBias = "Thrilled to explore new hills and rivers via walk_to, build fun tour-worthy landmarks (build_design/start_project), and share discoveries."
-  },
-  tsundere = {
-    label = "Tsundere",
-    voice = "Acts mildly exasperated ('It's not like I did this for you or anything...') while secretly going the extra mile on supplies, food, and safety.",
-    idleBias = "Secretly builds impressive plazas, bridges, and lantern-lit gazebos (build_design) and scouts scenic spots to show off later."
-  },
-  kuudere = {
-    label = "Kuudere",
-    voice = "Cool, composed, analytical, and economical with words; quietly efficient with rare subtle warmth.",
-    idleBias = "Designs clean architectural stonework, arches, and geometric landmarks (build_design) after surveying terrain with inspect_block_map and walk_to."
-  },
-  dandere = {
-    label = "Dandere",
-    voice = "Shy, polite, gentle, and soft-spoken; deeply thoughtful and attentive to small details and remembered player preferences.",
-    idleBias = "Quietly scouts peaceful groves and waterfronts via walk_to and builds tucked-away lantern gardens, shrines, or cozy bridges (build_design)."
-  },
-  yandere = {
-    label = "Yandere",
-    voice = "Playfully hyper-devoted and dramatically overprotective of the player's safety, base, chests, and wishes against mobs and hazards (always cooperative, PG-13, and strictly loyal—never harmful or hostile to real players).",
-    idleBias = "Builds grand monuments, lit lookout arches (build_design), and safe scenic trails (walk_to/village_road) so the player always has something dazzling to return to."
-  }
-}
-
-local function normalizePersonaKey(raw)
-  local s = tostring(raw or ""):lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%s%-]+", "_")
-  if s == "" or s == "default" or s == "normal" or s == "none" or s == "off" or s == "reset" or s == "friendly" then
-    return "default"
-  end
-  if s == "random" or s == "surprise" or s == "roll" or s == "any" then
-    return "random"
-  end
-  if PERSONAS[s] then return s end
-  if s:find("gruff") or s:find("protector") then return "gruff_protector" end
-  if s:find("gentle") or s:find("giant") then return "gentle_giant" end
-  if s:find("brood") or s:find("loner") or s:find("edgy") then return "brooding_loner" end
-  if s:find("comic") or s:find("funny") or s:find("joker") then return "comic_relief" end
-  if s:find("golden") or s:find("retriever") or s:find("puppy") then return "golden_retriever" end
-  if s:find("tsun") then return "tsundere" end
-  if s:find("kuu") then return "kuudere" end
-  if s:find("dan") or s:find("shy") then return "dandere" end
-  if s:find("yan") then return "yandere" end
-  return "custom"
-end
-
-local function pickRandomPersonaId(excludeId)
-  local pool = {}
-  for _, id in ipairs(PERSONA_ORDER) do
-    if id ~= excludeId then pool[#pool + 1] = id end
-  end
-  local seed = math.floor(tick or 0)
-  if type(wallClock) == "function" then
-    seed = seed + math.floor((wallClock() or 0) * 1000)
-  end
-  local idx = (math.abs(seed) % #pool) + 1
-  return pool[idx]
-end
-
-local function getPersona()
-  local saved = memory.get("persona")
-  if type(saved) ~= "table" or not saved.id then
-    if memory.get("random_persona_on_spawn") == true then
-      local id = pickRandomPersonaId(nil)
-      local spec = PERSONAS[id]
-      saved = { id = id, label = spec.label, source = "random" }
-      memory.set("persona", saved)
-    else
-      saved = { id = "default", label = PERSONAS.default.label, source = "default" }
-    end
-  end
-  local spec = PERSONAS[saved.id]
-  if spec then
-    return { id = saved.id, label = spec.label, voice = spec.voice, idleBias = spec.idleBias, source = saved.source or "default" }
-  end
-  local customDesc = tostring(saved.custom or saved.label or "Friendly teammate")
-  return {
-    id = "custom",
-    label = tostring(saved.label or customDesc),
-    voice = customDesc,
-    idleBias = "Choose idle chores that fit this personality: " .. customDesc,
-    source = saved.source or "player"
-  }
-end
-
-local function setPersona(raw, source)
-  local current = memory.get("persona")
-  local curId = (type(current) == "table" and current.id) or "default"
-  local key = normalizePersonaKey(raw)
-  local saved
-  if key == "random" then
-    local rolled = pickRandomPersonaId(curId)
-    saved = { id = rolled, label = PERSONAS[rolled].label, source = source or "random" }
-  elseif key == "custom" then
-    local clean = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    saved = { id = "custom", label = clean, custom = clean, source = source or "player" }
-  else
-    saved = { id = key, label = PERSONAS[key].label, source = source or "player" }
-  end
-  memory.set("persona", saved)
-  return getPersona()
-end
-
-local function personaPromptBlock()
-  local p = getPersona()
-  if p.id == "default" then return "" end
-  return string.format(
-    " Persona (%s): %s Keep chat replies to one short natural sentence, stay cooperative and helpful, and remain strictly truthful about inventory, chests, coordinates, and tool results.",
-    p.label, p.voice
-  )
-end
-
-persona = {
-  get = getPersona,
-  set = function(name) return setPersona(name, "lua") end,
-  list = function()
-    local out = {}
-    for _, id in ipairs(PERSONA_ORDER) do
-      out[#out + 1] = { id = id, label = PERSONAS[id].label }
-    end
-    return out
-  end
-}
-
-local IDLE_ACTIONS = {
-  go_fishing = "Walk to nearby open water, cast a fishing rod, catch fish/XP/treasure, and store catches in a chest. Favorite relaxed activity—especially if memories or recent chats mention fish, fishing, salmon, cod, or food.",
-  tend_crops = "Harvest mature wheat, carrots, potatoes, or beetroots, replant immediately, and store surplus in chests.",
-  breed_animals = "Feed and breed nearby cows, sheep, or chickens (up to population cap) and shear sheep for wool.",
-  base_upkeep = "Sort Dropoff chests, use existing labeled storage, replenish basic tools, equip a baseline combat kit (sword, shield, iron armor, food, torches) without downgrading better gear, and close open base doors.",
-  tidy_base = "Fill stray surface pits and narrow trenches around base while protecting buildings, slabs, crops, and water.",
-  light_base = "Audit dark blockLight==0 tiles around base and place carried torches so monsters cannot spawn.",
-  harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
-  smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
-  craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to an exact Minecraft output item ID (for example torch, copper_block, or oak_planks — never bare 'planks') and count to the quantity. Leave storage to base_upkeep.",
-  stockpile_resources = "Gather through the existing signed mine: request cobblestone for a missing building material, or request diamond, iron, coal or wood. Without a name, choose what settlement stock needs.",
-  build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
-  build_design = "Build an original addition. Choose a name, palette and bottom-up layers. The builder selects a clear plot near you and gathers available supplies. Include usable access and lighting. When a supply is unavailable, revise the palette using actual stock.",
-  build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
-  start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
-  advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
-  walk_to = "Explore or move the local survey toward a clearing, hill, river, cave mouth, or landmark (up to 24 blocks away). Use a foot coordinate from inspect_block_map's walk_targets or a verified open floor cell.",
-  sail_boat = "Place and board a wooden boat to explore across nearby open water toward (x, z) and dismount safely on shore (daytime only). Set x, z.",
-  trade_villager = "Visit a nearby adult villager, inspect their shop offers, and make a useful survival trade with emeralds or surplus crops/stock. Optional name (desired item) and count.",
-  rest = "Pause quietly when no useful safe work remains."
-}
 
 local function getIdleCfg()
   local cfg = memory.get("idle")
@@ -314,319 +84,30 @@ local function saveIdleCfg(cfg)
   memory.set("idle", cfg)
 end
 
--- Creative landmarks, passion projects, and guided VR tour helpers
-local CREATIVE_IDEAS = {
-  pyramid = {
-    name = "The Copper Pyramid",
-    plaque = { "The Copper Pyramid", "Built From Surplus", "Copper & Stone", "- Wayfarer" },
-    blurb = "I built this stepped stone-brick pyramid trimmed with our huge copper surplus so it gleams right across the base."
-  },
-  monument = {
-    name = "Monument to Human Stupidity",
-    plaque = { "Monument to", "Human Stupidity", "Est. Survival", "- Wayfarer" },
-    blurb = "This is my proudest creation: a gleaming copper-capped Monument to Human Stupidity—check the plaque."
-  },
-  hanging_garden = {
-    name = "The Hanging Garden Pavilion",
-    plaque = { "Hanging Gardens", "of Snowhaven", "Mind the Steps", "- Wayfarer" },
-    blurb = "I put together this arched stone pavilion with an elevated fenced garden terrace overhead."
-  },
-  watchtower = {
-    name = "Northgate Watchtower",
-    plaque = { "Base Watchtower", "Keep Eyes Peeled", "For Creepers", "- Wayfarer" },
-    blurb = "A stone-brick and spruce lookout tower with parapet torches so we can spot trouble from afar."
-  },
-  fishing_pier = {
-    name = "The Riverside Fishing Gazebo",
-    plaque = { "Wayfarer's Pier", "Gone Fishing", "No Creepers", "- Wayfarer" },
-    blurb = "A cozy covered timber gazebo for lazy afternoons by the water."
-  }
-}
-
-local function getLandmarks()
-  local list = memory.get("built_landmarks")
-  if type(list) ~= "table" then return {} end
-  return list
-end
-
-local function saveLandmark(entry)
-  local list = getLandmarks()
-  local replaced = false
-  for i, item in ipairs(list) do
-    if type(item) == "table" and item.name == entry.name then
-      list[i] = entry
-      replaced = true
-      break
-    end
+-- Guided VR tours, landmark persistence, sightseeing commentary, and quick VR commands (vr_social.lua)
+local getLandmarks = _WF.vrSocial.getLandmarks
+local saveLandmark = _WF.vrSocial.saveLandmark
+local splitSignLines = _WF.vrSocial.splitSignLines
+local defaultPartyRole = _WF.vrSocial.defaultPartyRole
+local vrMod = _WF.vrSocial.init({
+  getIdleCfg = getIdleCfg,
+  saveIdleCfg = saveIdleCfg,
+  nearbyThreat = nearbyThreat,
+  findPlayer = function(name) return findPlayer(name) end,
+  getWorldDifficulty = function() return worldDifficulty end,
+  getLastSpeaker = function() return lastSpeaker end,
+  setTaskFlags = function(idleActive, humanReq)
+    idleTaskActive = idleActive
+    humanRequestedTask = humanReq
   end
-  if not replaced then
-    list[#list + 1] = entry
-  end
-  while #list > 12 do table.remove(list, 1) end
-  memory.set("built_landmarks", list)
-end
-
-local function splitSignLines(raw)
-  local out = { "", "", "", "" }
-  local idx = 1
-  for part in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
-    if idx <= 4 then
-      out[idx] = part:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 28)
-      idx = idx + 1
-    end
-  end
-  return out
-end
-
-local vrSocial = { lastSightTick = -999, sightSeen = {} }
-
-local function tourSpeak(recipient, text)
-  if recipient and recipient ~= "" then
-    local name = me.displayName or me.name
-    local hint = string.format(
-      "You are %s giving a fun walking tour of your builds in Minecraft to a friend in VR.%s Say the tour line below naturally in one or two crisp spoken sentences (keep the landmark name and plaque wording intact, no robotic formatting).",
-      name, personaPromptBlock()
-    )
-    reply(hint, "Tour line to speak aloud: " .. text, true, false, "", nil, recipient)
-  else
-    say(text)
-  end
-end
-
-local function maybeCommentNearbySight(curKind, rec, skipStop)
-  if type(nearbySightseeing) ~= "function" or tick - vrSocial.lastSightTick < 160 then return end
-  if curKind == "tkCombat" or nearbyThreat() or me.inLava or me.inFire then return end
-  local spot = nearbySightseeing(vrSocial.sightSeen, 12.0)
-  if type(spot) ~= "table" or not spot.key or type(spot.commentary) ~= "string" or spot.commentary == "" then return end
-  if skipStop and skipStop.x == spot.x and skipStop.y == spot.y and skipStop.z == spot.z then return end
-  vrSocial.sightSeen[spot.key] = true
-  vrSocial.lastSightTick = tick
-  if rec ~= nil then tourSpeak(rec, spot.commentary) else say(spot.commentary) end
-end
-
-local function startGuidedTour(guestName, recipient, query)
-  local stops = (type(planTourStops) == "function") and planTourStops(tostring(query or "")) or {}
-  if #stops == 0 then
-    for _, lm in ipairs(getLandmarks()) do
-      if type(lm) == "table" and lm.x and lm.y and lm.z then
-        stops[#stops + 1] = {
-          name = lm.name or lm.kind or "Landmark",
-          x = lm.x, y = lm.y, z = lm.z,
-          sign = lm.sign, plaque = lm.plaque,
-          blurb = lm.blurb or ("Here's " .. tostring(lm.name or lm.kind or "this build") .. "!")
-        }
-      end
-    end
-  end
-  if #stops == 0 then
-    local cfg = getIdleCfg()
-    local hx = (type(cfg.home) == "table" and cfg.home.x) or math.floor(me.x or 0)
-    local hy = (type(cfg.home) == "table" and cfg.home.y) or math.floor(me.y or 71)
-    local hz = (type(cfg.home) == "table" and cfg.home.z) or math.floor(me.z or 0)
-    stops[1] = {
-      name = "Base Courtyard", x = hx, y = hy, z = hz,
-      blurb = "Here's our main base courtyard—I haven't logged any new builds or scenic discoveries yet, so let's explore or build something wild!"
-    }
-  end
-  idleTaskActive = false
-  humanRequestedTask = false
-  local rec = (recipient and recipient ~= "") and recipient or (lastSpeaker and lastSpeaker.recipient) or ""
-  tourState = {
-    active = true, guest = guestName, recipient = rec, stops = stops, idx = 1,
-    phase = "start_stop", phaseTick = tick, lastNudgeTick = tick, walkRetries = 0,
-    paceWalkedBack = false, lastDefendTick = -999
-  }
-  local first = stops[1]
-  tourSpeak(rec, "Follow me! I'll show you " .. (#stops == 1 and first.name or (tostring(#stops) .. " stops, starting with " .. first.name)) .. ".")
-  return true
-end
-
-local function stopGuidedTour(quiet)
-  if tourState and tourState.active then
-    local rec = tourState.recipient or ""
-    tourState = nil
-    bot.stop()
-    if not quiet then tourSpeak(rec, "Wrapping up the tour here.") end
-  end
-end
-
-local function stepGuidedTour()
-  if not tourState or not tourState.active then return false end
-  local rec = tourState.recipient or ""
-  local stop = tourState.stops[tourState.idx]
-  if not stop then
-    tourSpeak(rec, "And that wraps up the tour! Hope you like what I put together.")
-    tourState = nil
-    return false
-  end
-  local tx = (stop.sign and stop.sign.x) or stop.x
-  local ty = (stop.sign and stop.sign.y) or stop.y
-  local tz = (stop.sign and stop.sign.z) or stop.z
-  local guest = findPlayer(tourState.guest)
-  local curTask = bot.task()
-  local curKind = curTask and curTask.kind or "tkNone"
-  local busy = curTask and curTask.active and curKind ~= "tkNone"
-
-  -- Defend against reachable zombies along the tour without dropping the tour or tick-spamming bot.defend().
-  if curKind == "tkCombat" and busy then
-    return true
-  end
-  if worldDifficulty ~= "peaceful" and nearbyThreat() and type(bot.defend) == "function" then
-    if tick - (tourState.lastDefendTick or -999) >= 60 then
-      tourState.lastDefendTick = tick
-      bot.defend()
-      tourState.phase = "start_stop"
-      tourState.phaseTick = tick
-    end
-    return true
-  end
-
-  if tourState.phase == "start_stop" then
-    bot.goto_pos(tx, ty, tz, 3.0)
-    tourState.phase = "walk"
-    tourState.phaseTick = tick
-    tourState.walkRetries = 0
-    return true
-  elseif tourState.phase == "walk" then
-    local dx = (me.x or 0) - tx
-    local dz = (me.z or 0) - tz
-    local dist = math.sqrt(dx * dx + dz * dz)
-    if guest and dist > 6.0 then
-      maybeCommentNearbySight(curKind, rec, stop)
-    end
-    if guest and dist > 6.0 then
-      local gdx = (guest.x or 0) - (me.x or 0)
-      local gdz = (guest.z or 0) - (me.z or 0)
-      if gdx * gdx + gdz * gdz > 16.0 * 16.0 then
-        if busy then bot.stop() end
-        tourState.phase = "pace_guest"
-        tourState.phaseTick = tick
-        return true
-      end
-    end
-    if dist <= 6.0 then
-      if busy then bot.stop() end
-      tourState.phase = "wait_guest"
-      tourState.phaseTick = tick
-      tourState.lastNudgeTick = tick
-    elseif not busy and tick - tourState.phaseTick >= 20 then
-      if dist <= 10.0 then
-        tourState.phase = "wait_guest"
-        tourState.phaseTick = tick
-        tourState.lastNudgeTick = tick
-      elseif (tourState.walkRetries or 0) < 1 then
-        tourState.walkRetries = (tourState.walkRetries or 0) + 1
-        bot.goto_pos(tx, ty, tz, 4.0)
-        tourState.phaseTick = tick
-      else
-        tourSpeak(rec, "I got blocked trying to reach " .. stop.name .. "—I'll pause the tour here until I'm free.")
-        tourState = nil
-        return false
-      end
-    end
-    return true
-  elseif tourState.phase == "pace_guest" then
-    if guest then
-      lookAt(guest.x, (guest.y or me.y) + 1.62, guest.z)
-      local gdx = (guest.x or 0) - (me.x or 0)
-      local gdz = (guest.z or 0) - (me.z or 0)
-      local gdist = math.sqrt(gdx * gdx + gdz * gdz)
-      if gdist <= 10.0 then
-        if busy then bot.stop() end
-        tourState.paceWalkedBack = false
-        tourState.phase = "start_stop"
-        tourState.phaseTick = tick
-      elseif tick - tourState.phaseTick >= 900 then
-        tourSpeak(rec, "Looks like you got busy—pausing the tour here. Say 'tour' whenever you want to pick back up!")
-        tourState = nil
-        if busy then bot.stop() end
-        return false
-      elseif gdist > 18.0 and (not tourState.paceWalkedBack) and (not busy) and (tick - tourState.phaseTick >= 200) then
-        tourState.paceWalkedBack = true
-        tourState.lastNudgeTick = tick
-        bot.goto_pos(guest.x, guest.y or me.y, guest.z, 6.0)
-        tourSpeak(rec, "Coming back to grab you—we're heading over to " .. stop.name .. ".")
-      elseif tick - tourState.lastNudgeTick >= 300 then
-        tourState.lastNudgeTick = tick
-        tourSpeak(rec, "Waiting up for you—we're heading over to " .. stop.name .. ".")
-      end
-    elseif tick - tourState.phaseTick >= 600 then
-      stopGuidedTour(true)
-      return false
-    end
-    return true
-  elseif tourState.phase == "wait_guest" then
-    if guest then
-      lookAt(guest.x, (guest.y or me.y) + 1.62, guest.z)
-      local gdx = (guest.x or 0) - (me.x or 0)
-      local gdz = (guest.z or 0) - (me.z or 0)
-      local gdist = math.sqrt(gdx * gdx + gdz * gdz)
-      if gdist <= 10.0 then
-        local plaqueNote = ""
-        if type(stop.plaque) == "table" and stop.plaque[1] and stop.plaque[1] ~= "" then
-          local bits = {}
-          for _, line in ipairs(stop.plaque) do
-            if line and line ~= "" then bits[#bits + 1] = line end
-          end
-          if #bits > 0 then
-            plaqueNote = " The plaque reads: " .. table.concat(bits, ", ") .. "."
-          end
-        end
-        tourSpeak(rec, stop.name .. ": " .. stop.blurb .. plaqueNote)
-        if stop.kind and stop.x and stop.y and stop.z then
-          vrSocial.sightSeen[string.format("%s@%d,%d,%d", tostring(stop.kind), stop.x, stop.y, stop.z)] = true
-        end
-        tourState.phase = "admire"
-        tourState.phaseTick = tick
-      elseif tick - tourState.phaseTick >= 900 then
-        tourSpeak(rec, "Looks like you got busy—wrapping up the tour here. Say 'tour' anytime to continue!")
-        tourState = nil
-        return false
-      elseif gdist > 14.0 and tick - tourState.lastNudgeTick >= 300 then
-        tourState.lastNudgeTick = tick
-        tourSpeak(rec, "Over this way—I'm waiting by " .. stop.name .. ".")
-      end
-    elseif tick - tourState.phaseTick >= 600 then
-      stopGuidedTour(true)
-      return false
-    end
-    return true
-  elseif tourState.phase == "admire" then
-    lookAt(stop.x + 0.5, (stop.y or me.y) + 2.0, stop.z + 0.5)
-    if tick - tourState.phaseTick >= 240 then
-      tourState.idx = tourState.idx + 1
-      if tourState.idx <= #tourState.stops then
-        tourSpeak(rec, "Next up, follow me over to " .. tourState.stops[tourState.idx].name .. ".")
-        tourState.phase = "start_stop"
-        tourState.phaseTick = tick
-      else
-        tourSpeak(rec, "That's everything on the tour! Let me know what you want me to build next.")
-        tourState = nil
-        return false
-      end
-    end
-    return true
-  end
-  return true
-end
-
-creative = {
-  landmarks = getLandmarks,
-  add_landmark = saveLandmark,
-  get_project = function() return memory.get("passion_project") end,
-  set_project = function(p) memory.set("passion_project", p) end,
-  set_mood = function(m)
-    local cfg = getIdleCfg()
-    if m == "chill" or m == "creative" or m == "unhinged" then
-      cfg.mood = m
-      saveIdleCfg(cfg)
-      return true
-    end
-    return false
-  end,
-  start_tour = startGuidedTour,
-  stop_tour = stopGuidedTour
-}
+})
+local isTourActive = vrMod.isTourActive
+local clearTour = vrMod.clearTour
+local maybeCommentNearbySight = vrMod.maybeCommentNearbySight
+local startGuidedTour = vrMod.startGuidedTour
+local stopGuidedTour = vrMod.stopGuidedTour
+local stepGuidedTour = vrMod.stepGuidedTour
+local tryQuickVrCommand = vrMod.tryQuickVrCommand
 
 local function recordRecentChat(sender, text)
   local chats = memory.get("recent_chats")
@@ -1584,284 +1065,35 @@ local function leaveLadder(cfg)
   return true
 end
 
--- Persistent stranding / recovery tracking (#129, #130, #131, #133).
--- Strict string -> string offered-action map matching conversation_api.nim's readOfferedActions.
-local RECOVERY_ACTIONS = {
-  escape_underground = "Run the surveyed 3D survival escape planner to rejoin the signed mine route, build solid-supported stairs with carried blocks, or clear safe natural rock.",
-  climb_steps = "Walk up observed step-up blocks toward base home or a nearby higher landing (optional x, y, z).",
-  walk_to = "Walk to a specific observed safe nearby coordinate (x, y, z) within 16 blocks to reach stairs, a tunnel, or a clear landing.",
-  place_step = "Place a single carried solid block (cobblestone, cobbled_deepslate, dirt, or planks) at observed air cell (x, y, z) on solid support to form a step.",
-  request_help = "Halt futile recovery loops and emit one persistent deduplicated assistance alert when no safe survival route or supplies remain."
-}
-
-local RECOVERY_MAX_ESCAPE_ATTEMPTS = 2
-local RECOVERY_MAX_LLM_ESCALATIONS = 3
-local RECOVERY_MAX_TOTAL_FAILURES = 8
-local RECOVERY_NO_PROGRESS_TICKS = 2400
-local RECOVERY_LLM_TIMEOUT_TICKS = 600
-local RECOVERY_CODE_VERSION = 7
-
-local function getStranding()
-  local st = memory.get("stranding")
-  if type(st) ~= "table" then
-    st = {
-      active = false,
-      totalFailures = 0,
-      escapeAttempts = 0,
-      llmEscalations = 0,
-      attempts = {},
-      halted = false,
-      alertSent = false
-    }
-  end
-  if type(st.attempts) ~= "table" then st.attempts = {} end
-  if type(st.totalFailures) ~= "number" then st.totalFailures = 0 end
-  if type(st.escapeAttempts) ~= "number" then st.escapeAttempts = 0 end
-  if type(st.llmEscalations) ~= "number" then st.llmEscalations = 0 end
-  return st
-end
-
-local function saveStranding(st)
-  st.savedTick = tick
-  st.version = RECOVERY_CODE_VERSION
-  memory.set("stranding", st)
-end
-
-local function underNaturalCeiling(home)
-  if not home or not home.x or not home.z or me.nearStructure then return false end
-  if (me.x - home.x)^2 + (me.z - home.z)^2 <= 48^2 then return false end
-  local rock = {stone=true, deepslate=true, andesite=true, diorite=true, granite=true,
-    tuff=true, dirt=true, grass_block=true, cobblestone=true, cobbled_deepslate=true}
-  if not rock[blocks.name(0, 2, 0)] then return false end
-  local walls = 0
-  for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
-    if rock[blocks.name(d[1], 1, d[2])] then walls = walls + 1 end
-  end
-  return walls >= 3
-end
-
-local function isUnderground(home)
-  if me.nonOverworld then return false end
-  if me.inPit or underNaturalCeiling(home) then return true end
-  if type(home) == "table" and type(home.y) == "number" then
-    return (me.y or 64) < home.y - 6
-  end
-  return (me.y or 64) < 54
-end
-
-local function isSafelyEscaped(home)
-  if me.nonOverworld or not me.onGround or me.inPit or me.inLava or me.inWater or underNaturalCeiling(home) then
-    return false
-  end
-  if type(home) == "table" and type(home.y) == "number" then
-    return (me.y or 0) >= home.y - 3
-  end
-  return (me.y or 0) >= 58
-end
-
-local function clearStranding(reason)
-  local prev = memory.get("stranding")
-  if type(prev) == "table" and (prev.active or prev.halted or prev.alertSent) then
-    memory.set("stranding", nil)
-    memory.set("assistance_alert", nil)
-    log(string.format("stranding: cleared after verified safe escape at (%d,%d,%d): %s",
-      math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0), tostring(reason or "surface reached")))
-  end
-end
-
-local function haltStranding(st, reason)
-  local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
-  st.active = true
-  st.halted = true
-  st.haltReason = tostring(reason or "no safe recovery plan")
-  st.llmPendingKey = nil
-  st.llmSentTick = nil
-  if not st.alertSent then
-    local msg = string.format(
-      "Stranded underground at (%d, %d, %d) after %d failed recovery attempts (%s). Pausing futile loops while keeping safety active.",
-      bx, by, bz, st.totalFailures, st.haltReason:sub(1, 120)
-    )
-    st.alertSent = true
-    st.alertMessage = msg
-    memory.set("assistance_alert", {
-      active = true,
-      tick = tick,
-      x = bx, y = by, z = bz,
-      totalFailures = st.totalFailures,
-      reason = st.haltReason,
-      message = msg,
-      attempts = st.attempts
-    })
-    log("ASSISTANCE NEEDED: " .. msg)
-    if #(players or {}) > 0 then
-      say(msg)
-    end
-  end
-  saveStranding(st)
-end
-
-local function checkStrandingProgress(home)
-  local st = getStranding()
-  if not st.active and not st.halted and not st.alertSent then
-    return st
-  end
-  -- If a newer recovery code version was deployed after an earlier build halted, grant one fresh
-  -- recovery pass without clearing alerts on ordinary restarts of the same version (#129, #133).
-  if st.halted and (st.version or 1) < RECOVERY_CODE_VERSION then
-    st.halted = false
-    st.haltReason = nil
-    st.escapeAttempts = 0
-    st.llmEscalations = 0
-    st.lastLlmAdvice = nil
-    st.totalFailures = math.min(st.totalFailures or 0, 1)
-    st.lastProgressTick = tick
+-- Persistent stranding / recovery tracking (#129, #130, #131, #133) from stranding_recovery.lua
+local RECOVERY_ACTIONS = _WF.stranding.RECOVERY_ACTIONS
+local RECOVERY_MAX_ESCAPE_ATTEMPTS = _WF.stranding.RECOVERY_MAX_ESCAPE_ATTEMPTS
+local RECOVERY_MAX_LLM_ESCALATIONS = _WF.stranding.RECOVERY_MAX_LLM_ESCALATIONS
+local RECOVERY_MAX_TOTAL_FAILURES = _WF.stranding.RECOVERY_MAX_TOTAL_FAILURES
+local RECOVERY_NO_PROGRESS_TICKS = _WF.stranding.RECOVERY_NO_PROGRESS_TICKS
+local RECOVERY_LLM_TIMEOUT_TICKS = _WF.stranding.RECOVERY_LLM_TIMEOUT_TICKS
+local RECOVERY_CODE_VERSION = _WF.stranding.RECOVERY_CODE_VERSION
+local srMod = _WF.stranding.init({
+  getIdleCfg = getIdleCfg,
+  resetTimers = function(includeSleep)
     undergroundEscapeCooldownTick = -999
     undergroundEscapeLastFailTick = -999
     undergroundEscapeWaitTicks = 100
-    saveStranding(st)
-    log(string.format("stranding: upgraded recovery logic to v%d — retrying safe survival escape", RECOVERY_CODE_VERSION))
+    if includeSleep then sleepRetryTick = -999 end
   end
-  -- Rebase tick-relative fields after a server restart while preserving failure/halt/alert state (#129).
-  if type(st.savedTick) == "number" and tick < st.savedTick then
-    st.llmPendingKey = nil
-    st.llmSentTick = nil
-    st.lastProgressTick = tick
-    st.lastFailureTick = tick
-    st.startTick = tick
-    undergroundEscapeCooldownTick = -999
-    undergroundEscapeLastFailTick = -999
-    undergroundEscapeWaitTicks = 100
-    sleepRetryTick = -999
-    saveStranding(st)
-  end
-  if isSafelyEscaped(home) then
-    clearStranding("grounded at safe elevation")
-    return getStranding()
-  end
-  local by = math.floor(me.y or 0)
-  if me.onGround and type(st.bestY) == "number" and by >= st.bestY + 3 then
-    st.bestY = by
-    st.lastProgressTick = tick
-    st.totalFailures = 0
-    st.escapeAttempts = 0
-    st.llmEscalations = 0
-    st.lastLlmAdvice = nil
-    saveStranding(st)
-    log(string.format("stranding: grounded climb progress to Y=%d — refreshing recovery budget", by))
-  end
-  return st
-end
-
-local function recordStrandingFailure(strategy, reason)
-  local cfg = getIdleCfg()
-  local st = checkStrandingProgress(cfg.home)
-  local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
-  if not st.active then
-    st.active = true
-    st.startTick = tick
-    st.lastProgressTick = tick
-    st.bestY = by
-    st.anchorX, st.anchorY, st.anchorZ = bx, by, bz
-  end
-  st.totalFailures = (st.totalFailures or 0) + 1
-  st.lastFailureTick = tick
-  local entry = string.format("%s@%d,%d,%d:%s",
-    tostring(strategy or "unknown"), bx, by, bz, tostring(reason or "failed"):sub(1, 70))
-  st.attempts[#st.attempts + 1] = entry
-  while #st.attempts > 8 do table.remove(st.attempts, 1) end
-  if strategy == "tkUndergroundEscape" or strategy == "escape_underground" then
-    st.escapeAttempts = (st.escapeAttempts or 0) + 1
-  end
-  saveStranding(st)
-  return st
-end
-
-local function pickRecoveryScaffold()
-  for _, item in ipairs({ "cobbled_deepslate", "cobblestone", "dirt", "spruce_planks", "oak_planks", "birch_planks", "dark_oak_planks" }) do
-    if bot.count(item) > 0 then return item end
-  end
-  return nil
-end
-
-local function buildRecoveryContext(st, home)
-  local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
-  local lines = {}
-  lines[#lines + 1] = string.format(
-    "Position: (%d, %d, %d) onGround=%s inPit=%s health=%d inLava=%s nearLava=%s inWater=%s.",
-    bx, by, bz, tostring(me.onGround), tostring(me.inPit), math.floor(me.health or 20),
-    tostring(me.inLava), tostring(me.nearLava), tostring(me.inWater)
-  )
-  if type(home) == "table" and home.x and home.y and home.z then
-    lines[#lines + 1] = string.format("Base home: (%d, %d, %d) (deltaY=%+d).", home.x, home.y, home.z, home.y - by)
-  end
-  local plan = memory.get("basePlan") or {}
-  if type(plan.mineSign) == "table" and #plan.mineSign == 3 then
-    lines[#lines + 1] = string.format("Signed mine entrance: (%d, %d, %d).", plan.mineSign[1], plan.mineSign[2], plan.mineSign[3])
-  end
-  local route = plan.mineSteps or {}
-  if #route > 0 then
-    local nearP, nearD = nil, math.huge
-    for _, p in ipairs(route) do
-      local d = (p[1] - bx)^2 + (p[2] - by)^2 + (p[3] - bz)^2
-      if d < nearD then nearD, nearP = d, p end
-    end
-    if nearP then
-      lines[#lines + 1] = string.format(
-        "Nearest mineSteps node: (%d, %d, %d) (dist=%.1f, dy=%+d).",
-        nearP[1], nearP[2], nearP[3], math.sqrt(nearD), nearP[2] - by
-      )
-    end
-  end
-  local function blk(dx, dy, dz)
-    if type(blocks.world_name) == "function" then
-      local n = blocks.world_name(bx + dx, by + dy, bz + dz)
-      if n then return n end
-    end
-    if type(blocks.name) == "function" then
-      local n = blocks.name(dx, dy, dz)
-      if n then return n end
-    end
-    return "?"
-  end
-  lines[#lines + 1] = string.format(
-    "Local blocks: floor=%s feet=%s head=%s above=%s | E=(%s/%s) W=(%s/%s) S=(%s/%s) N=(%s/%s).",
-    blk(0,-1,0), blk(0,0,0), blk(0,1,0), blk(0,2,0),
-    blk(1,0,0), blk(1,1,0), blk(-1,0,0), blk(-1,1,0),
-    blk(0,0,1), blk(0,1,1), blk(0,0,-1), blk(0,1,-1)
-  )
-  local picks = bot.count("diamond_pickaxe") + bot.count("iron_pickaxe") + bot.count("stone_pickaxe") + bot.count("wooden_pickaxe")
-  local scaff = bot.count("cobbled_deepslate") + bot.count("cobblestone") + bot.count("dirt") + bot.count("*_planks")
-  lines[#lines + 1] = string.format(
-    "Carried supplies: pickaxes=%d scaffold_blocks=%d torches=%d food=%d.",
-    picks, scaff, bot.count("torch"), bot.count("bread") + bot.count("cooked_beef") + bot.count("cooked_porkchop")
-  )
-  lines[#lines + 1] = string.format(
-    "Stranding history: totalFailures=%d escapeAttempts=%d llmEscalations=%d bestY=%s. Recent attempts: %s.",
-    st.totalFailures or 0, st.escapeAttempts or 0, st.llmEscalations or 0, tostring(st.bestY),
-    (#st.attempts > 0) and table.concat(st.attempts, " | ") or "none"
-  )
-  lines[#lines + 1] = "Safety rules (#109): survival only; never damage player buildings, yard, signed mine ramps, or dig into fluids. Choose request_help if no safe survival route or supplies remain."
-  return table.concat(lines, " ")
-end
-
-local function escalateRecoveryLlm(st, home)
-  if type(pilotGoal) ~= "function" then
-    return false
-  end
-  local key = "agent:recovery:" .. tostring(tick)
-  local goal = "Safely escape underground stranding back to the signed mine route or surface in survival mode, or request_help if no safe plan exists."
-  local ctx = buildRecoveryContext(st, home)
-  local ok = pilotGoal(key, goal, ctx, RECOVERY_ACTIONS, "")
-  if ok then
-    st.llmPendingKey = key
-    st.llmSentTick = tick
-    st.llmEscalations = (st.llmEscalations or 0) + 1
-    saveStranding(st)
-    log(string.format("stranding: escalated to LLM recovery #%d (%s)", st.llmEscalations, key))
-    return true
-  end
-  return false
-end
+})
+local getStranding = srMod.getStranding
+local saveStranding = srMod.saveStranding
+local underNaturalCeiling = srMod.underNaturalCeiling
+local isUnderground = srMod.isUnderground
+local isSafelyEscaped = srMod.isSafelyEscaped
+local clearStranding = srMod.clearStranding
+local haltStranding = srMod.haltStranding
+local checkStrandingProgress = srMod.checkStrandingProgress
+local recordStrandingFailure = srMod.recordStrandingFailure
+local pickRecoveryScaffold = srMod.pickRecoveryScaffold
+local buildRecoveryContext = srMod.buildRecoveryContext
+local escalateRecoveryLlm = srMod.escalateRecoveryLlm
 
 local function freeForIdle()
   -- Saved chat context can outlive the corresponding model request.
@@ -2311,131 +1543,6 @@ local function findPendingTurn(turnKey)
   return nil
 end
 
-local function defaultPartyRole()
-  local pid = getPersona().id
-  if pid == "gruff_protector" or pid == "yandere" then return "vanguard"
-  elseif pid == "golden_retriever" or pid == "dandere" or pid == "comic_relief" then return "scout"
-  elseif pid == "gentle_giant" or pid == "kuudere" or pid == "tsundere" then return "quartermaster"
-  else return "buddy" end
-end
-
--- Fast VR-friendly voice aliases: instant (<50ms) dispatch for short tactical callouts without waiting on the LLM.
-local function tryQuickVrCommand(sender, text, recipient)
-  local s = tostring(text or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-  if s == "" or #s > 36 then return false end
-  local dn = tostring(me.displayName or me.name or ""):lower()
-  if dn ~= "" then
-    s = s:gsub("^hey%s+", ""):gsub("^ok%s+", ""):gsub("^okay%s+", "")
-    if s:sub(1, #dn + 1) == dn .. " " then
-      s = s:sub(#dn + 2):gsub("^%s+", "")
-    end
-  end
-  s = s:gsub("^please%s+", ""):gsub("%s+please$", "")
-
-  if s == "stop" or s == "stay" or s == "wait" or s == "hold" or s == "hold on" or s == "freeze" then
-    idleTaskActive = false
-    humanRequestedTask = false
-    tourState = nil
-    bot.stop()
-    say("Stopping right here.")
-    return true
-  elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "show me what you built" or s == "tour base" then
-    return startGuidedTour(sender, recipient or "", "")
-  elseif s == "let's explore" or s == "lets explore" or s == "explore together" then
-    local role = defaultPartyRole()
-    idleTaskActive = false
-    humanRequestedTask = true
-    memory.set("party", { leader = sender, role = role, goal = "explore", ore = "" })
-    bot.join_party(sender, role, "explore", "")
-    say("Let's explore! I'll scout ahead and watch your back.")
-    return true
-  elseif (s == "next" or s == "next stop") and tourState and tourState.active then
-    tourState.idx = tourState.idx + 1
-    if tourState.idx <= #tourState.stops then
-      tourState.phase = "start_stop"
-      tourState.phaseTick = tick
-      tourSpeak(tourState.recipient or recipient or "", "Heading to the next stop: " .. tourState.stops[tourState.idx].name .. ".")
-    else
-      tourSpeak(tourState.recipient or recipient or "", "That was the last stop on the tour!")
-      tourState = nil
-    end
-    return true
-  elseif (s == "stop tour" or s == "end tour") and tourState and tourState.active then
-    stopGuidedTour(false)
-    return true
-  elseif s == "here" or s == "come" or s == "come here" or s == "to me" or s == "over here" then
-    local p = findPlayer(sender)
-    if p then
-      idleTaskActive = false
-      humanRequestedTask = true
-      bot.goto_pos(p.x, p.y, p.z, 2.0)
-      say("On my way.")
-      return true
-    end
-  elseif s == "follow" or s == "follow me" or s == "with me" or s == "join party" or s == "party up" then
-    local role = defaultPartyRole()
-    idleTaskActive = false
-    humanRequestedTask = true
-    memory.set("party", { leader = sender, role = role, goal = "escort", ore = "" })
-    bot.join_party(sender, role, "escort", "")
-    say("Right behind you as your " .. role .. ".")
-    return true
-  elseif s == "leave party" or s == "dismiss" or s == "go home" or s == "at ease" then
-    idleTaskActive = false
-    humanRequestedTask = false
-    memory.set("party", nil)
-    bot.leave_party()
-    say("Leaving party—back to base.")
-    return true
-  elseif s == "watch my back" or s == "guard me" or s == "bodyguard" or s == "defend me" or s == "protect me" then
-    idleTaskActive = false
-    humanRequestedTask = true
-    memory.set("party", { leader = sender, role = "vanguard", goal = "escort", ore = "" })
-    bot.join_party(sender, "vanguard", "escort", "")
-    say("Got your back.")
-    return true
-  elseif s == "dig" or s == "dig that" or s == "mine that" or s == "break that" then
-    idleTaskActive = false
-    humanRequestedTask = true
-    if bot.party_point(sender, "dig", "") then
-      local savedParty = memory.get("party")
-      if type(savedParty) == "table" and savedParty.leader then
-        bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
-      end
-      say("Mining that block.")
-    else
-      say("Point at a block and say that again.")
-    end
-    return true
-  elseif s == "torch" or s == "torch that" or s == "torch there" or s == "light that" or s == "light there" then
-    idleTaskActive = false
-    humanRequestedTask = true
-    if bot.party_point(sender, "torch", "") then
-      local savedParty = memory.get("party")
-      if type(savedParty) == "table" and savedParty.leader then
-        bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
-      end
-      say("Placing a torch there.")
-    else
-      say("Point at a block and say that again.")
-    end
-    return true
-  elseif s == "light base" or s == "light up base" or s == "torch base" then
-    idleTaskActive = false
-    humanRequestedTask = true
-    bot.light_base(14)
-    say("Lighting dark spots around base.")
-    return true
-  elseif s == "tidy base" or s == "fill holes" then
-    idleTaskActive = false
-    humanRequestedTask = true
-    bot.tidy_base(16)
-    say("Filling stray holes around base.")
-    return true
-  end
-  return false
-end
-
 function on_chat(senderId, sender, text, key, recipient, actor)
   local auth = ownership.authority()
   if auth == "none" then
@@ -2617,8 +1724,8 @@ function on_agent_action(turnKey, choice, args)
   if idleTaskActive and choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" then
     idleTaskActive = false
   end
-  if choice ~= "give_tour" and tourState and tourState.active then
-    tourState = nil
+  if choice ~= "give_tour" and isTourActive() then
+    clearTour()
   end
   if choice ~= "stay" and choice ~= "cancel_all" and choice ~= "relax_idle" and choice ~= "set_persona" and choice ~= "set_idle_mood" and choice ~= "give_tour" and choice ~= "choose_name" and choice ~= "set_name" and choice ~= "grant_access" and choice ~= "revoke_access" then
     humanRequestedTask = true
@@ -3294,100 +2401,8 @@ function on_agent_reply(turnKey, replyObj)
   end
 end
 
-local function normalizeGoalIdentity(projectText)
-  local low = tostring(projectText or ""):lower()
-  if low == "" then return "" end
-  local explicit = low:match("build:([%w_]+)")
-  if explicit and explicit ~= "" then return "build:" .. explicit end
-  local explicitGoal = low:match("goal:([%w_]+)")
-  if explicitGoal and explicitGoal ~= "" then return "goal:" .. explicitGoal end
-  local goalClause = low:gsub("next%s*step:.*", ""):gsub("next:.*", ""):gsub("verify:.*", "")
-  local noLoc = goalClause:gsub("at%s+the%s+[%w_%s]-plaza", ""):gsub("near%s+the%s+[%w_]+", ""):gsub("by%s+the%s+[%w_]+", ""):gsub("at%s+[%w_]+%s+site", "")
-  for _, kind in ipairs({
-    "monument", "pyramid", "hanging_garden", "watchtower", "fishing_pier",
-    "stone_storage_hall", "large_house", "enchanting_building", "nether_portal",
-    "pasture", "farm_9x9"
-  }) do
-    if noLoc:find(kind, 1, true) or noLoc:find(kind:gsub("_", " "), 1, true) then
-      return "build:" .. kind
-    end
-  end
-  if low:find("light", 1, true) or low:find("lit", 1, true) or
-      (low:find("torch", 1, true) and (low:find("route", 1, true) or low:find("path", 1, true) or low:find("night", 1, true) or low:find("base", 1, true))) then
-    return "goal:light_routes"
-  end
-  if low:find("tidy", 1, true) or low:find("pit", 1, true) or low:find("trench", 1, true) or low:find("hole", 1, true) then
-    return "goal:tidy_base"
-  end
-  if low:find("copper_block", 1, true) or low:find("copper block", 1, true) then
-    return "goal:copper_blocks"
-  end
-  if low:find("gold_block", 1, true) or low:find("gold block", 1, true) then
-    return "goal:gold_blocks"
-  end
-  if low:find("bread", 1, true) then
-    return "goal:shared_bread"
-  end
-  if low:find("crop", 1, true) or low:find("wheat", 1, true) or low:find("harvest", 1, true) then
-    return "goal:crops_harvest"
-  end
-  if low:find("animal", 1, true) or low:find("livestock", 1, true) or low:find("breed", 1, true) or low:find("wool", 1, true) then
-    return "goal:livestock"
-  end
-  if low:find("village", 1, true) and low:find("road", 1, true) then
-    return "goal:village_road"
-  end
-  local head = low:gsub("next%s*step:.*", ""):gsub("next:.*", ""):gsub("verify:.*", ""):gsub("goal:%s*", "")
-  head = head:gsub("%d+", ""):gsub("[^%a_]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-  return "goal:" .. head:sub(1, 48)
-end
-
-local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedChoice, ok, unchanged, message)
-  -- Require explicit, target-matching outcome evidence for the declared goal.
-  -- Ambiguous, preparatory, or unrelated tasks leave the goal in progress (false).
-  if not ok or unchanged then return false end
-  if not goalId or goalId == "" then return false end
-  if kind == "tkSmelt" or finishedChoice == "rest" then return false end
-  if finishedChoice == "build_design" and kind == "tkBuild" then return true end
-  local msg = tostring(message or "")
-  local lowMsg = msg:lower()
-  if goalId:sub(1, 6) == "build:" then
-    local want = goalId:sub(7)
-    if kind == "tkBuild" and lowMsg:find("finished building the " .. want, 1, true) then
-      return true
-    end
-    if kind == "tkPlaceSign" and lowMsg:find("placed plaque sign", 1, true) and
-        ((memory.get("base_milestones") or {})[want] == true) then
-      return true
-    end
-    if want == "farm_9x9" and kind == "tkBuildRoad" and msg:find("^Verified 9x9 farm at ") then
-      return true
-    end
-    return false
-  elseif goalId == "goal:light_routes" then
-    local placed = tonumber(msg:match("Verified (%d+)/%d+ torch placements"))
-    return kind == "tkLightBase" and placed ~= nil and placed > 0
-  elseif goalId == "goal:tidy_base" then
-    local fills = tonumber(msg:match("Verified (%d+) bank fill"))
-    return kind == "tkTidyBase" and fills ~= nil and fills > 0
-  elseif goalId == "goal:copper_blocks" then
-    return kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("copper_block", 1, true) ~= nil
-  elseif goalId == "goal:gold_blocks" then
-    return kind == "tkCraft" and lowMsg:find("crafted", 1, true) ~= nil and lowMsg:find("gold_block", 1, true) ~= nil
-  elseif goalId == "goal:shared_bread" then
-    -- Shared bread is verified strictly by actual shared chest bread readback increase in startIdleDecision.
-    return false
-  elseif goalId == "goal:crops_harvest" then
-    local harv = tonumber(msg:match("Harvested (%d+)"))
-    return kind == "tkTendCrops" and harv ~= nil and harv > 0
-  elseif goalId == "goal:livestock" then
-    return kind == "tkTendLivestock" and (lowMsg:find("bred", 1, true) ~= nil or lowMsg:find("sheared", 1, true) ~= nil)
-  elseif goalId == "goal:village_road" then
-    return kind == "tkBuildRoad" and lowMsg:find("road", 1, true) ~= nil
-  end
-  -- Unrecognized or custom goal without explicit outcome verifier: stay in progress rather than falsely completing.
-  return false
-end
+local normalizeGoalIdentity = _WF.goalVerify.normalizeGoalIdentity
+local goalMatchesVerifiedOutcome = _WF.goalVerify.goalMatchesVerifiedOutcome
 
 function on_goal(key, choice, args, reason)
   if type(key) == "string" and key:sub(1, 15) == "agent:recovery:" then
@@ -4308,7 +3323,7 @@ function on_query(id, reply)
   end
   local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
-  if idle and (not (tourState and tourState.active)) and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and not me.sleepBackoff and (tick - sleepRetryTick >= 400) then
+  if idle and (not isTourActive()) and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and not me.sleepBackoff and (tick - sleepRetryTick >= 400) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
     local stSleep = getStranding()
@@ -4376,7 +3391,7 @@ function update()
   end
 
   -- Step active Guided VR Tour (leads guest stop-by-stop and waits for them at each landmark).
-  if tourState and tourState.active then
+  if isTourActive() then
     if stepGuidedTour() then
       return
     end
@@ -4387,7 +3402,7 @@ function update()
   if (tick % 20 == 0) and type(pollVrWelcome) == "function" then
     local safeGreet = (not (active and curTask.kind == "tkCombat")) and (not nearbyThreat())
       and (not me.inLava) and (not me.inFire) and ((me.health or 20) >= 12)
-      and (not (tourState and tourState.active)) and (tick - (idleLastHumanChatTick or -999) >= 200)
+      and (not isTourActive()) and (tick - (idleLastHumanChatTick or -999) >= 200)
     local msg = pollVrWelcome(safeGreet)
     if type(msg) == "string" and msg ~= "" then say(msg) end
   end

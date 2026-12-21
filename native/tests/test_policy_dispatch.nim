@@ -2,7 +2,8 @@
 
 import
   std/[os, strutils],
-  ../lua53
+  ../lua53,
+  ./lua_test_helper
 
 const HarnessLua = """
 local recorded = {}
@@ -252,9 +253,8 @@ proc main() =
 
   let harnessErr = L.load(HarnessLua, "harness")
   doAssert harnessErr == "", "harness failed: " & harnessErr
-  let policyPath = currentSourcePath().parentDir().parentDir() / "lua" / "policy.lua"
-  let policySrc = readFile(policyPath)
-  let policyErr = L.load(policySrc & """
+  let luaDir = currentSourcePath().parentDir().parentDir() / "lua"
+  let policyErr = L.loadPolicyBundle(luaDir, """
 
 bot.queued = function() return {} end
 itemId = function() return nil end
@@ -821,8 +821,8 @@ end
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns
-""", "policy.lua")
-  doAssert policyErr == "", "policy.lua load failed: " & policyErr
+""")
+  doAssert policyErr == "", "policy bundle load failed: " & policyErr
   let convPrompt = readFile(currentSourcePath().parentDir().parentDir() / "prompts" / "conversation.md")
   doAssert "Never claim you crouched" in convPrompt
   doAssert "Early-game survival basics:" in convPrompt

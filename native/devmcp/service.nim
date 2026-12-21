@@ -324,7 +324,7 @@ proc mcpServer(): McpServer =
       @[("trace", text)], @["worldId", "generation", "trace"]),
     ("replay_message", "Replay the original human_chat event after fixing its capability/interpretation.",
       @[("owner", text), ("eventId", integer)], @["worldId", "generation", "owner", "eventId"]),
-    ("deploy_lua", "Stage one complete four-file bundle transactionally through reload coordination. Requires writer lease.",
+    ("deploy_lua", "Stage one complete multi-file Lua bundle transactionally through reload coordination. Requires writer lease.",
       @[("owner", text), ("bundle", objectValue)], @["worldId", "generation", "owner", "bundle"]),
     ("request_reload", "Request coordinated native or Lua reload; poll reload_status. Requires writer lease.",
       @[("owner", text), ("kind", reloadKind)], @["worldId", "generation", "owner", "kind"])

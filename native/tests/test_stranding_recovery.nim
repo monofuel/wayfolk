@@ -2,7 +2,8 @@
 
 import
   std/[os],
-  ../lua53
+  ../lua53,
+  ./lua_test_helper
 
 const HarnessLua = """
 local recorded = {}
@@ -243,9 +244,9 @@ proc main() =
   L.openlibs()
   let harnessErr = L.load(HarnessLua, "harness")
   doAssert harnessErr == "", "harness failed: " & harnessErr
-  let policyPath = currentSourcePath().parentDir().parentDir() / "lua" / "policy.lua"
-  let policyErr = L.load(readFile(policyPath), "policy.lua")
-  doAssert policyErr == "", "policy.lua load failed: " & policyErr
+  let luaDir = currentSourcePath().parentDir().parentDir() / "lua"
+  let policyErr = L.loadPolicyBundle(luaDir)
+  doAssert policyErr == "", "Lua policy bundle load failed: " & policyErr
   let verifyErr = L.load(VerifyLua, "verify_stranding")
   doAssert verifyErr == "", "stranding recovery verify failed: " & verifyErr
   echo "PASS stranding_recovery (#129-#134 Softmax & Snowhaven underground replays)"

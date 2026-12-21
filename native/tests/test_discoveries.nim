@@ -1,10 +1,11 @@
 ## Unit + Lua policy tests for #128 scenic discovery journal, build recap, and VR co-op tour.
 
 import
-  std/[json, options, strutils],
+  std/[json, options, os, strutils],
   ../bot/types,
   ../lua53,
-  ../observations/discoveries
+  ../observations/discoveries,
+  ./lua_test_helper
 
 block discoveryDetectionAndDedup:
   let home = some((0, 64, 0))
@@ -200,7 +201,7 @@ block vrWelcomeCatchupAndSightseeing:
   doAssert "scenic waterfront" in nearWater.get(){"commentary"}.getStr
 
 block luaPolicyTourPacingCombatAndNoHomeYank:
-  let policySrc = readFile("native/lua/policy.lua")
+  let luaDir = currentSourcePath().parentDir().parentDir() / "lua"
   let L = newstate()
   doAssert L != nil
   L.openlibs()
@@ -542,7 +543,7 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     update()
     assert(#_said == preSightCount + 1, "already-commented landmark must NOT repeat during same co-op walk")
   """
-  let checkErr = L.load(policySrc & "\n" & checks, "policy_discoveries_checks")
+  let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
 
 echo "PASS discoveries (#128 scenic journal, privacy, tour pacing, zombie defense, no home-leash yank)"

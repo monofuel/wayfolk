@@ -1,0 +1,433 @@
+-- Guided VR tours, landmark persistence, sightseeing commentary, and quick VR voice commands.
+-- Loaded into each fresh sandboxed Lua state before policy.lua.
+
+_WF = _WF or {}
+
+local function getLandmarks()
+  local list = memory.get("built_landmarks")
+  if type(list) ~= "table" then return {} end
+  return list
+end
+
+local function saveLandmark(entry)
+  local list = getLandmarks()
+  local replaced = false
+  for i, item in ipairs(list) do
+    if type(item) == "table" and item.name == entry.name then
+      list[i] = entry
+      replaced = true
+      break
+    end
+  end
+  if not replaced then
+    list[#list + 1] = entry
+  end
+  while #list > 12 do table.remove(list, 1) end
+  memory.set("built_landmarks", list)
+end
+
+local function splitSignLines(raw)
+  local out = { "", "", "", "" }
+  local idx = 1
+  for part in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
+    if idx <= 4 then
+      out[idx] = part:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 28)
+      idx = idx + 1
+    end
+  end
+  return out
+end
+
+local function defaultPartyRole()
+  local pid = _WF.catalog.getPersona().id
+  if pid == "gruff_protector" or pid == "yandere" then return "vanguard"
+  elseif pid == "golden_retriever" or pid == "dandere" or pid == "comic_relief" then return "scout"
+  elseif pid == "gentle_giant" or pid == "kuudere" or pid == "tsundere" then return "quartermaster"
+  else return "buddy" end
+end
+
+local function initVrSocial(deps)
+  local tourState = nil
+  local sightState = { lastSightTick = -999, sightSeen = {} }
+  local personaPromptBlock = _WF.catalog.personaPromptBlock
+
+  local function isTourActive()
+    return tourState ~= nil and tourState.active == true
+  end
+
+  local function clearTour()
+    tourState = nil
+  end
+
+  local function tourSpeak(recipient, text)
+    if recipient and recipient ~= "" then
+      local name = me.displayName or me.name
+      local hint = string.format(
+        "You are %s giving a fun walking tour of your builds in Minecraft to a friend in VR.%s Say the tour line below naturally in one or two crisp spoken sentences (keep the landmark name and plaque wording intact, no robotic formatting).",
+        name, personaPromptBlock()
+      )
+      reply(hint, "Tour line to speak aloud: " .. text, true, false, "", nil, recipient)
+    else
+      say(text)
+    end
+  end
+
+  local function maybeCommentNearbySight(curKind, rec, skipStop)
+    if type(nearbySightseeing) ~= "function" or tick - sightState.lastSightTick < 160 then return end
+    if curKind == "tkCombat" or deps.nearbyThreat() or me.inLava or me.inFire then return end
+    local spot = nearbySightseeing(sightState.sightSeen, 12.0)
+    if type(spot) ~= "table" or not spot.key or type(spot.commentary) ~= "string" or spot.commentary == "" then return end
+    if skipStop and skipStop.x == spot.x and skipStop.y == spot.y and skipStop.z == spot.z then return end
+    sightState.sightSeen[spot.key] = true
+    sightState.lastSightTick = tick
+    if rec ~= nil then tourSpeak(rec, spot.commentary) else say(spot.commentary) end
+  end
+
+  local function startGuidedTour(guestName, recipient, query)
+    local stops = (type(planTourStops) == "function") and planTourStops(tostring(query or "")) or {}
+    if #stops == 0 then
+      for _, lm in ipairs(getLandmarks()) do
+        if type(lm) == "table" and lm.x and lm.y and lm.z then
+          stops[#stops + 1] = {
+            name = lm.name or lm.kind or "Landmark",
+            x = lm.x, y = lm.y, z = lm.z,
+            sign = lm.sign, plaque = lm.plaque,
+            blurb = lm.blurb or ("Here's " .. tostring(lm.name or lm.kind or "this build") .. "!")
+          }
+        end
+      end
+    end
+    if #stops == 0 then
+      local cfg = deps.getIdleCfg()
+      local hx = (type(cfg.home) == "table" and cfg.home.x) or math.floor(me.x or 0)
+      local hy = (type(cfg.home) == "table" and cfg.home.y) or math.floor(me.y or 71)
+      local hz = (type(cfg.home) == "table" and cfg.home.z) or math.floor(me.z or 0)
+      stops[1] = {
+        name = "Base Courtyard", x = hx, y = hy, z = hz,
+        blurb = "Here's our main base courtyard—I haven't logged any new builds or scenic discoveries yet, so let's explore or build something wild!"
+      }
+    end
+    deps.setTaskFlags(false, false)
+    local lastSp = deps.getLastSpeaker()
+    local rec = (recipient and recipient ~= "") and recipient or (lastSp and lastSp.recipient) or ""
+    tourState = {
+      active = true, guest = guestName, recipient = rec, stops = stops, idx = 1,
+      phase = "start_stop", phaseTick = tick, lastNudgeTick = tick, walkRetries = 0,
+      paceWalkedBack = false, lastDefendTick = -999
+    }
+    local first = stops[1]
+    tourSpeak(rec, "Follow me! I'll show you " .. (#stops == 1 and first.name or (tostring(#stops) .. " stops, starting with " .. first.name)) .. ".")
+    return true
+  end
+
+  local function stopGuidedTour(quiet)
+    if tourState and tourState.active then
+      local rec = tourState.recipient or ""
+      tourState = nil
+      bot.stop()
+      if not quiet then tourSpeak(rec, "Wrapping up the tour here.") end
+    end
+  end
+
+  local function stepGuidedTour()
+    if not tourState or not tourState.active then return false end
+    local rec = tourState.recipient or ""
+    local stop = tourState.stops[tourState.idx]
+    if not stop then
+      tourSpeak(rec, "And that wraps up the tour! Hope you like what I put together.")
+      tourState = nil
+      return false
+    end
+    local tx = (stop.sign and stop.sign.x) or stop.x
+    local ty = (stop.sign and stop.sign.y) or stop.y
+    local tz = (stop.sign and stop.sign.z) or stop.z
+    local guest = deps.findPlayer(tourState.guest)
+    local curTask = bot.task()
+    local curKind = curTask and curTask.kind or "tkNone"
+    local busy = curTask and curTask.active and curKind ~= "tkNone"
+
+    -- Defend against reachable zombies along the tour without dropping the tour or tick-spamming bot.defend().
+    if curKind == "tkCombat" and busy then
+      return true
+    end
+    if deps.getWorldDifficulty() ~= "peaceful" and deps.nearbyThreat() and type(bot.defend) == "function" then
+      if tick - (tourState.lastDefendTick or -999) >= 60 then
+        tourState.lastDefendTick = tick
+        bot.defend()
+        tourState.phase = "start_stop"
+        tourState.phaseTick = tick
+      end
+      return true
+    end
+
+    if tourState.phase == "start_stop" then
+      bot.goto_pos(tx, ty, tz, 3.0)
+      tourState.phase = "walk"
+      tourState.phaseTick = tick
+      tourState.walkRetries = 0
+      return true
+    elseif tourState.phase == "walk" then
+      local dx = (me.x or 0) - tx
+      local dz = (me.z or 0) - tz
+      local dist = math.sqrt(dx * dx + dz * dz)
+      if guest and dist > 6.0 then
+        maybeCommentNearbySight(curKind, rec, stop)
+        local gdx = (guest.x or 0) - (me.x or 0)
+        local gdz = (guest.z or 0) - (me.z or 0)
+        if gdx * gdx + gdz * gdz > 16.0 * 16.0 then
+          if busy then bot.stop() end
+          tourState.phase = "pace_guest"
+          tourState.phaseTick = tick
+          return true
+        end
+      end
+      if dist <= 6.0 then
+        if busy then bot.stop() end
+        tourState.phase = "wait_guest"
+        tourState.phaseTick = tick
+        tourState.lastNudgeTick = tick
+      elseif not busy and tick - tourState.phaseTick >= 20 then
+        if dist <= 10.0 then
+          tourState.phase = "wait_guest"
+          tourState.phaseTick = tick
+          tourState.lastNudgeTick = tick
+        elseif (tourState.walkRetries or 0) < 1 then
+          tourState.walkRetries = (tourState.walkRetries or 0) + 1
+          bot.goto_pos(tx, ty, tz, 4.0)
+          tourState.phaseTick = tick
+        else
+          tourSpeak(rec, "I got blocked trying to reach " .. stop.name .. "—I'll pause the tour here until I'm free.")
+          tourState = nil
+          return false
+        end
+      end
+      return true
+    elseif tourState.phase == "pace_guest" then
+      if guest then
+        lookAt(guest.x, (guest.y or me.y) + 1.62, guest.z)
+        local gdx = (guest.x or 0) - (me.x or 0)
+        local gdz = (guest.z or 0) - (me.z or 0)
+        local gdist = math.sqrt(gdx * gdx + gdz * gdz)
+        if gdist <= 10.0 then
+          if busy then bot.stop() end
+          tourState.paceWalkedBack = false
+          tourState.phase = "start_stop"
+          tourState.phaseTick = tick
+        elseif tick - tourState.phaseTick >= 900 then
+          tourSpeak(rec, "Looks like you got busy—pausing the tour here. Say 'tour' whenever you want to pick back up!")
+          tourState = nil
+          if busy then bot.stop() end
+          return false
+        elseif gdist > 18.0 and (not tourState.paceWalkedBack) and (not busy) and (tick - tourState.phaseTick >= 200) then
+          tourState.paceWalkedBack = true
+          tourState.lastNudgeTick = tick
+          bot.goto_pos(guest.x, guest.y or me.y, guest.z, 6.0)
+          tourSpeak(rec, "Coming back to grab you—we're heading over to " .. stop.name .. ".")
+        elseif tick - tourState.lastNudgeTick >= 300 then
+          tourState.lastNudgeTick = tick
+          tourSpeak(rec, "Waiting up for you—we're heading over to " .. stop.name .. ".")
+        end
+      elseif tick - tourState.phaseTick >= 600 then
+        stopGuidedTour(true)
+        return false
+      end
+      return true
+    elseif tourState.phase == "wait_guest" then
+      if guest then
+        lookAt(guest.x, (guest.y or me.y) + 1.62, guest.z)
+        local gdx = (guest.x or 0) - (me.x or 0)
+        local gdz = (guest.z or 0) - (me.z or 0)
+        local gdist = math.sqrt(gdx * gdx + gdz * gdz)
+        if gdist <= 10.0 then
+          local plaqueNote = ""
+          if type(stop.plaque) == "table" and stop.plaque[1] and stop.plaque[1] ~= "" then
+            local bits = {}
+            for _, line in ipairs(stop.plaque) do
+              if line and line ~= "" then bits[#bits + 1] = line end
+            end
+            if #bits > 0 then
+              plaqueNote = " The plaque reads: " .. table.concat(bits, ", ") .. "."
+            end
+          end
+          tourSpeak(rec, stop.name .. ": " .. stop.blurb .. plaqueNote)
+          if stop.kind and stop.x and stop.y and stop.z then
+            sightState.sightSeen[string.format("%s@%d,%d,%d", tostring(stop.kind), stop.x, stop.y, stop.z)] = true
+          end
+          tourState.phase = "admire"
+          tourState.phaseTick = tick
+        elseif tick - tourState.phaseTick >= 900 then
+          tourSpeak(rec, "Looks like you got busy—wrapping up the tour here. Say 'tour' anytime to continue!")
+          tourState = nil
+          return false
+        elseif gdist > 14.0 and tick - tourState.lastNudgeTick >= 300 then
+          tourState.lastNudgeTick = tick
+          tourSpeak(rec, "Over this way—I'm waiting by " .. stop.name .. ".")
+        end
+      elseif tick - tourState.phaseTick >= 600 then
+        stopGuidedTour(true)
+        return false
+      end
+      return true
+    elseif tourState.phase == "admire" then
+      lookAt(stop.x + 0.5, (stop.y or me.y) + 2.0, stop.z + 0.5)
+      if tick - tourState.phaseTick >= 240 then
+        tourState.idx = tourState.idx + 1
+        if tourState.idx <= #tourState.stops then
+          tourSpeak(rec, "Next up, follow me over to " .. tourState.stops[tourState.idx].name .. ".")
+          tourState.phase = "start_stop"
+          tourState.phaseTick = tick
+        else
+          tourSpeak(rec, "That's everything on the tour! Let me know what you want me to build next.")
+          tourState = nil
+          return false
+        end
+      end
+      return true
+    end
+    return true
+  end
+
+  -- Fast VR-friendly voice aliases: instant (<50ms) dispatch for short tactical callouts without waiting on the LLM.
+  local function tryQuickVrCommand(sender, text, recipient)
+    local s = tostring(text or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" or #s > 36 then return false end
+    local dn = tostring(me.displayName or me.name or ""):lower()
+    if dn ~= "" then
+      s = s:gsub("^hey%s+", ""):gsub("^ok%s+", ""):gsub("^okay%s+", "")
+      if s:sub(1, #dn + 1) == dn .. " " then
+        s = s:sub(#dn + 2):gsub("^%s+", "")
+      end
+    end
+    s = s:gsub("^please%s+", ""):gsub("%s+please$", "")
+
+    if s == "stop" or s == "stay" or s == "wait" or s == "hold" or s == "hold on" or s == "freeze" then
+      deps.setTaskFlags(false, false)
+      tourState = nil
+      bot.stop()
+      say("Stopping right here.")
+      return true
+    elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "show me what you built" or s == "tour base" then
+      return startGuidedTour(sender, recipient or "", "")
+    elseif s == "let's explore" or s == "lets explore" or s == "explore together" then
+      local role = defaultPartyRole()
+      deps.setTaskFlags(false, true)
+      memory.set("party", { leader = sender, role = role, goal = "explore", ore = "" })
+      bot.join_party(sender, role, "explore", "")
+      say("Let's explore! I'll scout ahead and watch your back.")
+      return true
+    elseif (s == "next" or s == "next stop") and tourState and tourState.active then
+      tourState.idx = tourState.idx + 1
+      if tourState.idx <= #tourState.stops then
+        tourState.phase = "start_stop"
+        tourState.phaseTick = tick
+        tourSpeak(tourState.recipient or recipient or "", "Heading to the next stop: " .. tourState.stops[tourState.idx].name .. ".")
+      else
+        tourSpeak(tourState.recipient or recipient or "", "That was the last stop on the tour!")
+        tourState = nil
+      end
+      return true
+    elseif (s == "stop tour" or s == "end tour") and tourState and tourState.active then
+      stopGuidedTour(false)
+      return true
+    elseif s == "here" or s == "come" or s == "come here" or s == "to me" or s == "over here" then
+      local p = deps.findPlayer(sender)
+      if p then
+        deps.setTaskFlags(false, true)
+        bot.goto_pos(p.x, p.y, p.z, 2.0)
+        say("On my way.")
+        return true
+      end
+    elseif s == "follow" or s == "follow me" or s == "with me" or s == "join party" or s == "party up" then
+      local role = defaultPartyRole()
+      deps.setTaskFlags(false, true)
+      memory.set("party", { leader = sender, role = role, goal = "escort", ore = "" })
+      bot.join_party(sender, role, "escort", "")
+      say("Right behind you as your " .. role .. ".")
+      return true
+    elseif s == "leave party" or s == "dismiss" or s == "go home" or s == "at ease" then
+      deps.setTaskFlags(false, false)
+      memory.set("party", nil)
+      bot.leave_party()
+      say("Leaving party—back to base.")
+      return true
+    elseif s == "watch my back" or s == "guard me" or s == "bodyguard" or s == "defend me" or s == "protect me" then
+      deps.setTaskFlags(false, true)
+      memory.set("party", { leader = sender, role = "vanguard", goal = "escort", ore = "" })
+      bot.join_party(sender, "vanguard", "escort", "")
+      say("Got your back.")
+      return true
+    elseif s == "dig" or s == "dig that" or s == "mine that" or s == "break that" then
+      deps.setTaskFlags(false, true)
+      if bot.party_point(sender, "dig", "") then
+        local savedParty = memory.get("party")
+        if type(savedParty) == "table" and savedParty.leader then
+          bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
+        end
+        say("Mining that block.")
+      else
+        say("Point at a block and say that again.")
+      end
+      return true
+    elseif s == "torch" or s == "torch that" or s == "torch there" or s == "light that" or s == "light there" then
+      deps.setTaskFlags(false, true)
+      if bot.party_point(sender, "torch", "") then
+        local savedParty = memory.get("party")
+        if type(savedParty) == "table" and savedParty.leader then
+          bot.queue({ action = "join_party", leader = savedParty.leader, role = savedParty.role or "buddy", goal = savedParty.goal or "escort", ore = savedParty.ore or "" }, "rejoin party")
+        end
+        say("Placing a torch there.")
+      else
+        say("Point at a block and say that again.")
+      end
+      return true
+    elseif s == "light base" or s == "light up base" or s == "torch base" then
+      deps.setTaskFlags(false, true)
+      bot.light_base(14)
+      say("Lighting dark spots around base.")
+      return true
+    elseif s == "tidy base" or s == "fill holes" then
+      deps.setTaskFlags(false, true)
+      bot.tidy_base(16)
+      say("Filling stray holes around base.")
+      return true
+    end
+    return false
+  end
+
+  creative = {
+    landmarks = getLandmarks,
+    add_landmark = saveLandmark,
+    get_project = function() return memory.get("passion_project") end,
+    set_project = function(p) memory.set("passion_project", p) end,
+    set_mood = function(m)
+      local cfg = deps.getIdleCfg()
+      if m == "chill" or m == "creative" or m == "unhinged" then
+        cfg.mood = m
+        deps.saveIdleCfg(cfg)
+        return true
+      end
+      return false
+    end,
+    start_tour = startGuidedTour,
+    stop_tour = stopGuidedTour
+  }
+
+  return {
+    isTourActive = isTourActive,
+    clearTour = clearTour,
+    tourSpeak = tourSpeak,
+    maybeCommentNearbySight = maybeCommentNearbySight,
+    startGuidedTour = startGuidedTour,
+    stopGuidedTour = stopGuidedTour,
+    stepGuidedTour = stepGuidedTour,
+    tryQuickVrCommand = tryQuickVrCommand
+  }
+end
+
+_WF.vrSocial = {
+  getLandmarks = getLandmarks,
+  saveLandmark = saveLandmark,
+  splitSignLines = splitSignLines,
+  defaultPartyRole = defaultPartyRole,
+  init = initVrSocial
+}

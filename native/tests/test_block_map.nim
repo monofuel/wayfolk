@@ -2,10 +2,11 @@
 ## region omitted-air decoding, bounds/perception validation, and chat build_design.
 
 import
-  std/[json, options, sequtils, strutils, tables],
+  std/[json, options, os, sequtils, strutils, tables],
   chattools, game_actions, lua53, observations,
   bot/types,
-  observations/[arguments, block_map, outcomes, settlement_brief]
+  observations/[arguments, block_map, outcomes, settlement_brief],
+  ./lua_test_helper
 
 block botInAirAndPreservedBlock:
   # When standing in air, @ marks the bot and legend includes "@ bot in air".
@@ -252,7 +253,7 @@ block settlementBriefAndCreativeAgency:
   doAssert L != nil
   defer: L.close()
   L.openlibs()
-  let policySource = readFile("native/lua/policy.lua")
+  let luaDir = currentSourcePath().parentDir().parentDir() / "lua"
   let harness = """
     local store = {}
     memory = {
@@ -452,7 +453,7 @@ block settlementBriefAndCreativeAgency:
     on_task_done("tkMineResource", false, "End of open marked stairs reached.")
     assert((memory.get("idle").failedUntil.stockpile_resources or 0) <= tick + 3600, "stockpile_resources backoff must stay bounded (<=3600)")
   """
-  let checkErr = L.load(policySource & "\n" & checks, "policy_creative_checks")
+  let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
 
 echo "PASS block_map (#136 stacked Y-level ASCII cube, region omitted-air, bounds, chat build_design, #128 agency)"

@@ -121,9 +121,19 @@ let inspection = acceptGameCall("inspect", %*{"worldId":"world-one","generation"
   "read_tool":"inspect_chests","read_arguments":{"item":"wheat"}}, %*{"ok":true,"counts":{"wheat":523}})
 doAssert inspection["structuredContent"]["counts"] == %*{"wheat":523}
 let deployment = %*{"worldId":"world-one","generation":1,"owner":"test",
-  "bundle":{"policy.lua":"-- policy\n"}}
+  "bundle":{
+    "catalog.lua":"-- catalog\n",
+    "vr_social.lua":"-- vr_social\n",
+    "stranding_recovery.lua":"-- stranding_recovery\n",
+    "goal_verify.lua":"-- goal_verify\n",
+    "policy.lua":"-- policy\n"
+  }}
 let accepted = acceptGameCall("deploy_lua", deployment, %*{"ok":true,"request":"reload-2"})
 doAssert accepted["structuredContent"]["request"].getStr == "reload-2"
+let missingSub = deployment.copy()
+missingSub["bundle"].delete("vr_social.lua")
+doAssert call("deploy_lua", missingSub)["error"].getStr == "request_failed"
+doAssert takeRequest() == "", "a bundle missing vr_social.lua reached the game"
 deployment["bundle"].delete("policy.lua")
 doAssert call("deploy_lua", deployment)["error"].getStr == "request_failed"
 doAssert takeRequest() == "", "an incomplete typed bundle reached the game"
