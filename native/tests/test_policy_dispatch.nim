@@ -292,7 +292,7 @@ pilotGoal = function(key, goal, context, offered, actor)
   if calls == 2 then
     assert(context:find("start_project failed", 1, true))
     assert(context:find("light_base changed nothing", 1, true))
-    assert(not offered.harvest_trees)
+    assert(offered.harvest_trees ~= nil and context:find("logs=294", 1, true))
   end
   return true
 end
@@ -826,6 +826,53 @@ do
   end
   assert(findUnfinishedBuild(nil, {}, 100) == nil, "ascii:* entries must be skipped by autonomous unfinished resume")
   bot.unfinished_builds = oldUB2
+
+  -- Thin Reflex Lua (#128): non-emergency needsFill (dirt<4) and optional gear upgrade MUST pass through to LLM as hints
+  -- instead of hijacking into base_upkeep; only true inventory overflow (>=34) auto-stashes!
+  do
+    local oldPilot2, oldUpkeep, oldInv = pilotGoal, bot.base_upkeep, inventory
+    local pilotCalls, upkeepCalls, lastHintCtx, lastOffered = 0, 0, "", nil
+    pilotGoal = function(key, goal, ctx, off)
+      pilotCalls = pilotCalls + 1; lastHintCtx = ctx; lastOffered = off; return true
+    end
+    bot.base_upkeep = function() upkeepCalls = upkeepCalls + 1; return true end
+    memory.set("basePlan", {})
+    memory.set("base_milestones", {})
+    memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 64, z = 0 } })
+    me.x, me.y, me.z = 0, 64, 0
+    inventory = { { item = "oak_planks", count = 32 } }
+    idleDecisionKey = nil
+    idleDecisionSentTick = tick - 500
+    idleLastHumanChatTick = tick - 1300
+    startIdleDecision({ dirt = 64, diamond = 8, oak_log = 48, oak_planks = 96, cobblestone = 64 })
+    assert(pilotCalls == 1 and upkeepCalls == 0, "needsFill and gear upgrade must NOT hijack LLM into base_upkeep")
+    assert(lastHintCtx:find("low dirt on hand", 1, true) and lastHintCtx:find("gear upgrade available", 1, true),
+      "hints must surface low dirt and gear upgrade to LLM: " .. tostring(lastHintCtx))
+    assert(lastOffered and lastOffered.harvest_trees ~= nil, "relaxed Lua gate must still offer harvest_trees to LLM")
+    assert(lastOffered and lastOffered.tend_crops == nil, "missing farmBed must skip tend_crops cleanly")
+    -- Missing farmBed background tkTendCrops sets persistent backoff + honest lastFailure (no tick+1 loop).
+    idleTaskActive = false
+    on_task_done("tkTendCrops", true, "No marked crop bed found. Left scattered plants alone.")
+    local cFarm = getIdleCfg()
+    assert((cFarm.failedUntil.tend_crops or 0) >= tick + 2400, "missing crop bed must back off tend_crops")
+    assert((cFarm.lastFailure or ""):find("build_farm", 1, true), "missing crop bed must surface build_farm hint")
+    -- Persistent LLM selfPlan survives across turns and updates cleanly when the model authors a new plan.
+    on_goal(idleDecisionKey, "breed_animals", { project = "Scout north ridge then build lantern lookout" })
+    local cPlan = getIdleCfg()
+    assert(cPlan.selfPlan == "Scout north ridge then build lantern lookout", "selfPlan must persist from LLM project note")
+    assert(cPlan.activeIntent ~= nil and cPlan.activeIntent ~= "", "activeIntent must persist")
+    idleTaskActive = false; idleDecisionKey = nil; idleDecisionSentTick = tick - 500
+    startIdleDecision({ oak_planks = 32, cobblestone = 32 })
+    assert(lastHintCtx:find("Self-plan: Scout north ridge then build lantern lookout", 1, true),
+      "dynamic idle prompt must surface persistent Self-plan")
+    -- True inventory overflow (>=34 slots) still triggers reflex anti-overflow base_upkeep!
+    inventory = {}
+    for i = 1, 34 do inventory[i] = { item = "cobblestone", count = 64 } end
+    idleTaskActive = false; idleDecisionKey = nil; idleDecisionSentTick = tick - 500
+    startIdleDecision({ cobblestone = 64 })
+    assert(upkeepCalls == 1, "inventory overflow (>=34 slots) must still auto-stash via base_upkeep")
+    pilotGoal, bot.base_upkeep, inventory = oldPilot2, oldUpkeep, oldInv
+  end
 end
 memory.set("idle",nil)
 _TEST_CLEAR()

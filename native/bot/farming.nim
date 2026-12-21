@@ -390,6 +390,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     # A single player seedling is not a shared farm. Keep the small-garden
     # fallback for an explicit request, never for the recurring crop watch.
     if task.farmBed.isNone and (task.farmSilent or task.replyRecipient.len == 0):
+      cancelCropWatch(view.name)
       task.finished = true
       task.message = "No marked crop bed found. Left scattered plants alone."
       return

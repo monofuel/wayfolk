@@ -151,7 +151,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
 
   let scanTop = ay + (if task.buildAdditive: max(6, baseBp.height + 3) else: 6)
   let plots = if task.buildAdditive:
-    @[(0, false, 2), (1, false, 1), (1, false, 0)]
+    @[(0, false, 2), (1, false, 1), (1, false, 0), (1, true, 1), (1, true, 0)]
   else:
     @[(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]
   # Additions can share an edge with masonry. The footprint, roads and door
@@ -264,7 +264,8 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
                 isCropOrFarmBlock(blocks.getOrDefault((wx, gy, wz))):
               apronBad = true
               break
-            for y in originY .. (originY + 3):
+            let apronStartY = if task.buildAdditive: max(originY, gy + 1) else: originY
+            for y in apronStartY .. (apronStartY + 2):
               let b = blocks.getOrDefault((wx, y, wz))
               if (isBuildingBlock(b) and b != "torch") or isTreeTrunk(b) or isHazardFluid(b) or isCropOrFarmBlock(b) or
                   ((not allowFoliage) and isSoftFoliage(b)):

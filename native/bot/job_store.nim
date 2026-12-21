@@ -266,6 +266,15 @@ proc upsertCropWatch*(folk: string, x, y, z: int, nextCheckAt: int64, recipient:
   db.insert(row)
   row.id
 
+proc cancelCropWatch*(folk: string) =
+  ## Stop recurring background crop-tending watch when no marked crop bed exists.
+  if not dbOpen or folk == "": return
+  let now = getTime().toUnix()
+  for row in db.filter(AsyncJobRow, it.folk == folk and it.status == "active" and it.kind == "crop_tend"):
+    row.status = "cancelled"
+    row.updatedAt = now
+    db.update(row)
+
 proc enqueueTask*(folk, summary, payload: string): int =
   ## Append a task JSON command to the actor's persistent SQLite FIFO queue.
   if not dbOpen or folk == "" or payload == "": return 0

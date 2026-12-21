@@ -16,6 +16,8 @@ proc inPlot*(center, p: BlockPos): bool =
 
 proc markedPlot*(blocks: Table[BlockPos,string], near: BlockPos): Option[BlockPos] =
   ## A partially lit rectangle alone is insufficient. Require real tilled soil.
+  ## Prefer a torch-rimmed bed (>= 6 rim torches + >= 12 farmland), falling back to a clearly
+  ## irrigated base farm bed (center water + >= 20 farmland) while ignoring small player gardens.
   var best = 0
   for dx in -2..2:
     for dz in -2..2:
@@ -34,6 +36,20 @@ proc markedPlot*(blocks: Table[BlockPos,string], near: BlockPos): Option[BlockPo
           for j in z-4..z+4:
             if blocks.getOrDefault((i,y-1,j)) == "farmland": inc soil
         if soil >= 12 and soil > best:
+          result = some((x,y,z))
+          best = soil
+  if result.isSome: return
+  for dx in -2..2:
+    for dz in -2..2:
+      let x = near.x+dx
+      let z = near.z+dz
+      for y in near.y-2..near.y+2:
+        if blocks.getOrDefault((x,y-1,z)) != "water": continue
+        var soil = 0
+        for i in x-4..x+4:
+          for j in z-4..z+4:
+            if blocks.getOrDefault((i,y-1,j)) == "farmland": inc soil
+        if soil >= 20 and soil > best:
           result = some((x,y,z))
           best = soil
 

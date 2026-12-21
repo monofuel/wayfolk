@@ -947,12 +947,18 @@ local function startIdleDecision(stock)
   end
   local goalStepsText = (type(cfg.goalSteps) == "table" and #cfg.goalSteps > 0) and table.concat(cfg.goalSteps, ", ") or ""
   local goalStatusNote = (cfg.goalVerified == true) and " (TARGET MET: pick a distinct next project!)" or ""
-  if (cfg.goalId and cfg.goalId ~= "" and cfg.goalId ~= "none") or (cfg.project and cfg.project ~= "" and cfg.project ~= "none") then
-    ctxParts[#ctxParts + 1] = string.format("Goal: %s (verified=%s%s)%s. Plan: %s. Result: %s.",
+  local activePlan = (type(cfg.selfPlan) == "string" and cfg.selfPlan ~= "") and cfg.selfPlan or cfg.project
+  if (cfg.goalId and cfg.goalId ~= "" and cfg.goalId ~= "none") or (activePlan and activePlan ~= "" and activePlan ~= "none") then
+    ctxParts[#ctxParts + 1] = string.format("Goal: %s (verified=%s%s)%s. Self-plan: %s. Result: %s.",
       tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true),
       goalStepsText ~= "" and (", steps=" .. goalStepsText) or "", goalStatusNote,
-      cfg.project or "none", cfg.projectResult or "unverified")
+      activePlan or "none", cfg.projectResult or "unverified")
   end
+  local hints = {}
+  if urgentGearUpgrade then hints[#hints + 1] = "diamond/iron gear upgrade available via base_upkeep" end
+  local needsFill = bot.count("dirt") < 4 and (idleLastStock.dirt or 0) > 16
+  if needsFill then hints[#hints + 1] = "low dirt on hand (base_upkeep can restock)" end
+  if #hints > 0 then ctxParts[#ctxParts + 1] = "Hints: " .. table.concat(hints, "; ") .. "." end
   local context = table.concat(ctxParts, " ")
   if type(settlementBrief) == "function" then
     local brief = settlementBrief(idleLastStock)
@@ -1030,12 +1036,13 @@ local function startIdleDecision(stock)
     and ((me.health or 20) >= 16) and nearVillage and hasTradeStock and (type(bot.trade_villager) == "function")
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
-    if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then blockedUntil = tick + 1 end
     local cd = idleCooldowns[name] or 0
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
-      if name == "tidy_base" then
+      if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then
+        -- No established crop bed yet; let the LLM pick build_farm or another activity cleanly.
+      elseif name == "tidy_base" then
         -- Include supported banks beyond the local block grid.
         -- Read-only breach/enclosure re-audits do not require carrying dirt.
         local home = cfg.home
@@ -1050,14 +1057,12 @@ local function startIdleDecision(stock)
         end
       elseif name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then
         -- An idle supply run must not search for new shafts around the settlement.
-      elseif name == "harvest_trees" and logs >= 32 and planks >= 64 then
-        -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing into unlit wild terrain at night or in thunderstorms
       elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
           or name == "advance_project" or name == "build_building" or name == "build_farm") then
       elseif name == "build_design" and (type(bot.build_ascii) ~= "function"
-          or (not nearHome and not (home and (not isNight) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld) and (me.x-home.x)^2 + (me.z-home.z)^2 <= 96^2))) then
+          or (not nearHome and not ((not isNight) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld)))) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
         -- only pitch a new creative project when no project is already active
       elseif name == "advance_project" and type(activeProj) ~= "table" then
@@ -1107,12 +1112,12 @@ local function startIdleDecision(stock)
   if offeredNonRest == 0 or (isNight and worldDifficulty ~= "peaceful" and not safeAtLitBase) then
     offered.rest = IDLE_ACTIONS.rest
   end
-  -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
+  -- Thin Reflex Lua: only auto-stash on true inventory overflow (>= 34 slots so drops aren't lost).
+  -- Optional dirt restock and gear upgrades are passed to the LLM as hints instead of hijacking its turn.
   local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
   local upkeepLast = cfg.lastRun["base_upkeep"]
-  local inventoryFull = (type(inventory) == "table" and #inventory >= 30)
-  local needsFill = bot.count("dirt") < 4 and (idleLastStock.dirt or 0) > 16
-  if (urgentGearUpgrade or inventoryFull or needsFill) and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
+  local inventoryOverflow = (type(inventory) == "table" and #inventory >= 34)
+  if inventoryOverflow and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local hdx = cfg.home.x - (me.x or cfg.home.x)
       local hdz = cfg.home.z - (me.z or cfg.home.z)
@@ -1124,11 +1129,11 @@ local function startIdleDecision(stock)
         idleLastActivityTick = tick
         bot.goto_pos(me.x + hdx * hop / dist, dist <= 24 and (cfg.home.y or -999) or -999,
           me.z + hdz * hop / dist, 3.0)
-        log("idle: walking back to base home before base_upkeep")
+        log("idle: walking back to base home before overflow base_upkeep")
         return
       end
       if dist <= 16.0 then
-        log("idle: prioritizing base_upkeep for inventory, tools or yard supplies")
+        log("idle: auto-stashing full inventory via base_upkeep")
         dispatchIdleChoice("base_upkeep", {})
         return
       end
@@ -1171,7 +1176,8 @@ local function startIdleDecision(stock)
     return
   end
   if offeredNonRest > 0 and cfg.useLlm ~= false and type(pilotGoal) == "function" then
-    if tick - idleDecisionSentTick < 400 then
+    local minDecisionGap = (cfg.lastFailure and cfg.lastFailure ~= "") and 80 or 200
+    if tick - idleDecisionSentTick < minDecisionGap then
       idleLastActivityTick = tick
       return
     end
@@ -2007,8 +2013,8 @@ function on_goal(key, choice, args, reason)
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
-  scheduleIdleRetry(120)
-  idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 280)
+  scheduleIdleRetry(60)
+  idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 120)
   local diag = type(reason) == "string" and reason or ""
   if diag:sub(1, 8) == "timeout:" then
     log("idle: model timeout (" .. diag:sub(9):gsub("^%s+", "") .. ")")
@@ -2240,6 +2246,14 @@ function on_task_done(kind, ok, message)
       local ms = memory.get("base_milestones") or {}
       ms[bname or "farm_9x9"] = true
       memory.set("base_milestones", ms)
+      if kind == "tkBuildRoad" then
+        local fx, fy, fz = message:match("^Verified 9x9 farm at (-?%d+), ?(-?%d+), ?(-?%d+)")
+        if fx and fy and fz then
+          local bp = memory.get("basePlan") or {}
+          bp.farmBed = { x = tonumber(fx), y = tonumber(fy), z = tonumber(fz) }
+          memory.set("basePlan", bp)
+        end
+      end
     end
   elseif idleTaskActive and not ok and kind == "tkBuild" then
     local msg = message or ""
@@ -2381,6 +2395,19 @@ function on_task_done(kind, ok, message)
   end
   if type(vrMod.recordTaskAdventure) == "function" then
     vrMod.recordTaskAdventure(kind, ok, message, idleCurrentChoice, getIdleCfg().home, lastCombatKillTick)
+  end
+  if kind == "tkTendCrops" and type(message) == "string" and message:find("No marked crop bed", 1, true) then
+    local cfg = getIdleCfg()
+    cfg.failedUntil.tend_crops = math.max(cfg.failedUntil.tend_crops or 0, tick + 2400)
+    if not (memory.get("basePlan") or {}).farmBed then
+      local built = memory.get("base_milestones") or {}
+      built.farm_9x9 = nil
+      memory.set("base_milestones", built)
+      if not idleTaskActive then
+        cfg.lastFailure = "No marked crop bed found; use build_farm to establish a 9x9 farm if needed."
+      end
+    end
+    saveIdleCfg(cfg)
   end
   if idleTaskActive then
     local finishedChoice = idleCurrentChoice

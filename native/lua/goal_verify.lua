@@ -359,6 +359,11 @@ local function applyGoalProjectUpdate(cfg, args, idleLastStock)
   end
   cfg.interruptedProject = nil
   cfg.project = args.project
+  local cleanPlan = tostring(args.project or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 320)
+  if cleanPlan ~= "" then
+    cfg.selfPlan = cleanPlan
+    cfg.activeIntent = newId ~= "" and newId or cleanPlan:sub(1, 64)
+  end
 end
 
 local function pickFallbackIdle(stock, deps)

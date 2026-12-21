@@ -122,7 +122,8 @@ proc idleBuildTool(): FunctionTool =
      ("x", integerArgument(-30_000_000, 30_000_000, "Lowest X of the surveyed footprint.")),
      ("y", integerArgument(-64, 319, "Floor Y, normally air immediately above solid ground.")),
      ("z", integerArgument(-30_000_000, 30_000_000, "Lowest Z of the surveyed footprint.")),
-     ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength)))],
+     ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength),
+       description: some("Optional short self-authored plan/intent note to persist across turns.")))],
     ["name", "design"])
 
 proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
@@ -132,7 +133,7 @@ proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
     return functionTool("game_action", "Choose the next available skill for your settlement project.",
       [
       ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength),
-        description: some("Optional short note for next turn: goal and how you will verify it."))),
+        description: some("Optional short self-authored multi-step plan/intent to persist across turns (objective, next step, and how to verify it)."))),
       ("action", action),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
         description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species."))),

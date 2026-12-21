@@ -1,6 +1,6 @@
 ## A split bed with a blocked edge must not move, absorb stray wheat or unload cargo.
 import
-  std/[json, options, strformat, strutils],
+  std/[json, options, strformat, strutils, tables],
   bot/[farm_bounds, farming, roads, task_resume, types]
 
 var
@@ -320,3 +320,21 @@ block wornSoilOnEstablishedBed:
   t.farmPhase = fmTillLevel
   t.handleFarmReply(equipped,"interact","""{"ok":false,"block":"grass_block"}""")
   doAssert t.finished and not t.ok
+
+block irrigatedBedAutoRecognition:
+  # An existing irrigated base farm bed (center water + >=20 farmland) is recognized even if rim torches
+  # were knocked off, while a small scattered player garden (<=8 farmland) is still left alone.
+  var irrigated = initTable[BlockPos, string]()
+  irrigated[(0, 69, 0)] = "water"
+  for dx in -2 .. 2:
+    for dz in -2 .. 2:
+      if dx != 0 or dz != 0:
+        irrigated[(dx, 69, dz)] = "farmland"
+  doAssert irrigated.markedPlot((0, 70, 0)) == some((0, 70, 0))
+  var smallGarden = initTable[BlockPos, string]()
+  smallGarden[(0, 69, 0)] = "water"
+  for dx in -1 .. 1:
+    for dz in -1 .. 1:
+      if dx != 0 or dz != 0:
+        smallGarden[(dx, 69, dz)] = "farmland"
+  doAssert smallGarden.markedPlot((0, 70, 0)).isNone

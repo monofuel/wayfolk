@@ -199,6 +199,33 @@ block asciiBlueprintSafety:
     rejectedPal = "1 to 12 palette" in err.msg
   doAssert rejectedPal, "13-symbol design must be rejected"
 
+  # Thin snow layers + gentle 1-block terrace + overhanging spruce leaves for build_design (buildAdditive)
+  # must succeed in pickFlatClearSite, while steep cliffs (slope >= 2) are still rejected.
+  let wellBp = parseAsciiBlueprint("stone_courtyard_well", {'S': "stone_bricks", 'L': "lantern"}.toTable,
+    @["SSS\nS.S\nSSS", "S.S\n...\nS.S", "SSS\nSLS\nSSS"])
+  doAssert wellBp.ok
+  var snowTask = BotTask(kind: tkBuild, buildingKind: wellBp.bp.name, blueprint: wellBp.bp,
+    buildAdditive: true, buildPhase: bsPickSite, buildAnchorPos: some((0, 71, 0)))
+  for x in -14 .. 14:
+    for z in -14 .. 14:
+      let gy = if x >= 1: 71 else: 70 # gentle 1-block terrace across the yard
+      snowTask.siteBlocks[(x, gy, z)] = if x == 1: "cobblestone" else: "grass_block"
+      snowTask.siteBlocks[(x, gy + 1, z)] = if (x + z) mod 2 == 0: "snow" else: "short_grass"
+      if x in -1 .. 4 and z in -1 .. 4:
+        snowTask.siteBlocks[(x, gy + 4, z)] = "spruce_leaves"
+  pickFlatClearSite(snowTask, ActorView(x: 0.5, y: 71.0, z: 0.5))
+  doAssert not snowTask.finished and snowTask.buildPhase == bsCheckSiteReach,
+    "thin snow + gentle 1-block terrace + overhead spruce leaves must allow build_design: " & snowTask.message
+
+  var cliffTask = BotTask(kind: tkBuild, buildingKind: wellBp.bp.name, blueprint: wellBp.bp,
+    buildAdditive: true, buildPhase: bsPickSite, buildAnchorPos: some((0, 71, 0)))
+  for x in -14 .. 14:
+    for z in -14 .. 14:
+      let gy = 70 + (abs(x) mod 3) * 2 # steep 2-to-4-block jagged cliffs everywhere
+      cliffTask.siteBlocks[(x, gy, z)] = "stone"
+  pickFlatClearSite(cliffTask, ActorView(x: 0.5, y: 71.0, z: 0.5))
+  doAssert cliffTask.finished and not cliffTask.ok, "steep cliffs must still be rejected for build_design"
+
 block creativeActionDispatch:
   var task: BotTask
   let view = ActorView(tick: 100, name: "Wayfarer", x: 0.5, y: 71.0, z: 0.5)

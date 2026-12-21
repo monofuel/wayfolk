@@ -5,8 +5,9 @@ import
 
 proc isReplaceable*(blockName: string): bool =
   ## Blocks that can be placed into directly without mining.
-  blockName in ["", "air", "cave_air", "void_air", "grass", "tall_grass", "fern", "large_fern",
-    "snow", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "dead_bush"]
+  blockName in ["", "air", "cave_air", "void_air", "grass", "short_grass", "tall_grass", "fern", "large_fern",
+    "snow", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "dead_bush",
+    "cornflower", "lily_of_the_valley", "pink_petals", "sunflower", "lilac", "rose_bush", "peony"]
 
 proc startDemolish*(task: var BotTask, view: ActorView, minPos, maxPos: BlockPos, recipient: string) =
   ## Dismantle placed building blocks inside a box (leaving natural trees and terrain intact).
