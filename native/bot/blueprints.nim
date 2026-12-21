@@ -36,6 +36,7 @@ proc sortBlueprint*(bp: var Blueprint) =
     else: c.dy
 
   proc priority(c: BlueprintCell): int =
+    if c.item == "ladder": return 4
     if c.item in ["chest", "crafting_table", "furnace"]: return 1
     if c.dy >= 1:
       if hasBelow(c): return 0
