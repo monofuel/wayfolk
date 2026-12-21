@@ -222,11 +222,26 @@ block settlementBriefAndCreativeAgency:
     {"kind": "watchtower", "x": 12, "y": 71, "z": -6},
     {"kind": "ascii:river_gazebo", "x": -18, "y": 64, "z": 22}
   ]
-  let brief = formatSettlementBrief(carried, stock, landmarks)
+  let discoveries = %*[
+    {"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22},
+    {"kind": "overlook", "label": "highland overlook", "x": 62, "y": 78, "z": 10}
+  ]
+  let brief = formatSettlementBrief(carried, stock, landmarks, discoveries)
   doAssert "stone_bricks=140" in brief and "spruce_planks=96" in brief
   doAssert "oak_stairs=24" in brief and "glass=24" in brief and "copper_block=18" in brief
   doAssert "rotten_flesh" notin brief and "wheat_seeds" notin brief
   doAssert "watchtower@(12,71,-6)" in brief and "ascii:river_gazebo@(-18,64,22)" in brief
+  doAssert "Fresh ideas for open plots:" in brief
+  doAssert "timber pier/dock" in brief and "lookout balcony/battlement" in brief and "copper-trimmed shrine" in brief
+  # Once a dock/pier already exists, inspiration pivots to fresh ideas and stays compact for Qwen4.
+  let withDock = %*[
+    {"kind": "ascii:timber_dock", "x": 30, "y": 63, "z": -20},
+    {"kind": "ascii:copper_shrine", "x": 10, "y": 64, "z": 20}
+  ]
+  let ideas = formatCreativeInspiration(stock, discoveries, withDock)
+  doAssert ideas.len > 0 and ideas.len < 160
+  doAssert "timber pier/dock" notin ideas and "copper-trimmed shrine" notin ideas
+  doAssert "arched footbridge" in ideas and "lookout balcony/battlement" in ideas
 
   # Verify policy.lua daytime idle agency:
   # 1) Exploring 18 blocks from home with dirt & zero defects is NOT yanked back by yard_walk.

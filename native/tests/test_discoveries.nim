@@ -113,6 +113,37 @@ block privacyAndTourStopPlanning:
   doAssert generalTour.len == 4
   doAssert generalTour[0]{"kind"}.getStr == "watchtower"
 
+block originalBuildLandmarkRecording:
+  var built = newJArray()
+  let shrine = makeBuiltLandmark("ascii:copper_well_shrine", 10, 64, 20, 34, 5000)
+  doAssert shrine != nil
+  doAssert shrine{"name"}.getStr == "copper well shrine"
+  doAssert shrine{"kind"}.getStr == "ascii:copper_well_shrine"
+  doAssert shrine{"blocksPlaced"}.getInt == 34
+  doAssert "34-block copper well shrine" in shrine{"blurb"}.getStr
+  doAssert upsertBuiltLandmark(built, shrine)
+  doAssert built.len == 1
+
+  # Updating the same build or an overlapping ascii:* build within 3 blocks replaces instead of duplicating.
+  let updatedShrine = makeBuiltLandmark("ascii:copper_well_shrine", 11, 64, 20, 42, 5200)
+  doAssert upsertBuiltLandmark(built, updatedShrine)
+  doAssert built.len == 1 and built[0]{"blocksPlaced"}.getInt == 42
+
+  # Chat recap highlights block count for VR players; idle recap stays compact for Qwen4.
+  let chat = formatJournalRecap(built, newJArray(), forIdle = false)
+  doAssert "copper well shrine (42 blocks) at (11,64,20)" in chat
+  let idle = formatJournalRecap(built, newJArray(), forIdle = true)
+  doAssert "ascii:copper_well_shrine@(11,64,20)" in idle
+  doAssert "42 blocks" notin idle
+
+  # Tour stop uses safe generated blurb with block count and never leaks untrusted raw text on ascii:* entries.
+  built[0]["name"] = %"Private Secret Label"
+  built[0]["blurb"] = %"Private Secret Blurb"
+  let tour = planTourStops(built, newJArray(), "shrine", 0.0, 64.0, 0.0)
+  doAssert tour.len == 1
+  doAssert "42-block copper well shrine" in tour[0]{"blurb"}.getStr
+  doAssert "Private Secret" notin $tour
+
 block luaPolicyTourPacingCombatAndNoHomeYank:
   let policySrc = readFile("native/lua/policy.lua")
   let L = newstate()
@@ -183,6 +214,15 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
         { name = "lakeside gazebo", kind = "ascii:lakeside_gazebo", x = 28, y = 64, z = -16, blurb = "Here's the lakeside gazebo!", isDiscovery = false },
         { name = "scenic waterfront", kind = "waterfront", x = 32, y = 63, z = -22, blurb = "Found this scenic waterfront!", isDiscovery = true }
       }
+    end
+    _builtRecorded = {}
+    recordBuiltLandmark = function(kind, x, y, z, placed)
+      local entry = { name = kind, kind = kind, x = x, y = y, z = z, blocksPlaced = placed or 0 }
+      _builtRecorded[#_builtRecorded + 1] = entry
+      local list = memory.get("built_landmarks") or {}
+      list[#list + 1] = entry
+      memory.set("built_landmarks", list)
+      return entry
     end
     _discRecorded = 0
     recordDiscovery = function()
@@ -294,8 +334,14 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     idleCurrentChoice = "walk_to"
     on_task_done("tkGoto", true, "Arrived.")
     assert(_discRecorded == 1, "completed exploration tkGoto must call recordDiscovery")
+    me.x, me.y, me.z = 5, 64, 5
+    idleTaskActive = true
+    idleCurrentChoice = "build_design"
     on_task_done("tkBuild", true, "Finished building the ascii:river_bridge at 30, 64, -20 facing east (18 blocks placed).")
     local lms = memory.get("built_landmarks") or {}
+    assert(#_builtRecorded == 1 and _builtRecorded[1].kind == "ascii:river_bridge"
+      and _builtRecorded[1].x == 30 and _builtRecorded[1].z == -20 and _builtRecorded[1].blocksPlaced == 18,
+      "completed build_design must record exact origin and block count via recordBuiltLandmark without overwriting with bot pos")
     assert(#lms >= 1 and lms[#lms].kind == "ascii:river_bridge" and lms[#lms].x == 30 and lms[#lms].z == -20,
       "completed ascii:* build must persist exact origin in built_landmarks")
 

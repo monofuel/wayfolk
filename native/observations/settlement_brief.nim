@@ -31,9 +31,82 @@ proc isArchitecturalBlock*(name: string): bool =
       return true
   false
 
+proc hasBuiltKeyword(landmarks: JsonNode, keywords: openArray[string]): bool =
+  if landmarks == nil or landmarks.kind != JArray:
+    return false
+  for lm in landmarks:
+    if lm.kind != JObject: continue
+    let k = lm{"kind"}.getStr().toLowerAscii()
+    for kw in keywords:
+      if kw in k:
+        return true
+  false
+
+proc hasDiscoveryKind(discoveries: JsonNode, kind: string): bool =
+  if discoveries == nil or discoveries.kind != JArray:
+    return false
+  for d in discoveries:
+    if d.kind == JObject and d{"kind"}.getStr().toLowerAscii() == kind:
+      return true
+  false
+
+proc formatCreativeInspiration*(totals: Table[string, int], discoveries, landmarks: JsonNode): string =
+  ## Suggest 2-3 compact, achievable architectural ideas matched to terrain, stock, and unbuilt gaps.
+  if totals.len == 0:
+    return ""
+  var woodCount, stoneCount, copperCount, lightCount, glassCount = 0
+  for item, count in totals:
+    if count <= 0: continue
+    if item.endsWith("_planks") or item.endsWith("_log") or item.endsWith("_stairs") or item.endsWith("_slab") or item.endsWith("_fence"):
+      woodCount += count
+    if item in ["cobblestone", "cobbled_deepslate", "stone", "stone_bricks", "deepslate_bricks", "bricks", "sandstone"] or item.endsWith("_bricks"):
+      stoneCount += count
+    if "copper" in item:
+      copperCount += count
+    if item in ["lantern", "soul_lantern", "campfire", "soul_campfire", "torch", "soul_torch", "glowstone", "sea_lantern"]:
+      lightCount += count
+    if "glass" in item:
+      glassCount += count
+
+  if woodCount + stoneCount + copperCount < 8:
+    return ""
+
+  var ideas: seq[string]
+  proc addIdea(text: string) =
+    if ideas.len < 3 and text notin ideas:
+      ideas.add text
+
+  if hasDiscoveryKind(discoveries, "waterfront"):
+    if not hasBuiltKeyword(landmarks, ["pier", "dock"]) and woodCount >= 8:
+      addIdea("timber pier/dock")
+    elif not hasBuiltKeyword(landmarks, ["bridge"]) and woodCount + stoneCount >= 10:
+      addIdea("arched footbridge")
+  if hasDiscoveryKind(discoveries, "overlook") and not hasBuiltKeyword(landmarks, ["balcony", "lookout", "beacon"]) and stoneCount + woodCount >= 10:
+    addIdea("lookout balcony/battlement")
+  if hasDiscoveryKind(discoveries, "grove") and not hasBuiltKeyword(landmarks, ["gazebo", "pavilion"]) and woodCount >= 8:
+    addIdea("lantern woodland gazebo")
+  if hasDiscoveryKind(discoveries, "cave_mouth") and not hasBuiltKeyword(landmarks, ["arch", "gate"]) and stoneCount >= 10:
+    addIdea("lit stone cave archway")
+  if copperCount >= 4 and not hasBuiltKeyword(landmarks, ["shrine", "pavilion"]):
+    addIdea("copper-trimmed shrine")
+  if glassCount >= 4 and stoneCount + woodCount >= 12 and not hasBuiltKeyword(landmarks, ["greenhouse", "conservatory", "observatory"]):
+    addIdea("glass conservatory")
+  if lightCount >= 2 and woodCount + stoneCount >= 10 and not hasBuiltKeyword(landmarks, ["garden", "courtyard", "plaza"]):
+    addIdea("campfire garden with plaque")
+  if ideas.len < 2 and woodCount >= 12 and not hasBuiltKeyword(landmarks, ["bridge"]):
+    addIdea("footbridge")
+  if ideas.len < 2 and stoneCount >= 16 and not hasBuiltKeyword(landmarks, ["lookout", "tower", "balcony"]):
+    addIdea("stone lookout balcony")
+  if ideas.len < 2 and woodCount + stoneCount >= 12 and not hasBuiltKeyword(landmarks, ["gazebo"]):
+    addIdea("lantern gazebo")
+
+  if ideas.len == 0:
+    return ""
+  "Fresh ideas for open plots: " & ideas.join(", ") & "."
+
 proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
-    landmarks: JsonNode): string =
-  ## Build a concise 1-2 sentence summary of ready architectural blocks and existing builds.
+    landmarks: JsonNode, discoveries: JsonNode = nil): string =
+  ## Build a concise summary of ready architectural blocks, existing builds, and terrain-matched ideas.
   var totals = initTable[string, int]()
   for stack in carried:
     if stack.count > 0 and isArchitecturalBlock(stack.item):
@@ -74,5 +147,9 @@ proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
         built.add label
     if built.len > 0:
       parts.add "Existing settlement builds (do not duplicate or collide): " & built.join(", ") & "."
+
+  let ideas = formatCreativeInspiration(totals, discoveries, landmarks)
+  if ideas.len > 0:
+    parts.add ideas
 
   parts.join(" ")

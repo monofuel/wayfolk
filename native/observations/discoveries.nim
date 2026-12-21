@@ -162,6 +162,60 @@ proc appendDiscovery*(existing: var JsonNode, entry: JsonNode): bool =
     existing.elems.delete(0)
   true
 
+proc makeBuiltLandmark*(rawKind: string, x, y, z, blocksPlaced: int, tick: int64): JsonNode =
+  ## Create a privacy-safe built landmark record with friendly title, block count, and tour blurb.
+  let cleanKind = sanitizeJournalKind(rawKind)
+  if cleanKind.len == 0:
+    return nil
+  let
+    title = friendlyDesignName(cleanKind)
+    placed = max(0, blocksPlaced)
+    blurb =
+      if cleanKind.startsWith("ascii:"):
+        if placed > 0: &"I designed and built this {placed}-block {title} in survival!"
+        else: &"I designed and built this {title} in survival!"
+      else:
+        if placed > 0: &"I built this {placed}-block {title} in survival!"
+        else: &"Here's the {title} I put together!"
+  %*{
+    "name": title,
+    "kind": cleanKind,
+    "x": x,
+    "y": y,
+    "z": z,
+    "blocksPlaced": placed,
+    "blurb": blurb,
+    "at": tick
+  }
+
+proc upsertBuiltLandmark*(existing: var JsonNode, entry: JsonNode): bool =
+  ## Insert or update a built landmark in bounded FIFO order, deduplicating same kind or near-identical site.
+  if entry == nil or entry.kind != JObject:
+    return false
+  let cleanKind = sanitizeJournalKind(entry{"kind"}.getStr)
+  if cleanKind.len == 0:
+    return false
+  if existing == nil or existing.kind != JArray:
+    existing = newJArray()
+  let
+    hasCoords = entry.hasKey("x") and entry.hasKey("y") and entry.hasKey("z")
+    ex = entry{"x"}.getInt
+    ey = entry{"y"}.getInt
+    ez = entry{"z"}.getInt
+  for i in 0 ..< existing.len:
+    let item = existing[i]
+    if item.kind != JObject: continue
+    let itemKind = sanitizeJournalKind(item{"kind"}.getStr)
+    let sameCoords = hasCoords and item.hasKey("x") and item.hasKey("y") and item.hasKey("z") and
+      abs(item{"x"}.getInt - ex) <= 3 and abs(item{"y"}.getInt - ey) <= 3 and abs(item{"z"}.getInt - ez) <= 3
+    if itemKind == cleanKind or (sameCoords and itemKind.startsWith("ascii:") and cleanKind.startsWith("ascii:")):
+      existing.elems[i] = entry
+      return true
+  existing.add entry
+  while existing.len > MaxDiscoveries:
+    existing.elems.delete(0)
+  true
+
 proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false): string =
   ## Format a compact, privacy-safe recap of recent builds and scenic discoveries.
   var parts: seq[string]
@@ -174,7 +228,9 @@ proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false): str
       if lm.kind != JObject: continue
       let rawKind = sanitizeJournalKind(lm{"kind"}.getStr)
       if rawKind.len == 0: continue
-      let label = friendlyDesignName(rawKind)
+      let
+        label = friendlyDesignName(rawKind)
+        blocks = lm{"blocksPlaced"}.getInt(0)
       if lm.hasKey("x") and lm.hasKey("y") and lm.hasKey("z"):
         let
           lx = lm{"x"}.getInt
@@ -182,6 +238,8 @@ proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false): str
           lz = lm{"z"}.getInt
         if forIdle:
           builds.add &"{rawKind}@({lx},{ly},{lz})"
+        elif blocks > 0:
+          builds.add &"{label} ({blocks} blocks) at ({lx},{ly},{lz})"
         else:
           builds.add &"{label} at ({lx},{ly},{lz})"
       else:
@@ -260,10 +318,17 @@ proc planTourStops*(landmarks, discoveries: JsonNode, query: string,
         continue
       let rawKind = sanitizeJournalKind(lm{"kind"}.getStr)
       if rawKind.len == 0: continue
-      let displayName = friendlyDesignName(rawKind)
+      let
+        displayName = friendlyDesignName(rawKind)
+        blocks = lm{"blocksPlaced"}.getInt(0)
       let blurb =
-        if lm.hasKey("blurb") and lm{"blurb"}.kind == JString and lm{"blurb"}.getStr.strip.len > 0 and not rawKind.startsWith("ascii:"):
+        if rawKind.startsWith("ascii:"):
+          if blocks > 0: &"I designed and built this {blocks}-block {displayName} in survival!"
+          else: "Here's the " & displayName & " I put together!"
+        elif lm.hasKey("blurb") and lm{"blurb"}.kind == JString and lm{"blurb"}.getStr.strip.len > 0:
           lm{"blurb"}.getStr.strip
+        elif blocks > 0:
+          &"I built this {blocks}-block {displayName} in survival!"
         else:
           "Here's the " & displayName & " I put together!"
       var stop = %*{

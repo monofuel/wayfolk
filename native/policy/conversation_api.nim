@@ -336,13 +336,39 @@ proc luaSettlementBrief(L: PState): cint {.cdecl.} =
       for k, v in doc.pairs:
         if v.kind == JInt:
           stock[k] = v.getInt()
-  let landmarks = cur.memory{"built_landmarks"}
-  var brief = formatSettlementBrief(cur.lastView.inventory, stock, landmarks)
-  let discRecap = formatJournalRecap(nil, cur.memory{"world_discoveries"}, forIdle = true)
+  let
+    landmarks = cur.memory{"built_landmarks"}
+    discoveries = cur.memory{"world_discoveries"}
+  var brief = formatSettlementBrief(cur.lastView.inventory, stock, landmarks, discoveries)
+  let discRecap = formatJournalRecap(nil, discoveries, forIdle = true)
   if discRecap.len > 0:
     if brief.len > 0: brief.add " "
     brief.add discRecap
   L.pushstring(brief)
+  1
+
+proc luaRecordBuiltLandmark(L: PState): cint {.cdecl.} =
+  ## recordBuiltLandmark(kind, x, y, z, [blocksPlaced]) -> persist a memorable privacy-safe built landmark.
+  if cur.staging or L.gettop() < 4:
+    L.pushnil()
+    return 1
+  let
+    rawKind = L.toString(1)
+    lx = L.toInt(2).int
+    ly = L.toInt(3).int
+    lz = L.toInt(4).int
+    placed = if L.gettop() >= 5 and L.kind(5) == TNUMBER: L.toInt(5).int else: 0
+    entry = makeBuiltLandmark(rawKind, lx, ly, lz, placed, tickNow)
+  if entry == nil:
+    L.pushnil()
+    return 1
+  var existing = cur.memory{"built_landmarks"}
+  if upsertBuiltLandmark(existing, entry):
+    cur.memory["built_landmarks"] = existing
+    cur.memoryDirty = true
+    L.pushJson(entry)
+    return 1
+  L.pushnil()
   1
 
 proc luaRecordDiscovery(L: PState): cint {.cdecl.} =
@@ -403,6 +429,7 @@ proc registerConversation*(L: PState) =
   L.register("recallLocation", luaRecallLocation)
   L.register("recallMemories", luaRecallMemories)
   L.register("settlementBrief", luaSettlementBrief)
+  L.register("recordBuiltLandmark", luaRecordBuiltLandmark)
   L.register("recordDiscovery", luaRecordDiscovery)
   L.register("journalRecap", luaJournalRecap)
   L.register("planTourStops", luaPlanTourStops)

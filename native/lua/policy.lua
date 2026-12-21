@@ -3722,12 +3722,22 @@ function on_task_done(kind, ok, message)
   end
   -- Record completed survival base-expansion milestones and original ascii:* builds.
   local bname, ox, oy, oz, facing
+  local recordedAsciiLandmark = false
   if ok and type(message) == "string" then
     if kind == "tkBuild" then
       bname, ox, oy, oz, facing = message:match("^Finished building the ([%w_:]+) at (-?%d+), (-?%d+), (-?%d+) facing (%a+) ")
     end
     if bname and bname:find("^ascii:") then
-      saveLandmark({ name = bname, kind = bname, x = tonumber(ox) or math.floor(me.x or 0), y = tonumber(oy) or math.floor(me.y or 64), z = tonumber(oz) or math.floor(me.z or 0), at = tick })
+      local lx = tonumber(ox) or math.floor(me.x or 0)
+      local ly = tonumber(oy) or math.floor(me.y or 64)
+      local lz = tonumber(oz) or math.floor(me.z or 0)
+      local placed = tonumber(message:match("%((%d+) blocks? placed%)")) or 0
+      if type(recordBuiltLandmark) == "function" then
+        recordBuiltLandmark(bname, lx, ly, lz, placed)
+      else
+        saveLandmark({ name = bname, kind = bname, x = lx, y = ly, z = lz, blocksPlaced = placed, at = tick })
+      end
+      recordedAsciiLandmark = true
     elseif bname or (kind == "tkBuildRoad" and message:find("^Verified 9x9 farm at ")) then
       local ms = memory.get("base_milestones") or {}
       ms[bname or "farm_9x9"] = true
@@ -3944,9 +3954,17 @@ function on_task_done(kind, ok, message)
         end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
-        if ok and finishedChoice == "build_design" then
+        if ok and finishedChoice == "build_design" and not recordedAsciiLandmark then
           local builtName = tostring(message or ""):match("building the ([%w_:]+)") or "ascii:custom"
-          saveLandmark({ name = builtName, kind = builtName, x = math.floor(me.x or 0), y = math.floor(me.y or 64), z = math.floor(me.z or 0), at = tick })
+          local lx = math.floor(me.x or 0)
+          local ly = math.floor(me.y or 64)
+          local lz = math.floor(me.z or 0)
+          local placed = tonumber(tostring(message or ""):match("%((%d+) blocks? placed%)")) or 0
+          if type(recordBuiltLandmark) == "function" then
+            recordBuiltLandmark(builtName, lx, ly, lz, placed)
+          else
+            saveLandmark({ name = builtName, kind = builtName, x = lx, y = ly, z = lz, blocksPlaced = placed, at = tick })
+          end
         end
       end
       if cfg.projectAction == finishedChoice then
