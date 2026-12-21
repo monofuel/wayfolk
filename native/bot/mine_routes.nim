@@ -8,6 +8,24 @@ const
   YardRadius = 48
   SurfaceDepth = 12
 
+proc isLavaFluid*(name: string): bool =
+  ## Recognize the lava fluids a miner must avoid.
+  name in ["lava", "flowing_lava"]
+
+proc isWaterFluid*(name: string): bool =
+  ## Recognize the water fluids that cannot be dug.
+  name in ["water", "flowing_water"]
+
+proc isUnsafeFluid*(name: string): bool =
+  ## Identify a fluid that must stay outside the planned excavation.
+  isLavaFluid(name) or isWaterFluid(name)
+
+proc pickBridgeItem*(view: ActorView): string =
+  ## Pick a carried solid for a permitted cave bridge.
+  for item in ["cobblestone", "cobbled_deepslate", "dirt", "andesite", "diorite", "granite", "tuff"]:
+    if view.countCarried(item) > 0: return item
+  ""
+
 proc blockedMine*(task: var BotTask, reason: string) =
   ## End a blocked excavation without reporting a delivery or losing carried drops.
   task.finished = true
@@ -32,12 +50,16 @@ proc isShaftBuildingHazard*(name: string): bool =
   (isBuildingBlock(name) and name notin ["torch", "wall_torch"]) or
     name in ["cobbled_deepslate", "obsidian", "nether_portal", "rail", "farmland",
       "wheat", "carrots", "potatoes", "beetroots", "sugar_cane", "dirt_path"] or
-    name.endsWith("_rail") or name.endsWith("_bricks") or name.endsWith("_tiles")
+    name.endsWith("_rail") or name.endsWith("_bricks") or name.endsWith("_tiles") or name.endsWith("_sign")
 
 proc isAirLike*(name: string): bool =
   ## Blocks that need no mining to walk through.
   name in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern",
     "large_fern", "torch", "wall_torch", "glow_lichen", "rail"]
+
+proc signedClearance*(name: string): bool =
+  ## Signs have no walking collision but remain protected from mining.
+  isAirLike(name) or name.endsWith("_sign")
 
 proc parseRegionMap*(reply: string): Table[BlockPos, string] =
   ## Parse a "x,y,z,block;..." region query reply into a coordinate table.
@@ -302,7 +324,8 @@ proc onLanding*(task: var BotTask, view: ActorView, y: float64): bool =
     if task.minePhase == mnWalkShaft:
       task.blockedMine(&"Stair landing Y={y} missed at {view.x},{view.y},{view.z}.")
     else:
-      task.transitionToSurfaceReturn(view,"Missed signed stair landing.")
+      let target = task.mineNextPos
+      task.transitionToSurfaceReturn(view, &"Missed signed stair landing at {target} from {view.x:.2f},{view.y:.2f},{view.z:.2f}.")
 
 proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
@@ -458,16 +481,16 @@ proc verifyReturnStepWalkable*(blocks: Table[BlockPos, string], fromPos, prevPos
   if dx + dz > 2 or abs(dy) > 1:
     return (false, &"Displaced off recorded return step ({prevPos.x},{prevPos.y},{prevPos.z}) to ({fromPos.x},{fromPos.y},{fromPos.z}).")
   let floorBlk = blocks.getOrDefault((prevPos.x, prevPos.y - 1, prevPos.z))
-  if floorBlk == "" or isAirLike(floorBlk) or floorBlk in ["lava", "flowing_lava", "water", "flowing_water"]:
+  if signedClearance(floorBlk) or isUnsafeFluid(floorBlk):
     return (false, &"Return tread at ({prevPos.x},{prevPos.y},{prevPos.z}) lost solid floor support ({floorBlk}).")
   for p in [prevPos, (prevPos.x, prevPos.y + 1, prevPos.z)]:
     let b = blocks.getOrDefault(p)
     if b in ["lava", "flowing_lava", "water", "flowing_water"]:
       return (false, &"Fluid hazard ({b}) entered return route at ({p.x},{p.y},{p.z}).")
-    if not isAirLike(b) and b != "ladder":
+    if not signedClearance(b) and b != "ladder":
       return (false, &"Return route obstructed by {b} at ({p.x},{p.y},{p.z}).")
   if dy == 1:
     let jumpHead = blocks.getOrDefault((fromPos.x, fromPos.y + 2, fromPos.z))
-    if not isAirLike(jumpHead) and jumpHead != "ladder":
+    if not signedClearance(jumpHead) and jumpHead != "ladder":
       return (false, &"Return jump headroom obstructed by {jumpHead} at ({fromPos.x},{fromPos.y + 2},{fromPos.z}).")
   (true, "")

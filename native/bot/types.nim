@@ -55,6 +55,7 @@ type
 
   PathPoint* = object
     x*, y*, z*: float64
+    water*: bool
 
   NavState* = object
     targetX*, targetY*, targetZ*, radius*: float64
@@ -68,6 +69,7 @@ type
     lastTargetX*, lastTargetZ*: float64
     lastX*, lastZ*: float64
     waitingPath*: bool
+    completePath*, allowSurveyedDrop*: bool
     failed*: bool
     failReason*: string
     openedDoors*: seq[OpenedDoor]

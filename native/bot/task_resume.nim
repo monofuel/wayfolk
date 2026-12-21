@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ./[nav, types]
+  ./[farm_bounds, nav, types]
 
 proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
   ## Restore a suspended task cleanly after combat, fire escape, or loot salvage:
@@ -14,6 +14,7 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
   if task.deadlineTick < int64.high - ext:
     task.deadlineTick += ext
   task.nav.waitingPath = false
+  task.nav.completePath = false
   task.nav.waypoints.setLen(0)
   task.nav.waypointIdx = 0
   task.nav.stuckTicks = 0
@@ -118,7 +119,8 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
     task.pickupTicks = 0
     if task.farmPhase in [fmPickup, fmReplant] and task.farmCropPos.isSome and task.farmSeedItem != "":
       let p = task.farmCropPos.get()
-      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 2.0)
+      task.nav = if task.farmBed.isSome: farmNav(p, 2.0)
+                 else: initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 2.0)
       task.farmPhase = if task.farmChecking: fmReturnCell else: fmWalkReplant
     elif task.farmPhase in [fmWalk, fmInspect, fmHarvest, fmPickup, fmReplant]:
       task.farmPhase = fmScan

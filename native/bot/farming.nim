@@ -53,7 +53,7 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   ## Wrap up a farming pass and schedule the next background crop check in SQLite.
   discard upsertCropWatch(view.name, floor(view.x).int, floor(view.y).int, floor(view.z).int,
     getTime().toUnix() + 300, task.replyRecipient)
-  if task.farmBed.isSome and (task.farmHarvested > 0 or task.priorWheat.len > 0) and not task.farmChecking and
+  if task.farmBed.isSome and not task.farmChecking and
       task.farmSurveyBlocks.getOrDefault((task.farmBed.get.x,task.farmBed.get.y-1,task.farmBed.get.z)) == "water":
     task.farmChecking = true
     if not depositedChest: task.farmDepositCount = 0
@@ -156,7 +156,8 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmSeedItem = seedForCrop(blk)
       task.targetItem = harvestItemForCrop(blk)
       task.chopTicks = 0
-      task.nav = initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 2.8)
+      task.nav = if task.farmBed.isSome: farmNav(pos, 2.8)
+                 else: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 2.8)
       task.status = &"harvesting mature {blk}"
       task.farmPhase = fmWalk
     else:
@@ -214,6 +215,11 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if task.farmSurveyBlocks.getOrDefault(p) == "" and
           task.farmSurveyBlocks.getOrDefault(soil) in ["dirt","grass_block","farmland"]:
         expected[p] = "wheat"
+    if view.players.len == 0:
+      for x in c.x-3..c.x+3:
+        for z in c.z-3..c.z+3:
+          let p: BlockPos = (x,c.y,z)
+          if current.farmSurveyBlocks.enclosedWheatGap(p): expected[p] = "wheat"
     for p,crop in expected:
       if p.y != c.y or not c.inPlot(p) or crop notin ["wheat","potatoes","carrots","beetroots"]: continue
       if current.farmSurveyBlocks.getOrDefault(p) == crop: continue
@@ -232,7 +238,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmCropPos = some(p)
       task.mineScanIdx = CropBlockTypes.find(crop)
       task.farmSeedItem = seedForCrop(crop)
-      task.nav = initNav(p.x.float64+0.5,p.y.float64,p.z.float64+0.5,2.5)
+      task.nav = farmNav(p, 2.5)
       task.farmPhase = if dist3(view.x,view.y,view.z,p.x.float64+0.5,p.y.float64,p.z.float64+0.5) <= 3.0:
           (if substrate == "farmland": fmReplant else: fmTillLevel)
         else: fmReturnCell

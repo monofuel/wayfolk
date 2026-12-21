@@ -1,7 +1,7 @@
 ## Recover the existing planting boundary from the same rim the builder lights.
 import
   std/[json, options, strformat, strutils, tables],
-  ./types
+  ./[nav, types]
 
 const FarmRim* = [(-5,-5), (0,-5), (5,-5), (5,0), (5,5), (0,5), (-5,5), (-5,0)]
 proc cropBacklog*(view: ActorView): bool =
@@ -130,6 +130,21 @@ proc plantingSupport*(blocks: Table[BlockPos,string], crop: BlockPos): bool =
           blocks.getOrDefault((a,y-2,b)) in ["","air","vine"] and
           blocks.getOrDefault((a,y-3,b)) in ["","air","vine"] and
           blocks.getOrDefault((a,y-4,b)) in ["torch","wall_torch"]: return true
+
+proc farmNav*(p: BlockPos, radius: float64): NavState =
+  ## Follow dry, complete pathfinder routes through the lower lane to a verified bed.
+  result = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, radius)
+  result.allowSurveyedDrop = true
+
+proc enclosedWheatGap*(blocks: Table[BlockPos,string], p: BlockPos): bool =
+  ## Four wheat plants around a tilled hole identify a missing plant on a marked bed.
+  let (x,y,z) = p
+  if blocks.getOrDefault(p) notin ["", "air"] or
+      blocks.getOrDefault((x,y-1,z)) != "farmland": return false
+  for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)]:
+    if blocks.getOrDefault((x+dx,y,z+dz)) != "wheat" or
+        blocks.getOrDefault((x+dx,y-1,z+dz)) != "farmland": return false
+  blocks.plantingSupport(p)
 
 proc basinPhase*(task: var BotTask, reply: string, hasDirt = false): RoadPhase =
   ## Cut just the center soil. A hole below or at either side would drain the bed.

@@ -125,14 +125,17 @@ proc applyPathReply*(nav: var NavState, rawJson: string, tick: int64) =
   nav.repathAt = tick + RepathInterval
   nav.waypoints.setLen(0)
   nav.waypointIdx = 0
+  nav.completePath = false
   try:
     let doc = parseJson(rawJson)
     if doc{"ok"}.getBool() and doc{"nodes"} != nil and doc{"nodes"}.kind == JArray:
+      nav.completePath = doc{"reached"}.getBool()
       for node in doc["nodes"]:
         nav.waypoints.add PathPoint(
           x: node{"x"}.getFloat(),
           y: node{"y"}.getFloat(),
-          z: node{"z"}.getFloat()
+          z: node{"z"}.getFloat(),
+          water: node{"water"}.getBool()
         )
   except CatchableError:
     discard
@@ -589,9 +592,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
   # A lower waypoint on a level trip can be a shortcut into a trench.
+  let surveyedDrop = nav.allowSurveyedDrop and nav.completePath and
+    nav.waypointIdx < nav.waypoints.len and not nav.waypoints[nav.waypointIdx].water and
+    hypot(dx,dz) <= 1.8 and view.y-ty in 1.2..2.001
   let intentionalSafeDrop = (not view.nearLava) and nav.waypointIdx < nav.waypoints.len and
-    ty < view.y - 0.5 and ty >= view.y - (if not anyY and nav.targetY >= view.y-0.5: 1.2 else: 2.2)
-  if cliffAhead and view.onGround and nav.stuckTicks < 12 and view.overTread and not view.nearLava and not anyY and ty < view.y-0.5:
+    (surveyedDrop or (ty < view.y - 0.5 and ty >= view.y - (if not anyY and nav.targetY >= view.y-0.5: 1.2 else: 2.2)))
+  if cliffAhead and view.onGround and nav.stuckTicks < 12 and view.overTread and not view.nearLava and not anyY and ty < view.y-0.5 and not surveyedDrop:
     # The cliff mask looks one column beyond the tread already under our center.
     # Settle onto this block before considering another forward step.
     let

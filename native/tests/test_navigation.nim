@@ -1,7 +1,7 @@
 ## Unit checks for core A* navigation, survival blueprints, and unified bot action dispatch.
 
 import
-  std/[options, tables],
+  std/[json, options, tables],
   navigation,
   bot/[blueprints, mining, nav, runner, types]
 
@@ -69,6 +69,18 @@ block unifiedActionDispatch:
     discard stepNav(edge,descent,move,stairQ)
     doAssert move.sneak != tread
     if tread: doAssert move.forward > 0 and not move.sprint
+
+  # A high farm destination still needs the intermediate two-block drop into the dry lane.
+  for (complete,water) in [(false,false),(true,true),(true,false)]:
+    var lowerLane = initNav(-27.5,70,-24.5,2.5)
+    lowerLane.allowSurveyedDrop = true
+    lowerLane.applyPathReply($(%*{"ok":true,"reached":complete,
+      "nodes":[{"x": -15.5,"y":63,"z":3.5,"water":water}]}),10)
+    let lower = ActorView(tick:10,x: -14.5,y:65,z:4.5,onGround:true,cliffDirMask:255)
+    var move = neutralInput(0,0)
+    stairQ = none(BotQueryReq)
+    discard stepNav(lower,lowerLane,move,stairQ)
+    doAssert move.sneak == (not complete or water)
 
   # Swimming sideways back-and-forth below a sheer cliff target must NOT loop forever even when
   # lateral drift > 0.8 blocks resets stuckTicks.

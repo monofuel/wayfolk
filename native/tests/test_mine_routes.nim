@@ -165,6 +165,35 @@ block packedTools:
       """{"ok":true,"chests":[{"x":0,"y":71,"z":1,"items":{"iron_pickaxe":3,"stone_pickaxe":5}}]}""")
     doAssert not task.finished and task.withdrawQueue.len == 0
 
+block signedSoftmaxMarker:
+  # The current entrance marker is farther down than the legacy wall sign above this tread.
+  let at = ActorView(x: -21.5, y: 58, z: -325.5, onGround: true, health: 20)
+  let fromPos: BlockPos = (-22,58,-326)
+  let nextPos: BlockPos = (-21,57,-326)
+  let face = "-22,57,-326,stone;-21,56,-326,stone;-21,55,-326,stone;"
+  let marker = "-21,59,-326,oak_wall_sign"
+  var task = BotTask(kind:tkMineResource,minePhase:mnShaftCheck,mineHome:some((-30,64,-340)),
+    mineSign:some((-19,56,-327)),mineDirX:1,mineTargetY:52,mineDropItem:"cobblestone",
+    mineWaypoints: @[(-23,59,-326),fromPos])
+  task.handleMineReply(at,"region",face & marker)
+  doAssert task.minePhase == mnShaftStep and task.mineNextPos == nextPos
+  doAssert task.clearCells.len == 0 and task.protectedDig((-21,59,-326),"oak_wall_sign")
+  doAssert verifyReturnStepWalkable(parseRegionMap(face & marker),nextPos,fromPos).ok
+  doAssert not verifyReturnStepWalkable(parseRegionMap(face & "-21,59,-326,cobblestone"),nextPos,fromPos).ok
+  doAssert resolveMineTarget("cobblestone").blocks == @["stone"]
+  doAssert resolveMineTarget("cobbled_deepslate").dropItem == "cobbled_deepslate"
+
+block signedFlatElbow:
+  let at = ActorView(x: 12.5, y: 24, z: -325.5, onGround: true, health: 20)
+  var task = BotTask(kind:tkMineResource,minePhase:mnShaftCheck,mineHome:some((-30,64,-340)),
+    mineSign:some((-19,56,-327)),mineDirX:1,mineTargetY:23,mineDropItem:"cobblestone",
+    mineWaypoints: @[(11,25,-326),(12,24,-326)])
+  let terrain = "13,22,-326,stone;13,23,-326,stone;13,24,-326,stone;" &
+                "12,23,-325,stone;12,22,-325,stone"
+  task.handleMineReply(at,"region",terrain)
+  doAssert task.minePhase == mnShaftStep and task.mineNextPos == (12,24,-325)
+  doAssert task.clearCells.len == 0 and task.mineRampEndPos.isNone
+
 block signedRampContinuation:
   # Softmax ramp (-28,63,-325)..(-13,48,-325) hits solid natural andesite at (-12,47,-325) below base depth (#118).
   var task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,
