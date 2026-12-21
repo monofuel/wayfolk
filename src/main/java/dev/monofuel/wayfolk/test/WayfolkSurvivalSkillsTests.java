@@ -72,11 +72,28 @@ public final class WayfolkSurvivalSkillsTests {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
                 BlockPos cap = origin.offset(dx, 5, dz);
-                var capSt = level.getBlockState(cap);
-                if (!capSt.getFluidState().isEmpty()
-                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(cap, Blocks.GLASS.defaultBlockState(), 3);
+            }
+        }
+    }
+
+    private static void sealBoxRimAndCap(GameTestHelper helper, BlockPos origin, int maxDx, int maxDz, int topAirDy) {
+        var level = helper.getLevel();
+        for (int dx = -1; dx <= maxDx + 1; dx++) {
+            for (int dz = -1; dz <= maxDz + 1; dz++) {
+                boolean rim = (dx == -1 || dx == maxDx + 1 || dz == -1 || dz == maxDz + 1);
+                if (rim) {
+                    for (int dy = -1; dy <= topAirDy + 1; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty()
+                                || st.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
                 }
+                level.setBlock(origin.offset(dx, topAirDy + 1, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
     }
@@ -291,6 +308,7 @@ public final class WayfolkSurvivalSkillsTests {
                 }
             }
         }
+        sealBoxRimAndCap(helper, origin, 6, 6, 5);
 
         String name = "PitFolk";
         BlockPos pitBottom = origin.offset(3, 0, 3);
@@ -377,6 +395,7 @@ public final class WayfolkSurvivalSkillsTests {
                 }
             }
         }
+        sealBoxRimAndCap(helper, origin, 8, 6, 4);
         // Solid stone dividing wall at dx=4 with a single closed spruce door at (4, 0..1, 3).
         for (int dz = 0; dz <= 6; dz++) {
             for (int dy = 0; dy <= 3; dy++) {
@@ -541,6 +560,7 @@ public final class WayfolkSurvivalSkillsTests {
                 }
             }
         }
+        sealBoxRimAndCap(helper, origin, 9, 6, 4);
         // Closed floor trapdoor bridge at (2, -1, 3) that must NOT be flipped open underfoot.
         BlockPos bridgePos = origin.offset(2, -1, 3);
         var bridge = Blocks.SPRUCE_TRAPDOOR.defaultBlockState()
@@ -608,6 +628,7 @@ public final class WayfolkSurvivalSkillsTests {
                 }
             }
         }
+        sealBoxRimAndCap(helper, origin, 8, 6, 4);
         BlockPos doorPos = origin.offset(5, 0, 3);
         var lowerDoor = Blocks.SPRUCE_DOOR.defaultBlockState()
             .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)

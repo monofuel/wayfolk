@@ -232,11 +232,26 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
         discard stepNav(view,task.nav,input,query)
       return
     inc task.chopTicks
-    if task.chopTicks == 1: task.nav = initNav(p.x.float64+0.5,p.y.float64,p.z.float64+0.5,0.4)
-    if task.chopTicks > 100 or task.nav.failed:
+    var dropTarget: Option[DropInfo]
+    var bestDropDist = 6.5
+    for d in view.drops:
+      if d.item == task.targetItem:
+        let distToGate = dist2(d.x, d.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+        if distToGate < bestDropDist:
+          bestDropDist = distToGate
+          dropTarget = some(d)
+    if dropTarget.isSome:
+      let dt = dropTarget.get()
+      if task.chopTicks == 1 or task.nav.failed or
+          dist2(task.nav.targetX, task.nav.targetZ, dt.x, dt.z) > 0.6:
+        task.nav = initNav(dt.x, dt.y, dt.z, 0.45)
+    elif task.chopTicks == 1 or task.nav.failed:
+      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 0.4)
+    if task.chopTicks > 100:
       task.endGate(&"Could not pick up the gate at {p}.")
-    elif stepNav(view,task.nav,input,query):
-      task.nav = initNav(stand.x.float64+0.5,stand.y.float64,stand.z.float64+0.5,0.4)
+    elif stepNav(view, task.nav, input, query):
+      if dropTarget.isNone:
+        task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, 0.4)
   of rdGatePlace:
     query = some(BotQueryReq(kind:"interact",payload: $(%*{"action":"placeBlock",
       "x":p.x,"y":p.y,"z":p.z,"item":task.targetItem,"facing":task.placementFacing})))

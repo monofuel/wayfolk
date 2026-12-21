@@ -78,7 +78,8 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       let s = 20.0 / d
       task.nav = initNav(view.x + dx * s, -999.0, view.z + dz * s, 2.5)
     else:
-      task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 2.0)
+      # Walk within 1.2 blocks of the detected bed half so we are always <= 3.0 blocks from the bed HEAD.
+      task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 1.2)
     task.sleepPhase = slWalkBed
     task.status = "walking to bed"
 
@@ -165,13 +166,14 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let bp = task.sleepBedPos.get()
     let d = dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5)
-    if d <= 2.4:
+    # Vanilla startSleepInBed requires <= 3 blocks from the bed HEAD; bp may be the FOOT (1 block away).
+    if d <= 1.6:
       task.sleepPhase = slCheckDoor
       task.status = "checking shelter door before sleeping"
       return
     if stepNav(view, task.nav, input, outQuery):
       let d2 = dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5)
-      if d2 <= 3.2:
+      if d2 <= 1.9:
         task.sleepPhase = slCheckDoor
       else:
         let dx = bp.x.float64 + 0.5 - view.x
@@ -181,9 +183,9 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
           let s = 20.0 / hd
           task.nav = initNav(view.x + dx * s, -999.0, view.z + dz * s, 2.5)
         else:
-          task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 2.0)
+          task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 1.0)
     elif task.nav.failed:
-      if d <= 3.2:
+      if d <= 1.9:
         task.sleepPhase = slCheckDoor
       else:
         finishSleep(task, false, "Could not reach the bed.")

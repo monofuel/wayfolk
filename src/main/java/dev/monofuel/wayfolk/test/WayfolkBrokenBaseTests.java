@@ -11,7 +11,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -59,6 +61,33 @@ public final class WayfolkBrokenBaseTests {
             .setValue(DoorBlock.OPEN, false);
         level.setBlock(pos, door.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), 3);
         level.setBlock(pos.above(), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
+    }
+
+    /**
+     * Clear the buildable air volume above `gy` and seal the 1-block outer rim + glass skylight cap
+     * so random Overworld gravel, sand, trees, or fluids cannot collapse into the test fixture.
+     */
+    private static void sealArenaRimAndSkylight(ServerLevel level, int ox, int gy, int oz,
+            int minDx, int maxDx, int minDz, int maxDz, int minDy, int clearTopDy) {
+        for (int dx = minDx - 1; dx <= maxDx + 1; dx++) {
+            for (int dz = minDz - 1; dz <= maxDz + 1; dz++) {
+                boolean rim = (dx == minDx - 1 || dx == maxDx + 1 || dz == minDz - 1 || dz == maxDz + 1);
+                if (rim) {
+                    for (int dy = minDy; dy <= clearTopDy + 1; dy++) {
+                        BlockPos p = new BlockPos(ox + dx, gy + dy, oz + dz);
+                        BlockState st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty() || st.getBlock() instanceof FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                for (int dy = 1; dy <= clearTopDy; dy++) {
+                    level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.AIR.defaultBlockState(), 2);
+                }
+                level.setBlock(new BlockPos(ox + dx, gy + clearTopDy + 1, oz + dz), Blocks.GLASS.defaultBlockState(), 2);
+            }
+        }
     }
 
     /**
@@ -124,13 +153,10 @@ public final class WayfolkBrokenBaseTests {
                 level.setBlock(new BlockPos(ox + dx, gy - 2, oz + dz), Blocks.STONE.defaultBlockState(), 2);
                 level.setBlock(new BlockPos(ox + dx, gy - 1, oz + dz), Blocks.DIRT.defaultBlockState(), 2);
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
-                // Give the fixture a flat exterior approach regardless of the GameTest seed.
-                // Terrain left above grade can otherwise form a ramp over the intact perimeter.
-                for (int dy = 1; dy <= 8; dy++) {
-                    level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.AIR.defaultBlockState(), 2);
-                }
             }
         }
+        // Flat exterior approach + sealed rim/skylight regardless of the GameTest seed.
+        sealArenaRimAndSkylight(level, ox, gy, oz, 0, 27, 1, 14, -3, 8);
 
         // 2. Outer cobbled_deepslate perimeter wall enclosing x=3..25, z=2..13 (y=gy+1..gy+3).
         for (int dx = 3; dx <= 25; dx++) {
@@ -345,6 +371,7 @@ public final class WayfolkBrokenBaseTests {
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
             }
         }
+        sealArenaRimAndSkylight(level, ox, gy, oz, 0, 11, 0, 11, -1, 7);
         // Existing 5x5 spruce house at dx=4..8, dz=3..7 with missing west wall (dx=4, dz=4..6),
         // open 1x1 north window (dx=6, dy=2, dz=3), open roof hole (dx=6, dy=4, dz=5), NO door.
         for (int dx = 4; dx <= 8; dx++) {
@@ -452,6 +479,7 @@ public final class WayfolkBrokenBaseTests {
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
             }
         }
+        sealArenaRimAndSkylight(level, ox, gy, oz, 0, 11, 0, 11, -1, 10);
         // Elevated 5x5 stone plinth at dx=4..8, dz=4..8 (y = gy+1, so building floor dy=0 is at gy+2, 2 above ground!).
         for (int dx = 4; dx <= 8; dx++) {
             for (int dz = 4; dz <= 8; dz++) {
@@ -550,6 +578,7 @@ public final class WayfolkBrokenBaseTests {
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
             }
         }
+        sealArenaRimAndSkylight(level, ox, gy, oz, 0, 11, 0, 11, -1, 7);
         // Existing enclosed 5x5 spruce house at dx=4..8, dz=3..7 with closed west door at (4, gy+1, 5).
         for (int dx = 4; dx <= 8; dx++) {
             for (int dz = 3; dz <= 7; dz++) {
@@ -585,7 +614,7 @@ public final class WayfolkBrokenBaseTests {
 
         helper.runAfterDelay(5, () -> {
             String cmd = String.format(
-                "on_agent_action('turn-balcony', 'remodel_building', { x = %d, y = %d, z = %d, name = 'balcony' })",
+                "memory.set('idle', { enabled = false }); on_agent_action('turn-balcony', 'remodel_building', { x = %d, y = %d, z = %d, name = 'balcony' })",
                 ox + 6, gy + 1, oz + 5
             );
             dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
@@ -642,6 +671,7 @@ public final class WayfolkBrokenBaseTests {
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
             }
         }
+        sealArenaRimAndSkylight(level, ox, gy, oz, 0, 13, 0, 11, -1, 7);
         // Existing enclosed 5x5 spruce house at dx=4..8, dz=3..7 with closed west door at (4, gy+1, 5).
         for (int dx = 4; dx <= 8; dx++) {
             for (int dz = 3; dz <= 7; dz++) {
@@ -676,7 +706,7 @@ public final class WayfolkBrokenBaseTests {
 
         helper.runAfterDelay(5, () -> {
             String cmd = String.format(
-                "on_agent_action('turn-expand', 'remodel_building', { x = %d, y = %d, z = %d, name = 'expand' })",
+                "memory.set('idle', { enabled = false }); on_agent_action('turn-expand', 'remodel_building', { x = %d, y = %d, z = %d, name = 'expand' })",
                 ox + 6, gy + 1, oz + 5
             );
             dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);

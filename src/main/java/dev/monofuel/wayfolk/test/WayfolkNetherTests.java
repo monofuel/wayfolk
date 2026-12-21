@@ -10,6 +10,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -25,12 +26,24 @@ public final class WayfolkNetherTests {
     @GameTest(template = "empty16", timeoutTicks = 1200, batch = "nether")
     public static void visitNetherPortalAndReturn(GameTestHelper helper) {
         BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
-        for (int dx = -2; dx < 12; dx++) {
-            for (int dz = -2; dz < 12; dz++) {
+        for (int dx = -3; dx <= 12; dx++) {
+            for (int dz = -3; dz <= 12; dz++) {
+                boolean rim = (dx == -3 || dx == 12 || dz == -3 || dz == 12);
+                if (rim) {
+                    for (int dy = -1; dy <= 7; dy++) {
+                        BlockPos p = origin.offset(dx, dy, dz);
+                        var st = helper.getLevel().getBlockState(p);
+                        if (!st.getFluidState().isEmpty() || st.getBlock() instanceof FallingBlock) {
+                            helper.getLevel().setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
                 helper.getLevel().setBlock(origin.offset(dx, -1, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
                 for (int dy = 0; dy < 7; dy++) {
                     helper.getLevel().setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
+                helper.getLevel().setBlock(origin.offset(dx, 7, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
         // Construct a real 4x5 lit Nether portal along X at z = origin.z + 5.

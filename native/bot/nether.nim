@@ -178,6 +178,7 @@ proc handleNetherReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.netherSafePos = sp
       task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 0.6)
       task.netherWaitTicks = 0
+      task.netherLastPollTick = view.tick
       task.status = &"stepping out into the Nether at {sp.x}, {sp.y}, {sp.z}"
       task.netherPhase = ntNetherStepOut
     else:
@@ -260,8 +261,16 @@ proc stepNether*(task: var BotTask, view: ActorView, input: var ActorInput,
     let p = task.netherPortalPos
     let d = dist2(view.x, view.z, sp.x.float64 + 0.5, sp.z.float64 + 0.5)
     let clearOfPortal = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5) >= 1.15
+    let stepElapsed = view.tick - task.netherLastPollTick
     if d > 0.65 and not clearOfPortal:
-      if not task.nav.failed:
+      if stepElapsed >= 160:
+        # Nether exit terrain is tight or obstructed — abort step-out safely and return through the portal.
+        task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 0.45)
+        task.netherWaitTicks = 0
+        task.netherLastPollTick = view.tick
+        task.status = &"Nether landing tight — returning through portal at {p.x}, {p.y}, {p.z}"
+        task.netherPhase = ntReturnPortal
+      elif not task.nav.failed and stepElapsed < 90:
         if stepNav(view, task.nav, input, outQuery):
           inc task.netherWaitTicks
       elif d <= 2.8:

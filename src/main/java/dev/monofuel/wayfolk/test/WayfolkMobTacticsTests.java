@@ -4304,8 +4304,11 @@ public final class WayfolkMobTacticsTests {
         long prevTime = level.getDayTime();
         var mobGrief = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
         boolean prevMobGrief = mobGrief.get();
+        var mobSpawning = level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING);
+        boolean prevMobSpawning = mobSpawning.get();
         server.setDifficulty(Difficulty.NORMAL, true);
         mobGrief.set(true, server);
+        mobSpawning.set(false, server);
         level.setDayTime(11800L);
         level.updateSkyBrightness();
 
@@ -4370,6 +4373,7 @@ public final class WayfolkMobTacticsTests {
         if (folk == null) {
             server.setDifficulty(prevDiff, true);
             mobGrief.set(prevMobGrief, server);
+            mobSpawning.set(prevMobSpawning, server);
             level.setDayTime(prevTime);
             return;
         }
@@ -4486,6 +4490,7 @@ public final class WayfolkMobTacticsTests {
                     Folks.despawn(server, name);
                     server.setDifficulty(prevDiff, true);
                     mobGrief.set(prevMobGrief, server);
+                    mobSpawning.set(prevMobSpawning, server);
                     level.setDayTime(prevTime);
                     level.updateSkyBrightness();
                     helper.succeed();
@@ -4516,6 +4521,7 @@ public final class WayfolkMobTacticsTests {
                 Folks.despawn(server, name);
                 server.setDifficulty(prevDiff, true);
                 mobGrief.set(prevMobGrief, server);
+                mobSpawning.set(prevMobSpawning, server);
                 level.setDayTime(prevTime);
                 level.updateSkyBrightness();
                 helper.fail("autonomous multi-cycle failed: alive=" + alive

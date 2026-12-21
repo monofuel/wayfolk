@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -41,11 +42,23 @@ public final class WayfolkMineRecoveryTests {
         var server = level.getServer();
         long previousTime = level.getDayTime();
         var base = helper.absolutePos(new BlockPos(1, 14, 1));
-        for (int x = 0; x <= 14; x++) {
-            for (int z = 1; z <= 13; z++) {
-                for (int y = -12; y <= 3; y++) {
-                    level.setBlock(base.offset(x, y, z),
-                        (y >= 0 ? Blocks.AIR : Blocks.STONE_BRICKS).defaultBlockState(), 3);
+        // Seal a 1-block outer containment shell + glass skylight cap so Overworld lava/water aquifers
+        // and gravel at deepslate Y=-46 cannot pour into the mine shaft.
+        for (int x = -1; x <= 15; x++) {
+            for (int z = 0; z <= 14; z++) {
+                boolean rim = (x == -1 || x == 15 || z == 0 || z == 14);
+                for (int y = -13; y <= 4; y++) {
+                    BlockPos p = base.offset(x, y, z);
+                    if (y == 4) {
+                        level.setBlock(p, Blocks.GLASS.defaultBlockState(), 3);
+                    } else if (rim || y == -13) {
+                        var st = level.getBlockState(p);
+                        if (y <= -1 || !st.getFluidState().isEmpty() || st.getBlock() instanceof FallingBlock) {
+                            level.setBlock(p, Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                        }
+                    } else {
+                        level.setBlock(p, (y >= 0 ? Blocks.AIR : Blocks.STONE_BRICKS).defaultBlockState(), 3);
+                    }
                 }
             }
         }
@@ -91,7 +104,9 @@ public final class WayfolkMineRecoveryTests {
         helper.onEachTick(() -> {
             if (!verdict[0].isEmpty()) return;
             int x = folk.blockPosition().getX() - base.getX();
-            if (!displaced[0] && x == 9 && folk.getY() <= base.getY() - 5.8) {
+            // Trigger as soon as the bot steps off x=8 (y=-5.0) into x=9 so forward walking momentum
+            // cannot carry it into x=10 before landing at y=-6.0.
+            if (!displaced[0] && x == 9 && folk.getY() <= base.getY() - 5.05) {
                 displaced[0] = true;
                 // Break the route after the bot has committed to ordinary signed descent.
                 openColumn(level, base, 9, -11, 4);
