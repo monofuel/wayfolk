@@ -158,6 +158,21 @@ block signedReturnNeedsActualTread:
   task.walkBack(landing, controls, req)
   doAssert task.mineWaypoints == @[(-35,69,11)]
 
+block signedReturnAcceptsHigherBaseFooting:
+  let anchor: BlockPos = (-32,68,4)
+  var task = BotTask(kind: tkMineResource, minePhase: mnReturnSurface, mineSign: some((-38,69,10)),
+    mineHome: some((0,71,10)), mineReturnAnchor: some(anchor), mineWaypoints: @[anchor])
+  task.nextReturnStep()
+  var controls: ActorInput
+  var req: Option[BotQueryReq]
+  let lowerLane = ActorView(x: -31.57, y: 66, z: 3.18, onGround: true)
+  task.walkBack(lowerLane, controls, req)
+  doAssert not task.finished and task.mineWaypoints == @[anchor]
+  task.nav = initNav(-28.5,72.0,27.5,4.0)
+  let returned = ActorView(x: -31.57, y: 70, z: 3.18, onGround: true)
+  task.walkBack(returned, controls, req)
+  doAssert task.mineWaypoints.len == 0 and task.mineShaftRetries == 0
+
 block wetRoof:
   let folk = Folk(task: BotTask(kind: tkMineResource,minePhase: mnShaftDig),
     lastView: ActorView(headInWater: true,hasLook: true,look: (0,32,0),lookBlock: "stone"))

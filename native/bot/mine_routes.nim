@@ -503,13 +503,20 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
         hopX = view.x + (hx - view.x) / dHome * MineLinkHop
         hopZ = view.z + (hz - view.z) / dHome * MineLinkHop
       task.nav = initNav(hopX, view.y, hopZ, 4.0)
-  let arrived = if surfaceHomeLeg:
+  let reachedBase = surfaceHomeLeg and view.onGround and not (view.inWater or view.headInWater or view.inLava) and
+    dist2(view.x, view.z, destination.get().x.float + 0.5, destination.get().z.float + 0.5) <= 2.5 and
+    view.y - destination.get().y.float in 0.0..2.1
+  # A dry, grounded landing slightly above the departure cell is already back
+  # in the settlement. Do not route out again just to descend onto that cell.
+  let arrived = if reachedBase:
+    true
+  elif surfaceHomeLeg:
     walkDryMineLink(view, task.nav, lowestY, input, outQuery)
   elif narrowTread and view.onSignedTread(task.mineWaypoints[^1]):
     true
   else: stepNav(view, task.nav, input, outQuery)
   if arrived:
-    if surfaceHomeLeg:
+    if surfaceHomeLeg and not reachedBase:
       let
         h = destination.get()
         hx = h.x.float64 + 0.5
