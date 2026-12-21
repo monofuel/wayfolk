@@ -46,7 +46,8 @@ proc startFollow*(task: var BotTask, view: ActorView, playerName: string, recipi
     replyRecipient: recipient
   )
 
-proc startMineBlock*(task: var BotTask, view: ActorView, pos: BlockPos, recipient = "") =
+proc startMineBlock*(task: var BotTask, view: ActorView, pos: BlockPos, recipient = "",
+    protectStructures = false) =
   ## Walk to and break a specific block.
   task = BotTask(
     kind: tkMine,
@@ -54,6 +55,7 @@ proc startMineBlock*(task: var BotTask, view: ActorView, pos: BlockPos, recipien
     startedTick: view.tick,
     deadlineTick: view.tick + 600,
     targetPos: pos,
+    mineProtectedOnly: protectStructures,
     nav: initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 3.2),
     replyRecipient: recipient
   )

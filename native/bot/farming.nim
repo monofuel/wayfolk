@@ -261,22 +261,29 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           for z in c.z-4..c.z+4:
             let p: BlockPos = (x,c.y,z)
             if current.farmSurveyBlocks.wornWheatSoil(c,p): expected[p] = "wheat"
+    var failedCell = none(BlockPos)
     for p,crop in expected:
       if p.y != c.y or not c.inPlot(p) or crop notin ["wheat","potatoes","carrots","beetroots"]: continue
+      if p in task.skippedTrees: continue
       if current.farmSurveyBlocks.getOrDefault(p) == crop: continue
       let soil: BlockPos = (p.x,p.y-1,p.z)
       let substrate = current.farmSurveyBlocks.getOrDefault(soil)
+      if view.countCarried(seedForCrop(crop)) == 0:
+        task.skippedTrees.add p
+        task.finished = true
+        task.ok = false
+        task.message = &"Out of {seedForCrop(crop)} to replant missing crop at {p}."
+        return
       if view.players.len > 0 or task.farmRestored >= 4 or
           current.farmSurveyBlocks.getOrDefault(p) != "" or
           substrate notin ["dirt","grass_block","farmland"] or
           (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland" and
             not current.farmSurveyBlocks.wornWheatSoil(c,p)) or
           not current.farmSurveyBlocks.plantingSupport(p) or
-          (substrate != "farmland" and view.findCarriedHoe() < 0) or
-          view.countCarried(seedForCrop(crop)) == 0:
-        task.finished = true
-        task.message = &"Crop missing at {p}. Could not safely replant."
-        return
+          (substrate != "farmland" and view.findCarriedHoe() < 0):
+        task.skippedTrees.add p
+        if failedCell.isNone: failedCell = some(p)
+        continue
       task.farmCropPos = some(p)
       task.mineScanIdx = CropBlockTypes.find(crop)
       task.farmSeedItem = seedForCrop(crop)
@@ -284,6 +291,11 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmPhase = if view.canReachPlantingCell(p):
           (if substrate == "farmland": fmReplant else: fmTillLevel)
         else: fmReturnCell
+      return
+    if failedCell.isSome:
+      task.finished = true
+      task.ok = false
+      task.message = &"Crop missing at {failedCell.get()}. Could not safely replant."
       return
     finishFarming(task,view,task.farmStoredCrops>0)
   of fmCheckCrop:

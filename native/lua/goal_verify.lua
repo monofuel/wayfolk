@@ -804,6 +804,302 @@ local function hasPlaceableBlockInInventory(invTbl)
   return false
 end
 
+local PROTECTED_BREAK_EXTRA = {
+  air = true, cave_air = true, void_air = true, water = true, lava = true,
+  bedrock = true, barrier = true, command_block = true, chain_command_block = true,
+  repeating_command_block = true, structure_block = true,
+  torch = true, wall_torch = true, soul_torch = true, soul_wall_torch = true,
+  redstone_torch = true, redstone_wall_torch = true, lantern = true, soul_lantern = true,
+  campfire = true, soul_campfire = true, glowstone = true, sea_lantern = true,
+  ladder = true, bookshelf = true, farmland = true, wheat = true, carrots = true,
+  potatoes = true, beetroots = true, glass = true, glass_pane = true, tinted_glass = true,
+  iron_bars = true, chain = true, stone_bricks = true, mossy_stone_bricks = true,
+  cracked_stone_bricks = true, chiseled_stone_bricks = true, deepslate_bricks = true,
+  deepslate_tiles = true, bricks = true, mud_bricks = true, nether_bricks = true,
+  copper_block = true, cut_copper = true, exposed_copper = true, weathered_copper = true,
+  oxidized_copper = true, flower_pot = true, painting = true, item_frame = true,
+  glow_item_frame = true, rail = true, powered_rail = true, detector_rail = true, activator_rail = true
+}
+
+local PROTECTED_BREAK_SUFFIXES = {
+  "_door", "_trapdoor", "_fence_gate", "_fence", "_wall", "_stairs", "_slab",
+  "_planks", "_bricks", "_copper", "_banner", "_carpet", "_stained_glass", "_stained_glass_pane"
+}
+
+local function isProtectedBreakName(name)
+  if type(name) ~= "string" or name == "" then return false end
+  local low = name:lower():gsub("^minecraft:", "")
+  if isProtectedBlockName(low) or PROTECTED_BREAK_EXTRA[low] then return true end
+  for _, suf in ipairs(PROTECTED_BREAK_SUFFIXES) do
+    if #low > #suf and low:sub(-#suf) == suf then return true end
+  end
+  return false
+end
+
+local function validateFreeBreakBlock(meX, meY, meZ, x, y, z, blocksApi, nearStructure)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    return false, "rejected: break_block requires exact target coordinates x, y, z."
+  end
+  local tx, ty, tz = math.floor(x), math.floor(y), math.floor(z)
+  local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
+    return false, string.format("rejected: break_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
+  end
+  if blocksApi and type(blocksApi.world_name) == "function" then
+    local existing = blocksApi.world_name(tx, ty, tz)
+    if existing and (isProtectedBreakName(existing)
+        or (nearStructure and (existing == "cobblestone" or existing == "cobbled_deepslate"))) then
+      return false, string.format("rejected: cannot break protected block %s at (%d,%d,%d).", existing, tx, ty, tz)
+    end
+  end
+  return true, tx, ty, tz
+end
+
+local function validateFreeDropItem(rawItem, rawCount, botApi, maxCount)
+  local item = tostring(rawItem or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+  if item == "" or not item:match("^[a-z0-9_]+$") then
+    return false, "rejected: drop_item requires an exact Minecraft item ID in name."
+  end
+  local qty = tonumber(rawCount) or 1
+  if qty <= 0 then qty = 1 end
+  qty = math.min(maxCount or 64, math.floor(qty))
+  if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
+    return false, string.format("rejected: not carrying %s to drop.", item)
+  end
+  return true, item, qty
+end
+
+local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi, tickNow, saveIdleCfg, logFn)
+  if choice == "place_block" then
+    if type(botApi.place_block) ~= "function" then
+      cfg.lastFailure = "rejected: place_block API is unavailable right now."
+      saveIdleCfg(cfg); return true, false
+    end
+    local okP, itemOrErr, px, py, pz = validateFreePlaceBlock(me.x, me.y, me.z, args.name, args.x, args.y, args.z, blocksApi, botApi)
+    if not okP then
+      cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
+    end
+    local pOk, pErr = botApi.place_block(px, py, pz, itemOrErr)
+    if pOk == false then
+      cfg.lastFailure = "rejected: " .. tostring(pErr or "placement blocked")
+      saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+    end
+    return true, true
+  elseif choice == "break_block" then
+    if type(botApi.mine_block) ~= "function" then
+      cfg.lastFailure = "rejected: break_block API is unavailable right now."
+      saveIdleCfg(cfg); return true, false
+    end
+    local okB, bxOrErr, by, bz = validateFreeBreakBlock(me.x, me.y, me.z, args.x, args.y, args.z, blocksApi, me.nearStructure)
+    if not okB then
+      cfg.lastFailure = bxOrErr; saveIdleCfg(cfg); logFn("idle: " .. bxOrErr); return true, false
+    end
+    local mOk, mErr = botApi.mine_block(bxOrErr, by, bz, true)
+    if mOk == false then
+      cfg.lastFailure = "rejected: " .. tostring(mErr or "protected block")
+      saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+    end
+    return true, true
+  elseif choice == "drop_item" then
+    if type(botApi.drop_item) ~= "function" then
+      cfg.lastFailure = "rejected: drop_item API is unavailable right now."
+      saveIdleCfg(cfg); return true, false
+    end
+    local okD, itemOrErr, qty = validateFreeDropItem(args.name, args.count, botApi, 16)
+    if not okD then
+      cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
+    end
+    botApi.drop_item(itemOrErr, qty)
+    return true, true
+  elseif choice == "build_design" then
+    if type(botApi.build_ascii) ~= "function" then
+      cfg.lastFailure = "rejected: build_design API is unavailable right now."
+      saveIdleCfg(cfg); return true, false
+    end
+    local designObj, designErr = normalizeBuildDesign(args.design)
+    if not designObj then
+      cfg.lastFailure = designErr; saveIdleCfg(cfg); logFn("idle: " .. designErr); return true, false
+    end
+    local design = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub(" ", "_"):gsub("^ascii:", "")
+    if design == "" then
+      cfg.lastFailure = "rejected: build_design requires a short lowercase design name alongside design { palette, layers }."
+      saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+    end
+    if tickNow < (cfg.failedUntil["design:" .. design] or 0) then
+      cfg.lastFailure = string.format("Design ascii:%s recently lacked materials; try a smaller decorative build or alternate blocks currently in stock.", design)
+      saveIdleCfg(cfg); logFn("idle: waiting for supplies for ascii:" .. design); return true, false
+    end
+    pruneBlockedBuildSites(cfg)
+    if args.x and args.y and args.z then
+      local x, y, z = math.floor(args.x), math.floor(args.y), math.floor(args.z)
+      local siteKey = string.format("%d,%d,%d", x, y, z)
+      local blocked = cfg.blockedBuildSites[siteKey]
+        or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y-1, z)]
+        or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y+1, z)]
+      if not blocked then
+        for _, entry in pairs(cfg.blockedBuildSites) do
+          if entry.wetDesign == "ascii:" .. design and math.abs(entry.y-y) <= 1
+              and math.max(math.abs(entry.x-x), math.abs(entry.z-z)) <= 2 then
+            blocked = entry; break
+          end
+        end
+      end
+      if blocked and tickNow < blocked.untilTick then
+        cfg.lastFailure = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot.",
+          blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
+        saveIdleCfg(cfg); logFn("idle: rejected build_design at blocked site " .. siteKey); return true, false
+      end
+      cfg.lastDesignSite = { x = x, y = y, z = z }
+      saveIdleCfg(cfg)
+    else
+      cfg.lastDesignSite = nil
+    end
+    local ok, reason
+    if args.x and args.y and args.z then
+      ok, reason = botApi.build_ascii(args.name, designObj.palette, designObj.layers, args.x, args.y, args.z, true)
+    else
+      ok, reason = botApi.build_ascii(args.name, designObj.palette, designObj.layers, true)
+    end
+    if not ok then
+      if args.x and args.y and args.z and isSiteBlockReason(reason) then
+        recordBlockedBuildSite(cfg, args.x, args.y, args.z, reason)
+      end
+      cfg.lastFailure = reason; saveIdleCfg(cfg); return true, false
+    end
+    return true, true
+  end
+  return false, false
+end
+
+local function dispatchChatDesignOrFree(choice, args, busy, me, blocksApi, botApi, getIdleCfg, saveIdleCfg, sayFn)
+  if choice == "place_block" then
+    local wantItem = args.name or (args.items and args.items[1] and args.items[1].item)
+    local okP, itemOrErr, px, py, pz = validateFreePlaceBlock(me.x, me.y, me.z, wantItem, args.x, args.y, args.z, blocksApi, botApi)
+    if not okP then
+      sayFn("Couldn't place that block: " .. tostring(itemOrErr):gsub("^rejected:%s*", ""))
+      return true, false
+    elseif busy then
+      botApi.queue({ action = "place_block", x = px, y = py, z = pz, item = itemOrErr }, "place " .. itemOrErr:gsub("_", " "))
+      sayFn("Queued placing " .. itemOrErr:gsub("_", " ") .. " right after this.")
+      return true, false
+    end
+    local pOk, pErr = botApi.place_block(px, py, pz, itemOrErr)
+    if pOk == false then
+      sayFn("Couldn't place " .. itemOrErr:gsub("_", " ") .. ": " .. tostring(pErr or "placement blocked"))
+      return true, false
+    end
+    sayFn("Placing " .. itemOrErr:gsub("_", " ") .. " at " .. tostring(px) .. ", " .. tostring(py) .. ", " .. tostring(pz) .. ".")
+    return true, true
+  elseif choice == "break_block" then
+    local okB, bxOrErr, by, bz = validateFreeBreakBlock(me.x, me.y, me.z, args.x, args.y, args.z, blocksApi, me.nearStructure)
+    if not okB then
+      sayFn("I won't break that block: " .. tostring(bxOrErr):gsub("^rejected:%s*", ""))
+      return true, false
+    elseif busy then
+      botApi.queue({ action = "break_block", x = bxOrErr, y = by, z = bz }, "break block")
+      sayFn("Queued clearing that block right after this.")
+      return true, false
+    end
+    local mOk, mErr = botApi.mine_block(bxOrErr, by, bz, true)
+    if mOk == false then
+      sayFn("I won't break that block: " .. tostring(mErr or "protected block"))
+      return true, false
+    end
+    sayFn("Clearing the block at " .. tostring(bxOrErr) .. ", " .. tostring(by) .. ", " .. tostring(bz) .. ".")
+    return true, true
+  elseif choice == "drop_item" then
+    local wantItem = args.name or (args.items and args.items[1] and args.items[1].item)
+    local wantCount = args.count or (args.items and args.items[1] and args.items[1].count) or 1
+    local okD, itemOrErr, qty = validateFreeDropItem(wantItem, wantCount, botApi, 64)
+    if not okD then
+      sayFn("Couldn't drop that item: " .. tostring(itemOrErr):gsub("^rejected:%s*", ""))
+      return true, false
+    elseif busy then
+      botApi.queue({ action = "drop_item", item = itemOrErr, count = qty }, "drop " .. tostring(qty) .. " " .. itemOrErr:gsub("_", " "))
+      sayFn("Queued tossing " .. tostring(qty) .. " " .. itemOrErr:gsub("_", " ") .. " right after this.")
+      return true, false
+    end
+    botApi.drop_item(itemOrErr, qty)
+    sayFn("Tossing " .. tostring(qty) .. " " .. itemOrErr:gsub("_", " ") .. " for you.")
+    return true, true
+  elseif choice == "build_design" then
+    local designName = tostring(args.name or "custom_build")
+    local label = designName:gsub("_", " ")
+    local designObj, designErr = normalizeBuildDesign(args.design)
+    if type(botApi.build_ascii) ~= "function" or not designObj then
+      sayFn("Couldn't start " .. label .. ": " .. tostring(designErr or "invalid design"))
+      return true, false
+    elseif busy then
+      local payload = { action = "build_ascii", name = designName, palette = designObj.palette, layers = designObj.layers }
+      if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
+      botApi.queue(payload, "build " .. label)
+      sayFn("Added building " .. label .. " to my queue right after this.")
+      return true, false
+    end
+    local ok, reason
+    if args.x and args.y and args.z then
+      ok, reason = botApi.build_ascii(designName, designObj.palette, designObj.layers, args.x, args.y, args.z, true)
+    else
+      ok, reason = botApi.build_ascii(designName, designObj.palette, designObj.layers, true)
+    end
+    if not ok then
+      sayFn("Couldn't start " .. label .. ": " .. tostring(reason or "invalid design"))
+      return true, false
+    end
+    local cfg = getIdleCfg()
+    cfg.lastDesignSite = (args.x and args.y and args.z) and { x = math.floor(args.x), y = math.floor(args.y), z = math.floor(args.z) } or nil
+    saveIdleCfg(cfg)
+    sayFn("Starting on my " .. label .. " design now.")
+    return true, true
+  end
+  return false, false
+end
+
+local function buildIdleStockAndCompleted(stock, botApi, msDone, cfg, counts, rodAvail, idleBuiltFn)
+  local carriedLogs, carriedPlanks = botApi.count("*_log"), botApi.count("*_planks")
+  local carriedBread, carriedWheat = botApi.count("bread"), botApi.count("wheat")
+  local sharedBread, sharedWheat = stock.bread or 0, stock.wheat or 0
+  local stoneTotal = botApi.count("stone") + (stock.stone or 0)
+  local stockParts = {
+    string.format("logs=%d(hand=%d)", counts.logs, carriedLogs),
+    string.format("planks=%d(hand=%d)", counts.planks, carriedPlanks),
+    string.format("cobble=%d", counts.cobble),
+    string.format("stone=%d", stoneTotal),
+    string.format("stone_bricks=%d", counts.stoneBricks),
+    string.format("iron=%d", counts.iron),
+    string.format("coal=%d", counts.coal),
+    string.format("torches=%d", counts.torches),
+    string.format("bread=%d(shared=%d,hand=%d)", counts.bread, sharedBread, carriedBread),
+    string.format("wheat=%d(shared=%d,hand=%d)", carriedWheat + sharedWheat, sharedWheat, carriedWheat)
+  }
+  if counts.rawIron > 0 then stockParts[#stockParts + 1] = string.format("raw_iron=%d", counts.rawIron) end
+  if counts.copper > 0 or counts.rawCopper > 0 or counts.copperBlocks > 0
+      or (not idleBuiltFn("pyramid")) or (not idleBuiltFn("monument")) then
+    stockParts[#stockParts + 1] = string.format("copper_ingots=%d(raw_copper=%d,copper_blocks=%d)",
+      counts.copper, counts.rawCopper, counts.copperBlocks)
+  end
+  if counts.diamond > 0 then stockParts[#stockParts + 1] = string.format("diamonds=%d", counts.diamond) end
+  if counts.obsidian > 0 then stockParts[#stockParts + 1] = string.format("obsidian=%d", counts.obsidian) end
+  if counts.gold > 0 or counts.rawGold > 0 then
+    stockParts[#stockParts + 1] = string.format("gold=%d(raw_gold=%d)", counts.gold, counts.rawGold)
+  end
+  if counts.redstone > 0 then stockParts[#stockParts + 1] = string.format("redstone=%d", counts.redstone) end
+  if counts.string > 0 then stockParts[#stockParts + 1] = string.format("string=%d", counts.string) end
+  if counts.fish > 0 then stockParts[#stockParts + 1] = string.format("fish=%d", counts.fish) end
+  if rodAvail == "yes" then stockParts[#stockParts + 1] = "fishing_rod=ready" end
+  local completedSeen, completedAll = {}, {}
+  for _, m in ipairs(msDone) do
+    if not completedSeen[m] then completedSeen[m] = true; completedAll[#completedAll + 1] = m end
+  end
+  if type(cfg.completedProjects) == "table" then
+    for _, cp in ipairs(cfg.completedProjects) do
+      local cstr = tostring(cp)
+      if cstr ~= "" and not completedSeen[cstr] then completedSeen[cstr] = true; completedAll[#completedAll + 1] = cstr end
+    end
+  end
+  return stockParts, completedAll
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -825,6 +1121,12 @@ _WF.goalVerify = {
   planWalkHop = planWalkHop,
   normalizeBuildDesign = normalizeBuildDesign,
   isProtectedBlockName = isProtectedBlockName,
+  isProtectedBreakName = isProtectedBreakName,
   validateFreePlaceBlock = validateFreePlaceBlock,
-  hasPlaceableBlockInInventory = hasPlaceableBlockInInventory
+  validateFreeBreakBlock = validateFreeBreakBlock,
+  validateFreeDropItem = validateFreeDropItem,
+  hasPlaceableBlockInInventory = hasPlaceableBlockInInventory,
+  dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,
+  dispatchChatDesignOrFree = dispatchChatDesignOrFree,
+  buildIdleStockAndCompleted = buildIdleStockAndCompleted
 }

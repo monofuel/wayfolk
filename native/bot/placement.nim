@@ -17,6 +17,30 @@ proc isProtectedPlacementTarget*(blockName: string): bool =
   name.endsWith("_shulker_box") or name.endsWith("_sign") or
     name.endsWith("_hanging_sign") or name.endsWith("_bed")
 
+proc isProtectedBreakTarget*(blockName: string): bool =
+  ## Refuse free-form LLM breaking of storage, signage, beds, portals, workstations,
+  ## doors, lighting, crops, perimeter walls, built structures, or unbreakable blocks.
+  let name = blockName.strip().toLowerAscii()
+  if name.len == 0: return false
+  if isProtectedPlacementTarget(name): return true
+  if name in ["air", "cave_air", "void_air", "water", "lava",
+      "bedrock", "barrier", "command_block", "chain_command_block", "repeating_command_block", "structure_block",
+      "torch", "wall_torch", "soul_torch", "soul_wall_torch", "redstone_torch", "redstone_wall_torch",
+      "lantern", "soul_lantern", "campfire", "soul_campfire", "glowstone", "sea_lantern",
+      "ladder", "bookshelf", "farmland", "wheat", "carrots", "potatoes", "beetroots",
+      "glass", "glass_pane", "tinted_glass", "iron_bars", "chain",
+      "stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "chiseled_stone_bricks",
+      "deepslate_bricks", "deepslate_tiles", "bricks", "mud_bricks", "nether_bricks",
+      "copper_block", "cut_copper", "exposed_copper", "weathered_copper", "oxidized_copper",
+      "flower_pot", "painting", "item_frame", "glow_item_frame", "rail", "powered_rail",
+      "detector_rail", "activator_rail"]:
+    return true
+  for suffix in ["_door", "_trapdoor", "_fence_gate", "_fence", "_wall",
+      "_stairs", "_slab", "_planks", "_bricks", "_copper", "_banner", "_carpet",
+      "_stained_glass", "_stained_glass_pane"]:
+    if name.endsWith(suffix): return true
+  false
+
 proc gateFacing(p: BlockPos, reply: string): string =
   ## Same-height flanks determine the fence line independently of approach yaw.
   if reply.startsWith("error:"): return ""

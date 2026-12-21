@@ -144,6 +144,17 @@ proc fakeModel() {.thread.} =
     doAssert "- place_block: place one carried block" in $placeReq["input"]
     placeConn.sendCall("game_action", %*{"action": "place_block", "name": "minecraft:lantern", "x": 4, "y": 71, "z": -6})
 
+    # Phase 4: break_block and drop_item keep static KV-cache prefix byte-identical!
+    let (breakConn, breakReq) = listener.acceptRequest()
+    checkPrefix(request, breakReq)
+    doAssert "- break_block: break one natural block" in $breakReq["input"]
+    breakConn.sendCall("game_action", %*{"action": "break_block", "x": 2, "y": 71, "z": -5})
+
+    let (dropConn, dropReq) = listener.acceptRequest()
+    checkPrefix(request, dropReq)
+    doAssert "- drop_item: toss a carried item" in $dropReq["input"]
+    dropConn.sendCall("game_action", %*{"action": "drop_item", "name": "minecraft:LANTERN", "count": 0})
+
     let (chatAgain, changedChat) = listener.acceptRequest()
     checkPrefix(chat, changedChat)
     doAssert "- build_design: build an original shelter" in $changedChat["input"]
@@ -252,6 +263,29 @@ proc replyThroughWorker() =
   let placed = turns[0].selectedAction.get()
   doAssert placed.choice == "place_block" and placed.arguments.name == "lantern" and placed.arguments.y.get() == 71
   actions.descriptions.del("place_block")
+
+  # Phase 4: break_block and drop_item execute through the real worker with byte-identical static prefix.
+  actions.descriptions["break_block"] = "break one natural block"
+  reply("Probe", "", "Break clutter block", includeStatus = false, storageKey = "agent:idle:8",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:8" and not turns[0].failed
+  let broke = turns[0].selectedAction.get()
+  doAssert broke.choice == "break_block" and broke.arguments.x.get() == 2 and broke.arguments.z.get() == -5
+  actions.descriptions.del("break_block")
+
+  actions.descriptions["drop_item"] = "toss a carried item"
+  reply("Probe", "", "Share lantern", includeStatus = false, storageKey = "agent:idle:9",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:9" and not turns[0].failed
+  let dropped = turns[0].selectedAction.get()
+  doAssert dropped.choice == "drop_item" and dropped.arguments.name == "lantern" and dropped.arguments.count.get() == 1
+  actions.descriptions.del("drop_item")
 
   reply("Probe", "", "Hello again", includeStatus = false, agentActions = actions, actor = FixtureActor)
   waitFor(proc(): bool = pendingReplies() > 0)

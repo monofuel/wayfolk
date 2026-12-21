@@ -4,7 +4,7 @@
 import
   std/[json, options, os, strutils, tables],
   ../[game_actions, lua53],
-  ../bot/[nav, placement, types],
+  ../bot/[nav, placement, runner, types],
   ../observations/[adventure_stories, block_map, discoveries, settlement_brief],
   ./lua_test_helper
 
@@ -162,6 +162,8 @@ block luaAdventureLoggingAndPreDuskSafety:
     _adventures = {}
     _discoveries = 0
     _placedBlocks = {}
+    _minedBlocks = {}
+    _droppedItems = {}
     _asciiCalls = {}
     _carried = { lantern = 4, oak_planks = 12 }
     _lastOffered = nil
@@ -221,6 +223,16 @@ block luaAdventureLoggingAndPreDuskSafety:
       place_block = function(x, y, z, item)
         _placedBlocks[#_placedBlocks + 1] = { x = x, y = y, z = z, item = item }
         _curTask = { active = true, kind = "tkPlace" }
+        return true
+      end,
+      mine_block = function(x, y, z, protect)
+        _minedBlocks[#_minedBlocks + 1] = { x = x, y = y, z = z, protect = protect }
+        _curTask = { active = true, kind = "tkMine" }
+        return true
+      end,
+      drop_item = function(item, count)
+        _droppedItems[#_droppedItems + 1] = { item = item, count = count }
+        _curTask = { active = true, kind = "tkDropItem" }
         return true
       end,
       sail_boat = function() return true end,
@@ -496,15 +508,57 @@ block luaAdventureLoggingAndPreDuskSafety:
     assert(#_placedBlocks == prePlace + 1, "rejected place_block calls must never call bot.place_block")
     blocks.world_name = origWorldName
 
-    -- startIdleDecision offers place_block when carrying decorative/building blocks.
+    -- startIdleDecision offers place_block, break_block, and drop_item when eligible.
     inventory = { { slot = 0, item = "lantern", count = 4 } }
     _curTask = { active = false, kind = "tkNone" }
     idleTaskActive = false
     idleDecisionKey = nil
     tick = 26000
     startIdleDecision({ oak_planks = 24 })
-    assert(_lastOffered ~= nil and _lastOffered.place_block ~= nil,
-      "startIdleDecision must offer place_block when carrying decorative/building blocks")
+    assert(_lastOffered ~= nil and _lastOffered.place_block ~= nil
+      and _lastOffered.break_block ~= nil and _lastOffered.drop_item ~= nil,
+      "startIdleDecision must offer place_block, break_block, and drop_item when eligible")
+
+    -- 11. Phase 4 safe free-form break_block, drop_item, and replant failure backoff!
+    local origW2 = blocks.world_name
+    blocks.world_name = function(x, y, z)
+      if x == 2 and y == 64 and z == 2 then return "stone" end
+      if x == 3 and y == 64 and z == 2 then return "chest" end
+      if x == 4 and y == 64 and z == 2 then return "nether_portal" end
+      if x == 5 and y == 64 and z == 2 then return "red_bed" end
+      if x == 6 and y == 64 and z == 2 then return "cobblestone_wall" end
+      if x == 7 and y == 64 and z == 2 then return "oak_leaves" end
+      if x == 8 and y == 64 and z == 2 then return "cobblestone" end
+      return y <= 63 and "grass_block" or "air"
+    end
+    local preMine = #_minedBlocks
+    assert(dispatchIdleChoice("break_block", { x = 2, y = 64, z = 2 }) ~= false
+      and #_minedBlocks == preMine + 1 and _minedBlocks[#_minedBlocks].protect == true,
+      "break_block must allow normal stone with protectStructures=true")
+    assert(dispatchIdleChoice("break_block", { x = 7, y = 64, z = 2 }) ~= false
+      and #_minedBlocks == preMine + 2, "break_block must allow oak_leaves")
+    assert(dispatchIdleChoice("break_block", { x = 3, y = 64, z = 2 }) == false, "must refuse chest")
+    assert(dispatchIdleChoice("break_block", { x = 4, y = 64, z = 2 }) == false, "must refuse nether_portal")
+    assert(dispatchIdleChoice("break_block", { x = 5, y = 64, z = 2 }) == false, "must refuse red_bed")
+    assert(dispatchIdleChoice("break_block", { x = 6, y = 64, z = 2 }) == false, "must refuse cobblestone_wall")
+    me.nearStructure = true
+    assert(dispatchIdleChoice("break_block", { x = 8, y = 64, z = 2 }) == false, "must refuse cobblestone near structure")
+    me.nearStructure = false
+    assert(#_minedBlocks == preMine + 2, "refused break_block calls must never dispatch mine_block")
+    blocks.world_name = origW2
+
+    local preDrop = #_droppedItems
+    assert(dispatchIdleChoice("drop_item", { name = "minecraft:LANTERN", count = 0 }) ~= false
+      and #_droppedItems == preDrop + 1 and _droppedItems[#_droppedItems].item == "lantern"
+      and _droppedItems[#_droppedItems].count == 1,
+      "drop_item must normalize minecraft: prefix and clamp count=0 to 1")
+    assert(dispatchIdleChoice("drop_item", { name = "diamond", count = 1 }) == false,
+      "drop_item must reject uncarried items")
+
+    tick = 27000
+    on_task_done("tkTendCrops", false, "Crop missing at (-34, 70, -23). Could not safely replant.")
+    assert((memory.get("idle").failedUntil.tend_crops or 0) == 27000 + 1200,
+      "replant failure must set bounded 1200-tick tend_crops backoff")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
@@ -605,6 +659,41 @@ block phase3SnowClearPlotsAndPlacementValidation:
   var pQ: Option[BotQueryReq]
   pTask.stepPlacement(pView, pIn, pQ)
   doAssert pTask.finished and not pTask.ok and "protected block chest" in pTask.message and pQ.isNone
+
+block phase4BreakGuardDropAndGameActionsNormalization:
+  # Protected break targets: storage, portals, beds, doors, walls, masonry, crops are refused; stone/leaves allowed.
+  for prot in ["chest", "barrel", "oak_sign", "red_bed", "nether_portal", "obsidian",
+      "crafting_table", "oak_door", "cobblestone_wall", "stone_bricks", "farmland", "bedrock"]:
+    doAssert isProtectedBreakTarget(prot), "break guard must protect " & prot
+  for okBlk in ["stone", "dirt", "gravel", "oak_leaves", "snow_layer", "cobweb"]:
+    doAssert not isProtectedBreakTarget(okBlk), "break guard should allow " & okBlk
+
+  # Nim tkMine with mineProtectedOnly=true refuses inspected protected blocks before swinging tool.
+  var mTask = BotTask(kind: tkMine, targetPos: (2, 71, 2), targetItem: "chest",
+    mineProtectedOnly: true, deadlineTick: 400, nav: initNav(2.5, 71.5, 2.5, 3.2))
+  let mView = ActorView(x: 1.5, y: 71.0, z: 1.5, onGround: true, hasLook: true, look: (2, 71, 2), lookBlock: "chest")
+  var mIn = neutralInput(0, 0)
+  var mQ: Option[BotQueryReq]
+  stepTask(mTask, mView, mIn, mQ, initTable[string, int32]())
+  doAssert mTask.finished and not mTask.ok and "protected block chest" in mTask.message and not mIn.mine
+
+  # game_actions.nim: strip name before 64-char cap, clamp count=0 -> 1, normalize minecraft:/uppercase, validate break_block & drop_item.
+  let offered = {
+    "break_block": "Break block",
+    "drop_item": "Drop item",
+    "craft_item": "Craft item"
+  }.toOrderedTable
+  let padded64 = "   " & "a".repeat(64) & "   "
+  let dropNorm = validateAction($(%*{"action": "drop_item", "name": "  minecraft:OAK_PLANKS  ", "count": 0}), offered, 4, idle = true)
+  doAssert dropNorm.choice == "drop_item" and dropNorm.arguments.name == "oak_planks" and dropNorm.arguments.count.get() == 1
+  let craftPadded = validateAction($(%*{"action": "craft_item", "name": padded64, "items": [{"item": "minecraft:TORCH", "count": 0}]}), offered, 4, idle = false)
+  doAssert craftPadded.arguments.name.len == 64 and craftPadded.arguments.items[0].item == "torch" and craftPadded.arguments.items[0].count == 1
+  let brk = validateIdleAction("game_action", """{"action":"break_block","x":3,"y":71,"z":-4}""", offered, 0)
+  doAssert brk.choice == "break_block" and brk.arguments.x.get() == 3 and brk.arguments.y.get() == 71 and brk.arguments.z.get() == -4
+  try:
+    discard validateIdleAction("game_action", """{"action":"break_block","x":3,"z":-4}""", offered, 0)
+    doAssert false, "break_block must require all three coordinates"
+  except ValueError: discard
 
 block morningCheckinFormatting:
   let mPitch = formatMorningCheckin("Monofuel", "With what we've got in stock, we could build a covered market stall!", newJArray())

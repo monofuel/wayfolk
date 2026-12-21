@@ -154,6 +154,7 @@ type
     mineDeepestPos*: BlockPos
     mineLastDry*: Option[BlockPos]
     mineDeepestGrounded*: bool
+    mineProtectedOnly*: bool
     mineDeposited*: int
     mineDepositChest*: Option[BlockPos]
     mineCargo*: MineCargo

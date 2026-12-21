@@ -283,7 +283,13 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.targetItem.len == 0:
       outQuery = some(task.inspectTarget())
       return
-    let lookName = if view.hasLook: view.lookBlock else: task.targetItem
+    let lookName = if view.hasLook and view.look == p: view.lookBlock else: task.targetItem
+    if task.mineProtectedOnly and (isProtectedBreakTarget(task.targetItem) or isProtectedBreakTarget(lookName)):
+      let blockedName = if isProtectedBreakTarget(task.targetItem): task.targetItem else: lookName
+      task.finished = true
+      task.ok = false
+      task.message = &"Refused to break protected block {blockedName} at {p.x}, {p.y}, {p.z}."
+      return
     let isCobweb = lookName == "cobweb"
     let softBlock = lookName in ["dirt", "grass_block", "gravel", "sand", "red_sand", "clay", "snow_block", "snow"]
     let woodBlock = lookName in ["ladder", "chest", "trapped_chest", "barrel", "crafting_table", "bookshelf"] or

@@ -338,3 +338,45 @@ block irrigatedBedAutoRecognition:
       if dx != 0 or dz != 0:
         smallGarden[(dx, 69, dz)] = "farmland"
   doAssert smallGarden.markedPlot((0, 70, 0)).isNone
+
+block replantFailureSetsOkFalseAndSkipsFailedCell:
+  # Phase 4 Snowhaven fix: unreplantable cells set ok=false + record in skippedTrees,
+  # early-exit cleanly when out of seeds, and skip blocked cells to replant valid missing cells.
+  var baseRows: seq[string]
+  for (x, z) in FarmRim: baseRows.add &"{x},70,{z},torch"
+  for x in -4 .. 4:
+    for z in -4 .. 4:
+      if x == 0 and z == 0:
+        baseRows.add "0,69,0,water"
+      else:
+        baseRows.add &"{x},69,{z},farmland"
+        baseRows.add &"{x},70,{z},wheat"
+      baseRows.add &"{x},68,{z},dirt"
+  let initialField = baseRows.join(";")
+  let missingOneField = initialField.replace(";-4,70,-3,wheat", "")
+  let blockedOnlyField = initialField.replace(";-3,70,-3,wheat", ";-3,70,-3,cobblestone")
+  let mixedField = missingOneField.replace(";-3,70,-3,wheat", ";-3,70,-3,cobblestone")
+
+  # 1. Out of seeds -> finishes cleanly with ok=false and early-exits.
+  var outOfSeeds = BotTask(kind: tkTendCrops, roadCenter: (0, 70, 0), farmChecking: true)
+  outOfSeeds.surveyRim(initialField)
+  outOfSeeds.farmPhase = fmAudit
+  outOfSeeds.handleFarmReply(ActorView(x: -3.5, y: 70, z: -2.5), "region", missingOneField)
+  doAssert outOfSeeds.finished and not outOfSeeds.ok and "Out of wheat_seeds" in outOfSeeds.message, outOfSeeds.message
+  doAssert (-4, 70, -3) in outOfSeeds.skippedTrees
+
+  # 2. Only blocked cell missing -> finishes with ok=false and records cell in skippedTrees.
+  var blockedOnly = BotTask(kind: tkTendCrops, roadCenter: (0, 70, 0), farmChecking: true)
+  blockedOnly.surveyRim(initialField)
+  blockedOnly.farmPhase = fmAudit
+  let withSeeds = ActorView(x: -3.5, y: 70, z: -2.5, inventory: @[InvItem(item: "wheat_seeds", count: 4)])
+  blockedOnly.handleFarmReply(withSeeds, "region", blockedOnlyField)
+  doAssert blockedOnly.finished and not blockedOnly.ok and "Could not safely replant" in blockedOnly.message, blockedOnly.message
+  doAssert (-3, 70, -3) in blockedOnly.skippedTrees
+
+  # 3. Blocked cell + valid missing cell -> skips blocked cell and replants valid cell!
+  var mixed = BotTask(kind: tkTendCrops, roadCenter: (0, 70, 0), farmChecking: true)
+  mixed.surveyRim(initialField)
+  mixed.farmPhase = fmAudit
+  mixed.handleFarmReply(withSeeds, "region", mixedField)
+  doAssert not mixed.finished and mixed.farmCropPos == some((-4, 70, -3)), mixed.message

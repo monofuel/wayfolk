@@ -243,6 +243,19 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let item = doc{"item"}.getStr(doc{"name"}.getStr("cobblestone"))
       startPlaceBlock(task, view, (px, py, pz), item, recipient)
       return (true, task.status)
+    of "break_block", "mine_block":
+      let px = doc{"x"}.getInt()
+      let py = doc{"y"}.getInt()
+      let pz = doc{"z"}.getInt()
+      startMineBlock(task, view, (px, py, pz), recipient, protectStructures = (action == "break_block"))
+      return (true, task.status)
+    of "drop_item":
+      var item = doc{"item"}.getStr(doc{"name"}.getStr()).strip().toLowerAscii()
+      if item.startsWith("minecraft:"): item = item[10..^1]
+      if item.len == 0: return (false, "drop_item requires an item name.")
+      let count = max(1, doc{"count"}.getInt(1))
+      startDropItem(task, view, item, count, recipient)
+      return (true, task.status)
     of "escape_underground":
       startUndergroundEscape(task, view, recipient)
       return (true, task.status)

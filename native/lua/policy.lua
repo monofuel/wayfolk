@@ -504,96 +504,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: " .. cfg.lastFailure)
       return false
     end
-  elseif choice == "place_block" then
-    if type(bot.place_block) ~= "function" then
-      cfg.lastFailure = "rejected: place_block API is unavailable right now."
-      saveIdleCfg(cfg)
-      return false
-    end
-    local okPlace, itemOrErr, px, py, pz = _WF.goalVerify.validateFreePlaceBlock(me.x, me.y, me.z, args.name, args.x, args.y, args.z, blocks, bot)
-    if not okPlace then
-      cfg.lastFailure = itemOrErr
-      saveIdleCfg(cfg)
-      log("idle: " .. itemOrErr)
-      return false
-    end
-    local pOk, pErr = bot.place_block(px, py, pz, itemOrErr)
-    if pOk == false then
-      cfg.lastFailure = "rejected: " .. tostring(pErr or "placement blocked")
-      saveIdleCfg(cfg)
-      log("idle: " .. cfg.lastFailure)
-      return false
-    end
-    started = true
-  elseif choice == "build_design" then
-    if type(bot.build_ascii) ~= "function" then
-      cfg.lastFailure = "rejected: build_design API is unavailable right now."
-      saveIdleCfg(cfg)
-      return false
-    end
-    local designObj, designErr = _WF.goalVerify.normalizeBuildDesign(args.design)
-    if not designObj then
-      cfg.lastFailure = designErr
-      saveIdleCfg(cfg)
-      log("idle: " .. designErr)
-      return false
-    end
-    local design = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub(" ", "_"):gsub("^ascii:", "")
-    if design == "" then
-      cfg.lastFailure = "rejected: build_design requires a short lowercase design name alongside design { palette, layers }."
-      saveIdleCfg(cfg)
-      log("idle: " .. cfg.lastFailure)
-      return false
-    end
-    if tick < (cfg.failedUntil["design:" .. design] or 0) then
-      cfg.lastFailure = string.format("Design ascii:%s recently lacked materials; try a smaller decorative build or alternate blocks currently in stock.", design)
-      saveIdleCfg(cfg)
-      log("idle: waiting for supplies for ascii:" .. design)
-      return false
-    end
-    pruneBlockedBuildSites(cfg)
-    if args.x and args.y and args.z then
-      local x, y, z = math.floor(args.x), math.floor(args.y), math.floor(args.z)
-      local siteKey = string.format("%d,%d,%d", x, y, z)
-      local blocked = cfg.blockedBuildSites[siteKey]
-        or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y-1, z)]
-        or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y+1, z)]
-      if not blocked then
-        for _, entry in pairs(cfg.blockedBuildSites) do
-          if entry.wetDesign == "ascii:" .. design and math.abs(entry.y-y) <= 1
-              and math.max(math.abs(entry.x-x), math.abs(entry.z-z)) <= 2 then
-            blocked = entry
-            break
-          end
-        end
-      end
-      if blocked and tick < blocked.untilTick then
-        local msg = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot.",
-          blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
-        cfg.lastFailure = msg
-        saveIdleCfg(cfg)
-        log("idle: rejected build_design at blocked site " .. siteKey)
-        return false
-      end
-      cfg.lastDesignSite = { x = math.floor(args.x), y = math.floor(args.y), z = math.floor(args.z) }
-      saveIdleCfg(cfg)
-    else
-      cfg.lastDesignSite = nil
-    end
-    local ok, reason
-    if args.x and args.y and args.z then
-      ok, reason = bot.build_ascii(args.name, designObj.palette, designObj.layers, args.x, args.y, args.z, true)
-    else
-      ok, reason = bot.build_ascii(args.name, designObj.palette, designObj.layers, true)
-    end
-    if not ok then
-      if args.x and args.y and args.z and isSiteBlockReason(reason) then
-        recordBlockedBuildSite(cfg, args.x, args.y, args.z, reason)
-      end
-      cfg.lastFailure = reason
-      saveIdleCfg(cfg)
-      return false
-    end
+  elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "build_design" then
+    local _, okFree = _WF.goalVerify.dispatchIdleDesignOrFree(choice, args, cfg, me, blocks, bot, tick, saveIdleCfg, log)
+    if not okFree then return false end
     started = true
   elseif choice == "build_farm" then
     local fx = args.x or math.floor(me.x or 0)
@@ -912,44 +825,12 @@ local function startIdleDecision(stock)
     defectLine = string.format(" Active base defects (%d): %s.",
       tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
   end
-  local carriedLogs, carriedPlanks = bot.count("*_log"), bot.count("*_planks")
-  local carriedBread, carriedWheat = bot.count("bread"), bot.count("wheat")
-  local sharedBread, sharedWheat = idleLastStock.bread or 0, idleLastStock.wheat or 0
-  local stoneTotal = bot.count("stone") + (idleLastStock.stone or 0)
-  local stockParts = {
-    string.format("logs=%d(hand=%d)", logs, carriedLogs),
-    string.format("planks=%d(hand=%d)", planks, carriedPlanks),
-    string.format("cobble=%d", cobbleTotal),
-    string.format("stone=%d", stoneTotal),
-    string.format("stone_bricks=%d", stoneBricksTotal),
-    string.format("iron=%d", ironTotal),
-    string.format("coal=%d", coalTotal),
-    string.format("torches=%d", torchTotal),
-    string.format("bread=%d(shared=%d,hand=%d)", breadTotal, sharedBread, carriedBread),
-    string.format("wheat=%d(shared=%d,hand=%d)", bot.count("wheat") + sharedWheat, sharedWheat, carriedWheat)
-  }
-  if rawIronTotal > 0 then stockParts[#stockParts + 1] = string.format("raw_iron=%d", rawIronTotal) end
-  if copperTotal > 0 or rawCopperTotal > 0 or copperBlocksTotal > 0 or (not idleBuilt("pyramid")) or (not idleBuilt("monument")) then
-    stockParts[#stockParts + 1] = string.format("copper_ingots=%d(raw_copper=%d,copper_blocks=%d)", copperTotal, rawCopperTotal, copperBlocksTotal)
-  end
-  if diamondTotal > 0 then stockParts[#stockParts + 1] = string.format("diamonds=%d", diamondTotal) end
-  if obsidianTotal > 0 then stockParts[#stockParts + 1] = string.format("obsidian=%d", obsidianTotal) end
-  if goldTotal > 0 or rawGoldTotal > 0 then stockParts[#stockParts + 1] = string.format("gold=%d(raw_gold=%d)", goldTotal, rawGoldTotal) end
-  if redstoneTotal > 0 then stockParts[#stockParts + 1] = string.format("redstone=%d", redstoneTotal) end
-  if stringTotal > 0 then stockParts[#stockParts + 1] = string.format("string=%d", stringTotal) end
-  if fishTotal > 0 then stockParts[#stockParts + 1] = string.format("fish=%d", fishTotal) end
-  if rodAvail == "yes" then stockParts[#stockParts + 1] = "fishing_rod=ready" end
-
-  local completedSeen, completedAll = {}, {}
-  for _, m in ipairs(msDone) do
-    if not completedSeen[m] then completedSeen[m] = true; completedAll[#completedAll + 1] = m end
-  end
-  if type(cfg.completedProjects) == "table" then
-    for _, cp in ipairs(cfg.completedProjects) do
-      local cstr = tostring(cp)
-      if cstr ~= "" and not completedSeen[cstr] then completedSeen[cstr] = true; completedAll[#completedAll + 1] = cstr end
-    end
-  end
+  local stockParts, completedAll = _WF.goalVerify.buildIdleStockAndCompleted(idleLastStock, bot, msDone, cfg, {
+    logs = logs, planks = planks, cobble = cobbleTotal, stoneBricks = stoneBricksTotal, iron = ironTotal,
+    coal = coalTotal, torches = torchTotal, bread = breadTotal, rawIron = rawIronTotal, copper = copperTotal,
+    rawCopper = rawCopperTotal, copperBlocks = copperBlocksTotal, diamond = diamondTotal, obsidian = obsidianTotal,
+    gold = goldTotal, rawGold = rawGoldTotal, redstone = redstoneTotal, string = stringTotal, fish = fishTotal
+  }, rodAvail, idleBuilt)
 
   local ctxParts = {
     string.format("Pos (%.1f, %.1f, %.1f).%s Mood: %s.%s", me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"), defectLine),
@@ -1023,7 +904,7 @@ local function startIdleDecision(stock)
     else
       nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, breed_animals = true,
         tidy_base = true, start_project = true, advance_project = true, build_building = true,
-        build_design = true, place_block = true, build_farm = true, stockpile_resources = true }
+        build_design = true, place_block = true, break_block = true, build_farm = true, stockpile_resources = true }
     end
   end
   local idleCooldowns = {
@@ -1097,7 +978,8 @@ local function startIdleDecision(stock)
       elseif name == "build_design" and (type(bot.build_ascii) ~= "function"
           or (not nearHome and not ((not isNight) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld)))) then
       elseif name == "place_block" and (type(bot.place_block) ~= "function" or not _WF.goalVerify.hasPlaceableBlockInInventory(inventory)) then
-        -- offer free-form place_block when carrying at least one safe decorative or building block
+      elseif name == "break_block" and type(bot.mine_block) ~= "function" then
+      elseif name == "drop_item" and (type(bot.drop_item) ~= "function" or type(inventory) ~= "table" or #inventory == 0) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
         -- only pitch a new creative project when no project is already active
       elseif name == "advance_project" and type(activeProj) ~= "table" then
@@ -1369,56 +1251,11 @@ function on_agent_action(turnKey, choice, args)
       deferredDone = nil
       say("Inspecting the building now to remodel it in place.")
     end
-  elseif choice == "place_block" then
-    local wantItem = args.name or (args.items and args.items[1] and args.items[1].item)
-    local okPlace, itemOrErr, px, py, pz = _WF.goalVerify.validateFreePlaceBlock(me.x, me.y, me.z, wantItem, args.x, args.y, args.z, blocks, bot)
-    if not okPlace then
-      say("Couldn't place that block: " .. tostring(itemOrErr):gsub("^rejected:%s*", ""))
-    elseif busy then
-      bot.queue({ action = "place_block", x = px, y = py, z = pz, item = itemOrErr }, "place " .. itemOrErr:gsub("_", " "))
-      say("Queued placing " .. itemOrErr:gsub("_", " ") .. " right after this.")
-    else
-      local pOk, pErr = bot.place_block(px, py, pz, itemOrErr)
-      if pOk == false then
-        say("Couldn't place " .. itemOrErr:gsub("_", " ") .. ": " .. tostring(pErr or "placement blocked"))
-      else
-        actionInFlight = true
-        deferredDone = nil
-        say("Placing " .. itemOrErr:gsub("_", " ") .. " at " .. tostring(px) .. ", " .. tostring(py) .. ", " .. tostring(pz) .. ".")
-      end
-    end
-  elseif choice == "build_design" then
-    local designName = tostring(args.name or "custom_build")
-    local label = designName:gsub("_", " ")
-    local designObj, designErr = _WF.goalVerify.normalizeBuildDesign(args.design)
-    if type(bot.build_ascii) ~= "function" or not designObj then
-      say("Couldn't start " .. label .. ": " .. tostring(designErr or "invalid design"))
-    elseif busy then
-      local payload = { action = "build_ascii", name = designName, palette = designObj.palette, layers = designObj.layers }
-      if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
-      bot.queue(payload, "build " .. label)
-      say("Added building " .. label .. " to my queue right after this.")
-    else
-      local ok, reason
-      if args.x and args.y and args.z then
-        ok, reason = bot.build_ascii(designName, designObj.palette, designObj.layers, args.x, args.y, args.z, true)
-      else
-        ok, reason = bot.build_ascii(designName, designObj.palette, designObj.layers, true)
-      end
-      if not ok then
-        say("Couldn't start " .. label .. ": " .. tostring(reason or "invalid design"))
-      else
-        local cfg = getIdleCfg()
-        if args.x and args.y and args.z then
-          cfg.lastDesignSite = { x = math.floor(args.x), y = math.floor(args.y), z = math.floor(args.z) }
-        else
-          cfg.lastDesignSite = nil
-        end
-        saveIdleCfg(cfg)
-        actionInFlight = true
-        deferredDone = nil
-        say("Starting on my " .. label .. " design now.")
-      end
+  elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "build_design" then
+    local _, startedNow = _WF.goalVerify.dispatchChatDesignOrFree(choice, args, busy, me, blocks, bot, getIdleCfg, saveIdleCfg, say)
+    if startedNow then
+      actionInFlight = true
+      deferredDone = nil
     end
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"
@@ -2458,7 +2295,12 @@ function on_task_done(kind, ok, message)
   if type(vrMod.recordTaskAdventure) == "function" then
     vrMod.recordTaskAdventure(kind, ok, message, idleCurrentChoice, getIdleCfg().home, lastCombatKillTick)
   end
-  if kind == "tkTendCrops" and type(message) == "string" and message:find("No marked crop bed", 1, true) then
+  if kind == "tkTendCrops" and (not ok) and type(message) == "string" and (
+      message:find("Could not safely replant", 1, true) or message:find("Out of ", 1, true)) then
+    local cfg = getIdleCfg()
+    cfg.failedUntil.tend_crops = math.max(cfg.failedUntil.tend_crops or 0, tick + 1200)
+    saveIdleCfg(cfg)
+  elseif kind == "tkTendCrops" and type(message) == "string" and message:find("No marked crop bed", 1, true) then
     local cfg = getIdleCfg()
     cfg.failedUntil.tend_crops = math.max(cfg.failedUntil.tend_crops or 0, tick + 2400)
     if not (memory.get("basePlan") or {}).farmBed then

@@ -394,11 +394,19 @@ proc luaBotCancelAll(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotMineBlock(L: PState): cint {.cdecl.} =
-  ## bot.mine_block(x, y, z) -> walk to and mine one block.
+  ## bot.mine_block(x, y, z, [protectStructures]) -> walk to and mine one block.
   const Sig = "bot.mine_block(x, y, z)"
   let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
+  let protect = L.gettop() >= 4 and L.toBool(4)
+  if protect:
+    let existing = cur.localBlockAt(pos)
+    if isProtectedBreakTarget(existing) or
+        (cur.lastView.nearStructure and existing in ["cobblestone", "cobbled_deepslate"]):
+      L.pushbool(false)
+      L.pushstring("Refused to break protected block " & existing & " at (" & $pos.x & "," & $pos.y & "," & $pos.z & ").")
+      return 2
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  startMineBlock(cur.task, cur.lastView, pos, recip)
+  startMineBlock(cur.task, cur.lastView, pos, recip, protectStructures = protect)
   L.pushbool(true)
   1
 
@@ -719,9 +727,10 @@ proc luaBotEscapePit(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotDropItem(L: PState): cint {.cdecl.} =
-  ## bot.drop_item(item, [count]) -> toss carried junk items cleanly to free inventory slots.
-  let item = L.toString(1)
-  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 64
+  ## bot.drop_item(item, [count]) -> toss carried items cleanly to share or free inventory slots.
+  var item = L.toString(1).strip().toLowerAscii()
+  if item.startsWith("minecraft:"): item = item[10..^1]
+  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: max(1, L.toInt(2).int) else: 64
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startDropItem(cur.task, cur.lastView, item, count, recip)
   L.pushbool(true)

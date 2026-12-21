@@ -152,7 +152,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   let input = fromJson(normalized, ActionInput)
   if input.action.len == 0 or input.action notin offered:
     raise newException(ValueError, "the selected game action was not offered")
-  if string(input.name).len > 64:
+  let strippedName = string(input.name).strip()
+  if strippedName.len > 64:
     raise newException(ValueError, "name exceeds 64 characters")
   let destination = string(input.destination).strip()
   if destination.len > 160:
@@ -165,7 +166,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     raise newException(ValueError, "too many requested items")
   var decodedDesign: Option[DesignSpec]
   if input.action == "build_design":
-    if input.design.isNone or not string(input.name).shortItemId:
+    if input.design.isNone or not strippedName.shortItemId:
       raise newException(ValueError, "supply a short lowercase design name, palette and layers")
     let design = input.design.get()
     if design.palette.len notin 1..12 or design.layers.len notin 1..10:
@@ -197,28 +198,41 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   let coordinateCount = ord(input.x.isSome) + ord(input.y.isSome) + ord(input.z.isSome)
   if input.action == "build_design" and coordinateCount notin [0, 3]:
     raise newException(ValueError, "Supply all three build coordinates (lowest X, floor Y, lowest Z), or omit all three to let the builder choose.")
+  var cleanCount = input.count
+  if cleanCount.isSome and cleanCount.get() == 0:
+    cleanCount = some(1)
   if input.action == "place_block":
     if coordinateCount != 3:
       raise newException(ValueError, "place_block requires exact target coordinates x, y, z.")
-    var blockItem = string(input.name).strip().toLowerAscii()
+    var blockItem = strippedName.toLowerAscii()
     if blockItem.len == 0 and input.items.len > 0:
       blockItem = input.items[0].item.strip().toLowerAscii()
     if blockItem.startsWith("minecraft:"): blockItem = blockItem[10..^1]
     if not blockItem.shortItemId or blockItem in ["air", "cave_air", "void_air", "water", "lava",
         "bedrock", "tnt", "fire", "soul_fire", "end_crystal", "respawn_anchor"]:
       raise newException(ValueError, "place_block requires a safe placeable Minecraft block item ID in name.")
+  elif input.action == "break_block":
+    if coordinateCount != 3:
+      raise newException(ValueError, "break_block requires exact target coordinates x, y, z.")
+  elif input.action == "drop_item":
+    var dropItem = strippedName.toLowerAscii()
+    if dropItem.len == 0 and input.items.len > 0:
+      dropItem = input.items[0].item.strip().toLowerAscii()
+    if dropItem.startsWith("minecraft:"): dropItem = dropItem[10..^1]
+    if not dropItem.shortItemId:
+      raise newException(ValueError, "drop_item requires an exact Minecraft item ID in name.")
   if idle:
-    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block"]:
-      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block or build_design.")
+    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block"]:
+      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block, break_block or build_design.")
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
     if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
       raise newException(ValueError, "Sail_boat needs destination X and Z.")
     if code != "" or destination != "" or input.structure.isSome or
-        input.items.len > 0 or input.count.get(1) notin 1..16:
+        input.items.len > 0 or cleanCount.get(1) notin 1..16:
       raise newException(ValueError, "Unsupported idle action argument.")
-  var cleanName = string(input.name).strip()
-  if input.action == "place_block":
+  var cleanName = strippedName
+  if input.action in ["place_block", "drop_item", "craft_item", "smelt_item", "mine_resource"]:
     cleanName = cleanName.toLowerAscii()
     if cleanName.startsWith("minecraft:"): cleanName = cleanName[10..^1]
   result = GameAction(
@@ -227,7 +241,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       name: cleanName,
       structure: input.structure,
       design: decodedDesign,
-      count: input.count,
+      count: cleanCount,
       x: input.x, y: input.y, z: input.z
     )
   )
@@ -245,9 +259,10 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   for entry in input.items:
     var item = entry.item.strip().toLowerAscii()
     if item.startsWith("minecraft:"): item = item[10..^1]
-    if not item.shortItemId or entry.count notin 1..MaxRequestedCount:
+    let qty = if entry.count == 0: 1 else: entry.count
+    if not item.shortItemId or qty notin 1..MaxRequestedCount:
       raise newException(ValueError, "invalid item or quantity")
-    result.arguments.items.add RequestedItem(item: item, count: entry.count)
+    result.arguments.items.add RequestedItem(item: item, count: qty)
 
 proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, string],
     itemSlots: int): GameAction =
