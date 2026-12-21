@@ -13,7 +13,7 @@ local ACTIONS = {
   set_idle_mood = "Change your autonomous idle ambition/chaos dial: set name to 'chill' (chores/fishing only), 'creative' (mixes chores with cool builds & plaques), or 'unhinged' (ambitious monuments, pyramids, rails, and cheeky plaques).",
   start_project = "Start a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) and remember it with a plaque for tours. Optional building/name.",
   stockpile_resources = "Stockpile critical base resources into base storage: smelts raw iron, mines iron or diamonds when low (enough for armor and tools), gathers coal/charcoal, or chops wood when stock dips below target thresholds. Optional name (diamond, iron, coal, wood).",
-  give_tour = "Lead the player on a guided walking tour stop-by-stop through the landmarks you built, waiting for them to catch up at each stop and explaining each build and its plaque.",
+  give_tour = "Lead the player on a guided walking tour stop-by-stop through recent builds and scenic world discoveries, pacing with them and fighting reachable zombies along the way. Optional name (specific build or spot like 'gazebo', 'waterfront', 'overlook', 'grove', or 'cave').",
   craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table/wooden_pickaxe as needed). Set items to [{item, count}]. Set destination to 'self' (keep in your own inventory, e.g. a pickaxe or hoe for yourself), 'place' (place crafted blocks like crafting_table, chest, furnace, or bed nearby/in the house), 'chest' (put crafted items into the base chest), or omit / pass a player name to bring and toss to the player.",
   smelt_item = "Smelt items in a furnace in the background (e.g. charcoal from logs using logs/planks as fuel, iron_ingot, glass, cooked_beef), automatically crafting/placing a furnace (mining 8 cobblestone if needed) or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
   mine_resource = "Solo resource gathering: safely mine stone, cobblestone, coal, iron, copper, gold, diamond, lapis, redstone, obsidian, sand, or dirt (auto-crafts a wooden_pickaxe if needed and checks for a signed Mine before descending). Do NOT use this when the player asks you to help dig/mine with them at their existing hole—use join_party (destination='mine_assist') or party_point (name='dig') instead. Set items to [{item, count}, ...] or name + count.",
@@ -103,6 +103,11 @@ local returnHomeRot = 0
 
 -- Guided VR tour state (stop-by-stop walking tour waiting for guest at each landmark)
 local tourState = nil
+
+local function nearbyThreat()
+  local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
+  return me.threatPresent and (me.reachableThreatDist or me.threatDist or 0) <= reach
+end
 local findPlayer
 
 -- Bot persona roster & helpers (docs/personas.md)
@@ -381,48 +386,39 @@ local function tourSpeak(recipient, text)
   end
 end
 
-local function startGuidedTour(guestName, recipient)
-  local stops = {}
-  local landmarks = getLandmarks()
-  for _, lm in ipairs(landmarks) do
-    if type(lm) == "table" and lm.x and lm.y and lm.z then
-      stops[#stops + 1] = {
-        name = lm.name or "Landmark",
-        x = lm.x, y = lm.y, z = lm.z,
-        sign = lm.sign,
-        plaque = lm.plaque,
-        blurb = lm.blurb or ("Here's " .. tostring(lm.name or "this build") .. "!")
-      }
+local function startGuidedTour(guestName, recipient, query)
+  local stops = (type(planTourStops) == "function") and planTourStops(tostring(query or "")) or {}
+  if #stops == 0 then
+    for _, lm in ipairs(getLandmarks()) do
+      if type(lm) == "table" and lm.x and lm.y and lm.z then
+        stops[#stops + 1] = {
+          name = lm.name or lm.kind or "Landmark",
+          x = lm.x, y = lm.y, z = lm.z,
+          sign = lm.sign, plaque = lm.plaque,
+          blurb = lm.blurb or ("Here's " .. tostring(lm.name or lm.kind or "this build") .. "!")
+        }
+      end
     end
   end
   if #stops == 0 then
-    -- Fallback to key base highlights if no creative landmarks have been recorded yet.
     local cfg = getIdleCfg()
     local hx = (type(cfg.home) == "table" and cfg.home.x) or math.floor(me.x or 0)
     local hy = (type(cfg.home) == "table" and cfg.home.y) or math.floor(me.y or 71)
     local hz = (type(cfg.home) == "table" and cfg.home.z) or math.floor(me.z or 0)
     stops[1] = {
-      name = "Base Courtyard",
-      x = hx, y = hy, z = hz,
-      blurb = "Here's our main base courtyard—I haven't finished any new passion projects yet, so tell me what wild landmark to build next!"
+      name = "Base Courtyard", x = hx, y = hy, z = hz,
+      blurb = "Here's our main base courtyard—I haven't logged any new builds or scenic discoveries yet, so let's explore or build something wild!"
     }
   end
   idleTaskActive = false
   humanRequestedTask = false
   local rec = (recipient and recipient ~= "") and recipient or (lastSpeaker and lastSpeaker.recipient) or ""
   tourState = {
-    active = true,
-    guest = guestName,
-    recipient = rec,
-    stops = stops,
-    idx = 1,
-    phase = "start_stop",
-    phaseTick = tick,
-    lastNudgeTick = tick,
-    walkRetries = 0
+    active = true, guest = guestName, recipient = rec, stops = stops, idx = 1,
+    phase = "start_stop", phaseTick = tick, lastNudgeTick = tick, walkRetries = 0
   }
   local first = stops[1]
-  tourSpeak(rec, "Follow me! I'll show you around—" .. tostring(#stops) .. (#stops == 1 and " stop" or " stops") .. " on the tour, starting with " .. first.name .. ".")
+  tourSpeak(rec, "Follow me! I'll show you " .. (#stops == 1 and first.name or (tostring(#stops) .. " stops, starting with " .. first.name)) .. ".")
   return true
 end
 
@@ -449,7 +445,19 @@ local function stepGuidedTour()
   local tz = (stop.sign and stop.sign.z) or stop.z
   local guest = findPlayer(tourState.guest)
   local curTask = bot.task()
-  local busy = curTask and curTask.active and curTask.kind ~= "tkNone"
+  local curKind = curTask and curTask.kind or "tkNone"
+  local busy = curTask and curTask.active and curKind ~= "tkNone"
+
+  -- Defend against reachable zombies along the tour without dropping the tour or yanking home.
+  if curKind == "tkCombat" and busy then
+    return true
+  end
+  if worldDifficulty ~= "peaceful" and nearbyThreat() and type(bot.defend) == "function" then
+    bot.defend()
+    tourState.phase = "start_stop"
+    tourState.phaseTick = tick
+    return true
+  end
 
   if tourState.phase == "start_stop" then
     bot.goto_pos(tx, ty, tz, 3.0)
@@ -461,6 +469,16 @@ local function stepGuidedTour()
     local dx = (me.x or 0) - tx
     local dz = (me.z or 0) - tz
     local dist = math.sqrt(dx * dx + dz * dz)
+    if guest and dist > 6.0 then
+      local gdx = (guest.x or 0) - (me.x or 0)
+      local gdz = (guest.z or 0) - (me.z or 0)
+      if gdx * gdx + gdz * gdz > 16.0 * 16.0 then
+        if busy then bot.stop() end
+        tourState.phase = "pace_guest"
+        tourState.phaseTick = tick
+        return true
+      end
+    end
     if dist <= 6.0 then
       if busy then bot.stop() end
       tourState.phase = "wait_guest"
@@ -480,6 +498,24 @@ local function stepGuidedTour()
         tourState = nil
         return false
       end
+    end
+    return true
+  elseif tourState.phase == "pace_guest" then
+    if guest then
+      lookAt(guest.x, (guest.y or me.y) + 1.62, guest.z)
+      local gdx = (guest.x or 0) - (me.x or 0)
+      local gdz = (guest.z or 0) - (me.z or 0)
+      local gdist = math.sqrt(gdx * gdx + gdz * gdz)
+      if gdist <= 10.0 then
+        tourState.phase = "start_stop"
+        tourState.phaseTick = tick
+      elseif tick - tourState.lastNudgeTick >= 300 then
+        tourState.lastNudgeTick = tick
+        tourSpeak(rec, "Waiting up for you—we're heading over to " .. stop.name .. ".")
+      end
+    elseif tick - tourState.phaseTick >= 600 then
+      stopGuidedTour(true)
+      return false
     end
     return true
   elseif tourState.phase == "wait_guest" then
@@ -1633,11 +1669,6 @@ local function escalateRecoveryLlm(st, home)
   return false
 end
 
-local function nearbyThreat()
-  local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
-  return me.threatPresent and (me.reachableThreatDist or me.threatDist or 0) <= reach
-end
-
 local function freeForIdle()
   -- Saved chat context can outlive the corresponding model request.
   for _, turn in ipairs(pending) do
@@ -1881,7 +1912,8 @@ local function startIdleDecision(stock)
         -- avoid venturing into unlit wild terrain at night or in thunderstorms
       elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
           or name == "advance_project" or name == "build_building" or name == "build_farm") then
-      elseif name == "build_design" and (not nearHome or type(bot.build_ascii) ~= "function") then
+      elseif name == "build_design" and (type(bot.build_ascii) ~= "function"
+          or (not nearHome and not (home and (not isNight) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld) and (me.x-home.x)^2 + (me.z-home.z)^2 <= 96^2))) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
         -- only pitch a new creative project when no project is already active
       elseif name == "advance_project" and type(activeProj) ~= "table" then
@@ -2075,7 +2107,15 @@ local function tryQuickVrCommand(sender, text, recipient)
     say("Stopping right here.")
     return true
   elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "show me what you built" or s == "tour base" then
-    return startGuidedTour(sender, recipient or "")
+    return startGuidedTour(sender, recipient or "", "")
+  elseif s == "let's explore" or s == "lets explore" or s == "explore together" then
+    local role = defaultPartyRole()
+    idleTaskActive = false
+    humanRequestedTask = true
+    memory.set("party", { leader = sender, role = role, goal = "explore", ore = "" })
+    bot.join_party(sender, role, "explore", "")
+    say("Let's explore! I'll scout ahead and watch your back.")
+    return true
   elseif (s == "next" or s == "next stop") and tourState and tourState.active then
     tourState.idx = tourState.idx + 1
     if tourState.idx <= #tourState.stops then
@@ -2268,14 +2308,21 @@ function on_chat(senderId, sender, text, key, recipient, actor)
       sender, p.x or 0, p.y or 0, p.z or 0, sdist, vertNote, sender)
   end
   local lmSummary = ""
-  local lms = getLandmarks()
-  if #lms > 0 then
-    local names = {}
-    for _, lm in ipairs(lms) do
-      if type(lm) == "table" and lm.name then names[#names + 1] = lm.name end
+  if type(journalRecap) == "function" then
+    local recap = journalRecap(false)
+    if type(recap) == "string" and recap ~= "" then
+      lmSummary = " " .. recap
     end
-    if #names > 0 then
-      lmSummary = " Landmarks you built (can show via give_tour): " .. table.concat(names, ", ") .. "."
+  else
+    local lms = getLandmarks()
+    if #lms > 0 then
+      local names = {}
+      for _, lm in ipairs(lms) do
+        if type(lm) == "table" and (lm.kind or lm.name) then names[#names + 1] = lm.kind or lm.name end
+      end
+      if #names > 0 then
+        lmSummary = " Landmarks you built (can show via give_tour): " .. table.concat(names, ", ") .. "."
+      end
     end
   end
   local builtSummary = ""
@@ -2976,7 +3023,7 @@ function on_agent_action(turnKey, choice, args)
       say("Heading underground to stockpile diamonds and ores for the vault.")
     end
   elseif choice == "give_tour" then
-    startGuidedTour(speakerName, (turn and turn.recipient) or "")
+    startGuidedTour(speakerName, (turn and turn.recipient) or "", args.name or args.destination or "")
   elseif choice == "grant_access" or choice == "revoke_access" then
     local target = args.name or ""
     if target == "" then
@@ -3433,13 +3480,15 @@ function on_task_done(kind, ok, message)
       saveIdleCfg(cfg)
     end
   end
-  -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
+  -- Record completed survival base-expansion milestones and original ascii:* builds.
   local bname, ox, oy, oz, facing
   if ok and type(message) == "string" then
     if kind == "tkBuild" then
-      bname, ox, oy, oz, facing = message:match("^Finished building the ([%w_]+) at (-?%d+), (-?%d+), (-?%d+) facing (%a+) ")
+      bname, ox, oy, oz, facing = message:match("^Finished building the ([%w_:]+) at (-?%d+), (-?%d+), (-?%d+) facing (%a+) ")
     end
-    if bname or (kind == "tkBuildRoad" and message:find("^Verified 9x9 farm at ")) then
+    if bname and bname:find("^ascii:") then
+      saveLandmark({ name = bname, kind = bname, x = tonumber(ox) or math.floor(me.x or 0), y = tonumber(oy) or math.floor(me.y or 64), z = tonumber(oz) or math.floor(me.z or 0), at = tick })
+    elseif bname or (kind == "tkBuildRoad" and message:find("^Verified 9x9 farm at ")) then
       local ms = memory.get("base_milestones") or {}
       ms[bname or "farm_9x9"] = true
       memory.set("base_milestones", ms)
@@ -3565,6 +3614,12 @@ function on_task_done(kind, ok, message)
       -- Landmark is already saved in tour_landmarks; clear stuck underwater/unreachable plaque so idle never loops.
       memory.set("passion_project", nil)
       log("creative: cleared unreachable plaque for " .. tostring(proj.name) .. " (landmark preserved)")
+    end
+  end
+  if kind == "tkGoto" and ok and type(recordDiscovery) == "function" then
+    local disc = recordDiscovery(getIdleCfg().home)
+    if type(disc) == "table" and disc.label then
+      log(string.format("exploration: discovered %s at (%d,%d,%d)", tostring(disc.label), disc.x or 0, disc.y or 0, disc.z or 0))
     end
   end
   if idleTaskActive then
@@ -3957,7 +4012,7 @@ function on_query(id, reply)
   end
   local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
-  if idle and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and not me.sleepBackoff and (tick - sleepRetryTick >= 400) then
+  if idle and (not (tourState and tourState.active)) and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and not me.sleepBackoff and (tick - sleepRetryTick >= 400) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
     local stSleep = getStranding()

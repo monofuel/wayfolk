@@ -4,7 +4,8 @@ import
   std/[json, locks, monotimes, options, strutils, tables],
   jsony,
   ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
-  ../observations/[block_map, settlement_brief],
+  ../bot/types,
+  ../observations/[block_map, discoveries, settlement_brief],
   ../folks as conversation,
   ./[actors, game_view, logging, world_queries]
 
@@ -327,7 +328,7 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
     L.setfield(-2, "structure")
 
 proc luaSettlementBrief(L: PState): cint {.cdecl.} =
-  ## settlementBrief([stockTable]) -> concise Nim-formatted architectural palette & existing builds line.
+  ## settlementBrief([stockTable]) -> concise Nim-formatted architectural palette, builds, and scenic discoveries.
   var stock = initTable[string, int]()
   if L.gettop() >= 1 and L.kind(1) == TTABLE:
     let doc = L.toJson(1)
@@ -336,7 +337,56 @@ proc luaSettlementBrief(L: PState): cint {.cdecl.} =
         if v.kind == JInt:
           stock[k] = v.getInt()
   let landmarks = cur.memory{"built_landmarks"}
-  L.pushstring(formatSettlementBrief(cur.lastView.inventory, stock, landmarks))
+  var brief = formatSettlementBrief(cur.lastView.inventory, stock, landmarks)
+  let discRecap = formatJournalRecap(nil, cur.memory{"world_discoveries"}, forIdle = true)
+  if discRecap.len > 0:
+    if brief.len > 0: brief.add " "
+    brief.add discRecap
+  L.pushstring(brief)
+  1
+
+proc luaRecordDiscovery(L: PState): cint {.cdecl.} =
+  ## recordDiscovery([homeTable]) -> scan local 9x5x9 snapshot for a new scenic discovery and persist it.
+  if cur.staging:
+    L.pushnil()
+    return 1
+  var home = none(BlockPos)
+  if L.gettop() >= 1 and L.kind(1) == TTABLE:
+    let hdoc = L.toJson(1)
+    if hdoc.kind == JObject and hdoc.hasKey("x") and hdoc.hasKey("y") and hdoc.hasKey("z"):
+      home = some((hdoc{"x"}.getInt, hdoc{"y"}.getInt, hdoc{"z"}.getInt))
+  elif cur.memory{"idle", "home"} != nil:
+    let hdoc = cur.memory{"idle", "home"}
+    if hdoc.kind == JObject and hdoc.hasKey("x") and hdoc.hasKey("y") and hdoc.hasKey("z"):
+      home = some((hdoc{"x"}.getInt, hdoc{"y"}.getInt, hdoc{"z"}.getInt))
+  var village = none(tuple[x, z: int])
+  let vdoc = cur.memory{"village"}
+  if vdoc != nil and vdoc.kind == JObject and vdoc.hasKey("x") and vdoc.hasKey("z"):
+    village = some((vdoc{"x"}.getInt, vdoc{"z"}.getInt))
+  var existing = cur.memory{"world_discoveries"}
+  let found = detectScenicDiscovery(cur.botGridPos(), cur.lastView.nonOverworld,
+    cur.lastView.nearStructure, home, village, existing, tickNow,
+    proc(pos: BlockPos): string = cur.localBlockAt(pos))
+  if found.isSome and appendDiscovery(existing, found.get()):
+    cur.memory["world_discoveries"] = existing
+    cur.memoryDirty = true
+    L.pushJson(found.get())
+    return 1
+  L.pushnil()
+  1
+
+proc luaJournalRecap(L: PState): cint {.cdecl.} =
+  ## journalRecap([forIdle]) -> compact privacy-safe summary of recent builds and scenic discoveries.
+  let forIdle = L.gettop() >= 1 and L.kind(1) == TBOOLEAN and L.toBool(1)
+  L.pushstring(formatJournalRecap(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}, forIdle))
+  1
+
+proc luaPlanTourStops(L: PState): cint {.cdecl.} =
+  ## planTourStops([query]) -> ordered stop list of recent builds and scenic discoveries for guided tours.
+  let query = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let stops = planTourStops(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"},
+    query, cur.lastView.x, cur.lastView.y, cur.lastView.z)
+  L.pushJson(stops)
   1
 
 proc registerConversation*(L: PState) =
@@ -351,6 +401,9 @@ proc registerConversation*(L: PState) =
   L.register("recallLocation", luaRecallLocation)
   L.register("recallMemories", luaRecallMemories)
   L.register("settlementBrief", luaSettlementBrief)
+  L.register("recordDiscovery", luaRecordDiscovery)
+  L.register("journalRecap", luaJournalRecap)
+  L.register("planTourStops", luaPlanTourStops)
 
 proc addressWord(word:string):string =
   ## Normalize one address word without changing the underlying chat text.

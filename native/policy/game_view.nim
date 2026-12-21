@@ -343,17 +343,24 @@ proc botGridPos*(folk: Folk): BlockPos =
   ## Integer block position matching the center of the actor's 9x5x9 local grid.
   (floor(folk.lastView.x).int, floor(folk.lastView.y).int, floor(folk.lastView.z).int)
 
+proc localBlockAt*(folk: Folk, pos: BlockPos): string =
+  ## Read one block short name from the actor's cached 9x5x9 local snapshot without world I/O.
+  if world == nil or folk.slot <= 0:
+    return ""
+  let
+    bot = folk.botGridPos()
+    dx = pos.x - bot.x + GridWidth div 2
+    dy = pos.y - bot.y + GridHeight div 2
+    dz = pos.z - bot.z + GridDepth div 2
+  if dx notin 0..<GridWidth or dy notin 0..<GridHeight or dz notin 0..<GridDepth:
+    return ""
+  let index = dx + dz * GridWidth + dy * GridWidth * GridDepth
+  blockNames.shortName(world.read[:int32](folk.slot + FolkGrid + index * 4))
+
 proc snapshotBlockMap*(folk: Folk, args: BlockMapArguments): BlockMap =
   ## Read a bounded subset of the already-populated local grid without a world query.
   let bot = folk.botGridPos()
-  renderBlockMap(args, bot, tickNow, proc(pos: BlockPos): string =
-    let
-      dx = pos.x - bot.x + GridWidth div 2
-      dy = pos.y - bot.y + GridHeight div 2
-      dz = pos.z - bot.z + GridDepth div 2
-    if dx notin 0..<GridWidth or dy notin 0..<GridHeight or dz notin 0..<GridDepth: return ""
-    let index = dx + dz * GridWidth + dy * GridWidth * GridDepth
-    blockNames.shortName(world.read[:int32](folk.slot + FolkGrid + index * 4)))
+  renderBlockMap(args, bot, tickNow, proc(pos: BlockPos): string = folk.localBlockAt(pos))
 
 proc luaBlockMap(L: PState): cint {.cdecl.} =
   ## blocks.map([opts]) -> stacked Y-level ASCII map string from the local 9x5x9 snapshot.

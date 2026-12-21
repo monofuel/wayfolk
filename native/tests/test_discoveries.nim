@@ -1,0 +1,270 @@
+## Unit + Lua policy tests for #128 scenic discovery journal, build recap, and VR co-op tour.
+
+import
+  std/[json, options, strutils],
+  ../bot/types,
+  ../lua53,
+  ../observations/discoveries
+
+block discoveryDetectionAndDedup:
+  let home = some((0, 64, 0))
+  var journal = newJArray()
+
+  # 1. Scenic waterfront: water + sandy shore in local 9x5x9 view.
+  let waterfront = detectScenicDiscovery((30, 64, -20), false, false, home, none(tuple[x, z: int]),
+    journal, 1000, proc(pos: BlockPos): string =
+      if pos.y == 63 and pos.x <= 29: "water"
+      elif pos.y == 63 and pos.x >= 30: "sand"
+      else: "air")
+  doAssert waterfront.isSome
+  doAssert waterfront.get(){"kind"}.getStr == "waterfront"
+  doAssert waterfront.get(){"label"}.getStr == "scenic waterfront"
+  doAssert appendDiscovery(journal, waterfront.get())
+
+  # Duplicate waterfront 6 blocks away must be deduplicated.
+  let nearDup = detectScenicDiscovery((34, 64, -18), false, false, home, none(tuple[x, z: int]),
+    journal, 1200, proc(pos: BlockPos): string =
+      if pos.y == 63 and pos.x <= 33: "water"
+      elif pos.y == 63: "sand"
+      else: "air")
+  doAssert nearDup.isNone
+
+  # 2. Highland overlook: elevated >= 8 blocks above home with open sky.
+  let overlook = detectScenicDiscovery((60, 76, 15), false, false, home, none(tuple[x, z: int]),
+    journal, 1400, proc(pos: BlockPos): string =
+      if pos.y == 75: "grass_block" else: "air")
+  doAssert overlook.isSome
+  doAssert overlook.get(){"kind"}.getStr == "overlook"
+  doAssert appendDiscovery(journal, overlook.get())
+
+  # 3. Natural cave opening: stone overhang with air underneath.
+  let cave = detectScenicDiscovery((-40, 60, 40), false, false, home, none(tuple[x, z: int]),
+    journal, 1600, proc(pos: BlockPos): string =
+      if pos.y == 62 or pos.y == 59: "stone"
+      elif pos.x == -44: "coal_ore"
+      else: "air")
+  doAssert cave.isSome
+  doAssert cave.get(){"kind"}.getStr == "cave_mouth"
+  doAssert appendDiscovery(journal, cave.get())
+
+  # 4. Woodland grove: natural logs + leaves + grassy floor.
+  let grove = detectScenicDiscovery((-30, 65, -45), false, false, home, none(tuple[x, z: int]),
+    journal, 1800, proc(pos: BlockPos): string =
+      if pos.y == 64: "grass_block"
+      elif pos.y in 65..66 and pos.x in -31 .. -30 and pos.z in -46 .. -45: "oak_log"
+      elif pos.y == 67 and pos.x in -32 .. -29 and pos.z in -47 .. -44: "oak_leaves"
+      else: "air")
+  doAssert grove.isSome
+  doAssert grove.get(){"kind"}.getStr == "grove"
+  doAssert appendDiscovery(journal, grove.get())
+
+  # 5. Non-Overworld must never log Overworld scenic discoveries.
+  let netherSkip = detectScenicDiscovery((100, 80, 100), true, false, home, none(tuple[x, z: int]),
+    journal, 2000, proc(pos: BlockPos): string = "grass_block")
+  doAssert netherSkip.isNone
+
+  # 6. Bounded FIFO journal cap (MaxDiscoveries = 12).
+  for i in 0 ..< 15:
+    discard appendDiscovery(journal, %*{
+      "kind": "grove", "label": "woodland grove",
+      "x": 200 + i * 30, "y": 64, "z": 200, "summary": "trees", "at": 3000 + i
+    })
+  doAssert journal.len == MaxDiscoveries
+
+block privacyAndTourStopPlanning:
+  # Privacy: raw player-authored landmark `name` must never leak into chat/idle recaps or tour stops.
+  let landmarks = %*[
+    {"name": "Secret Player Stash", "kind": "ascii:lakeside_gazebo", "x": 28, "y": 64, "z": -16},
+    {"name": "Private Note", "kind": "watchtower", "x": -12, "y": 68, "z": 18, "blurb": "Lookout tower."}
+  ]
+  let discoveries = %*[
+    {"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22,
+      "summary": "open water shoreline great for a dock, bridge, or fishing spot"},
+    {"kind": "overlook", "label": "highland overlook", "x": 62, "y": 78, "z": 10,
+      "summary": "elevated vista overlooking the surrounding terrain"}
+  ]
+
+  let chatRecap = formatJournalRecap(landmarks, discoveries, forIdle = false)
+  doAssert "lakeside gazebo at (28,64,-16)" in chatRecap
+  doAssert "scenic waterfront at (32,63,-22)" in chatRecap
+  doAssert "highland overlook at (62,78,10)" in chatRecap
+  doAssert "Secret Player Stash" notin chatRecap
+  doAssert "Private Note" notin chatRecap
+
+  let idleRecap = formatJournalRecap(landmarks, discoveries, forIdle = true)
+  doAssert "ascii:lakeside_gazebo@(28,64,-16)" in idleRecap
+  doAssert "scenic waterfront@(32,63,-22)" in idleRecap
+  doAssert "Secret Player Stash" notin idleRecap
+
+  # Targeted query "river" resolves to scenic waterfront stop first.
+  let riverTour = planTourStops(landmarks, discoveries, "river", 0.0, 64.0, 0.0)
+  doAssert riverTour.len == 1
+  doAssert riverTour[0]{"kind"}.getStr == "waterfront"
+  doAssert riverTour[0]{"isDiscovery"}.getBool == true
+
+  # Targeted query "gazebo" resolves to lakeside gazebo without leaking raw player label.
+  let gazeboTour = planTourStops(landmarks, discoveries, "gazebo", 0.0, 64.0, 0.0)
+  doAssert gazeboTour.len == 1
+  doAssert gazeboTour[0]{"name"}.getStr == "lakeside gazebo"
+  doAssert "Secret Player Stash" notin $gazeboTour
+
+  # General tour orders nearest-first from bot position (0,64,0) -> watchtower (-12,18) is nearest.
+  let generalTour = planTourStops(landmarks, discoveries, "", 0.0, 64.0, 0.0)
+  doAssert generalTour.len == 4
+  doAssert generalTour[0]{"kind"}.getStr == "watchtower"
+
+block luaPolicyTourPacingCombatAndNoHomeYank:
+  let policySrc = readFile("native/lua/policy.lua")
+  let L = newstate()
+  doAssert L != nil
+  L.openlibs()
+  defer: L.close()
+
+  let harness = """
+    local _mem = {}
+    memory = {
+      get = function(k) return _mem[k] end,
+      set = function(k, v) _mem[k] = v end
+    }
+    tick = 1000
+    me = {
+      name = "Wayfarer", displayName = "Wayfarer",
+      x = 0, y = 64, z = 0, health = 20, onGround = true,
+      canSleepNow = false, nonOverworld = false,
+      threatPresent = false, threatDist = 99
+    }
+    players = { { id = 1, name = "Monofuel", x = 2, y = 64, z = 2 } }
+    inventory = {}
+    drops = {}
+    _log = {}
+    _said = {}
+    _gotopos = {}
+    _defendCount = 0
+    _sleepCount = 0
+    _stopCount = 0
+    _agentHint = ""
+    _curTask = { active = false, kind = "tkNone", status = "idle" }
+    log = function(m) _log[#_log + 1] = tostring(m) end
+    say = function(m) _said[#_said + 1] = tostring(m) end
+    reply = function(_, msg) _said[#_said + 1] = tostring(msg) end
+    lookAt = function() end
+    move = function() end
+    jump = function() end
+    query = { survival = function() end, eatFood = function() end }
+    blocks = {
+      world_name = function() return "grass_block" end,
+      map = function() return "Y=64\n.@.\n" end
+    }
+    ownership = {
+      allowed = function() return true end,
+      is_owner = function() return true end,
+      authority = function() return "owner" end,
+      change = function() return true, "" end
+    }
+    recallMemories = function() return {} end
+    agentPending = function() return false end
+    agentTurn = function(_, _, hint)
+      _agentHint = hint
+      return true
+    end
+    pilotGoal = function() return true end
+    settlementBrief = function() return "Build palette ready: spruce_planks=64." end
+    journalRecap = function()
+      return "Recent builds you completed (can show via give_tour): lakeside gazebo at (28,64,-16). Scenic discoveries you found exploring (can show via give_tour): scenic waterfront at (32,63,-22) (open water shoreline)."
+    end
+    planTourStops = function(q)
+      if q == "river" then
+        return { { name = "scenic waterfront", kind = "waterfront", x = 32, y = 63, z = -22, blurb = "Found this scenic waterfront!", isDiscovery = true } }
+      end
+      return {
+        { name = "lakeside gazebo", kind = "ascii:lakeside_gazebo", x = 28, y = 64, z = -16, blurb = "Here's the lakeside gazebo!", isDiscovery = false },
+        { name = "scenic waterfront", kind = "waterfront", x = 32, y = 63, z = -22, blurb = "Found this scenic waterfront!", isDiscovery = true }
+      }
+    end
+    _discRecorded = 0
+    recordDiscovery = function()
+      _discRecorded = _discRecorded + 1
+      return { kind = "waterfront", label = "scenic waterfront", x = 32, y = 63, z = -22 }
+    end
+    bot = {
+      task = function() return _curTask end,
+      count = function() return 0 end,
+      stop = function() _stopCount = _stopCount + 1; _curTask = { active = false, kind = "tkNone" } end,
+      goto_pos = function(x, y, z, r)
+        _gotopos[#_gotopos + 1] = { x = x, y = y, z = z, r = r }
+        _curTask = { active = true, kind = "tkGoto" }
+      end,
+      defend = function()
+        _defendCount = _defendCount + 1
+        _curTask = { active = true, kind = "tkCombat" }
+      end,
+      sleep_bed = function() _sleepCount = _sleepCount + 1 end,
+      join_party = function() end,
+      build_ascii = function() return true end,
+      near_structure = function() return false end,
+      jobs = function() return {} end,
+      queued = function() return {} end
+    }
+  """
+  let harnessErr = L.load(harness, "harness")
+  doAssert harnessErr == "", "harness load failed: " & harnessErr
+  let policyErr = L.load(policySrc, "policy.lua")
+  doAssert policyErr == "", "policy load failed: " & policyErr
+
+  let checks = """
+    -- 1. Companion chat context surfaces recent builds and scenic discoveries for "what have you been up to?".
+    memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    on_chat(1, "Monofuel", "what have you been up to?", "k1", "", "00000000-0000-0000-0000-000000000001")
+    assert(_agentHint:find("lakeside gazebo at (28,64,-16)", 1, true), "chat hint must surface recent builds")
+    assert(_agentHint:find("scenic waterfront at (32,63,-22)", 1, true), "chat hint must surface scenic discoveries")
+
+    -- 2. Guided tour starts on targeted stop, paces when guest falls >16 blocks behind,
+    --    defends against reachable zombies without dropping tour, and resists night home-leash yanking!
+    local okStart = creative.start_tour("Monofuel", "", "river")
+    assert(okStart == true, "start_tour should start cleanly")
+    tick = 1005
+    update()
+    assert(#_gotopos == 1 and _gotopos[1].x == 32 and _gotopos[1].z == -22, "tour must walk to targeted discovery")
+
+    -- Guest lags 20 blocks behind mid-walk: bot must pause and pace instead of sprinting away.
+    me.x, me.z = 16, -12
+    players[1].x, players[1].z = 0, 0
+    tick = 1020
+    update()
+    assert(_stopCount >= 1, "tour must pause when VR guest lags >16 blocks behind")
+
+    -- Dusk/night survival query while tour is active >20 blocks from home must NOT yank bot home or force sleep!
+    me.x, me.z = 26, -18
+    _curTask = { active = false, kind = "tkNone" }
+    local preGotoCount = #_gotopos
+    on_query(99, { difficulty = "easy", canSleepNow = true, isSleeping = false, food = 20, health = 20 })
+    assert(_sleepCount == 0, "tour must not be interrupted by auto-sleep")
+    assert(#_gotopos == preGotoCount, "tour must not be yanked home by night return_home")
+
+    -- Reachable zombie appears during tour: bot defends without cancelling the tour, then resumes walk after combat.
+    me.threatPresent = true
+    me.threatDist = 6.0
+    players[1].x, players[1].z = 22, -16
+    tick = 1060
+    update()
+    assert(_defendCount == 1, "tour must trigger bot.defend() against reachable zombies")
+    -- Combat ends cleanly -> next tick resumes walking to the tour stop!
+    me.threatPresent = false
+    me.threatDist = 99
+    _curTask = { active = false, kind = "tkNone" }
+    tick = 1080
+    update()
+    assert(#_gotopos > preGotoCount and _gotopos[#_gotopos].x == 32, "tour must resume stop after zombie combat")
+
+    -- 3. Completing tkGoto triggers recordDiscovery; completing ascii:* tkBuild saves exact origin to built_landmarks.
+    on_task_done("tkGoto", true, "Arrived.")
+    assert(_discRecorded == 1, "completed tkGoto must call recordDiscovery")
+    on_task_done("tkBuild", true, "Finished building the ascii:river_bridge at 30, 64, -20 facing east (18 blocks placed).")
+    local lms = memory.get("built_landmarks") or {}
+    assert(#lms >= 1 and lms[#lms].kind == "ascii:river_bridge" and lms[#lms].x == 30 and lms[#lms].z == -20,
+      "completed ascii:* build must persist exact origin in built_landmarks")
+  """
+  let checkErr = L.load(checks, "checks")
+  doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
+
+echo "PASS discoveries (#128 scenic journal, privacy, tour pacing, zombie defense, no home-leash yank)"

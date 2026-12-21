@@ -1,0 +1,336 @@
+## Persistent scenic world discovery journal, build recap, and guided tour stop planner (#128).
+## Scans only the bot's existing local 9x5x9 perception grid (no forced chunk loads or world edits)
+## and keeps all labels privacy-safe (sanitized kinds and terrain features, never raw player labels).
+
+import
+  std/[json, math, options, strformat, strutils],
+  ../bot/types
+
+const
+  MaxDiscoveries* = 12
+  MaxRecapItems* = 6
+  MaxTourStops* = 6
+  DiscoveryDedupKindDist = 18.0
+  DiscoveryDedupAnyDist = 12.0
+
+proc sanitizeJournalKind*(raw: string): string =
+  ## Keep only safe lowercase identifier characters so private free-form labels never enter prompts.
+  let low = raw.strip().toLowerAscii()
+  for ch in low:
+    if ch in {'a'..'z', '0'..'9', '_', ':'}:
+      result.add ch
+    elif ch in {' ', '-'} and result.len > 0 and result[^1] != '_':
+      result.add '_'
+  result = result.strip(chars = {'_', ':'})
+
+proc friendlyDesignName*(rawKind: string): string =
+  ## Turn a sanitized landmark/design kind (e.g. "ascii:lakeside_gazebo") into natural English.
+  var clean = sanitizeJournalKind(rawKind)
+  if clean.startsWith("ascii:"):
+    clean = clean[6 .. ^1]
+  clean = clean.replace('_', ' ').strip()
+  if clean.len == 0:
+    return "landmark"
+  clean
+
+proc isWaterBlock(name: string): bool =
+  name in ["water", "flowing_water", "kelp", "kelp_plant", "seagrass", "tall_seagrass", "bubble_column"]
+
+proc isShoreOrGround(name: string): bool =
+  name in ["grass_block", "sand", "red_sand", "gravel", "clay", "dirt", "coarse_dirt",
+    "rooted_dirt", "podzol", "mud", "moss_block", "snow_block", "mycelium"]
+
+proc isNaturalLog(name: string): bool =
+  name.endsWith("_log") and not name.startsWith("stripped_")
+
+proc isNaturalLeaf(name: string): bool =
+  name.endsWith("_leaves")
+
+proc isNaturalRock(name: string): bool =
+  name in ["stone", "deepslate", "tuff", "andesite", "granite", "diorite", "calcite",
+    "dripstone_block", "pointed_dripstone", "coal_ore", "iron_ore", "copper_ore",
+    "deepslate_coal_ore", "deepslate_iron_ore", "deepslate_copper_ore"]
+
+proc isNaturalOre(name: string): bool =
+  name.endsWith("_ore")
+
+proc isAirLike(name: string): bool =
+  name in ["air", "cave_air", "void_air"]
+
+proc hasNearbyDiscovery(existing: JsonNode, kind: string, x, z: int): bool =
+  ## Prevent spamming duplicate discoveries along the same riverbank, ridge, or grove.
+  if existing == nil or existing.kind != JArray:
+    return false
+  for item in existing:
+    if item.kind != JObject or not item.hasKey("x") or not item.hasKey("z"):
+      continue
+    let
+      dx = float64(item{"x"}.getInt - x)
+      dz = float64(item{"z"}.getInt - z)
+      dist = sqrt(dx * dx + dz * dz)
+      sameKind = sanitizeJournalKind(item{"kind"}.getStr) == kind
+    if (sameKind and dist <= DiscoveryDedupKindDist) or dist <= DiscoveryDedupAnyDist:
+      return true
+  false
+
+proc detectScenicDiscovery*(bot: BlockPos, nonOverworld, nearStructure: bool,
+    home: Option[BlockPos], village: Option[tuple[x, z: int]], existing: JsonNode,
+    tick: int64, blockAt: proc(pos: BlockPos): string): Option[JsonNode] =
+  ## Classify an interesting scenic feature from the bot's local 9x5x9 perception grid.
+  if nonOverworld:
+    return none(JsonNode)
+
+  if village.isSome:
+    let
+      v = village.get()
+      vdx = float64(v.x - bot.x)
+      vdz = float64(v.z - bot.z)
+    if vdx * vdx + vdz * vdz <= 24.0 * 24.0 and not hasNearbyDiscovery(existing, "village", bot.x, bot.z):
+      return some(%*{
+        "kind": "village",
+        "label": "nearby village",
+        "x": bot.x, "y": bot.y, "z": bot.z,
+        "summary": "settled village outpost with roads and trading spots",
+        "at": tick
+      })
+
+  var
+    waterCount, shoreCount, logCount, leafCount, rockCount, oreCount, caveRoofAir, skyOpen = 0
+
+  for dy in -2 .. 2:
+    for dz in -4 .. 4:
+      for dx in -4 .. 4:
+        let b = blockAt((bot.x + dx, bot.y + dy, bot.z + dz))
+        if b.len == 0: continue
+        if isWaterBlock(b): inc waterCount
+        elif isShoreOrGround(b): inc shoreCount
+        elif isNaturalLog(b): inc logCount
+        elif isNaturalLeaf(b): inc leafCount
+        if isNaturalRock(b): inc rockCount
+        if isNaturalOre(b): inc oreCount
+        if dy == 2 and isAirLike(b):
+          inc skyOpen
+        if dy in 0 .. 1 and isAirLike(b):
+          let roof = blockAt((bot.x + dx, bot.y + 2, bot.z + dz))
+          if isNaturalRock(roof):
+            inc caveRoofAir
+
+  var kind, label, summary: string
+  if home.isSome and not nearStructure and bot.y >= home.get().y + 8 and skyOpen >= 20 and shoreCount + rockCount >= 6:
+    kind = "overlook"
+    label = "highland overlook"
+    summary = "elevated vista overlooking the surrounding terrain"
+  elif waterCount >= 6 and shoreCount >= 6:
+    kind = "waterfront"
+    label = "scenic waterfront"
+    summary = "open water shoreline great for a dock, bridge, or fishing spot"
+  elif not nearStructure and ((rockCount >= 10 and caveRoofAir >= 4) or (oreCount >= 2 and rockCount >= 8)):
+    kind = "cave_mouth"
+    label = "natural cave opening"
+    summary = "stone overhang and cave mouth worth lighting and exploring"
+  elif not nearStructure and logCount >= 4 and leafCount >= 6 and shoreCount >= 6:
+    kind = "grove"
+    label = "woodland grove"
+    summary = "shaded forest clearing surrounded by natural trees"
+  else:
+    return none(JsonNode)
+
+  if hasNearbyDiscovery(existing, kind, bot.x, bot.z):
+    return none(JsonNode)
+
+  some(%*{
+    "kind": kind,
+    "label": label,
+    "x": bot.x, "y": bot.y, "z": bot.z,
+    "summary": summary,
+    "at": tick
+  })
+
+proc appendDiscovery*(existing: var JsonNode, entry: JsonNode): bool =
+  ## Append a non-duplicate discovery to the bounded journal array.
+  if entry == nil or entry.kind != JObject:
+    return false
+  let kind = sanitizeJournalKind(entry{"kind"}.getStr)
+  if kind.len == 0 or not entry.hasKey("x") or not entry.hasKey("z"):
+    return false
+  if existing == nil or existing.kind != JArray:
+    existing = newJArray()
+  if hasNearbyDiscovery(existing, kind, entry{"x"}.getInt, entry{"z"}.getInt):
+    return false
+  existing.add entry
+  while existing.len > MaxDiscoveries:
+    existing.elems.delete(0)
+  true
+
+proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false): string =
+  ## Format a compact, privacy-safe recap of recent builds and scenic discoveries.
+  var parts: seq[string]
+
+  if landmarks != nil and landmarks.kind == JArray and landmarks.len > 0:
+    var builds: seq[string]
+    let startIdx = max(0, landmarks.len - MaxRecapItems)
+    for i in startIdx ..< landmarks.len:
+      let lm = landmarks[i]
+      if lm.kind != JObject: continue
+      let rawKind = sanitizeJournalKind(lm{"kind"}.getStr)
+      if rawKind.len == 0: continue
+      let label = friendlyDesignName(rawKind)
+      if lm.hasKey("x") and lm.hasKey("y") and lm.hasKey("z"):
+        let
+          lx = lm{"x"}.getInt
+          ly = lm{"y"}.getInt
+          lz = lm{"z"}.getInt
+        if forIdle:
+          builds.add &"{rawKind}@({lx},{ly},{lz})"
+        else:
+          builds.add &"{label} at ({lx},{ly},{lz})"
+      else:
+        builds.add label
+    if builds.len > 0:
+      if forIdle:
+        parts.add "Recent builds: " & builds.join(", ") & "."
+      else:
+        parts.add "Recent builds you completed (can show via give_tour): " & builds.join(", ") & "."
+
+  if discoveries != nil and discoveries.kind == JArray and discoveries.len > 0:
+    var found: seq[string]
+    let startIdx = max(0, discoveries.len - MaxRecapItems)
+    for i in startIdx ..< discoveries.len:
+      let d = discoveries[i]
+      if d.kind != JObject: continue
+      let kind = sanitizeJournalKind(d{"kind"}.getStr)
+      if kind.len == 0: continue
+      let
+        label = d{"label"}.getStr(friendlyDesignName(kind)).strip()
+        summary = d{"summary"}.getStr("").strip()
+      if d.hasKey("x") and d.hasKey("y") and d.hasKey("z"):
+        let
+          dx = d{"x"}.getInt
+          dy = d{"y"}.getInt
+          dz = d{"z"}.getInt
+        if forIdle or summary.len == 0:
+          found.add &"{label}@({dx},{dy},{dz})"
+        else:
+          found.add &"{label} at ({dx},{dy},{dz}) ({summary})"
+      else:
+        found.add label
+    if found.len > 0:
+      if forIdle:
+        parts.add "Scenic discoveries (good spots to revisit or build bridges, docks, overlooks, or markers): " & found.join(", ") & "."
+      else:
+        parts.add "Scenic discoveries you found exploring (can show via give_tour): " & found.join(", ") & "."
+
+  parts.join(" ")
+
+proc queryMatchesStop(query, kind, label: string, isDiscovery: bool): bool =
+  ## Match targeted tour requests like "gazebo", "river", "overlook", "cave", or "builds".
+  let q = query.strip().toLowerAscii()
+  if q.len == 0:
+    return false
+  let
+    k = kind.toLowerAscii()
+    l = label.toLowerAscii()
+  if q in k or q in l:
+    return true
+  if q in ["builds", "build", "landmarks", "landmark"] and not isDiscovery:
+    return true
+  if q in ["discoveries", "discovery", "scenic", "nature", "sights"] and isDiscovery:
+    return true
+  if k == "waterfront" and (q in ["river", "lake", "water", "shore", "beach", "dock", "pond"] or "water" in q or "river" in q or "lake" in q):
+    return true
+  if k == "overlook" and (q in ["hill", "ridge", "vista", "view", "cliff", "highland"] or "overlook" in q or "vista" in q):
+    return true
+  if k == "grove" and (q in ["forest", "woods", "trees", "woodland", "clearing"] or "grove" in q or "forest" in q):
+    return true
+  if k == "cave_mouth" and (q in ["cave", "cavern", "grotto", "mine"] or "cave" in q):
+    return true
+  for token in q.splitWhitespace():
+    if token.len >= 3 and (token in k or token in l):
+      return true
+  false
+
+proc planTourStops*(landmarks, discoveries: JsonNode, query: string,
+    botX, botY, botZ: float64): JsonNode =
+  ## Build an ordered, bounded tour stop list combining builds and scenic discoveries.
+  var allStops: seq[JsonNode]
+
+  if landmarks != nil and landmarks.kind == JArray:
+    for lm in landmarks:
+      if lm.kind != JObject or not lm.hasKey("x") or not lm.hasKey("y") or not lm.hasKey("z"):
+        continue
+      let rawKind = sanitizeJournalKind(lm{"kind"}.getStr)
+      if rawKind.len == 0: continue
+      let displayName = friendlyDesignName(rawKind)
+      let blurb =
+        if lm.hasKey("blurb") and lm{"blurb"}.kind == JString and lm{"blurb"}.getStr.strip.len > 0 and not rawKind.startsWith("ascii:"):
+          lm{"blurb"}.getStr.strip
+        else:
+          "Here's the " & displayName & " I put together!"
+      var stop = %*{
+        "name": displayName,
+        "kind": rawKind,
+        "x": lm{"x"}.getInt,
+        "y": lm{"y"}.getInt,
+        "z": lm{"z"}.getInt,
+        "blurb": blurb,
+        "isDiscovery": false
+      }
+      if lm.hasKey("sign") and lm{"sign"}.kind == JObject:
+        stop["sign"] = lm{"sign"}
+      if lm.hasKey("plaque") and lm{"plaque"}.kind == JArray:
+        stop["plaque"] = lm{"plaque"}
+      allStops.add stop
+
+  if discoveries != nil and discoveries.kind == JArray:
+    for d in discoveries:
+      if d.kind != JObject or not d.hasKey("x") or not d.hasKey("y") or not d.hasKey("z"):
+        continue
+      let kind = sanitizeJournalKind(d{"kind"}.getStr)
+      if kind.len == 0: continue
+      let
+        label = d{"label"}.getStr(friendlyDesignName(kind)).strip()
+        summary = d{"summary"}.getStr("a scenic spot I scouted nearby").strip()
+      allStops.add %*{
+        "name": label,
+        "kind": kind,
+        "x": d{"x"}.getInt,
+        "y": d{"y"}.getInt,
+        "z": d{"z"}.getInt,
+        "blurb": "I found this " & label & " while exploring — " & summary & ".",
+        "isDiscovery": true
+      }
+
+  let cleanQuery = query.strip()
+  var pool: seq[JsonNode]
+  if cleanQuery.len > 0:
+    for s in allStops:
+      if queryMatchesStop(cleanQuery, s{"kind"}.getStr, s{"name"}.getStr, s{"isDiscovery"}.getBool):
+        pool.add s
+  if pool.len == 0:
+    pool = allStops
+
+  # Greedy nearest-neighbor walking order starting from the bot's current position.
+  result = newJArray()
+  var
+    used = newSeq[bool](pool.len)
+    cx = botX
+    cz = botZ
+  let limit = if cleanQuery.len > 0 and pool.len < allStops.len: min(pool.len, 3) else: min(pool.len, MaxTourStops)
+  for _ in 0 ..< limit:
+    var
+      bestIdx = -1
+      bestDist2 = 1e30
+    for i, s in pool:
+      if used[i]: continue
+      let
+        dx = float64(s{"x"}.getInt) - cx
+        dz = float64(s{"z"}.getInt) - cz
+        d2 = dx * dx + dz * dz
+      if d2 < bestDist2:
+        bestDist2 = d2
+        bestIdx = i
+    if bestIdx < 0: break
+    used[bestIdx] = true
+    result.add pool[bestIdx]
+    cx = float64(pool[bestIdx]{"x"}.getInt)
+    cz = float64(pool[bestIdx]{"z"}.getInt)
