@@ -191,7 +191,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.blueprint = plan.blueprint
     task.entryDoor = plan.mainDoorCell
     task.remodelClearCells = plan.clearCells
-    task.siteBlocks.clear()
+    task.siteBlocks = move(surveyed)
     task.restoring = true
     task.buildPhase = bsCheckChests
     let modeLabel = if plan.feature.len > 0: plan.feature else: "remodel"
@@ -282,7 +282,15 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsCraftMissing
 
   of bsCraftMissing:
-    let ok = (try: parseJson(reply){"ok"}.getBool() except CatchableError: false)
+    let doc = try: parseJson(reply) except CatchableError: newJObject()
+    let ok = doc{"ok"}.getBool()
+    if kind == "craft":
+      if not ok or doc{"crafted"}.getInt() <= 0:
+        task.stopBuild("Couldn't craft building supplies: " & doc{"error"}.getStr("no items were crafted"))
+      elif task.craftQueue.len > 0 and doc{"item"}.getStr() == "minecraft:" & task.craftQueue[0].item:
+        dec task.craftQueue[0].count
+        if task.craftQueue[0].count <= 0: task.craftQueue.delete(0)
+      return
     if not ok:
       task.tablePos = none(BlockPos)
       inc task.placeRetries
@@ -585,12 +593,15 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if needsTable and task.tablePos.isNone:
       let reservedTables = materialCounts(task.blueprint).getOrDefault("crafting_table")
       if view.countCarried("crafting_table") <= reservedTables:
+        if task.buildingKind == "remodel":
+          outQuery = some(buildFittingCraft(view, "crafting_table"))
+          return
         let id = itemIds.getOrDefault("crafting_table", 0)
         if id > 0 and view.countCarried("*_planks") >= 4:
           input.craft = true
           input.craftItem = id
           return
-        # No crafting table reachable and no planks to craft one — skip this 3x3 craft item instead of spinning.
+        # No table in reach or materials for a temporary one.
         task.craftQueue.delete(0)
         return
       # Place a temporary crafting table next to the bot (keeping any table needed for the blueprint).
@@ -604,6 +615,10 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.tablePos = some(tp)
       let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
       outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+      return
+    if task.buildingKind == "remodel" and
+        (step.item == "crafting_table" or step.item.endsWith("_fence")):
+      outQuery = some(buildFittingCraft(view, step.item))
       return
     # Craft one batch per tick using FolkPlayer's direct ActionCraft (handles 2x2 and nearby 3x3).
     let id = itemIds.getOrDefault(step.item, 0)

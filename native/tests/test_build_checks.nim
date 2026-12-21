@@ -3,6 +3,40 @@ import
   std/[json, options, strformat, strutils, tables],
   bot/[blueprints, build_checks, build_supplies, builder, nav, restoration, types]
 
+block remodelFittingsRequireCraftReceipt:
+  let view = ActorView(inventory: @[InvItem(item: "oak_planks", count: 26),
+    InvItem(item: "stick", count: 3)])
+  var task = BotTask(kind: tkBuild, buildingKind: "remodel", buildPhase: bsCraftMissing,
+    deadlineTick: 100, craftQueue: @[("oak_fence", 1)])
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  stepBuild(task, view, input, query, initTable[string, int32]())
+  doAssert not input.craft and query.get().kind == "craft"
+  doAssert parseJson(query.get().payload) == %*{"recipe": "minecraft:crafting_table",
+    "output": "minecraft:crafting_table", "use": {"minecraft:oak_planks": 4}}
+  handleBuildReply(task, view, "craft", """{"ok":false,"error":"no inventory space for the crafted items"}""")
+  doAssert task.finished and not task.ok and task.placedCount == 0
+  doAssert "no inventory space" in task.message
+
+  task.finished = false
+  task.tablePos = some((0, 0, 0))
+  query = none(BotQueryReq)
+  stepBuild(task, view, input, query, initTable[string, int32]())
+  doAssert not input.craft and query.get().kind == "craft"
+  doAssert parseJson(query.get().payload) == %*{"recipe": "minecraft:oak_fence",
+    "output": "minecraft:oak_fence", "use": {"minecraft:oak_planks": 4, "minecraft:stick": 2}}
+  doAssert task.craftQueue == @[("oak_fence", 1)]
+  handleBuildReply(task, view, "craft", """{"ok":true,"item":"minecraft:oak_fence","crafted":3}""")
+  doAssert task.craftQueue.len == 0
+
+block remodelSuppliesSkipPreservedDoor:
+  var task = BotTask(kind: tkBuild, buildingKind: "remodel", woodPrefix: "oak", restoring: true,
+    blueprint: Blueprint(cells: @[BlueprintCell(item: "oak_door"), BlueprintCell(dx: 1, item: "oak_fence")]))
+  task.siteBlocks[(0, 0, 0)] = "oak_door"
+  task.planSupplies(ActorView(inventory: @[InvItem(item: "oak_planks", count: 26),
+    InvItem(item: "stick", count: 3)]))
+  doAssert task.craftQueue == @[("oak_fence", 1)]
+
 block pierShore:
   var bank: Table[BlockPos,string]
   for z in 5..6:

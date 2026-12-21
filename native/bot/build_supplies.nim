@@ -1,8 +1,23 @@
 ## Supply planning and chest/crafting accounting for the survival blueprint builder.
 
 import
-  std/[strformat, strutils, tables],
+  std/[json, strformat, strutils, tables],
   ./[blueprints, build_checks, nav, types]
+
+proc buildFittingCraft*(view: ActorView, item: string): BotQueryReq =
+  ## Ask the survival adapter to craft a fence or table only if the output fits.
+  var ingredients = newJObject()
+  if item == "crafting_table":
+    for stack in view.inventory:
+      if stack.item.endsWith("_planks"):
+        ingredients["minecraft:" & stack.item] = %4
+  else:
+    let wood = item[0 ..< item.len - "_fence".len]
+    ingredients["minecraft:" & wood & "_planks"] = %4
+    ingredients["minecraft:stick"] = %2
+  let recipe = "minecraft:" & item
+  let payload = %*{"recipe": recipe, "output": recipe, "use": ingredients}
+  BotQueryReq(kind: "craft", payload: $payload)
 
 proc planSupplies*(task: var BotTask, view: ActorView) =
   ## Determine withdrawals from ordinary chests and crafting steps needed for the blueprint.
@@ -102,7 +117,12 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
             if task.blueprint.cells[i].item == "cobblestone":
               task.blueprint.cells[i].item = "cobbled_deepslate"
 
-  let freshNeeded = materialCounts(task.blueprint)
+  var freshNeeded = materialCounts(task.blueprint)
+  if task.buildingKind == "remodel":
+    for cell in task.blueprint.cells:
+      let pos: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+      if cell.matchesBuildCell(task.siteBlocks.getOrDefault(pos)):
+        freshNeeded[cell.item] = freshNeeded.getOrDefault(cell.item) - 1
   var virtualHave = have
 
   template withdrawFromChests(itemName: string, wantCount: int) =
