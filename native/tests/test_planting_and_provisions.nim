@@ -70,8 +70,12 @@ block replenishSharedBread:
 
 block locationOnMovingBetweenLevels:
   let legacy = "ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)"
+  let lowOutside = "Physical status: UNDERGROUND / IN A CAVE (Y=63, below the surface—NOT on the surface at base). Task: walking."
   let corrected = terrainChatHint(legacy, 67.0, some(71.0), "dirt")
   doAssert "BELOW NATURAL GROUND under dirt" in corrected and "ABOVE GROUND" notin corrected
-  doAssert terrainChatHint(legacy, 71.0, some(71.0), "air") == legacy
-  doAssert terrainChatHint(legacy, 67.0, some(71.0), "spruce_planks") == legacy
+  doAssert "At Y=71.0 with air" in terrainChatHint(legacy, 71.0, some(71.0), "air")
+  doAssert "with spruce_planks" in terrainChatHint(legacy, 67.0, some(71.0), "spruce_planks")
+  let correctedLow = terrainChatHint(lowOutside, 63.0, some(71.0), "air")
+  doAssert "At Y=63.0 with air" in correctedLow and "Task: walking" in correctedLow
+  doAssert "UNDERGROUND / IN A CAVE" notin correctedLow
   doAssert "BELOW NATURAL GROUND" in terrainChatHint(legacy, -56.0, none(float), "deepslate")
