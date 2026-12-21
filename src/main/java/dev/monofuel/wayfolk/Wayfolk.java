@@ -34,6 +34,7 @@ public class Wayfolk {
 
     public Wayfolk() {
         LOGGER.info("Hello world from wayfolk!");
+        HostileSpawns.register();
         NativeLoader.load();
         LOGGER.info(dev.monofuel.wayfolk.nim.Wayfolk.helloWorld());
         DevMcp.start();
