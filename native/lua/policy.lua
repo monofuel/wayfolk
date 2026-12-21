@@ -221,6 +221,7 @@ local function scheduleIdleRetry(delayTicks)
   idleLastActivityTick = tick - math.max(0, waitTicks - bounded)
 end
 
+local isUnderground
 local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
@@ -491,21 +492,14 @@ local function dispatchIdleChoice(choice, args, tableScan)
       started = idleSite(bkind,true)
     end
   elseif choice == "walk_to" and args.x and args.y and args.z then
-    local x, y, z = args.x, args.y, args.z
-    local dx, dy, dz = math.abs(x - math.floor(me.x or 0)), math.abs(y - math.floor(me.y or 0)), math.abs(z - math.floor(me.z or 0))
-    local floor = blocks.world_name(x, y-1, z)
-    local feet, head = blocks.world_name(x, y, z), blocks.world_name(x, y+1, z)
-    if dx > 24 or dz > 24 or dy > 10 then
-      cfg.lastFailure = string.format("Walk target (%d,%d,%d) exceeds 24 blocks on X/Z or 10 blocks on Y. Use a closer surveyed foot cell.", x, y, z)
-    elseif floor == "air" or floor == "water" or floor == "lava" or (feet and feet ~= "air") or (head and head ~= "air") then
-      cfg.lastFailure = string.format("Walk target (%d,%d,%d) has floor=%s, feet=%s, head=%s. Pick an open dry foot cell.", x, y, z,
-        floor or "unobserved", feet or "unobserved", head or "unobserved")
-    else
-      -- A survey can see past the local snapshot. Let navigation verify missing cells.
-      bot.goto_pos(x+0.5, y, z+0.5, (floor and feet and head) and 0.5 or 1.0)
+    local safeDayExplore = (not me.nonOverworld) and (not me.canSleepNow) and (not isUnderground(cfg.home)) and (not nearbyThreat()) and ((me.health or 20) >= 16)
+    local maxReach, maxDy = safeDayExplore and 64 or 24, safeDayExplore and 16 or 10
+    local okHop, tx, ty, tz, tol = _WF.goalVerify.planWalkHop(me.x, me.y, me.z, args.x, args.y, args.z, maxReach, maxDy, blocks)
+    if okHop then
+      bot.goto_pos(tx, ty, tz, tol)
       started = true
-    end
-    if not started then
+    else
+      cfg.lastFailure = tx
       saveIdleCfg(cfg)
       log("idle: " .. cfg.lastFailure)
       return false
@@ -720,7 +714,7 @@ local srMod = _WF.stranding.init({
 local getStranding = srMod.getStranding
 local saveStranding = srMod.saveStranding
 local underNaturalCeiling = srMod.underNaturalCeiling
-local isUnderground = srMod.isUnderground
+isUnderground = srMod.isUnderground
 local isSafelyEscaped = srMod.isSafelyEscaped
 local clearStranding = srMod.clearStranding
 local haltStranding = srMod.haltStranding

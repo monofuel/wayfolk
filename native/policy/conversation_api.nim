@@ -347,7 +347,10 @@ proc luaSettlementBrief(L: PState): cint {.cdecl.} =
   let
     landmarks = cur.memory{"built_landmarks"}
     discoveries = cur.memory{"world_discoveries"}
-  var brief = formatSettlementBrief(cur.lastView.inventory, stock, landmarks, discoveries)
+    clearPlots = if not cur.lastView.nonOverworld:
+      findLocalClearPlots(cur.botGridPos(), proc(pos: BlockPos): string = cur.localBlockAt(pos), maxPlots = 3)
+    else: @[]
+  var brief = formatSettlementBrief(cur.lastView.inventory, stock, landmarks, discoveries, clearPlots)
   let discRecap = formatJournalRecap(nil, discoveries, forIdle = true)
   if discRecap.len > 0:
     if brief.len > 0: brief.add " "

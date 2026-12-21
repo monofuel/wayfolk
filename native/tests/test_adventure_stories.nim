@@ -169,7 +169,10 @@ block luaAdventureLoggingAndPreDuskSafety:
     move = function() end
     jump = function() end
     query = { survival = function() end, eatFood = function() end, craftIngredients = function() return 1 end }
-    blocks = { name = function() return "air" end, world_solid = function() return false end, world_name = function() return "grass_block" end }
+    blocks = { name = function() return "air" end, world_solid = function() return false end, world_name = function(x, y, z)
+      if math.abs(x) > 10 or math.abs(z) > 10 then return nil end
+      return y <= 63 and "grass_block" or "air"
+    end }
     ownership = { allowed = function() return true end, is_owner = function() return true end, authority = function() return "owner" end, change = function() return true, "" end }
     recallMemories = function() return {} end
     agentPending = function() return false end
@@ -399,6 +402,27 @@ block luaAdventureLoggingAndPreDuskSafety:
     local cfgRetry = memory.get("idle")
     assert(type(cfgRetry.lastFailure) == "string" and cfgRetry.lastFailure:find("smaller", 1, true),
       "design cooldown rejection must set actionable lastFailure hint: " .. tostring(cfgRetry.lastFailure))
+
+    -- 8. Phase 2 free daytime exploration walk_to: up to 64 blocks steps safely in <=24-block hops,
+    --    while >64 blocks or nighttime >24 blocks rejects cleanly with honest lastFailure!
+    tick = 24000
+    me.x, me.y, me.z = 0, 64, 0
+    me.nonOverworld, me.canSleepNow, me.threatPresent, me.threatDist, me.health = false, false, false, 99.0, 20
+    local preHopCount = #_gotopos
+    local okFarWalk = dispatchIdleChoice("walk_to", { x = 50, y = 64, z = 0 })
+    assert(okFarWalk ~= false and #_gotopos == preHopCount + 1, "50-block safe daytime walk_to must step cleanly")
+    local hop = _gotopos[#_gotopos]
+    assert(hop.x > 20 and hop.x <= 25 and hop.y == -999,
+      string.format("distant walk_to must step in <=24-block surface hop, got (%.1f,%.1f,%.1f)", hop.x, hop.y, hop.z))
+
+    local okTooFar = dispatchIdleChoice("walk_to", { x = 80, y = 64, z = 0 })
+    assert(okTooFar == false, ">64-block walk_to must reject cleanly")
+    assert((memory.get("idle").lastFailure or ""):find("64 blocks", 1, true), "too-far failure must cite 64-block limit")
+
+    me.canSleepNow = true
+    local okNightFar = dispatchIdleChoice("walk_to", { x = 40, y = 64, z = 0 })
+    assert(okNightFar == false, "nighttime walk_to >24 blocks must still enforce tight 24-block leash")
+    me.canSleepNow = false
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
@@ -427,6 +451,24 @@ block decorativePaletteLowStockAndDesignTwists:
   let twist1 = pickDesignTwist(%*[{"kind": "ascii:one"}], newJArray())
   let twist2 = pickDesignTwist(%*[{"kind": "ascii:one"}, {"kind": "ascii:two"}], newJArray())
   doAssert twist0 != twist1 and twist1 != twist2
+
+  # Phase 2 surveyed clear-plot coordinates: returns up to 3 non-overlapping flat dry plots (allowing thin snow)
+  # while skipping water/buildings, and surfaces them directly inside formatSettlementBrief.
+  let plots = findLocalClearPlots((10, 71, -20), proc(p: tuple[x, y, z: int]): string =
+    if p.y == 70:
+      if p.x == 10 and p.z == -20: return "water" # pond in center blocks overlapping plots
+      return "grass_block"
+    elif p.y == 71:
+      if (p.x + p.z) mod 2 == 0: return "snow"
+      return "air"
+    "air", maxPlots = 3)
+  doAssert plots.len >= 2 and plots.len <= 3, "expected 2-3 clear non-overlapping plots, got " & $plots.len
+  for pl in plots:
+    doAssert pl.y == 71 and pl.side in [3, 5]
+    # Center water at (10,70,-20) must never lie inside any returned plot.
+    doAssert not (10 >= pl.x and 10 < pl.x + pl.side and -20 >= pl.z and -20 < pl.z + pl.side)
+  let briefWithPlots = formatSettlementBrief(@[], lowStock, newJArray(), newJArray(), plots)
+  doAssert "Surveyed clear build_design plots nearby (use x,y,z directly):" in briefWithPlots, briefWithPlots
 
 block morningCheckinFormatting:
   let mPitch = formatMorningCheckin("Monofuel", "With what we've got in stock, we could build a covered market stall!", newJArray())

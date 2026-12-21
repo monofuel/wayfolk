@@ -28,6 +28,7 @@ const
   MaxToolCalls = 8
   CompanionItemSlots = 16
   MaxToolFormatRetries = 2
+  MaxTransientStreamRetries* = 2
   MinStreamSentenceLen = 8
   MinStreamClauseLen = 28
 
@@ -234,6 +235,14 @@ proc recoveryActionTool(actions: OrderedTable[string, string]): FunctionTool =
      ("y", integerArgument(-64, 319)),
      ("z", integerArgument(-30_000_000, 30_000_000))], ["action"])
 
+proc isTransientStreamDrop*(msg: string): bool =
+  ## True for transient provider stream drops (response.incomplete / response.failed)
+  ## that can be retried cleanly without fabricating output.
+  let low = msg.toLowerAscii()
+  "response.incomplete" in low or "response.failed" in low or
+    "provider did not complete the response: incomplete" in low or
+    "provider did not complete the response: failed" in low
+
 proc checkRecoveryCoordinates(action: GameAction) =
   ## Reject incomplete positions before passing a captured action to survival policy.
   let args = action.arguments
@@ -394,23 +403,52 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             if roundStreamed.len > 0: speechSent = true
         else:
           nil
-      let remaining = (deadline - getMonoTime()).inMilliseconds
-      if timedTurn and remaining <= 0:
-        raise newException(ValueError, "model turn reached its response deadline")
-      let timeout = if timedTurn: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
-      let reply = api.streamResponse(body, timeout, onDelta, shouldCancel)
-      if recovery and getMonoTime() >= deadline:
-        raise newException(ValueError, "recovery turn reached its response deadline")
-      output = reply.output
-      let response = reply.wire
-      rawResponse=response.body
-      responseMetadata.add "\n- model latency: " & $((getMonoTime().ticks-roundStarted) div 1_000_000) & " ms\n"
-      responseMetadata.add "- streamed: " & $response.streamed & "\n"
-      if response.reasoning != "":
-        responseMetadata.add "\n### Streamed reasoning\n\n" & response.reasoning & "\n"
-      for (key,value) in response.headers:
-        if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]:
-          responseMetadata.add "\n- " & key & ": " & value & "\n"
+      for attempt in 0 .. MaxTransientStreamRetries:
+        if shouldCancel != nil and shouldCancel():
+          raise newException(ModelCancelledError, "model request cancelled before retry")
+        let remaining = (deadline - getMonoTime()).inMilliseconds
+        if timedTurn and remaining <= 0:
+          raise newException(ValueError, "model turn reached its response deadline")
+        let timeout = if timedTurn: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
+        try:
+          let reply = api.streamResponse(body, timeout, onDelta, shouldCancel)
+          if recovery and getMonoTime() >= deadline:
+            raise newException(ValueError, "recovery turn reached its response deadline")
+          output = reply.output
+          let response = reply.wire
+          rawResponse=response.body
+          responseMetadata.add "\n- model latency: " & $((getMonoTime().ticks-roundStarted) div 1_000_000) & " ms\n"
+          responseMetadata.add "- streamed: " & $response.streamed & "\n"
+          if attempt > 0:
+            responseMetadata.add "- transient stream retries: " & $attempt & "\n"
+          if response.reasoning != "":
+            responseMetadata.add "\n### Streamed reasoning\n\n" & response.reasoning & "\n"
+          for (key,value) in response.headers:
+            if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]:
+              responseMetadata.add "\n- " & key & ": " & value & "\n"
+          break
+        except ModelCancelledError:
+          raise
+        except CatchableError as streamErr:
+          if not speechSent and isTransientStreamDrop(streamErr.msg) and
+              attempt < MaxTransientStreamRetries and (not timedTurn or getMonoTime() < deadline):
+            roundStreamBuf = ""
+            roundStreamed = ""
+            transcript.add "\n## Transient stream drop\n\n" & streamErr.msg &
+              " — retrying (" & $(attempt + 1) & "/" & $MaxTransientStreamRetries & ").\n"
+            writeChatDump(path, transcript)
+            let waitMs = 150 * (attempt + 1)
+            var slept = 0
+            while slept < waitMs:
+              if shouldCancel != nil and shouldCancel():
+                raise newException(ModelCancelledError, "model request cancelled during retry backoff")
+              if timedTurn and getMonoTime() >= deadline:
+                raise
+              let step = min(50, waitMs - slept)
+              sleep(step)
+              slept += step
+            continue
+          raise
     except ModelCancelledError as error:
       writeChatDump(path, transcript & "\n## Request interrupted\n\n" & error.msg & "\n")
       if gameActionSubmitted or memoryWriteAttempted or speechSent:

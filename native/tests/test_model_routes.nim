@@ -26,6 +26,14 @@ proc sendResponse(client: Socket, response: string) =
     $response.len & "\r\n\r\n" & response)
   client.close()
 
+proc sendSseDrop(client: Socket, eventName: string) =
+  ## Simulate an OpenRouter/provider transient stream drop (response.incomplete / response.failed).
+  let body = "event: " & eventName & "\n" &
+    "data: {\"type\":\"" & eventName & "\",\"response\":{\"status\":\"incomplete\"}}\n\n"
+  client.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: " &
+    $body.len & "\r\n\r\n" & body)
+  client.close()
+
 proc sendCall(client: Socket, name: string, arguments: JsonNode) =
   ## Send one tool call through the normal provider response decoder.
   let response = %*{"output": [{"type": "function_call", "call_id": "fixture",
@@ -109,6 +117,20 @@ proc fakeModel() {.thread.} =
     doAssert "Sail_boat needs destination X and Z" in $badSail["input"]
     complete.sendCall("build_design", %*{"name": "shelter", "design": design})
 
+    # Phase 2 transient stream-drop retry: response.incomplete retries cleanly to success,
+    # while exhausting all retries (3x response.failed) fails honestly without looping.
+    let (drop1, dropReq1) = listener.acceptRequest()
+    checkPrefix(request, dropReq1)
+    drop1.sendSseDrop("response.incomplete")
+    let (dropRecover, dropReq2) = listener.acceptRequest()
+    checkPrefix(request, dropReq2)
+    dropRecover.sendCall("build_design", %*{"name": "shelter", "design": design})
+
+    for _ in 0 .. 2:
+      let (failConn, failReq) = listener.acceptRequest()
+      checkPrefix(request, failReq)
+      failConn.sendSseDrop("response.failed")
+
     let (chatAgain, changedChat) = listener.acceptRequest()
     checkPrefix(chat, changedChat)
     doAssert "- build_design: build an original shelter" in $changedChat["input"]
@@ -179,6 +201,24 @@ proc replyThroughWorker() =
   let blueprint = turns[0].selectedAction.get()
   doAssert blueprint.choice == "build_design"
   doAssert blueprint.arguments.design.get().layers == @["SS/SS"]
+
+  # Transient response.incomplete recovers cleanly on bounded retry.
+  reply("Probe", "", "Choose after drop", includeStatus = false, storageKey = "agent:idle:4",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:4" and not turns[0].failed
+  doAssert turns[0].selectedAction.isSome and turns[0].selectedAction.get().choice == "build_design"
+
+  # Exhausted transient response.failed retries return an honest failed turn without looping.
+  reply("Probe", "", "Choose persistent drop", includeStatus = false, storageKey = "agent:idle:5",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:5" and turns[0].failed and turns[0].selectedAction.isNone
+
   reply("Probe", "", "Hello again", includeStatus = false, agentActions = actions, actor = FixtureActor)
   waitFor(proc(): bool = pendingReplies() > 0)
   doAssert takeReply().text == "Hello, Alex."

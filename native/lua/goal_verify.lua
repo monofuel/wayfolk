@@ -526,6 +526,30 @@ local function pickFallbackIdle(stock, deps)
   return "rest", {}
 end
 
+local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
+  local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  local dx, dy, dz = x - mx, y - my, z - mz
+  local adx, ady, adz = math.abs(dx), math.abs(dy), math.abs(dz)
+  if adx > maxReach or adz > maxReach or ady > maxDy then
+    return false, string.format("Walk target (%d,%d,%d) exceeds %d blocks on X/Z or %d blocks on Y. Pick a closer waypoint.", x, y, z, maxReach, maxDy)
+  end
+  local floor = blocksApi and blocksApi.world_name(x, y - 1, z) or nil
+  local feet = blocksApi and blocksApi.world_name(x, y, z) or nil
+  local head = blocksApi and blocksApi.world_name(x, y + 1, z) or nil
+  if floor == "air" or floor == "water" or floor == "lava" or (feet and feet ~= "air") or (head and head ~= "air") then
+    return false, string.format("Walk target (%d,%d,%d) has floor=%s, feet=%s, head=%s. Pick an open dry foot cell.", x, y, z,
+      floor or "unobserved", feet or "unobserved", head or "unobserved")
+  end
+  local dist = math.sqrt(dx * dx + dz * dz)
+  if dist > 24.0 then
+    local hop = 24.0
+    local tx = (meX or 0) + dx * (hop / dist)
+    local tz = (meZ or 0) + dz * (hop / dist)
+    return true, tx, -999, tz, 2.0
+  end
+  return true, x + 0.5, y, z + 0.5, (floor and feet and head) and 0.5 or 1.0
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -543,5 +567,6 @@ _WF.goalVerify = {
   blockedBuildSitesHint = blockedBuildSitesHint,
   isSiteBlockReason = isSiteBlockReason,
   applyGoalProjectUpdate = applyGoalProjectUpdate,
-  pickFallbackIdle = pickFallbackIdle
+  pickFallbackIdle = pickFallbackIdle,
+  planWalkHop = planWalkHop
 }

@@ -170,8 +170,9 @@ proc formatCreativeInspiration*(totals: Table[string, int], discoveries, landmar
   "Fresh ideas for open plots: " & ideas.join(", ") & ". Design twist: " & twist & "."
 
 proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
-    landmarks: JsonNode, discoveries: JsonNode = nil): string =
-  ## Build a concise summary of ready architectural blocks, existing builds, and terrain-matched ideas.
+    landmarks: JsonNode, discoveries: JsonNode = nil,
+    clearPlots: seq[tuple[x, y, z, side: int]] = @[]): string =
+  ## Build a concise summary of ready architectural blocks, existing builds, clear plots, and terrain-matched ideas.
   var totals = initTable[string, int]()
   for stack in carried:
     if stack.count > 0 and isArchitecturalBlock(stack.item):
@@ -212,6 +213,12 @@ proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
         built.add label
     if built.len > 0:
       parts.add "Existing settlement builds (do not duplicate or collide): " & built.join(", ") & "."
+
+  if clearPlots.len > 0:
+    var plotRefs: seq[string]
+    for p in clearPlots:
+      plotRefs.add &"({p.x},{p.y},{p.z})[{p.side}x{p.side}]"
+    parts.add "Surveyed clear build_design plots nearby (use x,y,z directly): " & plotRefs.join(", ") & "."
 
   let ideas = formatCreativeInspiration(totals, discoveries, landmarks)
   if ideas.len > 0:
@@ -283,16 +290,17 @@ proc isLocalFlatSupport(name: string): bool =
     "sand", "red_sand", "gravel", "snow_block", "moss_block", "mud", "clay", "sandstone"]
 
 proc isLocalClearSpace(name: string): bool =
-  name in ["air", "cave_air", "grass", "tall_grass", "snow", "fern", "large_fern",
-    "dandelion", "poppy", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley"]
+  name in ["air", "cave_air", "grass", "short_grass", "tall_grass", "snow", "fern", "large_fern",
+    "dandelion", "poppy", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley", "pink_petals"]
 
-proc findLocalClearPlot*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string): Option[tuple[x, y, z, side: int]] =
-  ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for a flat, dry 5x5 or 3x3 build plot.
+proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string,
+    maxPlots = 3): seq[tuple[x, y, z, side: int]] =
+  ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for up to `maxPlots`
+  ## non-overlapping flat, dry 5x5 or 3x3 build plots so the LLM can pass verified (x,y,z) directly.
+  if maxPlots <= 0:
+    return @[]
+  var cands: seq[tuple[dist, side, x, y, z: int]]
   for side in [5, 3]:
-    var
-      found = false
-      bestDist = high(int)
-      bestPlot: tuple[x, y, z, side: int]
     let half = side div 2
     for dy in -1 .. 0:
       let floorY = anchor.y + dy
@@ -318,12 +326,29 @@ proc findLocalClearPlot*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string)
               px = anchor.x + ox
               pz = anchor.z + oz
               d = abs(px + half - anchor.x) + abs(pz + half - anchor.z) + 2 * abs(dy)
-            if not found or d < bestDist:
-              found = true
-              bestDist = d
-              bestPlot = (px, floorY, pz, side)
-    if found:
-      return some(bestPlot)
+            cands.add (d, side, px, floorY, pz)
+  cands.sort(proc(a, b: tuple[dist, side, x, y, z: int]): int =
+    result = cmp(b.side, a.side) # prefer 5x5 plots before 3x3
+    if result == 0: result = cmp(a.dist, b.dist)
+    if result == 0: result = cmp(a.x, b.x)
+    if result == 0: result = cmp(a.z, b.z))
+  for c in cands:
+    var overlaps = false
+    for chosen in result:
+      if c.x < chosen.x + chosen.side and chosen.x < c.x + c.side and
+          c.z < chosen.z + chosen.side and chosen.z < c.z + c.side:
+        overlaps = true
+        break
+    if not overlaps:
+      result.add (c.x, c.y, c.z, c.side)
+      if result.len >= maxPlots:
+        break
+
+proc findLocalClearPlot*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string): Option[tuple[x, y, z, side: int]] =
+  ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for a flat, dry 5x5 or 3x3 build plot.
+  let plots = findLocalClearPlots(anchor, blockAt, maxPlots = 1)
+  if plots.len > 0:
+    return some(plots[0])
   none(tuple[x, y, z, side: int])
 
 proc formatCoopCreativeBuildBrief*(theme: string, anchor: BlockPos, carried: seq[InvItem],
