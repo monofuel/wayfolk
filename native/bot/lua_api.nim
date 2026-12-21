@@ -609,7 +609,7 @@ proc luaBotEatFood(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotTidyBase(L: PState): cint {.cdecl.} =
-  ## Survey yard damage or isolate structural foundation work under existing walls.
+  ## Survey yard damage or isolate foundation and underground lighting work.
   let r = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 12
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   let mode = if L.gettop() >= 2: L.reqNonEmptyStr(2, "bot.tidy_base(radius, mode)", "mode") else: "yard"
@@ -625,7 +625,7 @@ proc luaBotTidyBase(L: PState): cint {.cdecl.} =
       if item notin ["rail","powered_rail"] or p in placed: raise newException(LuaError, sig)
       placed[p] = item
       inc i,4
-  elif mode notin ["yard","surface","foundations","audit","breach","rails","gates"]: raise newException(LuaError, "Unknown survey mode")
+  elif mode notin ["yard","surface","foundations","audit","breach","rails","gates","cavity"]: raise newException(LuaError, "Unknown survey mode")
   startTidyBase(cur.task, cur.lastView, r, recip)
   if mode != "yard": cur.task.buildingKind = mode
   if mode == "gates":

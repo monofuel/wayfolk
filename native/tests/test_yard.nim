@@ -78,6 +78,9 @@ block torchInClosedCourt:
   t.tidyBlocks[torch] = "wall_torch"
   let repair = t.closedCourt(torch,70)
   doAssert repair.remove == @[torch] and repair.fill.len == 2 and repair.stand.isSome
+  t.tidyBlocks[(0,73,0)] = "stone"
+  doAssert t.closedCourt(torch,70).fill.len == 0
+  t.tidyBlocks.del((0,73,0))
   t.tidyBlocks.del((1,69,0))
   doAssert t.closedCourt(torch,70).fill.len == 0
 

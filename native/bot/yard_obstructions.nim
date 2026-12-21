@@ -73,6 +73,8 @@ proc closedCourt*(task: BotTask, fixture: BlockPos, grade: int): YardObstruction
     if seen.len > 10 or abs(x-task.tidyCenter.x) >= task.tidyRadius or
         abs(z-task.tidyCenter.z) >= task.tidyRadius or task.marked((x,grade,z)) or
         not task.air((x,grade+1,z)) or not task.air((x,grade+2,z)): return YardObstruction()
+    for h in grade+3..task.tidyCenter.y+3:
+      if ground(task.tidyBlocks.getOrDefault((x,h,z))): return YardObstruction()
     var y = grade
     while y >= grade-2:
       let p: BlockPos = (x,y,z)
