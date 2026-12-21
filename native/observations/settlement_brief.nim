@@ -32,13 +32,16 @@ proc isArchitecturalBlock*(name: string): bool =
   false
 
 proc hasBuiltKeyword(landmarks: JsonNode, keywords: openArray[string]): bool =
+  ## Match existing built themes against both landmark `kind` and sanitized `name` so the bot never repeats a theme.
   if landmarks == nil or landmarks.kind != JArray:
     return false
   for lm in landmarks:
     if lm.kind != JObject: continue
-    let k = lm{"kind"}.getStr().toLowerAscii()
+    let
+      k = lm{"kind"}.getStr().toLowerAscii()
+      n = lm{"name"}.getStr().toLowerAscii()
     for kw in keywords:
-      if kw in k:
+      if kw in k or kw in n:
         return true
   false
 
@@ -77,28 +80,34 @@ proc formatCreativeInspiration*(totals: Table[string, int], discoveries, landmar
       ideas.add text
 
   if hasDiscoveryKind(discoveries, "waterfront"):
-    if not hasBuiltKeyword(landmarks, ["pier", "dock"]) and woodCount >= 8:
+    if not hasBuiltKeyword(landmarks, ["pier", "dock", "jetty", "wharf"]) and woodCount >= 8:
       addIdea("timber pier/dock")
-    elif not hasBuiltKeyword(landmarks, ["bridge"]) and woodCount + stoneCount >= 10:
+    elif not hasBuiltKeyword(landmarks, ["bridge", "crossing", "footbridge"]) and woodCount + stoneCount >= 10:
       addIdea("arched footbridge")
   if hasDiscoveryKind(discoveries, "overlook") and not hasBuiltKeyword(landmarks, ["balcony", "lookout", "beacon"]) and stoneCount + woodCount >= 10:
     addIdea("lookout balcony/battlement")
-  if hasDiscoveryKind(discoveries, "grove") and not hasBuiltKeyword(landmarks, ["gazebo", "pavilion"]) and woodCount >= 8:
+  if hasDiscoveryKind(discoveries, "grove") and not hasBuiltKeyword(landmarks, ["gazebo", "pavilion", "arbor"]) and woodCount >= 8:
     addIdea("lantern woodland gazebo")
-  if hasDiscoveryKind(discoveries, "cave_mouth") and not hasBuiltKeyword(landmarks, ["arch", "gate"]) and stoneCount >= 10:
+  if hasDiscoveryKind(discoveries, "cave_mouth") and not hasBuiltKeyword(landmarks, ["arch", "gate", "portal"]) and stoneCount >= 10:
     addIdea("lit stone cave archway")
-  if copperCount >= 4 and not hasBuiltKeyword(landmarks, ["shrine", "pavilion"]):
+  if copperCount >= 4 and not hasBuiltKeyword(landmarks, ["shrine", "pavilion", "monument", "fountain"]):
     addIdea("copper-trimmed shrine")
-  if glassCount >= 4 and stoneCount + woodCount >= 12 and not hasBuiltKeyword(landmarks, ["greenhouse", "conservatory", "observatory"]):
-    addIdea("glass conservatory")
-  if lightCount >= 2 and woodCount + stoneCount >= 10 and not hasBuiltKeyword(landmarks, ["garden", "courtyard", "plaza"]):
-    addIdea("campfire garden with plaque")
-  if ideas.len < 2 and woodCount >= 12 and not hasBuiltKeyword(landmarks, ["bridge"]):
-    addIdea("footbridge")
-  if ideas.len < 2 and stoneCount >= 16 and not hasBuiltKeyword(landmarks, ["lookout", "tower", "balcony"]):
-    addIdea("stone lookout balcony")
-  if ideas.len < 2 and woodCount + stoneCount >= 12 and not hasBuiltKeyword(landmarks, ["gazebo"]):
+  if glassCount >= 4 and stoneCount + woodCount >= 12 and not hasBuiltKeyword(landmarks, ["observatory", "greenhouse", "conservatory", "starlight"]):
+    addIdea("glass observatory")
+  if lightCount >= 2 and woodCount + stoneCount >= 10 and not hasBuiltKeyword(landmarks, ["campfire", "lounge", "garden", "courtyard", "plaza"]):
+    addIdea("campfire lounge with plaque")
+  if woodCount >= 10 and not hasBuiltKeyword(landmarks, ["market", "stall", "bazaar", "shop", "trade"]):
+    addIdea("covered market stall")
+  if woodCount + stoneCount >= 12 and not hasBuiltKeyword(landmarks, ["library", "nook", "study", "reading", "book"]):
+    addIdea("cozy library nook")
+  if ideas.len < 3 and woodCount >= 12 and not hasBuiltKeyword(landmarks, ["bridge", "footbridge"]):
+    addIdea("arched footbridge")
+  if ideas.len < 3 and stoneCount >= 16 and not hasBuiltKeyword(landmarks, ["lookout", "tower", "balcony", "watchtower"]):
+    addIdea("watchtower balcony")
+  if ideas.len < 3 and woodCount + stoneCount >= 12 and not hasBuiltKeyword(landmarks, ["gazebo", "pavilion"]):
     addIdea("lantern gazebo")
+  if ideas.len < 3 and stoneCount + woodCount >= 10 and not hasBuiltKeyword(landmarks, ["well", "fountain", "clock", "bell"]):
+    addIdea("stone courtyard well")
 
   if ideas.len == 0:
     return ""

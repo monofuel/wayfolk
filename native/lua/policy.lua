@@ -56,6 +56,7 @@ local idleTableQuery
 local idleCurrentChoice = nil
 local returnHomeHops = 0
 local returnHomeRot = 0
+local lastTimeOfDay = nil
 
 local function nearbyThreat()
   local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
@@ -1337,14 +1338,16 @@ local function startIdleDecision(stock)
       if disc.kind == "village" and dd2 <= 64^2 then nearVillage = true end
     end
   end
-  local canSailNow = (not isNight) and (not me.nonOverworld) and (not nearbyThreat())
+  local isLateAfternoon = (not me.nonOverworld) and (worldDifficulty ~= "peaceful")
+    and type(lastTimeOfDay) == "number" and lastTimeOfDay >= 11400 and lastTimeOfDay < 12541
+  local canSailNow = (not isNight) and (not isLateAfternoon) and (not me.nonOverworld) and (not nearbyThreat())
     and ((me.health or 20) >= 16) and hasBoatSupply and nearNavWater and (type(bot.sail_boat) == "function")
   local emeraldTotal = bot.count("emerald") + (idleLastStock.emerald or 0)
   local hasTradeStock = emeraldTotal >= 1
     or ((bot.count("wheat") + (idleLastStock.wheat or 0)) >= 20)
     or (coalTotal >= 16) or (ironTotal >= 8)
     or ((bot.count("paper") + (idleLastStock.paper or 0)) >= 24)
-  local canTradeNow = (not isNight) and (not me.nonOverworld) and (not nearbyThreat())
+  local canTradeNow = (not isNight) and (not isLateAfternoon) and (not me.nonOverworld) and (not nearbyThreat())
     and ((me.health or 20) >= 16) and nearVillage and hasTradeStock and (type(bot.trade_villager) == "function")
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
@@ -2917,15 +2920,8 @@ function on_task_done(kind, ok, message)
       log("creative: cleared unreachable plaque for " .. tostring(proj.name) .. " (landmark preserved)")
     end
   end
-  local retreatMove = (idleCurrentChoice == "return_home" or idleCurrentChoice == "return_up"
-    or idleCurrentChoice == "escape_underground" or idleCurrentChoice == "escape_pit")
-  if kind == "tkGoto" and ok and type(recordDiscovery) == "function"
-      and (not retreatMove) and (not nearbyThreat()) and (tick - lastCombatKillTick >= 40)
-      and ((me.health or 20) >= 12) then
-    local disc = recordDiscovery(getIdleCfg().home)
-    if type(disc) == "table" and disc.label then
-      log(string.format("exploration: discovered %s at (%d,%d,%d)", tostring(disc.label), disc.x or 0, disc.y or 0, disc.z or 0))
-    end
+  if type(vrMod.recordTaskAdventure) == "function" then
+    vrMod.recordTaskAdventure(kind, ok, message, idleCurrentChoice, getIdleCfg().home, lastCombatKillTick)
   end
   if idleTaskActive then
     local finishedChoice = idleCurrentChoice
@@ -3307,6 +3303,7 @@ function on_query(id, reply)
     bot.light_base(12)
     return
   end
+  if type(reply.timeOfDay) == "number" then lastTimeOfDay = reply.timeOfDay end
   if idle and not me.nonOverworld and me.nearStructure and type(reply.timeOfDay) == "number" then
     local tod = reply.timeOfDay
     local day = reply.dayCount or 0
@@ -3323,7 +3320,23 @@ function on_query(id, reply)
     -- New day / clear weather: reset no-bed backoff so if a bed is placed today, tonight's auto-sleep works immediately.
     if sleepRetryTick > tick then sleepRetryTick = -999 end
   end
-  local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
+  local curTaskObj = (type(bot.task) == "function") and bot.task() or nil
+  local curK = (curTaskObj and curTaskObj.kind) or "tkNone"
+  local curActive = (curTaskObj and curTaskObj.active == true) or false
+  if idle and type(vrMod.shouldReturnBeforeDusk) == "function" and type(reply.timeOfDay) == "number" then
+    local cfg = getIdleCfg()
+    local h = type(cfg.home) == "table" and cfg.home or nil
+    if vrMod.shouldReturnBeforeDusk(reply.timeOfDay, h, curK, curActive) and tick >= (cfg.failedUntil.return_home or 0) then
+      local dx, dz = h.x - me.x, h.z - me.z
+      local dist = math.sqrt(dx * dx + dz * dz)
+      local hop = math.min(dist, 24)
+      idleTaskActive = true
+      idleCurrentChoice = "return_home"
+      bot.goto_pos(me.x + dx * hop / dist, dist <= 24 and (h.y or -999) or -999, me.z + dz * hop / dist, 3.0)
+      log("safety: heading home before dusk")
+      return
+    end
+  end
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
   if idle and (not isTourActive()) and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and not me.sleepBackoff and (tick - sleepRetryTick >= 400) then
     local cfg = getIdleCfg()

@@ -5,7 +5,7 @@ import
   jsony,
   ../[agent_reply, game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
   ../bot/types,
-  ../observations/[block_map, discoveries, settlement_brief],
+  ../observations/[adventure_stories, block_map, discoveries, settlement_brief],
   ../folks as conversation,
   ./[actors, game_view, logging, world_queries]
 
@@ -403,10 +403,41 @@ proc luaRecordDiscovery(L: PState): cint {.cdecl.} =
   L.pushnil()
   1
 
+proc luaRecordAdventure(L: PState): cint {.cdecl.} =
+  ## recordAdventure(taskKind, message, [x, y, z]) -> persist a deduped privacy-safe adventure story.
+  if cur.staging or L.gettop() < 2:
+    L.pushnil()
+    return 1
+  let
+    taskKind = L.toString(1)
+    msg = L.toString(2)
+    grid = cur.botGridPos()
+  var
+    ax = grid.x
+    ay = grid.y
+    az = grid.z
+  if L.gettop() >= 5 and L.kind(3) == TNUMBER and L.kind(4) == TNUMBER and L.kind(5) == TNUMBER:
+    ax = int(L.toNumber(3))
+    ay = int(L.toNumber(4))
+    az = int(L.toNumber(5))
+  let entry = makeAdventureStory(taskKind, msg, ax, ay, az, tickNow)
+  if entry == nil:
+    L.pushnil()
+    return 1
+  var existing = cur.memory{"adventure_stories"}
+  if upsertAdventureStory(existing, entry):
+    cur.memory["adventure_stories"] = existing
+    cur.memoryDirty = true
+    L.pushJson(entry)
+    return 1
+  L.pushnil()
+  1
+
 proc luaJournalRecap(L: PState): cint {.cdecl.} =
-  ## journalRecap([forIdle]) -> compact privacy-safe summary of recent builds and scenic discoveries.
+  ## journalRecap([forIdle]) -> compact privacy-safe summary of recent builds, adventures, and scenic discoveries.
   let forIdle = L.gettop() >= 1 and L.kind(1) == TBOOLEAN and L.toBool(1)
-  L.pushstring(formatJournalRecap(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}, forIdle))
+  L.pushstring(formatJournalRecap(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"},
+    forIdle, cur.memory{"adventure_stories"}))
   1
 
 proc luaPlanTourStops(L: PState): cint {.cdecl.} =
@@ -423,7 +454,7 @@ proc luaPollVrWelcome(L: PState): cint {.cdecl.} =
   var state = cur.memory{"vr_welcome"}
   let hadState = state != nil and state.kind == JObject
   let (msg, dirty) = evaluateVrWelcome(cur.lastView.x, cur.lastView.z, cur.lastView.players, safe,
-    tickNow, state, cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"})
+    tickNow, state, cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}, cur.memory{"adventure_stories"})
   if not hadState or dirty:
     cur.memory["vr_welcome"] = state
   if dirty:
@@ -470,8 +501,9 @@ proc luaCreativePitch(L: PState): cint {.cdecl.} =
   1
 
 proc luaSharedWorldRecap(L: PState): cint {.cdecl.} =
-  ## sharedWorldRecap() -> privacy-safe VR rundown of original builds, player bookmarks, and scenic discoveries.
-  L.pushstring(formatSharedWorldRundown(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}))
+  ## sharedWorldRecap() -> privacy-safe VR rundown of original builds, player bookmarks, adventures, and scenic discoveries.
+  L.pushstring(formatSharedWorldRundown(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"},
+    cur.memory{"adventure_stories"}))
   1
 
 proc luaCoopBuildBrief(L: PState): cint {.cdecl.} =
@@ -526,6 +558,7 @@ proc registerConversation*(L: PState) =
   L.register("settlementBrief", luaSettlementBrief)
   L.register("recordBuiltLandmark", luaRecordBuiltLandmark)
   L.register("recordDiscovery", luaRecordDiscovery)
+  L.register("recordAdventure", luaRecordAdventure)
   L.register("bookmarkSpot", luaBookmarkSpot)
   L.register("creativePitch", luaCreativePitch)
   L.register("sharedWorldRecap", luaSharedWorldRecap)

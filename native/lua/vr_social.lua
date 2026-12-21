@@ -446,6 +446,60 @@ local function initVrSocial(deps)
     return ""
   end
 
+  local function recordTaskAdventure(kind, ok, message, choice, home, lastCombatKillTick)
+    if (not ok) or me.nonOverworld or deps.nearbyThreat() or ((me.health or 20) < 12) then
+      return nil
+    end
+    if tick - (lastCombatKillTick or -999) < 40 then
+      return nil
+    end
+    local retreatMove = (choice == "return_home" or choice == "return_up"
+      or choice == "escape_underground" or choice == "escape_pit")
+    if retreatMove then
+      return nil
+    end
+    if kind == "tkGoto" then
+      if type(recordDiscovery) == "function" then
+        local disc = recordDiscovery(home)
+        if type(disc) == "table" and disc.label then
+          log(string.format("exploration: discovered %s at (%d,%d,%d)", tostring(disc.label), disc.x or 0, disc.y or 0, disc.z or 0))
+          return disc
+        end
+      end
+      local farFromHome = true
+      if type(home) == "table" and home.x and home.z then
+        local dx, dz = (me.x or 0) - home.x, (me.z or 0) - home.z
+        farFromHome = (dx * dx + dz * dz >= 14.0 * 14.0)
+      end
+      if farFromHome and (choice == "walk_to" or choice == nil) and type(recordAdventure) == "function" then
+        local story = recordAdventure("tkGoto", tostring(message or ""))
+        if type(story) == "table" and story.label then
+          log(string.format("adventure: logged %s at (%d,%d,%d)", tostring(story.label), story.x or 0, story.y or 0, story.z or 0))
+          return story
+        end
+      end
+      return nil
+    end
+    if (kind == "tkSailBoat" or kind == "tkTradeVillager" or kind == "tkFishing" or kind == "tkTendLivestock")
+        and type(recordAdventure) == "function" then
+      local story = recordAdventure(kind, tostring(message or ""))
+      if type(story) == "table" and story.label then
+        log(string.format("adventure: logged %s at (%d,%d,%d)", tostring(story.label), story.x or 0, story.y or 0, story.z or 0))
+        return story
+      end
+    end
+    return nil
+  end
+
+  local function shouldReturnBeforeDusk(tod, home, curKind, active)
+    if type(tod) ~= "number" or tod < 11400 or tod >= 12541 then return false end
+    if me.nonOverworld or isTourActive() or deps.nearbyThreat() then return false end
+    if type(home) ~= "table" or not home.x or not home.z then return false end
+    if active and curKind ~= "tkNone" then return false end
+    local dx, dz = (me.x or 0) - home.x, (me.z or 0) - home.z
+    return (dx * dx + dz * dz) > (24.0 * 24.0)
+  end
+
   local function tryQuickVrCommand(sender, text, recipient)
     local s = normalizeVrPhrase(text)
     if s == "" or #s > 64 then return false end
@@ -620,7 +674,9 @@ local function initVrSocial(deps)
     stopGuidedTour = stopGuidedTour,
     stepGuidedTour = stepGuidedTour,
     tryQuickVrCommand = tryQuickVrCommand,
-    creativeBuildContext = creativeBuildContext
+    creativeBuildContext = creativeBuildContext,
+    recordTaskAdventure = recordTaskAdventure,
+    shouldReturnBeforeDusk = shouldReturnBeforeDusk
   }
 end
 

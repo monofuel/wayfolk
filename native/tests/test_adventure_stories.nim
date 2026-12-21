@@ -1,0 +1,235 @@
+## Unit + Lua policy tests for #128 autonomous adventure stories, anti-duplicate creative variety,
+## and daytime exploration pre-dusk return safety.
+
+import
+  std/[json, os, strutils, tables],
+  ../lua53,
+  ../observations/[adventure_stories, discoveries, settlement_brief],
+  ./lua_test_helper
+
+block adventureStoryCreationAndDedup:
+  var stories = newJArray()
+
+  # 1. Valid daytime adventure completions create clean, privacy-safe journal entries.
+  let boat = makeAdventureStory("tkSailBoat", "Sailed across open water to (80, 62, -20).", 80, 62, -20, 1000)
+  doAssert boat != nil and boat{"kind"}.getStr == "story:boat_voyage"
+  doAssert upsertAdventureStory(stories, boat)
+  doAssert stories.len == 1
+
+  let trade = makeAdventureStory("tkTradeVillager", "Completed 2 villager trades for emeralds.", 24, 64, -12, 1200)
+  doAssert trade != nil and trade{"kind"}.getStr == "story:villager_trade"
+  doAssert upsertAdventureStory(stories, trade)
+
+  let fish = makeAdventureStory("tkFishing", "Caught 3 salmon and stored them in chest.", 12, 63, 18, 1400)
+  doAssert fish != nil and fish{"kind"}.getStr == "story:fishing_nook"
+  doAssert upsertAdventureStory(stories, fish)
+
+  let breed = makeAdventureStory("tkTendLivestock", "Fed 2 cows in pasture.", -10, 64, 15, 1600)
+  doAssert breed != nil and breed{"kind"}.getStr == "story:livestock_care"
+  doAssert upsertAdventureStory(stories, breed)
+
+  let trek = makeAdventureStory("tkGoto", "Arrived at (45, 68, -30).", 45, 68, -30, 1800)
+  doAssert trek != nil and trek{"kind"}.getStr == "story:scenic_trek"
+  doAssert upsertAdventureStory(stories, trek)
+  doAssert stories.len == 5
+
+  # 2. Routine no-ops / failures must NEVER clutter the adventure journal.
+  doAssert makeAdventureStory("tkTendLivestock", "Checked pasture, none needed breeding.", 0, 64, 0, 2000) == nil
+  doAssert makeAdventureStory("tkFishing", "No fish caught before timeout.", 0, 64, 0, 2000) == nil
+  doAssert makeAdventureStory("tkTradeVillager", "No villager found nearby.", 0, 64, 0, 2000) == nil
+  doAssert makeAdventureStory("tkBuild", "Finished building.", 0, 64, 0, 2000) == nil
+
+  # 3. Same-kind repeat within 24 blocks OR within 4800 ticks must deduplicate (no spam).
+  let dupNear = makeAdventureStory("tkSailBoat", "Sailed again.", 88, 62, -16, 2000)
+  doAssert not upsertAdventureStory(stories, dupNear)
+  let dupRecentFar = makeAdventureStory("tkSailBoat", "Sailed far but too soon.", 200, 62, 200, 3000)
+  doAssert not upsertAdventureStory(stories, dupRecentFar)
+  doAssert stories.len == 5
+
+  # 4. Same-kind repeat at the same spot after >= 4800 ticks refreshes in place; far away after >= 4800 ticks appends (bounded by MaxAdventureStories).
+  let refreshBoat = makeAdventureStory("tkSailBoat", "Returned to east cove.", 84, 62, -18, 6500)
+  doAssert upsertAdventureStory(stories, refreshBoat)
+  doAssert stories.len == 5 and stories[0]{"x"}.getInt == 84
+
+  let freshBoat = makeAdventureStory("tkSailBoat", "New voyage far east.", 220, 62, 180, 12000)
+  doAssert upsertAdventureStory(stories, freshBoat)
+  doAssert stories.len == 6 and stories[^1]{"x"}.getInt == 220
+
+  # 5. Journal recap, shared rundown, and VR welcome weave builds + adventures + scenic discoveries!
+  let built = %*[makeBuiltLandmark("ascii:copper_well_shrine", 10, 64, 20, 34, 5000)]
+  let disc = %*[{"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22,
+    "summary": "open water shoreline"}]
+  let recap = formatJournalRecap(built, disc, forIdle = false, stories = stories)
+  doAssert "copper well shrine" in recap and "scenic waterfront" in recap
+  doAssert "Recent adventures you enjoyed:" in recap and "boat voyage" in recap
+
+  let rundown = formatSharedWorldRundown(built, disc, stories)
+  doAssert "copper well shrine" in rundown and "Recent adventures you enjoyed:" in rundown
+
+  let welcome = formatWelcomeCatchup("Monofuel", built, disc, stories)
+  doAssert "Welcome back, Monofuel!" in welcome
+  doAssert "34-block copper well shrine" in welcome
+  doAssert "took a boat voyage across the water" in welcome
+  doAssert "scenic waterfront" in welcome
+
+block antiDuplicateCreativeVariety:
+  var stock = {
+    "oak_planks": 48, "stone_bricks": 64, "copper_block": 12,
+    "glass": 16, "lantern": 8
+  }.toTable
+  let disc = %*[
+    {"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22},
+    {"kind": "overlook", "label": "highland overlook", "x": 62, "y": 78, "z": 10}
+  ]
+
+  # Fresh settlement gets waterfront + overlook + shrine variety.
+  let firstIdeas = formatCreativeInspiration(stock, disc, newJArray())
+  doAssert "timber pier/dock" in firstIdeas, firstIdeas
+  doAssert "lookout balcony/battlement" in firstIdeas, firstIdeas
+
+  # Once pier, lookout, shrine, and observatory exist, bot must pitch DIFFERENT complementary themes!
+  let existing = %*[
+    {"kind": "ascii:timber_pier", "name": "timber pier"},
+    {"kind": "ascii:highland_lookout_balcony", "name": "highland lookout balcony"},
+    {"kind": "ascii:copper_well_shrine", "name": "copper well shrine"},
+    {"kind": "ascii:starlight_observatory", "name": "starlight observatory"},
+    {"kind": "ascii:arched_footbridge", "name": "arched footbridge"}
+  ]
+  let nextIdeas = formatCreativeInspiration(stock, disc, existing)
+  doAssert "timber pier/dock" notin nextIdeas, nextIdeas
+  doAssert "lookout balcony" notin nextIdeas, nextIdeas
+  doAssert "copper-trimmed shrine" notin nextIdeas, nextIdeas
+  doAssert "glass observatory" notin nextIdeas, nextIdeas
+  doAssert "arched footbridge" notin nextIdeas, nextIdeas
+  doAssert "campfire lounge with plaque" in nextIdeas, nextIdeas
+  doAssert "covered market stall" in nextIdeas, nextIdeas
+  doAssert "cozy library nook" in nextIdeas, nextIdeas
+
+  let pitch = formatCreativePitch(@[], stock, existing, disc)
+  doAssert "covered market stall" in pitch and "campfire lounge" in pitch, pitch
+
+block luaAdventureLoggingAndPreDuskSafety:
+  let luaDir = currentSourcePath().parentDir().parentDir() / "lua"
+  let L = newstate()
+  doAssert L != nil
+  L.openlibs()
+  defer: L.close()
+
+  let harness = """
+    local _mem = {}
+    memory = {
+      get = function(k) return _mem[k] end,
+      set = function(k, v) _mem[k] = v end
+    }
+    tick = 1000
+    me = {
+      name = "Wayfarer", displayName = "Wayfarer",
+      x = 0, y = 64, z = 0, health = 20, onGround = true,
+      canSleepNow = false, nonOverworld = false, nearStructure = false,
+      threatPresent = false, threatDist = 99, hasNearWater = true
+    }
+    players = {}
+    inventory = {}
+    drops = {}
+    _log = {}
+    _said = {}
+    _gotopos = {}
+    _adventures = {}
+    _discoveries = 0
+    _lastOffered = nil
+    _curTask = { active = false, kind = "tkNone", status = "idle" }
+    log = function(m) _log[#_log + 1] = tostring(m) end
+    say = function(m) _said[#_said + 1] = tostring(m) end
+    reply = function(_, msg) _said[#_said + 1] = tostring(msg) end
+    lookAt = function() end
+    move = function() end
+    jump = function() end
+    query = { survival = function() end, eatFood = function() end, craftIngredients = function() return 1 end }
+    blocks = { name = function() return "air" end, world_solid = function() return false end, world_name = function() return "grass_block" end }
+    ownership = { allowed = function() return true end, is_owner = function() return true end, authority = function() return "owner" end, change = function() return true, "" end }
+    recallMemories = function() return {} end
+    agentPending = function() return false end
+    agentTurn = function(_, _, _, offered) _lastOffered = offered; return true end
+    pilotGoal = function(_, _, _, offered) _lastOffered = offered; return true end
+    settlementBrief = function() return "Build palette ready: oak_planks=48." end
+    recordDiscovery = function()
+      _discoveries = _discoveries + 1
+      return nil
+    end
+    recordAdventure = function(kind, msg)
+      local row = { kind = "story:" .. kind, label = kind, x = math.floor(me.x), y = math.floor(me.y), z = math.floor(me.z) }
+      _adventures[#_adventures + 1] = row
+      return row
+    end
+    bot = {
+      task = function() return _curTask end,
+      count = function() return 0 end,
+      stop = function() _curTask = { active = false, kind = "tkNone" } end,
+      goto_pos = function(x, y, z, r)
+        _gotopos[#_gotopos + 1] = { x = x, y = y, z = z, r = r }
+        _curTask = { active = true, kind = "tkGoto" }
+      end,
+      sail_boat = function() return true end,
+      trade_villager = function() return true end,
+      go_fishing = function() return true end,
+      breed_animals = function() return true end,
+      near_structure = function() return false end,
+      jobs = function() return {} end,
+      queued = function() return {} end
+    }
+  """
+  doAssert L.load(harness, "harness") == ""
+
+  let checks = """
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative", home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    memory.set("village", { x = 20, z = -10 })
+
+    -- 1. Successful daytime boat, trade, fishing, livestock, and far explore completions record adventure stories!
+    me.x, me.y, me.z = 30, 64, 0
+    tick = 1500
+    on_task_done("tkSailBoat", true, "Sailed across open water.")
+    on_task_done("tkTradeVillager", true, "Traded wheat for 2 emeralds.")
+    on_task_done("tkFishing", true, "Caught 2 cod.")
+    on_task_done("tkTendLivestock", true, "Bred 2 cows.")
+    on_task_done("tkGoto", true, "Arrived at scenic hill.")
+    assert(#_adventures == 5, "all 5 daytime adventure skill completions must record stories, got " .. tostring(#_adventures))
+
+    -- Failed task or active threat must NOT record adventure stories.
+    local preFail = #_adventures
+    on_task_done("tkSailBoat", false, "Could not find water.")
+    me.threatPresent, me.threatDist = true, 6.0
+    on_task_done("tkFishing", true, "Caught 1 cod.")
+    me.threatPresent, me.threatDist = false, 99.0
+    assert(#_adventures == preFail, "failed or threat-active tasks must never log adventure stories")
+
+    -- 2. Pre-dusk safety: late afternoon (tod=11600) while 40 blocks from home proactively heads home before nightfall!
+    me.x, me.y, me.z = 40, 64, 0
+    _curTask = { active = false, kind = "tkNone" }
+    local preHomeWalk = #_gotopos
+    tick = 2000
+    on_query("survival", { difficulty = "easy", timeOfDay = 11600, dayCount = 1, canSleepNow = false, isSleeping = false })
+    assert(#_gotopos == preHomeWalk + 1 and _gotopos[#_gotopos].x < 25,
+      "late afternoon far from base must proactively hop back toward home before dusk")
+
+    -- Daytime (tod=4000) offers sail_boat and trade_villager cleanly; late afternoon (tod=11600) holds them!
+    me.x, me.y, me.z = 0, 64, 0
+    _curTask = { active = false, kind = "tkNone" }
+    idleDecisionKey = nil
+    tick = 5000
+    on_query("survival", { difficulty = "easy", timeOfDay = 4000, dayCount = 1, canSleepNow = false, isSleeping = false })
+    startIdleDecision({ oak_planks = 12, emerald = 4 })
+    assert(_lastOffered and _lastOffered.sail_boat ~= nil and _lastOffered.trade_villager ~= nil,
+      "midday safe base must offer sail_boat and trade_villager")
+
+    idleDecisionKey = nil
+    _lastOffered = nil
+    tick = 5500
+    on_query("survival", { difficulty = "easy", timeOfDay = 11600, dayCount = 1, canSleepNow = false, isSleeping = false })
+    startIdleDecision({ oak_planks = 12, emerald = 4 })
+    assert(_lastOffered and _lastOffered.sail_boat == nil and _lastOffered.trade_villager == nil,
+      "late afternoon must hold new sail_boat/trade_villager excursions so bot returns home safely before dusk")
+  """
+  let checkErr = L.loadPolicyBundle(luaDir, checks)
+  doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
+
+echo "PASS adventure_stories (#128 autonomous adventure stories, anti-duplicate build variety, pre-dusk return safety)"

@@ -4,7 +4,8 @@
 
 import
   std/[json, math, options, strformat, strutils],
-  ../bot/types
+  ../bot/types,
+  ./adventure_stories
 
 const
   MaxDiscoveries* = 12
@@ -271,7 +272,8 @@ proc upsertBuiltLandmark*(existing: var JsonNode, entry: JsonNode): bool =
     existing.elems.delete(0)
   true
 
-proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false): string =
+proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false,
+    stories: JsonNode = nil): string =
   ## Format a compact, privacy-safe recap of recent builds and scenic discoveries.
   var parts: seq[string]
 
@@ -332,6 +334,10 @@ proc formatJournalRecap*(landmarks, discoveries: JsonNode, forIdle = false): str
         parts.add "Scenic discoveries (good spots to revisit or build bridges, docks, overlooks, or markers): " & found.join(", ") & "."
       else:
         parts.add "Scenic discoveries you found exploring (can show via give_tour): " & found.join(", ") & "."
+
+  let storyLine = formatAdventureStoriesRecap(stories, forIdle)
+  if storyLine.len > 0:
+    parts.add storyLine
 
   parts.join(" ")
 
@@ -482,8 +488,9 @@ proc planTourStops*(landmarks, discoveries: JsonNode, query: string,
     cx = float64(pool[bestIdx]{"x"}.getInt)
     cz = float64(pool[bestIdx]{"z"}.getInt)
 
-proc formatWelcomeCatchup*(playerName: string, landmarks, discoveries: JsonNode): string =
-  ## Compose a concise, privacy-safe VR welcome-back greeting highlighting the newest build and/or discovery.
+proc formatWelcomeCatchup*(playerName: string, landmarks, discoveries: JsonNode,
+    stories: JsonNode = nil): string =
+  ## Compose a concise, privacy-safe VR welcome-back greeting highlighting the newest build, adventure, and/or discovery.
   ## Returns empty string when there is nothing real in the journal to share yet.
   let who = if playerName.strip().len > 0: playerName.strip() else: "friend"
 
@@ -514,7 +521,9 @@ proc formatWelcomeCatchup*(playerName: string, landmarks, discoveries: JsonNode)
         bestDiscLabel = lbl
         break
 
-  if bestBuildKind.len == 0 and bestDiscLabel.len == 0:
+  let storyClause = pickNewestStoryClause(stories)
+
+  if bestBuildKind.len == 0 and bestDiscLabel.len == 0 and storyClause.len == 0:
     return ""
 
   if bestBuildKind.len > 0:
@@ -522,14 +531,24 @@ proc formatWelcomeCatchup*(playerName: string, landmarks, discoveries: JsonNode)
       title = friendlyDesignName(bestBuildKind)
       verb = if bestBuildIsAscii: "designed and built" else: "built"
       buildDesc = if bestBuildBlocks > 0: &"a {bestBuildBlocks}-block {title}" else: &"a {title}"
+    if storyClause.len > 0 and bestDiscLabel.len > 0:
+      return &"Welcome back, {who}! While you were away I {verb} {buildDesc}, {storyClause}, and spotted a {bestDiscLabel} — say 'give me a tour' whenever you want to check them out!"
+    if storyClause.len > 0:
+      return &"Welcome back, {who}! While you were away I {verb} {buildDesc} and {storyClause} — say 'give me a tour' if you want to see it!"
     if bestDiscLabel.len > 0:
       return &"Welcome back, {who}! While you were away I {verb} {buildDesc} and spotted a {bestDiscLabel} — say 'give me a tour' whenever you want to check them out!"
     return &"Welcome back, {who}! While you were away I {verb} {buildDesc} — say 'give me a tour' if you want to see it!"
 
+  if storyClause.len > 0 and bestDiscLabel.len > 0:
+    return &"Welcome back, {who}! While you were away I {storyClause} and scouted a {bestDiscLabel} nearby — say 'give me a tour' or let's go explore!"
+  if storyClause.len > 0:
+    return &"Welcome back, {who}! While you were away I {storyClause} — ready to build or explore together?"
+
   &"Welcome back, {who}! While you were away I scouted a {bestDiscLabel} nearby — say 'give me a tour' or let's go explore!"
 
 proc evaluateVrWelcome*(botX, botZ: float64, players: seq[PlayerInfo], safeToGreet: bool,
-    tick: int64, state: var JsonNode, landmarks, discoveries: JsonNode): tuple[greeting: string, persistDirty: bool] =
+    tick: int64, state: var JsonNode, landmarks, discoveries: JsonNode,
+    stories: JsonNode = nil): tuple[greeting: string, persistDirty: bool] =
   ## Track player presence/absence and emit at most one cooldown-gated, combat-safe welcome catch-up.
   if state == nil or state.kind != JObject:
     state = newJObject()
@@ -567,7 +586,7 @@ proc evaluateVrWelcome*(botX, botZ: float64, players: seq[PlayerInfo], safeToGre
       let wasAway = (hasPrev and (tick < prevSeen or tick - prevSeen >= 600)) or (not hasPrev and sawEmpty)
       let cooldownOk = lastGreet.isNone or tick < lastGreet.get() or tick - lastGreet.get() >= 6000
       if wasAway and cooldownOk and safeToGreet:
-        let msg = formatWelcomeCatchup(pname, landmarks, discoveries)
+        let msg = formatWelcomeCatchup(pname, landmarks, discoveries, stories)
         if msg.len > 0:
           greeting = msg
           state["lastGreetTick"] = %tick
@@ -733,7 +752,7 @@ proc formatCoopDiscoveryCallout*(disc: JsonNode, scoutTarget = ""): string =
     return &"Cool find! Logged this {label}{coords} — {summary}."
   &"Cool find! Logged this {label}{coords} in our journal."
 
-proc formatSharedWorldRundown*(landmarks, discoveries: JsonNode): string =
+proc formatSharedWorldRundown*(landmarks, discoveries: JsonNode, stories: JsonNode = nil): string =
   ## Format a crisp, privacy-safe VR rundown of original builds, player-bookmarked favorite spots,
   ## and recent scenic discoveries for natural queries like "what have we built?" or "our favorite spots".
   var
@@ -800,6 +819,9 @@ proc formatSharedWorldRundown*(landmarks, discoveries: JsonNode): string =
     parts.add "Our bookmarked favorite spots: " & bookmarks.join(", ") & "."
   if scenicSpots.len > 0:
     parts.add "Scenic discoveries: " & scenicSpots.join(", ") & "."
+  let storyRecap = formatAdventureStoriesRecap(stories, forIdle = false)
+  if storyRecap.len > 0:
+    parts.add storyRecap
 
   if parts.len == 0:
     return "We haven't logged any original builds or favorite spots yet — say 'remember this spot' to bookmark a place, or tell me something cool to build!"
