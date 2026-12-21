@@ -179,7 +179,7 @@ proc loadMinePlan*(folk: Folk) =
     if folk.task.mineHull.isNone:
       folk.task.mineHull = folk.observedExactHull()
     return
-  if folk.task.kind notin {tkMineResource,tkEscapePit} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
+  if folk.task.kind notin {tkMineResource, tkEscapePit, tkUndergroundEscape} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
   folk.task.minePlanLoaded = true
   folk.task.mineHull = folk.observedHull
   let
@@ -198,7 +198,7 @@ proc loadMinePlan*(folk: Folk) =
 
 proc guardExcavation*(folk: Folk) =
   ## The bridge casts again after turning. Only swing along the checked ray.
-  if not folk.action.mine or folk.task.kind notin {tkMineResource,tkEscapePit}: return
+  if not folk.action.mine or folk.task.kind notin {tkMineResource, tkEscapePit, tkUndergroundEscape}: return
   let v = folk.lastView
   if not v.nonOverworld and folk.task.mineHome.isNone:
     folk.action.mine = false

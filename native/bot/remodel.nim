@@ -21,6 +21,9 @@ type
     wood*: string
     blueprint*: Blueprint
     doorPos*: BlockPos
+    mainDoorCell*: BlueprintCell
+    clearCells*: seq[BlockPos]
+    feature*: string
 
 proc isBuildingFloor(name: string): bool =
   name.endsWith("_planks") or name.endsWith("_log") or name.endsWith("_wood") or
@@ -86,10 +89,19 @@ proc isFootprintColumn(blocks: Table[BlockPos, string], x, floorY, z: int): bool
   false
 
 proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
-    defaultWood = "oak"): Option[RemodelPlan] =
-  ## Inspect a surveyed region around `anchor` and build a minimal in-place remodeling
-  ## Blueprint that seals open walls/roofs, glazes 1x1 windows with fences, installs/keeps
-  ## one ground-flush walkable door, and preserves all stations, chests, and existing blocks.
+    defaultWood = "oak", feature = ""): Option[RemodelPlan] =
+  ## Inspect a surveyed region around `anchor` and build an in-place remodeling Blueprint (#64):
+  ## - default / "mob_proof": seals open walls/roofs, glazes 1x1 windows with fences, installs/keeps
+  ##   one ground-flush walkable door, adds interior torch, and preserves all stations/chests.
+  ## - "balcony": cuts a safe 1x2 doorway on an open side wall (preserving stations/chests), attaches
+  ##   a 3x2 timber balcony deck with solid ground supports, perimeter fence railings, lighting, and door.
+  ## - "expand": fuses a contiguous +3-block in-place wing onto an open side (floor, walls, glazed
+  ##   windows, roof, lighting) and cuts a safe 2-wide x 2-tall interior archway through the shared wall.
+  let featLow = feature.toLowerAscii().strip()
+  let wantBalcony = "balcony" in featLow or "porch" in featLow or "deck" in featLow or "terrace" in featLow
+  let wantExpand = (not wantBalcony) and ("expand" in featLow or "enlarge" in featLow or "bigger" in featLow or
+    "wing" in featLow or "extend" in featLow or "add_room" in featLow)
+  let normFeature = if wantBalcony: "balcony" elif wantExpand: "expand" else: ""
   # 1. Pick the actual interior floorY directly under anchor (or closest walkable floor in -3..3).
   # Never count vertical outer-wall courses as floor tiles.
   var bestFloorY = anchor.y - 1
@@ -183,6 +195,7 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
   var doorDx = -1
   var doorDz = -1
   var facing = 0
+  var existingDoor = false
   for dx in 0..<w:
     for dz in 0..<d:
       if dx != 0 and dx != w - 1 and dz != 0 and dz != d - 1: continue
@@ -191,6 +204,7 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
       if b.endsWith("_door"):
         doorDx = dx
         doorDz = dz
+        existingDoor = true
         facing = if dz == 0: 0 elif dx == w - 1: 1 elif dz == d - 1: 2 else: 3
         break
     if doorDx >= 0: break
@@ -256,50 +270,263 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
     return none(RemodelPlan)
 
   let doorFacing = ["south", "west", "north", "east"][facing mod 4]
-  var bp = Blueprint(name: "remodel", width: w, height: roofDy + 1, depth: d)
-  template put(lx, ly, lz: int, it: string, fc = "") =
-    bp.cells.add BlueprintCell(dx: lx, dy: ly, dz: lz, item: it, facing: fc)
+  let mainDoorWorld: BlockPos = (minX + doorDx, bestFloorY + 1, minZ + doorDz)
+  var clearList: seq[BlockPos]
+  var worldCells: seq[tuple[pos: BlockPos, item: string, fc: string]]
+  var outMinX = minX
+  var outMaxX = maxX
+  var outMinZ = minZ
+  var outMaxZ = maxZ
+  var minDy = 0
+  var maxDy = roofDy
 
-  # 5. Floor: fill only air/replaceable gaps in footprint (including doorway threshold).
+  template addWorld(wx, wy, wz: int, it: string, fc = "") =
+    outMinX = min(outMinX, wx)
+    outMaxX = max(outMaxX, wx)
+    outMinZ = min(outMinZ, wz)
+    outMaxZ = max(outMaxZ, wz)
+    minDy = min(minDy, wy - bestFloorY)
+    maxDy = max(maxDy, wy - bestFloorY)
+    worldCells.add ((wx, wy, wz), it, fc)
+
+  # Helpers for balcony / expansion side selection (preferring non-front-door clear sides).
+  var balcDoorWorld = none(BlockPos)
+  var expandSide = -1
+  var expandArch: HashSet[(int, int)]
+
+  if wantBalcony:
+    var bestSide = -1
+    var bestScore = -999999
+    var bestDoorXZ = (0, 0)
+    for side in 0..3:
+      let ed = entranceDir(side) # outward unit vector (0=N:-Z, 1=E:+X, 2=S:+Z, 3=W:-X)
+      let alongX = side in [0, 2]
+      let span = if alongX: w else: d
+      if span < 3: continue
+      let mid = span div 2
+      for offset in [0, -1, 1]:
+        let idx = mid + offset
+        if idx <= 0 or idx >= span - 1: continue
+        let wallX = if alongX: minX + idx else: (if side == 1: maxX else: minX)
+        let wallZ = if alongX: (if side == 0: minZ else: maxZ) else: minZ + idx
+        if (wallX, bestFloorY + 1, wallZ) == mainDoorWorld: continue
+        # Never break protected stations on the wall or directly behind the balcony doorway.
+        let w1 = blocks.getOrDefault((wallX, bestFloorY + 1, wallZ))
+        let w2 = blocks.getOrDefault((wallX, bestFloorY + 2, wallZ))
+        let in1 = blocks.getOrDefault((wallX - ed.dx, bestFloorY + 1, wallZ - ed.dz))
+        let in2 = blocks.getOrDefault((wallX - ed.dx, bestFloorY + 2, wallZ - ed.dz))
+        if isProtectedStation(w1) or isProtectedStation(w2) or w1.endsWith("_door"): continue
+        if (in1 != "" and not isReplaceable(in1) and in1 != "torch") or
+            (in2 != "" and not isReplaceable(in2)):
+          continue
+        # Verify 3-wide x 2-deep exterior balcony volume is clear of buildings/stations/crops/rails.
+        var okSpace = true
+        for lat in -1..1:
+          for dist in 1..2:
+            let bx = wallX + ed.dx * dist + (if alongX: lat else: 0)
+            let bz = wallZ + ed.dz * dist + (if alongX: 0 else: lat)
+            for dy in 0..3:
+              let blk = blocks.getOrDefault((bx, bestFloorY + dy, bz))
+              if isBuildingWall(blk) or isProtectedStation(blk) or isHazardFluid(blk) or
+                  blk == "rail" or blk.endsWith("_rail"):
+                okSpace = false
+                break
+              if dy >= 1 and blk != "" and not isReplaceable(blk):
+                okSpace = false
+                break
+            if not okSpace: break
+          if not okSpace: break
+        if not okSpace: continue
+        var score = (if side != facing: 60 else: 0) - abs(offset) * 10
+        if score > bestScore:
+          bestScore = score
+          bestSide = side
+          bestDoorXZ = (wallX, wallZ)
+    if bestSide < 0:
+      return none(RemodelPlan)
+    let ed = entranceDir(bestSide)
+    let alongX = bestSide in [0, 2]
+    let (bdxW, bdzW) = bestDoorXZ
+    balcDoorWorld = some((bdxW, bestFloorY + 1, bdzW))
+    # Clear existing non-protected wall blocks at the 1x2 balcony doorway.
+    for dy in 1..2:
+      let wp: BlockPos = (bdxW, bestFloorY + dy, bdzW)
+      let cur = blocks.getOrDefault(wp)
+      if cur != "" and not isReplaceable(cur) and not isProtectedStation(cur):
+        clearList.add wp
+    let bDoorFacing = ["south", "west", "north", "east"][bestSide mod 4]
+    addWorld(bdxW, bestFloorY + 1, bdzW, doorMat, bDoorFacing)
+    # Build 3-wide x 2-deep projecting timber balcony deck + solid ground supports + perimeter fence railing + corner torch.
+    var torchAdded = false
+    for lat in -1..1:
+      for dist in 1..2:
+        let bx = bdxW + ed.dx * dist + (if alongX: lat else: 0)
+        let bz = bdzW + ed.dz * dist + (if alongX: 0 else: lat)
+        # Solid support pillar under outer corners when balcony projects above lower ground.
+        if dist == 2 and (lat == -1 or lat == 1):
+          for sy in countdown(bestFloorY - 1, bestFloorY - 2):
+            let sb = blocks.getOrDefault((bx, sy, bz))
+            if sb == "" or isReplaceable(sb):
+              addWorld(bx, sy, bz, wallMat)
+            else:
+              break
+        let flCur = blocks.getOrDefault((bx, bestFloorY, bz))
+        if flCur == "" or isReplaceable(flCur):
+          addWorld(bx, bestFloorY, bz, floorMat)
+        # Outer 3 edges of the 3x2 deck get mob-proof fence railings at dy = 1.
+        let isOuterEdge = (dist == 2) or (lat == -1) or (lat == 1)
+        if isOuterEdge:
+          addWorld(bx, bestFloorY + 1, bz, fenceMat)
+          if not torchAdded and dist == 2 and lat == 1:
+            addWorld(bx, bestFloorY + 2, bz, "torch")
+            torchAdded = true
+
+  elif wantExpand:
+    var bestSide = -1
+    var bestScore = -999999
+    var bestArchCols: seq[(int, int)]
+    for side in 0..3:
+      if side == facing and existingDoor: continue
+      let ed = entranceDir(side)
+      let alongX = side in [0, 2]
+      let span = if alongX: w else: d
+      if span < 4: continue
+      # Check contiguous 3-block-deep expansion zone matching house width/depth.
+      var okZone = true
+      for i in 0 ..< span:
+        for dist in 1..3:
+          let ex = if alongX: minX + i else: (if side == 1: maxX + dist else: minX - dist)
+          let ez = if alongX: (if side == 0: minZ - dist else: maxZ + dist) else: minZ + i
+          for dy in 0..roofDy:
+            let blk = blocks.getOrDefault((ex, bestFloorY + dy, ez))
+            if isBuildingWall(blk) or isProtectedStation(blk) or isHazardFluid(blk) or
+                blk == "rail" or blk.endsWith("_rail"):
+              okZone = false
+              break
+            if dy >= 1 and blk != "" and not isReplaceable(blk):
+              okZone = false
+              break
+          if not okZone: break
+          # Require solid ground within 2 blocks beneath the expansion floor.
+          var hasBase = false
+          for gy in (bestFloorY - 2)..bestFloorY:
+            let gb = blocks.getOrDefault((ex, gy, ez))
+            if gb != "" and not isReplaceable(gb) and not isHazardFluid(gb):
+              hasBase = true
+              break
+          if not hasBase:
+            okZone = false
+            break
+        if not okZone: break
+      if not okZone: continue
+      # Find a 2-wide clear archway along the shared old wall (no chests/stations/doors on either side).
+      var arch: seq[(int, int)]
+      for i in 1 ..< span - 1:
+        let wx = if alongX: minX + i else: (if side == 1: maxX else: minX)
+        let wz = if alongX: (if side == 0: minZ else: maxZ) else: minZ + i
+        let w1 = blocks.getOrDefault((wx, bestFloorY + 1, wz))
+        let w2 = blocks.getOrDefault((wx, bestFloorY + 2, wz))
+        let in1 = blocks.getOrDefault((wx - ed.dx, bestFloorY + 1, wz - ed.dz))
+        let in2 = blocks.getOrDefault((wx - ed.dx, bestFloorY + 2, wz - ed.dz))
+        if (not isProtectedStation(w1)) and (not isProtectedStation(w2)) and (not w1.endsWith("_door")) and
+            (in1 == "" or isReplaceable(in1) or in1 == "torch") and (in2 == "" or isReplaceable(in2)):
+          arch.add (wx, wz)
+          if arch.len == 2: break
+        else:
+          arch.setLen(0)
+      if arch.len < 2: continue
+      let score = (if side != facing: 50 else: 0) + span * 5
+      if score > bestScore:
+        bestScore = score
+        bestSide = side
+        bestArchCols = arch
+    if bestSide < 0:
+      return none(RemodelPlan)
+    expandSide = bestSide
+    for col in bestArchCols:
+      expandArch.incl col
+      for dy in 1..2:
+        let wp: BlockPos = (col[0], bestFloorY + dy, col[1])
+        let cur = blocks.getOrDefault(wp)
+        if cur != "" and not isReplaceable(cur) and not isProtectedStation(cur):
+          clearList.add wp
+    let alongX = bestSide in [0, 2]
+    let span = if alongX: w else: d
+    # Build contiguous +3-block wing fused onto existing house (floor, walls, fenced windows, roof, torch).
+    for i in 0 ..< span:
+      for dist in 1..3:
+        let ex = if alongX: minX + i else: (if bestSide == 1: maxX + dist else: minX - dist)
+        let ez = if alongX: (if bestSide == 0: minZ - dist else: maxZ + dist) else: minZ + i
+        # Floor + 1-block footing if terrain dips below floorY.
+        let below = blocks.getOrDefault((ex, bestFloorY - 1, ez))
+        if below == "" or isReplaceable(below):
+          addWorld(ex, bestFloorY - 1, ez, floorMat)
+        addWorld(ex, bestFloorY, ez, floorMat)
+        # Outer walls on the 3 new exterior faces.
+        let isOuter = (dist == 3) or (i == 0) or (i == span - 1)
+        let isCorner = (dist == 3) and (i == 0 or i == span - 1)
+        if isOuter:
+          for dy in 1 ..< roofDy:
+            let isWindow = (dy == 2) and (not isCorner) and
+              ((dist == 3 and i == span div 2) or (dist == 2 and (i == 0 or i == span - 1)))
+            addWorld(ex, bestFloorY + dy, ez, if isWindow: fenceMat else: wallMat)
+        # Roof seamlessly fused at roofDy.
+        addWorld(ex, bestFloorY + roofDy, ez, roofMat)
+    # Interior torch inside the new expanded wing.
+    let tx = if alongX: minX + span div 2 else: (if bestSide == 1: maxX + 2 else: minX - 2)
+    let tz = if alongX: (if bestSide == 0: minZ - 2 else: maxZ + 2) else: minZ + span div 2
+    addWorld(tx, bestFloorY + 1, tz, "torch")
+
+  # 5. Floor: fill only air/replaceable gaps in existing footprint (including doorway threshold).
   for dx in 0..<w:
     for dz in 0..<d:
-      let b = blocks.getOrDefault((minX + dx, bestFloorY, minZ + dz))
+      let wx = minX + dx
+      let wz = minZ + dz
+      let b = blocks.getOrDefault((wx, bestFloorY, wz))
       if isReplaceable(b):
-        put(dx, 0, dz, floorMat)
+        addWorld(wx, bestFloorY, wz, floorMat)
 
-  # 6. Perimeter walls (dy = 1 .. roofDy - 1): seal cutouts, glaze 1x1 windows with fence, preserve existing blocks.
+  # 6. Existing perimeter walls (dy = 1 .. roofDy - 1): seal cutouts, glaze 1x1 windows with fence,
+  #    preserve existing blocks, and leave balcony doorway / expansion archway open.
   for dy in 1 ..< roofDy:
     for dx in 0..<w:
       for dz in 0..<d:
         let onEdge = dx == 0 or dx == w - 1 or dz == 0 or dz == d - 1
         if not onEdge: continue
+        let wx = minX + dx
+        let wz = minZ + dz
         if dx == doorDx and dz == doorDz and dy in 1..2: continue
-        let cur = blocks.getOrDefault((minX + dx, bestFloorY + dy, minZ + dz))
+        if balcDoorWorld.isSome and wx == balcDoorWorld.get().x and wz == balcDoorWorld.get().z and dy in 1..2: continue
+        if (wx, wz) in expandArch and dy in 1..2: continue
+        let cur = blocks.getOrDefault((wx, bestFloorY + dy, wz))
         if cur != "" and not isReplaceable(cur): continue
         let isCorner = (dx == 0 or dx == w - 1) and (dz == 0 or dz == d - 1)
         var isWindowGap = false
         if dy == 2 and not isCorner:
-          let below = blocks.getOrDefault((minX + dx, bestFloorY + 1, minZ + dz))
+          let below = blocks.getOrDefault((wx, bestFloorY + 1, wz))
           if below != "" and not isReplaceable(below):
             let alongX = (dz == 0 or dz == d - 1)
-            let leftBlk = blocks.getOrDefault((minX + dx - ord(alongX), bestFloorY + 2, minZ + dz - ord(not alongX)))
-            let rightBlk = blocks.getOrDefault((minX + dx + ord(alongX), bestFloorY + 2, minZ + dz + ord(not alongX)))
+            let leftBlk = blocks.getOrDefault((wx - ord(alongX), bestFloorY + 2, wz - ord(not alongX)))
+            let rightBlk = blocks.getOrDefault((wx + ord(alongX), bestFloorY + 2, wz + ord(not alongX)))
             if (leftBlk != "" and not isReplaceable(leftBlk)) and
                 (rightBlk != "" and not isReplaceable(rightBlk)):
               isWindowGap = true
-        put(dx, dy, dz, if isWindowGap: fenceMat else: wallMat)
+        addWorld(wx, bestFloorY + dy, wz, if isWindowGap: fenceMat else: wallMat)
 
-  # 7. Roof (dy = roofDy): fill only missing air/snow gaps across roof deck.
+  # 7. Existing roof (dy = roofDy): fill only missing air/snow gaps across roof deck.
   for dx in 0..<w:
     for dz in 0..<d:
-      let cur = blocks.getOrDefault((minX + dx, bestFloorY + roofDy, minZ + dz))
+      let wx = minX + dx
+      let wz = minZ + dz
+      let cur = blocks.getOrDefault((wx, bestFloorY + roofDy, wz))
       if cur == "" or isReplaceable(cur):
-        put(dx, roofDy, dz, roofMat)
+        addWorld(wx, bestFloorY + roofDy, wz, roofMat)
 
-  # 8. Door cell (always included so builder installs if missing and build_checks verifies 2-way crossing & closure).
-  put(doorDx, 1, doorDz, doorMat, doorFacing)
+  # 8. Main exterior door cell (always included so builder installs if missing and build_checks verifies 2-way crossing & closure).
+  let mainDoorFc = if existingDoor: "" else: doorFacing
+  addWorld(mainDoorWorld.x, mainDoorWorld.y, mainDoorWorld.z, doorMat, mainDoorFc)
 
-  # 9. Interior torch if none exists inside the room yet.
+  # 9. Interior torch if none exists inside the original room yet.
   var hasTorch = false
   for dx in 1 ..< w - 1:
     for dz in 1 ..< d - 1:
@@ -318,22 +545,50 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
         let at1 = blocks.getOrDefault((minX + dx, bestFloorY + 1, minZ + dz))
         let fl = blocks.getOrDefault((minX + dx, bestFloorY, minZ + dz))
         if isReplaceable(at1) and (fl != "" and not isReplaceable(fl)):
-          put(dx, 1, dz, "torch")
+          addWorld(minX + dx, bestFloorY + 1, minZ + dz, "torch")
           placedTorch = true
           break
 
+  # Convert worldCells into a Blueprint relative to (outMinX, bestFloorY, outMinZ).
+  var bp = Blueprint(
+    name: "remodel",
+    width: outMaxX - outMinX + 1,
+    height: maxDy + 1,
+    depth: outMaxZ - outMinZ + 1
+  )
+  var seenPos: HashSet[BlockPos]
+  for entry in worldCells:
+    if entry.pos in seenPos: continue
+    seenPos.incl entry.pos
+    bp.cells.add BlueprintCell(
+      dx: entry.pos.x - outMinX,
+      dy: entry.pos.y - bestFloorY,
+      dz: entry.pos.z - outMinZ,
+      item: entry.item,
+      facing: entry.fc
+    )
   bp.sortBlueprint()
+  let mainDoorCell = BlueprintCell(
+    dx: mainDoorWorld.x - outMinX,
+    dy: 1,
+    dz: mainDoorWorld.z - outMinZ,
+    item: doorMat,
+    facing: mainDoorFc
+  )
   some(RemodelPlan(
-    origin: (minX, bestFloorY, minZ),
+    origin: (outMinX, bestFloorY, outMinZ),
     facing: facing,
     wood: wood,
     blueprint: bp,
-    doorPos: (minX + doorDx, bestFloorY + 1, minZ + doorDz)
+    doorPos: mainDoorWorld,
+    mainDoorCell: mainDoorCell,
+    clearCells: clearList,
+    feature: normFeature
   ))
 
 proc startRemodelBuilding*(task: var BotTask, view: ActorView,
-    targetX, targetY, targetZ: Option[int], recipient: string, anchorPlayer = "") =
-  ## Start a structured in-place building remodel / mob-proofing task (#64).
+    targetX, targetY, targetZ: Option[int], recipient: string, anchorPlayer = "", feature = "") =
+  ## Start a structured in-place building remodel / balcony / expansion task (#64).
   let wood = view.findAnyWoodPrefix()
   var anchor: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
   let anchorName = anchorPlayer.strip()
@@ -346,11 +601,12 @@ proc startRemodelBuilding*(task: var BotTask, view: ActorView,
         break
   var startPhase = bsRemodelScan
   var startNav: NavState
-  var startStatus = &"inspecting existing building near {anchor.x}, {anchor.y}, {anchor.z} to remodel in place"
+  let modeLabel = if feature.strip().len > 0: feature.strip() else: "remodel"
+  var startStatus = &"inspecting existing building near {anchor.x}, {anchor.y}, {anchor.z} for in-place {modeLabel}"
   if dist2(view.x, view.z, anchor.x.float64 + 0.5, anchor.z.float64 + 0.5) > 12.0:
     startPhase = bsApproachAnchor
     startNav = initNav(anchor.x.float64 + 0.5, anchor.y.float64, anchor.z.float64 + 0.5, 4.0)
-    startStatus = &"walking to {anchor.x}, {anchor.y}, {anchor.z} to inspect building for remodeling"
+    startStatus = &"walking to {anchor.x}, {anchor.y}, {anchor.z} to inspect building for {modeLabel}"
   task = BotTask(
     kind: tkBuild,
     status: startStatus,
@@ -362,6 +618,7 @@ proc startRemodelBuilding*(task: var BotTask, view: ActorView,
     buildAnchorPlayer: anchorName,
     buildAnchorPos: some(anchor),
     buildingKind: "remodel",
+    remodelFeature: feature.strip(),
     origin: anchor,
     woodPrefix: wood,
     restoring: true,

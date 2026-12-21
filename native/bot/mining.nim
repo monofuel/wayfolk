@@ -980,6 +980,25 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
       if task.mineAscending or by > task.mineTargetY:
         task.mineBypassSteps = max(2, task.mineBypassSteps)
+    # #132: Verify return route continuity, headroom, hazards, and supplies before advancing underground.
+    if not task.mineAscending and task.mineDropItem != "surface":
+      if by >= 56 and task.mineTargetY < 48 and task.mineWaypoints.len <= 1 and task.mineSign.isSome:
+        let sup = checkMiningReturnSupplies(view, task.mineMinTier, true)
+        if not sup.ok:
+          task.blockedMine(sup.reason)
+          return
+      if task.mineWaypoints.len >= 2:
+        let lastWp = task.mineWaypoints[^1]
+        if abs(by - lastWp.y) > 2 or abs(bx - lastWp.x) > 4 or abs(bz - lastWp.z) > 4:
+          transitionToSurfaceReturn(task, view,
+            &"displaced off recorded return route ({lastWp.x},{lastWp.y},{lastWp.z}) to ({bx},{by},{bz})")
+          return
+        if abs(bx - lastWp.x) + abs(bz - lastWp.z) == 1 and abs(by - lastWp.y) <= 1 and
+            (lastWp.x, lastWp.y - 1, lastWp.z) in blocks:
+          let chk = verifyReturnStepWalkable(blocks, (bx, by, bz), lastWp)
+          if not chk.ok:
+            transitionToSurfaceReturn(task, view, chk.reason)
+            return
     template mineTread(b: string): bool =
       ground(b) or b in ["gravel", "sand", "red_sand"]
     template rigidRockTread(b: string): bool =

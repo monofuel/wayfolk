@@ -148,19 +148,23 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.stopBuild("Couldn't survey the existing building to remodel.")
       return
     let anchor = anchorCoords(task, view)
-    let planOpt = planRemodel(surveyed, anchor, task.woodPrefix)
+    let planOpt = planRemodel(surveyed, anchor, task.woodPrefix, task.remodelFeature)
     if planOpt.isNone:
-      task.stopBuild(&"Couldn't find an existing building structure near {anchor.x},{anchor.y},{anchor.z} to remodel.")
+      let kindLabel = if task.remodelFeature.len > 0: task.remodelFeature else: "remodel"
+      task.stopBuild(&"Couldn't safely plan in-place {kindLabel} near {anchor.x},{anchor.y},{anchor.z}.")
       return
     let plan = planOpt.get()
     task.origin = plan.origin
     task.buildFacing = plan.facing
     task.woodPrefix = plan.wood
     task.blueprint = plan.blueprint
+    task.entryDoor = plan.mainDoorCell
+    task.remodelClearCells = plan.clearCells
     task.siteBlocks.clear()
     task.restoring = true
     task.buildPhase = bsCheckChests
-    task.status = &"planning in-place remodel at {plan.origin.x} {plan.origin.y} {plan.origin.z}"
+    let modeLabel = if plan.feature.len > 0: plan.feature else: "remodel"
+    task.status = &"planning in-place {modeLabel} at {plan.origin.x} {plan.origin.y} {plan.origin.z}"
 
   of bsCheckChests:
     if task.buildingKind in ["fortress_wall", "perimeter_wall"] and task.siteBlocks.len == 0:
@@ -313,13 +317,20 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
                   task.stopBuild(&"Existing {b} at {p.x},{p.y},{p.z} conflicts with the plan.")
                   return
                 task.clearCells.add p
-    # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
-    for (adx, adz) in entranceApron(task.blueprint, task.buildFacing):
-      for dy in 1 .. 3:
-        let p: BlockPos = (task.origin.x + adx, task.origin.y + dy, task.origin.z + adz)
+    if task.buildingKind == "remodel":
+      # Only clear explicitly approved remodel doorway/archway cutout cells (never stations/chests).
+      for p in task.remodelClearCells:
         let b = existing.getOrDefault(p)
         if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
           task.clearCells.add p
+    else:
+      # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
+      for (adx, adz) in entranceApron(task.blueprint, task.buildFacing):
+        for dy in 1 .. 3:
+          let p: BlockPos = (task.origin.x + adx, task.origin.y + dy, task.origin.z + adz)
+          let b = existing.getOrDefault(p)
+          if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
+            task.clearCells.add p
     # Fill 1-block slope gaps directly underneath cells that actually have a dy=0 base block
     # (preserving natural grass inside open-floor pastures while grounding every fence/wall/floor).
     var foundations: seq[BlueprintCell]

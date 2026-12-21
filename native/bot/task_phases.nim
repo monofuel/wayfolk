@@ -7,7 +7,31 @@ type
     tkVisitNether, tkTendLivestock, tkBuildRoad, tkBaseUpkeep, tkTradeVillager, tkFishing, tkSailBoat,
     tkCombat, tkDeathRecovery, tkSleep, tkNetherScout, tkBarterPiglins, tkHuntMobs, tkEndPortal,
     tkEatFood, tkTidyBase, tkUpgradeNetherite, tkParty, tkExtinguish, tkLightBase, tkEscapePit,
-    tkPlaceSign, tkLayRails, tkDwarvenHall, tkSalvageDrops, tkCrouch
+    tkPlaceSign, tkLayRails, tkDwarvenHall, tkSalvageDrops, tkCrouch, tkUndergroundEscape
+
+  EscapePhase* = enum
+    ueSurvey, ueWalkStep, ueClearMine, uePlaceWalk, uePlaceStep, ueClimbRoute
+
+  EscapeStep* = object
+    pos*: tuple[x, y, z: int]
+    clearBlocks*: seq[tuple[x, y, z: int]]
+    placeBlocks*: seq[tuple[x, y, z: int]]
+
+  EscapeState* = ref object
+    phase*: EscapePhase
+    steps*: seq[EscapeStep]
+    stepIdx*: int
+    placeQueue*: seq[tuple[x, y, z: int]]
+    clearQueue*: seq[tuple[x, y, z: int]]
+    routeIdx*: int
+    placedCount*: int
+    minedCount*: int
+    retries*: int
+    mineTicks*: int
+    landingTicks*: int
+    joinedRoute*: bool
+    standPos*: tuple[x, y, z: int]
+    targetLabel*: string
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward

@@ -430,3 +430,44 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
   else: return
   discard task.mineWaypoints.pop()
   if task.mineWaypoints.len > 0: task.nextReturnStep()
+
+proc checkMiningReturnSupplies*(view: ActorView, minTier: int, requireBlocks: bool): tuple[ok: bool, reason: string] =
+  ## Verify pickaxe, lighting, and (for deep signed-mine descents) recovery blocks before descending (#132).
+  if view.findPickaxeOfTier(minTier) < 0 and view.findBestPickaxe() < 0:
+    return (false, "Missing usable pickaxe before descending.")
+  let torches = view.countCarried("torch")
+  let fuel = view.countCarried("coal") + view.countCarried("charcoal")
+  let sticks = view.countCarried("stick")
+  if torches < 2 and not (fuel >= 1 and sticks >= 1):
+    return (false, "Insufficient torches or torch ingredients before descending.")
+  if requireBlocks:
+    var blocks = 0
+    for item in ["cobbled_deepslate", "cobblestone", "dirt", "spruce_planks", "oak_planks",
+        "birch_planks", "dark_oak_planks", "andesite", "diorite", "granite"]:
+      blocks += view.countCarried(item)
+    if blocks < 4:
+      return (false, "Need at least 4 recovery blocks before descending into a signed mine.")
+  (true, "")
+
+proc verifyReturnStepWalkable*(blocks: Table[BlockPos, string], fromPos, prevPos: BlockPos): tuple[ok: bool, reason: string] =
+  ## Confirm the immediate step back along the recorded return route still has solid footing,
+  ## 2-high headroom (+ jump clearance on 1-block rise), and no fluid hazard (#132).
+  let dx = abs(fromPos.x - prevPos.x)
+  let dz = abs(fromPos.z - prevPos.z)
+  let dy = prevPos.y - fromPos.y
+  if dx + dz > 2 or abs(dy) > 1:
+    return (false, &"Displaced off recorded return step ({prevPos.x},{prevPos.y},{prevPos.z}) to ({fromPos.x},{fromPos.y},{fromPos.z}).")
+  let floorBlk = blocks.getOrDefault((prevPos.x, prevPos.y - 1, prevPos.z))
+  if floorBlk == "" or isAirLike(floorBlk) or floorBlk in ["lava", "flowing_lava", "water", "flowing_water"]:
+    return (false, &"Return tread at ({prevPos.x},{prevPos.y},{prevPos.z}) lost solid floor support ({floorBlk}).")
+  for p in [prevPos, (prevPos.x, prevPos.y + 1, prevPos.z)]:
+    let b = blocks.getOrDefault(p)
+    if b in ["lava", "flowing_lava", "water", "flowing_water"]:
+      return (false, &"Fluid hazard ({b}) entered return route at ({p.x},{p.y},{p.z}).")
+    if not isAirLike(b) and b != "ladder":
+      return (false, &"Return route obstructed by {b} at ({p.x},{p.y},{p.z}).")
+  if dy == 1:
+    let jumpHead = blocks.getOrDefault((fromPos.x, fromPos.y + 2, fromPos.z))
+    if not isAirLike(jumpHead) and jumpHead != "ladder":
+      return (false, &"Return jump headroom obstructed by {jumpHead} at ({fromPos.x},{fromPos.y + 2},{fromPos.z}).")
+  (true, "")

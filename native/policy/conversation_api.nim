@@ -160,10 +160,14 @@ proc luaPilotGoal(L: PState): cint {.cdecl.} =
     context = L.toString(3)
     actor = if L.gettop() >= 5 and L.kind(5) == TSTRING: L.toString(5) else: ""
   L.pushbool(false)
-  let validKey = key.startsWith("agent:pilot:") or key.startsWith("agent:idle:")
+  let validKey = key.startsWith("agent:pilot:") or key.startsWith("agent:idle:") or
+    key.startsWith("agent:recovery:")
   # The Lua deadline releases the bot, but the model can still be working.
   # Use the existing deterministic choice until that turn actually returns.
   if key.startsWith("agent:idle:") and cur.pending.len > 0: return 1
+  if key.startsWith("agent:recovery:"):
+    for p in cur.pending:
+      if p.startsWith("agent:recovery:"): return 1
   if not conversation.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool() or
       not validKey or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
       goal.len notin 1..1000 or context.len > 16384 or L.kind(4) != TTABLE:
@@ -237,7 +241,8 @@ proc deliverAgentTurn*(turn: conversation.StorageTurn) =
   if index<0: return
   folk.pending.delete(index)
   withLock eventLock:
-    if turn.key.startsWith("agent:pilot:") or turn.key.startsWith("agent:idle:"):
+    if turn.key.startsWith("agent:pilot:") or turn.key.startsWith("agent:idle:") or
+        turn.key.startsWith("agent:recovery:"):
       if turn.selectedAction.isSome:
         let action = turn.selectedAction.get()
         folk.events.add Event(kind: ekGoal, key: turn.key, choice: action.choice,

@@ -3,14 +3,14 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, boating, build_checks, builder, cavity_light, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farm_terrace, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, upkeep]
+  ./[blueprints, boating, build_checks, builder, cavity_light, combat, crafting, creative, death_recovery, enchanting, endgame, exact_mine, farm_terrace, farming, fishing, forestry, job_store, livestock, mining, nav, nether, party, placement, roads, safety, slab_join, sleep, smelting, trading, types, underground_escape, upkeep]
 
 export types, blueprints, job_store, startCollectFurnace, startEnchanting, startFarming,
   startMiningResource, startBuildNear, startRemodelBuilding, startDemolish, startVisitNether, startLivestockCare,
   startBuildRoad, startVillageRoad, startTidyBase, startBuildFarm, startBaseUpkeep, startTrading,
   startFishing, startSailBoat, startCombat, startDeathRecovery, startSalvageDrops, startSleep, startNetherScout,
   startBarterPiglins, startHuntMobs, startOpenEndPortal, startUpgradeNetherite, startParty,
-  startExtinguish, startLightBase, startEscapePit, startPlaceSign, startLayRails, startDwarvenHall,
+  startExtinguish, startLightBase, startEscapePit, startUndergroundEscape, startPlaceSign, startLayRails, startDwarvenHall,
   triangulateRays
 
 proc clearTask*(task: var BotTask) =
@@ -378,6 +378,9 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     handleLightBaseReply(task, view, kind, reply)
   of tkEscapePit:
     discard
+  of tkUndergroundEscape:
+    if kind == "path": applyPathReply(task.nav, reply, view.tick)
+    else: handleUndergroundEscapeReply(task, view, kind, reply)
   of tkPlaceSign:
     handlePlaceSignReply(task, view, kind, reply)
   of tkLayRails:
@@ -705,6 +708,8 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     stepLightBase(task, view, input, outQuery)
   of tkEscapePit:
     stepEscapePit(task, view, input)
+  of tkUndergroundEscape:
+    stepUndergroundEscape(task, view, input, outQuery)
   of tkPlaceSign:
     stepPlaceSign(task, view, input, outQuery, itemIds)
   of tkLayRails:
@@ -949,7 +954,8 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let oy = if doc.hasKey("y"): some(doc["y"].getInt()) else: none(int)
       let oz = if doc.hasKey("z"): some(doc["z"].getInt()) else: none(int)
       let anchor = doc{"anchor_player"}.getStr()
-      startRemodelBuilding(task, view, ox, oy, oz, recipient, anchorPlayer = anchor)
+      let feature = doc{"feature"}.getStr(doc{"name"}.getStr())
+      startRemodelBuilding(task, view, ox, oy, oz, recipient, anchorPlayer = anchor, feature = feature)
       return (true, task.status)
     of "place_block":
       let px = doc{"x"}.getInt()
@@ -957,6 +963,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let pz = doc{"z"}.getInt()
       let item = doc{"item"}.getStr(doc{"name"}.getStr("cobblestone"))
       startPlaceBlock(task, view, (px, py, pz), item, recipient)
+      return (true, task.status)
+    of "escape_underground":
+      startUndergroundEscape(task, view, recipient)
       return (true, task.status)
     of "village_road", "connect_village":
       let vx = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)

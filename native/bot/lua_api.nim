@@ -245,13 +245,17 @@ proc luaBotBuildDwarvenHall(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotRemodelBuilding(L: PState): cint {.cdecl.} =
-  ## bot.remodel_building([x, y, z | anchor_player]) -> inspect and remodel/mob-proof an existing building in place (#64).
+  ## bot.remodel_building([x, y, z [, feature] | anchor_player [, feature]]) -> inspect and remodel/balcony/expand an existing building in place (#64).
   let ox = if L.gettop() >= 1 and L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
   let oy = if L.gettop() >= 2 and L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
   let oz = if L.gettop() >= 3 and L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
   let anchor = if ox.isNone and L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let feature =
+    if ox.isSome and L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4)
+    elif ox.isNone and L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2)
+    else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  startRemodelBuilding(cur.task, cur.lastView, ox, oy, oz, recip, anchorPlayer = anchor)
+  startRemodelBuilding(cur.task, cur.lastView, ox, oy, oz, recip, anchorPlayer = anchor, feature = feature)
   L.pushbool(true)
   1
 
@@ -756,6 +760,13 @@ proc luaBotRunAction(L: PState): cint {.cdecl.} =
   L.pushstring(msg)
   2
 
+proc luaBotEscapeUnderground(L: PState): cint {.cdecl.} =
+  ## bot.escape_underground() -> surveyed safe survival underground escape (#131).
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startUndergroundEscape(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
 proc luaBotCrouch(L: PState): cint {.cdecl.} =
   ## bot.crouch([ticks]) -> actually crouch/sneak in-game for `ticks` (default 100 = 5s; 0 stands up) (#62).
   let ticks = if L.gettop() >= 1 and L.kind(1) == TNUMBER: L.toInt(1).int else: 100
@@ -768,6 +779,7 @@ proc registerBotApi*(L: PState) =
   ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
   L.createtable(0, 22)
   L.setFn("stop", luaBotStop)
+  L.setFn("escape_underground", luaBotEscapeUnderground)
   L.setFn("crouch", luaBotCrouch)
   L.setFn("goto_pos", luaBotGoto)
   L.setFn("follow", luaBotFollow)

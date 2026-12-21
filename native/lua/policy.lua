@@ -5,7 +5,7 @@
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
   build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and roads. Keep the footprint dry. A fishing_pier requires a walkable shore with open casting water beside the entrance (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, remodel, mob-proof, or add a door to an EXISTING house—use remodel_building instead. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
-  remodel_building = "Inspect an existing house, shed, or room in place and remodel or mob-proof it: seals missing wall cutouts and roof gaps with matching materials, glazes 1x1 windows with fences, installs or preserves a ground-flush 1x2 walkable door from outside (never trapping yourself inside), lights dark interiors, and preserves all existing chests, stations, and crops. Optional x, y, z (defaults to the player's location).",
+  remodel_building = "Inspect an existing house, shed, or room in place to remodel, mob-proof, expand, or add a balcony: set name/feature to 'balcony' (attached 3x2 fenced balcony deck with doorway, supports, and lighting), 'expand' (+3-block contiguous in-place wing with shared archway, walls, windows, roof, and lighting), or omit/'mob_proof' (seal wall/roof gaps, glaze windows with fences, install ground-flush 1x2 door from outside, preserve all chests/stations/crops). Optional x, y, z (defaults to the player's location).",
   place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
   dwarven_hall = "Carve a vaulted 3-wide x 4-tall pillared underground dwarven mining hall with recessed torches. Optional count (length 4-24), name (north/south/east/west), and x, y, z.",
@@ -1018,20 +1018,21 @@ local function dispatchIdleChoice(choice, args, tableScan)
       started = true
     end
   elseif choice == "remodel_building" then
+    local feature = tostring(args.feature or args.mode or args.name or "")
     if busy then
-      local payload = { action = "remodel_building", anchor_player = speakerName }
+      local payload = { action = "remodel_building", anchor_player = speakerName, feature = feature }
       if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
-      bot.queue(payload, "remodel and mob-proof the building in place")
+      bot.queue(payload, "remodel the building in place")
       say("I'll finish this first, then inspect and remodel the building in place.")
     else
       if args.x and args.y and args.z then
-        bot.remodel_building(args.x, args.y, args.z)
+        bot.remodel_building(args.x, args.y, args.z, feature)
       else
-        bot.remodel_building(speakerName)
+        bot.remodel_building(speakerName, feature)
       end
       actionInFlight = true
       deferredDone = nil
-      say("Inspecting the building now to remodel and mob-proof it in place.")
+      say("Inspecting the building now to remodel it in place.")
     end
   elseif choice == "build_building" then
     local stock = idleLastStock or {}
@@ -1345,11 +1346,258 @@ local function leaveLadder(cfg)
   return true
 end
 
+-- Persistent stranding / recovery tracking (#129, #130, #131, #133).
+-- Strict string -> string offered-action map matching conversation_api.nim's readOfferedActions.
+local RECOVERY_ACTIONS = {
+  escape_underground = "Run the surveyed 3D survival escape planner to rejoin the signed mine route, build solid-supported stairs with carried blocks, or clear safe natural rock.",
+  climb_steps = "Walk up observed step-up blocks toward base home or a nearby higher landing (optional x, y, z).",
+  walk_to = "Walk to a specific observed safe nearby coordinate (x, y, z) within 16 blocks to reach stairs, a tunnel, or a clear landing.",
+  place_step = "Place a single carried solid block (cobblestone, cobbled_deepslate, dirt, or planks) at observed air cell (x, y, z) on solid support to form a step.",
+  request_help = "Halt futile recovery loops and emit one persistent deduplicated assistance alert when no safe survival route or supplies remain."
+}
+
+local RECOVERY_MAX_ESCAPE_ATTEMPTS = 2
+local RECOVERY_MAX_LLM_ESCALATIONS = 3
+local RECOVERY_MAX_TOTAL_FAILURES = 8
+local RECOVERY_NO_PROGRESS_TICKS = 2400
+local RECOVERY_LLM_TIMEOUT_TICKS = 600
+
+local function getStranding()
+  local st = memory.get("stranding")
+  if type(st) ~= "table" then
+    st = {
+      active = false,
+      totalFailures = 0,
+      escapeAttempts = 0,
+      llmEscalations = 0,
+      attempts = {},
+      halted = false,
+      alertSent = false
+    }
+  end
+  if type(st.attempts) ~= "table" then st.attempts = {} end
+  if type(st.totalFailures) ~= "number" then st.totalFailures = 0 end
+  if type(st.escapeAttempts) ~= "number" then st.escapeAttempts = 0 end
+  if type(st.llmEscalations) ~= "number" then st.llmEscalations = 0 end
+  return st
+end
+
+local function saveStranding(st)
+  st.savedTick = tick
+  memory.set("stranding", st)
+end
+
+local function isUnderground(home)
+  if me.nonOverworld then return false end
+  if me.inPit then return true end
+  if type(home) == "table" and type(home.y) == "number" then
+    return (me.y or 64) < home.y - 6
+  end
+  return (me.y or 64) < 54
+end
+
+local function isSafelyEscaped(home)
+  if me.nonOverworld or not me.onGround or me.inPit or me.inLava or me.inWater then
+    return false
+  end
+  if type(home) == "table" and type(home.y) == "number" then
+    return (me.y or 0) >= home.y - 3
+  end
+  return (me.y or 0) >= 58
+end
+
+local function clearStranding(reason)
+  local prev = memory.get("stranding")
+  if type(prev) == "table" and (prev.active or prev.halted or prev.alertSent) then
+    memory.set("stranding", nil)
+    memory.set("assistance_alert", nil)
+    log(string.format("stranding: cleared after verified safe escape at (%d,%d,%d): %s",
+      math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0), tostring(reason or "surface reached")))
+  end
+end
+
+local function haltStranding(st, reason)
+  local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+  st.active = true
+  st.halted = true
+  st.haltReason = tostring(reason or "no safe recovery plan")
+  st.llmPendingKey = nil
+  st.llmSentTick = nil
+  if not st.alertSent then
+    local msg = string.format(
+      "Stranded underground at (%d, %d, %d) after %d failed recovery attempts (%s). Pausing futile loops while keeping safety active.",
+      bx, by, bz, st.totalFailures, st.haltReason:sub(1, 120)
+    )
+    st.alertSent = true
+    st.alertMessage = msg
+    memory.set("assistance_alert", {
+      active = true,
+      tick = tick,
+      x = bx, y = by, z = bz,
+      totalFailures = st.totalFailures,
+      reason = st.haltReason,
+      message = msg,
+      attempts = st.attempts
+    })
+    log("ASSISTANCE NEEDED: " .. msg)
+    if #(players or {}) > 0 then
+      say(msg)
+    end
+  end
+  saveStranding(st)
+end
+
+local function checkStrandingProgress(home)
+  local st = getStranding()
+  if not st.active and not st.halted and not st.alertSent then
+    return st
+  end
+  -- Rebase tick-relative fields after a server restart while preserving failure/halt/alert state (#129).
+  if type(st.savedTick) == "number" and tick < st.savedTick then
+    st.llmPendingKey = nil
+    st.llmSentTick = nil
+    st.lastProgressTick = tick
+    st.lastFailureTick = tick
+    st.startTick = tick
+    undergroundEscapeCooldownTick = -999
+    sleepRetryTick = -999
+    saveStranding(st)
+  end
+  if isSafelyEscaped(home) then
+    clearStranding("grounded at safe elevation")
+    return getStranding()
+  end
+  local by = math.floor(me.y or 0)
+  if me.onGround and type(st.bestY) == "number" and by >= st.bestY + 3 then
+    st.bestY = by
+    st.lastProgressTick = tick
+    st.escapeAttempts = 0
+    st.llmEscalations = 0
+    st.lastLlmAdvice = nil
+    saveStranding(st)
+    log(string.format("stranding: grounded climb progress to Y=%d — refreshing recovery budget", by))
+  end
+  return st
+end
+
+local function recordStrandingFailure(strategy, reason)
+  local cfg = getIdleCfg()
+  local st = checkStrandingProgress(cfg.home)
+  local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+  if not st.active then
+    st.active = true
+    st.startTick = tick
+    st.lastProgressTick = tick
+    st.bestY = by
+    st.anchorX, st.anchorY, st.anchorZ = bx, by, bz
+  end
+  st.totalFailures = (st.totalFailures or 0) + 1
+  st.lastFailureTick = tick
+  local entry = string.format("%s@%d,%d,%d:%s",
+    tostring(strategy or "unknown"), bx, by, bz, tostring(reason or "failed"):sub(1, 70))
+  st.attempts[#st.attempts + 1] = entry
+  while #st.attempts > 8 do table.remove(st.attempts, 1) end
+  if strategy == "tkUndergroundEscape" or strategy == "escape_underground" then
+    st.escapeAttempts = (st.escapeAttempts or 0) + 1
+  end
+  saveStranding(st)
+  return st
+end
+
+local function pickRecoveryScaffold()
+  for _, item in ipairs({ "cobbled_deepslate", "cobblestone", "dirt", "spruce_planks", "oak_planks", "birch_planks", "dark_oak_planks" }) do
+    if bot.count(item) > 0 then return item end
+  end
+  return nil
+end
+
+local function buildRecoveryContext(st, home)
+  local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+  local lines = {}
+  lines[#lines + 1] = string.format(
+    "Position: (%d, %d, %d) onGround=%s inPit=%s health=%d inLava=%s nearLava=%s inWater=%s.",
+    bx, by, bz, tostring(me.onGround), tostring(me.inPit), math.floor(me.health or 20),
+    tostring(me.inLava), tostring(me.nearLava), tostring(me.inWater)
+  )
+  if type(home) == "table" and home.x and home.y and home.z then
+    lines[#lines + 1] = string.format("Base home: (%d, %d, %d) (deltaY=%+d).", home.x, home.y, home.z, home.y - by)
+  end
+  local plan = memory.get("basePlan") or {}
+  if type(plan.mineSign) == "table" and #plan.mineSign == 3 then
+    lines[#lines + 1] = string.format("Signed mine entrance: (%d, %d, %d).", plan.mineSign[1], plan.mineSign[2], plan.mineSign[3])
+  end
+  local route = plan.mineSteps or {}
+  if #route > 0 then
+    local nearP, nearD = nil, math.huge
+    for _, p in ipairs(route) do
+      local d = (p[1] - bx)^2 + (p[2] - by)^2 + (p[3] - bz)^2
+      if d < nearD then nearD, nearP = d, p end
+    end
+    if nearP then
+      lines[#lines + 1] = string.format(
+        "Nearest mineSteps node: (%d, %d, %d) (dist=%.1f, dy=%+d).",
+        nearP[1], nearP[2], nearP[3], math.sqrt(nearD), nearP[2] - by
+      )
+    end
+  end
+  local function blk(dx, dy, dz)
+    if type(blocks.world_name) == "function" then
+      local n = blocks.world_name(bx + dx, by + dy, bz + dz)
+      if n then return n end
+    end
+    if type(blocks.name) == "function" then
+      local n = blocks.name(dx, dy, dz)
+      if n then return n end
+    end
+    return "?"
+  end
+  lines[#lines + 1] = string.format(
+    "Local blocks: floor=%s feet=%s head=%s above=%s | E=(%s/%s) W=(%s/%s) S=(%s/%s) N=(%s/%s).",
+    blk(0,-1,0), blk(0,0,0), blk(0,1,0), blk(0,2,0),
+    blk(1,0,0), blk(1,1,0), blk(-1,0,0), blk(-1,1,0),
+    blk(0,0,1), blk(0,1,1), blk(0,0,-1), blk(0,1,-1)
+  )
+  local picks = bot.count("diamond_pickaxe") + bot.count("iron_pickaxe") + bot.count("stone_pickaxe") + bot.count("wooden_pickaxe")
+  local scaff = bot.count("cobbled_deepslate") + bot.count("cobblestone") + bot.count("dirt") + bot.count("*_planks")
+  lines[#lines + 1] = string.format(
+    "Carried supplies: pickaxes=%d scaffold_blocks=%d torches=%d food=%d.",
+    picks, scaff, bot.count("torch"), bot.count("bread") + bot.count("cooked_beef") + bot.count("cooked_porkchop")
+  )
+  lines[#lines + 1] = string.format(
+    "Stranding history: totalFailures=%d escapeAttempts=%d llmEscalations=%d bestY=%s. Recent attempts: %s.",
+    st.totalFailures or 0, st.escapeAttempts or 0, st.llmEscalations or 0, tostring(st.bestY),
+    (#st.attempts > 0) and table.concat(st.attempts, " | ") or "none"
+  )
+  lines[#lines + 1] = "Safety rules (#109): survival only; never damage player buildings, yard, signed mine ramps, or dig into fluids. Choose request_help if no safe survival route or supplies remain."
+  return table.concat(lines, " ")
+end
+
+local function escalateRecoveryLlm(st, home)
+  if type(pilotGoal) ~= "function" then
+    return false
+  end
+  local key = "agent:recovery:" .. tostring(tick)
+  local goal = "Safely escape underground stranding back to the signed mine route or surface in survival mode, or request_help if no safe plan exists."
+  local ctx = buildRecoveryContext(st, home)
+  local ok = pilotGoal(key, goal, ctx, RECOVERY_ACTIONS, "")
+  if ok then
+    st.llmPendingKey = key
+    st.llmSentTick = tick
+    st.llmEscalations = (st.llmEscalations or 0) + 1
+    saveStranding(st)
+    log(string.format("stranding: escalated to LLM recovery #%d (%s)", st.llmEscalations, key))
+    return true
+  end
+  return false
+end
+
 local function freeForIdle()
   -- Saved chat context can outlive the corresponding model request.
   for _, turn in ipairs(pending) do
     if agentPending((turn.key:gsub("^intent:", "agent:"))) then return false end
   end
+  local st = getStranding()
+  if st.halted or st.llmPendingKey ~= nil then return false end
   return not actionInFlight and not me.nonOverworld and getIdleCfg().enabled
     and not me.threatPresent and not me.inLava and not me.headInWater
     and not bot.task().active and #bot.queued() == 0
@@ -2047,20 +2295,21 @@ function on_agent_action(turnKey, choice, args)
       say("Heading out now to chop about " .. tostring(count) .. " logs.")
     end
   elseif choice == "remodel_building" then
+    local feature = tostring(args.feature or args.mode or args.name or "")
     if busy then
-      local payload = { action = "remodel_building", anchor_player = speakerName }
+      local payload = { action = "remodel_building", anchor_player = speakerName, feature = feature }
       if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
-      bot.queue(payload, "remodel and mob-proof the building in place")
+      bot.queue(payload, "remodel the building in place")
       say("I'll finish this first, then inspect and remodel the building in place.")
     else
       if args.x and args.y and args.z then
-        bot.remodel_building(args.x, args.y, args.z)
+        bot.remodel_building(args.x, args.y, args.z, feature)
       else
-        bot.remodel_building(speakerName)
+        bot.remodel_building(speakerName, feature)
       end
       actionInFlight = true
       deferredDone = nil
-      say("Inspecting the building now to remodel and mob-proof it in place.")
+      say("Inspecting the building now to remodel it in place.")
     end
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"
@@ -2769,6 +3018,89 @@ local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedCho
 end
 
 function on_goal(key, choice, args)
+  if type(key) == "string" and key:sub(1, 15) == "agent:recovery:" then
+    local st = getStranding()
+    if st.llmPendingKey ~= key then return end
+    st.llmPendingKey = nil
+    st.llmSentTick = nil
+    args = type(args) == "table" and args or {}
+    local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+    local cfg = getIdleCfg()
+    local home = cfg.home
+    if choice == "request_help" then
+      haltStranding(st, "LLM recovery confirmed no safe survival escape route remains")
+      return
+    end
+    local ax = tonumber(args.x)
+    local ay = tonumber(args.y)
+    local az = tonumber(args.z)
+    local fp = tostring(choice or "") .. ":" .. tostring(ax) .. "," .. tostring(ay) .. "," .. tostring(az)
+    if (not choice) or (not RECOVERY_ACTIONS[choice]) then
+      saveStranding(st)
+      st = recordStrandingFailure("llm_recovery", "invalid choice " .. tostring(choice))
+      if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
+        haltStranding(st, "LLM recovery returned invalid choice after retry budget")
+      end
+      return
+    end
+    if st.lastLlmAdvice == fp then
+      saveStranding(st)
+      st = recordStrandingFailure("llm_recovery", "repeated failed advice " .. fp)
+      if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
+        haltStranding(st, "LLM recovery repeated failed advice")
+      end
+      return
+    end
+    st.lastLlmAdvice = fp
+    saveStranding(st)
+    if choice == "escape_underground" and type(bot.escape_underground) == "function" then
+      idleTaskActive = true
+      idleCurrentChoice = "llm_recovery"
+      bot.escape_underground()
+      log("stranding: executing LLM recovery choice escape_underground")
+      return
+    elseif choice == "climb_steps" then
+      local tx, ty, tz = nil, nil, nil
+      if ax and ay and az and math.abs(ax - bx) <= 16 and math.abs(az - bz) <= 16 and ay >= by and ay <= by + 16 then
+        tx, ty, tz = ax + 0.5, ay, az + 0.5
+      elseif type(home) == "table" and home.x and home.y and home.z then
+        tx, ty, tz = home.x, home.y, home.z
+      end
+      if tx then
+        idleTaskActive = true
+        idleCurrentChoice = "llm_recovery"
+        bot.goto_pos(tx, ty, tz, 0.3, true)
+        log(string.format("stranding: executing LLM recovery climb_steps toward (%.1f, %.1f, %.1f)", tx, ty, tz))
+        return
+      end
+    elseif choice == "walk_to" then
+      if ax and ay and az and math.abs(ax - bx) <= 16 and math.abs(az - bz) <= 16 and ay >= by - 1 and ay <= by + 12 then
+        idleTaskActive = true
+        idleCurrentChoice = "llm_recovery"
+        bot.goto_pos(ax + 0.5, ay, az + 0.5, 0.6)
+        log(string.format("stranding: executing LLM recovery walk_to (%d, %d, %d)", ax, ay, az))
+        return
+      end
+    elseif choice == "place_step" then
+      local item = pickRecoveryScaffold()
+      local inSurfaceYard = type(home) == "table" and home.x and home.y and home.z and
+        math.abs(ax - home.x) <= 48 and math.abs(az - home.z) <= 48 and ay >= home.y - 12
+      if item and ax and ay and az and (not inSurfaceYard)
+          and math.abs(ax - bx) <= 4 and math.abs(ay - by) <= 2 and math.abs(az - bz) <= 4
+          and not (ax == bx and az == bz and (ay == by or ay == by + 1)) then
+        idleTaskActive = true
+        idleCurrentChoice = "llm_recovery"
+        bot.place_block(ax, ay, az, item)
+        log(string.format("stranding: executing LLM recovery place_step %s at (%d, %d, %d)", item, ax, ay, az))
+        return
+      end
+    end
+    st = recordStrandingFailure("llm_recovery", "unsafe or unexecutable choice " .. fp)
+    if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
+      haltStranding(st, "LLM recovery choices exhausted without safe executable plan")
+    end
+    return
+  end
   if type(key) ~= "string" or key:sub(1, 11) ~= "agent:idle:" then return end
   if idleDecisionKey ~= key then return end
   idleDecisionKey = nil
@@ -2843,6 +3175,14 @@ end
 
 function on_task_done(kind, ok, message)
   idleLastActivityTick = tick
+  local stHome = getIdleCfg().home
+  local stCheck = checkStrandingProgress(stHome)
+  if (not ok) and isUnderground(stHome) and (kind == "tkGoto" or kind == "tkMineResource" or kind == "tkUndergroundEscape"
+      or idleCurrentChoice == "return_home" or idleCurrentChoice == "return_up" or idleCurrentChoice == "llm_recovery") then
+    stCheck = recordStrandingFailure(idleCurrentChoice or kind, message or kind)
+  elseif ok and kind == "tkUndergroundEscape" then
+    stCheck = checkStrandingProgress(stHome)
+  end
   if kind == "tkSleep" then
     if ok then
       sleepRetryPending = false
@@ -3247,6 +3587,13 @@ function on_task_done(kind, ok, message)
     end
     -- A horizontal detour down a mine can lose more height with every hop.
     -- Keep the route bounded even when the navigator keeps changing X/Z.
+    local stNow = getStranding()
+    if stNow.halted or stNow.llmPendingKey ~= nil then
+      return
+    end
+    if (not ok) and (finishedChoice == "escape_underground" or finishedChoice == "llm_recovery") then
+      return
+    end
     local home = getIdleCfg().home
     if type(home) == "table" and home.x and home.y and home.z and me.y
         and (me.y < home.y - 2 or (finishedChoice == "return_up" and me.y < home.y - 0.5))
@@ -3522,6 +3869,18 @@ function on_query(id, reply)
   if idle and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
+    local stSleep = getStranding()
+    if stSleep.halted or stSleep.llmPendingKey ~= nil then
+      return
+    end
+    -- Never fire blind home-goto sleep retries while underground or actively stranded (#129, #133).
+    if h and h.y and not me.nonOverworld and (me.y < h.y - 8 or (stSleep.active and me.y < h.y - 3)) then
+      sleepRetryTick = tick
+      if stSleep.active then
+        recordStrandingFailure("sleep_return", "blocked underground during night sleep-return")
+      end
+      return
+    end
     if h and h.x and h.z and not me.nonOverworld and ((me.x - h.x)^2 + (me.z - h.z)^2 > 20^2) then
       sleepRetryTick = tick - 250
       idleTaskActive = true
@@ -3645,7 +4004,8 @@ function update()
   end
 
   -- A pit sensor or a low Y says nothing about what is above us. Walk out
-  -- on observed steps, then let navigation try home and its lateral detours.
+  -- on observed steps, then escalate through surveyed survival escape (#131),
+  -- bounded LLM recovery (#130), and prolonged-stall halt (#129, #133).
   if not me.nonOverworld and not humanNearby and not me.inWater and me.onGround then
     local cfg = getIdleCfg()
     if not cfg.home and tick - botSpawnTick >= 60 and me.y >= 58 and not me.inPit then
@@ -3653,6 +4013,20 @@ function update()
       saveIdleCfg(cfg)
     end
     local home = cfg.home
+    local st = checkStrandingProgress(home)
+    if st.llmPendingKey ~= nil then
+      if (tick - (st.llmSentTick or tick)) >= RECOVERY_LLM_TIMEOUT_TICKS then
+        st.llmPendingKey = nil
+        st.llmSentTick = nil
+        saveStranding(st)
+        st = recordStrandingFailure("llm_recovery", "LLM recovery request timed out")
+      else
+        return
+      end
+    end
+    if st.halted then
+      return
+    end
     -- A shallow natural well has no route to walk. Only carve a single
     -- step when the entire rim is visible and outside the settlement.
     if cfg.enabled and me.inPit and not home then
@@ -3688,13 +4062,25 @@ function update()
         return
       end
     end
-    if cfg.enabled and type(home) == "table" and home.x and home.y and home.z
-        and (me.inPit or me.y < home.y - 10)
-        and (me.x - home.x)^2 + (me.z - home.z)^2 <= 200^2
+    if (cfg.enabled or st.active) and type(home) == "table" and home.x and home.y and home.z
+        and (me.inPit or me.y < home.y - 10 or (st.active and me.y < home.y - 4))
+        and (me.x - home.x)^2 + (me.z - home.z)^2 <= 240^2
         and tick - undergroundEscapeCooldownTick >= 100 then
       undergroundEscapeCooldownTick = tick
       local bx, by, bz = math.floor(me.x), math.floor(me.y), math.floor(me.z)
-      local tx, ty, tz, radius = home.x, home.y, home.z, 2.5
+      local noProgressTicks = st.active and st.lastProgressTick and (tick - st.lastProgressTick) or 0
+      -- Check prolonged-stall halt (#133) before launching another recovery attempt.
+      if st.active and (
+          st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES
+          or (st.escapeAttempts >= RECOVERY_MAX_ESCAPE_ATTEMPTS and st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS)
+          or (noProgressTicks >= RECOVERY_NO_PROGRESS_TICKS and st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS)
+      ) then
+        haltStranding(st, string.format(
+          "exhausted recovery budget (failures=%d, escape=%d, llm=%d)",
+          st.totalFailures, st.escapeAttempts, st.llmEscalations
+        ))
+        return
+      end
       local plan = memory.get("basePlan") or {}
       local route = plan.mineSteps or {}
       local nearest, best = nil, 36
@@ -3702,22 +4088,58 @@ function update()
         local d = (p[1]-bx)^2 + (p[2]-by)^2 + (p[3]-bz)^2
         if d < best then nearest, best = i, d end
       end
+      local nearStepReachable = (nearest ~= nil and route[nearest][2] <= by + 1)
+      local openStepPos = nil
+      if not nearest and not plan.mineSign then
+        for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
+          local x, z = bx + d[1], bz + d[2]
+          if blocks.world_solid(x, by, z) and blocks.world_name(x, by + 1, z) == "air"
+              and blocks.world_name(x, by + 2, z) == "air"
+              and blocks.world_name(bx, by + 2, bz) == "air" then
+            openStepPos = { x + 0.5, by + 1, z + 0.5 }
+            break
+          end
+        end
+      end
+      -- Escalate to LLM recovery (#130) after surveyed escape fails or repeated failures stall.
+      local needLlm = st.active and (
+        st.escapeAttempts >= RECOVERY_MAX_ESCAPE_ATTEMPTS
+        or (st.totalFailures >= 3 and type(bot.escape_underground) ~= "function")
+        or (st.totalFailures >= 4 and st.escapeAttempts >= 1)
+      )
+      if needLlm then
+        if st.llmEscalations < RECOVERY_MAX_LLM_ESCALATIONS and escalateRecoveryLlm(st, home) then
+          return
+        end
+        haltStranding(st, "no executable recovery plan after surveyed escape and LLM escalation")
+        return
+      end
+      -- Surveyed 3D survival underground escape (#131): runs immediately when off-route/unclimbable
+      -- OR after any prior underground goto/mine failure, before wasting loops on blind tkGoto.
+      local shouldSurveyEscape = type(bot.escape_underground) == "function"
+        and st.escapeAttempts < RECOVERY_MAX_ESCAPE_ATTEMPTS
+        and (
+          (st.active and st.totalFailures >= 1)
+          or ((not nearStepReachable) and (not openStepPos) and (not (me.inPit and away and not me.nearStructure)))
+        )
+      if shouldSurveyEscape then
+        idleTaskActive = true
+        idleCurrentChoice = "escape_underground"
+        bot.escape_underground()
+        log(string.format("stranding: starting surveyed survival escape from (%d,%d,%d) (failures=%d, attempt=%d)",
+          bx, by, bz, st.totalFailures, st.escapeAttempts + 1))
+        return
+      end
+      -- Fast path for immediate 1-step walkout or reachable mineSteps on attempt 0.
+      local tx, ty, tz, radius = home.x, home.y, home.z, 2.5
       if nearest and nearest > 1 then
         local p = route[math.max(1, nearest - 4)]
         tx, ty, tz, radius = p[1]+0.5, p[2], p[3]+0.5, 0.8
       elseif plan.mineSign and not nearest then
         local p = plan.mineSign
         tx, ty, tz = p[1]+0.5, p[2], p[3]+0.5
-      end
-      for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
-        if nearest or plan.mineSign then break end
-        local x, z = bx + d[1], bz + d[2]
-        if blocks.world_solid(x, by, z) and blocks.world_name(x, by + 1, z) == "air"
-            and blocks.world_name(x, by + 2, z) == "air"
-            and blocks.world_name(bx, by + 2, bz) == "air" then
-          tx, ty, tz, radius = x + 0.5, by + 1, z + 0.5, 0.6
-          break
-        end
+      elseif openStepPos then
+        tx, ty, tz, radius = openStepPos[1], openStepPos[2], openStepPos[3], 0.6
       end
       idleTaskActive = true
       idleCurrentChoice = "return_home"

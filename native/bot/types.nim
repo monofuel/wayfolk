@@ -226,6 +226,8 @@ type
     siteBlocks*: Table[BlockPos, string]
     roadConnector*: seq[BlockPos]
     buildingKind*: string
+    remodelFeature*: string
+    remodelClearCells*: seq[BlockPos]
     blueprint*: Blueprint
     origin*: BlockPos
     woodPrefix*: string
@@ -250,6 +252,7 @@ type
     visualBefore*, visualAfter*: VisualVolume
     visualExtras*: seq[VisualVolume]
     visualLabel*: string
+    escapeState*: EscapeState
     # Nether travel
     netherPhase*: NetherPhase
     netherVisited*: bool

@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[mine_routes, mining, nav, types],
+  bot/[mine_routes, mining, nav, types, underground_escape],
   policy/[actors, mine_memory]
 
 let view = ActorView(tick: 10, x: 0.5, y: 71, z: 0.5, onGround: true)
@@ -458,3 +458,147 @@ block depositReportingAndMultiHopApproach:
   retHome.nav.failed = true
   retHome.walkBack(atExit, retIn, retQ)
   doAssert not retHome.finished and retHome.mineShaftRetries == 1 and not retHome.nav.failed
+
+block undergroundEscapeAndReturnSafety:
+  # 1. Exact Snowhaven chasm replay (#131, #134): Wayfarer at (-159,-8,13), solid deepslate floor Y=-9
+  #    at X=-161..-156, Z=10..15 (with air void at X=-162,Y=-9), overhead mineSteps tunnel (-161..-157,-3,11).
+  var shBlocks: Table[BlockPos, string]
+  for x in -165.. -153:
+    for y in -10..4:
+      for z in 7..17:
+        shBlocks[(x, y, z)] = "deepslate"
+  # Open natural cave chasm Y=-8..-4 around (-161..-158, Z=12..14) plus deep void under X=-162 (omitted air matches Java Queries.region).
+  for x in -162.. -158:
+    for y in -8.. -4:
+      for z in 12..14:
+        shBlocks.del((x, y, z))
+  for y in -11.. -9:
+    shBlocks.del((-162, y, 12))
+    shBlocks.del((-162, y, 13))
+  # Overhead signed mine tunnel at Z=11, Y=-3..-2 with solid Y=-4 floor.
+  for x in -163.. -156:
+    shBlocks[(x, -4, 11)] = "deepslate"
+    shBlocks.del((x, -3, 11))
+    shBlocks.del((x, -2, 11))
+  # Open headroom connecting chasm top (-160,-4,12) into mine tunnel (-160,-3,11).
+  shBlocks.del((-160, -3, 12))
+  shBlocks.del((-160, -2, 12))
+  let shRoute = @[(-38, 69, 10), (-157, -3, 11), (-158, -3, 11), (-159, -3, 11), (-160, -3, 11), (-161, -3, 11)]
+  let shPlan = planUndergroundEscape(
+    shBlocks, (-159, -8, 13), shRoute, some((-3, 71, 6)), none(BaseHull),
+    some((-38, 69, 10)), hasPick = true, scaffoldCount = 201
+  )
+  doAssert shPlan.found and shPlan.joinedRoute and shPlan.targetPos.y == -3,
+    "Snowhaven chasm must find solid-supported staircase up to overhead mineSteps: " & shPlan.reason
+  var shPlaced = 0
+  for st in shPlan.steps:
+    for p in st.placeBlocks:
+      inc shPlaced
+      doAssert p.x != -162, "must never scaffold over air void at X=-162: " & $p
+      doAssert p.z != 11, "must never overwrite protected mineSteps column Z=11: " & $p
+  doAssert shPlaced >= 4, "Snowhaven chasm escape requires solid-supported scaffold stairs"
+
+  # 2. Exact Softmax staircase replay (#131, #134): Monofarer at (-18,1,-327), intact 6-step lit staircase
+  #    along X=-18 up to mineSteps (-18,6,-321) (d^2=61 >= 36, previously skipped to mineSign at Y=56).
+  var smBlocks: Table[BlockPos, string]
+  for x in -22.. -14:
+    for y in -1..12:
+      for z in -330.. -318:
+        smBlocks[(x, y, z)] = "stone"
+  let smStairs: seq[BlockPos] = @[
+    (-18, 1, -327), (-18, 2, -326), (-18, 3, -325),
+    (-18, 4, -324), (-18, 5, -323), (-18, 6, -322), (-18, 6, -321)
+  ]
+  for sp in smStairs:
+    smBlocks[(sp.x, sp.y - 1, sp.z)] = "stone"
+    smBlocks[sp] = "air"
+    smBlocks[(sp.x, sp.y + 1, sp.z)] = "air"
+    smBlocks[(sp.x, sp.y + 2, sp.z)] = "air"
+  smBlocks[(-18, 2, -326)] = "torch"
+  let smRoute = @[(-19, 56, -327), (-18, 7, -320), (-18, 6, -321)]
+  let smPlan = planUndergroundEscape(
+    smBlocks, (-18, 1, -327), smRoute, some((-30, 64, -340)), none(BaseHull),
+    some((-19, 56, -327)), hasPick = true, scaffoldCount = 64
+  )
+  doAssert smPlan.found and smPlan.joinedRoute and smPlan.targetPos == (-18, 6, -321),
+    "Softmax staircase must rejoin mineSteps (-18,6,-321): " & smPlan.reason
+  for st in smPlan.steps:
+    doAssert st.placeBlocks.len == 0 and st.clearBlocks.len == 0,
+      "Softmax intact staircase must require zero digging and zero block placement"
+
+  # 3. Controlled natural-rock cutout allowed underground, while player planks and lava-adjacent rock are refused (#131).
+  var digBlocks: Table[BlockPos, string]
+  for x in 95..105:
+    for y in 18..26:
+      for z in 95..105:
+        digBlocks[(x, y, z)] = "stone"
+  for p in [(100, 20, 100), (100, 21, 100), (100, 22, 100),
+            (102, 22, 100), (102, 23, 100), (101, 23, 100)]:
+    digBlocks.del(p)
+  # Route step (102,22,100) is open air, separated by 1 step of natural rock at (101,21,100)..(101,22,100).
+  let rockPlan = planUndergroundEscape(
+    digBlocks, (100, 20, 100), @[(102, 22, 100)], some((0, 71, 0)), none(BaseHull),
+    none(BlockPos), hasPick = true, scaffoldCount = 16
+  )
+  doAssert rockPlan.found and rockPlan.joinedRoute and rockPlan.targetPos == (102, 22, 100) and
+    rockPlan.steps[0].clearBlocks.len > 0
+  # Replace blocking rock with player-placed oak_planks -> MUST NEVER clear (101,21,100)!
+  var playerBlocks = digBlocks
+  playerBlocks[(101, 21, 100)] = "oak_planks"
+  let refusePlayer = planUndergroundEscape(
+    playerBlocks, (100, 20, 100), @[(102, 22, 100)], some((0, 71, 0)), none(BaseHull),
+    none(BlockPos), hasPick = true, scaffoldCount = 16, radius = 3
+  )
+  for st in refusePlayer.steps:
+    doAssert (101, 21, 100) notin st.clearBlocks
+  # Lava adjacent to blocking rock -> MUST NEVER clear (101,21,100)!
+  var lavaBlocks = digBlocks
+  lavaBlocks[(101, 21, 101)] = "lava"
+  let refuseLava = planUndergroundEscape(
+    lavaBlocks, (100, 20, 100), @[(102, 22, 100)], some((0, 71, 0)), none(BaseHull),
+    none(BlockPos), hasPick = true, scaffoldCount = 16, radius = 3
+  )
+  for st in refuseLava.steps:
+    doAssert (101, 21, 100) notin st.clearBlocks
+
+  # 4. #132 Pre-descent supply verification & mid-mining return-route / displacement safety checks.
+  let noPickView = ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "cobblestone", count: 32, slot: 0), InvItem(item: "torch", count: 8, slot: 1)])
+  let noTorchView = ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1, slot: 0), InvItem(item: "cobblestone", count: 16, slot: 1)])
+  let noScaffView = ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1, slot: 0), InvItem(item: "torch", count: 8, slot: 1)])
+  let readyView = ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true,
+    inventory: @[
+      InvItem(item: "iron_pickaxe", count: 1, slot: 0),
+      InvItem(item: "torch", count: 8, slot: 1),
+      InvItem(item: "cobblestone", count: 16, slot: 2)
+    ])
+  doAssert not checkMiningReturnSupplies(noPickView, 1, true).ok
+  doAssert not checkMiningReturnSupplies(noTorchView, 1, true).ok
+  doAssert not checkMiningReturnSupplies(noScaffView, 1, true).ok
+  doAssert checkMiningReturnSupplies(readyView, 1, true).ok
+  doAssert checkMiningReturnSupplies(noScaffView, 1, false).ok # shallow mining does not require deep scaffold reserve
+
+  var walkCheck: Table[BlockPos, string]
+  walkCheck[(10, 19, 10)] = "stone"
+  walkCheck[(10, 20, 10)] = "air"
+  walkCheck[(10, 21, 10)] = "air"
+  walkCheck[(9, 21, 10)] = "air"
+  doAssert verifyReturnStepWalkable(walkCheck, (9, 19, 10), (10, 20, 10)).ok
+  doAssert not verifyReturnStepWalkable(walkCheck, (9, 14, 10), (10, 20, 10)).ok # displaced 6 blocks below!
+  walkCheck[(10, 19, 10)] = "air"
+  doAssert not verifyReturnStepWalkable(walkCheck, (9, 19, 10), (10, 20, 10)).ok
+  walkCheck[(10, 19, 10)] = "stone"
+  walkCheck[(10, 21, 10)] = "cobblestone"
+  doAssert not verifyReturnStepWalkable(walkCheck, (9, 19, 10), (10, 20, 10)).ok
+  walkCheck[(10, 21, 10)] = "lava"
+  doAssert not verifyReturnStepWalkable(walkCheck, (9, 19, 10), (10, 20, 10)).ok
+
+  # Mid-mining displacement (e.g. tkExtinguish dropping bot 5 blocks below last mineWaypoints) aborts to return!
+  var displaced = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: -1, mineDirZ: 0,
+    mineHome: some((-3, 71, 6)), mineSign: some((-38, 69, 10)), mineTargetY: -10,
+    mineWaypoints: @[(-159, -3, 11), (-160, -3, 11)])
+  let droppedView = ActorView(x: -159.3, y: -8.0, z: 12.6, onGround: true)
+  displaced.handleMineReply(droppedView, "region", "-160,-9,12,deepslate")
+  doAssert displaced.minePhase == mnReturnSurface, "mid-mining displacement must abort mining and retreat"
