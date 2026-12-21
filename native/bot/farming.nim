@@ -61,7 +61,9 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
     return
   task.finished = true
   task.ok = true
-  if task.farmSilent and task.farmHarvested == 0:
+  if task.farmHarvested == 0 and task.farmRestored > 0:
+    task.message = &"Restored {task.farmRestored} missing crop cells."
+  elif task.farmSilent and task.farmHarvested == 0:
     task.message = ""
   elif task.farmHarvested > 0:
     task.message = &"Harvested {task.farmHarvested} and replanted {task.farmReplanted}."
@@ -189,13 +191,18 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of fmSurveyLevel, fmCheckLevel:
     task.checkTerrace(view, if kind == "region": reply else: "")
   of fmTillLevel:
-    task.farmPhase = fmReplant
+    let doc = try: parseJson(reply) except ValueError: newJObject()
+    if kind == "interact" and doc{"ok"}.getBool() and doc{"block"}.getStr() == "farmland":
+      task.farmPhase = fmReplant
+    else:
+      task.finished = true
+      task.message = &"Could not verify tilled soil at {task.farmCropPos.get()}."
   of fmReplant:
     task.farmPhase = fmCheckCrop
 
   of fmAudit:
-    # A later pickup or the walk to storage can undo an earlier replant.
-    # Compare only plants seen on this pass. Never infer crops from bare dirt.
+    # Compare the initial survey first. Confirm isolated old gaps against
+    # neighboring crops on the verified farm instead of extending its footprint.
     let c = task.farmBed.get()
     var current = BotTask(roadCenter:c)
     try:
@@ -220,6 +227,17 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for z in c.z-3..c.z+3:
           let p: BlockPos = (x,c.y,z)
           if current.farmSurveyBlocks.enclosedWheatGap(p): expected[p] = "wheat"
+      var flatWheat = 0
+      for x in c.x-4..c.x+4:
+        for z in c.z-4..c.z+4:
+          if current.farmSurveyBlocks.getOrDefault((x,c.y,z)) == "wheat" and
+              current.farmSurveyBlocks.getOrDefault((x,c.y-1,z)) == "farmland":
+            inc flatWheat
+      if flatWheat >= 64:
+        for x in c.x-4..c.x+4:
+          for z in c.z-4..c.z+4:
+            let p: BlockPos = (x,c.y,z)
+            if current.farmSurveyBlocks.wornWheatSoil(c,p): expected[p] = "wheat"
     for p,crop in expected:
       if p.y != c.y or not c.inPlot(p) or crop notin ["wheat","potatoes","carrots","beetroots"]: continue
       if current.farmSurveyBlocks.getOrDefault(p) == crop: continue
@@ -228,7 +246,8 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if view.players.len > 0 or task.farmRestored >= 4 or
           current.farmSurveyBlocks.getOrDefault(p) != "" or
           substrate notin ["dirt","grass_block","farmland"] or
-          (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland") or
+          (p notin task.priorWheat and task.farmSurveyBlocks.getOrDefault(soil) != "farmland" and
+            not current.farmSurveyBlocks.wornWheatSoil(c,p)) or
           not current.farmSurveyBlocks.plantingSupport(p) or
           (substrate != "farmland" and view.findCarriedHoe() < 0) or
           view.countCarried(seedForCrop(crop)) == 0:
@@ -317,12 +336,12 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
   # The generic walker may jump on landing or while targeting a higher column.
   # On the marked bed keep feet on the soil until a real rise blocks progress.
   defer:
-    if task.farmBed.isSome and not (view.inWater or view.inLava or view.blocked or
+    if task.farmBed.isSome and not (view.inWater or view.inLava or
         view.inPowderSnow or view.iceOverhead):
       let c = task.farmBed.get()
       if abs(view.x-c.x.float64-0.5) < 5 and abs(view.z-c.z.float64-0.5) < 5 and
           abs(view.y-c.y.float64) < 1.5:
-        input.jump = false
+        if not view.blocked or task.nav.targetY <= view.y+0.75: input.jump = false
         input.sprint = false
 
   case task.farmPhase

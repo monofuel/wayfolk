@@ -297,6 +297,26 @@ block navEscapeClosedFencePen:
   doAssert action.use and walk.escapeGate.isNone and walk.openedDoors.len == 1
   doAssert walk.openedDoors[0].gateBlock == "spruce_fence_gate"
   doAssert walk.waypoints.len == 2 and walk.waypoints[1].z < 45.0
+  actor.z = 44.25
+  actor.blocked = false
+  actor.look = (-23,71,45)
+  request.reset()
+  action = ActorInput()
+  doAssert not actor.stepNav(walk, action, request)
+  let centerPitch = action.pitch
+  doAssert request.isNone and not action.use
+  for i in 0..2:
+    inc actor.tick
+    doAssert not actor.stepNav(walk, action, request)
+  doAssert request.isNone and action.pitch != centerPitch
+  actor.look = (-24,71,45)
+  doAssert not actor.stepNav(walk, action, request)
+  doAssert request.get.kind == "navClose" and not parseJson(request.get.payload){"open"}.getBool(true)
+  walk.acceptDoorReply("navClose", """{"ok":true}""")
+  request.reset()
+  doAssert not actor.stepNav(walk, action, request) and request.get.kind == "navRead"
+  walk.acceptDoorReply("navRead", """{"ok":true,"block":"spruce_fence_gate","open":false}""")
+  doAssert walk.openedDoors.len == 0 and not walk.failed
   # Never trigger navGateScan while waiting on an iron door passage/redstone trigger.
   var
     ironActor = ActorView(x: 10.5, y: 71.0, z: 5.5, tick: 200, onGround: true, blocked: true,

@@ -255,7 +255,7 @@ block lowered:
     doAssert t.farmPhase == fmTillLevel and t.farmCropPos.get() == (1,64,-3)
     t.stepFarming(hand,input,q)
     doAssert parseJson(q.get().payload)["y"].getInt == 63
-    t.handleFarmReply(hand,"interact","""{"ok":true}""")
+    t.handleFarmReply(hand,"interact","""{"ok":true,"block":"farmland"}""")
     t.stepFarming(hand,input,q)
     doAssert parseJson(q.get().payload)["y"].getInt == 64
     t.handleFarmReply(hand,"interact","""{"ok":true}""")
@@ -287,3 +287,33 @@ block crossed:
     t.handleFarmReply(nearby,"region",field)
     if known or enclosed: doAssert t.farmPhase == fmReplant and t.farmCropPos.get == (1,64,1)
     else: doAssert t.finished and t.ok
+
+block wornSoilOnEstablishedBed:
+  let gaps = [(-4,-3),(-4,0),(1,-2),(3,-1)]
+  var rows: seq[string]
+  for (x,z) in FarmRim: rows.add &"{x},70,{z},torch"
+  for x in -4..4:
+    for z in -4..4:
+      if x == 0 and z == 0:
+        rows.add "0,69,0,water"
+      elif (x,z) in gaps:
+        rows.add &"{x},69,{z},grass_block"
+      else:
+        rows.add &"{x},69,{z},farmland"
+        rows.add &"{x},70,{z},wheat"
+      rows.add &"{x},68,{z},dirt"
+  let plot = rows.join(";")
+  let equipped = ActorView(x: -3.5,y:70,z: -0.5,
+    inventory: @[InvItem(item:"stone_hoe",count:1),InvItem(item:"wheat_seeds",count:8)])
+  t = BotTask(kind:tkTendCrops,roadCenter:(0,70,0),farmChecking:true)
+  t.surveyRim(plot)
+  for (x,z) in gaps: doAssert t.farmSurveyBlocks.wornWheatSoil((0,70,0),(x,70,z))
+  doAssert not t.farmSurveyBlocks.wornWheatSoil((0,70,0),(0,70,0))
+  t.farmPhase = fmAudit
+  t.handleFarmReply(equipped,"region",plot)
+  doAssert t.farmPhase in {fmTillLevel,fmReturnCell}
+  let p = t.farmCropPos.get()
+  doAssert (p.x,p.z) in gaps
+  t.farmPhase = fmTillLevel
+  t.handleFarmReply(equipped,"interact","""{"ok":false,"block":"grass_block"}""")
+  doAssert t.finished and not t.ok

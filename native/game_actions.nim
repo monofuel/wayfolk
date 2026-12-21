@@ -1,7 +1,7 @@
 ## Typed arguments for direct LLM game actions (shared by companion, autopilot, and remote).
 
 import
-  std/[options, sequtils, strformat, strutils, tables, unicode],
+  std/[json, options, sequtils, strformat, strutils, tables, unicode],
   jsony,
   wire_fields
 
@@ -141,10 +141,12 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   if input.action == "build_design" and coordinateCount notin [0, 3]:
     raise newException(ValueError, "Supply all three build coordinates (lowest X, floor Y, lowest Z), or omit all three to let the builder choose.")
   if idle:
-    if coordinateCount > 0 and input.action notin ["walk_to", "build_design"]:
-      raise newException(ValueError, "Idle coordinates belong to walk_to or build_design.")
+    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat"]:
+      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat or build_design.")
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
+    if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
+      raise newException(ValueError, "Sail_boat needs destination X and Z.")
     if code != "" or destination != "" or input.structure.isSome or
         input.items.len > 0 or input.count.get(1) notin 1..16:
       raise newException(ValueError, "Unsupported idle action argument.")
@@ -175,3 +177,16 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if not item.shortItemId or entry.count notin 1..MaxRequestedCount:
       raise newException(ValueError, "invalid item or quantity")
     result.arguments.items.add RequestedItem(item: item, count: entry.count)
+
+proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, string],
+    itemSlots: int): GameAction =
+  ## Normalize the blueprint tool to the same survival action as player orders.
+  if tool == "build_design":
+    let args = parseJson(encoded)
+    if args.kind != JObject:
+      raise newException(ValueError, "A build_design call needs an object with a name and design.")
+    args["action"] = %"build_design"
+    return validateAction($args, offered, itemSlots, idle = true)
+  result = validateAction(encoded, offered, itemSlots, idle = true)
+  if result.choice == "build_design":
+    raise newException(ValueError, "Call the separate build_design tool for your blueprint.")

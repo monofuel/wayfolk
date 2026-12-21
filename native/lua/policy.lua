@@ -680,7 +680,10 @@ local function findUnfinishedBuild(kindFilter, cfg, tick)
       local rkey = string.format("%s/%d,%d,%d", ub.kind, ub.x, ub.y, ub.z)
       local rejKind = rejected[ub.kind] or {}
       local cd = math.max(failedUntil["resume:" .. rkey] or 0, failedUntil["resume:" .. tostring(ub.site)] or 0)
-      if not rejKind[okey] and (not tick or tick >= cd) then
+      local blocked = type(cfg) == "table" and type(cfg.blockedBuildSites) == "table" and cfg.blockedBuildSites[okey]
+      local blockedNow = tick and type(blocked) == "table" and type(blocked.untilTick) == "number"
+        and blocked.untilTick > tick and blocked.untilTick <= tick + 12000
+      if not rejKind[okey] and not blockedNow and (not tick or tick >= cd) then
         local dx, dz = ub.x - rx, ub.z - rz
         local d2 = dx * dx + dz * dz
         if not best or d2 < bestD2 then
@@ -3494,7 +3497,9 @@ function on_goal(key, choice, args, reason)
   idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 280)
   local diag = type(reason) == "string" and reason or ""
   if diag:sub(1, 8) == "timeout:" then
-    log("idle: model timeout (" .. diag:sub(9):gsub("^%s+", "") .. "); will reassess shortly")
+    log("idle: model timeout (" .. diag:sub(9):gsub("^%s+", "") .. ")")
+    local fallback, fallbackArgs = pickFallbackIdle(idleLastStock)
+    if fallback and fallback ~= "rest" then dispatchIdleChoice(fallback, fallbackArgs) end
   elseif diag:sub(1, 9) == "rejected:" then
     log("idle: model schema/arg rejected (" .. diag:sub(10):gsub("^%s+", "") .. "); will reassess shortly")
   elseif diag ~= "" then
@@ -3770,7 +3775,9 @@ function on_task_done(kind, ok, message)
       failed[building][site] = reason
       memory.set("rejected_sites", failed)
     end
-    if (not shortDesign) and isSiteBlockReason(msg) then
+    if rkey and msg:find("Unable to walk the entrance route", 1, true) then
+      recordBlockedBuildSite(cfg, ux, uy, uz, "entrance walk failed")
+    elseif (not shortDesign) and isSiteBlockReason(msg) then
       local sx, sy, sz = msg:match("around (-?%d+),(-?%d+),(-?%d+)")
       if not sx then sx, sy, sz = msg:match("at (-?%d+), ?(-?%d+), ?(-?%d+)") end
       if (not sx) and type(cfg.lastDesignSite) == "table" and (msg:find("ascii:", 1, true) or idleCurrentChoice == "build_design") then

@@ -2,10 +2,23 @@
 
 import
   std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
-  chattools, folks,
+  chattools, folks, game_actions,
   observations/[block_map, outcomes]
 
 var fixturePort: Channel[int]
+
+block separateIdleDesign:
+  let offered = {"build_design": "Build a structure", "walk_to": "Walk", "sail_boat": "Sail"}.toOrderedTable
+  let design = validateIdleAction("build_design",
+    """{"name":"shelter","x":-2,"y":64,"z":-12,"design":{"palette":[{"symbol":"S","item":"stone"}],"layers":[["SS","SS"],["S.",".S"]]}}""",
+    offered, 0)
+  doAssert design.choice == "build_design" and design.arguments.x.get() == -2
+  doAssert design.arguments.design.get().layers == @["SS/SS","S./.S"]
+  doAssert validateIdleAction("game_action", """{"action":"sail_boat","x":12,"z":-5}""", offered, 0).choice == "sail_boat"
+  try:
+    discard validateIdleAction("game_action", """{"action":"walk_to","x":1,"y":70,"z":2,"design":{}}""", offered, 0)
+    doAssert false, "walking must never swallow a blueprint"
+  except ValueError: discard
 
 proc recoveryProvider() {.thread.} =
   ## Return a map call, a truncated action response, and a complete observed move.

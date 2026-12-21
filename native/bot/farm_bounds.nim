@@ -158,6 +158,23 @@ proc enclosedWheatGap*(blocks: Table[BlockPos,string], p: BlockPos): bool =
         blocks.getOrDefault((x+dx,y-1,z+dz)) != "farmland": return false
   blocks.plantingSupport(p)
 
+proc wornWheatSoil*(blocks: Table[BlockPos,string], center, p: BlockPos): bool =
+  ## A flat, irrigated wheat bed can lose both the crop and its soil between passes.
+  ## Require every in-bed neighbor to still be planted at this grade, including at the rim.
+  let (x,y,z) = p
+  if p == center or y != center.y or not center.inPlot(p) or
+      blocks.getOrDefault(p) notin ["","air"] or
+      blocks.getOrDefault((x,y-1,z)) notin ["dirt","grass_block"] or
+      not blocks.plantingSupport(p): return false
+  var neighbors = 0
+  for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)]:
+    let q: BlockPos = (x+dx,y,z+dz)
+    if q == center or not center.inPlot(q): continue
+    if blocks.getOrDefault(q) != "wheat" or
+        blocks.getOrDefault((q.x,y-1,q.z)) != "farmland": return false
+    inc neighbors
+  neighbors >= 2
+
 proc basinPhase*(task: var BotTask, reply: string, hasDirt = false): RoadPhase =
   ## Cut just the center soil. A hole below or at either side would drain the bed.
   result = rdReviewFarm

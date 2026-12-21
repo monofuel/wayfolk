@@ -4,16 +4,18 @@ import
   std/[json, options, strformat, strutils, tables],
   ./[exact_mine, nav, types, yard]
 
-const GatePhases* = {rdGateScan..rdGateVerify}
+const GatePhases* = {rdGateScan..rdGateClosedRead}
 
 proc gateLane*(cells: Table[BlockPos,string], p: BlockPos): tuple[facing: string, stand: BlockPos] =
   ## Require an unambiguous fence line, a solid sill and a clear work position.
   template support(x,z: int): bool =
-    (let b = cells.getOrDefault((x,p.y-1,z)); ground(b) or b == "dirt_path")
+    (let b = cells.getOrDefault((x,p.y-1,z)); ground(b) or b == "dirt_path" or
+      b.endsWith("_slab") or b.endsWith("_planks"))
   if not cells.getOrDefault(p).endsWith("_fence_gate") or
       not support(p.x,p.z): return
   template fence(x,z: int): bool =
-    (let b = cells.getOrDefault((x,p.y,z)); b.endsWith("_fence") or b.endsWith("_fence_gate") or b.endsWith("_wall"))
+    (let b = cells.getOrDefault((x,p.y,z)); b.endsWith("_fence") or b.endsWith("_fence_gate") or b.endsWith("_wall") or
+      b in ["cobblestone","cobbled_deepslate","stone_bricks","deepslate_bricks"])
   let alongX = fence(p.x-1,p.z) and fence(p.x+1,p.z)
   let alongZ = fence(p.x,p.z-1) and fence(p.x,p.z+1)
   if alongX == alongZ: return
@@ -22,7 +24,7 @@ proc gateLane*(cells: Table[BlockPos,string], p: BlockPos): tuple[facing: string
       x = p.x + (if alongZ: side else: 0)
       z = p.z + (if alongX: side else: 0)
     if support(x,z) and
-        cells.getOrDefault((x,p.y,z)) in ["","air","snow"] and
+        cells.getOrDefault((x,p.y,z)) in ["","air","snow","torch","wall_torch"] and
         cells.getOrDefault((x,p.y+1,z)) in ["","air"]:
       return ((if alongX: "north" else: "west"), (x,p.y,z))
 
@@ -30,12 +32,22 @@ proc nextGate(task: var BotTask) =
   ## Advance the bounded audit after a good, inaccessible or repaired gate.
   if task.candidateIdx >= task.candidates.len:
     task.finished = true
-    task.ok = true
+    task.ok = task.targetCount == 0
     task.message = &"Gate audit checked {task.candidates.len} gates and verified {task.tidyFilled} repairs."
+    if not task.ok: task.message.add &" Could not close {task.targetCount} open gates."
     return
   task.targetPos = task.candidates[task.candidateIdx]
   inc task.candidateIdx
   task.roadPhase = rdGateNeighbors
+
+proc deferGateClose(task: var BotTask) =
+  inc task.targetCount
+  task.nextGate()
+
+proc playerAtGate(view: ActorView, p: BlockPos): bool =
+  for player in view.players:
+    if abs(player.y-p.y.float) <= 2 and dist2(player.x,player.z,p.x.float+0.5,p.z.float+0.5) < 3:
+      return true
 
 proc endGate(task: var BotTask, message: string) =
   ## Report an unfinished repair once the host or game rejects it.
@@ -86,25 +98,50 @@ proc gateReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let facing = doc{"facing"}.getStr()
     let sameAxis = (facing in ["north","south"]) == (task.placementFacing == "north")
     if not doc{"ok"}.getBool() or doc{"block"}.getStr() != task.targetItem or
-        not doc.hasKey("open") or doc{"open"}.getBool() or
-        facing notin ["north","south","east","west"] or sameAxis:
+        not doc.hasKey("open") or facing notin ["north","south","east","west"]:
       task.nextGate()
       return
-    if not view.pickupFits(task.targetItem):
+    let needsClosing = doc{"open"}.getBool() and not doc{"powered"}.getBool()
+    if not needsClosing and (sameAxis or doc{"open"}.getBool()):
+      task.nextGate()
+      return
+    if not needsClosing and not view.pickupFits(task.targetItem):
       task.endGate(&"No room to recover the rotated gate at {p}.")
       return
-    task.mineFace = facing
+    task.mineFace = if needsClosing: "" else: facing
     let stand = task.roadStart
     task.nav = initNav(stand.x.float64+0.5,stand.y.float64,stand.z.float64+0.5,0.65)
     task.roadPhase = rdGateApproach
   of rdGateConfirm:
-    if doc{"block"}.getStr() == task.targetItem and doc{"facing"}.getStr() == task.mineFace and
+    if task.mineFace == "":
+      if verifiedClosedGate(doc, task.targetItem):
+        task.nextGate()
+      elif doc{"ok"}.getBool() and doc{"block"}.getStr() == task.targetItem and
+          doc{"open"}.getBool() and not doc{"powered"}.getBool() and not view.playerAtGate(p) and
+          not view.hasAdjacentPressurePlate(p):
+        task.chopTicks = 0
+        task.roadPhase = rdGateClose
+        task.status = &"closing open fence gate at {p}"
+      else:
+        task.deferGateClose()
+    elif doc{"block"}.getStr() == task.targetItem and doc{"facing"}.getStr() == task.mineFace and
         doc.hasKey("open") and not doc{"open"}.getBool():
       task.chopTicks = 0
       task.mineAttempted = false
       task.roadPhase = rdGateMine
     else:
       task.nextGate()
+  of rdGateClose:
+    if verifiedClosedGate(doc, task.targetItem):
+      task.roadPhase = rdGateClosedRead
+    else:
+      task.deferGateClose()
+  of rdGateClosedRead:
+    if verifiedClosedGate(doc, task.targetItem):
+      inc task.tidyFilled
+      task.nextGate()
+    else:
+      task.deferGateClose()
   of rdGateMine:
     if doc{"block"}.getStr() == "air" and task.mineAttempted:
       task.status = &"recovering the gate removed at {p}"
@@ -138,7 +175,7 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
     query = some(BotQueryReq(kind:"findBlocks",payload:pattern,radius:40))
   of rdGateNeighbors:
     query = some(BotQueryReq(kind:"region",payload: &"{p.x-1},{p.y-1},{p.z-1},{p.x+1},{p.y+1},{p.z+1}"))
-  of rdGateRead, rdGateConfirm, rdGateVerify: query = some(task.inspectTarget())
+  of rdGateRead, rdGateConfirm, rdGateVerify, rdGateClosedRead: query = some(task.inspectTarget())
   of rdGateApproach:
     if stepNav(view,task.nav,input,query) and nearby:
       for player in view.players:
@@ -147,7 +184,15 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
           return
       task.roadPhase = rdGateConfirm
     elif task.nav.failed:
-      task.nextGate()
+      if task.mineFace == "": task.deferGateClose()
+      else: task.nextGate()
+  of rdGateClose:
+    if not nearby or view.playerAtGate(p) or view.hasAdjacentPressurePlate(p) or task.chopTicks >= 20:
+      task.deferGateClose()
+    elif view.aimToCloseGate(p, task.targetItem, task.chopTicks, input):
+      query = some(BotQueryReq(kind:"interact",payload:closeGateRequest(p,task.targetItem)))
+    else:
+      inc task.chopTicks
   of rdGateMine:
     for player in view.players:
       if dist2(player.x,player.z,p.x.float64+0.5,p.z.float64+0.5) < 5.0:

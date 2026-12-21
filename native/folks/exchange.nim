@@ -106,10 +106,23 @@ proc designArgumentSchema(): ArgumentSchema =
       "One array of horizontal Z rows per Y level, bottom up (1-8 layers). Use '.' or space for air and only declared palette symbols. For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
     ["palette", "layers"])
 
+proc idleBuildTool(): FunctionTool =
+  ## A blueprint has its own required schema; walking and chores never take layers.
+  functionTool("build_design",
+    "Start one original survival structure. Use a surveyed plot or omit all coordinates to let the builder choose.",
+    [("name", stringArgument("Short lowercase design name.")),
+     ("design", designArgumentSchema()),
+     ("x", integerArgument(-30_000_000, 30_000_000, "Lowest X of the surveyed footprint.")),
+     ("y", integerArgument(-64, 319, "Floor Y, normally air immediately above solid ground.")),
+     ("z", integerArgument(-30_000_000, 30_000_000, "Lowest Z of the surveyed footprint.")),
+     ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength)))],
+    ["name", "design"])
+
 proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle: bool): FunctionTool =
   ## Advertise only actions the current game adapter can execute.
   var names, descriptions: seq[string]
   for name, description in actions:
+    if idle and name == "build_design": continue
     names.add name
     descriptions.add name & ": " & description
   if idle:
@@ -118,15 +131,14 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
         description: some("Optional short note for next turn: goal and how you will verify it."))),
       ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
-        description: some("Minecraft output item ID for crafting or smelting, resource for gathering, animal species, or lowercase build_design name."))),
+        description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species."))),
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
       ("count", integerArgument(1, 16))]
-    if "build_design" in actions:
-      fields.add ("design", designArgumentSchema())
-    if "walk_to" in actions or "build_design" in actions or "sail_boat" in actions:
-      fields.add [("x", integerArgument(-30_000_000, 30_000_000, "Walk foot X or lowest X of the surveyed build footprint.")),
-        ("y", integerArgument(-64, 319, "Walk foot Y or first blueprint layer, normally the air immediately above the ground (grass at Y=63 means floor Y=64).")),
-        ("z", integerArgument(-30_000_000, 30_000_000, "Walk foot Z or lowest Z of the surveyed build footprint. Keep its sign."))]
+    if "walk_to" in actions or "sail_boat" in actions:
+      fields.add [("x", integerArgument(-30_000_000, 30_000_000, "Destination X.")),
+        ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z. Keep its sign."))]
+    if "walk_to" in actions:
+      fields.add ("y", integerArgument(-64, 319, "Walk foot Y on supported ground. Omit for sailing."))
     return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "),
       fields, ["action"])
   let output = objectArgument([
@@ -237,8 +249,12 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
-  if not recovery and agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots, idle)
-  if idle: tools.add chattools.blockMapDefinition()
+  if not recovery and agentActions.len > 0 and
+      (not idle or agentActions.len > 1 or "build_design" notin agentActions):
+    tools.add gameActionTool(agentActions, job.actionSlots, idle)
+  if idle:
+    if "build_design" in agentActions: tools.add idleBuildTool()
+    tools.add chattools.blockMapDefinition()
   if not (idle or recovery) and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
@@ -258,7 +274,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Choose one useful, creative step. For a new structure, use clear_plots from your local map or call inspect_block_map with {\"radius\":5,\"vertical\":3} in a separate round. For a distant plot, walk closer first. Call game_action to act. For walk_to choose a supported foot coordinate. For build_design use the plot's origin [x,y,z] and fit within its side and layers, or omit x/y/z for automatic selection. Put your floor in air immediately above solid ground. Use only declared palette letters or dots. Leave headroom, a roof at least three blocks above the floor, and light."
+      "Choose one useful, creative step. Use game_action for ordinary skills. For a new structure use the separate build_design tool if offered. Choose a clear plot from inspect_block_map (radius 5, vertical 3), or omit x/y/z for automatic selection. Walk closer to distant plots first. Put the floor above solid ground and include headroom and light."
       elif recovery:
         "You are a stranded Minecraft bot. Choose one safe survival action through game_action. If needed, inspect the local terrain once with radius 5 and vertical 3. Then choose a supported observed landing or request help. Keep exact coordinate signs and do not dig into water, lava, signed stairs, or player structures."
       else: ChatPrompt)]))
@@ -316,7 +332,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       body.max_output_tokens = some(min(RecoveryDecisionTokens, cfg.model.outputTokens(RecoveryDecisionTokens)))
       if reasoning == "":
         body.reasoning = some(fromJson(toJson(ModelReasoning(effort: "low")), JsonNode))
-    if (idle and round == rounds - 1) or (recovery and (answered or round == rounds - 1)):
+    if idle and round == rounds - 1:
+      body.tools = some(tools.filterIt(it.name in ["game_action","build_design"]))
+    if recovery and (answered or round == rounds - 1):
       body.tools = some(tools.filterIt(it.name == "game_action"))
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
       body.tools = none(seq[FunctionTool])
@@ -480,6 +498,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
     for call in toolCalls:
+      let isGameAction = call.name == "game_action" or (idle and call.name == "build_design")
       let wire = ConversationItem(`type`: "function_call", name: some(call.name),
         call_id: some(call.callId), arguments: some(call.arguments))
       body.input.get().add wire
@@ -498,16 +517,17 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           observation = failedRead("chat tool call limit reached", none(bool))
           allGameActions = false
         elif not body.tools.get(@[]).anyIt(it.name == call.name):
-          observation = failedRead((if idle: "This tool was not offered. Call game_action and enter the skill in its action field."
+          observation = failedRead((if idle: "This tool was not offered. Call game_action for a skill or build_design for a new blueprint when offered."
             else: "this tool was not offered"), none(bool))
           allGameActions = false
-        elif call.name=="game_action" and agentActions.len > 0:
+        elif isGameAction and agentActions.len > 0:
           if gameActionsCount >= 4:
             observation = failedRead("too many game actions in one turn (max 4)", none(bool))
             allActionsOk = false
           else:
             inc gameActionsCount
-            let action = validateAction(call.arguments, agentActions, job.actionSlots, idle)
+            let action = if idle: validateIdleAction(call.name, call.arguments, agentActions, job.actionSlots)
+              else: validateAction(call.arguments, agentActions, job.actionSlots)
             if recovery: checkRecoveryCoordinates(action)
             if action.choice == "run_lua": allGameActions = false # Answer from the returned observation.
             if job.captureAction:
@@ -541,11 +561,11 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             exchangeDeadline=(if timedTurn: deadline.ticks else: 0), recipient=job.recipient)
       except CatchableError as error:
         allActionsOk = false
-        lastRejectReason = if call.name == "game_action": error.msg else: call.name & ": " & error.msg
+        lastRejectReason = if isGameAction: error.msg else: call.name & ": " & error.msg
         observation = failedRead(error.msg)
       let failMsg = observation.failureReason()
       if failMsg.len > 0:
-        lastRejectReason = if call.name == "game_action": failMsg else: call.name & ": " & failMsg
+        lastRejectReason = if isGameAction: failMsg else: call.name & ": " & failMsg
       let encoded =
         if reference.isSome: toJson(reference.get())
         elif memoryReply.isSome: toJson(memoryReply.get())
@@ -563,7 +583,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         elif actionReply.isSome: actionReply.get().ok
         else: observation.usable()
       if usable: answered=true
-      if call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
+      if not isGameAction and call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact"]:
         worldAttempted=true
         if usable: worldAnswered=true
       let display = if reference.isSome or memoryReply.isSome or actionReply.isSome: encoded else: parseJson(encoded).pretty

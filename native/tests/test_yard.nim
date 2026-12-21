@@ -16,6 +16,35 @@ block rotatedGateLane:
   layout[(5,71,4)] = "spruce_fence"
   doAssert layout.gateLane(p).facing == ""
 
+block closeOpenGateDuringPatrol:
+  let gate = (-29,72,29)
+  var task = BotTask(roadPhase:rdGateNeighbors,targetPos:gate)
+  var actor = ActorView(x: -29.5,y:72,z:29.5,onGround:true)
+  let endLeaf = "-29,72,29,spruce_fence_gate;-29,71,29,grass_block;" &
+    "-29,72,28,cobbled_deepslate;-29,72,30,spruce_fence_gate;-30,71,29,grass_block"
+  let open = """{"ok":true,"block":"spruce_fence_gate","facing":"east","open":true,"powered":false}"""
+  let closed = """{"ok":true,"block":"spruce_fence_gate","facing":"east","open":false}"""
+  task.gateReply(actor,"region",endLeaf)
+  doAssert task.roadPhase == rdGateRead
+  task.gateReply(actor,"inspect",open)
+  doAssert task.roadPhase == rdGateApproach and task.mineFace == ""
+  task.roadPhase = rdGateConfirm
+  task.gateReply(actor,"inspect",open)
+  var input: ActorInput
+  var req: Option[BotQueryReq]
+  actor.hasLook = true
+  actor.look = (-29,72,30)
+  actor.lookBlock = "spruce_fence_gate"
+  task.stepGateAudit(actor,input,req)
+  doAssert req.isNone and task.roadPhase == rdGateClose
+  actor.look = gate
+  task.stepGateAudit(actor,input,req)
+  doAssert req.get.kind == "interact" and "\"open\":false" in req.get.payload
+  task.gateReply(actor,"interact",closed)
+  doAssert task.roadPhase == rdGateClosedRead and not task.finished
+  task.gateReply(actor,"inspect",closed)
+  doAssert task.finished and task.ok and task.tidyFilled == 1
+
 block hatchAboveBlindShaft:
   var t = BotTask(tidyCenter:(0,71,0),tidyRadius:6)
   for x in -1..1:

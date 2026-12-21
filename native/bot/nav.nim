@@ -103,6 +103,25 @@ proc requestCloseDoor*(view: ActorView, pos: BlockPos, input: var ActorInput,
   outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
   true
 
+proc aimToCloseGate*(view: ActorView, p: BlockPos, name: string, attempt: int,
+    input: var ActorInput): bool =
+  ## An open leaf may be seen from a corner of its outline, or above a sill.
+  ## Wait for the host's latest ray before handing the hit to the survival bridge.
+  const faces = [(0.50,0.50,0.50), (0.50,0.78,0.50), (0.35,0.66,0.50),
+    (0.65,0.66,0.50), (0.50,0.66,0.35), (0.50,0.66,0.65)]
+  let (x,y,z) = faces[min(faces.high, attempt div 3)]
+  if view.hasLook and view.look == p and view.lookBlock == name:
+    input.yaw = view.yaw
+    input.pitch = view.pitch
+    return true
+  aimAt(view, p.x.float+x, p.y.float+y, p.z.float+z, input)
+
+proc closeGateRequest*(p: BlockPos, name: string): string =
+  $(%*{"action": "setGate", "x": p.x, "y": p.y, "z": p.z, "block": name, "open": false})
+
+proc verifiedClosedGate*(doc: JsonNode, name: string): bool =
+  doc{"ok"}.getBool() and doc{"block"}.getStr() == name and not doc{"open"}.getBool(true)
+
 proc verifiedClosed(doc: JsonNode): bool =
   ## Require a closed wooden door in the post-interaction block state.
   let name = doc{"block"}.getStr()
@@ -227,8 +246,7 @@ proc acceptDoorReply*(nav: var NavState, kind, reply: string) =
       nav.openedDoors[i].aimIdx = 1
       return
     let closed = if door.gateBlock == "": verifiedClosed(doc)
-                 else: doc{"ok"}.getBool and doc{"block"}.getStr == door.gateBlock and
-                   not doc{"open"}.getBool(true)
+                 else: verifiedClosedGate(doc, door.gateBlock)
     if kind != "navRead" or not closed:
       nav.failed = true
       nav.failReason = "Could not verify the door closed behind me."
@@ -273,7 +291,9 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
           vz1 = view.z - doorCz
         let clear = if door.woodenDoor: max(abs(vx1), abs(vz1)) >= 0.80
           else: dDoor >= DoorCloseMinDist
-        (vx0 * vx1 + vz0 * vz1) < -0.5 and clear and dDoor <= DoorCloseMaxDist
+        let crossed = vx0 * vx1 + vz0 * vz1
+        let threshold = if door.gateBlock.len > 0: -0.45 * hypot(vx0,vz0) else: -0.5
+        crossed < threshold and clear and dDoor <= DoorCloseMaxDist
     if ready and idx < 0:
       idx = i
     inc i
@@ -292,8 +312,9 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
     door.closingTicks = 0
 
   inc door.closingTicks
-  let offsetCount = if door.isTrapdoor: TrapdoorAimOffsets.len else: DoorCloseAimOffsets.len
-  if door.closingTicks > offsetCount * 2 + 2 or dDoor > DoorCloseMaxDist:
+  let aimLimit = if door.gateBlock.len > 0: 20
+    elif door.isTrapdoor: TrapdoorAimOffsets.len * 2 + 2 else: DoorCloseAimOffsets.len * 2 + 2
+  if door.closingTicks > aimLimit or dDoor > DoorCloseMaxDist:
     if door.gateBlock != "":
       nav.failed = true
       nav.failReason = "Could not reach the gate to close it."
@@ -314,22 +335,18 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
       nav.openedDoors[idx] = door
       aimAt(view,doorCx,p.y.float64+0.5,doorCz,input)
       return true
-    var request = %*{"x": p.x, "y": p.y, "z": p.z}
+    var request = $(%*{"x": p.x, "y": p.y, "z": p.z})
     if door.aimIdx == 0:
       if door.gateBlock == "":
-        request["action"] = %"closeDoor"
+        request = $(%*{"x": p.x, "y": p.y, "z": p.z, "action": "closeDoor"})
       else:
-        # setGate uses the actual ray hit. Never toggle the neighboring leaf.
-        aimAt(view,doorCx,p.y.float64+0.5,doorCz,input)
-        if not view.hasLook or view.look != p or view.lookBlock != door.gateBlock:
+        if not view.aimToCloseGate(p, door.gateBlock, door.closingTicks-1, input):
           nav.openedDoors[idx] = door
           return true
-        request["action"] = %"setGate"
-        request["block"] = %door.gateBlock
-        request["open"] = %false
+        request = closeGateRequest(p, door.gateBlock)
     nav.openedDoors[idx] = door
     outQuery = some(BotQueryReq(kind: (if door.aimIdx == 0: "navClose" else: "navRead"),
-      payload: $request))
+      payload: request))
     return true
   let lockedOn = view.hasLook and
     view.look.x == door.pos.x and
@@ -379,7 +396,9 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         cz = door.pos.z.float64 + 0.5
         dx = nav.targetX - cx
         dz = nav.targetZ - cz
-      if (door.startX-cx)*dx + (door.startZ-cz)*dz < -0.5 and
+      let gate = door.gateBlock.len > 0
+      let threshold = if gate: -0.45 * hypot(door.startX-cx,door.startZ-cz) else: -0.5
+      if (door.startX-cx)*dx + (door.startZ-cz)*dz < threshold and
           max(abs(dx),abs(dz)) >= 0.9 and
           max(abs(view.x-cx),abs(view.z-cz)) < 0.80:
         crossing = true
@@ -754,7 +773,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         input.strafe = 0.0'f32
         nav.waypoints.setLen(0)
   elif aligningDoor or (view.nearBedSoil and not view.inLava and
-      (not view.blocked or ty <= view.y+0.4)):
+      (not view.blocked or ty <= view.y+0.75)):
     input.jump = false
   elif not cliffAhead and not (view.hasLook and isIronPassage(view.lookBlock)) and
       (ty > view.y + 0.6 or view.blocked or (nav.stuckTicks > 8 and (view.tick mod 6) == 0)) and view.onGround:
