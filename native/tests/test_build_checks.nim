@@ -237,6 +237,24 @@ block exactPlacementAndResumedFooting:
   build.handleBuildReply(ActorView(nonOverworld: true), "interact", """{"ok":true,"block":"cobblestone"}""")
   doAssert build.placeIdx == 1
 
+block resumedAdditiveSupplies:
+  let origin: BlockPos = (-35, 64, -354)
+  let missing = BlueprintCell(item: "cobblestone")
+  let support = BlueprintCell(dy: -1, item: "dirt")
+  let landing = BlueprintCell(dx: 1, dz: 2, item: "oak_planks")
+  let actor = ActorView(inventory: @[InvItem(item: "cobblestone", count: 1)])
+  let snapshot = "-35,63,-354,grass_block;-34,64,-352,oak_planks"
+  let resumed = BotTask(kind: tkBuild, buildPhase: bsSurveySite, buildAdditive: true,
+    origin: origin, buildPlan: @[support, landing, missing],
+    blueprint: Blueprint(width: 1, height: 1, depth: 3, cells: @[missing]))
+  var ready = resumed
+  ready.handleBuildReply(actor, "region", snapshot)
+  doAssert not ready.finished and ready.buildPhase == bsPlaceWalk
+  doAssert ready.blueprint.cells == @[missing]
+  var obstructed = resumed
+  obstructed.handleBuildReply(actor, "region", snapshot & ";-35,64,-354,chest")
+  doAssert obstructed.finished and "Existing chest" in obstructed.message
+
 block portalExit:
   var frame: seq[string]
   let portal = netherPortalBlueprint()

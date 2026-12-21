@@ -146,7 +146,7 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     for cell in task.blueprint.cells:
       if cell.item == item:
         let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
-        if existing.getOrDefault(p) == item: inc alreadyPlaced
+        if cell.matchesBuildCell(existing.getOrDefault(p)): inc alreadyPlaced
     let needNow = req - alreadyPlaced
     let haveNow = view.countCarried(item)
     if needNow > 0 and haveNow < needNow:
