@@ -3,9 +3,9 @@
 
 import
   std/[json, options, sequtils, strutils, tables],
-  chattools, game_actions, observations,
+  chattools, game_actions, lua53, observations,
   bot/types,
-  observations/[arguments, block_map, outcomes]
+  observations/[arguments, block_map, outcomes, settlement_brief]
 
 block botInAirAndPreservedBlock:
   # When standing in air, @ marks the bot and legend includes "@ bot in air".
@@ -153,4 +153,129 @@ block companionToolsAndChatBuildDesign:
   doAssert tower.choice == "build_design" and tower.arguments.name == "lantern_tower"
   doAssert tower.arguments.design.isSome and tower.arguments.design.get().layers.len == 8
 
-echo "PASS block_map (#136 stacked Y-level ASCII cube, region omitted-air, bounds, chat build_design)"
+block settlementBriefAndCreativeAgency:
+  # Verify architectural palette ranks real buildable blocks and ignores non-building items.
+  let carried = @[
+    InvItem(item: "oak_stairs", count: 16, slot: 0),
+    InvItem(item: "rotten_flesh", count: 64, slot: 1),
+    InvItem(item: "torch", count: 32, slot: 2)
+  ]
+  let stock = {
+    "stone_bricks": 140,
+    "spruce_planks": 96,
+    "copper_block": 18,
+    "glass": 24,
+    "wheat_seeds": 200,
+    "oak_stairs": 8
+  }.toTable
+  let landmarks = %*[
+    {"kind": "watchtower", "x": 12, "y": 71, "z": -6},
+    {"kind": "ascii:river_gazebo", "x": -18, "y": 64, "z": 22}
+  ]
+  let brief = formatSettlementBrief(carried, stock, landmarks)
+  doAssert "stone_bricks=140" in brief and "spruce_planks=96" in brief
+  doAssert "oak_stairs=24" in brief and "glass=24" in brief and "copper_block=18" in brief
+  doAssert "rotten_flesh" notin brief and "wheat_seeds" notin brief
+  doAssert "watchtower@(12,71,-6)" in brief and "ascii:river_gazebo@(-18,64,22)" in brief
+
+  # Verify policy.lua daytime idle agency:
+  # 1) Exploring 18 blocks from home with dirt & zero defects is NOT yanked back by yard_walk.
+  # 2) Daytime idle offers build_design + walk_to WITHOUT offering rest.
+  # 3) Wider walk_to (15 blocks away, outside local 9x5x9 grid) dispatches bot.goto_pos.
+  # 4) Completed build_design verifies the goal and records a landmark.
+  let L = newstate()
+  doAssert L != nil
+  defer: L.close()
+  L.openlibs()
+  let policySource = readFile("native/lua/policy.lua")
+  let harness = """
+    local store = {}
+    memory = {
+      get = function(k) return store[k] end,
+      set = function(k, v) store[k] = v end
+    }
+    tick = 5000
+    me = {
+      name = "Wayfarer", displayName = "Wayfarer",
+      x = 18.5, y = 71.0, z = 0.5, onGround = true, inWater = false,
+      canSleepNow = false, nonOverworld = false, threatPresent = false,
+      inLava = false, headInWater = false, hasShieldOffhand = true
+    }
+    players = {}
+    inventory = {}
+    blocks = {
+      world_name = function(x, y, z) return nil end
+    }
+    _captured = { gotoCalls = {}, buildAsciiCalls = {}, offered = nil, context = nil }
+    bot = {
+      task = function() return { active = false, kind = "tkNone", status = "idle" } end,
+      queued = function() return {} end,
+      count = function(item)
+        if item == "dirt" then return 16
+        elseif item == "cobblestone" then return 64
+        elseif item == "torch" then return 16
+        elseif item == "diamond_pickaxe" then return 1
+        elseif item == "diamond_sword" then return 1
+        else return 0 end
+      end,
+      goto_pos = function(x, y, z, r) _captured.gotoCalls[#_captured.gotoCalls+1] = {x=x,y=y,z=z,r=r} end,
+      build_ascii = function(name, pal, layers, a, b, c, d)
+        _captured.buildAsciiCalls[#_captured.buildAsciiCalls+1] = {name=name, a=a, b=b, c=c, d=d}
+        return true, ""
+      end,
+      stop = function() end
+    }
+    query = { survival = function() end, craftIngredients = function() end }
+    say = function() end
+    log = function() end
+    agentPending = function() return false end
+    settlementBrief = function() return "Build palette ready: stone_bricks=140, oak_stairs=24." end
+    pilotGoal = function(key, goal, ctx, offered)
+      _captured.offered = offered
+      _captured.context = ctx
+      return true
+    end
+  """
+  let harnessErr = L.load(harness, "harness")
+  doAssert harnessErr == "", "harness load failed: " & harnessErr
+  let checks = """
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
+      home = { x = 0, y = 71, z = 0 }, lastRun = {}, failedUntil = {}, history = {} })
+    memory.set("base_defects", { count = 0, byKind = {}, summary = "" })
+    startIdleDecision({ cobblestone = 200, stone_bricks = 140, spruce_planks = 96, torch = 32 })
+    assert(#_captured.gotoCalls == 0, "defect-free exploration 18 blocks from home must NOT be yanked back by yard_walk")
+    assert(_captured.offered ~= nil, "pilotGoal should have been called during daytime exploration")
+    assert(_captured.offered.build_design ~= nil, "build_design must be offered within 64 blocks of home")
+    assert(_captured.offered.walk_to ~= nil, "walk_to must be offered for exploration")
+    assert(_captured.offered.rest == nil, "rest must NOT be offered during safe daytime when creative/exploration skills exist")
+    assert(_captured.context:find("Build palette ready: stone_bricks=140", 1, true), "settlementBrief must appear in idle context")
+
+    -- Wider walk_to (15 blocks away, outside local 9x5x9 snapshot) must dispatch bot.goto_pos!
+    on_goal(idleDecisionKey, "walk_to", { x = 33, y = 71, z = 0 })
+    assert(#_captured.gotoCalls == 1 and _captured.gotoCalls[1].x == 33.5, "wider walk_to must dispatch bot.goto_pos")
+
+    -- Explicit-coord build_design in companion chat must pass additive=true as 7th arg!
+    on_agent_action("turn-1", "build_design", {
+      name = "river_arch", x = 22, y = 71, z = 4,
+      design = { palette = { S = "stone_bricks" }, layers = { "SSS" } }
+    })
+    assert(#_captured.buildAsciiCalls == 1 and _captured.buildAsciiCalls[1].d == true,
+      "chat build_design with coords must pass additive=true to preserve existing structures")
+
+    -- Completed idle build_design must verify goal and save landmark!
+    idleTaskActive = true
+    idleCurrentChoice = "build_design"
+    local cfg = memory.get("idle")
+    cfg.goalId = "goal:river_arch"
+    cfg.projectAction = "build_design"
+    cfg.goalVerified = false
+    memory.set("idle", cfg)
+    on_task_done("tkBuild", true, "Finished building the ascii:river_arch at 22, 71, 4.")
+    assert(memory.get("idle").goalVerified == true, "completed build_design must mark goalVerified=true")
+    local lms = memory.get("built_landmarks") or {}
+    assert(#lms >= 1 and lms[#lms].kind == "ascii:river_arch", "completed build_design must be saved to built_landmarks")
+  """
+  let checkErr = L.load(policySource & "\n" & checks, "policy_creative_checks")
+  doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
+
+echo "PASS block_map (#136 stacked Y-level ASCII cube, region omitted-air, bounds, chat build_design, #128 agency)"

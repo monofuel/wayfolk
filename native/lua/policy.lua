@@ -1073,7 +1073,12 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: waiting for supplies for ascii:" .. design)
       return false
     end
-    local ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, true)
+    local ok, reason
+    if args.x and args.y and args.z then
+      ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, args.x, args.y, args.z, true)
+    else
+      ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, true)
+    end
     if not ok then
       cfg.lastFailure = reason
       saveIdleCfg(cfg)
@@ -1648,12 +1653,12 @@ local function startIdleDecision(stock)
   idleLastStock = stock or {}
   local cfg = getIdleCfg()
   if leaveLadder(cfg) then return end
-  -- An empty hall survey says nothing about the yard. Return to the home
-  -- approach once, then survey from the new bank before asking for a project.
   local home = cfg.home
-  local nearHome = home and home.x and home.z and (me.x-home.x)^2 + (me.z-home.z)^2 <= 32^2
-  if home and home.x and home.y and home.z and me.onGround and not me.inWater and
-      bot.count("dirt") > 0 and math.abs(me.y-home.y) <= 4 and
+  local nearHome = home and home.x and home.z and (me.x-home.x)^2 + (me.z-home.z)^2 <= 64^2
+  -- Only pull back toward home automatically when active base/yard defects need attention;
+  -- otherwise let the bot freely explore clearings, rivers, and hills up to 64 blocks out.
+  if (getBaseDefectsState().count or 0) > 0 and home and home.x and home.y and home.z and
+      me.onGround and not me.inWater and bot.count("dirt") > 0 and math.abs(me.y-home.y) <= 4 and
       (me.x-home.x)^2 + (me.z-home.z)^2 > 100 and
       (not me.canSleepNow or worldDifficulty == "peaceful") and
       tick - (cfg.lastRun.yard_walk or -3600) >= 3600 then
@@ -1810,6 +1815,12 @@ local function startIdleDecision(stock)
     idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
     completedList, tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true), goalStepsText, goalStatusNote,
     cfg.project or "none", cfg.projectResult or "unverified")
+  if type(settlementBrief) == "function" then
+    local brief = settlementBrief(idleLastStock)
+    if type(brief) == "string" and brief ~= "" then
+      context = context .. " " .. brief
+    end
+  end
   if home and home.x and home.y and home.z then
     context = context .. string.format(" Settlement home is (%d,%d,%d).", math.floor(home.x), math.floor(home.y), math.floor(home.z))
     if not nearHome then context = context .. " Work toward home before starting construction or resource trips." end
@@ -1898,7 +1909,9 @@ local function startIdleDecision(stock)
       end
     end
   end
-  if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
+  -- Only offer rest when no productive skill is available or nighttime safety applies;
+  -- never tempt an active daytime model into sitting idle when exploration/building is ready.
+  if offeredNonRest == 0 or (isNight and worldDifficulty ~= "peaceful") then
     offered.rest = IDLE_ACTIONS.rest
   end
   -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
@@ -2364,7 +2377,7 @@ function on_agent_action(turnKey, choice, args)
     else
       local ok, reason
       if args.x and args.y and args.z then
-        ok, reason = bot.build_ascii(designName, args.design.palette, args.design.layers, args.x, args.y, args.z)
+        ok, reason = bot.build_ascii(designName, args.design.palette, args.design.layers, args.x, args.y, args.z, true)
       else
         ok, reason = bot.build_ascii(designName, args.design.palette, args.design.layers, true)
       end
@@ -3042,6 +3055,7 @@ local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedCho
   if not ok or unchanged then return false end
   if not goalId or goalId == "" then return false end
   if kind == "tkSmelt" or finishedChoice == "rest" then return false end
+  if finishedChoice == "build_design" and kind == "tkBuild" then return true end
   local msg = tostring(message or "")
   local lowMsg = msg:lower()
   if goalId:sub(1, 6) == "build:" then
@@ -3601,6 +3615,10 @@ function on_task_done(kind, ok, message)
         end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
+        if ok and finishedChoice == "build_design" then
+          local builtName = tostring(message or ""):match("building the ([%w_:]+)") or "ascii:custom"
+          saveLandmark({ name = builtName, kind = builtName, x = math.floor(me.x or 0), y = math.floor(me.y or 64), z = math.floor(me.z or 0), at = tick })
+        end
       end
       if cfg.projectAction == finishedChoice then
         cfg.projectResult, cfg.projectAction = cfg.lastWork, nil

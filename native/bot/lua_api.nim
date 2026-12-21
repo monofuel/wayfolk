@@ -193,7 +193,8 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
   let oz = if L.gettop() >= 6 and L.kind(6) == TNUMBER: some(L.toInt(6).int) else: none(int)
   let anchor = if ox.isNone and L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  let additive = L.gettop() >= 4 and L.kind(4) == TBOOLEAN and L.toBool(4)
+  let additive = (L.gettop() >= 4 and L.kind(4) == TBOOLEAN and L.toBool(4)) or
+    (L.gettop() >= 7 and L.kind(7) == TBOOLEAN and L.toBool(7))
   var blueprint = parsed.bp
   if additive:
     try: blueprint = blueprint.prepareAuthoredBlueprint()

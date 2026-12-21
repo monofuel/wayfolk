@@ -8,6 +8,8 @@ import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -158,6 +160,129 @@ public final class WayfolkBlockMapTests {
             if (ticks[0] >= 150) {
                 Folks.despawn(server, name);
                 helper.fail("Timed out waiting for wide inspect_block_map region result");
+            }
+        });
+    }
+
+    /**
+     * #136 + #128: End-to-end co-op flow: inspect terrain with `inspect_block_map`
+     * (wide region query), then execute an original player-requested `build_design`
+     * via `on_agent_action` on clear ground beside an existing oak cabin & chest.
+     * Verifies the original structure is built in survival and the existing cabin/chest
+     * remain 100% untouched.
+     */
+    @GameTest(template = "empty16", batch = "design_coop_128", timeoutTicks = 900)
+    public static void inspectMapThenBuildOriginalDesignSafely(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        int ox = origin.getX();
+        int gy = origin.getY();
+        int oz = origin.getZ();
+
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                level.setBlock(new BlockPos(ox + dx, gy - 1, oz + dz), Blocks.DIRT.defaultBlockState(), 2);
+                level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+                for (int dy = 1; dy <= 6; dy++) {
+                    level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.AIR.defaultBlockState(), 2);
+                }
+            }
+        }
+        // Existing player oak cabin at dx=1..3, dz=1..3 with protected chest inside.
+        for (int dx = 1; dx <= 3; dx++) {
+            for (int dz = 1; dz <= 3; dz++) {
+                level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+                level.setBlock(new BlockPos(ox + dx, gy + 3, oz + dz), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+                if (dx == 1 || dx == 3 || dz == 1 || dz == 3) {
+                    if (dx == 3 && dz == 2) continue;
+                    level.setBlock(new BlockPos(ox + dx, gy + 1, oz + dz), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+                    level.setBlock(new BlockPos(ox + dx, gy + 2, oz + dz), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+                }
+            }
+        }
+        BlockPos playerChest = new BlockPos(ox + 2, gy + 1, oz + 2);
+        level.setBlock(playerChest, Blocks.CHEST.defaultBlockState(), 3);
+
+        String name = "Design128Folk";
+        var server = level.getServer();
+        Folks.despawn(server, name);
+        if (!Folks.spawn(server, name)) {
+            helper.fail("failed to spawn " + name);
+            return;
+        }
+        FolkPlayer folk = Folks.get(name);
+        if (folk == null) {
+            helper.fail("missing " + name);
+            return;
+        }
+        folk.getInventory().clearContent();
+        folk.getInventory().add(new ItemStack(Items.STONE_BRICKS, 48));
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_PLANKS, 32));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 8));
+        folk.teleportTo(level, ox + 6.5, gy + 1.0, oz + 6.5, 0f, 0f);
+
+        final long[] scanToken = {0L};
+        final boolean[] startedBuild = {false};
+        final int[] ticks = {0};
+
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            if (ticks[0] == 5) {
+                dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "memory.set('idle', { enabled = false })");
+                String args = String.format(
+                    "{\"x1\":%d,\"y1\":%d,\"z1\":%d,\"x2\":%d,\"y2\":%d,\"z2\":%d}",
+                    ox, gy, oz, ox + 10, gy + 4, oz + 10
+                );
+                scanToken[0] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_block_map", args);
+            } else if (!startedBuild[0] && scanToken[0] != 0L) {
+                String res = dev.monofuel.wayfolk.nim.Wayfolk.devInspectResult(scanToken[0]);
+                if (res != null && !res.isEmpty()) {
+                    JsonObject doc = JsonParser.parseString(res).getAsJsonObject();
+                    String map = doc.has("map") ? doc.get("map").getAsString() : "";
+                    if (!doc.get("ok").getAsBoolean() || !map.contains("oak_planks") || !map.contains("chest")) {
+                        Folks.despawn(server, name);
+                        helper.fail("Expected oak_planks & chest in surveyed map: " + res);
+                        return;
+                    }
+                    startedBuild[0] = true;
+                    // Dispatch original build_design through ordinary co-op chat action path (no explicit coords -> auto clear additive plot).
+                    String lua = "on_agent_action('turn-pavilion', 'build_design', {"
+                        + " name = 'stone_shrine',"
+                        + " design = {"
+                        + "   palette = { S = 'stone_bricks', P = 'spruce_planks', T = 'torch' },"
+                        + "   layers = { 'SSS\\nSSS\\nSSS', 'S.S\\n.T.\\nS.S', 'S.S\\n...\\nS.S', 'PPP\\nPPP\\nPPP' }"
+                        + " }"
+                        + "})";
+                    dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, lua);
+                }
+            } else if (startedBuild[0]) {
+                int placedBricks = 0;
+                int placedRoof = 0;
+                for (int dx = 0; dx < 12; dx++) {
+                    for (int dz = 0; dz < 12; dz++) {
+                        if (dx >= 1 && dx <= 3 && dz >= 1 && dz <= 3) continue;
+                        for (int dy = 1; dy <= 5; dy++) {
+                            var bs = level.getBlockState(new BlockPos(ox + dx, gy + dy, oz + dz));
+                            if (bs.is(Blocks.STONE_BRICKS)) placedBricks++;
+                            if (bs.is(Blocks.SPRUCE_PLANKS)) placedRoof++;
+                        }
+                    }
+                }
+                boolean cabinIntact = level.getBlockState(playerChest).is(Blocks.CHEST)
+                    && level.getBlockState(new BlockPos(ox + 1, gy + 1, oz + 1)).is(Blocks.OAK_PLANKS)
+                    && level.getBlockState(new BlockPos(ox + 2, gy + 3, oz + 2)).is(Blocks.OAK_PLANKS);
+                String active = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return tostring(bot.task().active)");
+                if ("false".equals(active) && ticks[0] > 40 && placedBricks >= 15 && placedRoof >= 9 && cabinIntact) {
+                    Folks.despawn(server, name);
+                    helper.succeed();
+                    return;
+                }
+            }
+            if (ticks[0] >= 860) {
+                String st = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                    "local t=bot.task(); return tostring(t.kind)..':'..tostring(t.status)");
+                Folks.despawn(server, name);
+                helper.fail("inspectMapThenBuildOriginalDesignSafely incomplete: started=" + startedBuild[0] + " st=" + st);
             }
         });
     }

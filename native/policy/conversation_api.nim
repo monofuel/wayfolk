@@ -4,7 +4,7 @@ import
   std/[json, locks, monotimes, options, strutils, tables],
   jsony,
   ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
-  ../observations/block_map,
+  ../observations/[block_map, settlement_brief],
   ../folks as conversation,
   ./[actors, game_view, logging, world_queries]
 
@@ -326,6 +326,19 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
     L.setfield(-2, "depth")
     L.setfield(-2, "structure")
 
+proc luaSettlementBrief(L: PState): cint {.cdecl.} =
+  ## settlementBrief([stockTable]) -> concise Nim-formatted architectural palette & existing builds line.
+  var stock = initTable[string, int]()
+  if L.gettop() >= 1 and L.kind(1) == TTABLE:
+    let doc = L.toJson(1)
+    if doc.kind == JObject:
+      for k, v in doc.pairs:
+        if v.kind == JInt:
+          stock[k] = v.getInt()
+  let landmarks = cur.memory{"built_landmarks"}
+  L.pushstring(formatSettlementBrief(cur.lastView.inventory, stock, landmarks))
+  1
+
 proc registerConversation*(L: PState) =
   ## Register companion and Autopilot conversation callbacks.
   L.register("say", luaSay)
@@ -337,6 +350,7 @@ proc registerConversation*(L: PState) =
   L.register("agentPending", luaAgentPending)
   L.register("recallLocation", luaRecallLocation)
   L.register("recallMemories", luaRecallMemories)
+  L.register("settlementBrief", luaSettlementBrief)
 
 proc addressWord(word:string):string =
   ## Normalize one address word without changing the underlying chat text.

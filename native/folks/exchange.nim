@@ -123,7 +123,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
       ("count", integerArgument(1, 16))]
     if "build_design" in actions:
       fields.add ("design", designArgumentSchema())
-    if "walk_to" in actions:
+    if "walk_to" in actions or "build_design" in actions:
       fields.add [("x", integerArgument(-30_000_000, 30_000_000)),
         ("y", integerArgument(-64, 320)), ("z", integerArgument(-30_000_000, 30_000_000))]
     return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "),
