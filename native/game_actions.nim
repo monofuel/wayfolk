@@ -1,7 +1,7 @@
 ## Typed arguments for direct LLM game actions (shared by companion, autopilot, and remote).
 
 import
-  std/[options, strutils, tables],
+  std/[options, sequtils, strutils, tables, unicode],
   jsony,
   wire_fields
 
@@ -50,7 +50,9 @@ type
     items: seq[RequestedItem]
     structure: Option[StructureSpec]
 
-const MaxRequestedCount* = 64
+const
+  MaxRequestedCount* = 64
+  MaxProjectLength* = 320
 
 proc dumpHook*(wire: var string, receipt: ActionReceipt) =
   ## Omit absent fields from action receipts.
@@ -74,7 +76,8 @@ proc renameHook(value: var ActionInput, key: var string) =
   if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure"]:
     raise newException(ValueError, "unknown action argument: " & key)
 
-proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int): GameAction =
+proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int,
+    idle = false): GameAction =
   ## Decode and validate a game action tool call before executing it.
   let input = fromJson(encoded, ActionInput)
   if input.action.len == 0 or input.action notin offered:
@@ -100,8 +103,12 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     )
   )
   if destination != "": result.arguments.destination = some(destination)
-  let project = string(input.project).strip
-  if project.len > 320 or project.contains({'\0'..'\31'}):
+  var project = strutils.strip(string(input.project))
+  if idle:
+    # A note is advisory. Keep the action when the model formats it as a list.
+    project = project.split({'\0'..'\32'}).filterIt(it.len > 0).join(" ")
+    if project.runeLen > MaxProjectLength: project = project.runeSubStr(0, MaxProjectLength)
+  elif project.len > MaxProjectLength or project.contains({'\0'..'\31'}):
     raise newException(ValueError, "project must be one short line")
   if project.len > 0: result.arguments.project = some(project)
   if building != "": result.arguments.building = some(building)

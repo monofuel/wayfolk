@@ -1,5 +1,5 @@
 import
-  std/[json, monotimes, net, os, strutils, tables, tempfiles, times],
+  std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
   folks, modelconfig, modelgate
 
 var ports: Channel[int]
@@ -40,6 +40,12 @@ proc fakeModel() {.thread.} =
     client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " &
       $response.len & "\r\n\r\n" & response)
     client.close()
+    let plan = "Build a waypoint shelter.\n" & "Use stored stone. ".repeat(24)
+    let arguments = $(%*{"action": "base_upkeep", "project": plan})
+    let toolResponse = $(%*{"output": [{"type": "function_call", "call_id": "idle", "name": "game_action",
+      "arguments": arguments}]})
+    suggestion.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " &
+      $toolResponse.len & "\r\n\r\n" & toolResponse)
     suggestion.close()
     suggestion = nil
 
@@ -67,6 +73,14 @@ proc replyThroughWorker() =
   waitFor(proc(): bool = pendingReplies() > 0)
   let answer = takeReply()
   doAssert not answer.isError and answer.text == "Hello, Alex.", answer.text
+  var turns: seq[StorageTurn]
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  let selected = turns[0].selectedAction.get()
+  doAssert selected.choice == "base_upkeep"
+  doAssert selected.arguments.project.get().len == 320
+  doAssert '\n' notin selected.arguments.project.get()
   requestQuiescence()
   waitFor(proc(): bool = quiescent())
   requestStop()

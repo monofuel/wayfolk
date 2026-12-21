@@ -98,8 +98,8 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
     descriptions.add name & ": " & description
   if idle:
     return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "), @[
-      ("project", ArgumentSchema(`type`: "string", maxLength: some(320),
-        description: some("Save one line for your next turn: goal, observed need, supplies, next step and how to verify the result. No player information."))),
+      ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength),
+        description: some("Optional short note for next turn: goal and how you will verify it."))),
       ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
         description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species. Omit for other tasks."))),
@@ -419,7 +419,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           else:
             inc gameActionsCount
             gameActionSubmitted = true
-            let action=validateAction(call.arguments, agentActions, job.actionSlots)
+            let action = validateAction(call.arguments, agentActions, job.actionSlots, idle)
             if action.choice == "run_lua": allGameActions = false # Answer from the returned observation.
             if idle:
               let args = action.arguments

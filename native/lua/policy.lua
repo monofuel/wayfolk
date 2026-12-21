@@ -279,7 +279,7 @@ local IDLE_ACTIONS = {
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
-  rest = "Take a relaxed breather near base (stroll a couple of blocks or pause quietly without starting a heavy chore)."
+  rest = "Pause quietly when no useful safe work remains."
 }
 
 local function getIdleCfg()
@@ -800,34 +800,9 @@ end
 local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
-  -- #92: Autonomous new builds and landmark projects remain locked out while base defects are unresolved.
-  -- Human orders use on_agent_action / tryQuickVrCommand and are never blocked here.
-  if hasActiveBaseDefects() and (choice == "build_building" or choice == "start_project" or choice == "advance_project") then
-    log("idle: blocked " .. tostring(choice) .. " while base_defects remain unresolved")
-    return false
-  end
   if not choice or choice == "" or choice == "rest" then
     recordIdleChoice("rest")
     idleLastActivityTick = tick
-    -- A stroll from a mine landing can follow a tunnel far below the yard.
-    local home = cfg.home
-    if home and home.y and me.y and me.y < home.y - 2 then
-      if home.x and home.z and not me.inWater and not me.nonOverworld and
-          tick >= (cfg.failedUntil.return_up or 0) then
-        returnHomeHops, idleCurrentChoice, idleTaskActive = 1, "return_up", true
-        bot.goto_pos(home.x, home.y, home.z, 0.18, true)
-      end
-      return
-    end
-    if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
-      local dx = ((tick * 3) % 11) - 5
-      local dz = ((math.floor(tick / 5) * 3) % 11) - 5
-      idleTaskActive = true
-      bot.goto_pos(cfg.home.x + dx, cfg.home.y or -999, cfg.home.z + dz, 2.0)
-      log("idle: strolling around base")
-      return
-    end
-    log("idle: resting quietly")
     return
   end
 
@@ -1174,25 +1149,14 @@ local function dispatchIdleChoice(choice, args, tableScan)
   if not started then
     cfg.failedUntil[choice] = math.max(cfg.failedUntil[choice] or 0, tick + 1200)
     saveIdleCfg(cfg)
-    if choice ~= "tend_crops" and not me.cropBacklog and idleBuilt("farm_9x9") and
-        tick >= (cfg.failedUntil.tend_crops or 0) and tick - (cfg.lastRun.tend_crops or -2400) >= 2400 then
-      return dispatchIdleChoice("tend_crops", {})
-    end
-    if choice ~= "light_base" and bot.count("torch") > 0 and tick >= (cfg.failedUntil.light_base or 0)
-        and tick - (cfg.lastRun.light_base or -3600) >= 3600 then
-      return dispatchIdleChoice("light_base", {})
-    end
+    log("idle: could not start " .. tostring(choice))
+    return false
   end
-  recordIdleChoice(started and choice or "rest")
+  recordIdleChoice(choice)
   idleLastActivityTick = tick
-  if started then
-    idleTaskActive = true
-    idleCurrentChoice = choice
-    log("idle: started " .. tostring(choice))
-  else
-    idleCurrentChoice = nil
-    log("idle: skipped " .. tostring(choice) .. ", resting instead")
-  end
+  idleTaskActive = true
+  idleCurrentChoice = choice
+  log("idle: started " .. choice)
 end
 
 local function pickFallbackIdle(stock)
@@ -1778,7 +1742,7 @@ local function startIdleDecision(stock)
     "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d (raw_copper=%d, copper_blocks=%d), iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d (raw_gold=%d), redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
     "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Unbuilt landmarks: %s. Unbuilt structures ready: %s. Village: %s. " ..
     "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
-    "Choose a useful multi-step settlement goal and take its next safe step via game_action (include a concise project plan in args.project with goal, next step, and completion target). " ..
+    "Use game_action to take the next safe step for a useful multi-step settlement project. Add a short project note so you can continue later. " ..
     "Once a goal's target is reached, transition to a distinct next project instead of hoarding excess torches/stone/bricks. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
     "Plan only steps your offered skills can finish. Raw copper smelts into copper_ingot (9 copper_ingot craft 1 copper_block). Raw gold smelts into gold_ingot. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
     me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"), defectLine,
@@ -1805,7 +1769,7 @@ local function startIdleDecision(stock)
   idleBuildings = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
-  local nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true }
+  local nightUnsafe = worldDifficulty ~= "peaceful" and { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true } or {}
   local idleCooldowns = {
     base_upkeep = urgentGearUpgrade and 400 or 3600,
     light_base = 3600,
@@ -1840,8 +1804,7 @@ local function startIdleDecision(stock)
         -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
-      elseif name == "start_project" and (not nextLandmark(idleLastStock) or cfg.mood == "chill" or type(activeProj) == "table" or
-          (copperTotal < 180 and copperBlocksTotal < 10 and cobbleTotal + stoneBricksTotal < 120)) then
+      elseif name == "start_project" and (not nextLandmark(idleLastStock) or cfg.mood == "chill" or type(activeProj) == "table") then
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
         -- only advance when an active passion project exists
@@ -1881,22 +1844,6 @@ local function startIdleDecision(stock)
       end
     end
   end
-  -- #92: Unconditional autonomous repair-first lockout whenever live BaseAudit defects > 0,
-  -- even if tidy_base / light_base is currently on cooldown or temporarily missing supplies.
-  if hasBaseDefects then
-    if offered.build_building then
-      offered.build_building = nil
-      offeredNonRest = math.max(0, offeredNonRest - 1)
-    end
-    if offered.start_project then
-      offered.start_project = nil
-      offeredNonRest = math.max(0, offeredNonRest - 1)
-    end
-    if offered.advance_project then
-      offered.advance_project = nil
-      offeredNonRest = math.max(0, offeredNonRest - 1)
-    end
-  end
   if offeredNonRest == 0 or cfg.history[#cfg.history] ~= "rest" then
     offered.rest = IDLE_ACTIONS.rest
   end
@@ -1909,20 +1856,26 @@ local function startIdleDecision(stock)
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local hdx = cfg.home.x - (me.x or cfg.home.x)
       local hdz = cfg.home.z - (me.z or cfg.home.z)
-      if math.sqrt(hdx * hdx + hdz * hdz) > 16.0 and not me.nonOverworld then
+      local dist = math.sqrt(hdx * hdx + hdz * hdz)
+      if dist > 16.0 and not me.nonOverworld and tick >= (cfg.failedUntil.return_home or 0) then
+        local hop = math.min(dist, 24)
         idleTaskActive = true
         idleCurrentChoice = "return_home"
         idleLastActivityTick = tick
-        bot.goto_pos(cfg.home.x, cfg.home.y or -999, cfg.home.z, 4.0)
+        bot.goto_pos(me.x + hdx * hop / dist, dist <= 24 and (cfg.home.y or -999) or -999,
+          me.z + hdz * hop / dist, 3.0)
         log("idle: walking back to base home before base_upkeep")
         return
       end
+      if dist <= 16.0 then
+        log("idle: prioritizing base_upkeep for inventory, tools or yard supplies")
+        dispatchIdleChoice("base_upkeep", {})
+        return
+      end
+    else
+      dispatchIdleChoice("base_upkeep", {})
+      return
     end
-    log(needsFill and "idle: restocking carried yard supplies from shared storage"
-      or inventoryFull and "idle: prioritizing base_upkeep to clear nearly-full inventory"
-      or "idle: prioritizing base_upkeep for immediate tool/armor upgrade")
-    dispatchIdleChoice("base_upkeep", {})
-    return
   end
   -- Connect any completed-shell doorway missing a street link with a short (<=8 block) spur before resuming verification.
   if type(cfg.pendingRoad) == "table" and cfg.pendingRoad.x and cfg.pendingRoad.z and not me.nonOverworld then
@@ -1962,15 +1915,14 @@ local function startIdleDecision(stock)
     idleDecisionKey = key
     idleDecisionSentTick = tick
     cfg.previousStock = supplies
-    cfg.lastFailure = nil
     saveIdleCfg(cfg)
     log("idle: requested model choice, players nearby=" .. tostring(present))
     return
   end
 
   local choice, args = pickFallbackIdle(idleLastStock)
-  log("idle: fallback " .. choice)
-  dispatchIdleChoice(choice, args)
+  idleLastActivityTick = tick
+  if choice ~= "rest" then dispatchIdleChoice(choice, args) end
 end
 
 local function savePending()
@@ -3138,12 +3090,6 @@ function on_goal(key, choice, args)
   if not freeForIdle() or getIdleCfg().useLlm == false then return end
   if choice == "tend_crops" and me.cropBacklog then choice = nil end
   if choice == "start_project" and not nextLandmark(idleLastStock) then choice = nil end
-  if hasActiveBaseDefects() and (choice == "build_building" or choice == "start_project" or choice == "advance_project") then
-    local cfg = getIdleCfg()
-    cfg.lastFailure = "Active base defects must be repaired before starting or advancing new builds."
-    saveIdleCfg(cfg)
-    choice = nil
-  end
   -- A model can name a building outside the offered list. Fall through
   -- without putting eligible builds on cooldown for that suggestion.
   if choice == "build_building" then
@@ -3199,9 +3145,8 @@ function on_goal(key, choice, args)
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
-  local fbChoice, fbArgs = pickFallbackIdle(idleLastStock)
-  log("idle: model choice '" .. tostring(choice) .. "' unavailable/rejected -> fallback " .. fbChoice)
-  dispatchIdleChoice(fbChoice, fbArgs)
+  idleLastActivityTick = tick
+  log("idle: no executable model choice (" .. tostring(choice) .. "); will reassess")
 end
 
 function on_task_done(kind, ok, message)
@@ -3641,7 +3586,7 @@ function on_task_done(kind, ok, message)
     end
     local home = getIdleCfg().home
     if type(home) == "table" and home.x and home.y and home.z and me.y
-        and (me.y < home.y - 2 or (finishedChoice == "return_up" and me.y < home.y - 0.5))
+        and ((isUnderground(home) and me.y < home.y - 2) or (finishedChoice == "return_up" and ok and me.y < home.y - 0.5))
         and (finishedChoice == "return_up" or tick >= (getIdleCfg().failedUntil.return_up or 0))
         and not me.inWater and not me.nonOverworld then
       if finishedChoice == "return_up" and (not ok or returnHomeHops >= 6) then
@@ -3655,8 +3600,7 @@ function on_task_done(kind, ok, message)
       log("idle: following surveyed steps up from " .. math.floor(me.y))
       return
     end
-    -- A failed ascent cooldown must not authorize a downhill detour.
-    if home and home.y and me.y and me.y < home.y - 2 and not me.inWater then return end
+    if home and home.y and isUnderground(home) and not me.inWater then return end
     if finishedChoice == "return_up" then
       finishedChoice = "return_home"
       returnHomeHops = 0
@@ -3738,7 +3682,7 @@ function on_task_done(kind, ok, message)
           local directHome = (returnHomeRot == 0 and hdist <= 28.0)
           local tx = directHome and cfg.home.x or ((me.x or 0) + rx * stepDist)
           local tz = directHome and cfg.home.z or ((me.z or 0) + rz * stepDist)
-          local ty = homeY
+          local ty = directHome and homeY or -999
           returnHomeHops = chainReturn and (returnHomeHops + 1) or 1
           idleTaskActive = true
           idleCurrentChoice = "return_home"
@@ -4276,15 +4220,13 @@ function update()
     log("idle: station scan query timed out — clearing pending build lookup")
   end
 
-  -- Expire a stalled LLM idle decision after ~30s and fall back to deterministic survival idle so
-  -- the bot never sits frozen when the LLM router is busy or temporarily offline.
-  if idleDecisionKey ~= nil and (tick - idleDecisionSentTick >= 600) then
+  -- The provider owns the actual stream deadline. A live request can still be reasoning.
+  if idleDecisionKey ~= nil and tick - idleDecisionSentTick >= 600 and not agentPending(idleDecisionKey) then
     idleDecisionKey = nil
     idleLastActivityTick = tick
     if freeForIdle() then
       local choice, args = pickFallbackIdle(idleLastStock)
-      log("idle: LLM decision timed out — falling back to " .. tostring(choice))
-      dispatchIdleChoice(choice, args)
+      if choice ~= "rest" then dispatchIdleChoice(choice, args) end
     end
   end
 

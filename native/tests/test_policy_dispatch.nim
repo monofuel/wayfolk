@@ -494,7 +494,7 @@ for _, choice in ipairs({"build_building","craft_item"}) do
   idleDecisionKey = "agent:idle:test"
   on_goal(idleDecisionKey, choice, {name="enchanting_building"})
   local job = _TEST_RECORDED[#_TEST_RECORDED]
-  assert(job.fn == "build" and job.args[1] == "watchtower")
+  assert(job == nil, "A rejected choice must leave the next decision to the model")
   idleLastStock, idleTaskActive, idleCurrentChoice = {}, false, nil
   memory.set("idle", nil)
   _TEST_CLEAR()
@@ -806,15 +806,14 @@ do
   me.y, me.inWater = 20, false
   on_chat(7, "Monofuel", "Where are you?", "turn-chat-2", "Monofuel", "Monofuel")
   assert(capturedHint:find("UNDERGROUND / IN A CAVE", 1, true), "#80 missing underground note: " .. capturedHint)
-  -- #92: Live BaseAudit defects surface in on_chat & idle context, unconditionally lock out autonomous builds
-  -- (even when repair is on cooldown or missing supplies), resist partial/unrelated clean scans, block fallback
-  -- builds, preserve human orders, and cleanly resume building once authoritative verification passes.
+  -- Live defects stay visible to the model, while independent construction remains available.
+  -- Unrelated clean scans cannot clear defects, and deterministic fallback still prioritizes repairs.
   on_task_done("tkTidyBase", false, "1-block crawl mob breach at 14,70,-14; masonry hole at -1,66,22")
   local bd = memory.get("base_defects")
   assert(type(bd) == "table" and bd.count == 2, "#92 expected 2 recorded base_defects")
   on_chat(7, "Monofuel", "How is the base?", "turn-chat-3", "Monofuel", "Monofuel")
   assert(capturedHint:find("Active base defects (2):", 1, true), "#92 missing defect telemetry in on_chat: " .. capturedHint)
-  local sawDefectInIdle, sawBuildLocked, sawCooldownLocked = false, false, false
+  local sawDefectInIdle, sawBuildOffered, sawBuildDuringCooldown = false, false, false
   local oldPilot2 = pilotGoal
   local oldCount2 = bot.count
   local oldOnG = me.onGround
@@ -827,28 +826,26 @@ do
   bot.count = function(id) return (id == "dirt" and 16) or (id == "cobblestone" and 200) or (id == "*_log" and 64) or (id == "*_planks" and 64) or 0 end
   pilotGoal = function(key, goal, context, offered, actor)
     sawDefectInIdle = context:find("Active base defects (2):", 1, true) ~= nil
-    sawBuildLocked = (offered.tidy_base ~= nil) and (offered.build_building == nil)
-      and (offered.start_project == nil) and (offered.advance_project == nil)
+    sawBuildOffered = (offered.tidy_base ~= nil) and (offered.build_building ~= nil) and (offered.advance_project ~= nil)
     return true
   end
   startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
   assert(sawDefectInIdle, "#92 missing defect telemetry in idle context")
-  assert(sawBuildLocked, "#92 build_building/start_project/advance_project must be locked out while defects > 0")
+  assert(sawBuildOffered, "Offer repair and independent construction when both are feasible")
 
-  -- #92 Gap 1: Cooldown / unavailable repair (no dirt, no torches, tidy_base & light_base on cooldown)
-  -- MUST STILL lock out autonomous build_building, start_project, and advance_project!
+  -- A repair on cooldown does not block unrelated work.
   tick = tick + 500
   local icfg = memory.get("idle")
   icfg.failedUntil = { tidy_base = tick + 2000, light_base = tick + 2000 }
   memory.set("idle", icfg)
   bot.count = function(id) return (id == "cobblestone" and 200) or (id == "*_log" and 64) or (id == "*_planks" and 64) or 0 end
   pilotGoal = function(key, goal, context, offered, actor)
-    sawCooldownLocked = (offered.tidy_base == nil) and (offered.light_base == nil)
-      and (offered.build_building == nil) and (offered.start_project == nil) and (offered.advance_project == nil)
+    sawBuildDuringCooldown = (offered.tidy_base == nil) and (offered.light_base == nil)
+      and (offered.build_building ~= nil) and (offered.advance_project ~= nil)
     return true
   end
   startIdleDecision({ cobblestone = 200, spruce_log = 64, spruce_planks = 64 })
-  assert(sawCooldownLocked, "#92 new builds/projects must stay locked out even when tidy_base & light_base are on cooldown/unavailable")
+  assert(sawBuildDuringCooldown, "Unrelated builds stay available while repairs are on cooldown")
 
   -- #92 Fallback dispatch (useLlm=false): when repair is on cooldown/unavailable, fallback NEVER dispatches
   -- build_building / start_project / advance_project!
@@ -879,7 +876,8 @@ do
   assert(sawRepairPlace, "#94 fallback should seal 1-block crawl breach via place_block first")
   on_task_done("tkPlace", true, "Placed cobblestone at 14,70,-14.")
 
-  -- #92 on_goal guard: LLM hallucinating build_building while defects active must be rejected and fall back safely!
+  -- An unoffered building should not cause an unrelated fallback action.
+  idleBuildings = {}
   _TEST_CLEAR()
   tidyCalls = {}
   icfg.useLlm = true
@@ -889,10 +887,9 @@ do
   on_goal("agent:idle:test92", "build_building", { building = "watchtower" })
   for _, e in ipairs(_TEST_RECORDED) do
     assert(e.fn ~= "build" and e.fn ~= "build_near",
-      "#92 on_goal must not start build_building while base_defects remain active")
+      "An unoffered building must not start")
   end
-  assert(#tidyCalls >= 1 and tidyCalls[#tidyCalls].mode == "breach",
-    "#92 on_goal fallback should re-audit via tidy_base(breach) after crawl breach repair")
+  assert(#tidyCalls == 0)
 
   -- #64 Ordinary player remodel_building action dispatches bot.remodel_building (never build_building)!
   _TEST_CLEAR()
