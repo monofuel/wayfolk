@@ -371,6 +371,28 @@ block settlementBriefAndCreativeAgency:
     assert(fbChoice == "walk_to" and fbArgs and fbArgs.x ~= nil,
       "defect-free daytime fallback should prefer scenic walk_to over base_upkeep, got: " .. tostring(fbChoice))
 
+    -- Blocked build-site cooldown: rejecting one design at (-29,64,-338) blocks OTHER design names at the same
+    -- occupied coordinates and surfaces the blocked site in idle context so the model picks a fresh clear plot!
+    idleTaskActive = true
+    idleCurrentChoice = "build_design"
+    on_task_done("tkBuild", false, "I couldn't find a flat, clear spot nearby for the ascii:workshop_annex around -29,64,-338 without hitting buildings.")
+    local okRepeat = dispatchIdleChoice("build_design", {
+      name = "kiln_shed", x = -29, y = 64, z = -338,
+      design = { palette = { S = "cobblestone" }, layers = { "SSS" } }
+    })
+    assert(okRepeat == false, "different design at recently blocked site (-29,64,-338) must be rejected during cooldown")
+    _captured.context = ""
+    idleDecisionKey = nil
+    tick = tick + 500
+    startIdleDecision({ cobblestone = 200, spruce_planks = 64, torch = 16 })
+    assert(_captured.context:find("(-29,64,-338)", 1, true), "idle context must warn model to avoid blocked site (-29,64,-338)")
+    -- Fresh clear coordinates still dispatch normally!
+    local okFresh = dispatchIdleChoice("build_design", {
+      name = "kiln_shed", x = -12, y = 64, z = -320,
+      design = { palette = { S = "cobblestone" }, layers = { "SSS" } }
+    })
+    assert(okFresh ~= false, "fresh clear coordinates must still be accepted")
+
     -- Audit #4: No 24,000-tick blanket lockouts on crop bed or mine route setbacks.
     idleTaskActive = true
     idleCurrentChoice = "tend_crops"

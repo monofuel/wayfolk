@@ -80,6 +80,9 @@ local waterEscapeCooldownTick = -999
 local waterEscapeAttempts = 0
 local waterEscapeLastX, waterEscapeLastZ = nil, nil
 local undergroundEscapeCooldownTick = -999
+local undergroundEscapeLastFailTick = -999
+local undergroundEscapeWaitTicks = 100
+local undergroundEscapeLastPos = nil
 local failedPitReturn, pitWalkStart
 local partyWarnTick = -999
 
@@ -860,6 +863,61 @@ local function scheduleIdleRetry(delayTicks)
   idleLastActivityTick = tick - math.max(0, waitTicks - bounded)
 end
 
+local function pruneBlockedBuildSites(cfg)
+  if type(cfg.blockedBuildSites) ~= "table" then cfg.blockedBuildSites = {} end
+  local keys = {}
+  for k, entry in pairs(cfg.blockedBuildSites) do
+    if type(entry) ~= "table" or type(entry.untilTick) ~= "number"
+        or tick >= entry.untilTick or entry.untilTick > tick + 12000 then
+      cfg.blockedBuildSites[k] = nil
+    else
+      keys[#keys + 1] = k
+    end
+  end
+  if #keys > 8 then
+    table.sort(keys, function(a, b)
+      return (cfg.blockedBuildSites[a].untilTick or 0) < (cfg.blockedBuildSites[b].untilTick or 0)
+    end)
+    for i = 1, #keys - 8 do cfg.blockedBuildSites[keys[i]] = nil end
+  end
+end
+
+local function recordBlockedBuildSite(cfg, x, y, z, reason)
+  if not (x and y and z) then return end
+  local bx, by, bz = math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0)
+  pruneBlockedBuildSites(cfg)
+  local key = string.format("%d,%d,%d", bx, by, bz)
+  cfg.blockedBuildSites[key] = {
+    x = bx, y = by, z = bz,
+    untilTick = tick + 4800,
+    reason = tostring(reason or "occupied"):sub(1, 80)
+  }
+  saveIdleCfg(cfg)
+end
+
+local function blockedBuildSitesHint(cfg)
+  pruneBlockedBuildSites(cfg)
+  local coords = {}
+  for _, entry in pairs(cfg.blockedBuildSites) do
+    coords[#coords + 1] = string.format("(%d,%d,%d)", entry.x, entry.y, entry.z)
+  end
+  if #coords == 0 then return "" end
+  table.sort(coords)
+  return " Avoid recently blocked/occupied build sites (pick a fresh surveyed clear plot): " .. table.concat(coords, ", ") .. "."
+end
+
+local function isSiteBlockReason(msg)
+  local low = tostring(msg or ""):lower()
+  return low:find("flat, clear spot", 1, true) ~= nil
+    or low:find("couldn't reach", 1, true) ~= nil
+    or low:find("occupied", 1, true) ~= nil
+    or low:find("blocked", 1, true) ~= nil
+    or low:find("overlap", 1, true) ~= nil
+    or low:find("protected", 1, true) ~= nil
+    or low:find("not clear", 1, true) ~= nil
+    or low:find("entrance", 1, true) ~= nil
+end
+
 local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
@@ -1135,6 +1193,23 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: waiting for supplies for ascii:" .. design)
       return false
     end
+    pruneBlockedBuildSites(cfg)
+    if args.x and args.y and args.z then
+      local siteKey = string.format("%d,%d,%d", math.floor(args.x), math.floor(args.y), math.floor(args.z))
+      local blocked = cfg.blockedBuildSites[siteKey]
+      if blocked and tick < blocked.untilTick then
+        local msg = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot.",
+          blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
+        cfg.lastFailure = msg
+        saveIdleCfg(cfg)
+        log("idle: rejected build_design at blocked site " .. siteKey)
+        return false
+      end
+      cfg.lastDesignSite = { x = math.floor(args.x), y = math.floor(args.y), z = math.floor(args.z) }
+      saveIdleCfg(cfg)
+    else
+      cfg.lastDesignSite = nil
+    end
     local ok, reason
     if args.x and args.y and args.z then
       ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, args.x, args.y, args.z, true)
@@ -1142,6 +1217,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
       ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, true)
     end
     if not ok then
+      if args.x and args.y and args.z and isSiteBlockReason(reason) then
+        recordBlockedBuildSite(cfg, args.x, args.y, args.z, reason)
+      end
       cfg.lastFailure = reason
       saveIdleCfg(cfg)
       return false
@@ -1577,6 +1655,8 @@ local function checkStrandingProgress(home)
     st.totalFailures = math.min(st.totalFailures or 0, 1)
     st.lastProgressTick = tick
     undergroundEscapeCooldownTick = -999
+    undergroundEscapeLastFailTick = -999
+    undergroundEscapeWaitTicks = 100
     saveStranding(st)
     log(string.format("stranding: upgraded recovery logic to v%d — retrying safe survival escape", RECOVERY_CODE_VERSION))
   end
@@ -1588,6 +1668,8 @@ local function checkStrandingProgress(home)
     st.lastFailureTick = tick
     st.startTick = tick
     undergroundEscapeCooldownTick = -999
+    undergroundEscapeLastFailTick = -999
+    undergroundEscapeWaitTicks = 100
     sleepRetryTick = -999
     saveStranding(st)
   end
@@ -1903,6 +1985,10 @@ local function startIdleDecision(stock)
     if type(brief) == "string" and brief ~= "" then
       context = context .. " " .. brief
     end
+  end
+  local blockedHint = blockedBuildSitesHint(cfg)
+  if blockedHint ~= "" then
+    context = context .. blockedHint
   end
   if home and home.x and home.y and home.z then
     context = context .. string.format(" Settlement home is (%d,%d,%d).", math.floor(home.x), math.floor(home.y), math.floor(home.z))
@@ -3369,10 +3455,26 @@ function on_task_done(kind, ok, message)
   idleLastActivityTick = tick
   local stHome = getIdleCfg().home
   local stCheck = checkStrandingProgress(stHome)
-  if (not ok) and isUnderground(stHome) and (kind == "tkGoto" or kind == "tkMineResource" or kind == "tkUndergroundEscape"
-      or idleCurrentChoice == "return_home" or idleCurrentChoice == "return_up" or idleCurrentChoice == "llm_recovery") then
+  if (not ok) and (kind == "tkUndergroundEscape"
+      or (isUnderground(stHome) and (kind == "tkGoto" or kind == "tkMineResource"
+          or idleCurrentChoice == "return_home" or idleCurrentChoice == "return_up" or idleCurrentChoice == "llm_recovery"))) then
+    if kind == "tkUndergroundEscape" then
+      local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+      local sameSpot = undergroundEscapeLastPos ~= nil
+        and math.abs(bx - undergroundEscapeLastPos.x) <= 1
+        and math.abs(bz - undergroundEscapeLastPos.z) <= 1
+        and math.abs(by - undergroundEscapeLastPos.y) == 0
+      local fails = sameSpot and ((undergroundEscapeLastPos.fails or 1) + 1) or 1
+      undergroundEscapeLastPos = { x = bx, y = by, z = bz, fails = fails }
+      undergroundEscapeWaitTicks = math.min(600, fails == 1 and 200 or (fails == 2 and 400 or 600))
+      undergroundEscapeLastFailTick = tick
+      undergroundEscapeCooldownTick = tick
+    end
     stCheck = recordStrandingFailure(idleCurrentChoice or kind, message or kind)
   elseif ok and kind == "tkUndergroundEscape" then
+    undergroundEscapeLastPos = nil
+    undergroundEscapeLastFailTick = -999
+    undergroundEscapeWaitTicks = 100
     stCheck = checkStrandingProgress(stHome)
   end
   if kind == "tkSleep" and not ok then
@@ -3615,6 +3717,17 @@ function on_task_done(kind, ok, message)
       failed[building][site] = reason
       memory.set("rejected_sites", failed)
     end
+    if (not shortDesign) and isSiteBlockReason(msg) then
+      local sx, sy, sz = msg:match("around (-?%d+),(-?%d+),(-?%d+)")
+      if not sx then sx, sy, sz = msg:match("at (-?%d+), ?(-?%d+), ?(-?%d+)") end
+      if (not sx) and type(cfg.lastDesignSite) == "table" and (msg:find("ascii:", 1, true) or idleCurrentChoice == "build_design") then
+        sx, sy, sz = cfg.lastDesignSite.x, cfg.lastDesignSite.y, cfg.lastDesignSite.z
+      end
+      if sx and sy and sz then
+        recordBlockedBuildSite(cfg, sx, sy, sz, reason or msg)
+      end
+    end
+    cfg.lastDesignSite = nil
   end
   -- Advance active passion project automatically: build -> plaque -> recorded tour landmark.
   local proj = memory.get("passion_project")
@@ -4272,6 +4385,16 @@ function update()
         return
       end
     end
+    if undergroundEscapeLastPos ~= nil then
+      local bxNow, byNow, bzNow = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+      if math.abs(bxNow - undergroundEscapeLastPos.x) >= 2
+          or math.abs(bzNow - undergroundEscapeLastPos.z) >= 2
+          or math.abs(byNow - undergroundEscapeLastPos.y) >= 1 then
+        undergroundEscapeLastPos = nil
+        undergroundEscapeLastFailTick = -999
+        undergroundEscapeWaitTicks = 100
+      end
+    end
     if (cfg.enabled or st.active) and type(home) == "table" and home.x and home.y and home.z
         and (me.inPit or me.y < home.y - 10 or (st.active and me.y < home.y - 4) or underNaturalCeiling(home))
         and (me.x - home.x)^2 + (me.z - home.z)^2 <= 240^2
@@ -4333,6 +4456,10 @@ function update()
           or ((not nearStepReachable) and (not openStepPos) and (not (me.inPit and away and not me.nearStructure)))
         )
       if shouldSurveyEscape then
+        if undergroundEscapeLastPos ~= nil and (tick - undergroundEscapeLastFailTick < undergroundEscapeWaitTicks) then
+          -- Back off identical-position surveyed escape failures instead of hammering every 5s.
+          return
+        end
         idleTaskActive = true
         idleCurrentChoice = "escape_underground"
         bot.escape_underground()

@@ -150,8 +150,10 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     lookAt = function() end
     move = function() end
     jump = function() end
-    query = { survival = function() end, eatFood = function() end }
+    query = { survival = function() end, eatFood = function() end, craftIngredients = function() return 1 end }
     blocks = {
+      name = function() return "air" end,
+      world_solid = function() return false end,
       world_name = function() return "grass_block" end,
       map = function() return "Y=64\n.@.\n" end
     }
@@ -302,6 +304,39 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     idleDecisionKey = "agent:idle:diag2"
     on_goal("agent:idle:diag2", "", nil, "rejected: unknown ASCII symbol 'A' at layer 1")
     assert(_log[#_log]:find("idle: model schema/arg rejected (", 1, true), "schema/arg rejection must log distinct rejected prefix: " .. tostring(_log[#_log]))
+
+    -- 5. tkUndergroundEscape identical-position backoff prevents 5-second retry spam, hands off to #130 recovery,
+    --    and resets immediately once the bot moves to a new position!
+    players = {}
+    _escapeCalls = 0
+    _pilotCalls = 0
+    bot.escape_underground = function() _escapeCalls = _escapeCalls + 1 end
+    pilotGoal = function(key) _pilotCalls = _pilotCalls + 1; return true end
+    me.x, me.y, me.z = -10, 50, 10
+    me.inPit = true
+    memory.set("stranding", nil)
+    tick = 3000
+    update()
+    assert(_escapeCalls == 1, "first surveyed escape attempt should run immediately")
+    on_task_done("tkUndergroundEscape", false, "No safe escape path inside surveyed terrain (protected/hazard/blocked)")
+    -- 110 ticks (~5.5s) later at same spot: MUST back off instead of hammering every 5s!
+    tick = 3110
+    update()
+    assert(_escapeCalls == 1, "tkUndergroundEscape must back off past 100 ticks after no-path failure at same spot")
+    -- Once backoff (200 ticks) elapses, second attempt runs; failing it escalates to #130 LLM recovery!
+    tick = 3210
+    update()
+    assert(_escapeCalls == 2, "second surveyed escape attempt should run after 200-tick backoff")
+    on_task_done("tkUndergroundEscape", false, "No safe escape path inside surveyed terrain (protected/hazard/blocked)")
+    tick = 3620
+    update()
+    assert(_escapeCalls == 2 and _pilotCalls >= 1, "after 2 failed escape attempts, must hand off to #130 LLM recovery instead of repeating tkUndergroundEscape")
+    -- Moving >=2 blocks horizontally resets backoff immediately so escape can run promptly from a new spot.
+    memory.set("stranding", nil)
+    me.x = -6
+    tick = 3730
+    update()
+    assert(_escapeCalls == 3, "moving to a new position must reset escape backoff immediately")
   """
   let checkErr = L.load(policySrc & "\n" & checks, "policy_discoveries_checks")
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
