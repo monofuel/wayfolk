@@ -144,6 +144,20 @@ block returnToSettlementDeparture:
   belowFarm.loadMinePlan()
   doAssert belowFarm.task.mineReturnAnchor.isNone
 
+block signedReturnNeedsActualTread:
+  let tread: BlockPos = (-114,-2,11)
+  var task = BotTask(kind: tkMineResource, minePhase: mnReturnSurface,
+    mineSign: some((-38,69,10)), mineWaypoints: @[(-35,69,11), tread])
+  task.nextReturnStep()
+  var controls: ActorInput
+  var req: Option[BotQueryReq]
+  let nearbyLip = ActorView(x: -113.69, y: -1.0, z: 11.64, onGround: true)
+  task.walkBack(nearbyLip, controls, req)
+  doAssert not task.finished and task.mineWaypoints.len == 2
+  let landing = ActorView(x: -113.52, y: -2.0, z: 11.52, onGround: true)
+  task.walkBack(landing, controls, req)
+  doAssert task.mineWaypoints == @[(-35,69,11)]
+
 block wetRoof:
   let folk = Folk(task: BotTask(kind: tkMineResource,minePhase: mnShaftDig),
     lastView: ActorView(headInWater: true,hasLook: true,look: (0,32,0),lookBlock: "stone"))

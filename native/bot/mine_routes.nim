@@ -487,6 +487,11 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
   let surfaceHomeLeg = task.mineSign.isSome and task.mineDropItem != "surface" and
     task.mineWaypoints.len == 1 and destination.isSome and task.mineWaypoints[0] == destination.get()
   let lowestY = if surfaceHomeLeg: destination.get().y - MineLinkDepth else: 0
+  let narrowTread = not surfaceHomeLeg and task.nav.radius < 1.0
+  if narrowTread:
+    # Generic navigation accepts a nearby height. A signed tread is reached
+    # only after the miner settles onto the actual recorded floor.
+    task.nav.arrivalY = 0.5
   if surfaceHomeLeg:
     let
       h = destination.get()
@@ -500,6 +505,8 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.nav = initNav(hopX, view.y, hopZ, 4.0)
   let arrived = if surfaceHomeLeg:
     walkDryMineLink(view, task.nav, lowestY, input, outQuery)
+  elif narrowTread and view.onSignedTread(task.mineWaypoints[^1]):
+    true
   else: stepNav(view, task.nav, input, outQuery)
   if arrived:
     if surfaceHomeLeg:
@@ -517,11 +524,7 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
         else:
           task.nav = initNav(hx, h.y.float64, hz, 2.5)
         return
-    if task.nav.radius < 1.0:
-      if not view.onGround: return
-      if abs(view.y-task.nav.targetY) > 0.5:
-        task.blockedMine("Missed the marked return tread. No new shaft was dug.")
-        return
+    if narrowTread and not view.onSignedTread(task.mineWaypoints[^1]): return
     task.chopTicks = 0
   elif task.nav.failed:
     if surfaceHomeLeg and task.mineShaftRetries < 6 and
