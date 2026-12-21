@@ -280,7 +280,7 @@ local IDLE_ACTIONS = {
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
-  walk_to = "Walk to an observed nearby supported cell at x,y,z to survey a plot, reach materials, or find a way back to home.",
+  walk_to = "Walk to a supported cell at x,y,z shown in your local block map (within 4 horizontally). Feet and head need open air; use several observed steps to reach a distant place.",
   rest = "Pause quietly when no useful safe work remains."
 }
 

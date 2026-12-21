@@ -15,6 +15,7 @@ const
   ChatPrompt* = staticRead("../prompts/conversation.md")
   MaxReplyLen = 256
   MaxReplyTokens = 256
+  MaxSettlementDesignTokens = 4096
   MaxToolRounds = 6
   MaxToolCalls = 8
   MaxToolFormatRetries = 2
@@ -204,9 +205,12 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   if not idle and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
+  let outputBudget = if idle and "build_design" in agentActions: MaxSettlementDesignTokens
+    elif job.requireObservation or idle: MaxReplyTokens * 4
+    else: MaxReplyTokens * 2
   let body = CreateResponseReq(
     model: cfg.model,
-    max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation or idle: 4 else: 2))),
+    max_output_tokens: some(cfg.model.outputTokens(outputBudget)),
     stream: some(true),
     temperature: some(llmTemperature()),
     top_p: some(llmTopP()),
