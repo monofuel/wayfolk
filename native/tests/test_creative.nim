@@ -74,6 +74,22 @@ block additivePlotBetweenWalls:
   pickFlatClearSite(task, view)
   doAssert task.finished and not task.ok and "3x3 plot" in task.message
 
+block authoredSouthEntrance:
+  let design = parseAsciiBlueprint("workshop", {'S': "cobblestone"}.toTable,
+    @["SSS\nSSS\nSSS", "SSS\nS.S\nS.S", "SSS\nS.S\nS.S", "SSS\nSSS\nSSS"])
+  doAssert design.ok
+  let oriented = design.bp.prepareAuthoredBlueprint()
+  for cell in oriented.cells:
+    doAssert (cell.dx, cell.dy, cell.dz) notin [(1,1,0), (1,2,0)]
+  let lowRoof = parseAsciiBlueprint("shelter", {'S': "cobblestone"}.toTable,
+    @["SSS\nSSS\nSSS", "S.S\n...\nS.S", "SSS\nSSS\nSSS"])
+  doAssert lowRoof.ok
+  try:
+    discard lowRoof.bp.prepareAuthoredBlueprint()
+    doAssert false, "a roofed room needs standing headroom"
+  except ValueError as error:
+    doAssert "headroom" in error.msg
+
 block asciiBlueprintSafety:
   let pal = {'S': "minecraft:stone_bricks", 'C': "copper_block", 'T': "torch"}.toTable
   let layers = @[
