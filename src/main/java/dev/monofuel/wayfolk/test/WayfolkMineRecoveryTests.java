@@ -31,6 +31,58 @@ public final class WayfolkMineRecoveryTests {
         replay(helper, "BlockedReturnFolk", false);
     }
 
+    @GameTest(template = "empty16", batch = "branched_gallery_exit", timeoutTicks = 500)
+    public static void branchedGalleryEscapesAndStaysOnSurface(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var localStart = helper.absolutePos(new BlockPos(2, 2, 3));
+        var start = new BlockPos(localStart.getX(), 57, localStart.getZ());
+        for (int x = -1; x <= 9; x++) {
+            for (int z = -2; z <= 3; z++) {
+                for (int y = -4; y <= 10; y++) {
+                    level.setBlockAndUpdate(start.offset(x, y, z), Blocks.STONE_BRICKS.defaultBlockState());
+                }
+            }
+        }
+        // A dead branch drops three blocks. The other corridor climbs seven observed stairs.
+        for (int z = 1; z <= 3; z++) {
+            for (int y = -3; y <= 2; y++) {
+                level.setBlockAndUpdate(start.offset(0, y, z), Blocks.AIR.defaultBlockState());
+            }
+        }
+        for (int x = 0; x <= 8; x++) {
+            for (int y = Math.min(x, 7); y <= 10; y++) {
+                level.setBlockAndUpdate(start.offset(x, y, 0), Blocks.AIR.defaultBlockState());
+            }
+        }
+        var exit = start.offset(7, 7, 0);
+        String name = "GalleryExitFolk";
+        var folk = WayfolkMobTacticsTests.spawnAt(helper, name, start);
+        if (folk == null) return;
+        helper.runAfterDelay(10, () -> dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
+            pilotGoal = nil
+            memory.set('idle', {enabled=false,home={x=%d,y=%d,z=%d}})
+            local prev = on_task_done
+            on_task_done = function(kind,ok,message)
+              if kind=='tkUndergroundEscape' then galleryVerdict = ok and 'escaped' or message end
+              prev(kind,ok,message)
+            end
+            return bot.escape_underground()
+            """.formatted(exit.getX(),exit.getY(),exit.getZ())));
+        var stable = new int[1];
+        helper.onEachTick(() -> {
+            helper.assertTrue(folk.isAlive() && folk.getY() >= 56.9, "Fell down the gallery branch");
+            if (folk.getY() < 63.95 || !folk.onGround()) {
+                stable[0] = 0;
+                return;
+            }
+            if (++stable[0] < 25) return;
+            helper.assertTrue(dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,
+                "return galleryVerdict or 'pending'").equals("escaped"), "Surface landing was not verified");
+            Folks.despawn(level.getServer(),name);
+            helper.succeed();
+        });
+    }
+
     private static void openColumn(ServerLevel level, BlockPos base, int x, int y, int z) {
         for (int dy = y; dy <= 3; dy++) {
             level.setBlock(base.offset(x, dy, z), Blocks.AIR.defaultBlockState(), 3);

@@ -743,15 +743,20 @@ block undergroundEscapeAndReturnSafety:
     deadlineTick: 500,
     tidyCenter: (-163, -8, 14),
     tidyBlocks: {(-164, -8, 14): "cobbled_deepslate"}.toTable,
-    escapeState: EscapeState(phase: ueWalkStep, steps: @[EscapeStep(pos: (-164, -7, 14))], stepIdx: 0)
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (-163,-8,14),
+      steps: @[EscapeStep(pos: (-164, -7, 14))], stepIdx: 0)
   )
-  let lavaView = ActorView(tick: 20, x: -162.1, y: -8.0, z: 14.5, onGround: true,
+  var lavaView = ActorView(tick: 20, x: -162.5, y: -8.0, z: 14.5, onGround: true,
     nearLava: true, lavaRepelX: 1.0, carryingValuableGear: true)
   var lavaIn = neutralInput(0, 0)
   var lavaQ: Option[BotQueryReq]
   lavaStepTask.stepUndergroundEscape(lavaView, lavaIn, lavaQ)
-  doAssert not lavaStepTask.finished and lavaIn.forward > 0.5 and lavaIn.jump,
-    "ueWalkStep must climb verified solid step instead of getting pinned by distant nearLava repulsion"
+  doAssert not lavaStepTask.finished and lavaIn.forward == 0 and lavaIn.jump
+  lavaView.y = -6.83
+  lavaView.onGround = false
+  lavaIn = neutralInput(0, 0)
+  lavaStepTask.stepUndergroundEscape(lavaView, lavaIn, lavaQ)
+  doAssert not lavaStepTask.finished and lavaIn.forward > 0.5 and not lavaIn.jump
   # Verify uePlaceWalk detects player AABB shoulder overlap across block seam (-162.093 placing -162,-8,14)
   # and steps clear instead of firing a rejected placeBlock inside its own hitbox (#131).
   doAssert aabbOverlapsBlock(-162.093, -8.0, 14.659, (-162, -8, 14))

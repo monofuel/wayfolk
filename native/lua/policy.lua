@@ -737,7 +737,7 @@ local function freeForIdle()
     if agentPending((turn.key:gsub("^intent:", "agent:"))) then return false end
   end
   local st = getStranding()
-  if st.halted or st.llmPendingKey ~= nil then return false end
+  if st.active or st.halted or st.llmPendingKey ~= nil then return false end
   return not actionInFlight and not me.nonOverworld and getIdleCfg().enabled
     and not nearbyThreat() and not me.inLava and not me.headInWater
     and not bot.task().active and #bot.queued() == 0
@@ -2979,7 +2979,7 @@ function update()
       end
     end
     if (cfg.enabled or st.active) and type(home) == "table" and home.x and home.y and home.z
-        and (me.inPit or me.y < home.y - 10 or (st.active and me.y < home.y - 4) or underNaturalCeiling(home))
+        and (me.inPit or me.y < home.y - 10 or (st.active and not isSafelyEscaped(home)) or underNaturalCeiling(home))
         and (me.x - home.x)^2 + (me.z - home.z)^2 <= 240^2
         and tick - undergroundEscapeCooldownTick >= 100 then
       undergroundEscapeCooldownTick = tick

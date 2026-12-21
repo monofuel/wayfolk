@@ -32,6 +32,8 @@ type
     joinedRoute*: bool
     standPos*: tuple[x, y, z: int]
     targetLabel*: string
+    failedLandings*: seq[tuple[x, y, z: int]]
+    surveys*: int
 
   NetherScoutPhase* = enum
     nsFindFortress, nsScanAhead, nsSneakToEdge, nsPlaceBridge, nsStepForward

@@ -329,3 +329,27 @@ block navEscapeClosedFencePen:
   action = ActorInput()
   discard ironActor.stepNav(ironWalk, action, request)
   doAssert request.isNone or request.get.kind != "navGateScan"
+
+block surfaceWalkRejectsCaveDrop:
+  var task: BotTask
+  let view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl 6)
+  task.startGoto(view, 8.5, 71, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":68,"z":0.5},{"x":8.5,"y":71,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath and task.nav.waypoints.len == 1
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert input.forward == 0 and input.strafe == 0 and input.sneak and not input.jump
+
+block budgetsRecoveryBlocksBeforeSignedDescent:
+  let view = ActorView(x: 1.5, y: 71, z: 1.5,
+    inventory: @[InvItem(item:"iron_pickaxe",count:1), InvItem(item:"dirt",count:1),
+      InvItem(item:"torch",count:64)])
+  var task: BotTask
+  task.startMiningResource(view,"cobbled_deepslate",1)
+  task.handleMineReply(view,"craftIngredients",
+    """{"ok":true,"chests":[{"x":2,"y":71,"z":2,"items":{"dirt":2}},{"x":3,"y":71,"z":2,"items":{"cobblestone":20}}]}""")
+  doAssert task.minePhase == mnWalkChest
+  doAssert task.withdrawQueue == @[((2,71,2),"dirt",2),((3,71,2),"cobblestone",1)]

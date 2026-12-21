@@ -411,6 +411,23 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         if batches > 0:
           task.craftQueue.add ("torch", batches)
 
+    if task.mineUnderground and task.mineTargetY < 48 and view.y >= 56:
+      var missing = MiningRecoveryReserve - view.countMiningRecoveryBlocks()
+      for step in task.craftQueue:
+        if step.item == "stone_pickaxe": missing += step.count * 3
+      for entry in task.withdrawQueue:
+        if entry.item in MiningRecoveryItems: missing -= entry.count
+      for item in MiningRecoveryItems:
+        if missing <= 0: break
+        for chest in chests:
+          var available = chest.items.getOrDefault(item)
+          for entry in task.withdrawQueue:
+            if entry.pos == chest.pos and entry.item == item: available -= entry.count
+          let count = min(missing, available)
+          if count > 0:
+            task.withdrawQueue.add (chest.pos,item,count)
+            missing -= count
+          if missing <= 0: break
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
       task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)

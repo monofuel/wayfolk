@@ -17,7 +17,8 @@ local RECOVERY_MAX_LLM_ESCALATIONS = 3
 local RECOVERY_MAX_TOTAL_FAILURES = 8
 local RECOVERY_NO_PROGRESS_TICKS = 2400
 local RECOVERY_LLM_TIMEOUT_TICKS = 600
-local RECOVERY_CODE_VERSION = 7
+local RECOVERY_CODE_VERSION = 8
+local RESURVEY_DELAY_TICKS = 2400
 
 local function initStrandingRecovery(deps)
   local function getStranding()
@@ -93,11 +94,12 @@ local function initStrandingRecovery(deps)
     st.active = true
     st.halted = true
     st.haltReason = tostring(reason or "no safe recovery plan")
+    st.retryAfter = tick + RESURVEY_DELAY_TICKS
     st.llmPendingKey = nil
     st.llmSentTick = nil
     if not st.alertSent then
       local msg = string.format(
-        "Stranded underground at (%d, %d, %d) after %d failed recovery attempts (%s). Pausing futile loops while keeping safety active.",
+        "Stranded underground at (%d, %d, %d) after %d failed recovery attempts (%s). Pausing until the next bounded terrain survey.",
         bx, by, bz, st.totalFailures, st.haltReason:sub(1, 120)
       )
       st.alertSent = true
@@ -126,7 +128,9 @@ local function initStrandingRecovery(deps)
     end
     -- If a newer recovery code version was deployed after an earlier build halted, grant one fresh
     -- recovery pass without clearing alerts on ordinary restarts of the same version (#129, #133).
-    if st.halted and (st.version or 1) < RECOVERY_CODE_VERSION then
+    if st.halted and ((st.version or 1) < RECOVERY_CODE_VERSION
+        or ((st.retryAfter or tick) <= tick and st.retryAfter ~= nil and not me.nonOverworld
+          and me.onGround and not me.inWater and not me.inLava and type(bot.escape_underground) == "function")) then
       st.halted = false
       st.haltReason = nil
       st.escapeAttempts = 0
@@ -134,9 +138,11 @@ local function initStrandingRecovery(deps)
       st.lastLlmAdvice = nil
       st.totalFailures = math.min(st.totalFailures or 0, 1)
       st.lastProgressTick = tick
+      st.retryAfter = nil
+      st.bestY = math.floor(me.y or 0)
       deps.resetTimers(false)
       saveStranding(st)
-      log(string.format("stranding: upgraded recovery logic to v%d — retrying safe survival escape", RECOVERY_CODE_VERSION))
+      log("stranding: retrying a bounded terrain survey from current footing")
     end
     -- Rebase tick-relative fields after a server restart while preserving failure/halt/alert state (#129).
     if type(st.savedTick) == "number" and tick < st.savedTick then
@@ -145,6 +151,7 @@ local function initStrandingRecovery(deps)
       st.lastProgressTick = tick
       st.lastFailureTick = tick
       st.startTick = tick
+      if st.halted then st.retryAfter = tick + RESURVEY_DELAY_TICKS end
       deps.resetTimers(true)
       saveStranding(st)
     end
@@ -339,7 +346,7 @@ local function initStrandingRecovery(deps)
       end
     elseif choice == "place_step" then
       local item = pickRecoveryScaffold()
-      local inSurfaceYard = type(home) == "table" and home.x and home.y and home.z and
+      local inSurfaceYard = ax and ay and az and type(home) == "table" and home.x and home.y and home.z and
         math.abs(ax - home.x) <= 48 and math.abs(az - home.z) <= 48 and ay >= home.y - 12
       if item and ax and ay and az and (not inSurfaceYard)
           and math.abs(ax - bx) <= 4 and math.abs(ay - by) <= 2 and math.abs(az - bz) <= 4

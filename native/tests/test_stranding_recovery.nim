@@ -219,6 +219,11 @@ _TEST_CLEAR()
 update()
 on_query(3, { canSleepNow = true, isSleeping = false, health = 20, food = 20 })
 assert(#_TEST_RECORDED == 0 and alertSays == 1, "#133 halted bot must stop futile loops and never spam alert")
+tick = tick + 2401
+update()
+assertLastCall("escape_underground")
+assert(not memory.get("stranding").halted and memory.get("stranding").alertSent,
+  "a halted gallery should get a bounded native resurvey without repeating its alert")
 on_query(4, { onFire = true, fireResistant = false, health = 18, food = 20 })
 assertLastCall("extinguish")
 say = oldSay2

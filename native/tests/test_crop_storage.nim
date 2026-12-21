@@ -88,7 +88,8 @@ block upkeepBakesAndClearsCarriedBacklog:
   doAssert task.upkeepPhase == ukStorageRoom and task.cropShelves.len == 2
   # A primary room survey can exclude the deck without erasing its crop capacity.
   task.handleUpkeepReply(view, "region", "error: room unavailable")
-  doAssert task.upkeepPhase == ukRefreshStock and task.chests.len == 0
+  doAssert task.upkeepPhase == ukRefreshStock and task.upkeepBayChecked
+  doAssert task.chests.len > 0, "unique labelled Dropoff and storage survive the rejected room scan"
   var tablePos = Deck
   inc tablePos.x
   for _ in 0..<320:

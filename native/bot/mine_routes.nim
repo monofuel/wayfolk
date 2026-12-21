@@ -569,6 +569,13 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
   discard task.mineWaypoints.pop()
   if task.mineWaypoints.len > 0: task.nextReturnStep()
 
+const MiningRecoveryReserve* = 4
+const MiningRecoveryItems* = ["dirt", "cobblestone", "cobbled_deepslate", "spruce_planks", "oak_planks",
+  "birch_planks", "dark_oak_planks", "andesite", "diorite", "granite"]
+
+proc countMiningRecoveryBlocks*(view: ActorView): int =
+  for item in MiningRecoveryItems: result += view.countCarried(item)
+
 proc checkMiningReturnSupplies*(view: ActorView, minTier: int, requireBlocks: bool): tuple[ok: bool, reason: string] =
   ## Verify pickaxe, lighting, and (for deep signed-mine descents) recovery blocks before descending (#132).
   if view.findPickaxeOfTier(minTier) < 0 and view.findBestPickaxe() < 0:
@@ -578,13 +585,8 @@ proc checkMiningReturnSupplies*(view: ActorView, minTier: int, requireBlocks: bo
   let sticks = view.countCarried("stick")
   if torches < 2 and not (fuel >= 1 and sticks >= 1):
     return (false, "Insufficient torches or torch ingredients before descending.")
-  if requireBlocks:
-    var blocks = 0
-    for item in ["cobbled_deepslate", "cobblestone", "dirt", "spruce_planks", "oak_planks",
-        "birch_planks", "dark_oak_planks", "andesite", "diorite", "granite"]:
-      blocks += view.countCarried(item)
-    if blocks < 4:
-      return (false, "Need at least 4 recovery blocks before descending into a signed mine.")
+  if requireBlocks and view.countMiningRecoveryBlocks() < MiningRecoveryReserve:
+    return (false, "Need at least 4 recovery blocks before descending into a signed mine.")
   (true, "")
 
 proc verifyReturnStepWalkable*(blocks: Table[BlockPos, string], fromPos, prevPos: BlockPos): tuple[ok: bool, reason: string] =

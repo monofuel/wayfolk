@@ -97,7 +97,7 @@ proc escapeScanQuery*(task: BotTask): BotQueryReq =
 proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
     routeSteps: seq[BlockPos], home: Option[BlockPos], hull: Option[BaseHull],
     mineSign: Option[BlockPos], hasPick: bool, scaffoldCount: int,
-    radius = EscapeRadius): EscapePlan =
+    radius = EscapeRadius, avoid: seq[BlockPos] = @[]): EscapePlan =
   ## Pure-Nim 3D Dijkstra survival escape planner (#131).
   ## Finds the lowest-cost safe path from `start` to a `mineSteps` node or highest safe landing.
   var dummyTask = BotTask(
@@ -151,7 +151,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
       if p in routeMap:
         let ri = routeMap[p]
         # Accept route nodes strictly above start, or any route node closer to surface than start.
-        if p.y > start.y or startIdx < 0 or ri < startIdx:
+        if p.y > start.y or (p.y == start.y and (startIdx < 0 or ri < startIdx)):
           # Prefer lower route index (closer to surface) and lower effort cost.
           let score = cur.cost * 4 + ri
           if score < bestRouteScore:
@@ -174,6 +174,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
       for dy in [-1, 0, 1]:
         let n: BlockPos = (p.x + dx, p.y + dy, p.z + dz)
         if n.x notin x0..x1 or n.y notin y0..y1 or n.z notin z0..z1: continue
+        if n in avoid: continue
         if isFluidBlock(blocks.getOrDefault(n)) or isFluidBlock(blocks.getOrDefault((n.x, n.y + 1, n.z))):
           continue
 
@@ -308,6 +309,26 @@ proc finishEscape(task: var BotTask, ok: bool, msg: string) =
   task.message = msg
   task.status = msg
 
+proc resurveyEscape(task: var BotTask, view: ActorView): bool =
+  ## Replan from grounded footing after a real gain or a rejected transition.
+  let es = task.escapeState
+  if not view.onGround or view.inWater or view.inLava or es.surveys >= 4: return false
+  inc es.surveys
+  task.tidyCenter = (floor(view.x).int, floor(view.y + 0.08).int, floor(view.z).int)
+  task.tidyTileIdx = 0
+  task.tidyBlocks.clear()
+  es.phase = ueSurvey
+  es.standPos = task.tidyCenter
+  task.status = "surveying the next safe escape from current footing"
+  true
+
+proc rejectLanding(task: var BotTask, view: ActorView, p: BlockPos) =
+  ## Do not retry the same failed landing with blind steering.
+  let es = task.escapeState
+  if p notin es.failedLandings: es.failedLandings.add p
+  if not task.resurveyEscape(view):
+    task.finishEscape(false, &"Could not settle on escape step ({p.x},{p.y},{p.z}).")
+
 proc aabbOverlapsBlock*(vx, vy, vz: float64, p: BlockPos): bool =
   ## True when a player's 0.6x1.8 hitbox overlaps block `p` (with small safety margin so vanilla placeBlock never rejects).
   (vx + 0.35 > p.x.float64 and vx - 0.35 < p.x.float64 + 1.0) and
@@ -363,6 +384,8 @@ proc prepareNextEscapeStep(task: var BotTask, view: ActorView) =
     let rx = floor(view.x).int
     let ry = floor(view.y).int
     let rz = floor(view.z).int
+    if not es.joinedRoute and ry > task.tidyCenter.y and task.mineHome.isSome and
+        ry < task.mineHome.get().y - 3 and task.resurveyEscape(view): return
     let suffix = if es.joinedRoute: " and rejoined mine route" else: ""
     task.finishEscape(true, &"Escaped to ({rx},{ry},{rz}){suffix} ({es.placedCount} placed, {es.minedCount} mined).")
     return
@@ -406,7 +429,7 @@ proc handleUndergroundEscapeReply*(task: var BotTask, view: ActorView, kind, rep
       let plan = planUndergroundEscape(
         task.tidyBlocks, task.tidyCenter, task.mineRoute, task.mineHome,
         task.mineHull, task.mineSign, view.hasUsablePickaxe(), view.countScaffoldBlocks(),
-        task.tidyRadius
+        task.tidyRadius, es.failedLandings
       )
       if not plan.found:
         task.finishEscape(false, plan.reason)
@@ -592,40 +615,39 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       dz = tz - view.z
       dHoriz = hypot(dx, dz)
       floorOk = isWalkFloor(task.tidyBlocks.getOrDefault((target.x, target.y - 1, target.z)))
-      safeDirect = floorOk and not isFluidBlock(task.tidyBlocks.getOrDefault(target)) and
-        not isFluidBlock(task.tidyBlocks.getOrDefault((target.x, target.y + 1, target.z))) and
-        dHoriz <= 1.85 and abs(ty - view.y) <= 1.25
-    if safeDirect:
-      # Direct verified 1-block survival step so distant cavern `view.nearLava` repulsion cannot
-      # pin the bot at the bottom of a cave when stepping onto its own verified safe stairs (#131).
-      if dHoriz <= 0.35 and view.onGround and abs(view.y - ty) <= 0.55:
-        es.standPos = target
-        inc es.stepIdx
-        es.landingTicks = 0
-        task.prepareNextEscapeStep(view)
-        return
-      input.yaw = radToDeg(arctan2(-dx, dz)).float32
-      input.pitch = 0.0'f32
-      input.forward = if dHoriz > 0.20: 1.0'f32 else: 0.45'f32
-      input.sprint = false
-      input.sneak = false
-      if view.onGround and (ty > view.y + 0.4 or view.blocked):
-        input.jump = true
-      inc es.landingTicks
-      if es.landingTicks >= 60:
-        task.finishEscape(false, &"Blocked stepping onto ({target.x},{target.y},{target.z}).")
-    elif stepNav(view, task.nav, input, outQuery):
-      if view.onGround and abs(view.y - ty) <= 0.55:
-        es.standPos = target
-        inc es.stepIdx
-        es.landingTicks = 0
-        task.prepareNextEscapeStep(view)
+    if floorOk and dHoriz <= 0.32 and view.onGround and abs(view.y - ty) <= 0.55:
+      es.standPos = target
+      inc es.stepIdx
+      es.landingTicks = 0
+      task.prepareNextEscapeStep(view)
+      return
+    inc es.landingTicks
+    if view.onGround and (not floorOk or dHoriz > 1.85 or
+        abs(ty - view.y) > 1.25 or es.landingTicks >= 70):
+      task.rejectLanding(view,target)
+      return
+    if not floorOk or dHoriz > 1.85 or view.y < min(ty,es.standPos.y.float)-0.3:
+      # Settle after a fall before resurveying. Do not steer further into an unobserved gallery.
+      return
+    if isFluidBlock(task.tidyBlocks.getOrDefault(target)) or
+        isFluidBlock(task.tidyBlocks.getOrDefault((target.x,target.y+1,target.z))):
+      task.rejectLanding(view,target)
+      return
+    let rising = target.y > es.standPos.y
+    input.yaw = radToDeg(arctan2(-dx, dz)).float32
+    if rising and ty > view.y + 0.08:
+      # Jump from the old tread before pushing into the face of the higher one.
+      let sx = es.standPos.x.float+0.5-view.x
+      let sz = es.standPos.z.float+0.5-view.z
+      if view.onGround and hypot(sx,sz) > 0.27:
+        input.yaw = radToDeg(arctan2(-sx,sz)).float32
+        input.forward = 0.5
+        input.sneak = true
       else:
-        inc es.landingTicks
-        if es.landingTicks >= 16:
-          task.finishEscape(false, &"Could not settle on escape step ({target.x},{target.y},{target.z}).")
-    elif task.nav.failed:
-      task.finishEscape(false, &"Blocked stepping onto ({target.x},{target.y},{target.z}).")
+        input.jump = view.onGround
+    elif dHoriz > 0.20:
+      input.forward = if dHoriz > 0.55: 0.85 else: 0.45
+      input.sneak = not rising and target.y >= es.standPos.y
 
   of ueClimbRoute:
     if task.mineHome.isSome and view.onGround and floor(view.y).int >= task.mineHome.get().y - 3:

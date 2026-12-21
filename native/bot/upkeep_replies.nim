@@ -29,9 +29,16 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
   of ukReadLabels: task.readRoomLabels(view,kind,reply)
 
   of ukStorageRoom:
+    let markedRows = task.chests
     if kind != "region" or not task.sharedRows(reply):
-      if task.buildingKind != "craftedChest" and task.cropShelves.len > 0:
-        task.chests.setLen(0)
+      if task.buildingKind != "craftedChest":
+        # The covered aisle is required for expanding storage. Transfers can still
+        # use the unique labelled Dropoff and verified ordinary category chests.
+        task.chests = @[]
+        for row in markedRows:
+          if row.labels.len == 1 and row.pos notin task.skippedTrees:
+            task.chests.add row
+        task.upkeepBayChecked = true
         task.upkeepPhase = ukRefreshStock
         return
       task.finished = true
