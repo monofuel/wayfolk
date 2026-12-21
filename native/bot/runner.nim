@@ -1097,33 +1097,7 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
       saved{"chestHint"}.getStr(), recip)
     true
   of "build":
-    let ox = if saved.hasKey("originX"): some(saved["originX"].getInt()) else: none(int)
-    let oy = if saved.hasKey("originY"): some(saved["originY"].getInt()) else: none(int)
-    let oz = if saved.hasKey("originZ"): some(saved["originZ"].getInt()) else: none(int)
-    let anchor = saved{"anchorPlayer"}.getStr()
-    if saved.hasKey("design"):
-      if ox.isNone or oy.isNone or oz.isNone: return false
-      let name = saved{"building"}.getStr()
-      var candidate: BotTask
-      if saved{"findSite"}.getBool():
-        let design = saved["design"].to(Blueprint)
-        if not saved{"additive"}.getBool() or design.name != name or design.cells.len == 0: return false
-        startBuilding(task, view, name, recipient = recip, custom = some(design))
-        task.buildAdditive = true
-        return true
-      startBuilding(candidate, view, name, ox, oy, oz, recip, some(Blueprint(name: name)))
-      if not candidate.reviewDesign(saved): return false
-      task = move(candidate)
-      return true
-    if saved{"building"}.getStr() == "pier_workshop":
-      # A legacy record lacks the repair palette. Never expand it to a new shop.
-      return false
-    startBuilding(task, view, saved{"building"}.getStr("house"), ox, oy, oz, recip, none(Blueprint), anchor)
-    let f = saved{"facing"}.getInt(0)
-    if f != 0 and ox.isSome and task.buildPhase != bsVerifyBuild:
-      task.buildFacing = f
-      task.blueprint = rotateBlueprint(task.blueprint, f)
-    true
+    resumeBuild(task, view, saved, recip)
   of "craft":
     let item = saved{"item"}.getStr()
     if item == "": return false

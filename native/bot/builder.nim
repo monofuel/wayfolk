@@ -83,6 +83,36 @@ proc startBuild*(task: var BotTask, view: ActorView, kind: string,
     elif kind.startsWith("ascii:"):
       task.stopBuild("No saved design at this site.")
 
+proc resumeBuild*(task: var BotTask, view: ActorView, saved: JsonNode, recipient: string): bool =
+  ## Resume the stored design or legacy built-in blueprint without re-siting a placed shell.
+  let ox = if saved.hasKey("originX"): some(saved["originX"].getInt()) else: none(int)
+  let oy = if saved.hasKey("originY"): some(saved["originY"].getInt()) else: none(int)
+  let oz = if saved.hasKey("originZ"): some(saved["originZ"].getInt()) else: none(int)
+  let anchor = saved{"anchorPlayer"}.getStr()
+  if saved.hasKey("design"):
+    if ox.isNone or oy.isNone or oz.isNone: return false
+    let name = saved{"building"}.getStr()
+    var candidate: BotTask
+    if saved{"findSite"}.getBool():
+      let design = saved["design"].to(Blueprint)
+      if not saved{"additive"}.getBool() or design.name != name or design.cells.len == 0: return false
+      startBuild(task, view, name, none(int), none(int), none(int), recipient, some(design))
+      task.buildAdditive = true
+      return true
+    startBuild(candidate, view, name, ox, oy, oz, recipient, some(Blueprint(name: name)))
+    if not candidate.reviewDesign(saved): return false
+    task = move(candidate)
+    return true
+  if saved{"building"}.getStr() == "pier_workshop":
+    # A legacy record lacks the repair palette. Never expand it to a new shop.
+    return false
+  startBuild(task, view, saved{"building"}.getStr("house"), ox, oy, oz, recipient, none(Blueprint), anchor)
+  let f = saved{"facing"}.getInt(0)
+  if f != 0 and ox.isSome and task.buildPhase != bsVerifyBuild:
+    task.buildFacing = f
+    task.blueprint = rotateBlueprint(task.blueprint, f)
+  true
+
 proc startBuildNear*(task: var BotTask, view: ActorView, kind: string,
     ax, ay, az: int, recipient: string) =
   ## Start a survival build anchored near a target world coordinate (using smart site picking).
