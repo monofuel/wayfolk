@@ -114,6 +114,8 @@ type
     # Mine / Place / Craft / Transfer
     targetPos*: BlockPos
     targetItem*: string
+    placementFacing*: string
+    placementSurveyed*: bool
     mineFace*: string
     mineAttempted*, mineCollecting*: bool
     minePickup*: string

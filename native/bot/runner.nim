@@ -193,16 +193,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
     elif kind == "region" and task.kind == tkGoto: task.acceptAscent(reply)
     elif task.kind == tkMine and kind == "inspect": task.acceptTarget(reply, view)
   of tkPlace:
-    if task.joinSlab and kind == "inspect":
-      task.acceptSlab(view, reply)
-    elif kind == "path":
-      applyPathReply(task.nav, reply, view.tick)
-    elif kind == "interact":
-      let ok = (try: parseJson(reply){"ok"}.getBool() except CatchableError: false)
-      task.finished = true
-      task.ok = ok
-      task.message = if ok: &"Placed {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
-        else: &"Could not place {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
+    task.handlePlacementReply(view, kind, reply)
   of tkUseHeld:
     if kind == "path":
       applyPathReply(task.nav, reply, view.tick)
