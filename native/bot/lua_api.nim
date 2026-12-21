@@ -51,7 +51,7 @@ proc luaBotGoto(L: PState): cint {.cdecl.} =
   if L.gettop() >= 5 and L.kind(5) == TBOOLEAN and L.toBool(5):
     let v = cur.lastView
     cur.task.buildingKind = "ascent"
-    cur.task.tidyCenter = (floor(v.x).int, floor(v.y).int, floor(v.z).int)
+    cur.task.tidyCenter = (floor(v.x).int, floor(v.y + 0.15).int, floor(v.z).int)
     cur.task.tidyRadius = 12
     cur.task.status = "finding a walkable way up"
   L.pushbool(true)

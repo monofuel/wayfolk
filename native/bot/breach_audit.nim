@@ -79,10 +79,10 @@ proc isInteriorCourtyardSeed(blocks: Table[BlockPos, string], light: Table[Block
   let h = hull.get()
   if p.x <= h.minX or p.x >= h.maxX or p.z <= h.minZ or p.z >= h.maxZ:
     return false
-  if light.getOrDefault(p, 0) >= 8:
+  if light.getOrDefault(p, 0) >= 4:
     return true
-  for dx in -2..2:
-    for dz in -2..2:
+  for dx in -3..3:
+    for dz in -3..3:
       for dy in -1..2:
         if isInteriorSettlementMarker(blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz))):
           return true
@@ -233,7 +233,13 @@ proc isEnclosureAnchor(blocks: Table[BlockPos, string], p: BlockPos, name: strin
           break
       if nearWater: break
     if nearWater: break
-  if nearWater:
+  var hasRoofAbove = false
+  for ry in (p.y + 2) .. (p.y + 5):
+    let rb = blocks.getOrDefault((p.x, ry, p.z))
+    if isStructureShellBlock(rb) or rb.endsWith("_slab") or rb.endsWith("_stairs"):
+      hasRoofAbove = true
+      break
+  if nearWater or not hasRoofAbove:
     return sides >= 3
   sides >= 2
 

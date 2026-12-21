@@ -653,11 +653,13 @@ do
   idleDecisionSentTick = tick - 605
   local oldQ, oldTend, oldLook = query, bot.tend_crops, lookAt
   local fallbackRan = false
+  memory.set("base_milestones", { farm_9x9 = true })
   bot.tend_crops = function() fallbackRan = true end
   lookAt = function() end
   query = { survival = function() return 1 end, craftIngredients = function() return 9999 end }
   update()
   assert(idleDecisionKey == nil and fallbackRan)
+  memory.set("base_milestones", nil)
   bot.tend_crops = oldTend
   lookAt = oldLook
   query = oldQ

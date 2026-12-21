@@ -849,7 +849,16 @@ local function dispatchIdleChoice(choice, args, tableScan)
     if mode == "" then
       mode = preferredDefectTidyMode(getBaseDefectsState().byKind)
     end
-    bot.tidy_base(12, mode)
+    if mode == "breach" and type(cfg.home) == "table" and cfg.home.x and cfg.home.y and cfg.home.z
+        and not me.nonOverworld and ((me.x - (cfg.home.x + 0.5))^2 + (me.z - (cfg.home.z + 0.5))^2 > 1.2^2) then
+      idleTaskActive = true
+      idleCurrentChoice = "yard_walk"
+      idleLastActivityTick = tick
+      bot.goto_pos(cfg.home.x + 0.5, cfg.home.y, cfg.home.z + 0.5, 0.8)
+      log("idle: walking to base home before breach audit")
+      return
+    end
+    bot.tidy_base(mode == "breach" and 14 or 12, mode)
     started = true
   elseif choice == "repair_breach" and args.x and args.y and args.z then
     local mat = (bot.count("cobbled_deepslate") > 0 and "cobbled_deepslate")
@@ -1185,7 +1194,7 @@ local function pickFallbackIdle(stock)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
-    if name == "tend_crops" and me.cropBacklog then return false end
+    if name == "tend_crops" and (me.cropBacklog or (not idleBuilt("farm_9x9") and not (memory.get("basePlan") or {}).farmBed)) then return false end
     if name == "start_project" and not nextLandmark() then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
@@ -1801,7 +1810,7 @@ local function startIdleDecision(stock)
   }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
-    if name == "tend_crops" and me.cropBacklog then blockedUntil = tick + 1 end
+    if name == "tend_crops" and (me.cropBacklog or (not idleBuilt("farm_9x9") and not (memory.get("basePlan") or {}).farmBed)) then blockedUntil = tick + 1 end
     local cd = idleCooldowns[name] or 0
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
@@ -3185,7 +3194,7 @@ function on_goal(key, choice, args)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
   local fbChoice, fbArgs = pickFallbackIdle(idleLastStock)
-  log("idle: fallback " .. fbChoice)
+  log("idle: model choice '" .. tostring(choice) .. "' unavailable/rejected -> fallback " .. fbChoice)
   dispatchIdleChoice(fbChoice, fbArgs)
 end
 
@@ -3323,12 +3332,13 @@ function on_task_done(kind, ok, message)
         end
       end
       -- A completed breach audit that did NOT re-report an earlier breach/enclosure/obsolete/masonry
-      -- category clears the resolved categories while updating any still-present ones.
+      -- category clears those resolved/stale categories while updating any still-present ones (leaving yard/lighting untouched).
       local wasBreachOrAudit = (buckets.breach ~= nil or buckets.enclosure ~= nil or buckets.obsolete ~= nil or buckets.masonry ~= nil)
       if wasBreachOrAudit then
-        if not buckets.breach and st.byKind.breach and st.byKind.breach.repaired then st.byKind.breach = nil end
-        if not buckets.enclosure and st.byKind.enclosure and st.byKind.enclosure.repaired then st.byKind.enclosure = nil end
-        if not buckets.obsolete and st.byKind.obsolete and st.byKind.obsolete.repaired then st.byKind.obsolete = nil end
+        if not buckets.breach and st.byKind.breach then st.byKind.breach = nil end
+        if not buckets.enclosure and st.byKind.enclosure then st.byKind.enclosure = nil end
+        if not buckets.obsolete and st.byKind.obsolete then st.byKind.obsolete = nil end
+        if not buckets.masonry and st.byKind.masonry then st.byKind.masonry = nil end
       end
       local anyAdded = false
       for cat, b in pairs(buckets) do
@@ -3358,6 +3368,10 @@ function on_task_done(kind, ok, message)
             and message:find(string.format("%d, %d, %d", st.byKind.breach.x, st.byKind.breach.y, st.byKind.breach.z), 1, true))) then
       st.byKind.breach.repaired = true
       saveBaseDefectsState(st.byKind, tick)
+      local cfg = getIdleCfg()
+      cfg.failedUntil.tidy_base = nil
+      cfg.lastRun.tidy_base = nil
+      saveIdleCfg(cfg)
     end
   elseif kind == "tkBuild" and ok and type(message) == "string" and
       (message:find("Finished building the remodel", 1, true) or message:find("Checked remodel shell", 1, true)) then
@@ -3365,12 +3379,20 @@ function on_task_done(kind, ok, message)
     if st.byKind.enclosure then
       st.byKind.enclosure.repaired = true
       saveBaseDefectsState(st.byKind, tick)
+      local cfg = getIdleCfg()
+      cfg.failedUntil.tidy_base = nil
+      cfg.lastRun.tidy_base = nil
+      saveIdleCfg(cfg)
     end
   elseif kind == "tkDemolish" and ok and idleCurrentChoice == "repair_obsolete" then
     local st = getBaseDefectsState()
     if st.byKind.obsolete then
       st.byKind.obsolete.repaired = true
       saveBaseDefectsState(st.byKind, tick)
+      local cfg = getIdleCfg()
+      cfg.failedUntil.tidy_base = nil
+      cfg.lastRun.tidy_base = nil
+      saveIdleCfg(cfg)
     end
   end
   -- Record completed survival base-expansion milestones so autonomous progression keeps advancing.
@@ -3574,7 +3596,7 @@ function on_task_done(kind, ok, message)
         (message or ""):match("Couldn't reach build site for ([%w_]+) around") or
         ((message or ""):find("No verified street from home", 1, true) and (message or ""):match("^Unfinished ([%w_]+) at "))
       )
-      local delay = (rejKind and idleSite(rejKind)) and 200 or 6000
+      local delay = (rejKind and idleSite(rejKind)) and 200 or (empty and 1800 or 6000)
       cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks
@@ -3591,7 +3613,8 @@ function on_task_done(kind, ok, message)
       idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
     elseif not ok and finishedChoice then
       local cfg = getIdleCfg()
-      cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + 6000)
+      local failDelay = (finishedChoice == "tidy_base" and hasActiveBaseDefects()) and 600 or 2400
+      cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + failDelay)
       saveIdleCfg(cfg)
     end
     if message and message ~= "" then

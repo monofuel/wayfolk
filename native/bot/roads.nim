@@ -42,7 +42,7 @@ proc totalCarriedSeeds(view: ActorView): int =
 proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient = "") =
   ## Scan around the base and neatly fill stray 1-2 block surface pits while preserving buildings, crops, water, and mines.
   let r = clamp(radius, 4, 14)
-  let center: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
+  let center: BlockPos = (floor(view.x).int, floor(view.y + 0.15).int, floor(view.z).int)
   task = BotTask(
     kind: tkTidyBase,
     status: &"scanning base area around ({center.x}, {center.y}, {center.z}) for stray holes",

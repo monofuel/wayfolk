@@ -245,10 +245,18 @@ proc auditRemnants*(task: var BotTask) =
       faults.add &"floating {name} at {p.x},{p.y},{p.z}"
       faultPts.add p
     elif openTop and name == "cobblestone" and neighbors == 1 and empty((p.x,p.y-2,p.z)):
-      faults.add &"overhanging {name} at {p.x},{p.y},{p.z}"
-      faultPts.add p
+      # Require open air beside the drop beneath `p` so a lintel capping a 4-walled lit stairwell is not false-flagged.
+      var openUnderSide = false
+      for (dx,dz) in Cardinal:
+        if empty((p.x+dx, p.y-1, p.z+dz)):
+          openUnderSide = true
+          break
+      if openUnderSide:
+        faults.add &"overhanging {name} at {p.x},{p.y},{p.z}"
+        faultPts.add p
   for p, _ in task.tidyLight:
-    if p in masonryHoles or not empty(p) or not empty((p.x,p.y+1,p.z)) or not empty((p.x,p.y-1,p.z)): continue
+    if p in masonryHoles or p.y < task.tidyCenter.y - 1 or task.mineAccess(p.x, p.z): continue
+    if not empty(p) or not empty((p.x,p.y+1,p.z)) or not empty((p.x,p.y-1,p.z)): continue
     var rim = 0
     var craftedRim = 0
     for (dx,dz) in Cardinal:
@@ -256,9 +264,9 @@ proc auditRemnants*(task: var BotTask) =
       if nb in masonry:
         inc rim
         if nb in craftedMasonry: inc craftedRim
-    # Require at least 1 crafted masonry block in the rim so natural underground stone caves
-    # beneath solid terrain are never false-flagged as masonry holes.
-    if rim >= 3 and craftedRim >= 1:
+    # Require surface elevation (>= tidyCenter.y - 1) and >=2 crafted masonry blocks in the rim so
+    # underground basements, mine ramps, and natural stone caves are never false-flagged as surface holes.
+    if rim >= 3 and craftedRim >= 2:
       masonryHoles.incl p
       faults.add &"masonry hole at {p.x},{p.y},{p.z}"
       faultPts.add p
@@ -308,7 +316,7 @@ proc auditRemnants*(task: var BotTask) =
       primaryPts.add firstPit
     if task.mineHull.isSome:
       let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(),
-        task.protectedBuildings, c.y - 1)
+        task.protectedBuildings, gy)
       if obsolete.len > 0:
         let p = obsolete[0]
         var q = p
