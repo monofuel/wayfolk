@@ -37,6 +37,16 @@ proc referenceDefinition*(): FunctionTool =
   ## Expose bundled Minecraft 1.20.1 reference lookup.
   lookupTool()
 
+proc blockMapDefinition*(): FunctionTool =
+  ## Offer the board inside the actor's ordinary cached perception.
+  functionTool(BlockMapTool,
+    "Read stacked ASCII Y levels in your 9x5x9 local view. Optional center x,y,z defaults to your feet. Cells outside the view are unknown.",
+    [("x", integerArgument(-30_000_000, 30_000_000)),
+     ("y", integerArgument(-64, 320)),
+     ("z", integerArgument(-30_000_000, 30_000_000)),
+     ("radius", integerArgument(0, MapRadius)),
+     ("vertical", integerArgument(0, MapVertical))], [])
+
 proc definitions*(): seq[FunctionTool] =
   ## Describe the clean read-only tools available to companions.
   @[

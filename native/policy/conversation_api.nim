@@ -293,6 +293,20 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
   if arguments.z.isSome:
     L.pushinteger(arguments.z.get())
     L.setfield(-2, "z")
+  if arguments.design.isSome:
+    let design = arguments.design.get()
+    L.createtable(0, 2)
+    L.createtable(0, design.palette.len.cint)
+    for entry in design.palette:
+      L.pushstring(entry.item)
+      L.setfield(-2, entry.symbol.cstring)
+    L.setfield(-2, "palette")
+    L.createtable(design.layers.len.cint, 0)
+    for index, layer in design.layers:
+      L.pushstring(layer.replace('/', '\n'))
+      L.seti(-2, index + 1)
+    L.setfield(-2, "layers")
+    L.setfield(-2, "design")
   if arguments.structure.isSome:
     let spec = arguments.structure.get()
     L.createtable(0, 4)

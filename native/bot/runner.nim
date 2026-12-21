@@ -1105,6 +1105,12 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
       if ox.isNone or oy.isNone or oz.isNone: return false
       let name = saved{"building"}.getStr()
       var candidate: BotTask
+      if saved{"findSite"}.getBool():
+        let design = saved["design"].to(Blueprint)
+        if not saved{"additive"}.getBool() or design.name != name or design.cells.len == 0: return false
+        startBuilding(task, view, name, recipient = recip, custom = some(design))
+        task.buildAdditive = true
+        return true
       startBuilding(candidate, view, name, ox, oy, oz, recip, some(Blueprint(name: name)))
       if not candidate.reviewDesign(saved): return false
       task = move(candidate)

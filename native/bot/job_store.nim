@@ -2,7 +2,7 @@
 ## (such as furnace smelting watches) using Treeform's Debby ORM.
 
 import
-  std/[options, os, strutils, times],
+  std/[json, options, os, strutils, times],
   debby/sqlite
 
 type
@@ -112,13 +112,13 @@ proc unfinishedPlan*(key: string): string =
   if not dbOpen: return
   for row in db.filter(UnfinishedBuild, it.site == key): return row.payload
 
-proc saveUnfinishedPlan*(key, payload: string) =
+proc saveUnfinishedPlan*(key, payload: string, additive = false) =
   ## Keep the original plan until the builder verifies this exact site.
-  ## Skip custom one-shot `ascii:*` grids whose blueprint name cannot be resolved on autonomous resume.
+  ## Only additive ASCII designs are eligible for autonomous resumption.
   if not dbOpen: return
   if payload.len == 0:
     for row in db.filter(UnfinishedBuild, it.site == key): db.delete(row)
-  elif "/ascii:" in key:
+  elif "/ascii:" in key and not additive:
     return
   elif unfinishedPlan(key).len == 0:
     db.insert(UnfinishedBuild(site: key, payload: payload))
@@ -132,7 +132,11 @@ proc listUnfinishedPlans*(actor: string): seq[tuple[site, kind: string, x, y, z:
     let s = rows[i].site
     if not s.startsWith(prefix): continue
     let parts = s.split('/')
-    if parts.len != 3 or parts[1].startsWith("ascii:"): continue
+    if parts.len != 3: continue
+    if parts[1].startsWith("ascii:"):
+      try:
+        if not parseJson(rows[i].payload){"additive"}.getBool(): continue
+      except ValueError: continue
     let coords = parts[2].split(',')
     if coords.len != 3: continue
     try:

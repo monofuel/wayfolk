@@ -27,7 +27,9 @@ proc startBuild*(task: var BotTask, view: ActorView, kind: string,
     customBlueprint = none(Blueprint), anchorPlayer = "") =
   ## Start a survival construction task from a named or custom blueprint.
   let wood = view.findAnyWoodPrefix()
-  let bp = if customBlueprint.isSome: customBlueprint.get() else: resolveBlueprint(kind, wood)
+  let bp = if customBlueprint.isSome: customBlueprint.get()
+    elif kind.startsWith("ascii:"): Blueprint(name: kind)
+    else: resolveBlueprint(kind, wood)
   let hasExplicit = explicitX.isSome and explicitY.isSome and explicitZ.isSome
   let origin = chooseOrigin(view, explicitX, explicitY, explicitZ, bp)
   let anchorName = anchorPlayer.strip()
@@ -78,6 +80,8 @@ proc startBuild*(task: var BotTask, view: ActorView, kind: string,
           task.stopBuild("Unrecognized unfinished design.")
       except ValueError:
         task.stopBuild("Cannot read the unfinished design.")
+    elif kind.startsWith("ascii:"):
+      task.stopBuild("No saved design at this site.")
 
 proc startBuildNear*(task: var BotTask, view: ActorView, kind: string,
     ax, ay, az: int, recipient: string) =
@@ -292,49 +296,8 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         if not matched:
           task.stopBuild("Wall support moved during gathering.")
           return
-    if task.buildingKind != "remodel":
-      for cell in planCells:
-        if cell.dy <= 0 and cell.item != "torch":
-          let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
-          if existing.getOrDefault(p) == "torch":
-            task.clearCells.add p
-      for dy in 1 ..< task.blueprint.height:
-        for dx in 0 ..< task.blueprint.width:
-          for dz in 0 ..< task.blueprint.depth:
-            let p: BlockPos = (task.origin.x + dx, task.origin.y + dy, task.origin.z + dz)
-            let b = existing.getOrDefault(p)
-            if b != "" and not isReplaceable(b):
-              # Don't clear blocks that already match the blueprint cell.
-              var matches = false
-              for cell in planCells:
-                if cell.dx == dx and cell.dz == dz and
-                    (cell.dy == dy or (cell.item.endsWith("_door") and cell.dy+1 == dy)) and
-                    (cell.item == b or (cell.item == "torch" and b == "wall_torch")):
-                  matches = true
-                  break
-              if not matches:
-                if preserveSite(b):
-                  task.stopBuild(&"Existing {b} at {p.x},{p.y},{p.z} conflicts with the plan.")
-                  return
-                task.clearCells.add p
-    if task.buildingKind == "remodel":
-      # Only clear explicitly approved remodel doorway/archway/floor-prep cutout cells (never stations/chests/doors).
-      for p in task.remodelClearCells:
-        let b = existing.getOrDefault(p)
-        let isStation = b in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace",
-          "smoker", "crafting_table", "enchanting_table", "bookshelf", "anvil", "brewing_stand",
-          "smithing_table", "lectern", "grindstone", "loom", "cartography_table", "stonecutter"] or
-          b.endsWith("_bed") or b.endsWith("_door") or b.endsWith("_sign")
-        if b != "" and not isReplaceable(b) and not isStation and not isHazardFluid(b):
-          task.clearCells.add p
-    else:
-      # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
-      for (adx, adz) in entranceApron(task.blueprint, task.buildFacing):
-        for dy in 1 .. 3:
-          let p: BlockPos = (task.origin.x + adx, task.origin.y + dy, task.origin.z + adz)
-          let b = existing.getOrDefault(p)
-          if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
-            task.clearCells.add p
+    task.planClearance(existing, planCells)
+    if task.finished: return
     # Fill 1-block slope gaps directly underneath cells that actually have a dy=0 base block
     # (preserving natural grass inside open-floor pastures while grounding every fence/wall/floor).
     var foundations: seq[BlueprintCell]
@@ -387,7 +350,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         for i in 0 ..< foundations.len:
           foundations[i].item = fillerItem
         task.blueprint.cells = foundations & task.blueprint.cells
-    if task.roadConnector.len > 0 and task.buildPlan.len == 0:
+    if not task.buildAdditive and task.roadConnector.len > 0 and task.buildPlan.len == 0:
       var pathItem = ""
       if view.countCarried("cobblestone") >= task.roadConnector.len: pathItem = "cobblestone"
       elif view.countCarried(task.woodPrefix & "_planks") > materialCounts(task.blueprint).getOrDefault(task.woodPrefix & "_planks") + task.roadConnector.len:
@@ -500,7 +463,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       discard
     if ok:
       if task.placedCount == 0 and not view.nonOverworld:
-        saveUnfinishedPlan(task.siteKey(view.name), $task.buildSnapshot())
+        saveUnfinishedPlan(task.siteKey(view.name), $task.buildSnapshot(), task.buildAdditive)
       inc task.placedCount
       inc task.placeIdx
       task.placeRetries = 0

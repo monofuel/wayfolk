@@ -3,7 +3,10 @@
 import
   std/options,
   jsony,
-  ../wire_fields
+  ../wire_fields,
+  ./block_map
+
+export block_map
 
 type
   OptionalItem* = distinct Option[string]
@@ -25,13 +28,14 @@ type
   NoReadArguments* = object
 
   ReadToolKind* = enum
-    readStockTool, readRecipeTool, readLivestockTool, readFarmTool, readSelfTool
+    readStockTool, readRecipeTool, readLivestockTool, readFarmTool, readSelfTool, readBlockMapTool
 
   ReadCall* = object
     case kind*: ReadToolKind
     of readStockTool: stock*: StorageReadArguments
     of readRecipeTool: recipe*: RecipeReadArguments
     of readLivestockTool: entities*: EntityReadArguments
+    of readBlockMapTool: blocks*: BlockMapArguments
     of readSelfTool, readFarmTool: discard
 
 const
@@ -95,6 +99,8 @@ proc readCall*(name, wire: string): ReadCall =
   of "inspect_self":
     discard fromJson(wire, NoReadArguments)
     return ReadCall(kind: readSelfTool)
+  of BlockMapTool:
+    return ReadCall(kind: readBlockMapTool, blocks: fromJson(wire, BlockMapArguments))
   else:
     raise newException(ValueError, "unknown read tool: " & name)
 
@@ -109,3 +115,5 @@ proc dumpHook*(wire: var string, call: ReadCall) =
     wire.dumpPresent((scope: call.entities.scope, include_details: Option[bool](call.entities.include_details)))
   of readSelfTool, readFarmTool:
     wire.dumpHook(NoReadArguments())
+  of readBlockMapTool:
+    wire.dumpPresent(call.blocks)

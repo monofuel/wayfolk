@@ -276,9 +276,11 @@ local IDLE_ACTIONS = {
   craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to an exact Minecraft output item ID (for example torch, copper_block, or oak_planks — never bare 'planks') and count to the quantity. Leave storage to base_upkeep.",
   stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
   build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
+  build_design = "Build an original addition on a surveyed clear plot. Choose a unique name, palette and bottom-up layers. Give it a purpose, a safe entrance if enclosed, and lighting. The builder gathers or crafts available supplies and checks the resulting blocks.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
+  walk_to = "Walk to an observed nearby supported cell at x,y,z. Use the block map to choose a foothold toward home when the direct route fails.",
   rest = "Pause quietly when no useful safe work remains."
 }
 
@@ -613,7 +615,7 @@ local function findUnfinishedBuild(kindFilter, cfg, tick)
   local best, bestD2 = nil, nil
   for _, ub in ipairs(list) do
     if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z
-        and ub.kind ~= "custom" and ub.kind ~= "remodel" and not tostring(ub.kind):find("^ascii:") then
+        and ub.kind ~= "custom" and ub.kind ~= "remodel" and (ub.additive or not tostring(ub.kind):find("^ascii:")) then
       local okey = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
       local rkey = string.format("%s/%d,%d,%d", ub.kind, ub.x, ub.y, ub.z)
       local rejKind = rejected[ub.kind] or {}
@@ -1051,6 +1053,22 @@ local function dispatchIdleChoice(choice, args, tableScan)
     elseif not bkind:find("wall", 1, true) then
       started = idleSite(bkind,true)
     end
+  elseif choice == "walk_to" and args.x and args.y and args.z then
+    local x, y, z = args.x, args.y, args.z
+    local floor = blocks.world_name(x, y-1, z)
+    if floor and floor ~= "air" and floor ~= "water" and floor ~= "lava"
+        and blocks.world_name(x, y, z) == "air" and blocks.world_name(x, y+1, z) == "air" then
+      bot.goto_pos(x+0.5, y, z+0.5, 0.5)
+      started = true
+    end
+  elseif choice == "build_design" and type(args.design) == "table" and type(bot.build_ascii) == "function" then
+    local ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, true)
+    if not ok then
+      cfg.lastFailure = reason
+      saveIdleCfg(cfg)
+      return false
+    end
+    started = true
   elseif choice == "build_farm" then
     local fx = args.x or math.floor(me.x or 0)
     local fy = args.y or math.floor(me.y or 64)
@@ -1367,9 +1385,22 @@ local function saveStranding(st)
   memory.set("stranding", st)
 end
 
+local function underNaturalCeiling(home)
+  if not home or not home.x or not home.z or me.nearStructure then return false end
+  if (me.x - home.x)^2 + (me.z - home.z)^2 <= 48^2 then return false end
+  local rock = {stone=true, deepslate=true, andesite=true, diorite=true, granite=true,
+    tuff=true, dirt=true, grass_block=true, cobblestone=true, cobbled_deepslate=true}
+  if not rock[blocks.name(0, 2, 0)] then return false end
+  local walls = 0
+  for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
+    if rock[blocks.name(d[1], 1, d[2])] then walls = walls + 1 end
+  end
+  return walls >= 3
+end
+
 local function isUnderground(home)
   if me.nonOverworld then return false end
-  if me.inPit then return true end
+  if me.inPit or underNaturalCeiling(home) then return true end
   if type(home) == "table" and type(home.y) == "number" then
     return (me.y or 64) < home.y - 6
   end
@@ -1377,7 +1408,7 @@ local function isUnderground(home)
 end
 
 local function isSafelyEscaped(home)
-  if me.nonOverworld or not me.onGround or me.inPit or me.inLava or me.inWater then
+  if me.nonOverworld or not me.onGround or me.inPit or me.inLava or me.inWater or underNaturalCeiling(home) then
     return false
   end
   if type(home) == "table" and type(home.y) == "number" then
@@ -1605,6 +1636,7 @@ local function startIdleDecision(stock)
   -- An empty hall survey says nothing about the yard. Return to the home
   -- approach once, then survey from the new bank before asking for a project.
   local home = cfg.home
+  local nearHome = home and home.x and home.z and (me.x-home.x)^2 + (me.z-home.z)^2 <= 32^2
   if home and home.x and home.y and home.z and me.onGround and not me.inWater and
       bot.count("dirt") > 0 and math.abs(me.y-home.y) <= 4 and
       (me.x-home.x)^2 + (me.z-home.z)^2 > 100 and
@@ -1763,13 +1795,17 @@ local function startIdleDecision(stock)
     idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
     completedList, tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true), goalStepsText, goalStatusNote,
     cfg.project or "none", cfg.projectResult or "unverified")
+  if home and home.x and home.y and home.z then
+    context = context .. string.format(" Settlement home is (%d,%d,%d).", math.floor(home.x), math.floor(home.y), math.floor(home.z))
+    if not nearHome then context = context .. " Work toward home before starting construction or resource trips." end
+  end
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
   local offered = {}
   idleBuildings = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
-  local nightUnsafe = worldDifficulty ~= "peaceful" and { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_farm = true, stockpile_resources = true } or {}
+  local nightUnsafe = worldDifficulty ~= "peaceful" and { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_design = true, build_farm = true, stockpile_resources = true } or {}
   local idleCooldowns = {
     base_upkeep = urgentGearUpgrade and 400 or 3600,
     light_base = 3600,
@@ -1804,6 +1840,10 @@ local function startIdleDecision(stock)
         -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
+      elseif name == "walk_to" and (not home or nearHome) then
+      elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
+          or name == "advance_project" or name == "build_building" or name == "build_farm") then
+      elseif name == "build_design" and (not nearHome or cfg.mood == "chill" or type(bot.build_ascii) ~= "function") then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or cfg.mood == "chill" or type(activeProj) == "table") then
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
@@ -3522,7 +3562,7 @@ function on_task_done(kind, ok, message)
       elseif (message or ""):find("End of open marked stairs",1,true) then
         cfg.lastWork = "Signed route exhausted. No ore recovered. Use existing stock or another skill."
         cfg.failedUntil.stockpile_resources = tick + 24000
-      elseif kind == "tkBuild" and not ok and (message or ""):find("flat, clear spot",1,true) then
+      elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
       end
       if cfg.projectAction == finishedChoice then
@@ -3855,7 +3895,7 @@ function on_query(id, reply)
   end
   local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
-  if idle and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+  if idle and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
     local stSleep = getStranding()
@@ -3871,10 +3911,15 @@ function on_query(id, reply)
       return
     end
     if h and h.x and h.z and not me.nonOverworld and ((me.x - h.x)^2 + (me.z - h.z)^2 > 20^2) then
-      sleepRetryTick = tick - 250
+      sleepRetryTick = tick
+      if tick < (cfg.failedUntil.return_home or 0) then return end
+      local dx, dz = h.x - me.x, h.z - me.z
+      local dist = math.sqrt(dx^2 + dz^2)
+      local hop = math.min(dist, 24)
       idleTaskActive = true
       idleCurrentChoice = "return_home"
-      bot.goto_pos(h.x, h.y or -999, h.z, 4.0)
+      bot.goto_pos(me.x + dx * hop / dist, dist <= 24 and (h.y or -999) or -999,
+        me.z + dz * hop / dist, 3.0)
       log("safety: returning toward base home before sleeping")
       return
     end
@@ -4004,7 +4049,7 @@ function update()
     local home = cfg.home
     local st = checkStrandingProgress(home)
     if st.llmPendingKey ~= nil then
-      if (tick - (st.llmSentTick or tick)) >= RECOVERY_LLM_TIMEOUT_TICKS then
+      if (tick - (st.llmSentTick or tick)) >= RECOVERY_LLM_TIMEOUT_TICKS and not agentPending(st.llmPendingKey) then
         st.llmPendingKey = nil
         st.llmSentTick = nil
         saveStranding(st)
@@ -4052,7 +4097,7 @@ function update()
       end
     end
     if (cfg.enabled or st.active) and type(home) == "table" and home.x and home.y and home.z
-        and (me.inPit or me.y < home.y - 10 or (st.active and me.y < home.y - 4))
+        and (me.inPit or me.y < home.y - 10 or (st.active and me.y < home.y - 4) or underNaturalCeiling(home))
         and (me.x - home.x)^2 + (me.z - home.z)^2 <= 240^2
         and tick - undergroundEscapeCooldownTick >= 100 then
       undergroundEscapeCooldownTick = tick

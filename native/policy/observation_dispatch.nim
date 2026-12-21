@@ -43,6 +43,9 @@ proc devInspect*(folkName, name, arguments: string): int =
   dec devSequence
   let request = ToolRequest(id: devSequence, folk: folkName, read: readCall(name, arguments),
     generation: generation, deadline: getMonoTime().ticks + 10_000_000_000)
+  if request.read.kind == readBlockMapTool:
+    devResults[request.id] = ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks))
+    return request.id
   let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
   if observation.queries.len == 0: devResults[request.id] = completeObservation(observation, tickNow)
   else: chatObservations.add observation
@@ -91,6 +94,9 @@ proc processChatTools*() =
         folk.actionCalls.add request
         continue
       if world == nil or folk.slot == 0: raise newException(ValueError, "a current world snapshot is unavailable")
+      if request.read.kind == readBlockMapTool:
+        observationReply(request, ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks)))
+        continue
       let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
       if observation.queries.len == 0: observationReply(request, completeObservation(observation, tickNow))
       else: chatObservations.add observation

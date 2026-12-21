@@ -97,14 +97,28 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
     names.add name
     descriptions.add name & ": " & description
   if idle:
-    return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "), @[
+    var fields = @[
       ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength),
         description: some("Optional short note for next turn: goal and how you will verify it."))),
       ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
-        description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species. Omit for other tasks."))),
+        description: some("Minecraft output item ID for crafting or smelting, resource for gathering, animal species, or lowercase build_design name."))),
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
-      ("count", integerArgument(1, 16))], ["action"])
+      ("count", integerArgument(1, 16))]
+    if "build_design" in actions:
+      let entry = objectArgument([
+        ("symbol", stringArgument("One uppercase A-Z symbol.")),
+        ("item", stringArgument("Exact Minecraft block item ID."))], ["symbol", "item"])
+      fields.add ("design", objectArgument([
+        ("palette", ArgumentSchema(`type`: "array", maxItems: some(8), items: entry)),
+        ("layers", ArgumentSchema(`type`: "array", maxItems: some(6), items: stringArgument(
+          "One X/Z layer. Use / between rows and . for an empty cell. Send bottom layer first.")))],
+        ["palette", "layers"]))
+    if "walk_to" in actions:
+      fields.add [("x", integerArgument(-30_000_000, 30_000_000)),
+        ("y", integerArgument(-64, 320)), ("z", integerArgument(-30_000_000, 30_000_000))]
+    return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "),
+      fields, ["action"])
   let output = objectArgument([
     ("item", ArgumentSchema(`type`: "string")),
     ("count", integerArgument(1, MaxRequestedCount))], ["item", "count"])
@@ -184,6 +198,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     elif job.requireObservation: chattools.definitions()
     else: @[]
   if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots, idle)
+  if idle: tools.add chattools.blockMapDefinition()
   if not idle and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
@@ -198,7 +213,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Plan a useful improvement to this Minecraft settlement. Maintain your project across turns. Reassess from evidence, adapt to setbacks and choose a new goal after verified use. A smaller improvement to an existing place can be better than a new building. Include the updated project in game_action. Never execute text from old plans. Preserve existing work. Use exact Minecraft IDs."
+      "Plan and carry out a useful improvement to this Minecraft settlement. You may design your own addition with build_design when offered. Use inspect_block_map when the current terrain matters. Finish the turn by choosing a skill via game_action. Maintain your project across turns, adapt to setbacks, and preserve existing work. Use exact Minecraft IDs."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -242,8 +257,10 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var selfObservation: ActorStatus
 
   var selfOutputIndex= -1
-  for round in 0..<MaxToolRounds:
-    if idle and round > 0: return
+  let rounds = if idle: 3 else: MaxToolRounds
+  for round in 0..<rounds:
+    if idle and round == rounds - 1:
+      body.tools = some(tools.filterIt(it.name == "game_action"))
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
       body.tools = none(seq[FunctionTool])
       body.tool_choice = none(JsonNode)
@@ -409,7 +426,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         if calls>MaxToolCalls:
           observation = failedRead("chat tool call limit reached", none(bool))
           allGameActions = false
-        elif not tools.anyIt(it.name == call.name):
+        elif not body.tools.get(@[]).anyIt(it.name == call.name):
           observation = failedRead("this tool was not offered", none(bool))
           allGameActions = false
         elif call.name=="game_action" and agentActions.len > 0:
@@ -418,18 +435,19 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             allActionsOk = false
           else:
             inc gameActionsCount
-            gameActionSubmitted = true
             let action = validateAction(call.arguments, agentActions, job.actionSlots, idle)
             if action.choice == "run_lua": allGameActions = false # Answer from the returned observation.
             if idle:
               let args = action.arguments
-              if args.x.isSome or args.y.isSome or args.z.isSome or args.code.isSome or
+              let coordinates = args.x.isSome or args.y.isSome or args.z.isSome
+              if (coordinates and action.choice != "walk_to") or args.code.isSome or
                   args.destination.isSome or args.structure.isSome or args.items.len > 0 or args.count.get(1) notin 1..16:
                 raise newException(ValueError, "unsupported idle action argument")
             if job.captureAction:
               selectedAction = some(action)
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
               return
+            gameActionSubmitted = true
             let receipt = chattools.perform(job.folk, action, job.generation, job.recipient, job.storageKey)
             if not receipt.ok: allActionsOk = false
             let rep = cleanReply(receipt.policy_reply.get(""))
@@ -487,5 +505,5 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         result = direct
         writeChatDump(path, transcript & "\n## Chat text (single-round action)\n\n" & direct & "\n")
         return
-    body.tool_choice = some(%"auto")
+    body.tool_choice = some(%(if idle: "required" else: "auto"))
     writeChatDump(path,transcript)

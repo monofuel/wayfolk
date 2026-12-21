@@ -28,7 +28,7 @@ proc fakeModel() {.thread.} =
     doAssert request["stream"].getBool
     if suggestion == nil:
       doAssert request["tool_choice"].getStr == "required"
-      doAssert request["tools"].len == 1
+      doAssert request["tools"].len == 2 and request["tools"][1]["name"].getStr == "inspect_block_map"
       let fields = request["tools"][0]["parameters"]["properties"]
       doAssert "output item ID" in fields["name"]["description"].getStr
       doAssert "destination" notin fields and "code" notin fields

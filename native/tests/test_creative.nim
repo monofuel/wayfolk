@@ -3,8 +3,9 @@
 import
   std/[json, options, strutils, tables],
   jsony,
-  minecraftfacts,
-  bot/[blueprints, builder, crafting, creative, mining, road_review, roads, runner, smelting, types, upkeep],
+  game_actions, minecraftfacts,
+  bot/[blueprints, build_checks, build_site, builder, crafting, creative, mining, road_review, roads, runner, smelting, types, upkeep],
+  observations/block_map,
   voice/speech
 
 block creativeBlueprints:
@@ -16,6 +17,37 @@ block creativeBlueprints:
   doAssert materialCounts(resolveBlueprint("pyramid")).getOrDefault("copper_block") >= 10
   doAssert materialCounts(resolveBlueprint("monument")).getOrDefault("copper_block") >= 8
   doAssert materialCounts(resolveBlueprint("hanging_garden", "spruce")).getOrDefault("dirt") == 9
+
+block modelDesign:
+  let offered = {"build_design": "build an original design"}.toOrderedTable
+  let action = validateAction("""{"action":"build_design","name":"arch",
+    "design":{"palette":[{"symbol":"S","item":"cobblestone"}],"layers":["S.S/S.S","SSS"]}}""",
+    offered, 8, idle = true)
+  let spec = action.arguments.design.get()
+  let parsed = parseAsciiBlueprint("arch", {'S': "cobblestone"}.toTable,
+    @[spec.layers[0].replace('/', '\n'), spec.layers[1]])
+  doAssert parsed.ok
+  let view = ActorView(tick: 100, x: -15.5, y: 71.0, z: -20.5)
+  var task, resumed: BotTask
+  startBuilding(task, view, parsed.bp.name, custom = some(parsed.bp))
+  task.buildAdditive = true
+  doAssert resumeTask(resumed, view, task.buildSnapshot())
+  doAssert resumed.buildAdditive and resumed.blueprint.cells == parsed.bp.cells
+  let existing = {resumed.origin: "torch"}.toTable
+  resumed.planClearance(existing, resumed.blueprint.cells)
+  doAssert resumed.finished and not resumed.ok and resumed.clearCells.len == 0
+
+block spatialObservation:
+  let args = BlockMapArguments(radius: some(1), vertical: some(1))
+  let scan = renderBlockMap(args, (-8, 68, -2), 42, proc(pos: BlockPos): string =
+    if pos.y == 67: "stone"
+    elif pos.x == -9: ""
+    elif pos == (-8, 68, -2): "water"
+    else: "air")
+  doAssert scan.bot == (-8, 68, -2) and scan.observed_at_tick == 42
+  doAssert "X=-9..-7 right (+east), Z=-3..-1 down (+south), Y=67..69" in scan.map
+  doAssert "Y=68\n?..\n?A.\n?..\nY=67\nBBB" in scan.map
+  doAssert "A water, B stone" in scan.map
 
 block asciiBlueprintSafety:
   let pal = {'S': "minecraft:stone_bricks", 'C': "copper_block", 'T': "torch"}.toTable

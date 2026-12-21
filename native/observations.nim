@@ -93,6 +93,8 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
   of readSelfTool:
     result = Observation(kind: obSelf, request: request,
       self: actorStatus(memory, snapshot, request.folk, request.recipient, tick))
+  of readBlockMapTool:
+    raise newException(ValueError, "block maps require the live actor grid")
 
 proc queryKind*(observation: Observation): string =
   ## Name the server query kind for this read.

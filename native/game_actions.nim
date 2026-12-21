@@ -14,6 +14,13 @@ type
     shape*: string
     width*, height*, depth*: int
 
+  PaletteEntry* = object
+    symbol*, item*: string
+
+  DesignSpec* = object
+    palette*: seq[PaletteEntry]
+    layers*: seq[string]
+
   ActionArguments* = object
     items*: seq[RequestedItem]
     malformed*: int
@@ -21,6 +28,7 @@ type
     destination*: Option[string]
     project*: Option[string]
     structure*: Option[StructureSpec]
+    design*: Option[DesignSpec]
     code*: Option[string]
     building*: Option[string]
     count*: Option[int]
@@ -49,6 +57,7 @@ type
     x, y, z: Option[int]
     items: seq[RequestedItem]
     structure: Option[StructureSpec]
+    design: Option[DesignSpec]
 
 const
   MaxRequestedCount* = 64
@@ -73,7 +82,7 @@ proc parseHook(input: string, offset: var int, name: var OptionalName) =
 
 proc renameHook(value: var ActionInput, key: var string) =
   ## Reject unknown fields instead of silently dropping them.
-  if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure"]:
+  if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure", "design"]:
     raise newException(ValueError, "unknown action argument: " & key)
 
 proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int,
@@ -93,11 +102,29 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     raise newException(ValueError, "Lua code exceeds 16 KiB limit")
   if input.items.len > itemSlots:
     raise newException(ValueError, "too many requested items")
+  if input.action == "build_design":
+    if not idle or input.design.isNone or not string(input.name).shortItemId:
+      raise newException(ValueError, "supply a short lowercase design name, palette and layers")
+    let design = input.design.get()
+    if design.palette.len notin 1..8 or design.layers.len notin 1..6:
+      raise newException(ValueError, "a design needs 1 to 8 palette entries and 1 to 6 layers")
+    var seen: set[char]
+    for entry in design.palette:
+      if entry.symbol.len != 1 or entry.symbol[0] notin {'A'..'Z'} or entry.symbol[0] in seen or not entry.item.shortItemId:
+        raise newException(ValueError, "palette entries need unique uppercase symbols and exact item IDs")
+      seen.incl entry.symbol[0]
+    for layer in design.layers:
+      let rows = layer.split('/')
+      if rows.len notin 1..9 or rows.anyIt(it.len notin 1..9 or not it.allCharsInSet(seen + {'.'})):
+        raise newException(ValueError, "use 1 to 9 rows per layer, separated by /, with up to 9 palette symbols or dots per row")
+  elif input.design.isSome:
+    raise newException(ValueError, "design is only supported for build_design")
   result = GameAction(
     choice: input.action,
     arguments: ActionArguments(
       name: string(input.name).strip(),
       structure: input.structure,
+      design: input.design,
       count: input.count,
       x: input.x, y: input.y, z: input.z
     )

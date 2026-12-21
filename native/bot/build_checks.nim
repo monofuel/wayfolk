@@ -5,14 +5,15 @@ import
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
-  if task.buildPhase >= bsPlaceWalk:
+  if task.buildPhase >= bsPlaceWalk or task.buildAdditive:
     # Placement can narrow cells to one repair pass. Keep the complete rotated
     # design and material choices, including steps added by the site survey.
     var design = task.blueprint
     if task.buildPlan.len > 0: design.cells = task.buildPlan
     %*{"kind": "build", "building": task.buildingKind, "design": design,
        "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
-       "wood": task.woodPrefix, "repair": task.restoring,
+       "wood": task.woodPrefix, "repair": task.restoring, "additive": task.buildAdditive,
+       "findSite": task.buildAdditive and task.buildPhase == bsPickSite,
        "facing": task.buildFacing, "recipient": task.replyRecipient}
   elif task.buildPhase in [bsApproachAnchor, bsPickSite] and not task.buildHasExplicitOrigin:
     %*{"kind": "build", "building": task.buildingKind,
@@ -153,6 +154,7 @@ proc reviewDesign*(task: var BotTask, saved: JsonNode): bool =
   task.buildFacing = facing
   task.woodPrefix = saved{"wood"}.getStr()
   task.restoring = saved{"repair"}.getBool()
+  task.buildAdditive = saved{"additive"}.getBool()
   task.needsResumeSupplies = not task.restoring
   task.beginReview()
   true

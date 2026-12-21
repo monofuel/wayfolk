@@ -219,6 +219,7 @@ type
     # Builder
     buildPhase*: BuildPhase
     buildHasExplicitOrigin*: bool
+    buildAdditive*: bool
     buildAnchorPlayer*: string
     buildAnchorPos*, buildHome*: Option[BlockPos]
     buildFacing*: int

@@ -19,6 +19,60 @@ proc isHazardFluid*(name: string): bool =
   ## Identify water/lava/crop blocks that shouldn't be built on top of.
   name in ["water", "lava", "flowing_water", "flowing_lava", "ice", "farmland", "wheat", "carrots", "potatoes", "beetroots"]
 
+proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCells: seq[BlueprintCell]) =
+  ## Check the footprint and collect any allowed clearance work before placing blocks.
+  if task.buildAdditive:
+    for cell in planCells:
+      let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+      let occupied = existing.getOrDefault(p)
+      if not isReplaceable(occupied):
+        task.stopBuild(&"Existing {occupied} at {p.x},{p.y},{p.z} blocks the design.")
+        break
+    return
+  if task.buildingKind != "remodel":
+    for cell in planCells:
+      if cell.dy <= 0 and cell.item != "torch":
+        let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+        if existing.getOrDefault(p) == "torch":
+          task.clearCells.add p
+    for dy in 1 ..< task.blueprint.height:
+      for dx in 0 ..< task.blueprint.width:
+        for dz in 0 ..< task.blueprint.depth:
+          let p: BlockPos = (task.origin.x + dx, task.origin.y + dy, task.origin.z + dz)
+          let b = existing.getOrDefault(p)
+          if b != "" and not isReplaceable(b):
+            # Don't clear blocks that already match the blueprint cell.
+            var matches = false
+            for cell in planCells:
+              if cell.dx == dx and cell.dz == dz and
+                  (cell.dy == dy or (cell.item.endsWith("_door") and cell.dy+1 == dy)) and
+                  (cell.item == b or (cell.item == "torch" and b == "wall_torch")):
+                matches = true
+                break
+            if not matches:
+              if preserveSite(b):
+                task.stopBuild(&"Existing {b} at {p.x},{p.y},{p.z} conflicts with the plan.")
+                return
+              task.clearCells.add p
+  if task.buildingKind == "remodel":
+    # Only clear explicitly approved remodel doorway/archway/floor-prep cutout cells (never stations/chests/doors).
+    for p in task.remodelClearCells:
+      let b = existing.getOrDefault(p)
+      let isStation = b in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace",
+        "smoker", "crafting_table", "enchanting_table", "bookshelf", "anvil", "brewing_stand",
+        "smithing_table", "lectern", "grindstone", "loom", "cartography_table", "stonecutter"] or
+        b.endsWith("_bed") or b.endsWith("_door") or b.endsWith("_sign")
+      if b != "" and not isReplaceable(b) and not isStation and not isHazardFluid(b):
+        task.clearCells.add p
+  else:
+    # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
+    for (adx, adz) in entranceApron(task.blueprint, task.buildFacing):
+      for dy in 1 .. 3:
+        let p: BlockPos = (task.origin.x + adx, task.origin.y + dy, task.origin.z + adz)
+        let b = existing.getOrDefault(p)
+        if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
+          task.clearCells.add p
+
 proc isTreeTrunk*(name: string): bool =
   ## Identify solid natural tree trunks/roots so buildings never clip standing trees.
   name.endsWith("_log") or name.endsWith("_wood") or name.endsWith("_stem") or

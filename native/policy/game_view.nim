@@ -4,7 +4,7 @@ import
   std/[hashes, json, math, options, strutils, tables],
   ../[bridge, lua53],
   ../bot/[farm_bounds, mine_routes, types],
-  ../observations/actor_status,
+  ../observations/[actor_status, block_map],
   ./[actors, mine_memory]
 
 var
@@ -335,6 +335,18 @@ proc gridIndex(L: PState): int =
 proc gridBlock(i: int): int32 =
   ## Read the numeric block ID from the validated grid slot.
   world.read[:int32](cur.slot + FolkGrid + i * 4)
+
+proc snapshotBlockMap*(folk: Folk, args: BlockMapArguments): BlockMap =
+  ## Read a bounded subset of the already-populated local grid without a world query.
+  let bot: BlockPos = (floor(folk.lastView.x).int, floor(folk.lastView.y).int, floor(folk.lastView.z).int)
+  renderBlockMap(args, bot, tickNow, proc(pos: BlockPos): string =
+    let
+      dx = pos.x - bot.x + GridWidth div 2
+      dy = pos.y - bot.y + GridHeight div 2
+      dz = pos.z - bot.z + GridDepth div 2
+    if dx notin 0..<GridWidth or dy notin 0..<GridHeight or dz notin 0..<GridDepth: return ""
+    let index = dx + dz * GridWidth + dy * GridWidth * GridDepth
+    blockNames.shortName(world.read[:int32](folk.slot + FolkGrid + index * 4)))
 
 proc luaBlockAt(L: PState): cint {.cdecl.} =
   ## Return numeric block ID at relative (dx, dy, dz), or nil outside the grid.

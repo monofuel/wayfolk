@@ -146,6 +146,7 @@ proc luaBotUnfinishedBuilds(L: PState): cint {.cdecl.} =
     L.createtable(0, 5)
     L.pushstring(it.site); L.setfield(-2, "site")
     L.pushstring(it.kind); L.setfield(-2, "kind")
+    L.pushbool(it.kind.startsWith("ascii:")); L.setfield(-2, "additive")
     L.pushinteger(it.x); L.setfield(-2, "x")
     L.pushinteger(it.y); L.setfield(-2, "y")
     L.pushinteger(it.z); L.setfield(-2, "z")
@@ -164,7 +165,7 @@ proc luaBotBuildNear(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
-  ## bot.build_ascii(name, palette, layers, [x, y, z | anchor_player]) -> build a custom layered ASCII blueprint.
+  ## Build a layered blueprint. A fourth argument of true searches for a clear, additive site.
   if L.kind(1) != TSTRING or L.kind(2) != TTABLE or L.kind(3) != TTABLE:
     L.pushbool(false)
     L.pushstring("usage: bot.build_ascii(name, paletteTable, layersArray, [x, y, z | anchor])")
@@ -193,6 +194,7 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
   let anchor = if ox.isNone and L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startBuilding(cur.task, cur.lastView, parsed.bp.name, ox, oy, oz, recip, some(parsed.bp), anchor)
+  cur.task.buildAdditive = L.gettop() >= 4 and L.kind(4) == TBOOLEAN and L.toBool(4)
   L.pushbool(true)
   L.pushstring("")
   2
