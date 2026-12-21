@@ -1375,7 +1375,7 @@ local RECOVERY_MAX_LLM_ESCALATIONS = 3
 local RECOVERY_MAX_TOTAL_FAILURES = 8
 local RECOVERY_NO_PROGRESS_TICKS = 2400
 local RECOVERY_LLM_TIMEOUT_TICKS = 600
-local RECOVERY_CODE_VERSION = 5
+local RECOVERY_CODE_VERSION = 6
 
 local function getStranding()
   local st = memory.get("stranding")
@@ -1501,6 +1501,7 @@ local function checkStrandingProgress(home)
   if me.onGround and type(st.bestY) == "number" and by >= st.bestY + 3 then
     st.bestY = by
     st.lastProgressTick = tick
+    st.totalFailures = 0
     st.escapeAttempts = 0
     st.llmEscalations = 0
     st.lastLlmAdvice = nil
