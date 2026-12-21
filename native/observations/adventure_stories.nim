@@ -146,3 +146,15 @@ proc formatAdventureStoriesRecap*(stories: JsonNode, forIdle = false): string =
   if forIdle:
     return "Recent adventures: " & items.join(", ") & "."
   "Recent adventures you enjoyed: " & items.join(", ") & "."
+
+proc formatMorningCheckin*(playerName, pitch: string, stories: JsonNode = nil): string =
+  ## Compose a crisp, non-spammy dawn co-op greeting after sleeping through the night with a player online.
+  let
+    who = if playerName.strip().len > 0: playerName.strip() else: "friend"
+    cleanPitch = pitch.strip()
+    recentStory = pickNewestStoryClause(stories)
+  if cleanPitch.len > 0:
+    return &"Good morning, {who}! Slept through the night—{cleanPitch}"
+  if recentStory.len > 0:
+    return &"Good morning, {who}! Ready for a new day—yesterday I {recentStory}. Want to explore or build something fun today?"
+  &"Good morning, {who}! Slept great—want to go explore or build something cool today?"

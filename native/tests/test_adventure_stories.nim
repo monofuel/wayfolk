@@ -134,6 +134,7 @@ block luaAdventureLoggingAndPreDuskSafety:
     _log = {}
     _said = {}
     _gotopos = {}
+    _sleepCalls = 0
     _adventures = {}
     _discoveries = 0
     _lastOffered = nil
@@ -156,6 +157,9 @@ block luaAdventureLoggingAndPreDuskSafety:
       _discoveries = _discoveries + 1
       return nil
     end
+    morningCheckin = function(who)
+      return "Good morning, " .. tostring(who) .. "! Slept through the night—With what we've got in stock, we could build a campfire lounge with plaque — pick one and I'll get started!"
+    end
     recordAdventure = function(kind, msg)
       local row = { kind = "story:" .. kind, label = kind, x = math.floor(me.x), y = math.floor(me.y), z = math.floor(me.z) }
       _adventures[#_adventures + 1] = row
@@ -173,6 +177,7 @@ block luaAdventureLoggingAndPreDuskSafety:
       trade_villager = function() return true end,
       go_fishing = function() return true end,
       breed_animals = function() return true end,
+      sleep_bed = function() _sleepCalls = _sleepCalls + 1; return true end,
       near_structure = function() return false end,
       jobs = function() return {} end,
       queued = function() return {} end
@@ -228,8 +233,62 @@ block luaAdventureLoggingAndPreDuskSafety:
     startIdleDecision({ oak_planks = 12, emerald = 4 })
     assert(_lastOffered and _lastOffered.sail_boat == nil and _lastOffered.trade_villager == nil,
       "late afternoon must hold new sail_boat/trade_villager excursions so bot returns home safely before dusk")
+
+    -- 3. VR night/sleep phrases: gentle daytime explanation, threat guard, and smooth dusk/night sleep dispatch!
+    players = { { id = 1, name = "Monofuel", x = 3, y = 64, z = 2 } }
+    me.x, me.y, me.z = 0, 64, 0
+    me.nonOverworld, me.threatPresent, me.threatDist = false, false, 99.0
+    me.canSleepNow = false
+    local preSleepSaid = #_said
+    on_chat(1, "Monofuel", "Let's sleep!", "k-slp1", "", "00000000-0000-0000-0000-000000000001")
+    assert(_sleepCalls == 0 and #_said == preSleepSaid + 1 and _said[#_said]:find("still daytime", 1, true),
+      "daytime sleep phrase must explain gently without calling sleep_bed")
+
+    -- Dusk/night with nearby threat warns instead of blindly sleeping.
+    me.canSleepNow = true
+    me.threatPresent, me.threatDist = true, 6.0
+    on_chat(1, "Monofuel", "time for bed", "k-slp2", "", "00000000-0000-0000-0000-000000000001")
+    assert(_sleepCalls == 0 and _said[#_said]:find("mob close by", 1, true),
+      "sleep phrase under active threat must warn player first")
+
+    -- Safe dusk/night dispatches bot.sleep_bed() cleanly for "goodnight" / "let's rest for the night".
+    me.threatPresent, me.threatDist = false, 99.0
+    on_chat(1, "Monofuel", "Goodnight!", "k-slp3", "", "00000000-0000-0000-0000-000000000001")
+    assert(_sleepCalls == 1 and _said[#_said]:find("Goodnight!", 1, true),
+      "safe night phrase must dispatch bot.sleep_bed()")
+
+    -- 4. Bounded dawn/morning co-op check-in: fires ONCE after sleeping through the night with a human online,
+    --    respects daytime respawn-check filter, avoids double-speaking humanRequestedTask, and enforces 12000-tick cooldown!
+    tick = 6000
+    on_task_done("tkSleep", true, "Set my respawn point at the bed (it's daytime, so I'll wait until dusk to sleep).")
+    assert(not _said[#_said]:find("Good morning", 1, true), "daytime respawn set must NOT trigger morning check-in")
+
+    local preMornSaid = #_said
+    tick = 6100
+    on_task_done("tkSleep", true, "Slept through the night—it's morning now.")
+    assert(#_said == preMornSaid + 1 and _said[#_said]:find("Good morning, Monofuel!", 1, true)
+      and _said[#_said]:find("campfire lounge", 1, true),
+      "sleeping through night with player online must speak morning co-op check-in with fresh idea (no double-speak)")
+
+    -- Cooldown suppresses duplicate morning check-in within 12000 ticks.
+    tick = 8000
+    on_task_done("tkSleep", true, "Slept through the night—it's morning now.")
+    assert(#_said == preMornSaid + 1, "morning check-in must respect 12000-tick daily cooldown")
+
+    -- Next day (>= 12000 ticks later) checks in cleanly again when safe!
+    tick = 20000
+    on_task_done("tkSleep", true, "Slept through the night—it's morning now.")
+    assert(#_said == preMornSaid + 2, "morning check-in must fire cleanly on the next morning")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
 
-echo "PASS adventure_stories (#128 autonomous adventure stories, anti-duplicate build variety, pre-dusk return safety)"
+block morningCheckinFormatting:
+  let mPitch = formatMorningCheckin("Monofuel", "With what we've got in stock, we could build a covered market stall!", newJArray())
+  doAssert "Good morning, Monofuel!" in mPitch and "covered market stall" in mPitch
+  let mStory = formatMorningCheckin("Monofuel", "", %*[{"kind": "story:boat_voyage", "label": "boat voyage"}])
+  doAssert "Good morning, Monofuel!" in mStory and "boat voyage" in mStory
+  let mPlain = formatMorningCheckin("", "", newJArray())
+  doAssert "Good morning, friend!" in mPlain
+
+echo "PASS adventure_stories (#128 autonomous adventure stories, anti-duplicate build variety, pre-dusk return safety, VR night/morning co-op)"

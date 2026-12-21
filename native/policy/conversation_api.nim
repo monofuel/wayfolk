@@ -508,6 +508,21 @@ proc luaCreativePitch(L: PState): cint {.cdecl.} =
     cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}))
   1
 
+proc luaMorningCheckin(L: PState): cint {.cdecl.} =
+  ## morningCheckin([playerName], [stockTable]) -> dawn co-op greeting pitching a fresh unbuilt idea.
+  let playerName = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  var stock = initTable[string, int]()
+  if L.gettop() >= 2 and L.kind(2) == TTABLE:
+    let doc = L.toJson(2)
+    if doc.kind == JObject:
+      for k, v in doc:
+        if v.kind in {JInt, JFloat}:
+          stock[k] = v.getInt
+  let pitch = formatCreativePitch(cur.lastView.inventory, stock,
+    cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"})
+  L.pushstring(formatMorningCheckin(playerName, pitch, cur.memory{"adventure_stories"}))
+  1
+
 proc luaSharedWorldRecap(L: PState): cint {.cdecl.} =
   ## sharedWorldRecap() -> privacy-safe VR rundown of original builds, player bookmarks, adventures, and scenic discoveries.
   L.pushstring(formatSharedWorldRundown(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"},
@@ -569,6 +584,7 @@ proc registerConversation*(L: PState) =
   L.register("recordAdventure", luaRecordAdventure)
   L.register("bookmarkSpot", luaBookmarkSpot)
   L.register("creativePitch", luaCreativePitch)
+  L.register("morningCheckin", luaMorningCheckin)
   L.register("sharedWorldRecap", luaSharedWorldRecap)
   L.register("coopBuildBrief", luaCoopBuildBrief)
   L.register("journalRecap", luaJournalRecap)

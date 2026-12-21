@@ -119,7 +119,13 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.sleepBlocked = true
         finishSleep(task, false, "Nearby monsters kept the bed unsafe for sleeping.")
       elif doc{"canSleepNow"}.getBool(false):
-        finishSleep(task, false, "The bed could not be used to sleep right now.")
+        # A freshly slain mob still blocks vanilla startSleepInBed during its 20-tick death
+        # animation even after isAlive() flips false; wait briefly and retry up to twice.
+        if task.sleepWaitTicks < 50:
+          inc task.sleepWaitTicks
+          task.status = "waiting for bed to clear before retrying sleep"
+        else:
+          finishSleep(task, false, "The bed could not be used to sleep right now.")
       elif doc{"hasBedSpawn"}.getBool(false):
         finishSleep(task, true, "Set my respawn point at the bed (it's daytime, so I'll wait until dusk to sleep).")
       else:
@@ -212,6 +218,9 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
   of slSleep:
     if task.sleepBedPos.isNone:
       finishSleep(task, false, "Lost track of the bed.")
+      return
+    if task.sleepWaitTicks > 0 and (task.sleepWaitTicks mod 25) != 0:
+      inc task.sleepWaitTicks
       return
     let bp = task.sleepBedPos.get()
     # Combat suspend/resume can pull the bot outside the house; walk back beside the bed before sleeping.

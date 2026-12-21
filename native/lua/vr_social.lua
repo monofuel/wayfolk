@@ -48,7 +48,7 @@ end
 
 local function initVrSocial(deps)
   local tourState = nil
-  local sightState = { lastSightTick = -999, lastDiscoverTick = -999, sightSeen = {} }
+  local sightState = { lastSightTick = -999, lastDiscoverTick = -999, lastMorningTick = -20000, sightSeen = {} }
   local personaPromptBlock = _WF.catalog.personaPromptBlock
 
   local function matchesScoutTarget(kind, target)
@@ -453,12 +453,12 @@ local function initVrSocial(deps)
     if tick - (lastCombatKillTick or -999) < 40 then
       return nil
     end
-    local retreatMove = (choice == "return_home" or choice == "return_up"
-      or choice == "escape_underground" or choice == "escape_pit")
-    if retreatMove then
-      return nil
-    end
     if kind == "tkGoto" then
+      local retreatMove = (choice == "return_home" or choice == "return_up"
+        or choice == "escape_underground" or choice == "escape_pit")
+      if retreatMove then
+        return nil
+      end
       if type(recordDiscovery) == "function" then
         local disc = recordDiscovery(home)
         if type(disc) == "table" and disc.label then
@@ -476,6 +476,42 @@ local function initVrSocial(deps)
         if type(story) == "table" and story.label then
           log(string.format("adventure: logged %s at (%d,%d,%d)", tostring(story.label), story.x or 0, story.y or 0, story.z or 0))
           return story
+        end
+      end
+      return nil
+    end
+    if kind == "tkSleep" then
+      local low = tostring(message or ""):lower()
+      if low:find("slept through the night", 1, true) and (not me.inLava) and (not me.inFire)
+          and (tick - (sightState.lastMorningTick or -20000) >= 12000) then
+        local nearestName, nearestD2 = nil, 48.0 * 48.0
+        for _, p in ipairs(players or {}) do
+          if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
+            local dx, dz = (p.x or 0) - (me.x or 0), (p.z or 0) - (me.z or 0)
+            local d2 = dx * dx + dz * dz
+            if d2 <= nearestD2 then
+              nearestD2 = d2
+              nearestName = p.name
+            end
+          end
+        end
+        if nearestName then
+          local stock = (type(deps.getIdleStock) == "function") and deps.getIdleStock() or nil
+          local line = nil
+          if type(morningCheckin) == "function" then
+            line = morningCheckin(nearestName, stock)
+          elseif type(creativePitch) == "function" then
+            local ptext = creativePitch(stock)
+            if type(ptext) == "string" and ptext ~= "" then
+              line = "Good morning, " .. nearestName .. "! Slept through the night—" .. ptext
+            end
+          end
+          if type(line) == "string" and line ~= "" then
+            sightState.lastMorningTick = tick
+            deps.setTaskFlags(false, false)
+            say(line)
+            return { kind = "morning_checkin", player = nearestName }
+          end
         end
       end
       return nil
@@ -672,6 +708,25 @@ local function initVrSocial(deps)
       local pitch = creativePitch(stock)
       if type(pitch) == "string" and pitch ~= "" then
         say(pitch)
+        return true
+      end
+    elseif s == "lets sleep" or s == "let us sleep" or s == "time for bed" or s == "goodnight"
+        or s == "good night" or s == "bedtime" or s == "lets rest for the night"
+        or s == "sleep now" or s == "go to sleep" or s == "go to bed" or s == "hit the hay" then
+      if me.nonOverworld then
+        say("I can't use a bed outside the Overworld—beds explode here! Let's head back through the portal first.")
+        return true
+      elseif deps.nearbyThreat() then
+        say("Hold on—there's a mob close by! Let's clear it first before we sleep.")
+        return true
+      elseif not me.canSleepNow then
+        say("It's still daytime right now—I'll head to a bed with you as soon as dusk falls!")
+        return true
+      elseif type(bot.sleep_bed) == "function" then
+        tourState = nil
+        deps.setTaskFlags(false, true)
+        bot.sleep_bed()
+        say("Goodnight! Heading to a bed now—see you at dawn!")
         return true
       end
     else
