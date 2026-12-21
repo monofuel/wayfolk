@@ -651,8 +651,10 @@ local function initVrSocial(deps)
     )
   end
 
-  local function shouldReturnBeforeDusk(tod, home, curKind, active)
-    if type(tod) ~= "number" or tod < 11400 or tod >= 12541 then return false end
+  local function shouldReturnBeforeDusk(tod, home, curKind, active, storming)
+    local isStorm = (storming == true) or (storming == nil and me.isThundering == true)
+    local isLateDay = (type(tod) == "number" and tod >= 11400 and tod < 12541)
+    if (not isStorm) and (not isLateDay) then return false end
     if me.nonOverworld or isTourActive() or deps.nearbyThreat() then return false end
     if type(home) ~= "table" or not home.x or not home.z then return false end
     if active and curKind ~= "tkNone" then return false end
@@ -691,8 +693,19 @@ local function initVrSocial(deps)
     elseif s == "show me what you built" or s == "show me your newest build" or s == "show me your latest build"
         or s == "newest build" or s == "latest build" then
       return startGuidedTour(sender, recipient or "", "newest")
+    elseif s == "show me somewhere cool" or s == "take me somewhere cool" or s == "somewhere cool"
+        or s == "show me a cool spot" or s == "take me to a cool spot" then
+      return startGuidedTour(sender, recipient or "", "somewhere_cool")
     elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "tour base" then
       return startGuidedTour(sender, recipient or "", "")
+    elseif (s == "any adventures" or s == "what have you been up to" or s == "what have you been doing"
+        or s == "whats new" or s == "tell me a story" or s == "any stories" or s == "catch me up")
+        and type(adventureCatchup) == "function" then
+      local recapLine = adventureCatchup()
+      if type(recapLine) == "string" and recapLine ~= "" then
+        say(recapLine)
+        return true
+      end
     elseif (s == "what have we built" or s == "what did we build" or s == "what did you build"
         or s == "what have you built" or s == "list our landmarks" or s == "list landmarks"
         or s == "our landmarks" or s == "our builds" or s == "list our builds"

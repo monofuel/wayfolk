@@ -454,6 +454,35 @@ proc planTourStops*(landmarks, discoveries: JsonNode, query: string,
       return result
     return result
 
+  if cleanQuery in ["cool", "scenic_cool", "somewhere_cool"]:
+    var standoutScenic, standoutBookmark, newestAscii, fallbackAny: JsonNode = nil
+    for i in countdown(allStops.len - 1, 0):
+      let
+        s = allStops[i]
+        k = s{"kind"}.getStr
+        isDisc = s{"isDiscovery"}.getBool
+      if isDisc and not k.startsWith("bookmark:") and standoutScenic == nil:
+        standoutScenic = s
+      elif isDisc and k.startsWith("bookmark:") and standoutBookmark == nil:
+        standoutBookmark = s
+      elif (not isDisc) and k.startsWith("ascii:") and newestAscii == nil:
+        newestAscii = s
+      if fallbackAny == nil:
+        fallbackAny = s
+    result = newJArray()
+    for cand in [standoutScenic, standoutBookmark, newestAscii, fallbackAny]:
+      if cand != nil:
+        var dup = false
+        for prev in result:
+          if prev{"x"}.getInt == cand{"x"}.getInt and prev{"y"}.getInt == cand{"y"}.getInt and
+              prev{"z"}.getInt == cand{"z"}.getInt:
+            dup = true
+            break
+        if not dup:
+          result.add cand
+          if result.len >= 2: break
+    return result
+
   var pool: seq[JsonNode]
   if cleanQuery.len > 0:
     for s in allStops:

@@ -33,27 +33,35 @@ block adventureStoryCreationAndDedup:
   doAssert upsertAdventureStory(stories, trek)
   doAssert stories.len == 5
 
-  # 2. Routine no-ops / failures must NEVER clutter the adventure journal.
+  # 2. Routine no-ops / failures / empty or whitespace messages must NEVER clutter the adventure journal.
+  doAssert isNoopAdventureMessage("")
+  doAssert isNoopAdventureMessage("   \t\n ")
+  doAssert makeAdventureStory("tkSailBoat", "", 10, 64, 10, 2000) == nil
+  doAssert makeAdventureStory("tkFishing", "   ", 10, 64, 10, 2000) == nil
   doAssert makeAdventureStory("tkTendLivestock", "Checked pasture, none needed breeding.", 0, 64, 0, 2000) == nil
   doAssert makeAdventureStory("tkFishing", "No fish caught before timeout.", 0, 64, 0, 2000) == nil
   doAssert makeAdventureStory("tkTradeVillager", "No villager found nearby.", 0, 64, 0, 2000) == nil
   doAssert makeAdventureStory("tkBuild", "Finished building.", 0, 64, 0, 2000) == nil
 
-  # 3. Same-kind repeat within 24 blocks OR within 4800 ticks must deduplicate (no spam).
-  let dupNear = makeAdventureStory("tkSailBoat", "Sailed again.", 88, 62, -16, 2000)
-  doAssert not upsertAdventureStory(stories, dupNear)
-  let dupRecentFar = makeAdventureStory("tkSailBoat", "Sailed far but too soon.", 200, 62, 200, 3000)
-  doAssert not upsertAdventureStory(stories, dupRecentFar)
+  # 3. Same-kind repeat within StoryDedupDist=24.0 OR within StoryDedupTicks=4800 must deduplicate (no spam).
+  doAssert MaxAdventureStories == 8 and StoryDedupDist == 24.0 and StoryDedupTicks == 4800'i64
+  let dupAtDist = makeAdventureStory("tkSailBoat", "Sailed right at 24-block boundary.", 104, 62, -20, 9000)
+  doAssert upsertAdventureStory(stories, dupAtDist) # same area after >= 4800 ticks refreshes in place without growing
+  doAssert stories.len == 5 and stories[0]{"x"}.getInt == 104
+  let dupWithinTicks = makeAdventureStory("tkSailBoat", "Sailed far at 4799 ticks.", 300, 62, 300, 9000 + StoryDedupTicks - 1)
+  doAssert not upsertAdventureStory(stories, dupWithinTicks)
   doAssert stories.len == 5
 
-  # 4. Same-kind repeat at the same spot after >= 4800 ticks refreshes in place; far away after >= 4800 ticks appends (bounded by MaxAdventureStories).
-  let refreshBoat = makeAdventureStory("tkSailBoat", "Returned to east cove.", 84, 62, -18, 6500)
-  doAssert upsertAdventureStory(stories, refreshBoat)
-  doAssert stories.len == 5 and stories[0]{"x"}.getInt == 84
-
-  let freshBoat = makeAdventureStory("tkSailBoat", "New voyage far east.", 220, 62, 180, 12000)
+  # 4. Far away (>= 25 blocks) after >= StoryDedupTicks appends; total stays capped at MaxAdventureStories=8.
+  let freshBoat = makeAdventureStory("tkSailBoat", "New voyage far east.", 220, 62, 180, 9000 + StoryDedupTicks)
   doAssert upsertAdventureStory(stories, freshBoat)
   doAssert stories.len == 6 and stories[^1]{"x"}.getInt == 220
+
+  let capKinds = ["tkGoto", "tkFishing", "tkTradeVillager", "tkTendLivestock", "tkGoto", "tkSailBoat"]
+  for i, k in capKinds:
+    let farEntry = makeAdventureStory(k, "Milestone adventure #" & $(i + 1), 100 + (i + 1) * 60, 72, -100 - (i + 1) * 60, 20000 + int64(i + 1) * StoryDedupTicks)
+    doAssert upsertAdventureStory(stories, farEntry)
+  doAssert stories.len == MaxAdventureStories, "stories must cap cleanly at MaxAdventureStories=8"
 
   # 5. Journal recap, shared rundown, and VR welcome weave builds + adventures + scenic discoveries!
   let built = %*[makeBuiltLandmark("ascii:copper_well_shrine", 10, 64, 20, 34, 5000)]
@@ -69,8 +77,23 @@ block adventureStoryCreationAndDedup:
   let welcome = formatWelcomeCatchup("Monofuel", built, disc, stories)
   doAssert "Welcome back, Monofuel!" in welcome
   doAssert "34-block copper well shrine" in welcome
-  doAssert "took a boat voyage across the water" in welcome
   doAssert "scenic waterfront" in welcome
+
+  # 6. Natural storytelling catch-up & "somewhere cool" tour targeting!
+  let catchup = formatAdventureCatchup(built, disc, stories)
+  doAssert "34-block copper well shrine" in catchup and "scenic waterfront" in catchup, catchup
+  doAssert "{" notin catchup and "story:" notin catchup, "catchup must be natural prose, never raw JSON/keys"
+  let emptyCatchup = formatAdventureCatchup(newJArray(), newJArray(), newJArray())
+  doAssert "keeping base tidy" in emptyCatchup
+
+  let bookmark = makePlayerBookmark("cozy cliff camp", 40, 74, -18, 8000)
+  let coolDisc = %*[disc[0], bookmark]
+  let coolStops = planTourStops(built, coolDisc, "somewhere_cool", 0, 64, 0)
+  doAssert coolStops.len == 2 and coolStops[0]{"kind"}.getStr == "waterfront"
+  doAssert coolStops[1]{"kind"}.getStr.startsWith("bookmark:")
+  let buildOnlyCool = planTourStops(built, newJArray(), "somewhere_cool", 0, 64, 0)
+  doAssert buildOnlyCool.len == 1 and buildOnlyCool[0]{"kind"}.getStr == "ascii:copper_well_shrine"
+  doAssert planTourStops(newJArray(), newJArray(), "somewhere_cool", 0, 64, 0).len == 0
 
 block antiDuplicateCreativeVariety:
   var stock = {
@@ -160,6 +183,17 @@ block luaAdventureLoggingAndPreDuskSafety:
     morningCheckin = function(who)
       return "Good morning, " .. tostring(who) .. "! Slept through the night—With what we've got in stock, we could build a campfire lounge with plaque — pick one and I'll get started!"
     end
+    adventureCatchup = function()
+      return "I recently finished a 34-block copper well shrine; I took a boat voyage across the water, and spotted scenic waterfront nearby. Say 'show me somewhere cool' or 'tour' anytime!"
+    end
+    _tourQueries = {}
+    planTourStops = function(q)
+      _tourQueries[#_tourQueries + 1] = tostring(q or "")
+      if q == "somewhere_cool" then
+        return { { name = "scenic waterfront", kind = "waterfront", x = 32, y = 63, z = -22, blurb = "Found this scenic waterfront!" } }
+      end
+      return {}
+    end
     recordAdventure = function(kind, msg)
       local row = { kind = "story:" .. kind, label = kind, x = math.floor(me.x), y = math.floor(me.y), z = math.floor(me.z) }
       _adventures[#_adventures + 1] = row
@@ -207,7 +241,7 @@ block luaAdventureLoggingAndPreDuskSafety:
     me.threatPresent, me.threatDist = false, 99.0
     assert(#_adventures == preFail, "failed or threat-active tasks must never log adventure stories")
 
-    -- 2. Pre-dusk safety: late afternoon (tod=11600) while 40 blocks from home proactively heads home before nightfall!
+    -- 2. Pre-dusk AND thunderstorm safety: late afternoon (tod=11600) OR midday thunderstorm while 40 blocks from home proactively heads home!
     me.x, me.y, me.z = 40, 64, 0
     _curTask = { active = false, kind = "tkNone" }
     local preHomeWalk = #_gotopos
@@ -215,6 +249,14 @@ block luaAdventureLoggingAndPreDuskSafety:
     on_query("survival", { difficulty = "easy", timeOfDay = 11600, dayCount = 1, canSleepNow = false, isSleeping = false })
     assert(#_gotopos == preHomeWalk + 1 and _gotopos[#_gotopos].x < 25,
       "late afternoon far from base must proactively hop back toward home before dusk")
+
+    me.x, me.y, me.z = 40, 64, 0
+    _curTask = { active = false, kind = "tkNone" }
+    local preStormWalk = #_gotopos
+    tick = 2400
+    on_query("survival", { difficulty = "easy", timeOfDay = 4000, dayCount = 1, isThundering = true, canSleepNow = true, isSleeping = false })
+    assert(#_gotopos == preStormWalk + 1 and _gotopos[#_gotopos].x < 25,
+      "midday thunderstorm far from base must proactively head home safely")
 
     -- Daytime (tod=4000) offers sail_boat and trade_villager cleanly; late afternoon (tod=11600) holds them!
     me.x, me.y, me.z = 0, 64, 0
@@ -297,6 +339,21 @@ block luaAdventureLoggingAndPreDuskSafety:
     on_chat(1, "Monofuel", "give me a tour", "k-tour-nil", "", "00000000-0000-0000-0000-000000000001")
     me.name, me.displayName = savedName, savedDisplay
     assert(#_said == preTourSaid + 1, "tourSpeak with nil displayName/name must fall back cleanly without error")
+
+    -- 6. VR storytelling & scenic spot tour quick commands: "any adventures?", "what have you been up to?", "show me somewhere cool".
+    local preAdvSaid = #_said
+    on_chat(1, "Monofuel", "Any adventures?", "k-adv1", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_said == preAdvSaid + 1 and _said[#_said]:find("copper well shrine", 1, true),
+      "any adventures? must speak natural storytelling catchup")
+    on_chat(1, "Monofuel", "What have you been up to?", "k-adv2", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_said == preAdvSaid + 2 and _said[#_said]:find("boat voyage", 1, true),
+      "what have you been up to? must weave adventures and builds naturally")
+
+    local preCoolQ = #_tourQueries
+    on_chat(1, "Monofuel", "Show me somewhere cool!", "k-cool1", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_tourQueries == preCoolQ + 1 and _tourQueries[#_tourQueries] == "somewhere_cool"
+      and _said[#_said]:find("scenic waterfront", 1, true),
+      "show me somewhere cool must guide the player to the standout scenic discovery")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr

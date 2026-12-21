@@ -8,13 +8,13 @@ import
 
 const
   MaxAdventureStories* = 8
-  StoryDedupDist = 24.0
-  StoryDedupTicks = 4800'i64
+  StoryDedupDist* = 24.0
+  StoryDedupTicks* = 4800'i64
 
-proc isNoopAdventureMessage(msg: string): bool =
+proc isNoopAdventureMessage*(msg: string): bool =
   let low = msg.strip().toLowerAscii()
   if low.len == 0:
-    return false
+    return true
   for marker in ["none needed", "no fish", "nothing caught", "no trade", "no villager",
       "no open water", "returned without", "could not", "failed", "timed out", "aborted", "no changes"]:
     if marker in low:
@@ -97,6 +97,16 @@ proc upsertAdventureStory*(existing: var JsonNode, entry: JsonNode): bool =
     existing.elems.delete(0)
   true
 
+proc storyClauseForKind(kind, label: string): string =
+  case kind
+  of "story:boat_voyage": "took a boat voyage across the water"
+  of "story:villager_trade": "made a supply run to trade with a villager"
+  of "story:fishing_nook": "went fishing by the water"
+  of "story:livestock_care": "tended the animals in our pasture"
+  of "story:scenic_trek": "scouted a new scenic trail outside base"
+  else:
+    if label.len > 0: "went on a " & label else: ""
+
 proc pickNewestStoryClause*(stories: JsonNode): string =
   ## Return a natural short clause for the newest adventure story (for VR welcomes).
   if stories == nil or stories.kind != JArray:
@@ -104,17 +114,88 @@ proc pickNewestStoryClause*(stories: JsonNode): string =
   for i in countdown(stories.len - 1, 0):
     let s = stories[i]
     if s.kind != JObject: continue
-    let kind = s{"kind"}.getStr("").strip().toLowerAscii()
-    case kind
-    of "story:boat_voyage": return "took a boat voyage across the water"
-    of "story:villager_trade": return "made a supply run to trade with a villager"
-    of "story:fishing_nook": return "went fishing by the water"
-    of "story:livestock_care": return "tended the animals in our pasture"
-    of "story:scenic_trek": return "scouted a new scenic trail outside base"
-    else:
-      let lbl = s{"label"}.getStr("").strip()
-      if lbl.len > 0: return "went on a " & lbl
+    let
+      kind = s{"kind"}.getStr("").strip().toLowerAscii()
+      label = s{"label"}.getStr("").strip()
+      clause = storyClauseForKind(kind, label)
+    if clause.len > 0:
+      return clause
   ""
+
+proc cleanLandmarkTitle(rawKind, rawName: string): string =
+  var t = rawName.strip()
+  if t.len == 0:
+    t = rawKind.strip().toLowerAscii()
+    if t.startsWith("ascii:"): t = t[6 .. ^1]
+    t = t.replace('_', ' ').strip()
+  t
+
+proc formatAdventureCatchup*(landmarks, discoveries, stories: JsonNode): string =
+  ## Natural spoken/chat storytelling catch-up weaving recent adventures + newest #128 landmarks + scenic finds.
+  var
+    clauses: seq[string]
+    seenKinds: seq[string]
+  if stories != nil and stories.kind == JArray:
+    for i in countdown(stories.len - 1, 0):
+      let s = stories[i]
+      if s.kind != JObject: continue
+      let
+        kind = s{"kind"}.getStr("").strip().toLowerAscii()
+        label = s{"label"}.getStr("").strip()
+      if not kind.startsWith("story:") or kind in seenKinds: continue
+      let clause = storyClauseForKind(kind, label)
+      if clause.len > 0:
+        seenKinds.add kind
+        clauses.add clause
+        if clauses.len >= 2: break
+
+  var
+    bestBuildTitle = ""
+    bestBuildBlocks = 0
+    bestBuildAscii = false
+  if landmarks != nil and landmarks.kind == JArray:
+    for lm in landmarks:
+      if lm.kind != JObject: continue
+      let
+        rk = lm{"kind"}.getStr("").strip().toLowerAscii()
+        rn = lm{"name"}.getStr("").strip()
+      if rk.len == 0 and rn.len == 0: continue
+      let isAscii = rk.startsWith("ascii:")
+      if isAscii or not bestBuildAscii:
+        bestBuildTitle = cleanLandmarkTitle(rk, rn)
+        bestBuildBlocks = max(0, lm{"blocksPlaced"}.getInt(0))
+        bestBuildAscii = isAscii
+
+  var scenicLabel = ""
+  if discoveries != nil and discoveries.kind == JArray:
+    for i in countdown(discoveries.len - 1, 0):
+      let d = discoveries[i]
+      if d.kind != JObject: continue
+      let lbl = d{"label"}.getStr("").strip()
+      if lbl.len > 0:
+        scenicLabel = lbl
+        break
+
+  var sentences: seq[string]
+  if bestBuildTitle.len > 0:
+    if bestBuildBlocks > 0:
+      sentences.add &"I recently finished a {bestBuildBlocks}-block {bestBuildTitle}"
+    else:
+      sentences.add &"I recently finished our {bestBuildTitle}"
+  if clauses.len == 2:
+    sentences.add &"I {clauses[0]} and {clauses[1]}"
+  elif clauses.len == 1:
+    sentences.add &"I {clauses[0]}"
+  if scenicLabel.len > 0:
+    sentences.add &"spotted {scenicLabel} nearby"
+
+  if sentences.len == 0:
+    return "I've been keeping base tidy and watching the perimeter—want to head out exploring or build something cool together?"
+  if sentences.len == 1:
+    return sentences[0] & ". Want me to show you around or go explore?"
+  if sentences.len == 2:
+    return sentences[0] & ", and " & sentences[1] & ". Want me to show you around?"
+  sentences[0] & "; " & sentences[1] & ", and " & sentences[2] & ". Say 'show me somewhere cool' or 'tour' anytime!"
 
 proc formatAdventureStoriesRecap*(stories: JsonNode, forIdle = false): string =
   ## Format up to 3 recent adventure stories for chat recaps, shared world rundowns, or idle context.

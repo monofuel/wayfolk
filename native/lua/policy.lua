@@ -2723,17 +2723,18 @@ function on_query(id, reply)
   local curTaskObj = (type(bot.task) == "function") and bot.task() or nil
   local curK = (curTaskObj and curTaskObj.kind) or "tkNone"
   local curActive = (curTaskObj and curTaskObj.active == true) or false
-  if idle and type(vrMod.shouldReturnBeforeDusk) == "function" and type(reply.timeOfDay) == "number" then
+  if idle and type(vrMod.shouldReturnBeforeDusk) == "function" and (type(reply.timeOfDay) == "number" or reply.isThundering == true) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
-    if vrMod.shouldReturnBeforeDusk(reply.timeOfDay, h, curK, curActive) and tick >= (cfg.failedUntil.return_home or 0) then
+    local storming = (reply.isThundering == true)
+    if vrMod.shouldReturnBeforeDusk(reply.timeOfDay, h, curK, curActive, storming) and tick >= (cfg.failedUntil.return_home or 0) then
       local dx, dz = h.x - me.x, h.z - me.z
       local dist = math.sqrt(dx * dx + dz * dz)
       local hop = math.min(dist, 24)
       idleTaskActive = true
       idleCurrentChoice = "return_home"
       bot.goto_pos(me.x + dx * hop / dist, dist <= 24 and (h.y or -999) or -999, me.z + dz * hop / dist, 3.0)
-      log("safety: heading home before dusk")
+      log(storming and "safety: heading home before storm" or "safety: heading home before dusk")
       return
     end
   end

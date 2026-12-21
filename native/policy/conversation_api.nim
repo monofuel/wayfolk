@@ -529,6 +529,12 @@ proc luaSharedWorldRecap(L: PState): cint {.cdecl.} =
     cur.memory{"adventure_stories"}))
   1
 
+proc luaAdventureCatchup(L: PState): cint {.cdecl.} =
+  ## adventureCatchup() -> natural spoken storytelling recap weaving recent adventures, builds, and scenic finds.
+  L.pushstring(formatAdventureCatchup(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"},
+    cur.memory{"adventure_stories"}))
+  1
+
 proc luaCoopBuildBrief(L: PState): cint {.cdecl.} =
   ## coopBuildBrief(theme, [ax, ay, az], [stockTable]) -> clear-plot + palette + creative theme brief for VR chat.
   let theme = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
@@ -586,6 +592,7 @@ proc registerConversation*(L: PState) =
   L.register("creativePitch", luaCreativePitch)
   L.register("morningCheckin", luaMorningCheckin)
   L.register("sharedWorldRecap", luaSharedWorldRecap)
+  L.register("adventureCatchup", luaAdventureCatchup)
   L.register("coopBuildBrief", luaCoopBuildBrief)
   L.register("journalRecap", luaJournalRecap)
   L.register("planTourStops", luaPlanTourStops)
