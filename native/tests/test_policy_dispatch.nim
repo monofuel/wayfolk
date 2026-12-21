@@ -1,6 +1,4 @@
-## Native test verifying native/lua/policy.lua cleanly loads and dispatches all core
-## mob-handling, disaster-recovery, base-defense, and party-escort intents to `bot.*`
-## with zero nil/signature errors.
+## Verify survival and player actions dispatch through the Lua policy.
 
 import
   std/[os, strutils],
@@ -142,16 +140,12 @@ end
 
 dispatch("defend", {})
 assertLastCall("defend")
-
 dispatch("salvage_drops", {})
 assertLastCall("salvage_drops")
-
 dispatch("recover_death", {})
 assertLastCall("recover_death")
-
 dispatch("base_upkeep", {})
 assertLastCall("base_upkeep")
-
 dispatch("light_base", { count = 16 })
 assertLastCall("light_base", function(a) assert(a[1] == 16, "light_base radius expected 16") end)
 
@@ -647,7 +641,7 @@ do
   assert(type(afterDone.completedProjects) == "table" and #afterDone.completedProjects == 1)
   assert(afterDone.completedProjects[1]:find("build:monument:", 1, true))
   assert(afterDone.goalId == "goal:gold_blocks" and afterDone.goalVerified == false)
-  -- Unavailable model (timeout >= 600 ticks) falls back cleanly without stalling.
+  -- Nearby threats defer work; a distant zombie permits fallback crop work.
   idleTaskActive = false
   idleDecisionKey = "agent:idle:stalled"
   idleDecisionSentTick = tick - 605
@@ -657,7 +651,11 @@ do
   bot.tend_crops = function() fallbackRan = true end
   lookAt = function() end
   query = { survival = function() return 1 end, craftIngredients = function() return 9999 end }
+  me.threatPresent, me.threatDist = true, 8
+  assert(not freeForIdle())
+  me.threatDist = 17.5
   update()
+  me.threatPresent, me.threatDist = false, nil
   assert(idleDecisionKey == nil and fallbackRan)
   memory.set("base_milestones", nil)
   bot.tend_crops = oldTend

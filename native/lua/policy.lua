@@ -1621,6 +1621,11 @@ local function escalateRecoveryLlm(st, home)
   return false
 end
 
+local function nearbyThreat()
+  local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
+  return me.threatPresent and (me.threatDist or 0) <= reach
+end
+
 local function freeForIdle()
   -- Saved chat context can outlive the corresponding model request.
   for _, turn in ipairs(pending) do
@@ -1629,7 +1634,7 @@ local function freeForIdle()
   local st = getStranding()
   if st.halted or st.llmPendingKey ~= nil then return false end
   return not actionInFlight and not me.nonOverworld and getIdleCfg().enabled
-    and not me.threatPresent and not me.inLava and not me.headInWater
+    and not nearbyThreat() and not me.inLava and not me.headInWater
     and not bot.task().active and #bot.queued() == 0
 end
 
@@ -4017,8 +4022,7 @@ function update()
       and k ~= "tkSalvageDrops" and k ~= "tkParty" and k ~= "tkBuild" and k ~= "tkHuntMobs"
       and k ~= "tkSleep" and k ~= "tkSailBoat" and k ~= "tkFishing" and k ~= "tkMineResource" and k ~= "tkDwarvenHall"
       and k ~= "tkVisitNether" and k ~= "tkNetherScout" and k ~= "tkBarterPiglins" and k ~= "tkEndPortal")
-    local closeThreat = me.threatPresent and (me.threatDist or 99) <= 10.0
-    if routineChore and (not me.inLava) and (not me.inWater) and (not closeThreat) and (tick - salvageCooldownTick >= 100)
+    if routineChore and (not me.inLava) and (not me.inWater) and (not nearbyThreat()) and (tick - salvageCooldownTick >= 100)
         and me.hasValuableDrop and (me.dropCount or 0) >= 3 then
       salvageCooldownTick = tick
       idleTaskActive = false
@@ -4042,7 +4046,7 @@ function update()
     or bot.count("gold_ingot") > 0 or bot.count("emerald") > 0 or bot.count("netherite_ingot") > 0
   local postCombatLoot = (tick - lastCombatKillTick <= 120)
     and ((me.hasValuableDrop and (me.dropCount or 0) >= 1) or carryingLooseTreasure)
-  local closeThreatIdle = me.threatPresent and (me.threatDist or 99) <= 10.0
+  local closeThreatIdle = nearbyThreat()
   if (me.health or 20) > 0 and (not me.inLava) and (not closeThreatIdle) and (tick - salvageCooldownTick >= 100)
       and (postCombatLoot or (tick - idleLastActivityTick >= 20)) then
     if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
