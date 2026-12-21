@@ -24,10 +24,12 @@ proc sanitizeJournalKind*(raw: string): string =
   result = result.strip(chars = {'_', ':'})
 
 proc friendlyDesignName*(rawKind: string): string =
-  ## Turn a sanitized landmark/design kind (e.g. "ascii:lakeside_gazebo") into natural English.
+  ## Turn a sanitized landmark/design kind (e.g. "ascii:lakeside_gazebo" or "bookmark:sunset_ridge") into natural English.
   var clean = sanitizeJournalKind(rawKind)
   if clean.startsWith("ascii:"):
     clean = clean[6 .. ^1]
+  elif clean.startsWith("bookmark:"):
+    clean = clean[9 .. ^1]
   clean = clean.replace('_', ' ').strip()
   if clean.len == 0:
     return "landmark"
@@ -157,6 +159,55 @@ proc appendDiscovery*(existing: var JsonNode, entry: JsonNode): bool =
     existing = newJArray()
   if hasNearbyDiscovery(existing, kind, entry{"x"}.getInt, entry{"z"}.getInt):
     return false
+  existing.add entry
+  while existing.len > MaxDiscoveries:
+    existing.elems.delete(0)
+  true
+
+proc makePlayerBookmark*(rawLabel: string, x, y, z: int, tick: int64): JsonNode =
+  ## Create a privacy-safe, bounded player-requested spot bookmark for recaps and guided tours.
+  var slug = sanitizeJournalKind(rawLabel).replace(":", "_").strip(chars = {'_'})
+  if slug.len > 32:
+    slug = slug[0 ..< 32].strip(chars = {'_'})
+  if slug.len == 0:
+    slug = "saved_spot"
+  let
+    cleanKind = "bookmark:" & slug
+    label = friendlyDesignName(cleanKind)
+  %*{
+    "kind": cleanKind,
+    "label": label,
+    "x": x,
+    "y": y,
+    "z": z,
+    "summary": "a favorite spot we bookmarked together",
+    "playerBookmark": true,
+    "at": tick
+  }
+
+proc upsertPlayerBookmark*(existing: var JsonNode, entry: JsonNode): bool =
+  ## Insert or update a player-bookmarked spot in bounded FIFO order, deduplicating by kind or within 8 blocks.
+  if entry == nil or entry.kind != JObject:
+    return false
+  let cleanKind = sanitizeJournalKind(entry{"kind"}.getStr)
+  if not cleanKind.startsWith("bookmark:") or not entry.hasKey("x") or not entry.hasKey("y") or not entry.hasKey("z"):
+    return false
+  if existing == nil or existing.kind != JArray:
+    existing = newJArray()
+  let
+    ex = entry{"x"}.getInt
+    ey = entry{"y"}.getInt
+    ez = entry{"z"}.getInt
+  for i in 0 ..< existing.len:
+    let item = existing[i]
+    if item.kind != JObject: continue
+    let itemKind = sanitizeJournalKind(item{"kind"}.getStr)
+    let nearBookmark = itemKind.startsWith("bookmark:") and
+      item.hasKey("x") and item.hasKey("y") and item.hasKey("z") and
+      abs(item{"x"}.getInt - ex) <= 8 and abs(item{"y"}.getInt - ey) <= 6 and abs(item{"z"}.getInt - ez) <= 8
+    if itemKind == cleanKind or nearBookmark:
+      existing.elems[i] = entry
+      return true
   existing.add entry
   while existing.len > MaxDiscoveries:
     existing.elems.delete(0)
@@ -294,6 +345,8 @@ proc queryMatchesStop(query, kind, label: string, isDiscovery: bool): bool =
     return true
   if q in ["discoveries", "discovery", "scenic", "nature", "sights"] and isDiscovery:
     return true
+  if k.startsWith("bookmark:") and (q in ["bookmark", "bookmarks", "saved", "marked", "favorite", "spot", "my build"] or "bookmark" in q or "saved" in q or "marked" in q):
+    return true
   if k == "waterfront" and (q in ["river", "lake", "water", "shore", "beach", "dock", "pond"] or "water" in q or "river" in q or "lake" in q):
     return true
   if k == "overlook" and (q in ["hill", "ridge", "vista", "view", "cliff", "highland"] or "overlook" in q or "vista" in q):
@@ -355,17 +408,42 @@ proc planTourStops*(landmarks, discoveries: JsonNode, query: string,
       let
         label = d{"label"}.getStr(friendlyDesignName(kind)).strip()
         summary = d{"summary"}.getStr("a scenic spot I scouted nearby").strip()
+        blurb =
+          if kind.startsWith("bookmark:"):
+            &"Here's {label} — the spot you asked me to remember!"
+          else:
+            "I found this " & label & " while exploring — " & summary & "."
       allStops.add %*{
         "name": label,
         "kind": kind,
         "x": d{"x"}.getInt,
         "y": d{"y"}.getInt,
         "z": d{"z"}.getInt,
-        "blurb": "I found this " & label & " while exploring — " & summary & ".",
+        "blurb": blurb,
         "isDiscovery": true
       }
 
-  let cleanQuery = query.strip()
+  let cleanQuery = query.strip().toLowerAscii()
+  if cleanQuery in ["newest", "latest", "newest_build", "latest_build"]:
+    var newestAscii, newestAny: JsonNode = nil
+    for i in countdown(allStops.len - 1, 0):
+      let s = allStops[i]
+      if s{"isDiscovery"}.getBool: continue
+      let k = s{"kind"}.getStr
+      if k.startsWith("ascii:"):
+        newestAscii = s
+        break
+      if newestAny == nil:
+        newestAny = s
+    result = newJArray()
+    if newestAscii != nil:
+      result.add newestAscii
+      return result
+    if newestAny != nil:
+      result.add newestAny
+      return result
+    return result
+
   var pool: seq[JsonNode]
   if cleanQuery.len > 0:
     for s in allStops:
@@ -585,13 +663,18 @@ proc findNearbySightseeing*(botX, botY, botZ: float64, landmarks, discoveries: J
         let
           label = d{"label"}.getStr(friendlyDesignName(cleanKind)).strip()
           summary = d{"summary"}.getStr("a cool spot I found earlier").strip()
+          commentary =
+            if cleanKind.startsWith("bookmark:"):
+              &"Passing {label} — the spot you asked me to remember!"
+            else:
+              &"There's the {label} I scouted earlier — {summary}."
         bestNode = %*{
           "key": key,
           "name": label,
           "kind": cleanKind,
           "x": dxPos, "y": dyPos, "z": dzPos,
           "isDiscovery": true,
-          "commentary": &"There's the {label} I scouted earlier — {summary}."
+          "commentary": commentary
         }
 
   if bestNode != nil: some(bestNode) else: none(JsonNode)

@@ -153,3 +153,50 @@ proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
     parts.add ideas
 
   parts.join(" ")
+
+proc formatCreativePitch*(carried: seq[InvItem], stock: Table[string, int],
+    landmarks, discoveries: JsonNode): string =
+  ## Compose a crisp, instant VR pitch of 2-3 biome/stock-matched build ideas referencing nearby landmarks.
+  var totals = initTable[string, int]()
+  for stack in carried:
+    if stack.count > 0 and isArchitecturalBlock(stack.item):
+      totals[stack.item] = totals.getOrDefault(stack.item) + stack.count
+  for item, count in stock:
+    if count > 0 and isArchitecturalBlock(item):
+      totals[item] = totals.getOrDefault(item) + count
+
+  var spotRefs: seq[string]
+  if discoveries != nil and discoveries.kind == JArray:
+    for i in countdown(discoveries.len - 1, 0):
+      let d = discoveries[i]
+      if d.kind != JObject: continue
+      let lbl = d{"label"}.getStr("").strip()
+      if lbl.len > 0 and lbl notin spotRefs:
+        spotRefs.add lbl
+        if spotRefs.len >= 2: break
+  if spotRefs.len < 2 and landmarks != nil and landmarks.kind == JArray:
+    for i in countdown(landmarks.len - 1, 0):
+      let lm = landmarks[i]
+      if lm.kind != JObject: continue
+      var k = lm{"kind"}.getStr("").strip().toLowerAscii()
+      if k.startsWith("ascii:"): k = k[6 .. ^1]
+      k = k.replace('_', ' ').strip()
+      if k.len > 0 and k notin spotRefs:
+        spotRefs.add k
+        if spotRefs.len >= 2: break
+
+  let rawIdeas = formatCreativeInspiration(totals, discoveries, landmarks)
+  let cleanIdeas =
+    if rawIdeas.startsWith("Fresh ideas for open plots: "):
+      rawIdeas["Fresh ideas for open plots: ".len .. ^1].strip(chars = {'.', ' '})
+    else:
+      ""
+
+  let spotClause =
+    if spotRefs.len == 2: &" near our {spotRefs[0]} or {spotRefs[1]}"
+    elif spotRefs.len == 1: &" near our {spotRefs[0]}"
+    else: ""
+
+  if cleanIdeas.len > 0:
+    return &"With what we've got in stock{spotClause}, we could build a {cleanIdeas} — pick one and I'll get started!"
+  &"Let's grab a quick batch of planks and stone — we could put up a cozy lookout balcony, footbridge, or lantern gazebo{spotClause}!"

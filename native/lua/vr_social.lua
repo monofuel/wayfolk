@@ -288,9 +288,34 @@ local function initVrSocial(deps)
   end
 
   -- Fast VR-friendly voice aliases: instant (<50ms) dispatch for short tactical callouts without waiting on the LLM.
+  local function extractBookmarkLabel(s)
+    local prefixes = {
+      "^remember this spot as%s+",
+      "^mark this place as%s+",
+      "^mark this spot as%s+",
+      "^remember this place as%s+",
+      "^bookmark this spot as%s+",
+      "^bookmark this place as%s+",
+      "^bookmark this as%s+",
+      "^remember my build as%s+",
+      "^mark my build as%s+",
+      "^remember this as%s+"
+    }
+    for _, pat in ipairs(prefixes) do
+      local rest = s:match(pat .. "(.+)$")
+      if rest and rest ~= "" then return true, rest end
+    end
+    if s == "remember this spot" or s == "mark this place" or s == "mark this spot"
+        or s == "remember this place" or s == "bookmark this spot" or s == "bookmark this place"
+        or s == "remember my build here" or s == "mark my build here" then
+      return true, ""
+    end
+    return false, nil
+  end
+
   local function tryQuickVrCommand(sender, text, recipient)
     local s = tostring(text or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-    if s == "" or #s > 36 then return false end
+    if s == "" or #s > 64 then return false end
     local dn = tostring(me.displayName or me.name or ""):lower()
     if dn ~= "" then
       s = s:gsub("^hey%s+", ""):gsub("^ok%s+", ""):gsub("^okay%s+", "")
@@ -300,14 +325,43 @@ local function initVrSocial(deps)
     end
     s = s:gsub("^please%s+", ""):gsub("%s+please$", "")
 
+    local isBookmark, rawLabel = extractBookmarkLabel(s)
+    if isBookmark and type(bookmarkSpot) == "function" then
+      local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 64), math.floor(me.z or 0)
+      local p = deps.findPlayer(sender)
+      if p and p.x and p.y and p.z then
+        local dx, dz = p.x - (me.x or 0), p.z - (me.z or 0)
+        if dx * dx + dz * dz <= 24.0 * 24.0 then
+          bx, by, bz = math.floor(p.x), math.floor(p.y), math.floor(p.z)
+        end
+      end
+      local saved = bookmarkSpot(rawLabel or "", bx, by, bz)
+      if type(saved) == "table" then
+        say(string.format("Got it! I'll remember %s at (%d, %d, %d) for our tours and recaps.",
+          tostring(saved.label or "this spot"), saved.x or bx, saved.y or by, saved.z or bz))
+        return true
+      end
+    end
+
     if s == "stop" or s == "stay" or s == "wait" or s == "hold" or s == "hold on" or s == "freeze" then
       deps.setTaskFlags(false, false)
       tourState = nil
       bot.stop()
       say("Stopping right here.")
       return true
-    elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "show me what you built" or s == "tour base" then
+    elseif s == "show me what you built" or s == "show me your newest build" or s == "show me your latest build"
+        or s == "newest build" or s == "latest build" then
+      return startGuidedTour(sender, recipient or "", "newest")
+    elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "tour base" then
       return startGuidedTour(sender, recipient or "", "")
+    elseif (s == "what should we build" or s == "what should we build next" or s == "build ideas"
+        or s == "any build ideas" or s == "what do you want to build") and type(creativePitch) == "function" then
+      local stock = (type(deps.getIdleStock) == "function") and deps.getIdleStock() or nil
+      local pitch = creativePitch(stock)
+      if type(pitch) == "string" and pitch ~= "" then
+        say(pitch)
+        return true
+      end
     elseif s == "let's explore" or s == "lets explore" or s == "explore together" then
       local role = defaultPartyRole()
       deps.setTaskFlags(false, true)

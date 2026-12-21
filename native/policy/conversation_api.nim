@@ -431,6 +431,44 @@ proc luaPollVrWelcome(L: PState): cint {.cdecl.} =
   L.pushstring(msg)
   1
 
+proc luaBookmarkSpot(L: PState): cint {.cdecl.} =
+  ## bookmarkSpot([label], [x, y, z]) -> persist a privacy-safe player-requested spot in world_discoveries.
+  if cur.staging:
+    L.pushnil()
+    return 1
+  let rawLabel = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  let grid = cur.botGridPos()
+  var
+    bx = grid.x
+    by = grid.y
+    bz = grid.z
+  if L.gettop() >= 4 and L.kind(2) == TNUMBER and L.kind(3) == TNUMBER and L.kind(4) == TNUMBER:
+    bx = int(L.toNumber(2))
+    by = int(L.toNumber(3))
+    bz = int(L.toNumber(4))
+  let entry = makePlayerBookmark(rawLabel, bx, by, bz, tickNow)
+  var existing = cur.memory{"world_discoveries"}
+  if upsertPlayerBookmark(existing, entry):
+    cur.memory["world_discoveries"] = existing
+    cur.memoryDirty = true
+    L.pushJson(entry)
+    return 1
+  L.pushnil()
+  1
+
+proc luaCreativePitch(L: PState): cint {.cdecl.} =
+  ## creativePitch([stockTable]) -> instant compact VR pitch of 2-3 terrain/stock-matched build ideas.
+  var stock = initTable[string, int]()
+  if L.gettop() >= 1 and L.kind(1) == TTABLE:
+    let doc = L.toJson(1)
+    if doc.kind == JObject:
+      for k, v in doc:
+        if v.kind in {JInt, JFloat}:
+          stock[k] = v.getInt
+  L.pushstring(formatCreativePitch(cur.lastView.inventory, stock,
+    cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}))
+  1
+
 proc luaNearbySightseeing(L: PState): cint {.cdecl.} =
   ## nearbySightseeing([seenTable], [radius]) -> nearest unmentioned landmark/discovery for sightseeing commentary.
   var seen: JsonNode = nil
@@ -459,6 +497,8 @@ proc registerConversation*(L: PState) =
   L.register("settlementBrief", luaSettlementBrief)
   L.register("recordBuiltLandmark", luaRecordBuiltLandmark)
   L.register("recordDiscovery", luaRecordDiscovery)
+  L.register("bookmarkSpot", luaBookmarkSpot)
+  L.register("creativePitch", luaCreativePitch)
   L.register("journalRecap", luaJournalRecap)
   L.register("planTourStops", luaPlanTourStops)
   L.register("pollVrWelcome", luaPollVrWelcome)

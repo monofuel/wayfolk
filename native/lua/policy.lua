@@ -96,6 +96,7 @@ local vrMod = _WF.vrSocial.init({
   findPlayer = function(name) return findPlayer(name) end,
   getWorldDifficulty = function() return worldDifficulty end,
   getLastSpeaker = function() return lastSpeaker end,
+  getIdleStock = function() return idleLastStock end,
   setTaskFlags = function(idleActive, humanReq)
     idleTaskActive = idleActive
     humanRequestedTask = humanReq

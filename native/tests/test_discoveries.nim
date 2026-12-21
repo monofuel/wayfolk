@@ -1,10 +1,10 @@
 ## Unit + Lua policy tests for #128 scenic discovery journal, build recap, and VR co-op tour.
 
 import
-  std/[json, options, os, strutils],
+  std/[json, options, os, strutils, tables],
   ../bot/types,
   ../lua53,
-  ../observations/discoveries,
+  ../observations/[discoveries, settlement_brief],
   ./lua_test_helper
 
 block discoveryDetectionAndDedup:
@@ -200,6 +200,55 @@ block vrWelcomeCatchupAndSightseeing:
   doAssert nearWater.isSome and nearWater.get(){"isDiscovery"}.getBool
   doAssert "scenic waterfront" in nearWater.get(){"commentary"}.getStr
 
+block playerBookmarkNewestShowcaseAndCreativePitch:
+  # 1. Shared player landmark bookmarking: sanitizes label, deduplicates nearby bookmarks, surfaces in recaps/tours/sightseeing.
+  var disc = %*[
+    {"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22,
+      "summary": "open water shoreline great for a dock, bridge, or fishing spot"}
+  ]
+  let bm = makePlayerBookmark("Sunset!! Fishing-Dock #1", 40, 65, -18, 5000)
+  doAssert bm{"kind"}.getStr == "bookmark:sunset_fishing_dock_1"
+  doAssert bm{"label"}.getStr == "sunset fishing dock 1"
+  doAssert bm{"playerBookmark"}.getBool
+  doAssert upsertPlayerBookmark(disc, bm)
+  doAssert disc.len == 2
+
+  # Updating within 8 blocks replaces in place rather than duplicating; blank label defaults to saved_spot.
+  let bmUpdate = makePlayerBookmark("", 42, 65, -17, 5100)
+  doAssert bmUpdate{"kind"}.getStr == "bookmark:saved_spot"
+  doAssert upsertPlayerBookmark(disc, bmUpdate)
+  doAssert disc.len == 2 and disc[1]{"kind"}.getStr == "bookmark:saved_spot"
+
+  # Re-mark with named spot to test recap, tour search, and sightseeing commentary.
+  let bmNamed = makePlayerBookmark("cozy overlook camp", 42, 65, -17, 5200)
+  doAssert upsertPlayerBookmark(disc, bmNamed)
+  let recap = formatJournalRecap(newJArray(), disc, forIdle = false)
+  doAssert "cozy overlook camp at (42,65,-17)" in recap
+  let bmTour = planTourStops(newJArray(), disc, "bookmark", 0.0, 64.0, 0.0)
+  doAssert bmTour.len == 1 and bmTour[0]{"kind"}.getStr == "bookmark:cozy_overlook_camp"
+  doAssert "you asked me to remember" in bmTour[0]{"blurb"}.getStr
+  let bmSight = findNearbySightseeing(41.0, 65.0, -16.0, newJArray(), disc, newJObject(), 10.0)
+  doAssert bmSight.isSome and "you asked me to remember" in bmSight.get(){"commentary"}.getStr
+
+  # 2. Direct newest-build showcase selects ONLY the newest original ascii:* build!
+  let built = %*[
+    makeBuiltLandmark("watchtower", -12, 68, 18, 80, 1000),
+    makeBuiltLandmark("ascii:copper_well_shrine", 10, 64, 20, 34, 2000),
+    makeBuiltLandmark("ascii:starlight_pavilion", -16, 65, 28, 65, 3000)
+  ]
+  let newestOnly = planTourStops(built, disc, "newest", 0.0, 64.0, 0.0)
+  doAssert newestOnly.len == 1
+  doAssert newestOnly[0]{"kind"}.getStr == "ascii:starlight_pavilion"
+  doAssert "65-block starlight pavilion" in newestOnly[0]{"blurb"}.getStr
+
+  # 3. Instant creative pitch references nearby discoveries and stock-matched ideas.
+  var stock = {"oak_planks": 48, "stone_bricks": 64, "copper_block": 12, "torch": 16}.toTable
+  let pitch = formatCreativePitch(@[], stock, built, disc)
+  doAssert "timber pier/dock" in pitch, pitch
+  doAssert "cozy overlook camp" in pitch or "scenic waterfront" in pitch, pitch
+  let sparsePitch = formatCreativePitch(@[], initTable[string, int](), newJArray(), disc)
+  doAssert "planks and stone" in sparsePitch and "cozy overlook camp" in sparsePitch, sparsePitch
+
 block luaPolicyTourPacingCombatAndNoHomeYank:
   let luaDir = currentSourcePath().parentDir().parentDir() / "lua"
   let L = newstate()
@@ -263,6 +312,12 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
       return "Recent builds you completed (can show via give_tour): lakeside gazebo at (28,64,-16). Scenic discoveries you found exploring (can show via give_tour): scenic waterfront at (32,63,-22) (open water shoreline)."
     end
     planTourStops = function(q)
+      if q == "newest" then
+        return {
+          { name = "starlight pavilion", kind = "ascii:starlight_pavilion", x = -16, y = 65, z = 28,
+            blurb = "I designed and built this 65-block starlight pavilion in survival!", isDiscovery = false }
+        }
+      end
       if q == "river" then
         return { { name = "scenic waterfront", kind = "waterfront", x = 32, y = 63, z = -22, blurb = "Found this scenic waterfront!", isDiscovery = true } }
       end
@@ -305,6 +360,16 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     recordDiscovery = function()
       _discRecorded = _discRecorded + 1
       return { kind = "waterfront", label = "scenic waterfront", x = 32, y = 63, z = -22 }
+    end
+    _bookmarks = {}
+    bookmarkSpot = function(lbl, x, y, z)
+      local clean = (lbl ~= "" and lbl) or "saved spot"
+      local row = { kind = "bookmark:" .. clean:gsub("%s+", "_"), label = clean, x = x, y = y, z = z }
+      _bookmarks[#_bookmarks + 1] = row
+      return row
+    end
+    creativePitch = function(stock)
+      return "With what we've got in stock near our scenic waterfront, we could build a timber pier/dock, copper-trimmed shrine — pick one and I'll get started!"
     end
     bot = {
       task = function() return _curTask end,
@@ -542,6 +607,32 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     tick = 8500
     update()
     assert(#_said == preSightCount + 1, "already-commented landmark must NOT repeat during same co-op walk")
+
+    -- 9. VR quick commands: player spot bookmarking (player-anchored when nearby), direct newest-build showcase, and instant creative pitch!
+    _curTask = { active = false, kind = "tkNone" }
+    me.x, me.y, me.z = 0, 64, 0
+    players = { { id = 1, name = "Monofuel", x = 14, y = 66, z = -9 } }
+    local preBmSaid = #_said
+    on_chat(1, "Monofuel", "Remember this spot as Sunset Cove!", "k-bm1", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_bookmarks == 1 and _bookmarks[1].label == "sunset cove" and _bookmarks[1].x == 14 and _bookmarks[1].y == 66 and _bookmarks[1].z == -9,
+      "nearby player bookmark must anchor on player coordinates and preserve sanitized label")
+    assert(#_said == preBmSaid + 1 and _said[#_said]:find("sunset cove", 1, true),
+      "bookmark command must acknowledge saved spot immediately without waiting on LLM")
+
+    -- Direct newest-build showcase launches paced tour straight to newest ascii:* build!
+    local preGotoNewest = #_gotopos
+    on_chat(1, "Monofuel", "show me your newest build", "k-new1", "", "00000000-0000-0000-0000-000000000001")
+    tick = 8600
+    update()
+    assert(#_gotopos == preGotoNewest + 1 and _gotopos[#_gotopos].x == -16 and _gotopos[#_gotopos].z == 28,
+      "show me your newest build must start tour straight to newest ascii:* build")
+    creative.stop_tour(true)
+
+    -- Instant creative pitch replies without stalling on LLM!
+    local prePitchSaid = #_said
+    on_chat(1, "Monofuel", "what should we build next?", "k-pitch1", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_said == prePitchSaid + 1 and _said[#_said]:find("timber pier/dock", 1, true),
+      "what should we build next must speak instant stock/terrain-aware creative pitch")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
