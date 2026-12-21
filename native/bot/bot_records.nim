@@ -46,6 +46,7 @@ type
 
   NavState* = object
     targetX*, targetY*, targetZ*, radius*, arrivalY*: float64
+    routeToFloor*: bool
     waypoints*: seq[PathPoint]
     waypointIdx*: int
     repathAt*: int64

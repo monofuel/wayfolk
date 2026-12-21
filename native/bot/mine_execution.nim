@@ -92,6 +92,19 @@ proc finishMineDelivery*(task: var BotTask, view: ActorView, movedNow = 0) =
     task.ok = false
     task.message = (&"Didn't find any {task.mineDropItem} in that shaft.") & task.depthSummary(view)
 
+proc alternateMineChest*(task: var BotTask, view: ActorView): bool =
+  ## Continue with a different matching chest in the verified room after a failed or partial delivery.
+  if task.targetChest.isSome:
+    let rejected = task.targetChest.get()
+    for i in countdown(task.chests.high, 0):
+      if task.chests[i].pos == rejected: task.chests.delete(i)
+  task.targetChest = outputChest(task.chests, task.mineDropItem, view)
+  if task.targetChest.isNone: return false
+  let p = task.targetChest.get()
+  task.nav = initNav(p.x.float + 0.5, p.y.float, p.z.float + 0.5, 2.1)
+  task.minePhase = mnWalkChestOut
+  true
+
 proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Advance resource and underground staircase/branch mining by one game tick.
@@ -694,7 +707,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.ok = floor(view.y).int >= 62
         task.message = if task.ok: "Made it back up to the surface." else: "Stopped climbing toward the surface."
         return
-      task.finishMineDelivery(view)
+      if not task.alternateMineChest(view): task.finishMineDelivery(view)
 
   of mnDepositOut:
     let cp = task.targetChest.get()

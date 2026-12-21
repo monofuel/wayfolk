@@ -5,7 +5,7 @@ import
   jsony,
   ../[agent_reply, game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
   ../bot/types,
-  ../observations/[adventure_stories, block_map, discoveries, settlement_brief],
+  ../observations/[adventure_stories, block_map, chat_location, discoveries, settlement_brief],
   ../folks as conversation,
   ./[actors, game_view, logging, world_queries]
 
@@ -83,6 +83,14 @@ proc luaNotifyRequester(L: PState): cint {.cdecl.} =
         return 0
   raise newException(ValueError, "the request reply route is unavailable")
 
+proc observedChatHint(folk: Folk, hint: string): string =
+  ## Correct asserted surface context with the loaded block immediately above head height.
+  let
+    p = folk.botGridPos()
+    height = folk.memory{"idle", "home", "y"}
+    homeY = if height != nil and height.kind in {JInt, JFloat}: some(height.getFloat()) else: none(float)
+  terrainChatHint(hint, folk.lastView.y, homeY, folk.localBlockAt((p.x, p.y + 2, p.z)))
+
 proc luaReply(L: PState): cint {.cdecl.} =
   ## Request a conversational reply with optional message, activity context, and explicit recipient channel.
   if L.toString(1).len > 16_384: raise newException(ValueError, "reply hint exceeds size limit")
@@ -96,7 +104,7 @@ proc luaReply(L: PState): cint {.cdecl.} =
     let recipientOverride=if L.gettop()>=7 and L.kind(7)==TSTRING: L.toString(7) else: ""
     let recipient=if context.recipient.len>0: context.recipient else: recipientOverride
     let sender=if context.sender.len>0: context.sender else: recipientOverride
-    conversation.reply(cur.name, L.toString(1), L.toString(2), L.kind(3) <= TNIL or L.toBool(3),
+    conversation.reply(cur.name, cur.observedChatHint(L.toString(1)), L.toString(2), L.kind(3) <= TNIL or L.toBool(3),
       L.toBool(4),recipient,context.actor,access,sender,cur.memory{"display_name"}.getStr,speakerAt)
   except CatchableError:
     discard
@@ -137,7 +145,7 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
     if message.len>4096: return 1
     let observed=chat{"observed"}
     try:
-      conversation.reply(cur.name, hint, message, includeStatus = false,
+      conversation.reply(cur.name, cur.observedChatHint(hint), message, includeStatus = false,
         recipient = chat{"recipient"}.getStr, actor = actor,
         canEditMemory = ownership.validUuid(actor),
         speakerAt = (if observed.isNil or observed.kind!=JObject: "" else: $observed),

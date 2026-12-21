@@ -1,8 +1,9 @@
 ## Exercise interrupted crop work and the small emergency bread batch.
 
 import
-  std/[options, tables],
-  bot/[farm_bounds, farming, provisions, task_resume, types]
+  std/[options, strutils, tables],
+  bot/[farm_bounds, farming, provisions, task_resume, types],
+  observations/chat_location
 
 let
   crop: BlockPos = (-28, 70, -25)
@@ -66,3 +67,11 @@ block replenishSharedBread:
   pantry.cropShelves[0].items["bread"] = SharedBreadTarget
   doAssert not pantry.stockBread(baker)
   doAssert pantry.withdrawQueue.len == 0 and pantry.craftQueue.len == 0
+
+block locationOnMovingBetweenLevels:
+  let legacy = "ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)"
+  let corrected = terrainChatHint(legacy, 67.0, some(71.0), "dirt")
+  doAssert "BELOW NATURAL GROUND under dirt" in corrected and "ABOVE GROUND" notin corrected
+  doAssert terrainChatHint(legacy, 71.0, some(71.0), "air") == legacy
+  doAssert terrainChatHint(legacy, 67.0, some(71.0), "spruce_planks") == legacy
+  doAssert "BELOW NATURAL GROUND" in terrainChatHint(legacy, -56.0, none(float), "deepslate")

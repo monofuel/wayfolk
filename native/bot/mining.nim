@@ -874,10 +874,7 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineDepositChest = task.targetChest
     # view.inventory on the transfer reply tick can still reflect pre-deposit counts; subtract moved.
     let remaining = max(0, task.miningOutput(view).count - moved)
-    if moved > 0 and remaining > 0 and task.placeRetries < 8:
-      inc task.placeRetries
-      task.minePhase = mnFindChestOut
-      return
+    if remaining > 0 and task.alternateMineChest(view): return
     task.finishMineDelivery(view, moved)
 
   else:

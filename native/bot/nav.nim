@@ -451,7 +451,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         return false
 
   # An exact-floor destination also needs a route when the actor is just below or above it.
-  let wrongFloor = nav.arrivalY > 0 and view.onGround and dVert > max(0.5, arrivalY)
+  let wrongFloor = nav.routeToFloor and view.onGround and dVert > max(0.5, arrivalY)
   # Request vanilla pathfinder periodically when farther than 2.5 blocks or on the wrong floor.
   # Queries.walkingPath is bounded to +-48 horizontally and +-12 vertically, so for long
   # hikes we request a path to an intermediate point 40 blocks along the direction vector.

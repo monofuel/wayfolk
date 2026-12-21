@@ -451,6 +451,23 @@ block depositReportingAndMultiHopApproach:
   doAssert dep.finished and dep.ok and dep.mineDeposited == 5
   doAssert "stored 5 in chest (-22,67,-348)" in dep.message and "holding" notin dep.message,
     "unexpected deposit report: " & dep.message
+  let
+    full: BlockPos = (-22, 67, -350)
+    alternate: BlockPos = (-22, 67, -349)
+    load = ActorView(x: -20.5, y: 67, z: -349.5, onGround: true,
+      inventory: @[InvItem(item: "cobblestone", count: 24, slot: 0)])
+  var overflow = BotTask(kind: tkMineResource, minePhase: mnDepositOut,
+    mineDropItem: "cobblestone", mineStartCount: 10, mineGained: 14, targetChest: some(full),
+    chests: @[ChestInfo(pos: full, labels: @["Stone & Building"]),
+      ChestInfo(pos: alternate, labels: @["Stone & Soil"]),
+      ChestInfo(pos: (-20, 67, -349), labels: @["Wood"])])
+  overflow.handleMineReply(load, "interact", """{"ok":true,"moved":0}""")
+  doAssert overflow.minePhase == mnWalkChestOut and overflow.targetChest == some(alternate)
+  doAssert not overflow.finished and overflow.mineDeposited == 0
+  overflow.minePhase = mnDepositOut
+  overflow.handleMineReply(load, "interact", """{"ok":true,"moved":14}""")
+  doAssert overflow.finished and overflow.mineDeposited == 14 and overflow.mineDepositChest == some(alternate)
+  doAssert "holding" notin overflow.message
   # Fallback with zero carried gain and zero deposit must NEVER claim "holding".
   var noGain = BotTask(kind: tkMineResource, minePhase: mnFindChestOut, mineDropItem: "coal",
     mineStartCount: 9, mineGained: 5)
