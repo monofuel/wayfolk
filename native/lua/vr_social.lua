@@ -491,6 +491,128 @@ local function initVrSocial(deps)
     return nil
   end
 
+  local function buildChatHint(sender, text, p, task, jobs, queued, wornEquipment, idleCfg, defects)
+    local jobSummary = ""
+    if #jobs > 0 then
+      local parts = {}
+      for _, j in ipairs(jobs) do
+        if j.kind == "crop_tend" then
+          parts[#parts + 1] = "watching crops nearby"
+        else
+          parts[#parts + 1] = string.format("%s (%d/%d collected at %d,%d,%d)",
+            j.output or j.kind, j.collected or 0, j.loaded or 0, j.x or 0, j.y or 0, j.z or 0)
+        end
+      end
+      jobSummary = jobSummary .. " Active background jobs: " .. table.concat(parts, "; ") .. "."
+    end
+    if #queued > 0 then
+      local qparts = {}
+      for _, q in ipairs(queued) do qparts[#qparts + 1] = q.summary end
+      jobSummary = jobSummary .. " Queued next: " .. table.concat(qparts, " -> ") .. "."
+    end
+    local phys = {}
+    if me.inLava then phys[#phys + 1] = "IN LAVA (EMERGENCY)"
+    elseif me.nearLava then phys[#phys + 1] = "near lava" end
+    if me.iceOverhead then phys[#phys + 1] = "TRAPPED UNDER ICE IN WATER (drowning risk)"
+    elseif me.headInWater then phys[#phys + 1] = "UNDERWATER (drowning risk)"
+    elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
+    if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
+    if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
+    local refSurfY = (type(idleCfg.home) == "table" and idleCfg.home.y) or 64
+    if not me.nonOverworld then
+      if (me.y or refSurfY) < refSurfY - 4 and (me.y or 0) > -55 then
+        phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
+      else
+        phys[#phys + 1] = "ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)"
+      end
+    end
+    if task and task.active and task.kind == "tkCrouch" then
+      phys[#phys + 1] = "CURRENTLY CROUCHING/SNEAKING"
+    end
+    local wornList = {}
+    for _, slotKey in ipairs({ "head", "chest", "legs", "feet", "offhand" }) do
+      local nm = wornEquipment[slotKey]
+      if nm and nm ~= "" and nm ~= "air" then
+        wornList[#wornList + 1] = slotKey .. "=" .. nm
+      end
+    end
+    if #wornList == 0 and me.hasShieldOffhand then
+      wornList[#wornList + 1] = "offhand=shield"
+    end
+    local wornLine = (#wornList > 0) and (" Worn/equipped gear: " .. table.concat(wornList, ", ") .. ".") or " Worn/equipped gear: none."
+    local physLine = string.format(" Physical status: health=%.0f/20%s.%s",
+      me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or "", wornLine)
+    local speakerLine = ""
+    if p then
+      local sdx, sdy, sdz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
+      local sdist = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+      local vertNote = ""
+      if math.abs(sdy) >= 6 then
+        vertNote = string.format(", %.0f blocks %s you", math.abs(sdy), sdy > 0 and "ABOVE" or "BELOW")
+      end
+      speakerLine = string.format(" %s is at (%.1f, %.1f, %.1f), %.0f blocks away%s (when %s says 'here' or 'this', they mean their location, not yours).",
+        sender, p.x or 0, p.y or 0, p.z or 0, sdist, vertNote, sender)
+    end
+    local lmSummary = ""
+    if type(journalRecap) == "function" then
+      local recap = journalRecap(false)
+      if type(recap) == "string" and recap ~= "" then
+        lmSummary = " " .. recap
+      end
+    else
+      local lms = getLandmarks()
+      if #lms > 0 then
+        local names = {}
+        for _, lm in ipairs(lms) do
+          if type(lm) == "table" and (lm.kind or lm.name) then names[#names + 1] = lm.kind or lm.name end
+        end
+        if #names > 0 then
+          lmSummary = " Landmarks you built (can show via give_tour): " .. table.concat(names, ", ") .. "."
+        end
+      end
+    end
+    local builtSummary = ""
+    local seenBuilt = {}
+    local bnames = {}
+    local function addBuilt(bk)
+      local label = (bk == "farm" or bk == "farm_9x9") and "9x9 irrigated crop farm" or tostring(bk)
+      if not seenBuilt[label] then
+        seenBuilt[label] = true
+        bnames[#bnames + 1] = label
+      end
+    end
+    if type(idleCfg.built) == "table" then
+      for bk, bv in pairs(idleCfg.built) do
+        if bv then addBuilt(bk) end
+      end
+    end
+    local chatMilestones = memory.get("base_milestones")
+    if type(chatMilestones) == "table" then
+      for bk, bv in pairs(chatMilestones) do
+        if bv then addBuilt(bk) end
+      end
+    end
+    table.sort(bnames)
+    if #bnames > 0 then
+      builtSummary = " Base structures already built at home: " .. table.concat(bnames, ", ") .. "."
+    end
+    if type(idleCfg.home) == "table" and idleCfg.home.x and idleCfg.home.y and idleCfg.home.z then
+      builtSummary = string.format(" Base home: (%d, %d, %d).", math.floor(idleCfg.home.x), math.floor(idleCfg.home.y), math.floor(idleCfg.home.z)) .. builtSummary
+    end
+    local defectSummary = ""
+    if (defects.count or 0) > 0 then
+      defectSummary = string.format(" Active base defects (%d): %s.",
+        tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
+    end
+    local creativeCtx = creativeBuildContext(sender, text)
+    lmSummary = builtSummary .. lmSummary .. defectSummary .. creativeCtx
+    return string.format(
+      "You are %s talking to player %s.%s Pos: (%.1f, %.1f, %.1f).%s%s Task: %s (%s). Mood: %s.%s%s",
+      me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
+      speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary
+    )
+  end
+
   local function shouldReturnBeforeDusk(tod, home, curKind, active)
     if type(tod) ~= "number" or tod < 11400 or tod >= 12541 then return false end
     if me.nonOverworld or isTourActive() or deps.nearbyThreat() then return false end
@@ -675,6 +797,7 @@ local function initVrSocial(deps)
     stepGuidedTour = stepGuidedTour,
     tryQuickVrCommand = tryQuickVrCommand,
     creativeBuildContext = creativeBuildContext,
+    buildChatHint = buildChatHint,
     recordTaskAdventure = recordTaskAdventure,
     shouldReturnBeforeDusk = shouldReturnBeforeDusk
   }

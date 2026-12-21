@@ -277,6 +277,85 @@ local function initStrandingRecovery(deps)
     return false
   end
 
+  local function handleRecoveryGoal(key, choice, args, setIdleTask)
+    local st = getStranding()
+    if st.llmPendingKey ~= key then return end
+    st.llmPendingKey = nil
+    st.llmSentTick = nil
+    args = type(args) == "table" and args or {}
+    local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
+    local cfg = deps.getIdleCfg()
+    local home = cfg.home
+    if choice == "request_help" then
+      haltStranding(st, "LLM recovery confirmed no safe survival escape route remains")
+      return
+    end
+    local ax = tonumber(args.x)
+    local ay = tonumber(args.y)
+    local az = tonumber(args.z)
+    local fp = tostring(choice or "") .. ":" .. tostring(ax) .. "," .. tostring(ay) .. "," .. tostring(az)
+    if (not choice) or (not RECOVERY_ACTIONS[choice]) then
+      saveStranding(st)
+      st = recordStrandingFailure("llm_recovery", "invalid choice " .. tostring(choice))
+      if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
+        haltStranding(st, "LLM recovery returned invalid choice after retry budget")
+      end
+      return
+    end
+    if st.lastLlmAdvice == fp then
+      saveStranding(st)
+      st = recordStrandingFailure("llm_recovery", "repeated failed advice " .. fp)
+      if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
+        haltStranding(st, "LLM recovery repeated failed advice")
+      end
+      return
+    end
+    st.lastLlmAdvice = fp
+    saveStranding(st)
+    if choice == "escape_underground" and type(bot.escape_underground) == "function" then
+      setIdleTask("llm_recovery")
+      bot.escape_underground()
+      log("stranding: executing LLM recovery choice escape_underground")
+      return
+    elseif choice == "climb_steps" then
+      local tx, ty, tz = nil, nil, nil
+      if ax and ay and az and math.abs(ax - bx) <= 16 and math.abs(az - bz) <= 16 and ay >= by and ay <= by + 16 then
+        tx, ty, tz = ax + 0.5, ay, az + 0.5
+      elseif type(home) == "table" and home.x and home.y and home.z then
+        tx, ty, tz = home.x, home.y, home.z
+      end
+      if tx then
+        setIdleTask("llm_recovery")
+        bot.goto_pos(tx, ty, tz, 0.3, true)
+        log(string.format("stranding: executing LLM recovery climb_steps toward (%.1f, %.1f, %.1f)", tx, ty, tz))
+        return
+      end
+    elseif choice == "walk_to" then
+      if ax and ay and az and math.abs(ax - bx) <= 16 and math.abs(az - bz) <= 16 and ay >= by - 1 and ay <= by + 12 then
+        setIdleTask("llm_recovery")
+        bot.goto_pos(ax + 0.5, ay, az + 0.5, 0.6)
+        log(string.format("stranding: executing LLM recovery walk_to (%d, %d, %d)", ax, ay, az))
+        return
+      end
+    elseif choice == "place_step" then
+      local item = pickRecoveryScaffold()
+      local inSurfaceYard = type(home) == "table" and home.x and home.y and home.z and
+        math.abs(ax - home.x) <= 48 and math.abs(az - home.z) <= 48 and ay >= home.y - 12
+      if item and ax and ay and az and (not inSurfaceYard)
+          and math.abs(ax - bx) <= 4 and math.abs(ay - by) <= 2 and math.abs(az - bz) <= 4
+          and not (ax == bx and az == bz and (ay == by or ay == by + 1)) then
+        setIdleTask("llm_recovery")
+        bot.place_block(ax, ay, az, item)
+        log(string.format("stranding: executing LLM recovery place_step %s at (%d, %d, %d)", item, ax, ay, az))
+        return
+      end
+    end
+    st = recordStrandingFailure("llm_recovery", "unsafe or unexecutable choice " .. fp)
+    if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
+      haltStranding(st, "LLM recovery choices exhausted without safe executable plan")
+    end
+  end
+
   return {
     getStranding = getStranding,
     saveStranding = saveStranding,
@@ -289,7 +368,8 @@ local function initStrandingRecovery(deps)
     recordStrandingFailure = recordStrandingFailure,
     pickRecoveryScaffold = pickRecoveryScaffold,
     buildRecoveryContext = buildRecoveryContext,
-    escalateRecoveryLlm = escalateRecoveryLlm
+    escalateRecoveryLlm = escalateRecoveryLlm,
+    handleRecoveryGoal = handleRecoveryGoal
   }
 end
 

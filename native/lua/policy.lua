@@ -119,37 +119,21 @@ local function recordRecentChat(sender, text)
   pcall(memory.set, "recent_chats", chats)
 end
 
-local function summarizeChestStock(reply)
-  local stock = {}
-  if type(reply) == "table" and type(reply.chests) == "table" then
-    for _, c in ipairs(reply.chests) do
-      if type(c.items) == "table" then
-        for k, v in pairs(c.items) do
-          if type(v) == "number" then
-            stock[k] = (stock[k] or 0) + v
-          end
-        end
-      end
-    end
-  end
-  return stock
-end
-
-local function totalLogsAndPlanks(stock)
-  local logs, planks = bot.count("*_log"), bot.count("*_planks")
-  for k, v in pairs(stock) do
-    if k:sub(-4) == "_log" then logs = logs + v end
-    if k:sub(-7) == "_planks" then planks = planks + v end
-  end
-  return logs, planks
-end
-
-local function canFishNow(stock)
-  if bot.count("fishing_rod") > 0 or (stock.fishing_rod or 0) > 0 then return true end
-  local str = bot.count("string") + (stock.string or 0)
-  local sticks = bot.count("stick") + (stock.stick or 0)
-  local logs, planks = totalLogsAndPlanks(stock)
-  return str >= 2 and (sticks >= 3 or planks >= 2 or logs >= 1)
+local summarizeChestStock = _WF.goalVerify.summarizeChestStock
+local totalLogsAndPlanks = _WF.goalVerify.totalLogsAndPlanks
+local canFishNow = _WF.goalVerify.canFishNow
+local findUnfinishedBuild = _WF.goalVerify.findUnfinishedBuild
+local getBaseDefectsState = _WF.goalVerify.getBaseDefectsState
+local hasActiveBaseDefects = _WF.goalVerify.hasActiveBaseDefects
+local saveBaseDefectsState = _WF.goalVerify.saveBaseDefectsState
+local clearBaseDefectKinds = _WF.goalVerify.clearBaseDefectKinds
+local preferredDefectTidyMode = _WF.goalVerify.preferredDefectTidyMode
+local pruneBlockedBuildSites = _WF.goalVerify.pruneBlockedBuildSites
+local blockedBuildSitesHint = _WF.goalVerify.blockedBuildSitesHint
+local isSiteBlockReason = _WF.goalVerify.isSiteBlockReason
+local applyGoalProjectUpdate = _WF.goalVerify.applyGoalProjectUpdate
+local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign)
+  return _WF.goalVerify.recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign, saveIdleCfg)
 end
 
 local function recordIdleChoice(choice)
@@ -164,37 +148,6 @@ local function idleBuilt(kind)
   if (memory.get("base_milestones") or {})[kind] then return true end
   for _, lm in ipairs(getLandmarks()) do if lm.kind == kind then return true end end
   return false
-end
-
-local function findUnfinishedBuild(kindFilter, cfg, tick)
-  if type(bot.unfinished_builds) ~= "function" then return nil end
-  local okU, list = pcall(bot.unfinished_builds)
-  if not okU or type(list) ~= "table" then return nil end
-  local rejected = memory.get("rejected_sites") or {}
-  local failedUntil = (type(cfg) == "table" and cfg.failedUntil) or {}
-  local rx = me.x or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.x) or 0
-  local rz = me.z or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.z) or 0
-  local best, bestD2 = nil, nil
-  for _, ub in ipairs(list) do
-    if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z
-        and ub.kind ~= "custom" and ub.kind ~= "remodel" and (ub.additive or not tostring(ub.kind):find("^ascii:")) then
-      local okey = string.format("%d,%d,%d", ub.x, ub.y, ub.z)
-      local rkey = string.format("%s/%d,%d,%d", ub.kind, ub.x, ub.y, ub.z)
-      local rejKind = rejected[ub.kind] or {}
-      local cd = math.max(failedUntil["resume:" .. rkey] or 0, failedUntil["resume:" .. tostring(ub.site)] or 0)
-      local blocked = type(cfg) == "table" and type(cfg.blockedBuildSites) == "table" and cfg.blockedBuildSites[okey]
-      local blockedNow = tick and type(blocked) == "table" and type(blocked.untilTick) == "number"
-        and blocked.untilTick > tick and blocked.untilTick <= tick + 12000
-      if not rejKind[okey] and not blockedNow and (not tick or tick >= cd) then
-        local dx, dz = ub.x - rx, ub.z - rz
-        local d2 = dx * dx + dz * dz
-        if not best or d2 < bestD2 then
-          best, bestD2 = ub, d2
-        end
-      end
-    end
-  end
-  return best
 end
 
 local function idleSite(kind, start)
@@ -261,173 +214,11 @@ local function idleBuildReady(kind, stone, logs, planks)
   return true
 end
 
-local function getBaseDefectsState()
-  local bd = memory.get("base_defects")
-  if type(bd) ~= "table" then return { count = 0, summary = "", byKind = {} } end
-  local byKind = {}
-  if type(bd.byKind) == "table" then
-    for k, v in pairs(bd.byKind) do
-      if type(v) == "table" and (tonumber(v.count) or 0) > 0 then
-        byKind[k] = {
-          count = tonumber(v.count) or 1,
-          summary = tostring(v.summary or ""),
-          updatedAt = v.updatedAt or bd.updatedAt or tick,
-          x = v.x, y = v.y, z = v.z,
-          x2 = v.x2, y2 = v.y2, z2 = v.z2,
-          crawl = v.crawl == true,
-          hasTorch = v.hasTorch == true,
-          cols = v.cols,
-          repaired = v.repaired == true
-        }
-      end
-    end
-  elseif (tonumber(bd.count) or 0) > 0 then
-    -- Preserve legacy flat base_defects records until an authoritative full breach audit clears them.
-    byKind.other = { count = tonumber(bd.count) or 1, summary = tostring(bd.summary or "audit issues"), updatedAt = bd.updatedAt or tick }
-  end
-  local total = 0
-  local parts = {}
-  local order = { "breach", "enclosure", "obsolete", "lighting", "masonry", "yard", "nav", "other" }
-  for _, k in ipairs(order) do
-    local entry = byKind[k]
-    if entry and (entry.count or 0) > 0 then
-      total = total + entry.count
-      if entry.summary and entry.summary ~= "" then
-        parts[#parts + 1] = entry.summary
-      end
-    end
-  end
-  return { count = total, summary = table.concat(parts, "; "):sub(1, 220), updatedAt = bd.updatedAt or tick, byKind = byKind }
-end
-
-local function hasActiveBaseDefects()
-  return (getBaseDefectsState().count or 0) > 0
-end
-
-local function saveBaseDefectsState(byKind, nowTick)
-  local total = 0
-  local parts = {}
-  local clean = {}
-  local order = { "breach", "enclosure", "obsolete", "lighting", "masonry", "yard", "nav", "other" }
-  for _, k in ipairs(order) do
-    local entry = byKind[k]
-    if type(entry) == "table" and (tonumber(entry.count) or 0) > 0 then
-      clean[k] = {
-        count = tonumber(entry.count) or 1,
-        summary = tostring(entry.summary or ""):sub(1, 140),
-        updatedAt = entry.updatedAt or nowTick,
-        x = entry.x, y = entry.y, z = entry.z,
-        x2 = entry.x2, y2 = entry.y2, z2 = entry.z2,
-        crawl = entry.crawl == true or nil,
-        hasTorch = entry.hasTorch == true or nil,
-        cols = entry.cols,
-        repaired = entry.repaired == true or nil
-      }
-      total = total + clean[k].count
-      if clean[k].summary ~= "" then
-        parts[#parts + 1] = clean[k].summary
-      end
-    end
-  end
-  memory.set("base_defects", {
-    count = total,
-    summary = table.concat(parts, "; "):sub(1, 220),
-    updatedAt = nowTick,
-    byKind = clean
-  })
-end
-
-local function clearBaseDefectKinds(kinds, nowTick)
-  local st = getBaseDefectsState()
-  local changed = false
-  for _, k in ipairs(kinds) do
-    if st.byKind[k] ~= nil then
-      st.byKind[k] = nil
-      changed = true
-    end
-  end
-  if changed or (st.count == 0 and memory.get("base_defects") ~= nil) then
-    saveBaseDefectsState(st.byKind, nowTick)
-  end
-end
-
-local function preferredDefectTidyMode(byKind)
-  if type(byKind) ~= "table" then return "surface" end
-  if byKind.yard and (byKind.yard.count or 0) > 0 then return "yard" end
-  if (byKind.breach and (byKind.breach.count or 0) > 0)
-      or (byKind.enclosure and (byKind.enclosure.count or 0) > 0)
-      or (byKind.obsolete and (byKind.obsolete.count or 0) > 0)
-      or (byKind.masonry and (byKind.masonry.count or 0) > 0)
-      or (byKind.other and (byKind.other.count or 0) > 0) then
-    return "breach"
-  end
-  return "surface"
-end
-
 local function scheduleIdleRetry(delayTicks)
   local cfg = getIdleCfg()
   local waitTicks = math.max(10, cfg.quietDelayTicks or 1200)
   local bounded = math.min(waitTicks, math.max(100, delayTicks or 120))
   idleLastActivityTick = tick - math.max(0, waitTicks - bounded)
-end
-
-local function pruneBlockedBuildSites(cfg)
-  if type(cfg.blockedBuildSites) ~= "table" then cfg.blockedBuildSites = {} end
-  local keys = {}
-  for k, entry in pairs(cfg.blockedBuildSites) do
-    if type(entry) ~= "table" or type(entry.untilTick) ~= "number"
-        or tick >= entry.untilTick or entry.untilTick > tick + 12000 then
-      cfg.blockedBuildSites[k] = nil
-    else
-      keys[#keys + 1] = k
-    end
-  end
-  if #keys > 8 then
-    table.sort(keys, function(a, b)
-      return (cfg.blockedBuildSites[a].untilTick or 0) < (cfg.blockedBuildSites[b].untilTick or 0)
-    end)
-    for i = 1, #keys - 8 do cfg.blockedBuildSites[keys[i]] = nil end
-  end
-end
-
-local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign)
-  if not (x and y and z) then return end
-  local bx, by, bz = math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0)
-  pruneBlockedBuildSites(cfg)
-  local key = string.format("%d,%d,%d", bx, by, bz)
-  cfg.blockedBuildSites[key] = {
-    x = bx, y = by, z = bz,
-    untilTick = tick + 4800,
-    reason = tostring(reason or "occupied"):sub(1, 100),
-    wetDesign = wetDesign
-  }
-  saveIdleCfg(cfg)
-end
-
-local function blockedBuildSitesHint(cfg)
-  pruneBlockedBuildSites(cfg)
-  local coords = {}
-  for _, entry in pairs(cfg.blockedBuildSites) do
-    local reason = entry.wetDesign and " — water in the footprint; move this design to dry ground" or ""
-    coords[#coords + 1] = string.format("(%d,%d,%d)%s", entry.x, entry.y, entry.z, reason)
-  end
-  if #coords == 0 then return "" end
-  table.sort(coords)
-  return " Avoid recently blocked/occupied build sites (pick a fresh surveyed clear plot): " .. table.concat(coords, ", ") .. "."
-end
-
-local function isSiteBlockReason(msg)
-  local low = tostring(msg or ""):lower()
-  return low:find("flat, clear spot", 1, true) ~= nil
-    or low:find("solid footing", 1, true) ~= nil
-    or low:find("couldn't reach", 1, true) ~= nil
-    or low:find("occupied", 1, true) ~= nil
-    or low:find("blocks the design", 1, true) ~= nil
-    or low:find("blocked", 1, true) ~= nil
-    or low:find("overlap", 1, true) ~= nil
-    or low:find("protected", 1, true) ~= nil
-    or low:find("not clear", 1, true) ~= nil
-    or low:find("entrance", 1, true) ~= nil
 end
 
 local function dispatchIdleChoice(choice, args, tableScan)
@@ -881,175 +672,15 @@ local function dispatchIdleChoice(choice, args, tableScan)
 end
 
 local function pickFallbackIdle(stock)
-  local cfg = getIdleCfg()
-  local function ready(name, cooldown)
-    if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
-    if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then return false end
-    if name == "start_project" and not nextLandmark() then return false end
-    local prev = cfg.lastRun[name]
-    return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
-  end
-
-  local defectState = getBaseDefectsState()
-  local hasDefects = (defectState.count or 0) > 0
-  -- Keep repairing known settlement hazards after dark while the immediate area is safe.
-  if hasDefects then
-    local bk = defectState.byKind or {}
-    local home = cfg.home
-    local nearHome = home and home.x and home.z and home.y and me.onGround
-      and math.abs((me.y or home.y) - home.y) < 1.1
-      and (me.x - home.x)^2 + (me.z - home.z)^2 <= 24^2
-    local hasMasonry = (bot.count("cobbled_deepslate") + bot.count("cobblestone") + bot.count("stone_bricks")) > 0
-    local wantsAudit = (bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil)
-    if bk.breach and bk.breach.crawl and bk.breach.x and (not bk.breach.repaired) and hasMasonry and ready("repair_breach", 200) then
-      return "repair_breach", { x = bk.breach.x, y = bk.breach.y, z = bk.breach.z, hasTorch = bk.breach.hasTorch }
-    end
-    if bk.yard and nearHome and bot.count("dirt") > 0 and ready("tidy_base", 200) then
-      return "tidy_base", { mode = "yard" }
-    end
-    if bk.enclosure and bk.enclosure.x and (not bk.enclosure.repaired)
-        and (bk.enclosure.summary:find("enchanting_table", 1, true) or bk.enclosure.summary:find("_bed", 1, true))
-        and ready("remodel_building", 400) then
-      return "remodel_building", { x = bk.enclosure.x, y = bk.enclosure.y, z = bk.enclosure.z }
-    end
-    if bk.obsolete and (not bk.breach) and bk.obsolete.x and (not bk.obsolete.repaired)
-        and (tonumber(bk.obsolete.cols) or 0) >= 4
-        and (bk.obsolete.x == (bk.obsolete.x2 or bk.obsolete.x) or bk.obsolete.z == (bk.obsolete.z2 or bk.obsolete.z))
-        and ready("repair_obsolete", 400) then
-      return "repair_obsolete", { x = bk.obsolete.x, y = bk.obsolete.y, z = bk.obsolete.z,
-        x2 = bk.obsolete.x2 or bk.obsolete.x, z2 = bk.obsolete.z2 or bk.obsolete.z }
-    end
-    if bk.lighting and bot.count("torch") > 0 and ready("light_base", 1200) then
-      return "light_base", { count = 14 }
-    end
-    local needsReaudit = (bk.breach and bk.breach.repaired) or (bk.enclosure and bk.enclosure.repaired)
-      or (bk.obsolete and bk.obsolete.repaired)
-    if wantsAudit and nearHome and ready("tidy_base", needsReaudit and 40 or 400) then
-      return "tidy_base", { mode = "breach" }
-    end
-    if bk.yard and bot.count("dirt") == 0 and (stock.dirt or 0) > 0 and ready("base_upkeep", 1200) then
-      return "base_upkeep", {}
-    end
-  end
-
-  if me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful" then
-    if ready("base_upkeep", 7200) then return "base_upkeep", {} end
-    return "rest", {}
-  end
-
-  local activeProj = memory.get("passion_project")
-  if (not hasDefects) and type(activeProj) == "table" and activeProj.kind and ready("advance_project", 1200) then
-    return "advance_project", {}
-  end
-
-  local fishable = canFishNow(stock)
-  local logs, planks = totalLogsAndPlanks(stock)
-  local diamonds = bot.count("diamond") + (stock.diamond or 0)
-  local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
-  local ironTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0) + rawIron
-  local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
-
-  local function countWornArmorTiers()
-    local diam, ironPlus = 0, 0
-    local parts = {}
-    for _, slotKey in ipairs({ "head", "chest", "legs", "feet" }) do
-      local it = wornEquipment[slotKey]
-      if type(it) == "string" and it ~= "" then
-        parts[#parts + 1] = it
-        if it:find("^diamond_") or it:find("^netherite_") then
-          diam = diam + 1
-          ironPlus = ironPlus + 1
-        elseif it:find("^iron_") then
-          ironPlus = ironPlus + 1
-        end
-      end
-    end
-    return diam, ironPlus, (#parts > 0 and table.concat(parts, ", ") or "none")
-  end
-
-  -- Proactive combat & tech progression at base: upgrade stone -> iron -> diamond sword, shield,
-  -- diamond pickaxe, and armor via base_upkeep as soon as iron/diamonds are available.
-  local hasIronOrBetterWep = (bot.count("netherite_sword") + bot.count("diamond_sword") + bot.count("iron_sword")
-    + bot.count("netherite_axe") + bot.count("diamond_axe")) > 0
-  local hasDiamondPick = (bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")) > 0
-  local hasShield = me.hasShieldOffhand or (bot.count("shield") > 0)
-  local ironIngotTotal = bot.count("iron_ingot") + (stock.iron_ingot or 0)
-  local diamArmorCount, ironArmorCount = countWornArmorTiers()
-  local needsKitUpgrade = ((not hasIronOrBetterWep) and ironIngotTotal >= 2)
-    or ((not hasShield) and ironIngotTotal >= 1)
-    or ((not hasDiamondPick) and diamonds >= 3)
-    or (diamArmorCount < 4 and diamonds >= 6)
-    or (ironArmorCount < 4 and ironIngotTotal >= 12)
-  if needsKitUpgrade and ready("base_upkeep", 1200) then
-    return "base_upkeep", {}
-  end
-
-  -- Visible base expansion milestones (stone storage hall, watchtower) when supplies exist.
-  local cobbleAvail = bot.count("cobblestone") + (stock.cobblestone or 0) + bot.count("stone_bricks") + (stock.stone_bricks or 0)
-  if (not hasDefects) and ready("build_building", 4800) then
-    for _, kind in ipairs({"stone_storage_hall", "watchtower"}) do
-      if idleBuildReady(kind, cobbleAvail, logs, planks) then
-        return "build_building", { building = kind }
-      end
-    end
-  end
-
-  -- Push real survival tech progression: smelt raw iron -> mine diamonds once iron pickaxe is ready -> stock iron/coal.
-  local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")
-    + (stock.iron_pickaxe or 0) + (stock.diamond_pickaxe or 0) + (stock.netherite_pickaxe or 0)) > 0
-  if rawIron >= 6 and ready("smelt_item", 1800) then
-    return "smelt_item", { name = "iron_ingot", count = math.min(16, rawIron) }
-  end
-  if (hasIronPick or ironIngotTotal >= 3) and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
-    return "stockpile_resources", { name = "diamond" }
-  end
-  if (ironTotal < 32 or diamonds < 24 or coalTotal < 16) and ready("stockpile_resources", 4800) then
-    return "stockpile_resources", {}
-  end
-
-  -- Creative mood: spark a new landmark when surplus stone/copper is plentiful!
-  local copperTotal = bot.count("copper_ingot") + (stock.copper_ingot or 0) + (bot.count("copper_block") + (stock.copper_block or 0)) * 9
-  local stoneTotal = bot.count("stone_bricks") + (stock.stone_bricks or 0) + bot.count("stone") + (stock.stone or 0) + bot.count("cobblestone") + (stock.cobblestone or 0)
-  if (not hasDefects) and type(activeProj) ~= "table" and (copperTotal >= 90 or stoneTotal >= 120) and ready("start_project", 4800) then
-    return "start_project", {}
-  end
-
-  -- When the base is healthy, prefer fun exploration and scenic adventures over repetitive chore loops.
-  if not hasDefects then
-    local village = memory.get("nearest_village") or memory.get("village")
-    if type(village) == "table" and village.x and village.z and ready("village_road", 9600) then
-      return "village_road", { x = village.x, z = village.z }
-    end
-    if me.onGround and (not me.nonOverworld) and (not nearbyThreat())
-        and type(blocks) == "table" and type(blocks.world_name) == "function"
-        and ready("walk_to", 2400) then
-      local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 64), math.floor(me.z or 0)
-      local home = cfg.home
-      local dirs = { {1,0}, {1,1}, {0,1}, {-1,1}, {-1,0}, {-1,-1}, {0,-1}, {1,-1} }
-      local startDir = (math.floor((tick or 0) / 1000) % #dirs) + 1
-      for offset = 0, #dirs - 1 do
-        local d = dirs[((startDir + offset - 1) % #dirs) + 1]
-        for step = 4, 2, -1 do
-          local tx, ty, tz = bx + d[1] * step, by, bz + d[2] * step
-          local withinRange = (not (home and home.x and home.z)) or ((tx - home.x)^2 + (tz - home.z)^2 <= 64^2)
-          local fl = blocks.world_name(tx, ty - 1, tz)
-          if withinRange and fl and fl ~= "air" and fl ~= "water" and fl ~= "lava"
-              and blocks.world_name(tx, ty, tz) == "air" and blocks.world_name(tx, ty + 1, tz) == "air" then
-            return "walk_to", { x = tx, y = ty, z = tz }
-          end
-        end
-      end
-    end
-    if fishable and ready("go_fishing", 1600) then return "go_fishing", { count = 2 } end
-  end
-
-  -- Routine upkeep fallback only after creative/exploration options are on cooldown.
-  if ready("tend_crops", 3600) then return "tend_crops", {} end
-  if ready("breed_animals", 1800) then return "breed_animals", {} end
-  if bot.count("torch") > 0 and ready("light_base", 6000) then return "light_base", { count = 14 } end
-  if logs < 32 and planks < 64 and ready("harvest_trees", 9600) then return "harvest_trees", { count = 6 } end
-  if ready("base_upkeep", 7200) then return "base_upkeep", {} end
-  return "rest", {}
+  return _WF.goalVerify.pickFallbackIdle(stock, {
+    getIdleCfg = getIdleCfg,
+    idleBuilt = idleBuilt,
+    nextLandmark = nextLandmark,
+    idleBuildReady = idleBuildReady,
+    nearbyThreat = nearbyThreat,
+    getWorldDifficulty = function() return worldDifficulty end,
+    getWornEquipment = function() return wornEquipment end
+  })
 end
 
 -- Reach the surveyed rim before walking horizontally toward home or a mine.
@@ -1096,6 +727,7 @@ local recordStrandingFailure = srMod.recordStrandingFailure
 local pickRecoveryScaffold = srMod.pickRecoveryScaffold
 local buildRecoveryContext = srMod.buildRecoveryContext
 local escalateRecoveryLlm = srMod.escalateRecoveryLlm
+local handleRecoveryGoal = srMod.handleRecoveryGoal
 
 local function freeForIdle()
   -- Saved chat context can outlive the corresponding model request.
@@ -1589,129 +1221,7 @@ function on_chat(senderId, sender, text, key, recipient, actor)
   local task = bot.task()
   local jobs = bot.jobs() or {}
   local queued = bot.queued() or {}
-  local jobSummary = ""
-  if #jobs > 0 then
-    local parts = {}
-    for _, j in ipairs(jobs) do
-      if j.kind == "crop_tend" then
-        parts[#parts + 1] = "watching crops nearby"
-      else
-        parts[#parts + 1] = string.format("%s (%d/%d collected at %d,%d,%d)",
-          j.output or j.kind, j.collected or 0, j.loaded or 0, j.x or 0, j.y or 0, j.z or 0)
-      end
-    end
-    jobSummary = jobSummary .. " Active background jobs: " .. table.concat(parts, "; ") .. "."
-  end
-  if #queued > 0 then
-    local qparts = {}
-    for _, q in ipairs(queued) do qparts[#qparts + 1] = q.summary end
-    jobSummary = jobSummary .. " Queued next: " .. table.concat(qparts, " -> ") .. "."
-  end
-  local phys = {}
-  if me.inLava then phys[#phys + 1] = "IN LAVA (EMERGENCY)"
-  elseif me.nearLava then phys[#phys + 1] = "near lava" end
-  if me.iceOverhead then phys[#phys + 1] = "TRAPPED UNDER ICE IN WATER (drowning risk)"
-  elseif me.headInWater then phys[#phys + 1] = "UNDERWATER (drowning risk)"
-  elseif me.inWater then phys[#phys + 1] = "IN WATER (swimming/bobbing)" end
-  if me.blocked then phys[#phys + 1] = "BLOCKED against a wall/cliff" end
-  if me.inPit then phys[#phys + 1] = "TRAPPED IN A PIT (need to dig a step out)" end
-  local idleCfg = getIdleCfg()
-  local refSurfY = (type(idleCfg.home) == "table" and idleCfg.home.y) or 64
-  if not me.nonOverworld then
-    if (me.y or refSurfY) < refSurfY - 4 and (me.y or 0) > -55 then
-      phys[#phys + 1] = string.format("UNDERGROUND / IN A CAVE (Y=%.0f, below the surface—NOT on the surface at base)", me.y or 0)
-    else
-      phys[#phys + 1] = "ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)"
-    end
-  end
-  if task and task.active and task.kind == "tkCrouch" then
-    phys[#phys + 1] = "CURRENTLY CROUCHING/SNEAKING"
-  end
-  local wornList = {}
-  for _, slotKey in ipairs({ "head", "chest", "legs", "feet", "offhand" }) do
-    local nm = wornEquipment[slotKey]
-    if nm and nm ~= "" and nm ~= "air" then
-      wornList[#wornList + 1] = slotKey .. "=" .. nm
-    end
-  end
-  if #wornList == 0 and me.hasShieldOffhand then
-    wornList[#wornList + 1] = "offhand=shield"
-  end
-  local wornLine = (#wornList > 0) and (" Worn/equipped gear: " .. table.concat(wornList, ", ") .. ".") or " Worn/equipped gear: none."
-  local physLine = string.format(" Physical status: health=%.0f/20%s.%s",
-    me.health or 20, (#phys > 0) and (", " .. table.concat(phys, ", ")) or "", wornLine)
-  local speakerLine = ""
-  if p then
-    local sdx, sdy, sdz = (p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0), (p.z or 0) - (me.z or 0)
-    local sdist = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
-    local vertNote = ""
-    if math.abs(sdy) >= 6 then
-      vertNote = string.format(", %.0f blocks %s you", math.abs(sdy), sdy > 0 and "ABOVE" or "BELOW")
-    end
-    speakerLine = string.format(" %s is at (%.1f, %.1f, %.1f), %.0f blocks away%s (when %s says 'here' or 'this', they mean their location, not yours).",
-      sender, p.x or 0, p.y or 0, p.z or 0, sdist, vertNote, sender)
-  end
-  local lmSummary = ""
-  if type(journalRecap) == "function" then
-    local recap = journalRecap(false)
-    if type(recap) == "string" and recap ~= "" then
-      lmSummary = " " .. recap
-    end
-  else
-    local lms = getLandmarks()
-    if #lms > 0 then
-      local names = {}
-      for _, lm in ipairs(lms) do
-        if type(lm) == "table" and (lm.kind or lm.name) then names[#names + 1] = lm.kind or lm.name end
-      end
-      if #names > 0 then
-        lmSummary = " Landmarks you built (can show via give_tour): " .. table.concat(names, ", ") .. "."
-      end
-    end
-  end
-  local builtSummary = ""
-  local seenBuilt = {}
-  local bnames = {}
-  local function addBuilt(bk)
-    local label = (bk == "farm" or bk == "farm_9x9") and "9x9 irrigated crop farm" or tostring(bk)
-    if not seenBuilt[label] then
-      seenBuilt[label] = true
-      bnames[#bnames + 1] = label
-    end
-  end
-  if type(idleCfg.built) == "table" then
-    for bk, bv in pairs(idleCfg.built) do
-      if bv then addBuilt(bk) end
-    end
-  end
-  local chatMilestones = memory.get("base_milestones")
-  if type(chatMilestones) == "table" then
-    for bk, bv in pairs(chatMilestones) do
-      if bv then addBuilt(bk) end
-    end
-  end
-  table.sort(bnames)
-  if #bnames > 0 then
-    builtSummary = " Base structures already built at home: " .. table.concat(bnames, ", ") .. "."
-  end
-  if type(idleCfg.home) == "table" and idleCfg.home.x and idleCfg.home.y and idleCfg.home.z then
-    builtSummary = string.format(" Base home: (%d, %d, %d).", math.floor(idleCfg.home.x), math.floor(idleCfg.home.y), math.floor(idleCfg.home.z)) .. builtSummary
-  end
-  local defects = getBaseDefectsState()
-  local defectSummary = ""
-  if (defects.count or 0) > 0 then
-    defectSummary = string.format(" Active base defects (%d): %s.",
-      tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
-  end
-  local creativeCtx = (type(vrMod.creativeBuildContext) == "function") and vrMod.creativeBuildContext(sender, text) or ""
-  lmSummary = builtSummary .. lmSummary .. defectSummary .. creativeCtx
-  -- #103: Static rules live once in the cached system prompt (conversation.md);
-  -- keep per-turn Companion context compact so adjacent user/assistant turns preserve pronoun resolution.
-  local hint = string.format(
-    "You are %s talking to player %s.%s Pos: (%.1f, %.1f, %.1f).%s%s Task: %s (%s). Mood: %s.%s%s",
-    me.displayName or me.name, sender, personaPromptBlock(), me.x or 0, me.y or 0, me.z or 0,
-    speakerLine, physLine, task.kind or "none", task.status or "idle", tostring(idleCfg.mood or "creative"), lmSummary, jobSummary
-  )
+  local hint = vrMod.buildChatHint(sender, text, p, task, jobs, queued, wornEquipment, getIdleCfg(), getBaseDefectsState())
   if not agentTurn(agentKey, intentKey, hint, ACTIONS) then
     reply(hint, text, true, false)
   end
@@ -2411,86 +1921,10 @@ local goalMatchesVerifiedOutcome = _WF.goalVerify.goalMatchesVerifiedOutcome
 
 function on_goal(key, choice, args, reason)
   if type(key) == "string" and key:sub(1, 15) == "agent:recovery:" then
-    local st = getStranding()
-    if st.llmPendingKey ~= key then return end
-    st.llmPendingKey = nil
-    st.llmSentTick = nil
-    args = type(args) == "table" and args or {}
-    local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 0), math.floor(me.z or 0)
-    local cfg = getIdleCfg()
-    local home = cfg.home
-    if choice == "request_help" then
-      haltStranding(st, "LLM recovery confirmed no safe survival escape route remains")
-      return
-    end
-    local ax = tonumber(args.x)
-    local ay = tonumber(args.y)
-    local az = tonumber(args.z)
-    local fp = tostring(choice or "") .. ":" .. tostring(ax) .. "," .. tostring(ay) .. "," .. tostring(az)
-    if (not choice) or (not RECOVERY_ACTIONS[choice]) then
-      saveStranding(st)
-      st = recordStrandingFailure("llm_recovery", "invalid choice " .. tostring(choice))
-      if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
-        haltStranding(st, "LLM recovery returned invalid choice after retry budget")
-      end
-      return
-    end
-    if st.lastLlmAdvice == fp then
-      saveStranding(st)
-      st = recordStrandingFailure("llm_recovery", "repeated failed advice " .. fp)
-      if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
-        haltStranding(st, "LLM recovery repeated failed advice")
-      end
-      return
-    end
-    st.lastLlmAdvice = fp
-    saveStranding(st)
-    if choice == "escape_underground" and type(bot.escape_underground) == "function" then
+    handleRecoveryGoal(key, choice, args, function(choiceName)
       idleTaskActive = true
-      idleCurrentChoice = "llm_recovery"
-      bot.escape_underground()
-      log("stranding: executing LLM recovery choice escape_underground")
-      return
-    elseif choice == "climb_steps" then
-      local tx, ty, tz = nil, nil, nil
-      if ax and ay and az and math.abs(ax - bx) <= 16 and math.abs(az - bz) <= 16 and ay >= by and ay <= by + 16 then
-        tx, ty, tz = ax + 0.5, ay, az + 0.5
-      elseif type(home) == "table" and home.x and home.y and home.z then
-        tx, ty, tz = home.x, home.y, home.z
-      end
-      if tx then
-        idleTaskActive = true
-        idleCurrentChoice = "llm_recovery"
-        bot.goto_pos(tx, ty, tz, 0.3, true)
-        log(string.format("stranding: executing LLM recovery climb_steps toward (%.1f, %.1f, %.1f)", tx, ty, tz))
-        return
-      end
-    elseif choice == "walk_to" then
-      if ax and ay and az and math.abs(ax - bx) <= 16 and math.abs(az - bz) <= 16 and ay >= by - 1 and ay <= by + 12 then
-        idleTaskActive = true
-        idleCurrentChoice = "llm_recovery"
-        bot.goto_pos(ax + 0.5, ay, az + 0.5, 0.6)
-        log(string.format("stranding: executing LLM recovery walk_to (%d, %d, %d)", ax, ay, az))
-        return
-      end
-    elseif choice == "place_step" then
-      local item = pickRecoveryScaffold()
-      local inSurfaceYard = type(home) == "table" and home.x and home.y and home.z and
-        math.abs(ax - home.x) <= 48 and math.abs(az - home.z) <= 48 and ay >= home.y - 12
-      if item and ax and ay and az and (not inSurfaceYard)
-          and math.abs(ax - bx) <= 4 and math.abs(ay - by) <= 2 and math.abs(az - bz) <= 4
-          and not (ax == bx and az == bz and (ay == by or ay == by + 1)) then
-        idleTaskActive = true
-        idleCurrentChoice = "llm_recovery"
-        bot.place_block(ax, ay, az, item)
-        log(string.format("stranding: executing LLM recovery place_step %s at (%d, %d, %d)", item, ax, ay, az))
-        return
-      end
-    end
-    st = recordStrandingFailure("llm_recovery", "unsafe or unexecutable choice " .. fp)
-    if st.llmEscalations >= RECOVERY_MAX_LLM_ESCALATIONS or st.totalFailures >= RECOVERY_MAX_TOTAL_FAILURES then
-      haltStranding(st, "LLM recovery choices exhausted without safe executable plan")
-    end
+      idleCurrentChoice = choiceName
+    end)
     return
   end
   if type(key) ~= "string" or key:sub(1, 11) ~= "agent:idle:" then return end
@@ -2511,41 +1945,7 @@ function on_goal(key, choice, args, reason)
   end
   if choice and choice ~= "" then
     local cfg = getIdleCfg()
-    if args and args.project then
-      local prevId = cfg.goalId or normalizeGoalIdentity(cfg.project)
-      local newId = normalizeGoalIdentity(args.project)
-      if prevId ~= "" and newId ~= "" and prevId ~= newId then
-        if cfg.goalVerified == true then
-          cfg.completedProjects = type(cfg.completedProjects) == "table" and cfg.completedProjects or {}
-          local summary = prevId .. ": " .. tostring(cfg.goalOutcome or cfg.project or "verified"):sub(1, 100)
-          local dup = false
-          for _, existing in ipairs(cfg.completedProjects) do
-            if existing == summary or existing:sub(1, #prevId + 1) == prevId .. ":" then dup = true; break end
-          end
-          if not dup then
-            cfg.completedProjects[#cfg.completedProjects + 1] = summary
-            while #cfg.completedProjects > 5 do table.remove(cfg.completedProjects, 1) end
-            log("idle: verified completed project " .. prevId .. " -> transitioning to " .. newId)
-          end
-        else
-          log("idle: pivoted from unverified goal " .. prevId .. " -> " .. newId)
-        end
-        cfg.goalId = newId
-        cfg.goalSteps = {}
-        cfg.goalVerified = false
-        cfg.goalOutcome = nil
-        cfg.goalStartSharedBread = (newId == "goal:shared_bread") and (idleLastStock.bread or 0) or nil
-      elseif (cfg.goalId or "") == "" and newId ~= "" then
-        cfg.goalId = newId
-        cfg.goalSteps = type(cfg.goalSteps) == "table" and cfg.goalSteps or {}
-        cfg.goalVerified = cfg.goalVerified == true
-        if newId == "goal:shared_bread" and cfg.goalStartSharedBread == nil then
-          cfg.goalStartSharedBread = (idleLastStock.bread or 0)
-        end
-      end
-      cfg.interruptedProject = nil
-      cfg.project = args.project
-    end
+    applyGoalProjectUpdate(cfg, args, idleLastStock)
     cfg.projectAction = choice
     cfg.projectResult = (choice == "rest") and "Rested. No work completed." or (choice .. " pending verification")
     if choice == "rest" then cfg.projectAction = nil end
