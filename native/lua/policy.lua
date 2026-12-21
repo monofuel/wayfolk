@@ -888,7 +888,7 @@ local function pruneBlockedBuildSites(cfg)
   end
 end
 
-local function recordBlockedBuildSite(cfg, x, y, z, reason)
+local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign)
   if not (x and y and z) then return end
   local bx, by, bz = math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0)
   pruneBlockedBuildSites(cfg)
@@ -896,7 +896,8 @@ local function recordBlockedBuildSite(cfg, x, y, z, reason)
   cfg.blockedBuildSites[key] = {
     x = bx, y = by, z = bz,
     untilTick = tick + 4800,
-    reason = tostring(reason or "occupied"):sub(1, 80)
+    reason = tostring(reason or "occupied"):sub(1, 100),
+    wetDesign = wetDesign
   }
   saveIdleCfg(cfg)
 end
@@ -905,7 +906,8 @@ local function blockedBuildSitesHint(cfg)
   pruneBlockedBuildSites(cfg)
   local coords = {}
   for _, entry in pairs(cfg.blockedBuildSites) do
-    coords[#coords + 1] = string.format("(%d,%d,%d)", entry.x, entry.y, entry.z)
+    local reason = entry.wetDesign and " — water in the footprint; move this design to dry ground" or ""
+    coords[#coords + 1] = string.format("(%d,%d,%d)%s", entry.x, entry.y, entry.z, reason)
   end
   if #coords == 0 then return "" end
   table.sort(coords)
@@ -918,6 +920,7 @@ local function isSiteBlockReason(msg)
     or low:find("solid footing", 1, true) ~= nil
     or low:find("couldn't reach", 1, true) ~= nil
     or low:find("occupied", 1, true) ~= nil
+    or low:find("blocks the design", 1, true) ~= nil
     or low:find("blocked", 1, true) ~= nil
     or low:find("overlap", 1, true) ~= nil
     or low:find("protected", 1, true) ~= nil
@@ -1198,16 +1201,21 @@ local function dispatchIdleChoice(choice, args, tableScan)
     local x, y, z = args.x, args.y, args.z
     local dx, dy, dz = math.abs(x - math.floor(me.x or 0)), math.abs(y - math.floor(me.y or 0)), math.abs(z - math.floor(me.z or 0))
     local floor = blocks.world_name(x, y-1, z)
-    if floor ~= nil then
-      if floor ~= "air" and floor ~= "water" and floor ~= "lava"
-          and blocks.world_name(x, y, z) == "air" and blocks.world_name(x, y+1, z) == "air" then
-        bot.goto_pos(x+0.5, y, z+0.5, 0.5)
-        started = true
-      end
-    elseif dx <= 24 and dz <= 24 and dy <= 10 then
-      -- Wider surveyed target from inspect_block_map: let vanilla collision pathfinder verify reachability.
-      bot.goto_pos(x+0.5, y, z+0.5, 1.0)
+    local feet, head = blocks.world_name(x, y, z), blocks.world_name(x, y+1, z)
+    if dx > 24 or dz > 24 or dy > 10 then
+      cfg.lastFailure = string.format("Walk target (%d,%d,%d) exceeds 24 blocks on X/Z or 10 blocks on Y. Use a closer surveyed foot cell.", x, y, z)
+    elseif floor == "air" or floor == "water" or floor == "lava" or (feet and feet ~= "air") or (head and head ~= "air") then
+      cfg.lastFailure = string.format("Walk target (%d,%d,%d) has floor=%s, feet=%s, head=%s. Pick an open dry foot cell.", x, y, z,
+        floor or "unobserved", feet or "unobserved", head or "unobserved")
+    else
+      -- A survey can see past the local snapshot. Let navigation verify missing cells.
+      bot.goto_pos(x+0.5, y, z+0.5, (floor and feet and head) and 0.5 or 1.0)
       started = true
+    end
+    if not started then
+      saveIdleCfg(cfg)
+      log("idle: " .. cfg.lastFailure)
+      return false
     end
   elseif choice == "build_design" and type(args.design) == "table" and type(bot.build_ascii) == "function" then
     local design = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub(" ", "_"):gsub("^ascii:", "")
@@ -1222,6 +1230,15 @@ local function dispatchIdleChoice(choice, args, tableScan)
       local blocked = cfg.blockedBuildSites[siteKey]
         or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y-1, z)]
         or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y+1, z)]
+      if not blocked then
+        for _, entry in pairs(cfg.blockedBuildSites) do
+          if entry.wetDesign == "ascii:" .. design and math.abs(entry.y-y) <= 1
+              and math.max(math.abs(entry.x-x), math.abs(entry.z-z)) <= 2 then
+            blocked = entry
+            break
+          end
+        end
+      end
       if blocked and tick < blocked.untilTick then
         local msg = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot.",
           blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
@@ -3725,7 +3742,7 @@ function on_task_done(kind, ok, message)
       cfg.failedUntil["design:" .. shortDesign] = tick + 3600
       saveIdleCfg(cfg)
     end
-    local ubKind, ux, uy, uz = msg:match("^Unfinished ([%w_:]+) at (-?%d+),(-?%d+),(-?%d+)%.")
+    local ubKind, ux, uy, uz, detailAt = msg:match("^Unfinished ([%w_:]+) at (-?%d+),(-?%d+),(-?%d+)%.()")
     local rkey = ubKind and string.format("%s/%s,%s,%s", ubKind, ux, uy, uz) or nil
     local rx, ry, rz = msg:match("No verified street from home to (-?%d+),(-?%d+),(-?%d+)%.")
     if rkey and rx and ry and rz then
@@ -3780,7 +3797,9 @@ function on_task_done(kind, ok, message)
       memory.set("rejected_sites", failed)
     end
     if rkey and isSiteBlockReason(msg) then
-      recordBlockedBuildSite(cfg, ux, uy, uz, reason or msg)
+      local wet = msg:find("Existing water at ", 1, true) or msg:find("Existing seagrass at ", 1, true)
+      local detail = msg:sub(detailAt):match("^%s*([^.]+)") or reason
+      recordBlockedBuildSite(cfg, ux, uy, uz, detail, wet and ubKind or nil)
     elseif (not shortDesign) and isSiteBlockReason(msg) then
       local sx, sy, sz = msg:match("around (-?%d+),(-?%d+),(-?%d+)")
       if not sx then sx, sy, sz = msg:match("at (-?%d+), ?(-?%d+), ?(-?%d+)") end

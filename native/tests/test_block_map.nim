@@ -393,6 +393,40 @@ block settlementBriefAndCreativeAgency:
     })
     assert(okFresh ~= false, "fresh clear coordinates must still be accepted")
 
+    -- Softmax repeatedly shifted the same dock across water beside the workshop.
+    idleTaskActive = true
+    idleCurrentChoice = "build_design"
+    on_task_done("tkBuild", false,
+      "Unfinished ascii:waterfront_dock at -40,62,-348. Existing water at -40,62,-348 blocks the design.")
+    local dock = { name = "waterfront_dock", x = -40, y = 63, z = -346,
+      design = { palette = { O = "oak_planks" }, layers = { "OOO" } } }
+    assert(dispatchIdleChoice("build_design", dock) == false,
+      "a water rejection must survive an adjacent Y and two-block shore shift")
+    assert(memory.get("idle").lastFailure:find("Existing water", 1, true),
+      "the developer-facing preflight reason must reach the next decision")
+    dock.x = -34
+    assert(dispatchIdleChoice("build_design", dock) ~= false, "the same design may move to a fresh plot")
+
+    -- A two-block climb can straddle the five-layer local snapshot.
+    me.x, me.y, me.z = -37, 62, -343
+    blocks.world_name = function(x, y, z)
+      if y == 63 then return "grass_block" end
+      if y == 64 then return "air" end
+      return nil
+    end
+    local hops = #_captured.gotoCalls
+    assert(dispatchIdleChoice("walk_to", { x = -37, y = 64, z = -344 }) ~= false
+      and #_captured.gotoCalls == hops + 1, "an unobserved head cell must be checked by navigation")
+    blocks.world_name = function(x, y, z)
+      if y == 63 then return "water" end
+      return "air"
+    end
+    assert(dispatchIdleChoice("walk_to", { x = -37, y = 64, z = -344 }) == false
+      and #_captured.gotoCalls == hops + 1, "a known submerged landing remains rejected")
+    assert(memory.get("idle").lastFailure:find("floor=water", 1, true),
+      "an invalid walk should include the observed obstacle in retry context")
+    me.x, me.y, me.z = 0, 71, 0
+
     -- Audit #4: No 24,000-tick blanket lockouts on crop bed or mine route setbacks.
     idleTaskActive = true
     idleCurrentChoice = "tend_crops"
