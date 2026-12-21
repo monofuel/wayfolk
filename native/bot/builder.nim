@@ -439,7 +439,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       x1 = ax - 15; x2 = ax; z1 = az + 1; z2 = az + 15
     else:
       x1 = ax + 1; x2 = ax + 15; z1 = az + 1; z2 = az + 15
-    let box = &"{x1},{ay - 4},{z1},{x2},{ay + 6},{z2}"
+    let top = ay + (if task.buildAdditive: max(6, task.blueprint.height + 3) else: 6)
+    let box = &"{x1},{ay - 4},{z1},{x2},{top},{z2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsCheckChests:

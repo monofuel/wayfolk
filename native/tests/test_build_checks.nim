@@ -255,6 +255,21 @@ block resumedAdditiveSupplies:
   obstructed.handleBuildReply(actor, "region", snapshot & ";-35,64,-354,chest")
   doAssert obstructed.finished and "Existing chest" in obstructed.message
 
+block authoredFooting:
+  let actor = ActorView(inventory: @[InvItem(item: "cobblestone", count: 4)])
+  let plan = BotTask(kind: tkBuild, buildingKind: "ascii:lookout",
+    buildPhase: bsSurveySite, buildAdditive: true, origin: (-35, 64, -354),
+    blueprint: Blueprint(width: 1, height: 1, depth: 1,
+      cells: @[BlueprintCell(item: "cobblestone")]))
+  for (below, lower, accepted) in [("grass_block", "stone", true),
+      ("air", "stone", true), ("air", "air", false), ("water", "stone", false)]:
+    var t = plan
+    t.handleBuildReply(actor, "region", &"-35,63,-354,{below};-35,62,-354,{lower}")
+    if accepted:
+      doAssert not t.finished and t.buildPhase == bsPlaceWalk
+    else:
+      doAssert t.finished and "Need dry, solid footing" in t.message
+
 block portalExit:
   var frame: seq[string]
   let portal = netherPortalBlueprint()

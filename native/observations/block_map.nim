@@ -33,6 +33,7 @@ const
   MaxCubeVolume* = 1600
   MaxPerceptionHoriz* = 24
   MaxPerceptionVert* = 16
+  BlockMapGuide* = "Start with {\"radius\":5,\"vertical\":3}: an 11×7×11 survey centered on your current feet. Omit x/y/z to center on yourself. Within the 1,600-cell limit, use radius 7 with vertical up to 3, or radius 5 with vertical up to 5. Absolute coordinates retain their signs. For inclusive bounds use all six endpoints and count each axis as max-min+1. Every cell must be within 24 blocks on X/Z and 16 on Y of your current feet."
   Symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 proc renameHook*(args: var BlockMapArguments, key: var string) =
@@ -42,19 +43,22 @@ proc renameHook*(args: var BlockMapArguments, key: var string) =
 
 proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBounds =
   ## Resolve center+radius or inclusive bounds strictly without silent cropping (#136).
+  template reject(problem: string) =
+    raise newException(ValueError, problem &
+      &". Bot=({bot.x},{bot.y},{bot.z}); allowed X={bot.x-MaxPerceptionHoriz}..{bot.x+MaxPerceptionHoriz}, " &
+      &"Y={max(-64,bot.y-MaxPerceptionVert)}..{min(319,bot.y+MaxPerceptionVert)}, Z={bot.z-MaxPerceptionHoriz}..{bot.z+MaxPerceptionHoriz}. " &
+      "Retry with {\"radius\":5,\"vertical\":3} centered on your feet. Limits: 15×11×15 per axis and 1,600 cells total.")
   let
     hasBounds = args.x1.isSome or args.y1.isSome or args.z1.isSome or
       args.x2.isSome or args.y2.isSome or args.z2.isSome
     hasCenter = args.x.isSome or args.y.isSome or args.z.isSome or
       args.radius.isSome or args.vertical.isSome
   if hasBounds and hasCenter:
-    raise newException(ValueError,
-      "specify either center+radius (x,y,z,radius,vertical) or inclusive bounds (x1,y1,z1,x2,y2,z2), not both")
+    reject("Choose center+radius (x,y,z,radius,vertical) or inclusive bounds (x1,y1,z1,x2,y2,z2)")
   if hasBounds:
     if args.x1.isNone or args.y1.isNone or args.z1.isNone or
         args.x2.isNone or args.y2.isNone or args.z2.isNone:
-      raise newException(ValueError,
-        "inclusive bounds require all six integers: x1, y1, z1, x2, y2, z2")
+      reject("Inclusive bounds need all six integers x1, y1, z1, x2, y2, z2")
     let
       aX = args.x1.get()
       bX = args.x2.get()
@@ -73,8 +77,10 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
       radius = args.radius.get(MapRadius)
       vertical = args.vertical.get(MapVertical)
     if radius notin 0..MaxMapRadius or vertical notin 0..MaxMapVertical:
-      raise newException(ValueError,
-        &"block map allows horizontal radius 0-{MaxMapRadius} and vertical radius 0-{MaxMapVertical}; request a narrower range")
+      reject(&"Horizontal radius must be 0–{MaxMapRadius} and vertical radius 0–{MaxMapVertical}")
+    if center.x notin -30_000_000..30_000_000 or center.z notin -30_000_000..30_000_000 or
+        center.y notin -64..319:
+      reject("The center is outside Minecraft world limits")
     result = BlockMapBounds(
       xMin: center.x - radius, xMax: center.x + radius,
       yMin: center.y - vertical, yMax: center.y + vertical,
@@ -84,25 +90,22 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
   if result.xMin < -30_000_000 or result.xMax > 30_000_000 or
       result.zMin < -30_000_000 or result.zMax > 30_000_000 or
       result.yMin < -64 or result.yMax > 319:
-    raise newException(ValueError, "block map bounds are outside Minecraft world limits (Y -64..319)")
+    reject("The requested bounds are outside Minecraft world limits (Y -64..319)")
 
   let
     xSpan = result.xMax - result.xMin + 1
     ySpan = result.yMax - result.yMin + 1
     zSpan = result.zMax - result.zMin + 1
   if xSpan > MaxCubeSpanX or zSpan > MaxCubeSpanZ or ySpan > MaxCubeSpanY:
-    raise newException(ValueError,
-      &"requested {xSpan}x{ySpan}x{zSpan} block cube exceeds max {MaxCubeSpanX}x{MaxCubeSpanY}x{MaxCubeSpanZ}; request a narrower range")
+    reject(&"Requested {xSpan}x{ySpan}x{zSpan} block cube is too wide; check endpoint signs and inclusive spans")
   let volume = xSpan * ySpan * zSpan
   if volume > MaxCubeVolume:
-    raise newException(ValueError,
-      &"requested {xSpan}x{ySpan}x{zSpan} ({volume} cells) exceeds {MaxCubeVolume}-cell token limit; narrow horizontal or vertical bounds")
+    reject(&"Requested {xSpan}x{ySpan}x{zSpan} ({volume} cells) exceeds the {MaxCubeVolume}-cell limit")
 
   if result.xMin < bot.x - MaxPerceptionHoriz or result.xMax > bot.x + MaxPerceptionHoriz or
       result.zMin < bot.z - MaxPerceptionHoriz or result.zMax > bot.z + MaxPerceptionHoriz or
       result.yMin < bot.y - MaxPerceptionVert or result.yMax > bot.y + MaxPerceptionVert:
-    raise newException(ValueError,
-      &"requested cube extends past perception range ({MaxPerceptionHoriz} horiz / {MaxPerceptionVert} vert from bot at {bot.x},{bot.y},{bot.z}); move closer or narrow bounds")
+    reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range")
 
 proc fitsLocalSnapshot*(bounds: BlockMapBounds, bot: BlockPos): bool =
   ## True when every cell in `bounds` lies inside the already-cached 9x5x9 local grid.

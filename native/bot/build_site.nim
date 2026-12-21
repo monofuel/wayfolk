@@ -136,6 +136,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
   var bestRoadConn: seq[BlockPos]
   var foundAny = false
 
+  let scanTop = ay + (if task.buildAdditive: max(6, baseBp.height + 3) else: 6)
   let plots = if task.buildAdditive:
     @[(0, false, 2), (1, false, 1), (1, false, 0)]
   else:
@@ -159,13 +160,14 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
           for dz in -checkM .. (d - 1 + checkM):
             let inside = dx in 0 ..< w and dz in 0 ..< d
             let inMargin = dx in -margin .. (w - 1 + margin) and dz in -margin .. (d - 1 + margin)
-            for y in (ay - 3) .. (ay + 6):
+            for y in (ay - 3) .. scanTop:
               let b = blocks.getOrDefault((ox + dx, y, oz + dz))
               if b == "": continue
-              if b.endsWith("_door") or b.endsWith("_fence_gate"):
+              let alongside = dx in -1 .. w and dz in -1 .. d
+              if (not task.buildAdditive or inMargin or alongside) and
+                  (b.endsWith("_door") or b.endsWith("_fence_gate")):
                 blocked = true
                 break
-              let alongside = dx in -1 .. w and dz in -1 .. d
               if not inMargin and not alongside: continue
               if inMargin and ((isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b)):
                 blocked = true
@@ -236,10 +238,15 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
           let rotBp = rotateBlueprint(baseBp, facing)
           var apronBad = false
           for (adx, adz) in entranceApron(rotBp, facing):
+            if task.buildAdditive and margin == 0:
+              let ec = entranceCenter(rotBp, facing)
+              if (facing mod 2 == 0 and adx != ec.dx) or (facing mod 2 == 1 and adz != ec.dz):
+                continue
             let wx = ox + adx
             let wz = oz + adz
             let gy = groundAt(blocks, wx, wz, ay).get(low(int))
-            if gy < maxGround or gy > maxGround + 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
+            let lowestApproach = maxGround - ord(task.buildAdditive)
+            if gy < lowestApproach or gy > maxGround + 1 or isHazardFluid(blocks.getOrDefault((wx, gy, wz))) or
                 isCropOrFarmBlock(blocks.getOrDefault((wx, gy, wz))):
               apronBad = true
               break

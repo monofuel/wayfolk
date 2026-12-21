@@ -124,8 +124,9 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
     if "build_design" in actions:
       fields.add ("design", designArgumentSchema())
     if "walk_to" in actions or "build_design" in actions:
-      fields.add [("x", integerArgument(-30_000_000, 30_000_000)),
-        ("y", integerArgument(-64, 320)), ("z", integerArgument(-30_000_000, 30_000_000))]
+      fields.add [("x", integerArgument(-30_000_000, 30_000_000, "Walk foot X or lowest X of the surveyed build footprint.")),
+        ("y", integerArgument(-64, 319, "Walk foot Y or actual Y of the first blueprint layer.")),
+        ("z", integerArgument(-30_000_000, 30_000_000, "Walk foot Z or lowest Z of the surveyed build footprint. Keep its sign."))]
     return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "),
       fields, ["action"])
   let output = objectArgument([
@@ -231,7 +232,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Choose one useful, creative step for the settlement. A local 9x5x9 block map is provided; call inspect_block_map with wider radius or inclusive bounds (up to 15x11x15 within 24 blocks) whenever you want to survey terrain, roofs, rivers, hills, caves, or nearby buildings before designing or scouting. Call game_action with the skill name in its action field. For walk_to, use a supported foot coordinate from walk_targets or a verified clear spot from inspect_block_map. For build_design, design varied original structures (up to 11x8x11): a floor at layer 0 needs clear feet and head space on layers 1 and 2 including the entrance, a walkable room's roof goes on layer 3 or higher, include lighting, and adapt palette materials to real stock."
+      "Choose one useful, creative step. Use the local map or call inspect_block_map with {\"radius\":5,\"vertical\":3} to survey around your feet. For a distant plot, walk closer before surveying it. Call game_action to act. For walk_to choose a supported foot coordinate. For build_design, put the surveyed lowest X, floor Y, and lowest Z into x/y/z to build on that plot. Keep feet and head clear through the entrance, put the roof on layer 3 or higher, and use lighting and stocked materials."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -461,12 +462,6 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             inc gameActionsCount
             let action = validateAction(call.arguments, agentActions, job.actionSlots, idle)
             if action.choice == "run_lua": allGameActions = false # Answer from the returned observation.
-            if idle:
-              let args = action.arguments
-              let coordinates = args.x.isSome or args.y.isSome or args.z.isSome
-              if (coordinates and action.choice != "walk_to") or args.code.isSome or
-                  args.destination.isSome or args.structure.isSome or args.items.len > 0 or args.count.get(1) notin 1..16:
-                raise newException(ValueError, "unsupported idle action argument")
             if job.captureAction:
               selectedAction = some(action)
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
@@ -495,7 +490,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         else:
           allGameActions = false
           observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
-            recipient=job.recipient)
+            exchangeDeadline=(if timedTurn: deadline.ticks else: 0), recipient=job.recipient)
       except CatchableError as error:
         allActionsOk = false
         observation = failedRead(error.msg)

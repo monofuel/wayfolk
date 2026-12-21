@@ -24,9 +24,10 @@ proc stringArgument*(description: string): ArgumentSchema =
   ## Describe a text argument as offered to the provider.
   ArgumentSchema(`type`: "string", description: some(description))
 
-proc integerArgument*(minimum, maximum: int): ArgumentSchema =
+proc integerArgument*(minimum, maximum: int, description = ""): ArgumentSchema =
   ## Advertise the same inclusive numeric bounds checked by the tool.
-  ArgumentSchema(`type`: "integer", minimum: some(minimum), maximum: some(maximum))
+  ArgumentSchema(`type`: "integer", minimum: some(minimum), maximum: some(maximum),
+    description: if description == "": none(string) else: some(description))
 
 proc objectArgument*(properties: openArray[(string, ArgumentSchema)],
     required: openArray[string]): ArgumentSchema =

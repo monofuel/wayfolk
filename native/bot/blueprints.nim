@@ -837,10 +837,9 @@ proc entranceCenter*(bp: Blueprint, facing: int): tuple[dx, dz: int] =
   of 3: (0, bp.depth div 2)
   else: (bp.width div 2, 0)
 
-proc prepareAuthoredBlueprint*(bp: Blueprint): Blueprint =
-  ## The site picker rotates a north-facing design. Align a single clear
-  ## doorway to that reference before choosing its real-world orientation.
-  if bp.width < 3 or bp.depth < 3 or bp.height < 3: return bp
+proc authoredEntrances*(bp: Blueprint): set[0..3] =
+  ## Find entrances in the authored orientation and reject enclosed rooms with no route inside.
+  if bp.width < 3 or bp.depth < 3 or bp.height < 3: return
   var cells: Table[tuple[x, y, z: int], string]
   for cell in bp.cells: cells[(cell.dx, cell.dy, cell.dz)] = cell.item
   template clear(x, y, z: int): bool =
@@ -850,8 +849,7 @@ proc prepareAuthoredBlueprint*(bp: Blueprint): Blueprint =
       if (x, y, z) in cells: return true
   let cx = bp.width div 2
   let cz = bp.depth div 2
-  if (cx, 0, cz) notin cells or not covered(cx, cz): return bp
-  var entrances: set[0..3]
+  if (cx, 0, cz) notin cells or not covered(cx, cz): return
   for facing in 0..3:
     let (x, z) = bp.entranceCenter(facing)
     let (dx, dz) = entranceDir(facing)
@@ -860,10 +858,14 @@ proc prepareAuthoredBlueprint*(bp: Blueprint): Blueprint =
       let az = z + dx * side
       let feet = cells.getOrDefault((ax, 1, az))
       if (ax, 0, az) in cells and (clear(ax, 1, az) or feet.endsWith("_door")) and clear(ax, 2, az) and
-          clear(ax - dx, 1, az - dz) and clear(ax - dx, 2, az - dz): entrances.incl facing
-  if entrances.len == 0:
+          clear(ax - dx, 1, az - dz) and clear(ax - dx, 2, az - dz): result.incl facing
+  if result.len == 0:
     raise newException(ValueError, "Leave two full blocks of headroom at the entrance and through to the floor under the roof.")
-  if entrances.len == 1:
+
+proc prepareAuthoredBlueprint*(bp: Blueprint): Blueprint =
+  ## Align the entry north before automatic site search rotates the plan.
+  let entrances = bp.authoredEntrances()
+  if entrances.len > 0 and 0 notin entrances:
     for facing in entrances: return rotateBlueprint(bp, (4 - facing) mod 4)
   bp
 

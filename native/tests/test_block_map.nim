@@ -79,11 +79,34 @@ block inclusiveBoundsAndLimits:
   expectFail("beyond horizontal perception (25 blocks away)"):
     discard resolveBlockMapBounds(BlockMapArguments(x: some(25), y: some(64), z: some(0),
       radius: some(1), vertical: some(1)), (0, 64, 0))
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-34), y1: some(62), z1: some(348),
+      x2: some(-22), y2: some(66), z2: some(-336)), (-32, 64, -343))
+    doAssert false, "mixed Z signs must fail without cropping"
+  except ValueError as error:
+    doAssert "Bot=(-32,64,-343)" in error.msg and "Z=-367..-319" in error.msg
+    doAssert "\"radius\":5" in error.msg and "1,600 cells" in error.msg
+  let reliable = resolveBlockMapBounds(BlockMapArguments(radius: some(7), vertical: some(3)), bot)
+  doAssert reliable.xMax - reliable.xMin == 14 and reliable.yMax - reliable.yMin == 6
   expectFail("beyond vertical perception (17 blocks away)"):
     discard resolveBlockMapBounds(BlockMapArguments(x: some(0), y: some(82), z: some(0),
       radius: some(1), vertical: some(1)), (0, 64, 0))
   expectFail("unknown argument rejected via renameHook"):
     discard readCall(BlockMapTool, """{"bogus": 3}""")
+
+block idleBuildCoordinates:
+  var offered: OrderedTable[string, string]
+  offered["build_design"] = "Build an authored design"
+  offered["tidy_base"] = "Tidy"
+  let wire = """{"action":"build_design","name":"roofed_rest","x":-34,"y":64,"z":-343,"design":{"palette":[{"symbol":"C","item":"cobblestone"}],"layers":[["CCC"]]}}"""
+  let action = validateAction(wire, offered, 0, idle = true)
+  doAssert action.arguments.x == some(-34) and action.arguments.y == some(64) and action.arguments.z == some(-343)
+  for broken in [wire.replace("\"y\":64,", ""), """{"action":"tidy_base","x":1,"y":70,"z":2}"""]:
+    try:
+      discard validateAction(broken, offered, 0, idle = true)
+      doAssert false, "unsafe or incomplete idle coordinates must fail"
+    except ValueError: discard
 
 block regionObservationOmittedAirAndUnloaded:
   # End-to-end wide cube through beginObservation -> oqRegion -> recordAnswer -> completeObservation.

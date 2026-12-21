@@ -40,7 +40,8 @@ proc referenceDefinition*(): FunctionTool =
 proc blockMapDefinition*(): FunctionTool =
   ## Offer a Dwarf Fortress-style stacked Y-level ASCII block cube within perception limits (#136).
   functionTool(BlockMapTool,
-    "Inspect a 3D cube of blocks as aligned stacked ASCII maps, one grid per Y level (top-down), with explicit bounds, orientation, bot position, walk_targets, and compact legend. Pass optional center (x,y,z defaulting to bot feet) with radius (0-7) and vertical (0-5), OR inclusive bounds (x1,y1,z1,x2,y2,z2) up to 15x11x15 (max 1600 cells) within 24 blocks horizontally / 16 vertically. Uses loaded chunks only (no forced chunk loads); ? marks unknown cells, . marks air, @ marks bot in air while preserving non-air blocks at bot position.",
+    "Read stacked ASCII layers and supported walk targets from loaded chunks. " & BlockMapGuide &
+      " Radius is 0–7 and vertical is 0–5. ? is unknown and . is air.",
     [("x", integerArgument(-30_000_000, 30_000_000)),
      ("y", integerArgument(-64, 319)),
      ("z", integerArgument(-30_000_000, 30_000_000)),

@@ -132,6 +132,17 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     decodedDesign = some(DesignSpec(palette: design.palette, layers: encodedLayers))
   elif input.design.isSome:
     raise newException(ValueError, "design is only supported for build_design")
+  let coordinateCount = ord(input.x.isSome) + ord(input.y.isSome) + ord(input.z.isSome)
+  if input.action == "build_design" and coordinateCount notin [0, 3]:
+    raise newException(ValueError, "Supply all three build coordinates (lowest X, floor Y, lowest Z), or omit all three to let the builder choose.")
+  if idle:
+    if coordinateCount > 0 and input.action notin ["walk_to", "build_design"]:
+      raise newException(ValueError, "Idle coordinates belong to walk_to or build_design.")
+    if input.action == "walk_to" and coordinateCount != 3:
+      raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
+    if code != "" or destination != "" or input.structure.isSome or
+        input.items.len > 0 or input.count.get(1) notin 1..16:
+      raise newException(ValueError, "Unsupported idle action argument.")
   result = GameAction(
     choice: input.action,
     arguments: ActionArguments(

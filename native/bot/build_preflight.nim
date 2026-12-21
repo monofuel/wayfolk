@@ -78,6 +78,11 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     for (dx, dz) in baseCols:
       let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
       let b = existing.getOrDefault(below)
+      if task.buildAdditive:
+        let lower = existing.getOrDefault((below.x, below.y - 1, below.z))
+        if isHazardFluid(b) or (isReplaceable(b) and (isReplaceable(lower) or isHazardFluid(lower))):
+          task.stopBuild(&"Need dry, solid footing under {below.x},{below.y + 1},{below.z}. Move the footprint or step down to solid ground.")
+          return
       if b == "" or isReplaceable(b) or isHazardFluid(b):
         foundations.add BlueprintCell(dx: dx, dy: -1, dz: dz, item: "")
   if foundations.len > 0:

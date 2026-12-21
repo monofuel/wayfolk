@@ -196,14 +196,36 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
   let additive = (L.gettop() >= 4 and L.kind(4) == TBOOLEAN and L.toBool(4)) or
     (L.gettop() >= 7 and L.kind(7) == TBOOLEAN and L.toBool(7))
   var blueprint = parsed.bp
+  var facing = 0
   if additive:
-    try: blueprint = blueprint.prepareAuthoredBlueprint()
+    try:
+      if ox.isSome or oy.isSome or oz.isSome:
+        if ox.isNone or oy.isNone or oz.isNone:
+          raise newException(ValueError, "Supply all three coordinates for an exact build site.")
+        let v = cur.lastView
+        let x = ox.get()
+        let y = oy.get()
+        let z = oz.get()
+        let (bx, by, bz) = (floor(v.x).int, floor(v.y).int, floor(v.z).int)
+        if x < bx - 24 or x > bx + 25 - blueprint.width or
+            z < bz - 24 or z > bz + 25 - blueprint.depth or
+            y < max(-62, by - 12) or y > min(320 - blueprint.height, by + 12):
+          raise newException(ValueError, "The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y. Walk closer and survey first.")
+        for direction in blueprint.authoredEntrances():
+          facing = direction
+          break
+      else:
+        blueprint = blueprint.prepareAuthoredBlueprint()
     except ValueError as error:
       L.pushbool(false)
       L.pushstring(error.msg)
       return 2
   startBuilding(cur.task, cur.lastView, blueprint.name, ox, oy, oz, recip, some(blueprint), anchor)
   cur.task.buildAdditive = additive
+  if additive and ox.isSome:
+    cur.task.buildFacing = facing
+    cur.task.buildPhase = bsCheckSiteReach
+    cur.task.status = "checking access to " & blueprint.name
   L.pushbool(true)
   L.pushstring("")
   2
