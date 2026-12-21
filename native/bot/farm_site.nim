@@ -1,7 +1,40 @@
 ## Choose the farm footprint and prepare the planting and perimeter queues.
 import
-  std/[algorithm, options, strformat, strutils, tables],
-  ./[farm_bounds, farm_review, farm_terrace, types]
+  std/[algorithm, json, options, sequtils, strformat, strutils, tables],
+  ./[farm_bounds, farm_review, farm_terrace, nav, types]
+
+proc nextFarmWater*(task: var BotTask) =
+  if task.farmWaterCandidates.len == 0:
+    task.finished = true
+    task.ok = false
+    task.message = "Could not reach a water source with the empty bucket. Left the bed until it can be irrigated."
+    return
+  let source = task.farmWaterCandidates[0]
+  task.farmWaterCandidates.delete(0)
+  task.farmWaterSource = source
+  task.nav = initNav(source.x.float64 + 0.5, (source.y + 1).float64, source.z.float64 + 0.5, 3.0)
+  task.status = &"walking to water at ({source.x}, {source.y}, {source.z}) to fill bucket"
+  task.roadPhase = rdWalkWater
+
+proc readFarmWater*(task: var BotTask, view: ActorView, reply: string) =
+  ## Try different approaches before giving up. Adjacent blocks rarely help
+  ## when the closest water is behind a wall or below the yard.
+  let doc = (try: parseJson(reply) except CatchableError: newJObject())
+  let rows = doc{"rows"}
+  if rows != nil and rows.kind == JArray:
+    var ranked: seq[tuple[cost: float64, pos: BlockPos]]
+    for row in rows:
+      let pos: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+      let rise = abs(view.y - (pos.y + 1).float64)
+      let distance = dist3(view.x, view.y, view.z, pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5)
+      ranked.add (distance + rise, pos)
+    ranked.sort(proc(a, b: tuple[cost: float64, pos: BlockPos]): int = cmp((a.cost, a.pos), (b.cost, b.pos)))
+    for candidate in ranked:
+      let p = candidate.pos
+      if not task.farmWaterCandidates.anyIt(max(abs(p.x - it.x), abs(p.z - it.z)) < 3 and abs(p.y - it.y) < 2):
+        task.farmWaterCandidates.add p
+      if task.farmWaterCandidates.len == 8: break
+  task.nextFarmWater()
 
 proc isAirOrPlant*(name: string): bool =
   ## Return true for empty air or soft replaceable ground cover (including swamp vines).
@@ -142,8 +175,6 @@ proc pickBestFarmSite*(task: var BotTask) =
           bestZ = req.z + oz
   task.roadCenter = (bestX, bestEval.farmY + 1, bestZ)
   task.farmWaterPlaced = bestEval.hasWater
-  if bestEval.hasWater:
-    task.farmWaterDone = true
   buildFarmCellsAndTorches(task, bestX, bestEval.farmY, bestZ)
   task.farmSurveyBlocks.clear()
 

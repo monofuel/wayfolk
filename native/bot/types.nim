@@ -287,6 +287,7 @@ type
     roadDoor*: Option[BlockPos]
     farmWaterPlaced*: bool
     farmWaterSource*: BlockPos
+    farmWaterCandidates*: seq[BlockPos]
     farmTorchCells*: seq[BlockPos]
     farmTorchIdx*: int
     farmGrassCandidates*: seq[BlockPos]
@@ -296,7 +297,6 @@ type
     farmAlreadyPlanted*: int
     farmCenterDigTicks*: int
     farmGrassDone*: bool
-    farmWaterDone*: bool
     tidyCenter*: BlockPos
     surfaceBanks*: seq[BlockPos]
     tidyRadius*, tidyTileIdx*, tidyFilled*: int

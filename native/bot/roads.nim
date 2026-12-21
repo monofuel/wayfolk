@@ -63,7 +63,7 @@ proc enterNextFarmStage(task: var BotTask, view: ActorView) =
   ## and finally the 80-tile 9x9 planting spiral.
   let c = task.roadCenter
   let farmY = c.y - 1
-  if not task.farmWaterPlaced and not task.farmWaterDone:
+  if not task.farmWaterPlaced:
     if view.countCarried("water_bucket") > 0:
       task.farmCenterDigTicks = 0
       task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.8)
@@ -75,7 +75,10 @@ proc enterNextFarmStage(task: var BotTask, view: ActorView) =
       task.roadPhase = rdFindWater
       return
     else:
-      task.farmWaterDone = true
+      task.finished = true
+      task.ok = false
+      task.message = "Need a bucket or carried water to irrigate the new bed."
+      return
 
   # Light the 9x9 perimeter FIRST so seeds can be planted even at night (Minecraft requires light >= 8).
   if view.countCarried("torch") > 0 and task.farmTorchIdx < task.farmTorchCells.len:
@@ -325,31 +328,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     else:
       finishRoadOrFarm(task)
 
-  of rdFindWater:
-    var bestDist = 1e18
-    var found = false
-    try:
-      let doc = parseJson(reply)
-      if doc{"rows"} != nil and doc["rows"].kind == JArray:
-        for row in doc["rows"]:
-          let wx = row{"x"}.getInt()
-          let wy = row{"y"}.getInt()
-          let wz = row{"z"}.getInt()
-          let d = dist3(view.x, view.y, view.z, wx.float64 + 0.5, wy.float64 + 0.5, wz.float64 + 0.5)
-          if d < bestDist:
-            bestDist = d
-            task.farmWaterSource = (wx, wy, wz)
-            found = true
-    except CatchableError:
-      discard
-    if found:
-      let wp = task.farmWaterSource
-      task.nav = initNav(wp.x.float64 + 0.5, (wp.y + 1).float64, wp.z.float64 + 0.5, 3.4)
-      task.status = &"walking to water at ({wp.x}, {wp.y}, {wp.z}) to fill bucket"
-      task.roadPhase = rdWalkWater
-    else:
-      task.farmWaterDone = true
-      enterNextFarmStage(task, view)
+  of rdFindWater: task.readFarmWater(view, reply)
 
   of rdScoopWater:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -363,8 +342,7 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.status = &"installing center water source at ({c.x}, {farmY}, {c.z})"
       task.roadPhase = rdWalkCenter
     else:
-      task.farmWaterDone = true
-      enterNextFarmStage(task, view)
+      task.nextFarmWater()
 
   of rdScanGrass:
     task.farmGrassCandidates.setLen(0)
@@ -413,7 +391,6 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
     if doc{"ok"}.getBool():
       task.farmWaterPlaced = true
-      task.farmWaterDone = true
       enterNextFarmStage(task, view)
     else:
       task.finished = true
@@ -729,8 +706,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 4.2 or stepNav(view, task.nav, input, outQuery):
       task.roadPhase = rdScoopWater
     elif task.nav.failed:
-      task.farmWaterDone = true
-      enterNextFarmStage(task, view)
+      task.nextFarmWater()
 
   of rdScoopWater:
     let wp = task.farmWaterSource
@@ -809,8 +785,9 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif stepNav(view, task.nav, input, outQuery):
       task.roadPhase = rdDigCenter
     elif task.nav.failed:
-      task.farmWaterDone = true
-      enterNextFarmStage(task, view)
+      task.finished = true
+      task.ok = false
+      task.message = &"Could not walk to the irrigation basin at {c}."
 
   of rdBedSupport:
     let c = task.roadCenter

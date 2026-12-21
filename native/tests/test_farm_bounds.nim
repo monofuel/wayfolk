@@ -140,6 +140,19 @@ let farmer = ActorView(inventory: @[InvItem(item:"stone_hoe",count:1),
 startBuildFarm(t,farmer,0,64,0)
 for i in 0..3: t.handleRoadReply(farmer,"region",site.join(";") & ";0,63,0,water")
 doAssert t.roadPhase == rdWalkCell and t.withdrawQueue.len == 0
+
+block separateWaterApproaches:
+  let dry = ActorView(x:0.5, y:64, z:0.5, inventory: @[InvItem(item:"bucket",count:1)])
+  t = BotTask(kind:tkBuildRoad, roadIsFarm:true, roadPhase:rdFindWater)
+  t.handleRoadReply(dry, "findBlocks", """{"rows":[{"x":2,"y":63,"z":0},{"x":3,"y":63,"z":0},{"x":-6,"y":62,"z":3}]}""")
+  doAssert t.roadPhase == rdWalkWater and t.farmWaterSource == (2,63,0)
+  t.roadPhase = rdScoopWater
+  t.handleRoadReply(dry, "useWaterBucket", """{"ok":false,"error":"no water source at target"}""")
+  doAssert t.roadPhase == rdWalkWater and t.farmWaterSource == (-6,62,3)
+  t.roadPhase = rdScoopWater
+  t.handleRoadReply(dry, "useWaterBucket", """{"ok":false}""")
+  doAssert t.finished and not t.ok and not t.farmWaterPlaced
+
 let raised = "1,62,0,dirt;1,63,0,dirt;1,64,0,farmland;1,65,0,wheat"
 for col in [raised,raised.replace("1,62,0,dirt","1,62,0,air"),
     raised.replace("1,63,0,dirt","1,63,0,air"),raised.replace("wheat","chest")]:
