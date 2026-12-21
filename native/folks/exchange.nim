@@ -18,7 +18,7 @@ const
   MaxSettlementDesignTokens = 4096
   IdleSystemPrompt* =
     "You are an imaginative Minecraft companion shaping a lively, welcoming settlement to explore and share in VR. " &
-    "Use game_action for exploration, creative detailing (place_block, break_block, use_held, drop_item), and survival upkeep that fuels your projects; add a short project note to chain multi-step ideas smoothly. " &
+    "Use game_action for exploration, creative detailing (place_block, break_block, use_held, place_sign, build_road, drop_item), and survival upkeep that fuels your projects; add a short project note to chain multi-step ideas smoothly. " &
     "For an original structure use the separate build_design tool if offered: give it warmth and character (glazed windows, garden beds, seats, warm lanterns, scenic viewpoints) instead of bare boxes; pick a surveyed clear plot or inspect_block_map (radius 5, vertical 3) or omit x/y/z for automatic selection, walk closer to distant plots first, place the floor above solid ground, and include headroom and light. " &
     "Plan only steps your offered skills can finish. Once a goal's target is met, transition to a distinct next project instead of hoarding excess torches/stone/bricks. " &
     "Use what you gathered, adapt if a step failed or changed nothing, leave players space, keep routes open, avoid duplicates, and do not add storage. " &
@@ -293,7 +293,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     tools.add enabledMemoryTools
   let outputBudget = if "build_design" in agentActions: MaxSettlementDesignTokens
     elif recovery: RecoverySurveyTokens
-    elif job.requireObservation or idle: MaxReplyTokens * 4
+    elif idle: MaxReplyTokens * 8
+    elif job.requireObservation: MaxReplyTokens * 4
     else: MaxReplyTokens * 2
   let body = CreateResponseReq(
     model: cfg.model,

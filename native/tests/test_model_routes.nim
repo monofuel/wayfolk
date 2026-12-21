@@ -55,7 +55,7 @@ proc fakeModel() {.thread.} =
   for alias in ["local", "local-max"]:
     let (suggestion, request) = listener.acceptRequest()
     doAssert request["model"].getStr == alias
-    doAssert request["max_output_tokens"].getInt == 1024
+    doAssert request["max_output_tokens"].getInt == 2048
     doAssert request["stream"].getBool
     doAssert request["tool_choice"].getStr == "required"
     doAssert request["tools"].len == 3
@@ -68,6 +68,8 @@ proc fakeModel() {.thread.} =
     doAssert "Raw copper smelts into copper_ingot" in sysText
     doAssert "transition to a distinct next project" in sysText
     doAssert "upkeep stocks bread in shared Food" in sysText
+    doAssert "place_sign" in sysText
+    doAssert "build_road" in sysText
     doAssert request["tools"][2]["name"].getStr == "game_action"
     let fields = request["tools"][2]["parameters"]["properties"]
     doAssert "output item ID" in fields["name"]["description"].getStr
