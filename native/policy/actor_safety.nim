@@ -64,6 +64,10 @@ proc readThreatReply*(folk: Folk, id: int, encoded: string): bool =
       else:
         folk.threats.blocked[probe.contact.id] = probe
     return true
+  let food = doc{"food"}.getInt(-1)
+  if food in 0..20:
+    folk.survivalFood = food
+    folk.survivalFoodUntil = tickNow + 60
   let rows = doc{"hostiles"}
   if rows == nil or rows.kind != JArray: return true
   let previous = folk.threats.reachable
@@ -112,7 +116,13 @@ proc stepSafety*(folk: Folk) =
   let creeperUrgent = (v.threatCreeperSwelling and v.threatDist <= 12) or
     (v.threatCreeper and v.threatDist <= 10 and cooled)
   if folk.task.kind == tkParty and not creeperUrgent: return
-  if v.threatPresent and v.threatDist <= 15 and folk.threats.pending == 0 and
+  let mealCandidate = v.onGround and not v.nonOverworld and not folk.hasSuspendedTask and
+    not folk.task.upkeepEmergencyFood and folk.task.kind notin [tkUndergroundEscape, tkEscapePit,
+      tkSleep, tkSalvageDrops] and tickNow >= folk.nextRecoveryMealTick and
+    v.health > 0 and v.health <= 16 and not v.hasSafetyFood()
+  let hungerObserved = tickNow < folk.survivalFoodUntil
+  if ((v.threatPresent and v.threatDist <= 15) or (mealCandidate and not hungerObserved)) and
+      folk.threats.pending == 0 and
       tickNow >= folk.threats.nextPoll:
     folk.threats.nextPoll = tickNow + ThreatPollTicks
     var expired: seq[int]
@@ -140,9 +150,7 @@ proc stepSafety*(folk: Folk) =
     suspendCurrentTask(folk, "to handle hostile threat")
     startCombat(folk.task, v)
     return
-  if v.onGround and not v.nonOverworld and not folk.hasSuspendedTask and
-      not folk.task.upkeepEmergencyFood and folk.task.kind notin [tkUndergroundEscape, tkEscapePit] and
-      tickNow >= folk.nextRecoveryMealTick and v.health > 0 and v.health <= 16 and not v.hasSafetyFood():
+  if mealCandidate and hungerObserved and folk.survivalFood < 18:
     folk.nextRecoveryMealTick = tickNow + 120
     folk.suspendCurrentTask("to find food after injury")
     folk.task.startRecoveryMeal(v)

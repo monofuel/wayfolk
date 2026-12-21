@@ -47,6 +47,8 @@ type
     suspendedAtTick*: int64
     lastCombatEndTick*: int64
     nextRecoveryMealTick*: int64
+    survivalFood*: int
+    survivalFoodUntil*: int64
     threats*: ThreatWatch
     sleepRetryAt*: int64
     sleepBlockedCount*: int

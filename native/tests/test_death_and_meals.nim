@@ -2,7 +2,8 @@
 
 import
   std/[json, options, strutils, tables],
-  bot/[death_recovery, types, upkeep]
+  bot/[death_recovery, types, upkeep],
+  policy/[actor_safety, actors, logging]
 
 const
   Death = """{"dimension":"minecraft:overworld","lastDeath":{
@@ -84,3 +85,20 @@ block recoverFoodBeforeUpkeepAndWaitForHealing:
   doAssert not task.finished
   task.handleUpkeepReply(view, "survival", """{"food":18,"health":20}""")
   doAssert task.finished and task.ok
+
+block onlyObservedHungerInterruptsInjuredWorkers:
+  tickNow = 100
+  let folk = Folk(name: "meal-test", memory: newJObject(),
+    lastView: ActorView(health: 10, onGround: true, tick: tickNow),
+    task: BotTask(kind: tkTendCrops), survivalFood: 20, survivalFoodUntil: 120)
+  folk.stepSafety()
+  doAssert folk.task.kind == tkTendCrops and not folk.hasSuspendedTask
+  folk.survivalFood = 0
+  folk.stepSafety()
+  doAssert folk.task.upkeepEmergencyFood and folk.suspendedTask.kind == tkTendCrops
+  folk.task = BotTask(kind: tkSalvageDrops)
+  folk.hasSuspendedTask = false
+  folk.nextRecoveryMealTick = 0
+  folk.stepSafety()
+  doAssert folk.task.kind == tkSalvageDrops
+  closeLogs()
