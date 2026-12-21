@@ -225,6 +225,16 @@ block signedFlatElbow:
   doAssert task.minePhase == mnShaftStep and task.mineNextPos == (12,24,-325)
   doAssert task.clearCells.len == 0 and task.mineRampEndPos.isNone
 
+block floodedSoftmaxLane:
+  let dry = ActorView(x: 1.5, y: 51, z: -324.5, onGround: true)
+  let flood = ActorView(x: 2.5, y: 49, z: -324.5, inWater: true, headInWater: true)
+  var task = BotTask(kind:tkMineResource,minePhase:mnShaftStep,mineHome:some((-30,64,-340)),
+    mineSign:some((-19,56,-327)),mineDropItem:"cobblestone",mineWaypoints: @[(-20,56,-326),(1,51,-325)])
+  doAssert not task.retreatFloodedFlight(dry)
+  doAssert task.retreatFloodedFlight(flood)
+  doAssert task.minePhase == mnReturnSurface and task.mineWaypoints[^1] == (1,51,-325)
+  doAssert task.nav.targetX == 1.5 and task.nav.targetY == 51 and task.clearCells.len == 0
+
 block signedRampContinuation:
   # Softmax ramp (-28,63,-325)..(-13,48,-325) hits solid natural andesite at (-12,47,-325) below base depth (#118).
   var task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck, mineDirX: 1, mineDirZ: 0,

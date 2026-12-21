@@ -296,6 +296,27 @@ proc transitionToSurfaceReturn*(task: var BotTask, view: ActorView, reason = "")
     task.minePhase = mnFindChestOut
     task.status = &"depositing {task.mineGained} {task.mineDropItem}"
 
+proc retreatFloodedFlight*(task: var BotTask, view: ActorView): bool =
+  ## Leave a signed flight on first water contact using the last grounded dry tread.
+  if task.mineSign.isNone or task.mineAscending or task.mineDropItem == "surface" or
+      task.minePhase notin {mnWalkShaft,mnShaftCheck,mnShaftDig,mnShaftStep,mnBranchScan}:
+    return false
+  if not (view.inWater or view.headInWater):
+    if view.onGround and not view.inLava:
+      task.mineLastDry = some((floor(view.x).int,floor(view.y).int,floor(view.z).int))
+    return false
+  if task.mineLastDry.isNone: return false
+  let dry = task.mineLastDry.get()
+  if task.minePhase == mnWalkShaft:
+    # A proposed entrance is not a finished waypoint while we are still approaching it.
+    task.mineWaypoints = @[dry]
+  else:
+    let recorded = task.mineWaypoints.find(dry)
+    if recorded >= 0: task.mineWaypoints.setLen(recorded+1)
+    else: task.mineWaypoints.add dry
+  task.transitionToSurfaceReturn(view,"Water entered the mine route. Returning along the last dry tread.")
+  true
+
 proc recordMineDepth*(task: var BotTask, view: ActorView) =
   ## Track the deepest actually grounded underground block visited during this mining job (#118).
   if not view.onGround: return

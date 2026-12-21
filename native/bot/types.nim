@@ -180,6 +180,7 @@ type
     mineBranchSide*, mineBranchLen*: int
     mineBranchReturning*: bool
     mineDeepestPos*: BlockPos
+    mineLastDry*: Option[BlockPos]
     mineDeepestGrounded*: bool
     mineDeposited*: int
     mineDepositChest*: Option[BlockPos]

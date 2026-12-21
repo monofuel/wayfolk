@@ -116,6 +116,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       &"Couldn't find enough {task.mineDropItem} before stopping."
     return
   if task.waitingQueryId != 0: return
+  if task.retreatFloodedFlight(view): return
   if task.prepareMineCargo(view): return
   # Tool callers can still request "surface" directly, bypassing the idle
   # policy. Missing home must never enable blind ascent.
