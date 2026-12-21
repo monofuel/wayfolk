@@ -14,12 +14,17 @@ type
   BlockMapBounds* = object
     xMin*, xMax*, yMin*, yMax*, zMin*, zMax*: int
 
+  BlockMapPlot* = object
+    origin*: BlockPos
+    side*, layers*: int
+
   BlockMap* = object
     ok*: bool
     bot*: BlockPos
     observed_at_tick*: int64
     map*: string
     walk_targets*: seq[BlockPos]
+    clear_plots*: seq[BlockMapPlot]
 
 const
   BlockMapTool* = "inspect_block_map"
@@ -33,7 +38,7 @@ const
   MaxCubeVolume* = 1600
   MaxPerceptionHoriz* = 24
   MaxPerceptionVert* = 16
-  BlockMapGuide* = "Start with {\"radius\":5,\"vertical\":3}: an 11×7×11 survey centered on your current feet. Omit x/y/z to center on yourself. Within the 1,600-cell limit, use radius 7 with vertical up to 3, or radius 5 with vertical up to 5. Absolute coordinates retain their signs. For inclusive bounds use all six endpoints and count each axis as max-min+1. Every cell must be within 24 blocks on X/Z and 16 on Y of your current feet."
+  BlockMapGuide* = "Start with {\"radius\":5,\"vertical\":3}: an 11×7×11 survey centered on your current feet. Omit x/y/z to center on yourself. Within the 1,600-cell limit, use radius 7 with vertical up to 3, or radius 5 with vertical up to 5. Absolute coordinates retain their signs. For inclusive bounds use all six endpoints and count each axis as max-min+1. Every cell must be within 24 blocks on X/Z and 16 on Y of your current feet. Clear plots give an origin [x,y,z], square side, and number of clear layers above solid ground. Survey in a separate call before choosing a build."
   Symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 proc renameHook*(args: var BlockMapArguments, key: var string) =
@@ -131,6 +136,50 @@ proc parseRegionBlocks*(encoded: string): tuple[ok: bool, error: string, blocks:
         continue
   (true, "", table)
 
+proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
+    blockAt: proc(pos: BlockPos): string): seq[BlockMapPlot] =
+  ## Find examples of flat, dry, observed land with a full clear building volume.
+  let (width, depth, height) = (bounds.xMax - bounds.xMin + 1, bounds.zMax - bounds.zMin + 1,
+    bounds.yMax - bounds.yMin + 1)
+  var headroom: array[MaxCubeSpanY, array[MaxCubeSpanX, array[MaxCubeSpanZ, int]]]
+  for x in 0..<width:
+    for z in 0..<depth:
+      var above = 0
+      for y in countdown(height - 1, 0):
+        case blockAt((bounds.xMin + x, bounds.yMin + y, bounds.zMin + z))
+        of "air", "cave_air", "grass", "tall_grass", "snow":
+          inc above
+        of "grass_block", "dirt", "coarse_dirt", "podzol", "stone":
+          if y + 1 < height: headroom[y + 1][x][z] = min(above, 8)
+          above = 0
+        else:
+          above = 0
+  for side in [11, 7, 5, 3]:
+    var best: BlockMapPlot
+    var bestDistance = high(int)
+    for y in 1..height - 4:
+      for x in 0..width - side:
+        for z in 0..depth - side:
+          let mid = side div 2
+          # At least one edge has a supported approach in the observed cube.
+          if not ((x > 0 and headroom[y][x - 1][z + mid] >= 2) or
+              (x + side < width and headroom[y][x + side][z + mid] >= 2) or
+              (z > 0 and headroom[y][x + mid][z - 1] >= 2) or
+              (z + side < depth and headroom[y][x + mid][z + side] >= 2)): continue
+          var layers = 8
+          block volume:
+            for u in x..<x + side:
+              for v in z..<z + side:
+                layers = min(layers, headroom[y][u][v])
+                if layers < 4: break volume
+          if layers < 4: continue
+          let p: BlockPos = (bounds.xMin + x, bounds.yMin + y, bounds.zMin + z)
+          let distance = abs(p.x + mid - bot.x) + abs(p.z + mid - bot.z) + 3 * abs(p.y - bot.y)
+          if distance < bestDistance or (distance == bestDistance and layers > best.layers):
+            best = BlockMapPlot(origin: p, side: side, layers: layers)
+            bestDistance = distance
+    if best.layers > 0: result.add best
+
 proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
     blockAt: proc(pos: BlockPos): string): BlockMap =
   ## Render aligned X/Z grids per Y level (top-down).
@@ -148,6 +197,7 @@ proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
   result = BlockMap(ok: true, bot: bot, observed_at_tick: tick,
     map: &"X={xMin}..{xMax} right (+east), Z={zMin}..{zMax} down (+south), Y={yMin}..{yMax}\n" &
       &"Bot=({bot.x},{bot.y},{bot.z}) in {botDesc}\n")
+  result.clear_plots = clearPlots(bounds, bot, blockAt)
   var
     legend: OrderedTable[string, char]
     markedBotInAir = false

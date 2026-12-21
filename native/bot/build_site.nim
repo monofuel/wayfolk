@@ -27,7 +27,7 @@ proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCe
       let occupied = existing.getOrDefault(p)
       let alreadyBuilt = task.buildPlan.len > 0 and cell.matchesBuildCell(occupied)
       if not alreadyBuilt and not isReplaceable(occupied):
-        task.stopBuild(&"Existing {occupied} at {p.x},{p.y},{p.z} blocks the design.")
+        task.stopBuild(&"Existing {occupied} at {p.x},{p.y},{p.z} blocks the design. Survey a clear plot above ground or omit x/y/z for site selection.")
         break
     return
   if task.buildingKind != "remodel":

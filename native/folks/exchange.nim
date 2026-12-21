@@ -125,7 +125,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
       fields.add ("design", designArgumentSchema())
     if "walk_to" in actions or "build_design" in actions:
       fields.add [("x", integerArgument(-30_000_000, 30_000_000, "Walk foot X or lowest X of the surveyed build footprint.")),
-        ("y", integerArgument(-64, 319, "Walk foot Y or actual Y of the first blueprint layer.")),
+        ("y", integerArgument(-64, 319, "Walk foot Y or first blueprint layer, normally the air immediately above the ground (grass at Y=63 means floor Y=64).")),
         ("z", integerArgument(-30_000_000, 30_000_000, "Walk foot Z or lowest Z of the surveyed build footprint. Keep its sign."))]
     return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "),
       fields, ["action"])
@@ -232,7 +232,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Choose one useful, creative step. Use the local map or call inspect_block_map with {\"radius\":5,\"vertical\":3} to survey around your feet. For a distant plot, walk closer before surveying it. Call game_action to act. For walk_to choose a supported foot coordinate. For build_design, put the surveyed lowest X, floor Y, and lowest Z into x/y/z to build on that plot. Keep feet and head clear through the entrance, put the roof on layer 3 or higher, and use lighting and stocked materials."
+      "Choose one useful, creative step. For a new structure, use clear_plots from your local map or call inspect_block_map with {\"radius\":5,\"vertical\":3} in a separate round. For a distant plot, walk closer first. Call game_action to act. For walk_to choose a supported foot coordinate. For build_design use the plot's origin [x,y,z] and fit within its side and layers, or omit x/y/z for automatic selection. Put your floor in air immediately above solid ground. Use only declared palette letters or dots. Leave headroom, a roof at least three blocks above the floor, and light."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &

@@ -27,6 +27,13 @@ block modelDesign:
     "design":{"palette":[{"symbol":"S","item":"cobblestone"},{"symbol":"D","item":"oak_door"}],
       "layers":[["SSS","S.S"],["SSS"]]}}""", offered, 8, idle = true)
   doAssert annex.arguments.design.get().palette == @[PaletteEntry(symbol: "S", item: "cobblestone")]
+  try:
+    discard validateAction("""{"action":"build_design","name":"annex",
+      "design":{"palette":[{"symbol":"S","item":"cobblestone"}],
+      "layers":[["SSS","S.A"],["SSS"]]}}""", offered, 8, idle = true)
+    doAssert false, "undefined symbols must be reported before building"
+  except ValueError as error:
+    doAssert "Undefined symbol 'A' in layer 1, row 2, column 3" in error.msg
   let spec = action.arguments.design.get()
   let parsed = parseAsciiBlueprint("arch", {'S': "cobblestone"}.toTable,
     @[spec.layers[0].replace('/', '\n'), spec.layers[1]])

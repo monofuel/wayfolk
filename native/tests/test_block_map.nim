@@ -35,6 +35,24 @@ block botInAirAndPreservedBlock:
   doAssert "Y=70\n...\n.A.\n..." in wet.map
   doAssert "A snow, B dirt" in wet.map
 
+block surveyedBuildingPlots:
+  let args = BlockMapArguments(radius: some(5), vertical: some(3))
+  let bot: BlockPos = (-33, 64, -347)
+  let obstruction: BlockPos = (-35, 65, -348)
+  let scan = renderBlockMap(args, bot, 80, proc(pos: BlockPos): string =
+    if pos == obstruction: "stone_bricks"
+    elif pos.y < 63: "dirt"
+    elif pos.y == 63: (if pos.x == -36: "water" else: "grass_block")
+    elif pos.x == -30: ""
+    else: "air")
+  doAssert scan.clear_plots.len > 0
+  for plot in scan.clear_plots:
+    doAssert plot.origin.y == 64 and plot.layers == 4
+    let boxX = plot.origin.x..<plot.origin.x + plot.side
+    let boxZ = plot.origin.z..<plot.origin.z + plot.side
+    doAssert -36 notin boxX and -30 notin boxX
+    doAssert obstruction.x notin boxX or obstruction.z notin boxZ
+
 block inclusiveBoundsAndLimits:
   # Inclusive bounds work with reversed endpoints and negative coordinates.
   let rev = BlockMapArguments(

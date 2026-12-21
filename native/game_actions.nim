@@ -1,7 +1,7 @@
 ## Typed arguments for direct LLM game actions (shared by companion, autopilot, and remote).
 
 import
-  std/[options, sequtils, strutils, tables, unicode],
+  std/[options, sequtils, strformat, strutils, tables, unicode],
   jsony,
   wire_fields
 
@@ -120,11 +120,15 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       seen.incl entry.symbol[0]
     var used: set[char]
     var encodedLayers: seq[string]
-    for rows in design.layers:
-      if rows.len notin 1..11 or rows.anyIt(it.len notin 1..11 or not it.allCharsInSet(seen + {'.'})):
-        raise newException(ValueError, "each Y layer must be an array of 1 to 11 Z rows, with up to 11 palette symbols or dots per row")
-      for row in rows:
-        for symbol in row:
+    for y, rows in design.layers:
+      if rows.len notin 1..11:
+        raise newException(ValueError, &"Layer {y + 1} needs 1 to 11 Z rows.")
+      for z, row in rows:
+        if row.len notin 1..11:
+          raise newException(ValueError, &"Layer {y + 1}, row {z + 1} needs 1 to 11 characters.")
+        for x, symbol in row:
+          if symbol notin seen + {'.'}:
+            raise newException(ValueError, &"Undefined symbol '{symbol}' in layer {y + 1}, row {z + 1}, column {x + 1}. Use a declared palette symbol or '.' for air.")
           if symbol != '.': used.incl symbol
       encodedLayers.add rows.join("/")
     if used == {}:
