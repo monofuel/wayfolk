@@ -157,11 +157,20 @@ block regionObservationOmittedAirAndUnloaded:
   doAssert outcome.blocks.walk_targets.len >= 4
   doAssert (5, 64, 5) notin outcome.blocks.walk_targets
 
-  # Unloaded chunks must fail explicitly without fabricating air!
+  # Unloaded chunks and malformed region wire entries must fail explicitly without fabricating air!
   let unloadedObs = beginObservation(req, newJObject(), snap, 102)
   unloadedObs.recordAnswer(0, "error: chunk unavailable")
   let unloadedOutcome = unloadedObs.completeObservation(103)
   doAssert unloadedOutcome.kind == readFailure
+
+  let malformedLen = parseRegionBlocks("0,64,0,stone;1,64,2")
+  doAssert not malformedLen.ok and "malformed" in malformedLen.error
+  let malformedCoord = parseRegionBlocks("bad,64,0,stone")
+  doAssert not malformedCoord.ok and "malformed" in malformedCoord.error
+  let emptyName = parseRegionBlocks("0,64,0,")
+  doAssert not emptyName.ok and "malformed" in emptyName.error
+  let trailingSemi = parseRegionBlocks("0,64,0,stone;")
+  doAssert trailingSemi.ok and trailingSemi.blocks.len == 1
 
 block companionToolsAndChatBuildDesign:
   # inspect_block_map must be offered in companion chat definitions().
@@ -335,11 +344,32 @@ block settlementBriefAndCreativeAgency:
     assert(_captured.offered.harvest_trees == nil, "nighttime outdoor harvest_trees must remain held")
     assert(_captured.offered.rest == nil, "safe lit base at night with productive skills should not offer rest")
 
-    -- Audit #3: Empty/unexecutable model choice uses bounded quick retry backoff instead of full 400-tick quiet silence.
+    -- Audit #3: Empty/unexecutable model choice uses bounded quick retry backoff for any quietDelayTicks value.
     on_goal(idleDecisionKey, "", {})
     assert(idleLastActivityTick <= tick - 250, "empty model choice must use bounded quick retry instead of full quiet delay")
     dispatchIdleChoice("rest", {})
     assert(idleLastActivityTick <= tick - 250, "rest choice must use bounded quick retry instead of full quiet delay")
+    local shortCfg = memory.get("idle")
+    shortCfg.quietDelayTicks = 60
+    memory.set("idle", shortCfg)
+    dispatchIdleChoice("rest", {})
+    assert(idleLastActivityTick == tick, "small quietDelayTicks (<100) must wait full quietDelayTicks without spamming")
+    shortCfg.quietDelayTicks = 400
+    memory.set("idle", shortCfg)
+
+    -- Fun fallback prefers exploration (walk_to) over repetitive base_upkeep when base is defect-free in daytime.
+    me.canSleepNow = false
+    me.threatPresent = false
+    me.x, me.y, me.z = 0, 71, 0
+    memory.set("passion_project", nil)
+    memory.set("base_milestones", { stone_storage_hall = true, watchtower = true })
+    blocks.world_name = function(x, y, z)
+      if y == 70 then return "grass_block" end
+      return "air"
+    end
+    local fbChoice, fbArgs = pickFallbackIdle({ cobblestone = 40, oak_logs = 40, oak_planks = 80 })
+    assert(fbChoice == "walk_to" and fbArgs and fbArgs.x ~= nil,
+      "defect-free daytime fallback should prefer scenic walk_to over base_upkeep, got: " .. tostring(fbChoice))
 
     -- Audit #4: No 24,000-tick blanket lockouts on crop bed or mine route setbacks.
     idleTaskActive = true

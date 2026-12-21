@@ -114,6 +114,23 @@ block asciiBlueprintSafety:
   let badLava = {'L': "minecraft:lava_bucket"}.toTable
   doAssert not parseAsciiBlueprint("lava", badLava, @["L"]).ok
 
+  # Air palette entries (air, minecraft:air, cave_air, void_air) are empty spaces and must never require carried items.
+  let airPal = {'S': "cobblestone", 'A': "air", 'C': "minecraft:cave_air", 'V': "void_air"}.toTable
+  let airParsed = parseAsciiBlueprint("enclosure_patch_air", airPal, @["SAS\nACA\nSVS"])
+  doAssert airParsed.ok, "blueprint with explicit air symbols should parse cleanly: " & airParsed.err
+  doAssert airParsed.bp.cells.len == 4
+  let airCounts = materialCounts(airParsed.bp)
+  doAssert airCounts.getOrDefault("cobblestone") == 4
+  doAssert "air" notin airCounts and "cave_air" notin airCounts and "void_air" notin airCounts
+  var manualBp = Blueprint(name: "manual_air", width: 2, height: 1, depth: 1, cells: @[
+    BlueprintCell(dx: 0, dy: 0, dz: 0, item: "stone_bricks"),
+    BlueprintCell(dx: 1, dy: 0, dz: 0, item: "air"),
+    BlueprintCell(dx: 1, dy: 1, dz: 0, item: "minecraft:air"),
+    BlueprintCell(dx: 1, dy: 2, dz: 0, item: "cave_air")
+  ])
+  let manualCounts = materialCounts(manualBp)
+  doAssert manualCounts.len == 1 and manualCounts.getOrDefault("stone_bricks") == 1
+
   # Unknown symbols and oversized footprints must be rejected.
   doAssert not parseAsciiBlueprint("unknown", pal, @["Z"]).ok
   doAssert not parseAsciiBlueprint("too_wide", pal, @["SSSSSSSSSSSSSS"]).ok

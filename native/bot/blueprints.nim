@@ -698,6 +698,11 @@ proc sanitizeBlueprintItem*(raw: string): string =
     return ""
   s
 
+proc isAirBlueprintItem*(raw: string): bool =
+  ## True for air block IDs that represent empty space and must never require carried inventory items.
+  let clean = raw.strip().toLowerAscii()
+  clean in ["air", "minecraft:air", "cave_air", "minecraft:cave_air", "void_air", "minecraft:void_air"]
+
 proc parseAsciiBlueprint*(name: string, palette: Table[char, string],
     layers: seq[string]): tuple[ok: bool, bp: Blueprint, err: string] =
   ## Parse a layered 3D ASCII blueprint (layers[0] = dy=0, rows = dz, chars = dx) with strict safety caps.
@@ -706,9 +711,14 @@ proc parseAsciiBlueprint*(name: string, palette: Table[char, string],
     return (false, Blueprint(), "blueprint name cannot be empty")
   if layers.len == 0 or layers.len > AsciiMaxHeight:
     return (false, Blueprint(), "layers count must be between 1 and " & $AsciiMaxHeight)
-  var safePalette = initTable[char, string]()
+  var
+    safePalette = initTable[char, string]()
+    airSymbols: set[char] = {' ', '.'}
   for k, v in palette:
     if k in [' ', '.', '\t', '\r', '\n']:
+      continue
+    if isAirBlueprintItem(v):
+      airSymbols.incl k
       continue
     let item = sanitizeBlueprintItem(v)
     if item == "":
@@ -726,7 +736,7 @@ proc parseAsciiBlueprint*(name: string, palette: Table[char, string],
       if row.len > AsciiMaxWidth:
         return (false, Blueprint(), "blueprint width exceeds max " & $AsciiMaxWidth)
       for dx, ch in row:
-        if ch in [' ', '.']:
+        if ch in airSymbols:
           continue
         if ch notin safePalette:
           return (false, Blueprint(), "unknown ASCII symbol '" & $ch & "' at layer " & $dy)
@@ -887,6 +897,8 @@ proc entranceApron*(bp: Blueprint, facing: int): seq[tuple[dx, dz: int]] =
       result.add (c.dx + d.dx * step + perpX * side, c.dz + d.dz * step + perpZ * side)
 
 proc materialCounts*(bp: Blueprint): OrderedTable[string, int] =
-  ## Count total blocks required per item ID for a blueprint.
+  ## Count total blocks required per item ID for a blueprint (never counting air spaces).
   for cell in bp.cells:
+    if isAirBlueprintItem(cell.item):
+      continue
     result[cell.item] = result.getOrDefault(cell.item) + 1

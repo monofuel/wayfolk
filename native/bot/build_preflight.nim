@@ -146,7 +146,7 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
   # so we never build a half-finished shell missing a furnace, bookshelf, door, or roof planks.
   let reqMap = materialCounts(task.blueprint)
   for item, req in reqMap:
-    if item in ["torch", "wall_torch"]: continue
+    if item in ["torch", "wall_torch", "air", "minecraft:air", "cave_air", "void_air"]: continue
     var alreadyPlaced = 0
     for cell in task.blueprint.cells:
       if cell.item == item:

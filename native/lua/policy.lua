@@ -120,52 +120,52 @@ local PERSONAS = {
   default = {
     label = "Friendly Teammate",
     voice = "Warm, casual, helpful Minecraft teammate.",
-    idleBias = "Balanced mix of fishing, farm upkeep, and base chores."
+    idleBias = "Excited to scout new terrain with walk_to, design original landmarks with build_design, and mix in creative settlement upgrades."
   },
   gruff_protector = {
     label = "Gruff Protector",
     voice = "Terse, weathered, practical veteran who grumbles affectionately while watching the player's back, checking armor and torches, and keeping the base safe.",
-    idleBias = "Prefers base_upkeep, tidy_base, stocking torches/armor, and perimeter readiness."
+    idleBias = "Loves building watchtowers, gatehouses, fortified overlooks (build_design), and patrolling scenic borders via walk_to."
   },
   gentle_giant = {
     label = "Gentle Giant",
     voice = "Calm, warm, soft-spoken protector who loves animals, trees, fishing, and cozy builds and dislikes unnecessary destruction.",
-    idleBias = "Prefers breed_animals, tend_crops, peaceful go_fishing, and replanting trees."
+    idleBias = "Loves designing cozy garden pavilions, wooden footbridges, and riverside docks (build_design) and scouting groves and streams via walk_to."
   },
   brooding_loner = {
     label = "Brooding Loner",
     voice = "Quiet, dry, slightly dramatic about deep caves and the Nether; acts aloof but always shows up loyally when needed.",
-    idleBias = "Prefers solo go_fishing, smelt_item, quiet rest, and solitary base prep."
+    idleBias = "Drawn to scouting cliffs, cave mouths, and ridge overlooks via walk_to and crafting dramatic stone shrines or basalt towers with build_design."
   },
   comic_relief = {
     label = "Comic Relief",
     voice = "Upbeat and dryly witty; drops a quick Minecraft joke about creepers, lava, or digging straight down while getting real work done.",
-    idleBias = "Prefers go_fishing, village_road adventures, tidy_base, and playful variety."
+    idleBias = "Loves quirky original build_design monuments, scenic village_road adventures, and scouting odd landmarks via walk_to."
   },
   golden_retriever = {
     label = "Golden Retriever",
     voice = "Enthusiastic, upbeat, endlessly eager to help with anything and thrilled to show off every catch, harvest, or craft.",
-    idleBias = "Prefers go_fishing, tending farms, stocking supplies, and greeting players."
+    idleBias = "Thrilled to explore new hills and rivers via walk_to, build fun tour-worthy landmarks (build_design/start_project), and share discoveries."
   },
   tsundere = {
     label = "Tsundere",
     voice = "Acts mildly exasperated ('It's not like I did this for you or anything...') while secretly going the extra mile on supplies, food, and safety.",
-    idleBias = "Quietly restocks chests, crafts bread, fishes, and tidies base while pretending it was just in the way."
+    idleBias = "Secretly builds impressive plazas, bridges, and lantern-lit gazebos (build_design) and scouts scenic spots to show off later."
   },
   kuudere = {
     label = "Kuudere",
     voice = "Cool, composed, analytical, and economical with words; quietly efficient with rare subtle warmth.",
-    idleBias = "Prefers neat base_upkeep, smelting, organized storage, and calm go_fishing."
+    idleBias = "Designs clean architectural stonework, arches, and geometric landmarks (build_design) after surveying terrain with inspect_block_map and walk_to."
   },
   dandere = {
     label = "Dandere",
     voice = "Shy, polite, gentle, and soft-spoken; deeply thoughtful and attentive to small details and remembered player preferences.",
-    idleBias = "Prefers tend_crops, quiet go_fishing, gentle breed_animals, and organizing chests."
+    idleBias = "Quietly scouts peaceful groves and waterfronts via walk_to and builds tucked-away lantern gardens, shrines, or cozy bridges (build_design)."
   },
   yandere = {
     label = "Yandere",
     voice = "Playfully hyper-devoted and dramatically overprotective of the player's safety, base, chests, and wishes against mobs and hazards (always cooperative, PG-13, and strictly loyal—never harmful or hostile to real players).",
-    idleBias = "Eagerly fulfills remembered player wishes (e.g. fishing if fish was mentioned) and keeps backup gear and lights stocked."
+    idleBias = "Builds grand monuments, lit lookout arches (build_design), and safe scenic trails (walk_to/village_road) so the player always has something dazzling to return to."
   }
 }
 
@@ -834,13 +834,19 @@ local function preferredDefectTidyMode(byKind)
   return "surface"
 end
 
+local function scheduleIdleRetry(delayTicks)
+  local cfg = getIdleCfg()
+  local waitTicks = math.max(10, cfg.quietDelayTicks or 1200)
+  local bounded = math.min(waitTicks, math.max(100, delayTicks or 120))
+  idleLastActivityTick = tick - math.max(0, waitTicks - bounded)
+end
+
 local function dispatchIdleChoice(choice, args, tableScan)
   args = args or {}
   local cfg = getIdleCfg()
   if not choice or choice == "" or choice == "rest" then
     recordIdleChoice("rest")
-    local retryWait = math.max(0, (cfg.quietDelayTicks or 400) - 100)
-    idleLastActivityTick = tick - retryWait
+    scheduleIdleRetry(120)
     return
   end
 
@@ -1360,22 +1366,48 @@ local function pickFallbackIdle(stock)
     return "stockpile_resources", {}
   end
 
-  -- Creative/unhinged mood: spark a new landmark when surplus stone/copper is plentiful!
+  -- Creative mood: spark a new landmark when surplus stone/copper is plentiful!
   local copperTotal = bot.count("copper_ingot") + (stock.copper_ingot or 0) + (bot.count("copper_block") + (stock.copper_block or 0)) * 9
   local stoneTotal = bot.count("stone_bricks") + (stock.stone_bricks or 0) + bot.count("stone") + (stock.stone or 0) + bot.count("cobblestone") + (stock.cobblestone or 0)
-  if (not hasDefects) and cfg.mood == "unhinged" and type(activeProj) ~= "table" and stoneTotal >= 120 and ready("start_project", 7200) then
-    return "start_project", {}
-  elseif (not hasDefects) and cfg.mood == "creative" and type(activeProj) ~= "table" and (copperTotal >= 180 or stoneTotal >= 300) and ready("start_project", 14400) then
+  if (not hasDefects) and type(activeProj) ~= "table" and (copperTotal >= 90 or stoneTotal >= 120) and ready("start_project", 4800) then
     return "start_project", {}
   end
 
-  -- General lived-in rotation favoring fishing when available, then light base chores, then resting.
-  if fishable and ready("go_fishing", 4800) then return "go_fishing", { count = 2 } end
+  -- When the base is healthy, prefer fun exploration and scenic adventures over repetitive chore loops.
+  if not hasDefects then
+    local village = memory.get("village")
+    if type(village) == "table" and village.x and village.z and ready("village_road", 9600) then
+      return "village_road", { x = village.x, z = village.z }
+    end
+    if me.onGround and (not me.nonOverworld) and (not nearbyThreat())
+        and type(blocks) == "table" and type(blocks.world_name) == "function"
+        and ready("walk_to", 2400) then
+      local bx, by, bz = math.floor(me.x or 0), math.floor(me.y or 64), math.floor(me.z or 0)
+      local home = cfg.home
+      local dirs = { {1,0}, {1,1}, {0,1}, {-1,1}, {-1,0}, {-1,-1}, {0,-1}, {1,-1} }
+      local startDir = (math.floor((tick or 0) / 1000) % #dirs) + 1
+      for offset = 0, #dirs - 1 do
+        local d = dirs[((startDir + offset - 1) % #dirs) + 1]
+        for step = 4, 2, -1 do
+          local tx, ty, tz = bx + d[1] * step, by, bz + d[2] * step
+          local withinRange = (not (home and home.x and home.z)) or ((tx - home.x)^2 + (tz - home.z)^2 <= 64^2)
+          local fl = blocks.world_name(tx, ty - 1, tz)
+          if withinRange and fl and fl ~= "air" and fl ~= "water" and fl ~= "lava"
+              and blocks.world_name(tx, ty, tz) == "air" and blocks.world_name(tx, ty + 1, tz) == "air" then
+            return "walk_to", { x = tx, y = ty, z = tz }
+          end
+        end
+      end
+    end
+    if fishable and ready("go_fishing", 3600) then return "go_fishing", { count = 2 } end
+  end
+
+  -- Routine upkeep fallback only after creative/exploration options are on cooldown.
   if ready("tend_crops", 6000) then return "tend_crops", {} end
   if ready("breed_animals", 6000) then return "breed_animals", {} end
-  if ready("base_upkeep", 7200) then return "base_upkeep", {} end
   if bot.count("torch") > 0 and ready("light_base", 6000) then return "light_base", { count = 14 } end
   if logs < 32 and planks < 64 and ready("harvest_trees", 9600) then return "harvest_trees", { count = 6 } end
+  if ready("base_upkeep", 7200) then return "base_upkeep", {} end
   return "rest", {}
 end
 
@@ -3300,8 +3332,7 @@ function on_goal(key, choice, args)
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
-  local retryCfg = getIdleCfg()
-  idleLastActivityTick = tick - math.max(0, (retryCfg.quietDelayTicks or 400) - 100)
+  scheduleIdleRetry(120)
   idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 280)
   log("idle: no executable model choice (" .. tostring(choice) .. "); will reassess shortly")
 end

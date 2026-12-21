@@ -126,14 +126,18 @@ proc parseRegionBlocks*(encoded: string): tuple[ok: bool, error: string, blocks:
     return (false, trimmed, initTable[BlockPos, string]())
   var table = initTable[BlockPos, string]()
   if trimmed.len > 0:
-    for entry in trimmed.split(';'):
+    for rawEntry in trimmed.split(';'):
+      let entry = rawEntry.strip()
+      if entry.len == 0:
+        continue
       let parts = entry.split(',')
-      if parts.len != 4: continue
+      if parts.len != 4 or parts[3].strip().len == 0:
+        return (false, "error: malformed region block entry: " & entry, initTable[BlockPos, string]())
       try:
         let pos: BlockPos = (parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))
-        table[pos] = parts[3]
+        table[pos] = parts[3].strip()
       except ValueError:
-        continue
+        return (false, "error: malformed region block coordinates: " & entry, initTable[BlockPos, string]())
   (true, "", table)
 
 proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
