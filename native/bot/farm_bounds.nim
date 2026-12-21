@@ -41,7 +41,6 @@ proc bedPage*(task: var BotTask, reply: string): bool {.discardable.} =
   ## Discovery rotates after sixteen results. Stop on wrap or a bounded scan.
   let page = parseJson(reply)
   if page{"rows"} == nil or page{"rows"}.kind != JArray: raise newException(ValueError, "missing soil")
-  result = task.candidates.len == 0 and page["rows"].len == 0 and page{"complete"}.getBool()
   var wrapped = false
   for row in page["rows"]:
     let p: BlockPos = (row["x"].getInt(),row["y"].getInt()+1,row["z"].getInt())
@@ -60,6 +59,7 @@ proc bedPage*(task: var BotTask, reply: string): bool {.discardable.} =
       task.roadCenter = p
       best = count
   task.candidates.setLen(0)
+  result = best < 12 and not page{"truncated"}.getBool() and page{"complete"}.getBool()
   task.farmPhase = if best >= 12: fmRim else: fmScan
 
 proc bedQuery*(task: BotTask): BotQueryReq =

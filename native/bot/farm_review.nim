@@ -1,6 +1,6 @@
 ## Check the observed bed, including existing crops and the central irrigation tile.
 import
-  std/[strformat, strutils, tables],
+  std/[options, strformat, strutils, tables],
   ./[farm_bounds, types]
 
 proc isFarmCropBlock*(name: string): bool =
@@ -48,4 +48,5 @@ proc reviewFarm*(task: var BotTask, kind, reply: string) =
     task.message = &"Farm incomplete. {planted}/80 planted on grade. Check {first}."
     return
   task.ok = true
+  task.farmBed = some(c)
   task.message = &"Verified 9x9 farm at ({c.x}, {c.y}, {c.z}) with 80 planted tiles and center water."

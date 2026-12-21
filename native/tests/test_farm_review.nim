@@ -26,7 +26,8 @@ for region in [complete,passage,passage.replace(";2,60,0,torch",";2,60,0,air"),
     roadPhase:rdReviewFarm,roadPlaced:80,deadlineTick:100)
   t.handleRoadReply(ActorView(),"region",region)
   doAssert t.finished and t.ok == (region in [complete, passage])
-  if not t.ok: doAssert "9x9 farm" notin t.message
+  if t.ok: doAssert t.farmBed == some((0,64,0))
+  else: doAssert "9x9 farm" notin t.message and t.farmBed.isNone
 
 var
   task = BotTask(kind:tkBuildRoad,roadIsFarm:true,roadPlaced:1)

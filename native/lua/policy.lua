@@ -812,7 +812,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
   if choice == "go_fishing" then
     bot.go_fishing(args.count or 2)
     started = true
-  elseif choice == "tend_crops" and not me.cropBacklog then
+  elseif choice == "tend_crops" then
     bot.tend_crops()
     started = true
   elseif choice == "breed_animals" then
@@ -1181,7 +1181,7 @@ local function pickFallbackIdle(stock)
   local cfg = getIdleCfg()
   local function ready(name, cooldown)
     if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
-    if name == "tend_crops" and (me.cropBacklog or (not idleBuilt("farm_9x9") and not (memory.get("basePlan") or {}).farmBed)) then return false end
+    if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then return false end
     if name == "start_project" and not nextLandmark() then return false end
     local prev = cfg.lastRun[name]
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
@@ -1812,7 +1812,7 @@ local function startIdleDecision(stock)
   }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
-    if name == "tend_crops" and (me.cropBacklog or (not idleBuilt("farm_9x9") and not (memory.get("basePlan") or {}).farmBed)) then blockedUntil = tick + 1 end
+    if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then blockedUntil = tick + 1 end
     local cd = idleCooldowns[name] or 0
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
@@ -1843,7 +1843,7 @@ local function startIdleDecision(stock)
         -- only pitch a new creative project when mood allows and no project is already active
       elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
         -- only advance when an active passion project exists
-      elseif name == "build_farm" and milestones.farm_9x9 then
+      elseif name == "build_farm" and (memory.get("basePlan") or {}).farmBed then
         -- already have a proper 9x9 irrigated farm at base
       elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4 and coalTotal >= 48 and (cobbleTotal == 0 or bot.count("stone") + (idleLastStock.stone or 0) >= 128) then
         -- nothing useful to smelt right now
@@ -3128,7 +3128,6 @@ function on_goal(key, choice, args)
   if idleDecisionKey ~= key then return end
   idleDecisionKey = nil
   if not freeForIdle() or getIdleCfg().useLlm == false then return end
-  if choice == "tend_crops" and me.cropBacklog then choice = nil end
   if choice == "start_project" and not nextLandmark(idleLastStock) then choice = nil end
   -- A model can name a building outside the offered list. Fall through
   -- without putting eligible builds on cooldown for that suggestion.
@@ -3559,6 +3558,11 @@ function on_task_done(kind, ok, message)
       elseif (message or ""):find("No marked crop bed",1,true) then
         cfg.lastWork = "No marked crop bed in range. Leave scattered plants alone."
         cfg.failedUntil.tend_crops = tick + 24000
+        if not (memory.get("basePlan") or {}).farmBed then
+          local built = memory.get("base_milestones") or {}
+          built.farm_9x9 = nil
+          memory.set("base_milestones", built)
+        end
       elseif (message or ""):find("End of open marked stairs",1,true) then
         cfg.lastWork = "Signed route exhausted. No ore recovered. Use existing stock or another skill."
         cfg.failedUntil.stockpile_resources = tick + 24000
