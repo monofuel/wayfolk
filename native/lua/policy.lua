@@ -1187,18 +1187,9 @@ local function pickFallbackIdle(stock)
     return tick >= (cfg.failedUntil[name] or 0) and (prev == nil or tick - prev >= cooldown)
   end
 
-  local isNight = me.canSleepNow and not me.nonOverworld
   local defectState = getBaseDefectsState()
   local hasDefects = (defectState.count or 0) > 0
-  if isNight then
-    -- Stay safely inside/near base during Overworld night/storms instead of wandering out into mobs.
-    if ready("base_upkeep", 7200) then return "base_upkeep", {} end
-    return "rest", {}
-  end
-
-  -- #92/#94: When base defects are active, prioritize concrete autonomous repairs first
-  -- (seal crawl gap -> fill yard holes -> remodel open enchanting/bed shelter -> open obsolete divider
-  -- wall once outer perimeter is sealed -> re-audit) and NEVER fall through to new autonomous builds/projects.
+  -- Keep repairing known settlement hazards after dark while the immediate area is safe.
   if hasDefects then
     local bk = defectState.byKind or {}
     local home = cfg.home
@@ -1236,6 +1227,11 @@ local function pickFallbackIdle(stock)
     if bk.yard and bot.count("dirt") == 0 and (stock.dirt or 0) > 0 and ready("base_upkeep", 1200) then
       return "base_upkeep", {}
     end
+  end
+
+  if me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful" then
+    if ready("base_upkeep", 7200) then return "base_upkeep", {} end
+    return "rest", {}
   end
 
   local activeProj = memory.get("passion_project")
