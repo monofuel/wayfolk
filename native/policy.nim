@@ -751,7 +751,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         # a safety check stops the pass before normal completion.
         job.nextCheckAt = getTime().toUnix() + 300
         updateAsyncJob(job)
-        startFarming(folk.task, folk.lastView, job.recipient, silent = true)
+        startFarming(folk.task, folk.lastView, job.recipient, silent = true, bed = folk.observedFarmBed())
   folk.action = Action(
     yaw: folk.lastView.yaw,
     pitch: folk.lastView.pitch,

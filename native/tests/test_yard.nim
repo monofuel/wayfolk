@@ -2,7 +2,38 @@
 
 import
   std/[options, strutils, tables],
-  bot/[cavity_light, roads, types, yard]
+  bot/[cavity_light, roads, types, yard, yard_gates, yard_obstructions]
+
+block rotatedGateLane:
+  let p = (4,71,4)
+  var layout = {
+    p: "spruce_fence_gate", (4,70,4): "dirt_path",
+    (4,71,3): "spruce_fence_gate", (4,71,5): "spruce_fence_gate",
+    (3,70,4): "grass_block"
+  }.toTable
+  doAssert layout.gateLane(p) == ("west",(3,71,4))
+  layout[(3,71,4)] = "spruce_fence"
+  layout[(5,71,4)] = "spruce_fence"
+  doAssert layout.gateLane(p).facing == ""
+
+block hatchAboveBlindShaft:
+  var t = BotTask(tidyCenter:(0,71,0),tidyRadius:6)
+  for x in -1..1:
+    for z in -1..1:
+      for y in 64..73:
+        t.tidyLight[(x,y,z)] = 12
+      for y in 65..69:
+        t.tidyBlocks[(x,y,z)] = "stone"
+  t.tidyBlocks[(0,70,0)] = "spruce_trapdoor"
+  for y in 67..69: t.tidyBlocks[(0,y,0)] = "ladder"
+  let p = (0,70,0)
+  doAssert t.blindHatch(p).fill == @[(0,67,0),(0,68,0),(0,69,0)]
+  t.tidyBlocks.del((0,66,1))
+  t.tidyBlocks[(0,66,1)] = "wall_torch"
+  doAssert t.blindHatch(p).fill.len == 0
+  t.tidyBlocks[(0,66,1)] = "stone"
+  t.tidyMines = @[(1,70,0)]
+  doAssert t.blindHatch(p).fill.len == 0
 
 proc basin(): BotTask =
   ## Build a surveyed yard with a 5 by 3 depression and an intact rim.

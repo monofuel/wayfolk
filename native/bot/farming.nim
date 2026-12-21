@@ -30,14 +30,17 @@ proc harvestItemForCrop(cropBlock: string): string =
   of "sugar_cane": "sugar_cane"
   else: "wheat"
 
-proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = false) =
+proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = false,
+    bed = none(BlockPos)) =
   ## Start a survival crop-harvesting and replanting pass.
   task = BotTask(
     kind: tkTendCrops,
     status: "checking nearby crops",
     startedTick: view.tick,
     deadlineTick: view.tick + 4800,
-    farmPhase: fmBed,
+    farmPhase: if bed.isSome: fmRim else: fmBed,
+    roadCenter: bed.get((0,0,0)),
+    farmBed: bed,
     mineScanIdx: 0,
     farmHarvested: 0,
     farmSilent: silent,
@@ -88,7 +91,10 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   of fmBed, fmRim:
     try:
       if task.farmPhase == fmBed: task.bedPage(reply)
-      else: task.surveyRim(reply)
+      else:
+        let remembered = task.farmBed.isSome
+        task.surveyRim(reply)
+        if remembered and task.farmBed.isNone: task.farmPhase = fmBed
     except CatchableError:
       task.finished = true
       task.ok = false

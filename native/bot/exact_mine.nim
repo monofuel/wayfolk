@@ -16,7 +16,7 @@ proc inspectTarget*(task: BotTask): BotQueryReq =
   let p = task.targetPos
   BotQueryReq(kind: "inspect", payload: $(%*{"x": p.x, "y": p.y, "z": p.z}))
 
-proc pickupFits(view: ActorView, item: string): bool =
+proc pickupFits*(view: ActorView, item: string): bool =
   ## Check ordinary inventory slots before breaking a container or sign.
   let limit = if item.endsWith("_sign"): 16 else: 64
   var used = 0

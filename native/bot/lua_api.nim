@@ -3,7 +3,7 @@
 import
   std/[json, math, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
-  ../policy/actors,
+  ../policy/[actors, mine_memory],
   ./[blueprints, restoration, runner, types, upkeep]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
@@ -309,7 +309,7 @@ proc luaBotMineResource(L: PState): cint {.cdecl.} =
 proc luaBotTendCrops(L: PState): cint {.cdecl.} =
   ## bot.tend_crops() -> harvest mature crops nearby, replant, and store surplus.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  startFarming(cur.task, cur.lastView, recip)
+  startFarming(cur.task, cur.lastView, recip, bed = cur.observedFarmBed())
   L.pushbool(true)
   1
 
@@ -601,9 +601,12 @@ proc luaBotTidyBase(L: PState): cint {.cdecl.} =
       if item notin ["rail","powered_rail"] or p in placed: raise newException(LuaError, sig)
       placed[p] = item
       inc i,4
-  elif mode notin ["yard","surface","foundations","audit","breach","rails"]: raise newException(LuaError, "Unknown survey mode")
+  elif mode notin ["yard","surface","foundations","audit","breach","rails","gates"]: raise newException(LuaError, "Unknown survey mode")
   startTidyBase(cur.task, cur.lastView, r, recip)
   if mode != "yard": cur.task.buildingKind = mode
+  if mode == "gates":
+    cur.task.roadPhase = rdGateScan
+    cur.task.status = "surveying nearby fence gateways"
   cur.task.placedRails = move(placed)
   L.pushbool(true)
   1

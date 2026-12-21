@@ -274,7 +274,7 @@ local IDLE_ACTIONS = {
   harvest_trees = "Chop a small batch (6-8) of natural trees and replant saplings when wood or plank stock is low.",
   smelt_item = "Smelt charcoal, raw iron/gold, or raw fish in a nearby furnace when useful. Set name (e.g. charcoal, iron_ingot) and count.",
   craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to an exact Minecraft output item ID (for example torch, copper_block, or oak_planks — never bare 'planks') and count to the quantity. Leave storage to base_upkeep.",
-  stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
+  stockpile_resources = "Gather through the existing signed mine: request cobblestone for a missing building material, or request diamond, iron, coal or wood. Without a name, choose what settlement stock needs.",
   build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
   build_design = "Build an original addition. Choose a name, palette and bottom-up layers. The builder selects a clear plot near you and gathers available supplies. Include usable access and lighting. When a supply is unavailable, revise the palette using actual stock.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
@@ -1109,6 +1109,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
       started = true
     elseif want == "coal" or want == "charcoal" then
       bot.mine_resource("coal", 16)
+      started = true
+    elseif want == "cobblestone" then
+      bot.mine_resource("cobblestone", math.max(8, math.min(32, tonumber(args.count) or 16)))
       started = true
     elseif want == "wood" or want == "logs" then
       if tick >= (cfg.failedUntil.harvest_trees or 0) and logs < 24 and planks < 48 then
@@ -4330,6 +4333,24 @@ function update()
       if (idleTriggerNow or tick - idleLastActivityTick >= waitTicks) and freeForIdle() then
         idleTriggerNow = false
         idleLastActivityTick = tick
+        local bed = (memory.get("basePlan") or {}).farmBed
+        if bed and not closeThreatIdle and not me.canSleepNow and
+            tick >= (cfg.failedUntil.tend_crops or 0) and tick - (cfg.lastRun.tend_crops or -6000) >= 6000 then
+          dispatchIdleChoice("tend_crops")
+          return
+        end
+        local h = cfg.home
+        local lastGate, lastYard = cfg.lastRun.gate_audit or -3600, cfg.lastRun.yard_obstructions or -3600
+        if not humanNearby and not closeThreatIdle and h and h.x and h.y and h.z and
+            math.abs(h.y-me.y) < 4 and (h.x-me.x)^2 + (h.z-me.z)^2 <= 32^2 and
+            tick - math.max(lastGate, lastYard) >= 2000 then
+          local gates = lastGate <= lastYard
+          local audit = gates and "gate_audit" or "yard_obstructions"
+          recordIdleChoice(audit)
+          idleTaskActive, idleCurrentChoice = true, audit
+          bot.tidy_base(gates and 12 or 14, gates and "gates" or "yard")
+          return
+        end
         idleStockQueryTick = tick
         idleStockQueryId = query.craftIngredients()
       end

@@ -13,6 +13,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
@@ -80,6 +81,34 @@ public final class WayfolkTownUpkeepTests {
                 level.setBlock(origin.offset(dx, 8, dz), Blocks.GLASS.defaultBlockState(), 3);
             }
         }
+    }
+
+    @GameTest(template = "empty16", batch = "gate_repair", timeoutTicks = 360)
+    public static void repairRotatedGateInSurvival(GameTestHelper helper) {
+        var origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        flatFloor(helper, origin, 8, 7);
+        var middle = origin.offset(4, 0, 3);
+        var correct = Blocks.SPRUCE_FENCE_GATE.defaultBlockState().setValue(FenceGateBlock.FACING, Direction.WEST);
+        var wrong = correct.setValue(FenceGateBlock.FACING, Direction.SOUTH);
+        var level = helper.getLevel();
+        level.setBlock(middle.north(), correct, 3);
+        level.setBlock(middle, wrong, 3);
+        level.setBlock(middle.south(), correct, 3);
+        String name = "GateRepairFolk";
+        var folk = spawnAt(helper, name, middle.west(3));
+        folk.getInventory().setItem(0, new ItemStack(Items.IRON_AXE));
+        helper.runAfterDelay(5, () ->
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.tidy_base(12, 'gates')"));
+        helper.succeedWhen(() -> {
+            var center = level.getBlockState(middle);
+            if (!center.is(Blocks.SPRUCE_FENCE_GATE) || center.getValue(FenceGateBlock.FACING) != Direction.WEST
+                    || center.getValue(FenceGateBlock.OPEN)
+                    || !level.getBlockState(middle.north()).equals(correct)
+                    || !level.getBlockState(middle.south()).equals(correct)) {
+                throw new net.minecraft.gametest.framework.GameTestAssertException("the center gate has not been repaired");
+            }
+            Folks.despawn(level.getServer(), name);
+        });
     }
 
     @GameTest(template = "empty16", batch = "town", timeoutTicks = 300)

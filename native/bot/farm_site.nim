@@ -3,6 +3,18 @@ import
   std/[algorithm, json, options, sequtils, strformat, strutils, tables],
   ./[farm_bounds, farm_review, farm_terrace, nav, types]
 
+proc findCarriedSeed*(view: ActorView): string =
+  ## Return the first carried plantable crop seed item, or "".
+  for item in ["wheat_seeds", "carrot", "potato", "beetroot_seeds"]:
+    if view.countCarried(item) > 0:
+      return item
+  ""
+
+proc totalCarriedSeeds*(view: ActorView): int =
+  ## Count all carried plantable crop seeds/tubers.
+  view.countCarried("wheat_seeds") + view.countCarried("carrot") +
+    view.countCarried("potato") + view.countCarried("beetroot_seeds")
+
 proc nextFarmWater*(task: var BotTask) =
   if task.farmWaterCandidates.len == 0:
     task.finished = true

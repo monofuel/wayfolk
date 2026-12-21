@@ -2,7 +2,7 @@
 ## Uses cobblestone, slabs, or dirt_path for roads, preserving buildings, chests, and crops.
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, visual_capture, yard]
+  ./[cavity_light, farm_bounds, farm_review, farm_site, farm_terrace, footings, nav, road_geometry, road_review, types, visual_capture, yard, yard_gates, yard_obstructions]
 
 export farm_site.startBuildFarm, road_geometry
 
@@ -26,18 +26,6 @@ proc findFillBlock(view: ActorView): string =
     if view.countCarried(item) > 0:
       return item
   ""
-
-proc findCarriedSeed(view: ActorView): string =
-  ## Return the first carried plantable crop seed item, or "".
-  for item in ["wheat_seeds", "carrot", "potato", "beetroot_seeds"]:
-    if view.countCarried(item) > 0:
-      return item
-  ""
-
-proc totalCarriedSeeds(view: ActorView): int =
-  ## Count all carried plantable crop seeds/tubers.
-  view.countCarried("wheat_seeds") + view.countCarried("carrot") +
-    view.countCarried("potato") + view.countCarried("beetroot_seeds")
 
 proc startTidyBase*(task: var BotTask, view: ActorView, radius = 12, recipient = "") =
   ## Scan around the base and neatly fill stray 1-2 block surface pits while preserving buildings, crops, water, and mines.
@@ -158,6 +146,12 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
+  if task.roadPhase in GatePhases:
+    task.gateReply(view, kind, reply)
+    return
+  if task.roadPhase in ObstructionPhases:
+    task.obstructionReply(reply)
+    return
 
   case task.roadPhase
   of rdTrimRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor: task.readRoad(view, kind, reply)
@@ -211,6 +205,10 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
   of rdTidyScan, rdYardSigns, rdYardLabel:
     if task.yardReady(kind, reply):
+      if task.buildingKind.len == 0 and task.planObstructedYard():
+        task.status = "checking fill for a surveyed yard obstruction"
+        task.roadPhase = rdCheckChests
+        return
       if task.buildingKind == "foundations": task.planFootings()
       else:
         if task.buildingKind != "surface": task.planCavityLights()
@@ -625,6 +623,11 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Step road or farm-plot construction by one game tick.
   if view.tick >= task.deadlineTick:
+    if task.roadPhase in GatePhases:
+      task.finished = true
+      task.ok = false
+      task.message = "Gate audit timed out before verification."
+      return
     if task.roadIsFarm:
       task.finished = true
       task.ok = false
@@ -634,6 +637,12 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     else: task.roadBlocked("Deadline before a verified round trip.")
     return
   if task.waitingQueryId != 0: return
+  if task.roadPhase in GatePhases:
+    task.stepGateAudit(view, input, outQuery)
+    return
+  if task.roadPhase in ObstructionPhases:
+    task.stepObstruction(view, input, outQuery)
+    return
   if view.headInWater:
     input.jump = true
 
@@ -647,6 +656,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
 
   case task.roadPhase
+  of GatePhases, ObstructionPhases: discard
   of rdWalkRoad, rdTrimRoad, rdReadRoad, rdRetryPath, rdShutRoadDoor, rdCheckRoadDoor: task.walkRoad(view,input,outQuery)
   of rdLocateVillage:
     outQuery = some(BotQueryReq(kind: "locateVillage", payload: "", radius: 0))
@@ -834,11 +844,23 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "useWaterBucket", payload: $req, radius: 0))
 
   of rdWalkCell:
+    if task.buildingKind == "obstruction" and task.candidateIdx < task.candidates.len:
+      if view.countCarried("dirt") + view.countCarried("cobblestone") < task.roadCells.len:
+        task.finished = true
+        task.message = "Need enough fill before opening the surveyed yard obstruction."
+        return
+      task.targetPos = task.candidates[task.candidateIdx]
+      task.standBesideYard()
+      return
     if task.roadIdx >= task.roadCells.len:
       advanceRoadCell(task, view)
       return
     let p = task.roadCells[task.roadIdx]
     let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+    if task.buildingKind == "obstruction":
+      task.targetPos = p
+      task.roadPhase = rdTidySupport
+      return
     if task.buildingKind == "surface":
       let near = d <= 3.5 and hypot(d,view.y+1.12-p.y.float) <= 4.4
       if view.countCarried("dirt") == 0 or view.y < task.tidyCenter.y.float - 1:
