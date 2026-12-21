@@ -32,6 +32,8 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.stopBuild("No safe bank with open casting water at this pier.")
     return
   let planCells = if task.buildPlan.len > 0: task.buildPlan else: task.blueprint.cells
+  task.requireTorchSupport(planCells)
+  if task.finished: return
   if task.buildingKind != "remodel":
     for p,b in existing:
       if p.x-task.origin.x in 0..<task.blueprint.width and
@@ -146,7 +148,8 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
   # so we never build a half-finished shell missing a furnace, bookshelf, door, or roof planks.
   let reqMap = materialCounts(task.blueprint)
   for item, req in reqMap:
-    if item in ["torch", "wall_torch", "air", "minecraft:air", "cave_air", "void_air"]: continue
+    if item in ["air", "minecraft:air", "cave_air", "void_air"] or
+        (not task.buildAdditive and item in ["torch", "wall_torch"]): continue
     var alreadyPlaced = 0
     for cell in task.blueprint.cells:
       if cell.item == item:

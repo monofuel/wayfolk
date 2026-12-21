@@ -28,7 +28,6 @@ import net.minecraft.world.entity.monster.Evoker;
 import net.minecraft.world.entity.monster.Ghast;
 import net.minecraft.world.entity.monster.Guardian;
 import net.minecraft.world.entity.monster.Husk;
-import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.monster.Shulker;
@@ -77,7 +76,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class WayfolkMobTacticsTests {
     private WayfolkMobTacticsTests() {}
 
-    private static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
+    static FolkPlayer spawnAt(GameTestHelper helper, String name, BlockPos pos) {
         var server = helper.getLevel().getServer();
         // Keep natural random mob spawning off so only explicitly spawned test mobs enter arenas.
         server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -102,7 +101,7 @@ public final class WayfolkMobTacticsTests {
         return folk;
     }
 
-    private static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
+    static void flatFloor(GameTestHelper helper, BlockPos origin, int width, int depth) {
         var level = helper.getLevel();
         for (int dx = -3; dx <= width + 2; dx++) {
             for (int dz = -3; dz <= depth + 2; dz++) {
@@ -971,95 +970,6 @@ public final class WayfolkMobTacticsTests {
         });
     }
 
-    /**
-     * Wave 3: Night Phantom attacks an outdoor melee bot next to a roofed overhang shelter;
-     * verifies the bot ducks under solid overhead cover (or defeats the Phantom cleanly) and survives.
-     */
-    @GameTest(template = "empty16", batch = "mob_phantom_cover", timeoutTicks = 280)
-    public static void phantomOverheadCoverOrDefeat(GameTestHelper helper) {
-        var level = helper.getLevel();
-        var server = level.getServer();
-        Difficulty prevDiff = server.getWorldData().getDifficulty();
-        long prevTime = level.getDayTime();
-        server.setDifficulty(Difficulty.NORMAL, true);
-        level.setDayTime(15000L);
-        level.updateSkyBrightness();
-
-        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
-        flatFloor(helper, origin, 14, 14);
-        // Clear tall sky air above the outdoor side so Phantom swoops cleanly, and build a solid roofed porch on the west side.
-        for (int dx = 0; dx <= 13; dx++) {
-            for (int dz = 0; dz <= 13; dz++) {
-                for (int dy = 6; dy <= 12; dy++) {
-                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
-                }
-            }
-        }
-        for (int dx = 2; dx <= 5; dx++) {
-            for (int dz = 5; dz <= 8; dz++) {
-                level.setBlock(origin.offset(dx, 3, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
-            }
-        }
-        for (int dy = 0; dy <= 2; dy++) {
-            level.setBlock(origin.offset(2, dy, 5), Blocks.OAK_LOG.defaultBlockState(), 3);
-            level.setBlock(origin.offset(5, dy, 8), Blocks.OAK_LOG.defaultBlockState(), 3);
-        }
-
-        String name = "PhantomFolk";
-        FolkPlayer folk = spawnAt(helper, name, origin.offset(9, 0, 7));
-        if (folk == null) {
-            server.setDifficulty(prevDiff, true);
-            level.setDayTime(prevTime);
-            return;
-        }
-        folk.getInventory().add(new ItemStack(Items.IRON_SWORD, 1));
-        folk.getInventory().add(new ItemStack(Items.IRON_CHESTPLATE, 1));
-        folk.getInventory().add(new ItemStack(Items.SHIELD, 1));
-
-        Phantom phantom = EntityType.PHANTOM.create(level);
-        if (phantom == null) {
-            Folks.despawn(server, name);
-            server.setDifficulty(prevDiff, true);
-            level.setDayTime(prevTime);
-            helper.fail("could not spawn phantom");
-            return;
-        }
-        phantom.setPersistenceRequired();
-        phantom.moveTo(origin.getX() + 9.5, origin.getY() + 6.5, origin.getZ() + 7.5, 0f, 0f);
-        phantom.setTarget(folk);
-        level.addFreshEntity(phantom);
-
-        helper.runAfterDelay(5, () -> {
-            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.defend()");
-        });
-
-        final boolean[] sawUnderRoof = {false};
-        helper.onEachTick(() -> {
-            BlockPos bp = folk.blockPosition();
-            for (int up = 2; up <= 5; up++) {
-                if (!level.getBlockState(bp.above(up)).getCollisionShape(level, bp.above(up)).isEmpty()) {
-                    sawUnderRoof[0] = true;
-                    break;
-                }
-            }
-        });
-
-        helper.runAfterDelay(210, () -> {
-            boolean alive = folk.isAlive();
-            boolean phantomHandled = !phantom.isAlive() || sawUnderRoof[0];
-            Folks.despawn(server, name);
-            if (phantom.isAlive()) phantom.discard();
-            server.setDifficulty(prevDiff, true);
-            level.setDayTime(prevTime);
-            level.updateSkyBrightness();
-            if (!alive || !phantomHandled) {
-                helper.fail("phantom cover/defense failed: alive=" + alive
-                    + " sawUnderRoof=" + sawUnderRoof[0] + " phantomAlive=" + phantom.isAlive());
-                return;
-            }
-            helper.succeed();
-        });
-    }
 
     /**
      * Wave 3: Live Trident-wielding Drowned in a shallow water pool vs armed + shielded bot;

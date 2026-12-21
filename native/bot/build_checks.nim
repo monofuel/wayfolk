@@ -65,6 +65,30 @@ proc world(task: BotTask, cell: BlueprintCell): BlockPos =
   ## Convert the rotated design to absolute coordinates.
   (task.origin.x+cell.dx, task.origin.y+cell.dy, task.origin.z+cell.dz)
 
+proc unsupportedTorch*(task: BotTask, cells: openArray[BlueprintCell]): Option[BlockPos] =
+  ## Reject a floating light in an authored plan before placing its shell.
+  var planned: Table[BlockPos, string]
+  for cell in cells: planned[task.world(cell)] = cell.item
+  for cell in cells:
+    if cell.item != "torch": continue
+    let p = task.world(cell)
+    var supported = false
+    for (dx, dy, dz) in [(0,-1,0),(-1,0,0),(1,0,0),(0,0,-1),(0,0,1)]:
+      let support: BlockPos = (p.x + dx, p.y + dy, p.z + dz)
+      let name = planned.getOrDefault(support, task.siteBlocks.getOrDefault(support))
+      if not isReplaceable(name) and name notin ["water", "lava", "torch", "wall_torch"]:
+        supported = true
+        break
+    if not supported: return some(p)
+
+proc requireTorchSupport*(task: var BotTask, cells: openArray[BlueprintCell]) =
+  ## Authored lights are part of the verified design, including resumed shells.
+  if not task.buildAdditive: return
+  let unsupported = task.unsupportedTorch(cells)
+  if unsupported.isSome:
+    let p = unsupported.get()
+    task.stopBuild(&"Torch at {p.x},{p.y},{p.z} needs a block underneath or a wall beside it.")
+
 proc matchesBuildCell*(cell: BlueprintCell, actual: string): bool =
   ## Grass spreading on a buried dirt footing preserves its support role.
   actual == cell.item or (cell.item == "torch" and actual == "wall_torch") or
@@ -354,6 +378,8 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     task.visualBefore = captureBuildVolume(task.siteBlocks, task.origin,
       task.blueprint.width, task.blueprint.height, task.blueprint.depth, task.buildFacing, view.tick)
   task.visualAfter = captureMatchingVolume(task.visualBefore, task.siteBlocks, view.tick)
+  task.requireTorchSupport(task.buildPlan)
+  if task.finished: return
   if task.buildingKind == "fishing_pier" and not task.restoring and
       not task.siteBlocks.fishingShore(task.origin,task.buildFacing):
     task.stopBuild("No safe bank with open casting water at this pier.")
@@ -414,7 +440,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     needByItem[cell.item] = needByItem.getOrDefault(cell.item) + 1
     if view.countCarried(cell.item) >= needByItem[cell.item]:
       repairs.add cell
-    elif cell.item != "torch" and shortItem.len == 0:
+    elif (task.buildAdditive or cell.item != "torch") and shortItem.len == 0:
       shortItem = cell.item
       shortPos = p
   if shortItem.len > 0:

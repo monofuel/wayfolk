@@ -253,7 +253,8 @@ block resumedAdditiveSupplies:
   doAssert ready.blueprint.cells == @[missing]
   var obstructed = resumed
   obstructed.handleBuildReply(actor, "region", snapshot & ";-35,64,-354,chest")
-  doAssert obstructed.finished and "Existing chest" in obstructed.message
+  doAssert obstructed.finished and "Existing chest at -35,64,-354" in obstructed.message
+  doAssert "requests cobblestone" in obstructed.message and "use '.' over existing blocks" in obstructed.message
 
 block authoredFooting:
   let actor = ActorView(inventory: @[InvItem(item: "cobblestone", count: 4)])
@@ -274,7 +275,8 @@ block outdoorFixtureApproach:
   let cells = @[BlueprintCell(item: "cobblestone"), BlueprintCell(dy: 1, item: "oak_fence"),
     BlueprintCell(dy: 2, item: "torch")]
   let actor = ActorView(onGround: true, x: 3.5, y: 64, z: 1.5,
-    inventory: @[InvItem(item: "cobblestone", count: 3), InvItem(item: "oak_fence", count: 1)])
+    inventory: @[InvItem(item: "cobblestone", count: 3), InvItem(item: "oak_fence", count: 1),
+      InvItem(item: "torch", count: 1)])
   var t = BotTask(kind: tkBuild, buildingKind: "ascii:lamp_post",
     buildPhase: bsSurveySite, buildAdditive: true, origin: (1, 64, 1),
     blueprint: Blueprint(width: 1, height: 3, depth: 1, cells: cells))
@@ -287,6 +289,23 @@ block outdoorFixtureApproach:
   doAssert not t.finished and t.nav.targetX == 1.5 and t.nav.targetZ == 1.5
   t.stepEntry(actor, input, q)
   doAssert t.finished and t.ok, t.message
+
+block authoredTorchMustHaveSupport:
+  let light = BlueprintCell(dx: 2, dy: 1, dz: 2, item: "torch")
+  let post = BlueprintCell(dx: 2, dz: 2, item: "amethyst_block")
+  let site = "3,64,-341,grass_block"
+  let actor = ActorView(inventory: @[InvItem(item: "amethyst_block", count: 1),
+    InvItem(item: "torch", count: 1)])
+  let plan = BotTask(kind: tkBuild, buildingKind: "ascii:crystal_herb_garden",
+    buildPhase: bsSurveySite, buildAdditive: true, origin: (1, 65, -343),
+    blueprint: Blueprint(width: 5, height: 4, depth: 5, cells: @[light]))
+  var floating = plan
+  floating.handleBuildReply(actor, "region", site)
+  doAssert floating.finished and "Torch at 3,66,-341 needs a block" in floating.message
+  var grounded = plan
+  grounded.blueprint.cells.add post
+  grounded.handleBuildReply(actor, "region", site)
+  doAssert not grounded.finished and grounded.buildPhase == bsPlaceWalk
 
 block authoredOpeningNextToPortal:
   let design = parseAsciiBlueprint("snow_shelter", {'C': "cobblestone", 'S': "spruce_planks"}.toTable,
