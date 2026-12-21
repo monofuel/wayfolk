@@ -915,6 +915,7 @@ end
 local function isSiteBlockReason(msg)
   local low = tostring(msg or ""):lower()
   return low:find("flat, clear spot", 1, true) ~= nil
+    or low:find("solid footing", 1, true) ~= nil
     or low:find("couldn't reach", 1, true) ~= nil
     or low:find("occupied", 1, true) ~= nil
     or low:find("blocked", 1, true) ~= nil
@@ -1216,8 +1217,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
     end
     pruneBlockedBuildSites(cfg)
     if args.x and args.y and args.z then
-      local siteKey = string.format("%d,%d,%d", math.floor(args.x), math.floor(args.y), math.floor(args.z))
+      local x, y, z = math.floor(args.x), math.floor(args.y), math.floor(args.z)
+      local siteKey = string.format("%d,%d,%d", x, y, z)
       local blocked = cfg.blockedBuildSites[siteKey]
+        or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y-1, z)]
+        or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y+1, z)]
       if blocked and tick < blocked.untilTick then
         local msg = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot.",
           blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))

@@ -289,7 +289,8 @@ proc stepCloseOpenedDoor(view: ActorView, nav: var NavState, input: var ActorInp
           vz0 = door.startZ - doorCz
           vx1 = view.x - doorCx
           vz1 = view.z - doorCz
-        let clear = if door.woodenDoor: max(abs(vx1), abs(vz1)) >= 0.80
+        let clear = if door.woodenDoor:
+            max(abs(vx1), abs(vz1)) >= (if door.gateBlock.len > 0: 0.90 else: 0.80)
           else: dDoor >= DoorCloseMinDist
         let crossed = vx0 * vx1 + vz0 * vz1
         let threshold = if door.gateBlock.len > 0: -0.45 * hypot(vx0,vz0) else: -0.5
@@ -400,7 +401,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       let threshold = if gate: -0.45 * hypot(door.startX-cx,door.startZ-cz) else: -0.5
       if (door.startX-cx)*dx + (door.startZ-cz)*dz < threshold and
           max(abs(dx),abs(dz)) >= 0.9 and
-          max(abs(view.x-cx),abs(view.z-cz)) < 0.80:
+          max(abs(view.x-cx),abs(view.z-cz)) < (if gate: 0.90 else: 0.80):
         crossing = true
     if not crossing: return true
 

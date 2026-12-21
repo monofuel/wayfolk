@@ -12,6 +12,9 @@ block rotatedGateLane:
     (3,70,4): "grass_block"
   }.toTable
   doAssert layout.gateLane(p) == ("west",(3,71,4))
+  layout[(5,70,4)] = "grass_block"
+  layout[(5,71,4)] = "torch"
+  doAssert layout.gateLane(p, some((6,71,4))) == ("west",(5,71,4))
   layout[(3,71,4)] = "spruce_fence"
   layout[(5,71,4)] = "spruce_fence"
   doAssert layout.gateLane(p).facing == ""

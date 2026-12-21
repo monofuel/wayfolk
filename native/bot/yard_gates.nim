@@ -1,12 +1,13 @@
 ## Audit closed gates and replace an observed outlier using survival controls.
 
 import
-  std/[json, options, strformat, strutils, tables],
+  std/[json, math, options, strformat, strutils, tables],
   ./[exact_mine, nav, types, yard]
 
 const GatePhases* = {rdGateScan..rdGateClosedRead}
 
-proc gateLane*(cells: Table[BlockPos,string], p: BlockPos): tuple[facing: string, stand: BlockPos] =
+proc gateLane*(cells: Table[BlockPos,string], p: BlockPos,
+    actor = none(BlockPos)): tuple[facing: string, stand: BlockPos] =
   ## Require an unambiguous fence line, a solid sill and a clear work position.
   template support(x,z: int): bool =
     (let b = cells.getOrDefault((x,p.y-1,z)); ground(b) or b == "dirt_path" or
@@ -19,7 +20,9 @@ proc gateLane*(cells: Table[BlockPos,string], p: BlockPos): tuple[facing: string
   let alongX = fence(p.x-1,p.z) and fence(p.x+1,p.z)
   let alongZ = fence(p.x,p.z-1) and fence(p.x,p.z+1)
   if alongX == alongZ: return
-  for side in [-1,1]:
+  let preferred = if actor.isSome and
+    (if alongZ: actor.get().x > p.x else: actor.get().z > p.z): 1 else: -1
+  for side in [preferred,-preferred]:
     let
       x = p.x + (if alongZ: side else: 0)
       z = p.z + (if alongX: side else: 0)
@@ -85,7 +88,8 @@ proc gateReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         cells[(parseInt(f[0]),parseInt(f[1]),parseInt(f[2]))] = f[3]
     except ValueError:
       cells.clear()
-    let lane = gateLane(cells, p)
+    let feet: BlockPos = (floor(view.x).int,floor(view.y).int,floor(view.z).int)
+    let lane = gateLane(cells, p, some(feet))
     if lane.facing == "":
       task.nextGate()
       return
@@ -110,7 +114,15 @@ proc gateReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       return
     task.mineFace = if needsClosing: "" else: facing
     let stand = task.roadStart
-    task.nav = initNav(stand.x.float64+0.5,stand.y.float64,stand.z.float64+0.5,0.65)
+    if needsClosing:
+      # Settle clear of the gate's occupied-block check without crossing the
+      # open leaf just to reach a predetermined side.
+      task.nav = initNav(stand.x.float+0.5+(stand.x-p.x).float*0.25,stand.y.float,
+        stand.z.float+0.5+(stand.z-p.z).float*0.25)
+      task.nav.radius = 0.22
+      task.nav.arrivalY = 0.7
+    else:
+      task.nav = initNav(stand.x.float+0.5,stand.y.float,stand.z.float+0.5,0.65)
     task.roadPhase = rdGateApproach
   of rdGateConfirm:
     if task.mineFace == "":
@@ -167,6 +179,7 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
     p = task.targetPos
     stand = task.roadStart
     nearby = dist3(view.x,view.y+EyeHeight,view.z,p.x.float64+0.5,p.y.float64+0.5,p.z.float64+0.5) < 4.0
+    clearOfGate = max(abs(view.x-p.x.float-0.5),abs(view.z-p.z.float-0.5)) >= 0.9
   case task.roadPhase
   of rdGateScan:
     let c = task.roadCenter
@@ -177,7 +190,7 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
     query = some(BotQueryReq(kind:"region",payload: &"{p.x-1},{p.y-1},{p.z-1},{p.x+1},{p.y+1},{p.z+1}"))
   of rdGateRead, rdGateConfirm, rdGateVerify, rdGateClosedRead: query = some(task.inspectTarget())
   of rdGateApproach:
-    if stepNav(view,task.nav,input,query) and nearby:
+    if stepNav(view,task.nav,input,query) and nearby and (task.mineFace != "" or (clearOfGate and view.onGround)):
       for player in view.players:
         if dist2(player.x,player.z,p.x.float64+0.5,p.z.float64+0.5) < 5.0:
           task.endGate(&"A player is using the gateway at {p}.")
@@ -187,7 +200,8 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
       if task.mineFace == "": task.deferGateClose()
       else: task.nextGate()
   of rdGateClose:
-    if not nearby or view.playerAtGate(p) or view.hasAdjacentPressurePlate(p) or task.chopTicks >= 20:
+    if not nearby or not clearOfGate or view.playerAtGate(p) or
+        view.hasAdjacentPressurePlate(p) or task.chopTicks >= 20:
       task.deferGateClose()
     elif view.aimToCloseGate(p, task.targetItem, task.chopTicks, input):
       query = some(BotQueryReq(kind:"interact",payload:closeGateRequest(p,task.targetItem)))
