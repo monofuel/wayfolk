@@ -4,6 +4,7 @@ import
   std/[json, locks, monotimes, options, strutils, tables],
   jsony,
   ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
+  ../observations/block_map,
   ../folks as conversation,
   ./[actors, game_view, logging, world_queries]
 
@@ -172,10 +173,15 @@ proc luaPilotGoal(L: PState): cint {.cdecl.} =
       not validKey or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
       goal.len notin 1..1000 or context.len > 16384 or L.kind(4) != TTABLE:
     return 1
-  let actions = L.readOfferedActions(4)
+  var actions = L.readOfferedActions(4)
+  var observed = context
+  if key.startsWith("agent:idle:"):
+    let localMap = cur.snapshotBlockMap(BlockMapArguments())
+    if localMap.walk_targets.len == 0: actions.descriptions.del("walk_to")
+    observed.add "\nCurrent local block map and exact walk targets:\n" & toJson(localMap)
   if toJson(actions.descriptions).len > 16_384: return 1
   try:
-    conversation.reply(cur.name, context, goal, includeStatus = false, actor = actor,
+    conversation.reply(cur.name, observed, goal, includeStatus = false, actor = actor,
       displayName = cur.memory{"display_name"}.getStr, storageKey = key,
       agentActions = actions, captureAction = true, actionSlots = 8)
   except CatchableError:

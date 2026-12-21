@@ -54,6 +54,7 @@ block spatialObservation:
   doAssert "X=-9..-7 right (+east), Z=-3..-1 down (+south), Y=67..69" in scan.map
   doAssert "Y=68\n?..\n?A.\n?..\nY=67\nBBB" in scan.map
   doAssert "A water, B stone" in scan.map
+  doAssert (-7, 68, -2) in scan.walk_targets and (-9, 68, -2) notin scan.walk_targets
 
 block additivePlotBetweenWalls:
   let parsed = parseAsciiBlueprint("shelter", {'S': "cobblestone"}.toTable, @["SSS\nS.S\nSSS"])

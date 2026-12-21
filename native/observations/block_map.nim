@@ -13,6 +13,7 @@ type
     bot*: BlockPos
     observed_at_tick*: int64
     map*: string
+    walk_targets*: seq[BlockPos]
 
 const
   BlockMapTool* = "inspect_block_map"
@@ -58,3 +59,17 @@ proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
   result.map.add "Legend: . air, ? unknown, + other observed block"
   for name, symbol in legend:
     result.map.add &", {symbol} {name}"
+  # Exact coordinates for moving the local survey in any open direction.
+  for (dx, dz) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]:
+    block direction:
+      for distance in countdown(MapRadius, 1):
+        let x = bot.x + distance * dx
+        let z = bot.z + distance * dz
+        if x notin xMin..xMax or z notin zMin..zMax: continue
+        for y in [bot.y, bot.y + 1, bot.y - 1]:
+          if y - 1 < yMin or y + 1 > yMax: continue
+          let floor = blockAt((x, y - 1, z))
+          if floor notin ["", "air", "cave_air", "void_air", "water", "lava"] and
+              blockAt((x, y, z)) == "air" and blockAt((x, y + 1, z)) == "air":
+            result.walk_targets.add (x, y, z)
+            break direction

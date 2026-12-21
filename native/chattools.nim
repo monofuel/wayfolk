@@ -40,7 +40,7 @@ proc referenceDefinition*(): FunctionTool =
 proc blockMapDefinition*(): FunctionTool =
   ## Offer the board inside the actor's ordinary cached perception.
   functionTool(BlockMapTool,
-    "Read stacked ASCII Y levels in your 9x5x9 local view. Optional center x,y,z defaults to your feet. Cells outside the view are unknown.",
+    "Read stacked ASCII Y levels in your 9x5x9 local view. Optional center x,y,z defaults to your feet. Cells outside the view are unknown. To move the survey, pick x,y,z from walk_targets; the pathfinder checks reachability.",
     [("x", integerArgument(-30_000_000, 30_000_000)),
      ("y", integerArgument(-64, 320)),
      ("z", integerArgument(-30_000_000, 30_000_000)),

@@ -276,11 +276,11 @@ local IDLE_ACTIONS = {
   craft_item = "Craft useful supplies when ingredients exist and stock is low. Set name to an exact Minecraft output item ID (for example torch, copper_block, or oak_planks — never bare 'planks') and count to the quantity. Leave storage to base_upkeep.",
   stockpile_resources = "Proactively push survival tech progression: smelts raw iron, mines iron (until iron kit + 16 ingots), then mines diamonds (target 16+ for diamond pickaxe, sword, and armor), or mines coal/chops wood when low. Optional name ('diamond', 'iron', 'coal', 'wood').",
   build_building = "Expand the base with a real survival structure on clear ground: stone_storage_hall, watchtower, large_house, pasture, enchanting_building, or nether_portal. Set building to the kind.",
-  build_design = "Build an original addition on a surveyed clear plot. Choose a unique name, palette and bottom-up layers. Give it a purpose, a safe entrance if enclosed, and lighting. The builder gathers or crafts available supplies and checks the resulting blocks.",
+  build_design = "Build an original addition. Choose a name, palette and bottom-up layers. The builder selects a clear plot near you and gathers available supplies. Include usable access and lighting. When a supply is unavailable, revise the palette using actual stock.",
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
-  walk_to = "Walk to a supported cell at x,y,z shown in your local block map (within 4 horizontally). Feet and head need open air; use several observed steps to reach a distant place.",
+  walk_to = "Move the local survey toward a clearing or landmark. Use a foot coordinate from inspect_block_map's walk_targets.",
   rest = "Pause quietly when no useful safe work remains."
 }
 

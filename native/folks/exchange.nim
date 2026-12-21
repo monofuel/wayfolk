@@ -1,7 +1,7 @@
 ## Run the shared tool-calling conversation loop against the configured model.
 
 import
-  std/[json, monotimes, options, os, sequtils, strutils, tables],
+  std/[json, monotimes, options, os, sequtils, strutils, tables, times],
   jsony, openai_leap, openai_leap/tokenstreams,
   ../[chattools, game_actions, memories, memory_tool_wire, minecraftfacts, modelconfig, modelwire],
   ../observations/[actor_status, outcomes],
@@ -16,6 +16,7 @@ const
   MaxReplyLen = 256
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
+  IdleDecisionSeconds = 18
   MaxToolRounds = 6
   MaxToolCalls = 8
   MaxToolFormatRetries = 2
@@ -210,7 +211,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     else: MaxReplyTokens * 2
   let body = CreateResponseReq(
     model: cfg.model,
-    max_output_tokens: some(cfg.model.outputTokens(outputBudget)),
+    max_output_tokens: some(if idle: min(outputBudget, cfg.model.outputTokens(outputBudget))
+      else: cfg.model.outputTokens(outputBudget)),
     stream: some(true),
     temperature: some(llmTemperature()),
     top_p: some(llmTopP()),
@@ -219,7 +221,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Plan and carry out a useful, visible settlement improvement. Use inspect_block_map to survey terrain. Call game_action with the skill name in its action field. build_design adds a new structure on a clear plot. For an enclosed building, draw its floor, walls, entrance, lighting and roof in the layers. Check previous results and adapt to setbacks. Preserve existing work and use exact Minecraft IDs."
+      "Choose one useful step for the settlement. The current local map is already provided. Call game_action with the skill name in its action field. For walk_to, copy one of the provided foot coordinates. For an enclosed design, draw its floor, walls, entrance, lighting and roof. Adapt to setbacks and preserve existing work."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -263,7 +265,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var selfObservation: ActorStatus
 
   var selfOutputIndex= -1
-  let rounds = if idle: 3 else: MaxToolRounds
+  let deadline = getMonoTime() + initDuration(seconds = IdleDecisionSeconds)
+  let rounds = if idle: 2 else: MaxToolRounds
   for round in 0..<rounds:
     if idle and round == rounds - 1:
       body.tools = some(tools.filterIt(it.name == "game_action"))
@@ -288,7 +291,11 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             flushSpeechClauses(roundStreamBuf, roundStreamed, onSpeechChunk)
         else:
           nil
-      let reply = api.streamResponse(body, cfg.timeout, onDelta)
+      let remaining = (deadline - getMonoTime()).inMilliseconds
+      if idle and remaining <= 0:
+        raise newException(ValueError, "idle decision expired before an action was selected")
+      let timeout = if idle: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
+      let reply = api.streamResponse(body, timeout, onDelta)
       output = reply.output
       let response = reply.wire
       rawResponse=response.body
