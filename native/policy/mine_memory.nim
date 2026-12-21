@@ -1,8 +1,8 @@
 ## Carry observed mine access between jobs in the companion's existing world memory.
 
 import
-  std/[json, math, options, strutils],
-  ../bot/[mine_routes, types],
+  std/[json, math, options, strutils, tables],
+  ../bot/[build_plots, mine_routes, types],
   ./[actors, memory_store]
 
 const BuildingDepth = 10
@@ -131,19 +131,30 @@ proc observedBuildings*(folk: Folk): seq[BlockPos] =
     result.add (x + w - 1, y, z + d - 1)
     result.add (x + w div 2, y, z + d div 2)
 
+proc settlementPlots*(folk: Folk): seq[BaseHull] =
+  ## Include recorded overworld footprints from this settlement's companions.
+  if folk.lastView.nonOverworld: return
+  result = completedFootprints(folk.memory)
+  for other in folkByName.values:
+    if other == folk or other.memory{"__remote"}.getBool(): continue
+    for plot in completedFootprints(other.memory):
+      if plot notin result: result.add plot
+
 proc saveBuildingFootprint*(folk: Folk, kind: string, origin: BlockPos, width, depth: int) =
   ## Persist verified completed building footprints in shared basePlan (#91) and extend exact hull.
   if folk.memory.isNil or folk.memory.kind != JObject or kind.len == 0: return
-  if kind in ["fortress_wall", "perimeter_wall"] or kind.startsWith("ascii:"): return
+  if kind in ["fortress_wall", "perimeter_wall"]: return
   let w = max(1, width)
   let d = max(1, depth)
   let candidate = folk.memory.copy()
   if not candidate.hasKey("basePlan"): candidate["basePlan"] = newJObject()
   if candidate["basePlan"].kind != JObject: return
   let plan = candidate["basePlan"]
-  if not plan.hasKey("buildings") or plan["buildings"].kind != JArray:
-    plan["buildings"] = newJArray()
-  var arr = plan["buildings"]
+  let original = kind.startsWith("ascii:")
+  let key = if original: "originalPlots" else: "buildings"
+  if not plan.hasKey(key) or plan[key].kind != JArray:
+    plan[key] = newJArray()
+  var arr = plan[key]
   for entry in arr:
     if entry.kind == JObject and entry{"kind"}.getStr() == kind and
         entry{"x"}.getInt(low(int)) == origin.x and
@@ -151,10 +162,10 @@ proc saveBuildingFootprint*(folk: Folk, kind: string, origin: BlockPos, width, d
         entry{"z"}.getInt(low(int)) == origin.z:
       return
   arr.add %*{"kind": kind, "x": origin.x, "y": origin.y, "z": origin.z, "w": w, "d": d}
-  while arr.len > 32:
+  while not original and arr.len > 32:
     arr.elems.delete(0)
   let curExact = folk.observedExactHull()
-  if curExact.isSome:
+  if curExact.isSome and not original:
     var ex = curExact.get()
     ex.minX = min(ex.minX, origin.x)
     ex.maxX = max(ex.maxX, origin.x + w - 1)
@@ -178,6 +189,8 @@ proc loadMinePlan*(folk: Folk) =
   if folk.task.kind == tkBuild and not folk.lastView.nonOverworld:
     if folk.task.mineHull.isNone:
       folk.task.mineHull = folk.observedExactHull()
+    if folk.task.buildAdditive and folk.task.buildPhase in {bsPickSite, bsCheckSiteReach, bsSurveySite}:
+      folk.task.completedPlots = folk.settlementPlots()
     return
   if folk.task.kind notin {tkMineResource, tkEscapePit, tkUndergroundEscape} or folk.lastView.nonOverworld or folk.task.minePlanLoaded: return
   folk.task.minePlanLoaded = true

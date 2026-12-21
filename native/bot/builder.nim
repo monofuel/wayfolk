@@ -435,6 +435,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsCheckSiteReach:
+    task.protectCompletedPlot()
+    if task.finished: return
     if task.buildAdditive and task.blueprint.outdoorFixture():
       let o = task.origin
       let tx = o.x.float + task.blueprint.width.float / 2

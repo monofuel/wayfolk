@@ -33,6 +33,7 @@ type
       mapRegionOk: bool
       mapRegionError: string
       mapBlocks: Table[BlockPos, string]
+      mapPlots: seq[BaseHull]
 
 proc selectItem(name: string): ObservationQuery =
   ## Build an item-targeted observation query.
@@ -67,7 +68,8 @@ proc storageItem(arguments: StorageReadArguments): string =
   if result.len > 128 or (result.len > 0 and not result.allCharsInSet({'a'..'z', '0'..'9', '_'})):
     raise newException(ValueError, "item must be an exact Minecraft item identifier")
 
-proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSnapshot, tick: int64): Observation =
+proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSnapshot, tick: int64,
+    plots: seq[BaseHull] = @[]): Observation =
   ## Plan a read using the current snapshot and ordinary Minecraft queries.
   case request.read.kind
   of readStockTool:
@@ -115,7 +117,8 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
         x2: bounds.xMax, y2: bounds.yMax, z2: bounds.zMax
       ))],
       mapArgs: request.read.blocks,
-      mapBot: bot
+      mapBot: bot,
+      mapPlots: plots
     )
 
 proc queryKind*(observation: Observation): string =
@@ -206,9 +209,10 @@ proc completeObservation*(observation: Observation, tick: int64): ReadOutcome =
         else: "requested block cube is unavailable or extends into unloaded chunks"
       return failedRead(detail)
     let blocks = observation.mapBlocks
+    let plots = observation.mapPlots
     ReadOutcome(kind: readBlockMap, blocks: renderBlockMap(
       observation.mapArgs, observation.mapBot, tick,
-      proc(pos: BlockPos): string = blocks.getOrDefault(pos, "air")
+      proc(pos: BlockPos): string = blocks.getOrDefault(pos, "air"), plots
     ))
 
 proc finishObservation*(observation: Observation, tick: int64): string =

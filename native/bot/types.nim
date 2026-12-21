@@ -225,6 +225,7 @@ type
     buildPhase*: BuildPhase
     buildHasExplicitOrigin*: bool
     buildAdditive*: bool
+    completedPlots*: seq[BaseHull]
     buildAnchorPlayer*: string
     buildAnchorPos*, buildHome*: Option[BlockPos]
     buildFacing*: int

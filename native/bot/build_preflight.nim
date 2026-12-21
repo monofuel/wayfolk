@@ -19,6 +19,8 @@ proc readSite*(reply: string, terrain: var Table[BlockPos,string]): bool =
 
 proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Recheck the proposed footprint, foundations, stock and entrance before placing blocks.
+  task.protectCompletedPlot()
+  if task.finished: return
   var existing: Table[BlockPos, string]
   if kind != "region" or not readSite(reply,existing):
     task.stopBuild("Site and support survey unavailable.")

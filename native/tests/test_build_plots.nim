@@ -1,0 +1,70 @@
+## Protect completed builds even where the surveyed layer looks clear.
+import
+  std/[json, options, strutils, tables],
+  bot/[build_plots, build_site, builder, types],
+  observations/[block_map],
+  policy/[actors, mine_memory]
+
+block readExactAndHistoricalFootprints:
+  let memory = %*{"basePlan": {"buildings": [
+    {"kind": "workshop", "x": 8, "y": 64, "z": 10, "w": 4, "d": 6}]},
+    "built_landmarks": [{"kind": "ascii:copper_well_shrine", "x": -37.0, "y": 64, "z": -348.0}]}
+  let folk = Folk(memory: memory)
+  doAssert folk.settlementPlots().len == 2
+  doAssert overlapsBuilding((-37, 66, -348), 3, 3, folk.settlementPlots())
+  doAssert overlapsBuilding((-27, 70, -338), 1, 1, folk.settlementPlots())
+  folk.saveBuildingFootprint("ascii:copper_well_shrine", (-37, 64, -348), 5, 3)
+  let plots = folk.settlementPlots()
+  doAssert plots.len == 2 and folk.memoryDirty
+  doAssert folk.memory{"basePlan", "buildings"}.len == 1
+  doAssert folk.observedBuildings().len == 3
+  doAssert overlapsBuilding((-32, 66, -345), 1, 1, plots)
+  doAssert not overlapsBuilding((-31, 66, -344), 1, 1, plots)
+  doAssert not overlapsBuilding((-27, 70, -338), 1, 1, plots)
+  folk.lastView.nonOverworld = true
+  doAssert folk.settlementPlots().len == 0
+
+block excludeProtectedLandFromMapAndBuilderSuggestions:
+  let area = footprint((-2, 62, -2), 5, 5)
+  let bot: BlockPos = (0, 64, 0)
+  let args = BlockMapArguments(radius: some(7), vertical: some(3))
+  let flat = proc(pos: BlockPos): string =
+    if pos.y == 63: "grass_block" else: "air"
+  let raw = renderBlockMap(args, bot, 10, flat)
+  doAssert raw.clear_plots[0].side == 11
+  doAssert overlapsBuilding(raw.clear_plots[0].origin, 11, 11, [area])
+  let guarded = renderBlockMap(args, bot, 10, flat, [area])
+  doAssert guarded.clear_plots.len > 0
+  for plot in guarded.clear_plots:
+    doAssert plot.side < 11
+    doAssert not overlapsBuilding(plot.origin, plot.side, plot.side, [area])
+
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:fixture", buildAdditive: true,
+    blueprint: Blueprint(width: 3, depth: 5, height: 1, cells: @[BlueprintCell(item: "oak_fence")]),
+    origin: bot, completedPlots: @[area])
+  for x in -15..15:
+    for z in -15..15:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  doAssert not overlapsBuilding(task.origin, task.blueprint.width, task.blueprint.depth, [area])
+
+block rejectBeforeTravelAndAtFinalPreflight:
+  let area = footprint((-37, 64, -348), 5, 3)
+  let view = ActorView(x: -37.5, y: 66, z: -347.5)
+  for phase in [bsCheckSiteReach, bsSurveySite]:
+    for x in [-37, -32, -31]:
+      var task = BotTask(kind: tkBuild, buildingKind: "ascii:carpenter", buildAdditive: true,
+        origin: (x, 66, -348), buildPhase: phase, completedPlots: @[area], deadlineTick: 100,
+        blueprint: Blueprint(width: 2, depth: 3, height: 1, cells: @[BlueprintCell(item: "oak_planks")]))
+      var query: Option[BotQueryReq]
+      var input: ActorInput
+      if phase == bsCheckSiteReach:
+        task.stepBuild(view, input, query, initTable[string, int32]())
+        doAssert query.isSome == (x == -31)
+        if query.isSome: doAssert query.get().kind == "path"
+      else:
+        task.handleBuildReply(view, "region", "error: chunk unavailable")
+      doAssert ("completed build" in task.message) == (x != -31)
+      if x != -31: doAssert task.finished and not task.ok

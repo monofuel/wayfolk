@@ -4,7 +4,7 @@ import
   std/[json, math, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../policy/[actor_safety, actors, mine_memory],
-  ./[blueprints, restoration, runner, types, upkeep]
+  ./[blueprints, build_plots, restoration, runner, types, upkeep]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
   ## Require an integer Minecraft coordinate and name the exact signature on mismatch.
@@ -211,6 +211,8 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
             z < bz - 24 or z > bz + 25 - blueprint.depth or
             y < max(-62, by - 12) or y > min(320 - blueprint.height, by + 12):
           raise newException(ValueError, "The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y. Walk closer and survey first.")
+        if overlapsBuilding((x, y, z), blueprint.width, blueprint.depth, cur.settlementPlots()):
+          raise newException(ValueError, "That footprint is too close to a completed build. Choose a clear plot with one block of clearance, or omit coordinates.")
         for direction in blueprint.authoredEntrances():
           facing = direction
           break

@@ -4,7 +4,7 @@
 
 import
   std/[options, strformat, strutils, tables],
-  ../bot/types
+  ../bot/[build_plots, types]
 
 type
   BlockMapArguments* = object
@@ -141,7 +141,7 @@ proc parseRegionBlocks*(encoded: string): tuple[ok: bool, error: string, blocks:
   (true, "", table)
 
 proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
-    blockAt: proc(pos: BlockPos): string): seq[BlockMapPlot] =
+    blockAt: proc(pos: BlockPos): string, buildings: openArray[BaseHull]): seq[BlockMapPlot] =
   ## Find examples of flat, dry, observed land with a full clear building volume.
   let (width, depth, height) = (bounds.xMax - bounds.xMin + 1, bounds.zMax - bounds.zMin + 1,
     bounds.yMax - bounds.yMin + 1)
@@ -165,6 +165,8 @@ proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
       for x in 0..width - side:
         for z in 0..depth - side:
           let mid = side div 2
+          let p: BlockPos = (bounds.xMin + x, bounds.yMin + y, bounds.zMin + z)
+          if overlapsBuilding(p, side, side, buildings): continue
           # At least one edge has a supported approach in the observed cube.
           if not ((x > 0 and headroom[y][x - 1][z + mid] >= 2) or
               (x + side < width and headroom[y][x + side][z + mid] >= 2) or
@@ -177,7 +179,6 @@ proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
                 layers = min(layers, headroom[y][u][v])
                 if layers < 4: break volume
           if layers < 4: continue
-          let p: BlockPos = (bounds.xMin + x, bounds.yMin + y, bounds.zMin + z)
           let distance = abs(p.x + mid - bot.x) + abs(p.z + mid - bot.z) + 3 * abs(p.y - bot.y)
           if distance < bestDistance or (distance == bestDistance and layers > best.layers):
             best = BlockMapPlot(origin: p, side: side, layers: layers)
@@ -185,7 +186,7 @@ proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
     if best.layers > 0: result.add best
 
 proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
-    blockAt: proc(pos: BlockPos): string): BlockMap =
+    blockAt: proc(pos: BlockPos): string, buildings: openArray[BaseHull] = []): BlockMap =
   ## Render aligned X/Z grids per Y level (top-down).
   ## Uses ? for unknown/unobserved cells, . for air, @ for bot in air, and preserves non-air blocks at bot's cell.
   let bounds = resolveBlockMapBounds(args, bot)
@@ -201,7 +202,7 @@ proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
   result = BlockMap(ok: true, bot: bot, observed_at_tick: tick,
     map: &"X={xMin}..{xMax} right (+east), Z={zMin}..{zMax} down (+south), Y={yMin}..{yMax}\n" &
       &"Bot=({bot.x},{bot.y},{bot.z}) in {botDesc}\n")
-  result.clear_plots = clearPlots(bounds, bot, blockAt)
+  result.clear_plots = clearPlots(bounds, bot, blockAt, buildings)
   var
     legend: OrderedTable[string, char]
     markedBotInAir = false

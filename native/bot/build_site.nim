@@ -2,7 +2,13 @@
 
 import
   std/[math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, demolition, types]
+  ./[blueprints, build_checks, build_plots, demolition, types]
+
+proc protectCompletedPlot*(task: var BotTask) =
+  ## Reject new authored plots before travel or placement; a resumed shell keeps its own site.
+  if task.buildAdditive and task.buildPlan.len == 0 and
+      overlapsBuilding(task.origin, task.blueprint.width, task.blueprint.depth, task.completedPlots):
+    task.stopBuild("That footprint is too close to a completed build. Survey a different plot with one clear block around it.")
 
 proc isCropOrFarmBlock*(blockName: string): bool =
   ## Farmland and planted crops that a new building must never overwrite.
@@ -152,6 +158,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
         w = if turn == 0: baseBp.width else: baseBp.depth
         d = if turn == 0: baseBp.depth else: baseBp.width
       for (ox,oz) in siteOrigins(ax,az,w,d):
+        if task.buildAdditive and overlapsBuilding((ox, ay, oz), w, d, task.completedPlots): continue
         var blocked = false
         var minGround = 99999
         var maxGround = -99999

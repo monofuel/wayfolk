@@ -360,7 +360,9 @@ proc localBlockAt*(folk: Folk, pos: BlockPos): string =
 proc snapshotBlockMap*(folk: Folk, args: BlockMapArguments): BlockMap =
   ## Read a bounded subset of the already-populated local grid without a world query.
   let bot = folk.botGridPos()
-  renderBlockMap(args, bot, tickNow, proc(pos: BlockPos): string = folk.localBlockAt(pos))
+  let plots = folk.settlementPlots()
+  renderBlockMap(args, bot, tickNow,
+    proc(pos: BlockPos): string = folk.localBlockAt(pos), plots)
 
 proc luaBlockMap(L: PState): cint {.cdecl.} =
   ## blocks.map([opts]) -> stacked Y-level ASCII map string from the local 9x5x9 snapshot.

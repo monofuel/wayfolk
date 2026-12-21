@@ -49,7 +49,8 @@ proc devInspect*(folkName, name, arguments: string): int =
     if bounds.fitsLocalSnapshot(bot):
       devResults[request.id] = ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks))
       return request.id
-  let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
+  let plots = if request.read.kind == readBlockMapTool: folk.settlementPlots() else: @[]
+  let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow, plots)
   if observation.queries.len == 0: devResults[request.id] = completeObservation(observation, tickNow)
   else: chatObservations.add observation
   request.id
@@ -103,7 +104,8 @@ proc processChatTools*() =
         if bounds.fitsLocalSnapshot(bot):
           observationReply(request, ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks)))
           continue
-      let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
+      let plots = if request.read.kind == readBlockMapTool: folk.settlementPlots() else: @[]
+      let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow, plots)
       if observation.queries.len == 0: observationReply(request, completeObservation(observation, tickNow))
       else: chatObservations.add observation
     except CatchableError as error:
