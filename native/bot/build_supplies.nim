@@ -2,7 +2,7 @@
 
 import
   std/[json, strformat, strutils, tables],
-  ./[blueprints, build_checks, nav, types]
+  ./[blueprints, build_checks, nav, supply_stash, types]
 
 proc buildFittingCraft*(view: ActorView, item: string): BotQueryReq =
   ## Ask the survival adapter to craft a fence or table only if the output fits.
@@ -18,6 +18,34 @@ proc buildFittingCraft*(view: ActorView, item: string): BotQueryReq =
   let recipe = "minecraft:" & item
   let payload = %*{"recipe": recipe, "output": recipe, "use": ingredients}
   BotQueryReq(kind: "craft", payload: $payload)
+
+proc buildSupplyReady*(task: var BotTask, view: ActorView, item: string, count: int): bool =
+  ## Make room without banking plan blocks, queued parts or construction reserves.
+  if view.supplyRoom(item) >= count: return true
+  var protected = @["stick", "crafting_table", "coal", "charcoal"]
+  if task.buildingKind != "remodel":
+    protected.add ["cobblestone", "dirt"] # Foundation and landing filler.
+  for cell in task.blueprint.cells: protected.add cell.item
+  for cell in task.buildPlan: protected.add cell.item
+  for w in task.withdrawQueue: protected.add w.item
+  for craft in task.craftQueue:
+    protected.add craft.item
+    if craft.item == "furnace": protected.add "cobblestone"
+    if craft.item == "stone_bricks": protected.add "stone"
+    if craft.item in ["bookshelf", "book", "paper", "enchanting_table"]:
+      protected.add ["leather", "sugar_cane", "paper", "book", "obsidian", "diamond"]
+  task.startSupplyStash(item, protected)
+
+proc buildBatchSize*(item: string): int =
+  ## Size the next ordinary builder recipe's output stack.
+  if item.endsWith("_slab"): 6
+  elif item.endsWith("_planks") or item.endsWith("_stairs") or
+      item in ["stick", "torch", "stone_bricks"]: 4
+  elif item.endsWith("_door") or item.endsWith("_fence") or item.endsWith("_sign") or
+      item in ["ladder", "paper"]: 3
+  elif item == "rail": 16
+  elif item == "powered_rail": 6
+  else: 1
 
 proc planSupplies*(task: var BotTask, view: ActorView) =
   ## Determine withdrawals from ordinary chests and crafting steps needed for the blueprint.

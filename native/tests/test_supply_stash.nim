@@ -1,0 +1,148 @@
+## Exercise the survival task state machines with a full carried inventory.
+import
+  std/[json, options, strutils, tables],
+  bot/[builder, crafting, types]
+
+const
+  Storage = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Stone & Soil"]},
+    {"x":0,"y":64,"z":0,"labels":[]},{"x":2,"y":64,"z":0,"labels":["Misc","Private"]}]}"""
+  Room = """{"ok":true,"block":"chest","containerSlots":27,"items":[]}"""
+
+proc fullPack(first, second: string): ActorView =
+  ## Leave one bankable stack alongside protected ingredients and equipment.
+  result = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true, nonOverworld: true)
+  for slot in 0..<36:
+    let item = case slot
+      of 0: first
+      of 1: second
+      of 2: "torch"
+      of 3: "iron_pickaxe"
+      of 4: "iron_chestplate"
+      of 5: "redstone_torch"
+      of 6: "diorite"
+      else: "bread"
+    let count = if slot in 0..1: 12 elif slot == 6: 16 else: 1
+    result.inventory.add InvItem(item: item, slot: slot, count: count)
+
+proc tick(task: var BotTask, view: ActorView, input: var ActorInput): Option[BotQueryReq] =
+  ## Run the task's usual step with only the recipes used by this fixture.
+  input = ActorInput()
+  let ids = {"stone_bricks": 12'i32}.toTable()
+  if task.kind == tkCraft: task.stepCrafting(view, input, result, ids)
+  else: task.stepBuild(view, input, result, ids)
+
+proc answer(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Deliver the mocked host's observation or survival action receipt.
+  if task.kind == tkCraft: task.handleCraftReply(view, kind, reply)
+  else: task.handleBuildReply(view, kind, reply)
+
+proc bankSurplus(task: var BotTask, view: var ActorView, input: var ActorInput) =
+  ## Confirm the storage search, independent approach and deposit receipt.
+  doAssert task.tick(view, input).isNone and not input.craft
+  doAssert task.tick(view, input).get().kind == "chestDestinations"
+  task.answer(view, "chestDestinations", Storage)
+  let inspect = task.tick(view, input).get()
+  doAssert inspect.kind == "inspect" and inspect.payload == "1,64,0"
+  task.answer(view, "inspect", Room)
+  doAssert task.tick(view, input).isNone
+  let deposit = task.tick(view, input).get()
+  doAssert deposit.kind == "interact"
+  let payload = parseJson(deposit.payload)
+  doAssert payload == %*{"action": "transfer", "direction": "deposit", "x": 1, "y": 64, "z": 0,
+    "item": "minecraft:diorite", "count": 16, "fromSlot": 6, "requirePlain": true}
+  view.inventory.delete(6)
+  task.answer(view, "interact", """{"ok":true,"moved":16}""")
+
+proc placeAndReview(task: var BotTask, view: ActorView, input: var ActorInput, item: string) =
+  ## Verify the real construction state machine emits placement and completes its readback.
+  let built = "0,64,2," & item
+  let ground = "0,63,2,stone"
+  doAssert task.tick(view, input).get().kind == "region"
+  task.answer(view, "region", ground)
+  doAssert task.buildPhase == bsPlaceWalk, task.message
+  doAssert task.tick(view, input).isNone
+  let placement = task.tick(view, input).get()
+  doAssert placement.kind == "interact" and parseJson(placement.payload){"item"}.getStr() == item
+  task.answer(view, "interact", $(%*{"ok": true, "block": item}))
+  doAssert task.tick(view, input).isNone
+  for tile in task.buildTiles:
+    doAssert task.tick(view, input).get().kind == "region"
+    let reply = if tile == (0, 64, 0): built
+                elif tile == (0, 48, 0): ground else: ""
+    task.answer(view, "region", reply)
+  doAssert task.buildPhase == bsExitBuilding or task.finished, task.message
+  if not task.finished:
+    let nav = task.nav
+    var endView = view
+    endView.x = nav.targetX
+    endView.y = nav.targetY
+    endView.z = nav.targetZ
+    discard task.tick(endView, input)
+  doAssert task.finished and task.ok and task.placedCount == 1, task.message
+
+block fullPackBuildWithdrawsAndCompletes:
+  var view = fullPack("stone", "oak_planks")
+  var input: ActorInput
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:quarry_waymarker", buildAdditive: true,
+    origin: (0, 64, 2), deadlineTick: 1000, buildPhase: bsWithdraw,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[BlueprintCell(item: "cobblestone")]),
+    withdrawQueue: @[((0, 64, 1), "cobblestone", 1)])
+  # Stone is plain surplus for this job, so carry a reserved foundation stack in its slot instead.
+  view.inventory[0].item = "dirt"
+  task.bankSurplus(view, input)
+  doAssert task.tick(view, input).isNone and task.buildPhase == bsWithdraw
+  let withdrawal = task.tick(view, input).get()
+  doAssert withdrawal.kind == "interact" and parseJson(withdrawal.payload){"direction"}.getStr() == "withdraw"
+  view.inventory.add InvItem(item: "cobblestone", slot: 6, count: 1)
+  task.answer(view, "interact", """{"ok":true,"moved":1}""")
+  task.placeAndReview(view, input, "cobblestone")
+
+block fullPackRemodelCraftsFittingAndCompletes:
+  var view = fullPack("oak_planks", "stick")
+  var input: ActorInput
+  var task = BotTask(kind: tkBuild, buildingKind: "remodel", woodPrefix: "oak", restoring: true,
+    origin: (0, 64, 2), deadlineTick: 1000, buildPhase: bsCraftMissing,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[BlueprintCell(item: "oak_fence")]),
+    craftQueue: @[("oak_fence", 1)], tablePos: some((0, 64, 1)))
+  task.bankSurplus(view, input)
+  doAssert task.buildPhase == bsWalkTable and task.tablePos == some((0, 64, 1))
+  view.x = 9.5
+  discard task.tick(view, input)
+  doAssert task.buildPhase == bsWalkTable and not input.craft
+  view.x = 0.5
+  doAssert task.tick(view, input).isNone and task.buildPhase == bsCraftMissing
+  let fitting = task.tick(view, input).get()
+  doAssert fitting.kind == "craft" and parseJson(fitting.payload){"output"}.getStr() == "minecraft:oak_fence"
+  view.inventory[0].count -= 4
+  view.inventory[1].count -= 2
+  view.inventory.add InvItem(item: "oak_fence", slot: 6, count: 3)
+  task.answer(view, "craft", """{"ok":true,"item":"minecraft:oak_fence","crafted":3}""")
+  doAssert task.tick(view, input).isNone and task.buildPhase == bsSurveySite
+  task.placeAndReview(view, input, "oak_fence")
+
+block fullPackCraftKeepsIngredientsAndCompletes:
+  var view = fullPack("stone", "oak_planks")
+  var input: ActorInput
+  var task = BotTask(kind: tkCraft, targetItem: "stone_bricks", woodPrefix: "oak", targetCount: 4,
+    deadlineTick: 1000, craftPhase: cfCraft, craftQueue: @[("stone_bricks", 1)], tablePos: some((0, 64, 1)))
+  task.bankSurplus(view, input)
+  doAssert view.countCarried("stone") == 12
+  doAssert task.tick(view, input).isNone and input.craft and input.craftItem == 12
+  view.inventory[0].count -= 4
+  view.inventory.add InvItem(item: "stone_bricks", slot: 6, count: 4)
+  doAssert task.tick(view, input).isNone and task.finished and task.ok
+
+block fullChestStopsWithoutTouchingOtherStorage:
+  var view = fullPack("stone", "oak_planks")
+  var input: ActorInput
+  var task = BotTask(kind: tkCraft, targetItem: "stone_bricks", woodPrefix: "oak", targetCount: 4,
+    deadlineTick: 1000, craftPhase: cfCraft, craftQueue: @[("stone_bricks", 1)], tablePos: some((0, 64, 1)))
+  discard task.tick(view, input)
+  doAssert task.tick(view, input).get().kind == "chestDestinations"
+  task.answer(view, "chestDestinations", Storage)
+  doAssert task.tick(view, input).get().payload == "1,64,0"
+  var filled = newJArray()
+  for slot in 0..<27: filled.add %*{"item": "gravel", "count": 64, "maxCount": 64}
+  task.answer(view, "inspect", $(%*{"ok": true, "block": "chest", "containerSlots": 27, "items": filled}))
+  doAssert task.finished and not task.ok and "labeled storage" in task.message
+  doAssert view.inventory.len == 36

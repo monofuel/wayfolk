@@ -52,33 +52,6 @@ type
     selectSlot*, swapFrom*, swapTo*: int8
     depositItem*, withdrawItem*, craftItem*: int32
 
-  PathPoint* = object
-    x*, y*, z*: float64
-    water*: bool
-
-  NavState* = object
-    targetX*, targetY*, targetZ*, radius*, arrivalY*: float64
-    waypoints*: seq[PathPoint]
-    waypointIdx*: int
-    repathAt*: int64
-    stuckTicks*: int
-    bestDist*: float64
-    noProgressTicks*: int
-    repathRetries*: int
-    lastTargetX*, lastTargetZ*: float64
-    lastX*, lastZ*: float64
-    waitingPath*: bool
-    completePath*, allowSurveyedDrop*: bool
-    failed*: bool
-    failReason*: string
-    openedDoors*: seq[OpenedDoor]
-    triggerTarget*: Option[RedstoneTrigger]
-    triggerAimIdx*, triggerTicks*: int
-    lastTriggerTick*: int64
-    escapeGate*: Option[BlockPos]
-    escapeGateBlock*: string
-    gateScanTick*: int64
-
   BlueprintCell* = object
     dx*, dy*, dz*: int
     item*: string
@@ -225,7 +198,6 @@ type
     buildPhase*: BuildPhase
     buildHasExplicitOrigin*: bool
     buildAdditive*: bool
-    completedPlots*: seq[BaseHull]
     buildAnchorPlayer*: string
     buildAnchorPos*, buildHome*: Option[BlockPos]
     buildFacing*: int
@@ -237,12 +209,15 @@ type
     remodelClearCells*: seq[BlockPos]
     blueprint*: Blueprint
     origin*: BlockPos
+    completedPlots*: seq[BaseHull]
     woodPrefix*: string
     buildFailedSources*: seq[BlockPos]
     buildFetchedBeforeGather*, buildTriedWood*, buildRecheckedSupplies*: bool
     chests*: seq[ChestInfo]
     withdrawQueue*: seq[tuple[pos: BlockPos, item: string, count: int]]
     craftQueue*: seq[tuple[item: string, count: int]]
+    supplyStash*: SupplyStash
+    supplyOffered*: int
     clearCells*: seq[BlockPos]
     clearIdx*: int
     placeIdx*: int

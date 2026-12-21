@@ -5,7 +5,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[blueprints, build_checks, build_preflight, build_site, build_supplies, demolition, job_store, nav, perimeter_wall, remodel, types]
+  ./[blueprints, build_checks, build_preflight, build_site, build_supplies, demolition, job_store, nav, perimeter_wall, remodel, supply_stash, types]
 
 export demolition, remodel
 
@@ -139,6 +139,9 @@ proc siteSurvey(task: BotTask, view: ActorView): BotQueryReq =
 
 proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active construction job.
+  if task.supplyStashActive():
+    task.handleSupplyStashReply(view, kind, reply)
+    return
   if kind == "path" and task.buildPhase notin {bsStreet, bsCheckSiteReach}:
     applyPathReply(task.nav, reply, view.tick)
     return
@@ -240,7 +243,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       let doc = (try: parseJson(reply) except CatchableError: newJObject())
       let moved = doc{"moved"}.getInt()
       let w = task.withdrawQueue[0]
-      if moved < min(64, w.count):
+      let offered = if task.supplyOffered > 0: task.supplyOffered else: min(64, w.count)
+      task.supplyOffered = 0
+      if moved < offered:
         if w.pos notin task.buildFailedSources: task.buildFailedSources.add w.pos
       elif w.count > moved:
         task.withdrawQueue[0].count -= moved
@@ -403,6 +408,9 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.stopBuild(&"Time limit reached after {task.placedCount} placements.")
     return
   if task.waitingQueryId != 0: return
+  if task.supplyStashActive():
+    task.stepSupplyStash(view, input, outQuery)
+    return
 
   case task.buildPhase
   of bsApproachAnchor:
@@ -555,11 +563,16 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.buildPhase = if task.craftQueue.len > 0: bsFindTable else: bsSurveySite
       return
     let w = task.withdrawQueue[0]
+    if not task.buildSupplyReady(view, w.item, 1):
+      task.buildPhase = bsWalkChest
+      task.nav = initNav(w.pos.x.float + 0.5, w.pos.y.float, w.pos.z.float + 0.5, 3.0)
+      return
+    task.supplyOffered = min(min(64, w.count), view.supplyRoom(w.item))
     aimAt(view, w.pos.x.float64 + 0.5, w.pos.y.float64 + 0.5, w.pos.z.float64 + 0.5, input)
     let req = %*{
       "action": "transfer", "direction": "withdraw",
       "x": w.pos.x, "y": w.pos.y, "z": w.pos.z,
-      "item": "minecraft:" & w.item, "count": min(64, w.count)
+      "item": "minecraft:" & w.item, "count": task.supplyOffered
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
@@ -596,10 +609,12 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       let reservedTables = materialCounts(task.blueprint).getOrDefault("crafting_table")
       if view.countCarried("crafting_table") <= reservedTables:
         if task.buildingKind == "remodel":
+          if not task.buildSupplyReady(view, "crafting_table", 1): return
           outQuery = some(buildFittingCraft(view, "crafting_table"))
           return
         let id = itemIds.getOrDefault("crafting_table", 0)
         if id > 0 and view.countCarried("*_planks") >= 4:
+          if not task.buildSupplyReady(view, "crafting_table", 1): return
           input.craft = true
           input.craftItem = id
           return
@@ -617,6 +632,12 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.tablePos = some(tp)
       let req = %*{"action": "placeBlock", "x": tp.x, "y": tp.y, "z": tp.z, "item": "crafting_table"}
       outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+      return
+    if not task.buildSupplyReady(view, step.item, buildBatchSize(step.item)):
+      if task.tablePos.isSome:
+        let tp = task.tablePos.get()
+        task.nav = initNav(tp.x.float + 0.5, tp.y.float, tp.z.float + 0.5, 3.0)
+        task.buildPhase = bsWalkTable
       return
     if task.buildingKind == "remodel" and
         (step.item == "crafting_table" or step.item.endsWith("_fence")):

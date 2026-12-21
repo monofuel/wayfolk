@@ -10,6 +10,7 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
   ## and snap any in-place interaction phase back to walking/re-checking its target without losing progress.
   task.waitingQueryId = 0
   task.waitingQueryKind = ""
+  task.supplyStash = SupplyStash()
   let ext = max(0'i64, elapsedTicks) + 240'i64
   if task.deadlineTick < int64.high - ext:
     task.deadlineTick += ext

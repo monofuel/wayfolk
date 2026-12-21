@@ -6,7 +6,7 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, storage_sites, types, upkeep]
+  ./[nav, storage_sites, supply_stash, types, upkeep]
 
 type
   RecipeSpec = object
@@ -397,8 +397,27 @@ proc placeCraftTarget(task: var BotTask, view: ActorView, item: string,
   outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
   true
 
+proc craftSupplyReady(task: var BotTask, view: ActorView, item: string, count: int): bool =
+  ## Keep ingredients for every remaining recipe, including intermediate crafts.
+  if view.supplyRoom(item) >= count: return true
+  var reserved = @[task.targetItem, "coal", "charcoal", "crafting_table"]
+  for w in task.withdrawQueue: reserved.add w.item
+  for step in task.craftQueue:
+    reserved.add step.item
+    let recipe = recipeFor(step.item, task.woodPrefix)
+    if recipe.isNone:
+      task.finished = true
+      task.ok = false
+      task.message = &"My pack is full and I can't identify which ingredients to keep for {step.item}."
+      return false
+    for ingredient in recipe.get().ingredients: reserved.add ingredient.item
+  task.startSupplyStash(item, reserved)
+
 proc handleCraftReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active crafting job.
+  if task.supplyStashActive():
+    task.handleSupplyStashReply(view, kind, reply)
+    return
   if kind == "path":
     applyPathReply(task.nav, reply, view.tick)
     return
@@ -437,6 +456,13 @@ proc handleCraftReply*(task: var BotTask, view: ActorView, kind, reply: string) 
 
   of cfWithdraw:
     if task.withdrawQueue.len > 0:
+      let doc = try: parseJson(reply) except JsonParsingError: newJObject()
+      let moved = doc{"moved"}.getInt()
+      let offered = task.supplyOffered
+      task.supplyOffered = 0
+      if offered > 0 and moved == offered and task.withdrawQueue[0].count > moved:
+        task.withdrawQueue[0].count -= moved
+        return
       task.withdrawQueue.delete(0)
     if task.withdrawQueue.len > 0:
       let nextW = task.withdrawQueue[0]
@@ -546,6 +572,9 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.message = &"Timed out trying to craft {task.targetItem}."
     return
   if task.waitingQueryId != 0: return
+  if task.supplyStashActive():
+    task.stepSupplyStash(view, input, outQuery)
+    return
 
   case task.craftPhase
   of cfCheckChests:
@@ -576,11 +605,16 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.craftPhase = cfCraft
       return
     let w = task.withdrawQueue[0]
+    if not task.craftSupplyReady(view, w.item, 1):
+      task.craftPhase = cfWalkChest
+      task.nav = initNav(w.pos.x.float + 0.5, w.pos.y.float, w.pos.z.float + 0.5, 3.0)
+      return
+    task.supplyOffered = min(min(64, w.count), view.supplyRoom(w.item))
     aimAt(view, w.pos.x.float64 + 0.5, w.pos.y.float64 + 0.5, w.pos.z.float64 + 0.5, input)
     let req = %*{
       "action": "transfer", "direction": "withdraw",
       "x": w.pos.x, "y": w.pos.y, "z": w.pos.z,
-      "item": "minecraft:" & w.item, "count": w.count
+      "item": "minecraft:" & w.item, "count": task.supplyOffered
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
@@ -660,6 +694,9 @@ proc stepCrafting*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.craftBatchesDone = 0
       return
 
+    let recipe = recipeFor(item, task.woodPrefix)
+    if not task.craftSupplyReady(view, item, recipe.get(RecipeSpec(outputCount: 1)).outputCount):
+      return
     input.craft = true
     input.craftItem = id
     inc task.craftBatchesDone

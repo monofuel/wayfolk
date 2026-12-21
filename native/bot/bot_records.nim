@@ -1,7 +1,7 @@
 ## Plain actor observation records and bounded visual-audit volume types.
 
 import
-  std/tables,
+  std/[options, tables],
   ./mine_types
 
 type
@@ -39,6 +39,50 @@ type
     closing*: bool
     aimIdx*: int
     closingTicks*: int
+
+  PathPoint* = object
+    x*, y*, z*: float64
+    water*: bool
+
+  NavState* = object
+    targetX*, targetY*, targetZ*, radius*, arrivalY*: float64
+    waypoints*: seq[PathPoint]
+    waypointIdx*: int
+    repathAt*: int64
+    stuckTicks*: int
+    bestDist*: float64
+    noProgressTicks*: int
+    repathRetries*: int
+    lastTargetX*, lastTargetZ*: float64
+    lastX*, lastZ*: float64
+    waitingPath*: bool
+    completePath*, allowSurveyedDrop*: bool
+    failed*: bool
+    failReason*: string
+    openedDoors*: seq[OpenedDoor]
+    triggerTarget*: Option[RedstoneTrigger]
+    triggerAimIdx*, triggerTicks*: int
+    lastTriggerTick*: int64
+    escapeGate*: Option[BlockPos]
+    escapeGateBlock*: string
+    gateScanTick*: int64
+
+  SupplyStashPhase* = enum
+    ssIdle, ssFindStorage, ssInspect, ssWalk, ssDeposit
+
+  SupplyStashChoice* = object
+    chest*: BlockPos
+    stack*: InvItem
+    rank*: int
+    distance*: float64
+
+  SupplyStash* = object
+    phase*: SupplyStashPhase
+    item*: string
+    protected*: seq[string]
+    choices*: seq[SupplyStashChoice]
+    index*: int
+    nav*: NavState
 
   VisualVolume* = object
     valid*: bool

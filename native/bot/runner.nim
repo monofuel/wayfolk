@@ -15,7 +15,8 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
   task.waitingQueryId = 0
   task.waitingQueryKind = ""
   if kind in ["navClose", "navRead", "navGateScan"]:
-    task.nav.acceptDoorReply(kind, reply)
+    if task.supplyStash.phase == ssIdle: task.nav.acceptDoorReply(kind, reply)
+    else: task.supplyStash.nav.acceptDoorReply(kind, reply)
     return
 
   case task.kind
