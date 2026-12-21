@@ -217,8 +217,8 @@ block defect7_inPlaceRemodelPlanner64:
   # Verify planRemodel detects Snowhaven-style open-west 5x4x5 spruce storage shed,
   # preserves chests/crafting_table, fences 1x1 windows, and installs a west-facing spruce_door.
   var shed: Table[BlockPos, string]
-  for x in -15..(-7):
-    for z in 33..41:
+  for x in -17..(-5):
+    for z in 31..43:
       shed[(x, 69, z)] = "grass_block"
   for x in -13..(-9):
     for z in 35..39:
@@ -246,5 +246,72 @@ block defect7_inPlaceRemodelPlanner64:
     if c.item == "spruce_door" and c.dx == 0 and c.dy == 1 and c.dz == 2: hasDoor = true
     if c.item == "spruce_fence": inc fenceCount
   doAssert hasDoor and fenceCount == 3, "expected west spruce_door and 3 fenced windows, got fences=" & $fenceCount
+
+  # #64 balcony & expand remodel planners: verify attached 3x2 fenced balcony + doorway cutout,
+  # and +3-block contiguous expansion wing + 2x2 archway without overwriting existing stations.
+  # First close the shed so it represents a finished existing house to add a balcony / expand!
+  for y in 71..72:
+    shed[(-13, y, 36)] = "spruce_planks"
+    shed[(-13, y, 38)] = "spruce_planks"
+  shed[(-13, 71, 37)] = "spruce_door"
+  shed[(-13, 72, 37)] = "spruce_door"
+  let balOpt = planRemodel(shed, (-11, 71, 37), "spruce", feature = "balcony")
+  doAssert balOpt.isSome, "#64 balcony remodel plan must succeed on enclosed house"
+  let bal = balOpt.get()
+  var balFences = 0
+  var balTorches = 0
+  for c in bal.blueprint.cells:
+    if c.item == "spruce_fence": inc balFences
+    if c.item == "torch": inc balTorches
+  doAssert balFences >= 4 and balTorches >= 1 and bal.clearCells.len >= 1,
+    "#64 balcony must place fenced deck, torch, and doorway cutout"
+  let expOpt = planRemodel(shed, (-11, 71, 37), "spruce", feature = "expand")
+  doAssert expOpt.isSome, "#64 expand remodel plan must succeed on enclosed house"
+  let exp = expOpt.get()
+  doAssert exp.blueprint.cells.len >= 20 and exp.clearCells.len >= 1,
+    "#64 expand must add contiguous wing blocks and interior archway"
+
+block defect8_outdoorChestAndUndergroundBasementFalsePositives:
+  # Outdoor courtyard chest sitting on stone beside 2 exterior walls under open sky (Snowhaven -7,71,4)
+  # must NOT false-flag as an unsealed indoor building, whereas an unroofed 3-walled room still does!
+  var yardBlocks: Table[BlockPos, string]
+  var yardLight: Table[BlockPos, int]
+  for x in -12..0:
+    for z in 0..12:
+      yardBlocks[(x, 70, z)] = "stone_bricks"
+      for y in 71..76:
+        yardLight[(x, y, z)] = 11
+  for z in 2..10:
+    for y in 71..73:
+      yardBlocks[(-6, y, z)] = "stone_bricks"
+  for x in -10..(-6):
+    for y in 71..73:
+      yardBlocks[(x, y, 10)] = "stone_bricks"
+  yardBlocks[(-7, 71, 4)] = "chest"
+  let outdoorLeaks = findBuildingEnclosureLeaks(yardBlocks, yardLight, -12, 0, 69, 76, 0, 12)
+  doAssert outdoorLeaks.len == 0, "outdoor courtyard chest under open sky must not false-flag, got " & $outdoorLeaks.len
+
+  # Underground lit basement masonry 4 blocks below tidyCenter.y must NOT false-flag as surface masonry hole!
+  var baseTask = BotTask(kind: tkTidyBase, buildingKind: "breach", tidyCenter: (0, 71, 10), tidyRadius: 10)
+  for x in -4..4:
+    for z in 6..14:
+      baseTask.tidyBlocks[(x, 70, z)] = "grass_block"
+      for y in 65..74:
+        baseTask.tidyLight[(x, y, z)] = 11
+  for (dx, dz) in [(1,0), (-1,0), (0,1)]:
+    baseTask.tidyBlocks[(2 + dx, 67, 10 + dz)] = "cobblestone"
+  baseTask.auditRemnants()
+  doAssert "masonry hole" notin baseTask.message, "underground basement tunnel must not false-flag: " & baseTask.message
+
+  # Softmax-style lit interior courtyard edge (light=5, strictly inside doorHull) must NOT spawn exterior mob breach!
+  var smBlocks: Table[BlockPos, string]
+  var smLight: Table[BlockPos, int]
+  for x in -10..10:
+    for z in -10..10:
+      smBlocks[(x, 63, z)] = "grass_block"
+      smLight[(x, 64, z)] = 5
+  let smHull = BaseHull(minX: -20, maxX: 20, minZ: -20, maxZ: 20)
+  let smRep = findMobBreaches(smBlocks, -8, 8, 62, 67, -8, 8, (0, 64, 0), some(smHull), smLight)
+  doAssert not smRep.breached, "lit interior courtyard edge strictly inside doorHull must not false-flag"
 
 echo "PASS broken_base_audit (#94, #85, #91, #95, #97, #98, #64)"

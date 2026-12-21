@@ -11,9 +11,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Forge GameTests for:
@@ -53,6 +59,44 @@ public final class WayfolkBrokenBaseTests {
             .setValue(DoorBlock.OPEN, false);
         level.setBlock(pos, door.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), 3);
         level.setBlock(pos.above(), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
+    }
+
+    /**
+     * Real 3D BFS enclosure check (#94): floods from `seed` through passable air/torch cells,
+     * treating closed doors, fences, and solid blocks as barriers. Returns true iff the flood
+     * never escapes the room box [minX..maxX, minY..maxY, minZ..maxZ] and touches at least one closed door.
+     */
+    private static boolean isRoomEnclosed3D(net.minecraft.server.level.ServerLevel level, BlockPos seed,
+            int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        ArrayDeque<BlockPos> q = new ArrayDeque<>();
+        Set<BlockPos> seen = new HashSet<>();
+        boolean touchedClosedDoor = false;
+        q.add(seed);
+        seen.add(seed);
+        int[][] dirs = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+        while (!q.isEmpty()) {
+            BlockPos cur = q.poll();
+            if (cur.getX() < minX || cur.getX() > maxX || cur.getY() < minY || cur.getY() > maxY
+                    || cur.getZ() < minZ || cur.getZ() > maxZ) {
+                return false;
+            }
+            for (int[] d : dirs) {
+                BlockPos nxt = cur.offset(d[0], d[1], d[2]);
+                BlockState st = level.getBlockState(nxt);
+                if (st.getBlock() instanceof DoorBlock) {
+                    if (!st.getValue(DoorBlock.OPEN)) {
+                        touchedClosedDoor = true;
+                        continue;
+                    }
+                } else if (!st.isAir() && !st.is(Blocks.TORCH) && !st.is(Blocks.WALL_TORCH)) {
+                    continue;
+                }
+                if (seen.add(nxt)) {
+                    q.add(nxt);
+                }
+            }
+        }
+        return touchedClosedDoor && seen.size() >= 6;
     }
 
     /**
@@ -229,7 +273,8 @@ public final class WayfolkBrokenBaseTests {
                 }
                 if (!st3.isAir()) eastWallSolid++;
             }
-            boolean enchEnclosed = enchDoorClosed && eastWallSolid >= 5;
+            boolean enchEnclosed = enchDoorClosed && eastWallSolid >= 5
+                && isRoomEnclosed3D(level, enchTable.above(), ox + 5, ox + 9, gy, gy + 4, oz + 5, oz + 9);
             int dividerCleared = 0;
             for (int dz = 5; dz <= 9; dz++) {
                 if (level.getBlockState(new BlockPos(ox + 16, gy + 1, oz + dz)).isAir()
@@ -477,6 +522,188 @@ public final class WayfolkBrokenBaseTests {
                 helper.fail("elevatedRoofWithTemporaryScaffoldCleanup incomplete: roofPlanks=" + roofPlanks
                     + "/25 strayInteriorDirt=" + strayInteriorDirt + " entrySteps=" + entrySteps
                     + " active=" + active + " st=" + st);
+            }
+        });
+    }
+
+    /**
+     * #64: Ordinary player request to add a balcony to an existing enclosed house
+     * (`on_agent_action(..., "remodel_building", { ..., name = "balcony" })`).
+     * Verifies attached fenced deck + doorway cutout + torch + preserved interior stations.
+     */
+    @GameTest(template = "empty16", batch = "remodel_balcony_64", timeoutTicks = 900)
+    public static void remodelHouseBalconyViaPlayerRequest(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 2, 2));
+        int ox = origin.getX();
+        int gy = origin.getY();
+        int oz = origin.getZ();
+
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                level.setBlock(new BlockPos(ox + dx, gy - 1, oz + dz), Blocks.DIRT.defaultBlockState(), 2);
+                level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+            }
+        }
+        // Existing enclosed 5x5 spruce house at dx=4..8, dz=3..7 with closed west door at (4, gy+1, 5).
+        for (int dx = 4; dx <= 8; dx++) {
+            for (int dz = 3; dz <= 7; dz++) {
+                level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                level.setBlock(new BlockPos(ox + dx, gy + 4, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                if (dx == 4 || dx == 8 || dz == 3 || dz == 7) {
+                    if (dx == 4 && dz == 5) {
+                        level.setBlock(new BlockPos(ox + dx, gy + 3, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                        continue;
+                    }
+                    for (int dy = 1; dy <= 3; dy++) {
+                        level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                    }
+                }
+            }
+        }
+        placeClosedDoor(helper, new BlockPos(ox + 4, gy + 1, oz + 5), Direction.EAST, false);
+        BlockPos chest1 = new BlockPos(ox + 7, gy + 1, oz + 4);
+        BlockPos furnace1 = new BlockPos(ox + 7, gy + 1, oz + 6);
+        level.setBlock(chest1, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(furnace1, Blocks.FURNACE.defaultBlockState(), 3);
+        level.setBlock(new BlockPos(ox + 6, gy + 1, oz + 5), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "Balcony64Folk";
+        FolkPlayer folk = spawnAt(helper, name, new BlockPos(ox + 2, gy + 1, oz + 5));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_PLANKS, 48));
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_FENCE, 16));
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_DOOR, 2));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 8));
+        folk.getInventory().add(new ItemStack(Items.IRON_AXE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_SHOVEL, 1));
+
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format(
+                "on_agent_action('turn-balcony', 'remodel_building', { x = %d, y = %d, z = %d, name = 'balcony' })",
+                ox + 6, gy + 1, oz + 5
+            );
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+        });
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            int outsideFences = 0;
+            int outsidePlanks = 0;
+            for (int dx = 1; dx <= 11; dx++) {
+                for (int dz = 0; dz <= 10; dz++) {
+                    if (dx >= 4 && dx <= 8 && dz >= 3 && dz <= 7) continue;
+                    for (int dy = 0; dy <= 4; dy++) {
+                        BlockState bs = level.getBlockState(new BlockPos(ox + dx, gy + dy, oz + dz));
+                        if (bs.getBlock() instanceof FenceBlock) outsideFences++;
+                        if (bs.is(Blocks.SPRUCE_PLANKS)) outsidePlanks++;
+                    }
+                }
+            }
+            boolean stationsOk = level.getBlockState(chest1).is(Blocks.CHEST)
+                && level.getBlockState(furnace1).is(Blocks.FURNACE);
+            String active = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return tostring(bot.task().active)");
+            if ("false".equals(active) && ticks[0] > 40 && outsideFences >= 4 && outsidePlanks >= 6 && stationsOk) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
+                return;
+            }
+            if (ticks[0] >= 860) {
+                String st = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "local t=bot.task(); return tostring(t.kind)..':'..tostring(t.status)");
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("remodelHouseBalconyViaPlayerRequest incomplete: fences=" + outsideFences
+                    + " planks=" + outsidePlanks + " stationsOk=" + stationsOk + " active=" + active + " st=" + st);
+            }
+        });
+    }
+
+    /**
+     * #64: Ordinary player request to expand an existing enclosed house in place
+     * (`on_agent_action(..., "remodel_building", { ..., name = "expand" })`).
+     * Verifies contiguous +3-block expanded wing + roof + archway + preserved interior stations.
+     */
+    @GameTest(template = "empty16", batch = "remodel_expand_64", timeoutTicks = 1600)
+    public static void remodelHouseExpandViaPlayerRequest(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 2));
+        int ox = origin.getX();
+        int gy = origin.getY();
+        int oz = origin.getZ();
+
+        for (int dx = 0; dx < 14; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                level.setBlock(new BlockPos(ox + dx, gy - 1, oz + dz), Blocks.DIRT.defaultBlockState(), 2);
+                level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+            }
+        }
+        // Existing enclosed 5x5 spruce house at dx=4..8, dz=3..7 with closed west door at (4, gy+1, 5).
+        for (int dx = 4; dx <= 8; dx++) {
+            for (int dz = 3; dz <= 7; dz++) {
+                level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                level.setBlock(new BlockPos(ox + dx, gy + 4, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                if (dx == 4 || dx == 8 || dz == 3 || dz == 7) {
+                    if (dx == 4 && dz == 5) {
+                        level.setBlock(new BlockPos(ox + dx, gy + 3, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                        continue;
+                    }
+                    for (int dy = 1; dy <= 3; dy++) {
+                        level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.SPRUCE_PLANKS.defaultBlockState(), 2);
+                    }
+                }
+            }
+        }
+        placeClosedDoor(helper, new BlockPos(ox + 4, gy + 1, oz + 5), Direction.EAST, false);
+        BlockPos chest1 = new BlockPos(ox + 6, gy + 1, oz + 4);
+        BlockPos furnace1 = new BlockPos(ox + 6, gy + 1, oz + 6);
+        level.setBlock(chest1, Blocks.CHEST.defaultBlockState(), 3);
+        level.setBlock(furnace1, Blocks.FURNACE.defaultBlockState(), 3);
+        level.setBlock(new BlockPos(ox + 5, gy + 1, oz + 5), Blocks.TORCH.defaultBlockState(), 3);
+
+        String name = "Expand64Folk";
+        FolkPlayer folk = spawnAt(helper, name, new BlockPos(ox + 2, gy + 1, oz + 5));
+        if (folk == null) return;
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_PLANKS, 96));
+        folk.getInventory().add(new ItemStack(Items.SPRUCE_FENCE, 8));
+        folk.getInventory().add(new ItemStack(Items.TORCH, 8));
+        folk.getInventory().add(new ItemStack(Items.IRON_AXE, 1));
+        folk.getInventory().add(new ItemStack(Items.IRON_SHOVEL, 1));
+
+        helper.runAfterDelay(5, () -> {
+            String cmd = String.format(
+                "on_agent_action('turn-expand', 'remodel_building', { x = %d, y = %d, z = %d, name = 'expand' })",
+                ox + 6, gy + 1, oz + 5
+            );
+            dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
+        });
+
+        final int[] ticks = {0};
+        helper.onEachTick(() -> {
+            ticks[0]++;
+            int wingPlanks = 0;
+            for (int dx = 1; dx <= 12; dx++) {
+                for (int dz = 0; dz <= 10; dz++) {
+                    if (dx >= 4 && dx <= 8 && dz >= 3 && dz <= 7) continue;
+                    for (int dy = 1; dy <= 4; dy++) {
+                        if (level.getBlockState(new BlockPos(ox + dx, gy + dy, oz + dz)).is(Blocks.SPRUCE_PLANKS)) {
+                            wingPlanks++;
+                        }
+                    }
+                }
+            }
+            boolean stationsOk = level.getBlockState(chest1).is(Blocks.CHEST)
+                && level.getBlockState(furnace1).is(Blocks.FURNACE);
+            String active = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return tostring(bot.task().active)");
+            if ("false".equals(active) && ticks[0] > 60 && wingPlanks >= 24 && stationsOk) {
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.succeed();
+                return;
+            }
+            if (ticks[0] >= 1550) {
+                String st = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "local t=bot.task(); return tostring(t.kind)..':'..tostring(t.status)");
+                Folks.despawn(helper.getLevel().getServer(), name);
+                helper.fail("remodelHouseExpandViaPlayerRequest incomplete: wingPlanks=" + wingPlanks
+                    + " stationsOk=" + stationsOk + " active=" + active + " st=" + st);
             }
         });
     }

@@ -318,10 +318,14 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
                   return
                 task.clearCells.add p
     if task.buildingKind == "remodel":
-      # Only clear explicitly approved remodel doorway/archway cutout cells (never stations/chests).
+      # Only clear explicitly approved remodel doorway/archway/floor-prep cutout cells (never stations/chests/doors).
       for p in task.remodelClearCells:
         let b = existing.getOrDefault(p)
-        if b != "" and not isReplaceable(b) and not preserveSite(b) and not isHazardFluid(b):
+        let isStation = b in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace",
+          "smoker", "crafting_table", "enchanting_table", "bookshelf", "anvil", "brewing_stand",
+          "smithing_table", "lectern", "grindstone", "loom", "cartography_table", "stonecutter"] or
+          b.endsWith("_bed") or b.endsWith("_door") or b.endsWith("_sign")
+        if b != "" and not isReplaceable(b) and not isStation and not isHazardFluid(b):
           task.clearCells.add p
     else:
       # Also clear the 2-block entrance apron (dy = 1..3) so nothing blocks the doorway.
@@ -476,7 +480,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.placeRetries = 0
     if task.clearCells.len > 0:
       let c = task.clearCells[0]
-      task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.4)
+      let navY = if c.y <= task.origin.y: (c.y + 1).float64 else: c.y.float64
+      let navR = if c.y <= task.origin.y: 1.6 else: 2.4
+      task.chopTicks = 0
+      task.nav = initNav(c.x.float64 + 0.5, navY, c.z.float64 + 0.5, navR)
       task.buildPhase = bsClearWalk
       task.status = &"clearing build site for {task.buildingKind}"
     else:
@@ -787,40 +794,59 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
   of bsClearWalk:
     if task.clearIdx >= task.clearCells.len:
       task.buildPhase = bsPlaceWalk
+      task.status = &"building {task.buildingKind}"
       return
     if stepNav(view, task.nav, input, outQuery):
-      task.chopTicks = 0
       task.buildPhase = bsClearMine
     elif task.nav.failed:
       inc task.clearIdx
+      task.chopTicks = 0
       if task.clearIdx < task.clearCells.len:
         let c = task.clearCells[task.clearIdx]
-        task.nav = initNav(c.x.float64 + 0.5, c.y.float64, c.z.float64 + 0.5, 2.4)
+        let navY = if c.y <= task.origin.y: (c.y + 1).float64 else: c.y.float64
+        let navR = if c.y <= task.origin.y: 1.6 else: 2.4
+        task.nav = initNav(c.x.float64 + 0.5, navY, c.z.float64 + 0.5, navR)
 
   of bsClearMine:
     if task.clearIdx >= task.clearCells.len:
       task.buildPhase = bsPlaceWalk
+      task.status = &"building {task.buildingKind}"
       return
     let c = task.clearCells[task.clearIdx]
     let clearHeight =
-      if task.siteBlocks.getOrDefault(c) == "torch" or task.chopTicks >= 5: 0.25
+      if task.siteBlocks.getOrDefault(c) == "torch": 0.25
+      elif c.y <= task.origin.y: 0.95
+      elif task.chopTicks >= 5: 0.25
       else: 0.5
     aimAt(view, c.x.float64 + 0.5, c.y.float64 + clearHeight, c.z.float64 + 0.5, input)
     inc task.chopTicks
     if view.hasLook and view.look == c and not isReplaceable(view.lookBlock):
-      if preserveSite(view.lookBlock) and not (view.lookBlock == "torch" and c.y <= task.origin.y):
+      let isStation = view.lookBlock in ["chest", "trapped_chest", "barrel", "furnace", "blast_furnace",
+        "smoker", "crafting_table", "enchanting_table", "bookshelf", "anvil", "brewing_stand",
+        "smithing_table", "lectern", "grindstone", "loom", "cartography_table", "stonecutter"] or
+        view.lookBlock.endsWith("_bed") or view.lookBlock.endsWith("_door") or view.lookBlock.endsWith("_sign")
+      let approvedRemodelCut = task.buildingKind == "remodel" and (c in task.remodelClearCells) and (not isStation)
+      if preserveSite(view.lookBlock) and not approvedRemodelCut and not (view.lookBlock == "torch" and c.y <= task.origin.y):
         task.stopBuild(&"Protected {view.lookBlock} at {c.x},{c.y},{c.z}.")
         return
       input.mine = true
-    if task.chopTicks > 80 or (task.chopTicks > 12 and (not view.hasLook or view.look != c)):
+    if task.chopTicks > 80 or (task.chopTicks > 35 and (not view.hasLook or view.look != c)):
       inc task.clearIdx
+      task.chopTicks = 0
       if task.clearIdx < task.clearCells.len:
         let nextC = task.clearCells[task.clearIdx]
-        task.nav = initNav(nextC.x.float64 + 0.5, nextC.y.float64, nextC.z.float64 + 0.5, 2.4)
+        let navY = if nextC.y <= task.origin.y: (nextC.y + 1).float64 else: nextC.y.float64
+        let navR = if nextC.y <= task.origin.y: 1.6 else: 2.4
+        task.nav = initNav(nextC.x.float64 + 0.5, navY, nextC.z.float64 + 0.5, navR)
         task.buildPhase = bsClearWalk
       else:
-        task.chopTicks = 0
         task.buildPhase = bsPlaceWalk
+        task.status = &"building {task.buildingKind}"
+    elif task.chopTicks == 15 and (not view.hasLook or view.look != c):
+      # Step once closer/clear of block corners if initial raycast was occluded (without resetting chopTicks).
+      let navY = if c.y <= task.origin.y: (c.y + 1).float64 else: c.y.float64
+      task.nav = initNav(c.x.float64 + 0.5, navY, c.z.float64 + 0.5, 1.1)
+      task.buildPhase = bsClearWalk
 
   of bsPickupDrops:
     task.chopTicks = 0

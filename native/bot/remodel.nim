@@ -371,7 +371,10 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
             else:
               break
         let flCur = blocks.getOrDefault((bx, bestFloorY, bz))
-        if flCur == "" or isReplaceable(flCur):
+        if flCur in ["grass_block", "dirt", "coarse_dirt", "podzol", "sand", "gravel", "snow_block"]:
+          clearList.add (bx, bestFloorY, bz)
+          addWorld(bx, bestFloorY, bz, floorMat)
+        elif flCur == "" or isReplaceable(flCur):
           addWorld(bx, bestFloorY, bz, floorMat)
         # Outer 3 edges of the 3x2 deck get mob-proof fence railings at dy = 1.
         let isOuterEdge = (dist == 2) or (lat == -1) or (lat == 1)
@@ -419,8 +422,9 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
             break
         if not okZone: break
       if not okZone: continue
-      # Find a 2-wide clear archway along the shared old wall (no chests/stations/doors on either side).
+      # Find the widest clear archway (prefer 2-wide, allow 1-wide when chests/stations line compact walls).
       var arch: seq[(int, int)]
+      var bestSideArch: seq[(int, int)]
       for i in 1 ..< span - 1:
         let wx = if alongX: minX + i else: (if side == 1: maxX else: minX)
         let wz = if alongX: (if side == 0: minZ else: maxZ) else: minZ + i
@@ -431,15 +435,17 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
         if (not isProtectedStation(w1)) and (not isProtectedStation(w2)) and (not w1.endsWith("_door")) and
             (in1 == "" or isReplaceable(in1) or in1 == "torch") and (in2 == "" or isReplaceable(in2)):
           arch.add (wx, wz)
-          if arch.len == 2: break
+          if arch.len > bestSideArch.len:
+            bestSideArch = arch
+          if bestSideArch.len == 2: break
         else:
           arch.setLen(0)
-      if arch.len < 2: continue
-      let score = (if side != facing: 50 else: 0) + span * 5
+      if bestSideArch.len < 1: continue
+      let score = (if side != facing: 50 else: 0) + bestSideArch.len * 20 + span * 5
       if score > bestScore:
         bestScore = score
         bestSide = side
-        bestArchCols = arch
+        bestArchCols = bestSideArch
     if bestSide < 0:
       return none(RemodelPlan)
     expandSide = bestSide
@@ -457,11 +463,15 @@ proc planRemodel*(blocks: Table[BlockPos, string], anchor: BlockPos,
       for dist in 1..3:
         let ex = if alongX: minX + i else: (if bestSide == 1: maxX + dist else: minX - dist)
         let ez = if alongX: (if bestSide == 0: minZ - dist else: maxZ + dist) else: minZ + i
-        # Floor + 1-block footing if terrain dips below floorY.
+        # Floor + 1-block footing if terrain dips below floorY; replace natural turf with matching wood floor.
         let below = blocks.getOrDefault((ex, bestFloorY - 1, ez))
         if below == "" or isReplaceable(below):
           addWorld(ex, bestFloorY - 1, ez, floorMat)
-        addWorld(ex, bestFloorY, ez, floorMat)
+        let flCur = blocks.getOrDefault((ex, bestFloorY, ez))
+        if flCur != floorMat and flCur in ["grass_block", "dirt", "coarse_dirt", "podzol", "sand", "gravel", "snow_block"]:
+          clearList.add (ex, bestFloorY, ez)
+        if flCur != floorMat:
+          addWorld(ex, bestFloorY, ez, floorMat)
         # Outer walls on the 3 new exterior faces.
         let isOuter = (dist == 3) or (i == 0) or (i == span - 1)
         let isCorner = (dist == 3) and (i == 0 or i == span - 1)
