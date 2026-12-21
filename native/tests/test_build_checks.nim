@@ -362,6 +362,22 @@ block pastureFoundationPerimeterAndChestPull:
   doAssert not t.finished and t.buildPhase == bsWalkChest
   doAssert t.withdrawQueue.len == 1 and t.withdrawQueue[0].item == "dirt" and t.withdrawQueue[0].count == 11
 
+block stockedBlueprintThenHarvest:
+  let builder = ActorView(x:0.5, y:71, z:0.5,
+    inventory: @[InvItem(item:"spruce_log",count:4)])
+  let name = "ascii:torch_nook"
+  var build = BotTask(kind:tkBuild, buildingKind:name, buildPhase:bsCheckChests,
+                      woodPrefix:"spruce", blueprint:Blueprint(name:name))
+  for x in 0..6: build.blueprint.cells.add BlueprintCell(dx:x,item:"oak_log")
+  let stock = """{"ok":true,"chests":[{"x":2,"y":71,"z":0,"items":{"oak_log":3}}]}"""
+  build.handleBuildReply(builder, "craftIngredients", stock)
+  doAssert build.buildPhase == bsWalkChest and build.withdrawQueue[0].count == 3
+  build.buildPhase = bsWithdraw
+  build.handleBuildReply(builder, "interact", """{"ok":false,"moved":0}""")
+  doAssert build.buildPhase == bsCheckChests
+  build.handleBuildReply(builder, "craftIngredients", stock)
+  doAssert build.buildPhase == bsGatherWood and build.species == "oak_log" and build.logsWanted == 7
+
 block farBuildHopReturn:
   # After bsGatherWood leaves the bot >32 blocks away from the build site, bsPlaceWalk must
   # schedule a bounded 26-block intermediate hop instead of failing A* on a 100-block jump.

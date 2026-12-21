@@ -253,7 +253,7 @@ proc queryResult*(id: int, folkName, results: string) =
   if awaiting.forBotTask:
     if id != folk.task.waitingQueryId: return
     # Upkeep already verifies physical pairs and the aisle before sorting.
-    if folk.task.waitingQueryKind == "craftIngredients" and folk.task.kind != tkBaseUpkeep:
+    if folk.task.waitingQueryKind == "craftIngredients" and folk.task.kind notin {tkBaseUpkeep, tkBuild}:
       folk.supplyReply(id,awaiting,results)
       return
     handleTaskReply(folk.task, folk.lastView, id, results)

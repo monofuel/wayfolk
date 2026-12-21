@@ -1062,6 +1062,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
       started = true
     end
   elseif choice == "build_design" and type(args.design) == "table" and type(bot.build_ascii) == "function" then
+    local design = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub(" ", "_"):gsub("^ascii:", "")
+    if tick < (cfg.failedUntil["design:" .. design] or 0) then
+      log("idle: waiting for supplies for ascii:" .. design)
+      return false
+    end
     local ok, reason = bot.build_ascii(args.name, args.design.palette, args.design.layers, true)
     if not ok then
       cfg.lastFailure = reason
@@ -3399,6 +3404,12 @@ function on_task_done(kind, ok, message)
   elseif idleTaskActive and not ok and kind == "tkBuild" then
     local msg = message or ""
     local cfg = getIdleCfg()
+    local shortDesign = msg:match("^I need %d+ [%w_]+ to finish the ascii:(%S+) %(")
+        or msg:match("^I need %d+ [%w_]+ to build a ascii:(%S+) %(")
+    if shortDesign then
+      cfg.failedUntil["design:" .. shortDesign] = tick + 3600
+      saveIdleCfg(cfg)
+    end
     local ubKind, ux, uy, uz = msg:match("^Unfinished ([%w_:]+) at (-?%d+),(-?%d+),(-?%d+)%.")
     local rkey = ubKind and string.format("%s/%s,%s,%s", ubKind, ux, uy, uz) or nil
     local rx, ry, rz = msg:match("No verified street from home to (-?%d+),(-?%d+),(-?%d+)%.")

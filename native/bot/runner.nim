@@ -297,7 +297,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
       handleForestryReply(task, view, kind, reply)
       if task.finished and task.treeSteps == 0:
         # Sub-harvest completed or found no trees; avoid infinite bsGatherWood loop on failure.
-        let subOk = task.ok and (task.logsGained > 0 or view.countCarried("*_log") > task.startLogs)
+        let subOk = task.ok and (task.logsGained > 0 or view.countCarried(if task.species == "": "*_log" else: task.species) > task.startLogs)
         task.finished = false
         task.subHarvest = false
         if subOk:
@@ -632,7 +632,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.subHarvest:
       stepForestry(task, view, input, outQuery)
       if task.finished and task.treeSteps == 0:
-        let subOk = task.ok and (task.logsGained > 0 or view.countCarried("*_log") > task.startLogs)
+        let subOk = task.ok and (task.logsGained > 0 or view.countCarried(if task.species == "": "*_log" else: task.species) > task.startLogs)
         task.finished = false
         task.subHarvest = false
         if subOk:

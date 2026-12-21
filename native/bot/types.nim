@@ -234,6 +234,8 @@ type
     blueprint*: Blueprint
     origin*: BlockPos
     woodPrefix*: string
+    buildFailedSources*: seq[BlockPos]
+    buildFetchedBeforeGather*, buildTriedWood*, buildRecheckedSupplies*: bool
     chests*: seq[ChestInfo]
     withdrawQueue*: seq[tuple[pos: BlockPos, item: string, count: int]]
     craftQueue*: seq[tuple[item: string, count: int]]
