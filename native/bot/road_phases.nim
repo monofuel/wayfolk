@@ -13,4 +13,4 @@ type
     rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify, rdYardSigns, rdYardLabel, rdReviewFarm, rdCutBasin, rdBedSupport, rdHarvestTerrace, rdCollectTerrace, rdFindBed,
     rdGateScan, rdGateNeighbors, rdGateRead, rdGateApproach, rdGateConfirm, rdGateMine, rdGatePickup, rdGatePlace, rdGateVerify,
     rdGateClose, rdGateClosedRead,
-    rdObstructionApproach, rdObstructionRead, rdObstructionMine
+    rdObstructionApproach, rdObstructionRead, rdObstructionMine, rdCavityReturn

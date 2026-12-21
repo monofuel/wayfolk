@@ -212,7 +212,7 @@ block cavern:
   task.roadPhase = rdCavityCheck
   var blocked = task
   blocked.cavityReply(actor,"5,68,0,stone;5,69,0,chest")
-  doAssert blocked.finished and blocked.lightPlaced == 0
+  doAssert blocked.roadPhase == rdCavityReturn and blocked.lightPlaced == 0
   task.cavityReply(actor,"5,68,0,stone")
   doAssert task.roadPhase == rdCavityPlace
   task.cavityReply(actor,"""{"ok":true}""")
@@ -221,7 +221,13 @@ block cavern:
   stillDark.cavityReply(actor,"5,69,0,7")
   doAssert stillDark.lightPlaced == 0
   task.cavityReply(actor,"5,69,0,14")
-  doAssert task.finished and task.lightPlaced == 1
+  doAssert task.roadPhase == rdCavityReturn and task.lightPlaced == 1
+  var input: ActorInput
+  var request: Option[BotQueryReq]
+  for p in [(4,69,0),(3,69,0),(2,69,0),(1,70,0),(0,71,0)]:
+    let feet = ActorView(x: p[0].float+0.5, y: p[1].float, z: p[2].float+0.5, onGround: true)
+    task.stepCavity(feet,input,request)
+  doAssert task.finished and "Returned to the surveyed landing" in task.message
 
 block ladderFoot:
   # East of the enchanting room the first covered step is below a higher roof.

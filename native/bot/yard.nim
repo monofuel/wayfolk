@@ -286,9 +286,16 @@ proc auditRemnants*(task: var BotTask) =
     let
       c = task.tidyCenter
       r = task.tidyRadius
+      gy = grade(task.tidyBlocks, c, r)
       rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 7, c.y + 4,
         c.z - r, c.z + r, c, task.mineHull, task.tidyLight)
-      msg = rep.formatBreach()
+      p = rep.breachPos
+      repairableCrawl = rep.kind == bkCrawl and p.y > gy and
+        not task.mineAccess(p.x, p.z) and task.tidyBlocks.isMasonryCrawlOpening(p)
+      msg = if rep.kind == bkCrawl and not repairableCrawl:
+        rep.formatBreach().replace("1-block crawl mob breach", "mob breach") &
+          " (narrow route needs review)"
+      else: rep.formatBreach()
     if task.mineHull.isSome:
       let h = task.mineHull.get()
       perimeterCovered = c.x-r < h.minX and c.x+r > h.maxX and c.z-r < h.minZ and c.z+r > h.maxZ
@@ -297,7 +304,6 @@ proc auditRemnants*(task: var BotTask) =
       primaryPts.add rep.breachPos
     # Detect enclosed 2-deep yard pits inside the breach survey so autonomous repair (#94)
     # discovers deep surface hazards in the same audit pass without false-flagging natural 1-block slopes.
-    let gy = grade(task.tidyBlocks, c, r)
     let underground = darkCoveredFloors(task.tidyBlocks, task.tidyLight, c, gy, r)
     if underground.count > 0:
       let p = underground.nearest

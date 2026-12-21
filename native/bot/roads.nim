@@ -975,7 +975,7 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
     let req = %*{"action": "placeBlock", "x": p.x, "y": p.y + 1, "z": p.z, "item": "torch"}
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
-  of rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify:
+  of rdCavityWalk, rdCavityCheck, rdCavityPlace, rdCavityVerify, rdCavityReturn:
     task.stepCavity(view,input,outQuery)
   of rdTidySupport: outQuery = some(task.checkFill())
   of rdTidyVerify: outQuery = some(task.verifyFill())

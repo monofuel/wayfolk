@@ -37,9 +37,13 @@ block twoHighWallGap:
   doAssert "mob breach at" in rep.formatBreach()
 
 block oneHighCrawlGap:
-  let rep = findMobBreaches(walledBox(crawlGap = true), -6, 6, 63, 68, -6, 6, (0, 64, 0))
+  var terrain = walledBox(crawlGap = true)
+  let rep = findMobBreaches(terrain, -6, 6, 63, 68, -6, 6, (0, 64, 0))
   doAssert rep.breached and rep.kind == bkCrawl and rep.breachPos.z in 3..5
   doAssert "1-block crawl mob breach at" in rep.formatBreach()
+  doAssert terrain.isMasonryCrawlOpening(rep.breachPos)
+  terrain[(0,64,3)] = "ladder"
+  doAssert not terrain.isMasonryCrawlOpening(rep.breachPos)
 
 block hillsideJumpIn:
   let rep = findMobBreaches(walledBox(hillside = true), -6, 6, 63, 68, -6, 6, (0, 64, 0))

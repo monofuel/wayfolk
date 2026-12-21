@@ -103,14 +103,19 @@ proc planCavityLights*(task: var BotTask) =
   while p in parent:
     task.roadCells.add p
     p = parent[p]
+  task.roadStart = p
   task.roadCells.reverse()
 
-proc nextTread(task: var BotTask) =
-  let p = task.roadCells[task.roadIdx]
+proc headToTread(task: var BotTask, p: BlockPos) =
+  ## Aim for the center of the surveyed floor across a step or narrow lip.
   task.nav = initNav(p.x.float+0.5,p.y.float,p.z.float+0.5)
   # Clear the 0.3-block half-width from the lip before expecting a drop.
   task.nav.radius = 0.18
   task.pickupTicks = 0
+
+proc nextTread(task: var BotTask) =
+  ## Advance to the next surveyed tread in the outbound direction.
+  task.headToTread(task.roadCells[task.roadIdx])
 
 proc stopAscent(task: var BotTask) =
   task.finished = true
@@ -161,12 +166,18 @@ proc nextCavity*(task: var BotTask, view: ActorView): bool =
   task.status = &"lighting cavity at ({p.x}, {p.y}, {p.z})"
   true
 
-proc completeCavity(task: var BotTask, view: ActorView) =
+proc completeCavity(task: var BotTask, returnStatus = "") =
   ## Report only observed lit targets. Resurvey before any later fill job.
-  if task.nextCavity(view): return
   task.finished = true
   task.ok = false
   task.message = &"Verified light at {task.lightPlaced} of {task.lightSpots.len} dark floors. A new survey is needed before filling."
+  if returnStatus.len > 0: task.message.add " " & returnStatus
+
+proc previousTread(task: var BotTask) =
+  ## Retrace the dry survey to the start without navigating toward home through unknown terrain.
+  dec task.roadIdx
+  let p = if task.roadIdx < 0: task.roadStart else: task.roadCells[task.roadIdx]
+  task.headToTread(p)
 
 proc unobstructed(view: ActorView, p: BlockPos, reply: string): bool =
   ## Check the support and the sightline from the eye to the top of the floor.
@@ -204,7 +215,15 @@ proc cavityReply*(task: var BotTask, view: ActorView, reply: string) =
         inc task.lightPlaced
     else: discard
   except ValueError: discard
-  task.completeCavity(view)
+  if task.roadCells.len == 0:
+    task.completeCavity()
+  else:
+    # The lighting action was evaluated at the final tread. Skip that tread
+    # when initiating the walk back.
+    task.roadIdx = task.roadCells.high
+    task.previousTread()
+    task.roadPhase = rdCavityReturn
+    task.status = "returning by the surveyed cavity steps"
 
 proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
     query: var Option[BotQueryReq]) =
@@ -220,7 +239,7 @@ proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
       if task.roadCells.len > 0:
         if not view.onGround or abs(task.nav.targetY-view.y) > 0.55:
           inc task.pickupTicks
-          if task.pickupTicks >= 16: task.completeCavity(view)
+          if task.pickupTicks >= 16: task.completeCavity()
           return
         inc task.roadIdx
         if task.roadIdx < task.roadCells.len:
@@ -228,7 +247,18 @@ proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
           return
       task.roadPhase = rdCavityCheck
     elif task.nav.failed:
-      task.completeCavity(view)
+      task.completeCavity()
+  of rdCavityReturn:
+    if stepNav(view,task.nav,input,query):
+      if not (view.onGround or view.onLadder) or abs(task.nav.targetY-view.y) > 0.55:
+        inc task.pickupTicks
+        if task.pickupTicks >= 16: task.completeCavity("Could not settle on the return tread.")
+      elif task.roadIdx < 0:
+        task.completeCavity("Returned to the surveyed landing.")
+      else:
+        task.previousTread()
+    elif task.nav.failed:
+      task.completeCavity("Could not reach the surveyed return tread.")
   of rdCavityCheck:
     let box = &"{min(p.x,x)},{min(p.y-1,y)},{min(p.z,z)},{max(p.x,x)},{max(p.y,y)},{max(p.z,z)}"
     query = some(BotQueryReq(kind:"region", payload:box))

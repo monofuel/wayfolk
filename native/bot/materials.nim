@@ -8,7 +8,7 @@ const
   TrackFill* = ["cobblestone", "stone_bricks", "dirt"]
 
   Paving* = ["dirt_path", "gravel", "cobblestone", "mossy_cobblestone", "stone_bricks",
-    "cracked_stone_bricks", "mossy_stone_bricks", "polished_andesite", "cobbled_deepslate",
+    "cracked_stone_bricks", "mossy_stone_bricks", "polished_andesite", "polished_granite", "cobbled_deepslate",
     "deepslate_bricks", "bricks", "mud_bricks", "packed_mud", "smooth_stone", "sandstone"]
   PavingSuffixes* = ["_slab", "_stairs", "_planks"]
 

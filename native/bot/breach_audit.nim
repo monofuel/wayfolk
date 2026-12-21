@@ -222,6 +222,22 @@ proc formatBreach*(r: BreachReport): string =
   let torchNote = if r.hasTorch: "torch, " else: ""
   &"{tag} at {r.breachPos.x},{r.breachPos.y},{r.breachPos.z} ({torchNote}path {r.pathLen} steps)"
 
+proc isMasonryCrawlOpening*(blocks: Table[BlockPos,string], p: BlockPos): bool =
+  ## Confirm a floored one-cell gap flanked by the same solid masonry as its lintel.
+  template at(dx,dy,dz: int): string =
+    blocks.getOrDefault((p.x+dx,p.y+dy,p.z+dz))
+  let wall = at(0,1,0)
+  if wall notin ["cobblestone","cobbled_deepslate","stone_bricks","deepslate_bricks"] or
+      not isPassableMob(at(0,0,0)) or not isSolidSupport(at(0,-1,0)): return false
+  for (dx,dz) in Cardinal:
+    for y in -2..2:
+      let b = at(dx,y,dz)
+      if b in ["ladder","dirt_path","rail","powered_rail"] or b.endsWith("_stairs") or
+          b.endsWith("_door") or b.endsWith("_sign") or b.endsWith("_fence_gate"): return false
+  for (dx,dz) in [(1,0),(0,1)]:
+    if at(dx,0,dz) == wall and at(-dx,0,-dz) == wall and
+        at(dx,1,dz) == wall and at(-dx,1,-dz) == wall: return true
+
 proc isEnclosureBarrier(name: string): bool =
   ## Solid wall, roof, floor, window, fence, door, or gate that bounds an enclosed room (#85).
   if name.len == 0: return false
