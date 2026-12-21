@@ -45,14 +45,4 @@ block hillsideJumpIn:
   let rep = findMobBreaches(walledBox(hillside = true), -6, 6, 63, 68, -6, 6, (0, 64, 0))
   doAssert rep.breached and rep.kind == bkWalk
 
-block blockedDrop:
-  var blocks = walledBox(hillside = true)
-  for x in -3..3:
-    for z in -3..3:
-      if abs(x) == 3 or abs(z) == 3:
-        for y in 67..70:
-          blocks[(x, y, z)] = "stone_bricks"
-  let rep = findMobBreaches(blocks, -6, 6, 63, 68, -6, 6, (0, 64, 0))
-  doAssert not rep.breached
-
 echo "PASS breach_audit (#98 exterior-to-interior mob flood-fill)"

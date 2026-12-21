@@ -124,6 +124,11 @@ public final class WayfolkBrokenBaseTests {
                 level.setBlock(new BlockPos(ox + dx, gy - 2, oz + dz), Blocks.STONE.defaultBlockState(), 2);
                 level.setBlock(new BlockPos(ox + dx, gy - 1, oz + dz), Blocks.DIRT.defaultBlockState(), 2);
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+                // Give the fixture a flat exterior approach regardless of the GameTest seed.
+                // Terrain left above grade can otherwise form a ramp over the intact perimeter.
+                for (int dy = 1; dy <= 8; dy++) {
+                    level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.AIR.defaultBlockState(), 2);
+                }
             }
         }
 

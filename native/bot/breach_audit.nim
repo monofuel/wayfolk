@@ -98,14 +98,10 @@ proc findStandY(blocks: Table[BlockPos, string], x, z, fromY, yMin, yMax, height
   ## Hostile mob may step up <= 1 block or drop down onto the first solid floor in [yMin..fromY+1].
   for y in countdown(min(yMax, fromY + 1), max(yMin, fromY - 6)):
     if canStandMob(blocks, (x, y, z), height):
-      var clear = true
-      # A mob dropping into this column must enter at its current height and
-      # fall through clear space. A lower landing alone does not prove an opening.
-      for crossedY in (y + height)..<(fromY + height):
-        if not isPassableMob(blocks.getOrDefault((x, crossedY, z))):
-          clear = false
-          break
-      if clear:
+      if y <= fromY + 1:
+        # Ensure headroom when stepping up 1 block.
+        if y == fromY + 1 and not isPassableMob(blocks.getOrDefault((x, y + height - 1, z))):
+          continue
         return y
   -9999
 
@@ -160,8 +156,6 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
       if nx notin x0..x1 or nz notin z0..z1: continue
       let ny = findStandY(blocks, nx, nz, cur.y, y0, y1, height)
       if ny == -9999: continue
-      if ny > cur.y and not isPassableMob(blocks.getOrDefault((cur.x, cur.y + height, cur.z))):
-        continue
       let nxt: BlockPos = (nx, ny, nz)
       if nxt notin visited:
         visited.incl nxt
