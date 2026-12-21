@@ -94,15 +94,16 @@ proc canStandMob(blocks: Table[BlockPos, string], p: BlockPos, height: int): boo
     if not isPassableMob(blocks.getOrDefault((p.x, p.y + dy, p.z))): return false
   true
 
+proc canTraverseMob(blocks: Table[BlockPos, string], p: BlockPos, height: int): bool =
+  ## Include an exposed water surface as an approach for the crawl audit.
+  if height == 1 and blocks.getOrDefault(p) in ["water", "flowing_water"] and
+      isPassableMob(blocks.getOrDefault((p.x, p.y + 1, p.z))): return true
+  blocks.canStandMob(p, height)
+
 proc findStandY(blocks: Table[BlockPos, string], x, z, fromY, yMin, yMax, height: int): int =
   ## Hostile mob may step up <= 1 block or drop down onto the first solid floor in [yMin..fromY+1].
   for y in countdown(min(yMax, fromY + 1), max(yMin, fromY - 6)):
-    if canStandMob(blocks, (x, y, z), height):
-      if y <= fromY + 1:
-        # Ensure headroom when stepping up 1 block.
-        if y == fromY + 1 and not isPassableMob(blocks.getOrDefault((x, y + height - 1, z))):
-          continue
-        return y
+    if canTraverseMob(blocks, (x, y, z), height): return y
   -9999
 
 proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
@@ -118,7 +119,7 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
       if x != x0 and x != x1 and z != z0 and z != z1: continue
       for y in y0..y1:
         let p: BlockPos = (x, y, z)
-        if p notin visited and canStandMob(blocks, p, height) and
+        if p notin visited and canTraverseMob(blocks, p, height) and
             not isWallMaterial(blocks.getOrDefault((p.x, p.y - 1, p.z))) and
             not isInteriorCourtyardSeed(blocks, light, p, hull):
           visited.incl p
@@ -136,6 +137,7 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
         path.add node
       for i in countdown(path.len - 1, 0):
         let p = path[i]
+        if not isPassableMob(blocks.getOrDefault(p)): continue
         let ewFlank = isWallMaterial(blocks.getOrDefault((p.x - 1, p.y, p.z))) and
           isWallMaterial(blocks.getOrDefault((p.x + 1, p.y, p.z)))
         let nsFlank = isWallMaterial(blocks.getOrDefault((p.x, p.y, p.z - 1))) and
@@ -145,11 +147,14 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
           return (true, p, path.len)
       for i in countdown(path.len - 1, 0):
         let p = path[i]
+        if not isPassableMob(blocks.getOrDefault(p)): continue
         for (dx, dz) in Cardinal:
           if isWallMaterial(blocks.getOrDefault((p.x + dx, p.y, p.z + dz))) or
               isWallMaterial(blocks.getOrDefault((p.x + dx, p.y + 1, p.z + dz))):
             return (true, p, path.len)
-      return (true, path[path.len div 2], path.len)
+      for i in path.len div 2..<path.len:
+        if blocks.canStandMob(path[i], height): return (true, path[i], path.len)
+      return (true, cur, path.len)
     for (dx, dz) in Cardinal:
       let nx = cur.x + dx
       let nz = cur.z + dz

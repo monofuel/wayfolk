@@ -45,4 +45,15 @@ block hillsideJumpIn:
   let rep = findMobBreaches(walledBox(hillside = true), -6, 6, 63, 68, -6, 6, (0, 64, 0))
   doAssert rep.breached and rep.kind == bkWalk
 
+block waterfrontCrawlGap:
+  var terrain = walledBox(crawlGap = true)
+  for x in -6..6:
+    for z in 5..6:
+      terrain[(x, 63, z)] = "water"
+      terrain[(x, 62, z)] = "water"
+  let rep = findMobBreaches(terrain, -6, 6, 63, 68, -6, 6, (0, 64, 0))
+  doAssert rep.breached and rep.kind == bkCrawl and rep.breachPos == (0, 64, 4)
+  terrain[(0, 64, 4)] = "cobbled_deepslate"
+  doAssert not findMobBreaches(terrain, -6, 6, 63, 68, -6, 6, (0, 64, 0)).breached
+
 echo "PASS breach_audit (#98 exterior-to-interior mob flood-fill)"
