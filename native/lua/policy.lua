@@ -980,6 +980,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
       cfg.lastFailure = "Use the shared bread supply. Upkeep handles baking and delivery; pick a different project."
       cfg.lastWork = cfg.lastFailure
       cfg.failedUntil.craft_item = tick + 1200
+      if cfg.goalId == "goal:shared_bread" or tostring(cfg.project or ""):lower():find("bread", 1, true) then
+        cfg.project = nil
+        cfg.goalId = nil
+        cfg.goalVerified = false
+      end
       saveIdleCfg(cfg)
       log("idle: " .. cfg.lastFailure)
       return false
@@ -1370,7 +1375,7 @@ local RECOVERY_MAX_LLM_ESCALATIONS = 3
 local RECOVERY_MAX_TOTAL_FAILURES = 8
 local RECOVERY_NO_PROGRESS_TICKS = 2400
 local RECOVERY_LLM_TIMEOUT_TICKS = 600
-local RECOVERY_CODE_VERSION = 3
+local RECOVERY_CODE_VERSION = 4
 
 local function getStranding()
   local st = memory.get("stranding")

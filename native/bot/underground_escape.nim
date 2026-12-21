@@ -61,6 +61,12 @@ proc isWalkFloor(name: string): bool =
 proc isPassableEscape(name: string): bool =
   isAirLike(name) or name == "ladder"
 
+proc isScaffoldReplaceable(name: string): bool =
+  ## Only truly replaceable cells can accept a vanilla placeBlock call; never try to
+  ## place scaffold directly onto torches, ladders, rails, or non-replaceable fixtures.
+  name in ["", "air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern",
+    "dead_bush", "vine"]
+
 proc pickScaffoldItem*(view: ActorView): string =
   for item in ScaffoldItems:
     if view.countCarried(item) > 0:
@@ -195,7 +201,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         let belowPos: BlockPos = (n.x, n.y - 1, n.z)
         let belowBlk = blocks.getOrDefault(belowPos)
         var floorOk = isWalkFloor(belowBlk)
-        if not floorOk and dy >= 0 and isPassableEscape(belowBlk) and scaffoldCount > usedSoFar:
+        if not floorOk and dy >= 0 and isScaffoldReplaceable(belowBlk) and scaffoldCount > usedSoFar:
           # Scan down for solid non-fluid floor within MaxScaffoldHeight blocks.
           var solidY = -999
           var columnSafe = true
@@ -206,7 +212,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
             if isWalkFloor(sb):
               solidY = sy
               break
-            if not isPassableEscape(sb) or dummyTask.inYard(sp) or
+            if not isScaffoldReplaceable(sb) or dummyTask.inYard(sp) or
                 dummyTask.protectedTravel(sp) or hasAdjacentFluid(blocks, sp):
               columnSafe = false
               break

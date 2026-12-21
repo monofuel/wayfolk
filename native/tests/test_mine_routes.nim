@@ -618,6 +618,25 @@ block undergroundEscapeAndReturnSafety:
   doAssert checkMiningReturnSupplies(readyView, 1, true).ok
   doAssert checkMiningReturnSupplies(noScaffView, 1, false).ok # shallow mining does not require deep scaffold reserve
 
+  # 5. Live Snowhaven Dec-21 regression: NEVER plan a scaffold block onto a torch cell (placeBlock fails on torches!).
+  var torchBlocks: Table[BlockPos, string]
+  for x in -127 .. -120:
+    for z in -13 .. -9:
+      torchBlocks[(x, -3, z)] = "deepslate"
+      for y in -2 .. 1:
+        torchBlocks[(x, y, z)] = "air"
+  torchBlocks[(-123, -2, -11)] = "torch"
+  torchBlocks[(-122, -2, -11)] = "deepslate"
+  torchBlocks[(-122, -1, -11)] = "air"
+  torchBlocks[(-122, 0, -11)] = "air"
+  let torchPlan = planUndergroundEscape(
+    torchBlocks, (-124, -2, -11), @[(-122, -1, -11)], some((0, 71, 10)), none(BaseHull),
+    none(BlockPos), hasPick = true, scaffoldCount = 16
+  )
+  doAssert torchPlan.found, "Should route around floor torch to climb onto (-122,-1,-11)"
+  for st in torchPlan.steps:
+    doAssert (-123, -2, -11) notin st.placeBlocks, "Must never attempt scaffold placement onto a torch"
+
   var walkCheck: Table[BlockPos, string]
   walkCheck[(10, 19, 10)] = "stone"
   walkCheck[(10, 20, 10)] = "air"
