@@ -178,12 +178,15 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
           continue
 
         # 1. Check headroom cells required for stepping p -> n.
+        # Clear overhead (p.x, p.y+2, p.z) FIRST on climbs so the ceiling never occludes (n.x, n.y+1, n.z).
         var clears: seq[BlockPos]
         var headOk = true
-        var checkCells = @[n, (n.x, n.y + 1, n.z)]
+        var checkCells: seq[BlockPos]
         if dy == 1:
           checkCells.add (p.x, p.y + 2, p.z)
-        elif dy == -1:
+        checkCells.add n
+        checkCells.add (n.x, n.y + 1, n.z)
+        if dy == -1:
           checkCells.add (n.x, n.y + 2, n.z)
         for hc in checkCells:
           let hb = blocks.getOrDefault(hc)
@@ -559,14 +562,25 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       es.clearQueue.delete(0)
       es.mineTicks = 0
       task.nav.radius = 0
+    elif view.hasLook and view.look in es.clearQueue and isNaturalMineRock(view.lookBlock):
+      # Another queued clear block is directly occluding `p`; mine it first so `p` becomes visible!
+      input.mine = true
+      inc es.mineTicks
+      if es.mineTicks > 180:
+        task.finishEscape(false, &"Could not break occluding rock at ({view.look.x},{view.look.y},{view.look.z}) during escape.")
     else:
       inc es.mineTicks
-      if es.mineTicks > 40:
-        # Block may already be air (ray passed behind it).
+      let rayPastTarget = (not view.hasLook) or
+        dist3(view.x, view.y + EyeHeight, view.z,
+          view.look.x.float64 + 0.5, view.look.y.float64 + 0.5, view.look.z.float64 + 0.5) > d + 0.25
+      if es.mineTicks > 20 and rayPastTarget:
+        # Block is already air (ray passed through/behind it).
         task.tidyBlocks[p] = "air"
         es.clearQueue.delete(0)
         es.mineTicks = 0
         task.nav.radius = 0
+      elif es.mineTicks > 45:
+        task.finishEscape(false, &"Line of sight to rock at ({p.x},{p.y},{p.z}) is occluded.")
 
   of ueWalkStep:
     let target = es.steps[es.stepIdx].pos

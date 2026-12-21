@@ -637,6 +637,25 @@ block undergroundEscapeAndReturnSafety:
   for st in torchPlan.steps:
     doAssert (-123, -2, -11) notin st.placeBlocks, "Must never attempt scaffold placement onto a torch"
 
+  # 6. Live Snowhaven Dec-21 regression: on dy=+1 rock climbs, overhead ceiling (p.x,p.y+2,p.z)
+  #    MUST be cleared BEFORE target upper headroom (n.x,n.y+1,n.z) so the ceiling never occludes the raycast!
+  var ceilBlocks: Table[BlockPos, string]
+  for x in -126 .. -122:
+    for y in -1 .. 4:
+      for z in -12 .. -7:
+        ceilBlocks[(x, y, z)] = "deepslate"
+  for p in [(-124, 0, -10), (-124, 1, -10), (-124, 2, -8), (-124, 3, -8)]:
+    ceilBlocks[p] = "air"
+  let ceilPlan = planUndergroundEscape(
+    ceilBlocks, (-124, 0, -10), @[(-124, 2, -8)], some((0, 71, 10)), none(BaseHull),
+    none(BlockPos), hasPick = true, scaffoldCount = 16
+  )
+  doAssert ceilPlan.found and ceilPlan.steps.len >= 1
+  let firstClears = ceilPlan.steps[0].clearBlocks
+  doAssert (-124, 2, -10) in firstClears and (-124, 2, -9) in firstClears
+  doAssert firstClears.find((-124, 2, -10)) < firstClears.find((-124, 2, -9)),
+    "Overhead ceiling must be cleared before upper target headroom"
+
   var walkCheck: Table[BlockPos, string]
   walkCheck[(10, 19, 10)] = "stone"
   walkCheck[(10, 20, 10)] = "air"

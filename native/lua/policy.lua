@@ -1375,7 +1375,7 @@ local RECOVERY_MAX_LLM_ESCALATIONS = 3
 local RECOVERY_MAX_TOTAL_FAILURES = 8
 local RECOVERY_NO_PROGRESS_TICKS = 2400
 local RECOVERY_LLM_TIMEOUT_TICKS = 600
-local RECOVERY_CODE_VERSION = 4
+local RECOVERY_CODE_VERSION = 5
 
 local function getStranding()
   local st = memory.get("stranding")
