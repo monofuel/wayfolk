@@ -221,6 +221,7 @@ proc auditRemnants*(task: var BotTask) =
   var faults: seq[string]
   var faultPts: seq[BlockPos]
   var primaryPts: seq[BlockPos]
+  var perimeterCovered = false
   template empty(p: BlockPos): bool =
     task.tidyLight.hasKey(p) and task.tidyBlocks.getOrDefault(p) in ["","air","snow"]
   const craftedMasonry = ["cobblestone", "cobbled_deepslate", "stone_bricks"]
@@ -285,15 +286,23 @@ proc auditRemnants*(task: var BotTask) =
     let
       c = task.tidyCenter
       r = task.tidyRadius
-      rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 4, c.y + 4,
+      rep = findMobBreaches(task.tidyBlocks, c.x - r, c.x + r, c.y - 7, c.y + 4,
         c.z - r, c.z + r, c, task.mineHull, task.tidyLight)
       msg = rep.formatBreach()
+    if task.mineHull.isSome:
+      let h = task.mineHull.get()
+      perimeterCovered = c.x-r < h.minX and c.x+r > h.maxX and c.z-r < h.minZ and c.z+r > h.maxZ
     if msg.len > 0:
       faults.add msg
       primaryPts.add rep.breachPos
     # Detect enclosed 2-deep yard pits inside the breach survey so autonomous repair (#94)
     # discovers deep surface hazards in the same audit pass without false-flagging natural 1-block slopes.
     let gy = grade(task.tidyBlocks, c, r)
+    let underground = darkCoveredFloors(task.tidyBlocks, task.tidyLight, c, gy, r)
+    if underground.count > 0:
+      let p = underground.nearest
+      faults.add &"{underground.count} dark covered floor cells below grade near {p.x},{p.y},{p.z}"
+      primaryPts.add p
     var deepPits = 0
     var firstPit: BlockPos = (0, 0, 0)
     for x in (c.x - r + 1)..(c.x + r - 1):
@@ -372,8 +381,10 @@ proc auditRemnants*(task: var BotTask) =
   task.finished = true
   task.ok = faults.len == 0
   task.message = if task.ok:
-    if task.buildingKind == "breach":
-      "No mob breaches, building enclosure leaks, isolated masonry, unsupported portal bars or track faults found in this breach audit."
+    if task.buildingKind == "breach" and perimeterCovered:
+      "No mob breaches, building enclosure leaks, isolated masonry, unsupported portal bars or track faults found within the surveyed perimeter."
+    elif task.buildingKind == "breach":
+      "No defects found in this local survey. The full perimeter was outside its bounds."
     else:
       "No isolated masonry, unsupported portal bars or track faults found in this survey."
   else:

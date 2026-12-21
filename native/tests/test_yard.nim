@@ -236,6 +236,20 @@ block ladderFoot:
   doAssert t.lightSpots == @[(3,65,49)]
   doAssert t.roadCells == @[(3,66,48),(3,65,49)]
 
+block coveredFloorAroundCorner:
+  var t = BotTask(tidyCenter:(0,60,0),tidyRadius:6)
+  let turn: seq[BlockPos] = @[(1,60,0),(1,60,-1),(1,60,-2),(2,60,-2),(3,60,-2)]
+  let start: BlockPos = (0,60,0)
+  for p in @[start] & turn:
+    t.tidyBlocks[(p.x,59,p.z)] = "stone"
+    t.tidyBlocks[(p.x,62,p.z)] = "stone"
+  t.tidyLight[turn[^1]] = 0
+  t.planCavityLights()
+  doAssert t.lightSpots == @[turn[^1]]
+  doAssert t.roadCells == turn
+  let actor = ActorView(x: 0.5, y: 60, z: 0.5, inventory: @[InvItem(item: "torch", count: 2)])
+  doAssert t.nextCavity(actor) and t.nav.targetX == 1.5 and t.nav.targetZ == 0.5
+
 for lid in ["spruce_trapdoor", "iron_trapdoor", "stone"]:
   var t = BotTask(tidyCenter:(4,67,13),tidyRadius:4,buildingKind:"ascent",goalY:71)
   t.tidyBlocks[(4,66,13)] = "stone"

@@ -6,7 +6,7 @@ import
 
 const
   Directions = [(1,0), (-1,0), (0,1), (0,-1)]
-  Limit = 8
+  CaveRoof = ["stone","deepslate","andesite","diorite","granite","tuff","dirt","grass_block"]
 
 proc passable(name: string): bool =
   ## Require open head and foot space along the return walk.
@@ -29,7 +29,9 @@ proc planCavityLights*(task: var BotTask) =
     ascending = task.buildingKind == "ascent"
     # A ladder foot can be below the roof of the passage it serves.
     landing = task.tidyBlocks.getOrDefault(c) == "ladder"
-    ceiling = if landing: c.y+3 else: c.y
+    underground = task.tidyBlocks.getOrDefault((c.x,c.y+2,c.z)) in CaveRoof or
+      task.tidyBlocks.getOrDefault((c.x,c.y+3,c.z)) in CaveRoof
+    ceiling = if landing or underground: c.y+3 else: c.y
   var
     pending: seq[BlockPos]
     seen: HashSet[BlockPos]
@@ -84,7 +86,7 @@ proc planCavityLights*(task: var BotTask) =
         let lower = if dy > 0: p else: n
         if dy != 0 and not passable(task.tidyBlocks.getOrDefault((lower.x, lower.y+2, lower.z))): continue
         if ascending and (n.y > c.y+10 or n.y < c.y-3): continue
-        if landing or ascending: parent[n] = p
+        parent[n] = p
         seen.incl n
         pending.add n
   if ascending:
@@ -92,25 +94,16 @@ proc planCavityLights*(task: var BotTask) =
   else: choices.sort()
   task.lightSpots.setLen(0)
   task.lightIdx = 0
-  if landing or ascending:
-    task.roadCells.setLen(0)
-    task.roadIdx = 0
-  for candidate in choices:
-    var close = false
-    for other in task.lightSpots:
-      let p = candidate.pos
-      if abs(p.x-other.x)+abs(p.y-other.y)+abs(p.z-other.z) <= 5: close = true
-    if not close: task.lightSpots.add candidate.pos
-    if landing or ascending:
-      # Walk each surveyed tread to the first dark floor. A direct diagonal
-      # from a ladder can hit the wall and climb back onto the surface.
-      var p = candidate.pos
-      while p in parent:
-        task.roadCells.add p
-        p = parent[p]
-      task.roadCells.reverse()
-      break
-    if task.lightSpots.len >= Limit: break
+  task.roadCells.setLen(0)
+  task.roadIdx = 0
+  if choices.len == 0: return
+  task.lightSpots.add choices[0].pos
+  # Lateral turns in undercut rock matter even when the entrance has no ladder.
+  var p = choices[0].pos
+  while p in parent:
+    task.roadCells.add p
+    p = parent[p]
+  task.roadCells.reverse()
 
 proc nextTread(task: var BotTask) =
   let p = task.roadCells[task.roadIdx]
@@ -162,7 +155,7 @@ proc nextCavity*(task: var BotTask, view: ActorView): bool =
   inc task.lightIdx
   task.targetPos = p
   task.nav = initNav(p.x.float64+0.5, p.y.float64, p.z.float64+0.5, 1.2)
-  if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder" and task.roadCells.len > 0:
+  if task.roadCells.len > 0:
     task.nextTread()
   task.roadPhase = rdCavityWalk
   task.status = &"lighting cavity at ({p.x}, {p.y}, {p.z})"
@@ -224,7 +217,7 @@ proc stepCavity*(task: var BotTask, view: ActorView, input: var ActorInput,
   case task.roadPhase
   of rdCavityWalk:
     if stepNav(view,task.nav,input,query):
-      if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder":
+      if task.roadCells.len > 0:
         if not view.onGround or abs(task.nav.targetY-view.y) > 0.55:
           inc task.pickupTicks
           if task.pickupTicks >= 16: task.completeCavity(view)

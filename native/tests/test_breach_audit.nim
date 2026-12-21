@@ -56,4 +56,36 @@ block waterfrontCrawlGap:
   terrain[(0, 64, 4)] = "cobbled_deepslate"
   doAssert not findMobBreaches(terrain, -6, 6, 63, 68, -6, 6, (0, 64, 0)).breached
 
+block blockDropThroughWall:
+  var terrain = walledBox()
+  for x in -6..6:
+    for z in -6..6:
+      for y in 59..62:
+        terrain[(x,y,z)] = "stone"
+  # The buried route climbs into the yard. Its exterior end is closed by
+  # solid terrain. An exterior walker cannot drop through the wall column.
+  for z in 0..4:
+    let floor = 63-z
+    for y in floor+1..63:
+      terrain.del((0,y,z))
+  doAssert not findMobBreaches(terrain,-6,6,59,68,-6,6,(0,64,0)).breached
+  for z in 5..6:
+    for y in 60..63:
+      terrain.del((0,y,z))
+  let openRoute = findMobBreaches(terrain,-6,6,59,68,-6,6,(0,64,0))
+  doAssert openRoute.breached and (0,60,4) in openRoute.path
+
+block countDarkStandingFloor:
+  let terrain = {
+    (0,59,0): "stone", (0,62,0): "stone",
+    (1,59,0): "stone", (1,61,0): "stone",
+    (2,59,0): "stone"
+  }.toTable
+  let light = {
+    (0,60,0): 0, (0,61,0): 0, (0,62,0): 0,
+    (1,60,0): 0, (1,61,0): 0, (1,62,0): 0,
+    (2,60,0): 0, (2,61,0): 0, (2,62,0): 0
+  }.toTable
+  doAssert darkCoveredFloors(terrain,light,(0,64,0),63,4) == (1,(0,60,0))
+
 echo "PASS breach_audit (#98 exterior-to-interior mob flood-fill)"

@@ -211,17 +211,17 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         return
       if task.buildingKind == "foundations": task.planFootings()
       else:
-        if task.buildingKind != "surface": task.planCavityLights()
+        if task.buildingKind != "surface":
+          task.planCavityLights()
+          if task.nextCavity(view): return
         if task.tidyBlocks.getOrDefault(task.tidyCenter) == "ladder":
           # A ladder landing is not surface grade. Never bury a passage here.
-          if not task.nextCavity(view):
-            task.finished = true
-            task.ok = false
-            task.message = if task.lightSpots.len > 0: "Need torches for the passage."
-              else: "No reachable dark floor found from this ladder. Yard not assessed."
+          task.finished = true
+          task.ok = false
+          task.message = if task.lightSpots.len > 0: "Need torches for the passage."
+            else: "No reachable dark floor found from this ladder. Yard not assessed."
           return
         planTidyHoles(task)
-      if task.nextCavity(view): return
       if task.roadCells.len == 0:
         finishRoadOrFarm(task)
       elif task.buildingKind == "surface":

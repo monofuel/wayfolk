@@ -24,6 +24,7 @@ type
     breachPos*: BlockPos
     hasTorch*: bool
     pathLen*: int
+    path*: seq[BlockPos]
     wallBlocks*: int
 
   BuildingLeakKind* = enum
@@ -100,15 +101,25 @@ proc canTraverseMob(blocks: Table[BlockPos, string], p: BlockPos, height: int): 
       isPassableMob(blocks.getOrDefault((p.x, p.y + 1, p.z))): return true
   blocks.canStandMob(p, height)
 
-proc findStandY(blocks: Table[BlockPos, string], x, z, fromY, yMin, yMax, height: int): int =
-  ## Hostile mob may step up <= 1 block or drop down onto the first solid floor in [yMin..fromY+1].
-  for y in countdown(min(yMax, fromY + 1), max(yMin, fromY - 6)):
-    if canTraverseMob(blocks, (x, y, z), height): return y
+proc findStandY(blocks: Table[BlockPos, string], start: BlockPos, x, z, yMin, yMax, height: int): int =
+  ## A step needs headroom above both feet; a drop must stay in the open destination column.
+  let step: BlockPos = (x, start.y + 1, z)
+  if step.y <= yMax and canTraverseMob(blocks, step, height) and
+      isPassableMob(blocks.getOrDefault((start.x, start.y + height, start.z))):
+    return step.y
+  for y in countdown(start.y, yMin):
+    let p: BlockPos = (x, y, z)
+    if canTraverseMob(blocks, p, height): return y
+    if not isPassableMob(blocks.getOrDefault(p)): break
+    if y == start.y:
+      for dy in 1..<height:
+        if not isPassableMob(blocks.getOrDefault((x, y + dy, z))): return -9999
   -9999
 
 proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
     x0, x1, y0, y1, z0, z1: int, center: BlockPos, height: int,
-    hull: Option[BaseHull]): tuple[reached: bool, breach: BlockPos, dist: int] =
+    hull: Option[BaseHull]): tuple[reached: bool, breach: BlockPos, path: seq[BlockPos]] =
+  ## Return the checked path from the interior landing back to the survey edge.
   var
     q = initDeque[BlockPos]()
     parent: Table[BlockPos, BlockPos]
@@ -144,29 +155,29 @@ proc runMobBfs(blocks: Table[BlockPos, string], light: Table[BlockPos, int],
           isWallMaterial(blocks.getOrDefault((p.x, p.y, p.z + 1)))
         let overheadWall = isWallMaterial(blocks.getOrDefault((p.x, p.y + 1, p.z)))
         if ewFlank or nsFlank or overheadWall:
-          return (true, p, path.len)
+          return (true, p, path)
       for i in countdown(path.len - 1, 0):
         let p = path[i]
         if not isPassableMob(blocks.getOrDefault(p)): continue
         for (dx, dz) in Cardinal:
           if isWallMaterial(blocks.getOrDefault((p.x + dx, p.y, p.z + dz))) or
               isWallMaterial(blocks.getOrDefault((p.x + dx, p.y + 1, p.z + dz))):
-            return (true, p, path.len)
+            return (true, p, path)
       for i in path.len div 2..<path.len:
-        if blocks.canStandMob(path[i], height): return (true, path[i], path.len)
-      return (true, cur, path.len)
+        if blocks.canStandMob(path[i], height): return (true, path[i], path)
+      return (true, cur, path)
     for (dx, dz) in Cardinal:
       let nx = cur.x + dx
       let nz = cur.z + dz
       if nx notin x0..x1 or nz notin z0..z1: continue
-      let ny = findStandY(blocks, nx, nz, cur.y, y0, y1, height)
+      let ny = findStandY(blocks, cur, nx, nz, y0, y1, height)
       if ny == -9999: continue
       let nxt: BlockPos = (nx, ny, nz)
       if nxt notin visited:
         visited.incl nxt
         parent[nxt] = cur
         q.addLast nxt
-  (false, (0, 0, 0), 0)
+  (false, (0, 0, 0), @[])
 
 proc findMobBreaches*(blocks: Table[BlockPos, string], x0, x1, y0, y1, z0, z1: int,
     center: BlockPos, hull = none(BaseHull),
@@ -179,12 +190,31 @@ proc findMobBreaches*(blocks: Table[BlockPos, string], x0, x1, y0, y1, z0, z1: i
   if walk.reached:
     return BreachReport(breached: true, kind: bkWalk, breachPos: walk.breach,
       hasTorch: blocks.getOrDefault(walk.breach) in ["torch", "wall_torch"],
-      pathLen: walk.dist, wallBlocks: result.wallBlocks)
+      pathLen: walk.path.len, path: walk.path, wallBlocks: result.wallBlocks)
   let crawl = runMobBfs(blocks, light, x0, x1, y0, y1, z0, z1, center, 1, hull)
   if crawl.reached:
     return BreachReport(breached: true, kind: bkCrawl, breachPos: crawl.breach,
       hasTorch: blocks.getOrDefault(crawl.breach) in ["torch", "wall_torch"],
-      pathLen: crawl.dist, wallBlocks: result.wallBlocks)
+      pathLen: crawl.path.len, path: crawl.path, wallBlocks: result.wallBlocks)
+
+proc darkCoveredFloors*(blocks: Table[BlockPos, string], light: Table[BlockPos,int],
+    center: BlockPos, grade: int, radius: int): tuple[count: int, nearest: BlockPos] =
+  ## Report observed dry two-block floors under a roof below grade. Never infer a repair from a capped void.
+  var best = int.high
+  for p, level in light:
+    if level >= 8 or p.y >= grade or abs(p.x-center.x) >= radius or abs(p.z-center.z) >= radius:
+      continue
+    if not light.hasKey((p.x,p.y+1,p.z)) or not blocks.canStandMob(p,2): continue
+    for y in p.y+2..grade:
+      let overhead = (p.x,y,p.z)
+      if not light.hasKey(overhead): break
+      if not isSolidSupport(blocks.getOrDefault(overhead)): continue
+      inc result.count
+      let distance = abs(p.x-center.x) + abs(p.y-center.y) + abs(p.z-center.z)
+      if distance < best or (distance == best and (p.x,p.y,p.z) < result.nearest):
+        best = distance
+        result.nearest = p
+      break
 
 proc formatBreach*(r: BreachReport): string =
   if not r.breached: return ""
