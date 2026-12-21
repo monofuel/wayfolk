@@ -33,11 +33,15 @@ proc supplyStashActive*(task: BotTask): bool =
   ## True while the original build or craft step is waiting for its stash trip.
   task.supplyStash.phase != ssIdle
 
-proc stashable(stack: InvItem, protected: seq[string]): bool =
+proc stashable(view: ActorView, stack: InvItem, protected: seq[string]): bool =
   ## Keep equipment, food, lighting and every material reserved by the active job.
   if stack.item in protected or stack.item == "spider_eye" or stack.item.endsWith("torch") or
       stack.count notin 1..64 or stack.slot notin 0..<InventorySize:
     return false
+  case stack.item
+  of "wheat": return view.countCarried(stack.item) - stack.count >= 64
+  of "wheat_seeds": return view.countCarried(stack.item) - stack.count >= 16
+  else: discard
   let category = classifyItemCategory(stack.item)
   category notin ["Tools & Gear", "Food & Crops"] and
     (stack.item.storageClutter() or stack.item == "cobblestone")
@@ -79,7 +83,7 @@ proc handleSupplyStashReply*(task: var BotTask, view: ActorView, kind, reply: st
       seen.add pos
       let label = labels[0].getStr()
       for stack in view.inventory:
-        if not stack.stashable(stash.protected) or stack.item == stash.item: continue
+        if not view.stashable(stack, stash.protected) or stack.item == stash.item: continue
         let rank = storageMatch(label, stack.item)
         if rank == 0 and label.toLowerAscii() != "misc": continue
         stash.choices.add SupplyStashChoice(chest: pos, stack: stack, rank: rank, distance: distance)

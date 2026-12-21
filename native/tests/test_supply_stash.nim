@@ -146,3 +146,26 @@ block fullChestStopsWithoutTouchingOtherStorage:
   task.answer(view, "inspect", $(%*{"ok": true, "block": "chest", "containerSlots": 27, "items": filled}))
   doAssert task.finished and not task.ok and "labeled storage" in task.message
   doAssert view.inventory.len == 36
+
+block harvestedSeedsCanMakeRoomForCrafting:
+  var view = fullPack("stone", "oak_planks")
+  view.inventory[6] = InvItem(slot: 6, item: "wheat", count: 64)
+  view.inventory[7] = InvItem(slot: 7, item: "wheat_seeds", count: 16)
+  view.inventory[8] = InvItem(slot: 8, item: "wheat_seeds", count: 64)
+  var input: ActorInput
+  var task = BotTask(kind: tkCraft, targetItem: "stone_bricks", woodPrefix: "oak", targetCount: 4,
+    deadlineTick: 1000, craftPhase: cfCraft, craftQueue: @[("stone_bricks", 1)], tablePos: some((0, 64, 1)))
+  discard task.tick(view, input)
+  doAssert task.tick(view, input).get().kind == "chestDestinations"
+  task.answer(view, "chestDestinations",
+    """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Food & Crops"]}]}""")
+  doAssert task.tick(view, input).get().kind == "inspect"
+  task.answer(view, "inspect", Room)
+  discard task.tick(view, input)
+  let item = parseJson(task.tick(view, input).get().payload)
+  # The smaller seed stack is deposited first, with 64 seeds and the wheat reserve left carried.
+  doAssert item{"item"}.getStr() == "minecraft:wheat_seeds" and item{"fromSlot"}.getInt() == 7
+  view.inventory.delete(7)
+  task.answer(view, "interact", """{"ok":true,"moved":16}""")
+  doAssert view.countCarried("wheat_seeds") == 64 and view.countCarried("wheat") == 64
+  doAssert task.tick(view, input).isNone and input.craft
