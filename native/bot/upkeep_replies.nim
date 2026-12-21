@@ -1,8 +1,8 @@
 ## Apply asynchronous host replies to the base-upkeep state machine.
 
 import
-  std/[algorithm, json, options, strformat, strutils, tables],
-  ./[nav, provisions, safety, storage_sites, types, upkeep_gear, upkeep_plan]
+  std/[json, options, strformat, strutils, tables],
+  ./[crop_storage, nav, provisions, safety, storage_sites, types, upkeep_gear, upkeep_plan]
 
 proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async host query reply for base upkeep.
@@ -23,28 +23,17 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.upkeepPhase = ukRefreshStock
 
   of ukReadIngredients:
-    task.chests.setLen(0)
-    try:
-      let doc = parseJson(reply)
-      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
-        for c in doc["chests"]:
-          let cp: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
-          if dist2(view.x, view.z, cp.x.float64 + 0.5, cp.z.float64 + 0.5) > 32.0: continue
-          var ci = ChestInfo(pos: cp)
-          if c{"items"} != nil and c["items"].kind == JObject:
-            for k, v in c["items"]: ci.items[k] = v.getInt()
-          task.chests.add ci
-    except CatchableError:
-      discard
-    task.chests.sort(proc(a, b: ChestInfo): int =
-      cmp(dist2(view.x, view.z, a.pos.x.float64 + 0.5, a.pos.z.float64 + 0.5),
-          dist2(view.x, view.z, b.pos.x.float64 + 0.5, b.pos.z.float64 + 0.5)))
+    task.readStorageStock(view, reply)
     task.upkeepPhase = ukReadLabels
 
   of ukReadLabels: task.readRoomLabels(view,kind,reply)
 
   of ukStorageRoom:
     if kind != "region" or not task.sharedRows(reply):
+      if task.buildingKind != "craftedChest" and task.cropShelves.len > 0:
+        task.chests.setLen(0)
+        task.upkeepPhase = ukRefreshStock
+        return
       task.finished = true
       task.message = "Could not verify the shared storage room. I left storage alone."
       return
@@ -161,14 +150,15 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.upkeepStashedItems += moved
       if task.upkeepSortDest.isSome:
         let dp = task.upkeepSortDest.get()
-        for i in 0 ..< task.chests.len:
-          if task.chests[i].pos == dp:
-            task.chests[i].recordDeposit(task.upkeepSortItem,moved)
+        task.cropShelves.recordCropDeposit(dp, task.upkeepSortItem, moved)
+        for c in task.chests.mitems:
+          if c.pos == dp:
+            c.recordDeposit(task.upkeepSortItem, moved)
             break
     else:
       if task.upkeepSortDest.isSome and task.upkeepSortDest.get() notin task.skippedTrees:
         task.skippedTrees.add task.upkeepSortDest.get()
-      if task.targetChest.isNone and task.upkeepSortItem != "":
+      if task.targetChest.isNone and task.upkeepSortItem != "" and not task.upkeepSortItem.isCropDeposit:
         # Only skip this item if no alternate non-full destination chest remains; otherwise immediately retry into it!
         let altDest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2),
           task.upkeepSortItem, task.skippedTrees)
@@ -185,18 +175,21 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       let w = task.withdrawQueue[0]
       if task.upkeepEmergencyFood and moved == 0 and w.pos notin task.skippedTrees:
         task.skippedTrees.add w.pos
-      if task.upkeepCraftPurpose == "bread" and (not doc{"ok"}.getBool or moved != w.count):
-        task.cancelBaking()
-        return
       if moved > 0:
         if task.upkeepCraftPurpose == "combat kit":
           task.upkeepDoneNotes.add &"withdrew {moved} {w.item}"
-        for i in 0 ..< task.chests.len:
-          if task.chests[i].pos == w.pos:
-            let cur = task.chests[i].items.getOrDefault(w.item)
-            if cur > moved: task.chests[i].items[w.item] = cur - moved
-            else: task.chests[i].items.del(w.item)
+        template accountWithdrawal(rows: var seq[ChestInfo]) =
+          for row in rows.mitems:
+            if row.pos != w.pos: continue
+            let left = row.items.getOrDefault(w.item) - moved
+            if left > 0: row.items[w.item] = left
+            else: row.items.del(w.item)
             break
+        accountWithdrawal(task.chests)
+        accountWithdrawal(task.cropShelves)
+      if task.upkeepCraftPurpose == "bread" and (not doc{"ok"}.getBool or moved != w.count):
+        task.cancelBaking()
+        return
       task.withdrawQueue.delete(0)
     if task.withdrawQueue.len > 0:
       task.walkToSupply()
@@ -234,6 +227,19 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.upkeepPhase = ukEquipGear
       else:
         planUpkeepStep(task, view)
+
+  of ukCraftSign:
+    if kind != "craft" or task.craftQueue.len == 0: return
+    let item = task.craftQueue[0].item
+    let doc = try: parseJson(reply) except JsonParsingError: newJObject()
+    if doc{"ok"}.getBool and doc{"item"}.getStr == "minecraft:" & item and doc{"crafted"}.getInt > 0:
+      dec task.craftQueue[0].count
+      if task.craftQueue[0].count <= 0:
+        task.craftQueue.delete(0)
+        if item == "bread": task.upkeepDoneNotes.add "baked bread from surplus wheat"
+    else:
+      if item != "bread": task.upkeepBayChecked = true
+      task.cancelBaking()
 
   of ukEquipGear:
     let doc = (try: parseJson(reply) except JsonParsingError: newJObject())
@@ -289,7 +295,13 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         planUpkeepStep(task, view)
     elif doc{"front"} == %[task.upkeepLabel, "", "", ""]:
       for chest in task.chests.mitems:
-        if chest.pos == cp: chest.labels.add task.upkeepLabel
+        if chest.pos == cp:
+          chest.labels.add task.upkeepLabel
+          if task.upkeepCropExpansion and chest.labels.cropLabel:
+            chest.aisle = some(labelStand(cp, task.labelFacing))
+            let skipped = task.skippedTrees.find(cp)
+            if skipped >= 0: task.skippedTrees.delete(skipped)
+            task.cropShelves.add chest
       task.upkeepDoneNotes.add &"labeled chest '{task.upkeepLabel}'"
       task.placeRetries = 0
       planUpkeepStep(task, view)
@@ -308,6 +320,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     if bestCand.isSome and view.countCarried("chest") == 0:
       if task.buildingKind == "craftedChest": planUpkeepStep(task,view); return
       if not task.upkeepExpandChecked and task.prepareExpansion(view): return
+      task.upkeepBayChecked = true
       planUpkeepStep(task,view)
       return
     # Secure the label before creating an otherwise unidentifiable inventory.
@@ -352,7 +365,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         task.skippedTrees.delete(sIdx)
       for c in task.chests:
         if some(c.pos) == task.targetChest: task.upkeepLabel = inferChestCategory(c.items)
-      task.chests.add ChestInfo(pos: task.targetPos, items: initTable[string, int](), labels: @[])
+      if task.upkeepCropExpansion: task.upkeepLabel = "Food & Crops"
+      task.chests.add ChestInfo(pos: task.targetPos, slots: 27)
       task.upkeepStashSkipped.setLen(0)
     planUpkeepStep(task, view)
 

@@ -34,17 +34,20 @@ doAssert t.farmBed.get() == (0,64,0)
 t.stepFarming(view,input,q)
 doAssert t.candidates.len == 80 and (5,64,1) notin t.candidates
 doAssert (4,65,-4) in t.candidates
-t.farmPhase = fmDepositOut
-t.targetChest = some((0,64,0))
+t.farmPhase = fmPlanDeposit
+t.cropShelves = @[ChestInfo(pos:(0,64,0),labels: @["Food & Crops"],slots:27,occupied:27),
+  ChestInfo(pos:(1,64,0),labels: @["Dropoff"],slots:27),
+  ChestInfo(pos:(2,64,0),labels: @["Food & Crops"],slots:27)]
 view.inventory[0].count = 45
+view = ActorView(x:1.5,y:64,z:0.5,onGround:true,inventory:view.inventory)
+q = none(BotQueryReq)
+t.stepFarming(view,input,q)
+doAssert t.targetChest == some((2,64,0)) and t.farmPhase == fmWalkChestOut
+t.stepFarming(view,input,q)
 t.stepFarming(view,input,q)
 doAssert parseJson(q.get().payload)["count"].getInt() == 2
-view.y = 64
-t.chests = @[ChestInfo(pos:(0,64,0),labels: @["Food & Crops"]),
-  ChestInfo(pos:(1,64,0),labels: @["Dropoff"]),
-  ChestInfo(pos:(2,64,0),labels: @["Food & Crops"])]
 t.handleFarmReply(view,"interact","""{"ok":true,"moved":0}""")
-doAssert t.targetChest == some((2,64,0)) and t.farmPhase == fmWalkChestOut
+doAssert t.farmPhase == fmPlanDeposit and (2,64,0) in t.skippedTrees
 
 startBuildFarm(t,view,14,64,0,preferExisting=true)
 t.handleRoadReply(view,"findBlocks",$(%*{"rows":rows}))

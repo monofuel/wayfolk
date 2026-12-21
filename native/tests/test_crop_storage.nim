@@ -1,0 +1,187 @@
+## Exercise the ordinary farm and upkeep paths with split storage and a harvested backlog.
+
+import
+  std/[json, options, strutils, tables],
+  bot/[crop_storage, farming, types, upkeep, upkeep_plan]
+
+const
+  Primary: BlockPos = (-17, 67, -346)
+  Deck: BlockPos = (-39, 64, -332)
+  Stock = """{"ok":true,"chests":[{"x":-17,"y":67,"z":-346,"items":{"wheat_seeds":1728}}]}"""
+  Labels = """{"ok":true,"chests":[{"x":-17,"y":67,"z":-346,"labels":["Food & Crops"]},
+    {"x":-39,"y":64,"z":-332,"labels":["Food & Crops"]}]}"""
+  Empty = """{"ok":true,"block":"chest","containerSlots":27,"items":[]}"""
+
+proc fullReply(): string =
+  ## Return a capacity-checked, fully occupied primary chest.
+  var slots = newJArray()
+  for slot in 0..<27:
+    slots.add %*{"slot": slot, "item": "wheat_seeds", "count": 64, "maxCount": 64}
+  $(%*{"ok": true, "block": "chest", "containerSlots": 27, "items": slots})
+
+proc removeCarried(view: var ActorView, item: string, count: int) =
+  ## Apply a host transfer or recipe to the fixture's physical inventory stacks.
+  var remaining = count
+  for s in view.inventory.mitems:
+    if s.item != item: continue
+    let moved = min(s.count, remaining)
+    s.count -= moved
+    remaining -= moved
+    if remaining == 0: break
+  doAssert remaining == 0
+  for i in countdown(view.inventory.high, 0):
+    if view.inventory[i].count == 0: view.inventory.delete(i)
+
+proc backlog(): ActorView =
+  ## Reproduce the 35 occupied slots and harvested totals measured on Softmax.
+  result = ActorView(name: "CropTest", x: -18.5, y: 67, z: -346.5, tick: 100, onGround: true)
+  for slot in 0..<35:
+    let item = if slot < 18: "wheat_seeds" elif slot < 25: "wheat" elif slot == 25: "bread"
+               else: "diamond_pickaxe"
+    let count = if slot < 25: 64 elif slot == 25: 8 else: 1
+    result.inventory.add InvItem(slot: slot, item: item, count: count)
+
+block farmBanksAtSecondaryAndHonorsPartialReceipts:
+  var
+    view = backlog()
+    task: BotTask
+    input: ActorInput
+    query: Option[BotQueryReq]
+  task.startFarming(view, bed = some((-25, 67, -347)))
+  doAssert task.farmPhase == fmFindChestOut
+  for (kind, reply) in [("craftIngredients", Stock), ("chestDestinations", Labels),
+                       ("inspect", fullReply()), ("inspect", Empty)]:
+    query.reset()
+    task.stepFarming(view, input, query)
+    doAssert query.get().kind == kind
+    if kind == "inspect": doAssert parseJson(query.get().payload).hasKey("x")
+    task.handleFarmReply(view, kind, reply)
+  task.stepFarming(view, input, query)
+  doAssert task.targetChest == some(Deck) and task.targetItem == "wheat_seeds"
+  view.x = Deck.x.float + 1.5
+  view.y = Deck.y.float
+  view.z = Deck.z.float + 0.5
+  task.stepFarming(view, input, query)
+  task.stepFarming(view, input, query)
+  doAssert parseJson(query.get().payload)["count"].getInt == 64
+  view.removeCarried("wheat_seeds", 13)
+  task.handleFarmReply(view, "interact", """{"ok":true,"moved":13}""")
+  doAssert task.farmPhase == fmPlanDeposit and task.farmStoredCrops == 13
+  task.stepFarming(view, input, query)
+  doAssert task.targetChest == some(Deck) and task.cropShelves[1].space["wheat_seeds"] == 51
+
+block upkeepBakesAndClearsCarriedBacklog:
+  var
+    view = backlog()
+    task: BotTask
+    input: ActorInput
+    query: Option[BotQueryReq]
+    crafted = 0
+    stored: Table[string, int]
+  let ids = initTable[string, int32]()
+  task.startBaseUpkeep(view)
+  let markedRoom = parseJson(Labels)
+  markedRoom["chests"].add %*{"x": -16, "y": 67, "z": -346, "labels": ["Dropoff"]}
+  for (kind, reply) in [("craftIngredients", Stock), ("chestDestinations", $markedRoom),
+                       ("inspect", fullReply()), ("inspect", Empty), ("inspect", Empty)]:
+    task.handleUpkeepReply(view, kind, reply)
+  doAssert task.upkeepPhase == ukStorageRoom and task.cropShelves.len == 2
+  # A primary room survey can exclude the deck without erasing its crop capacity.
+  task.handleUpkeepReply(view, "region", "error: room unavailable")
+  doAssert task.upkeepPhase == ukRefreshStock and task.chests.len == 0
+  var tablePos = Deck
+  inc tablePos.x
+  for _ in 0..<320:
+    if task.finished: break
+    inc view.tick
+    case task.upkeepPhase
+    of ukWalkSortChest:
+      doAssert task.upkeepSortDest == some(Deck)
+      view.x = Deck.x.float + 1.5
+      view.y = Deck.y.float
+      view.z = Deck.z.float + 0.5
+    of ukWalkTable:
+      view.x = tablePos.x.float + 0.5
+      view.y = tablePos.y.float
+      view.z = tablePos.z.float + 0.5
+    else: discard
+    query.reset()
+    task.stepUpkeep(view, input, query, ids)
+    if query.isNone: continue
+    let request = query.get()
+    case request.kind
+    of "findBlocks":
+      task.handleUpkeepReply(view, request.kind, $(%*{"rows": [
+        {"x": tablePos.x, "y": tablePos.y, "z": tablePos.z}]}))
+    of "craft":
+      doAssert parseJson(request.payload) == %*{"recipe": "minecraft:bread",
+        "output": "minecraft:bread", "use": {"minecraft:wheat": 3}}
+      view.removeCarried("wheat", 3)
+      var added = false
+      for s in view.inventory.mitems:
+        if s.item == "bread" and s.count < 64:
+          inc s.count
+          added = true
+          break
+      if not added: view.inventory.add InvItem(slot: 0, item: "bread", count: 1)
+      inc crafted
+      task.handleUpkeepReply(view, request.kind, """{"ok":true,"item":"minecraft:bread","crafted":1}""")
+    of "interact":
+      let transfer = parseJson(request.payload)
+      doAssert transfer["direction"].getStr == "deposit" and transfer["x"].getInt == Deck.x
+      let item = transfer["item"].getStr.split(':')[1]
+      let count = transfer["count"].getInt
+      view.removeCarried(item, count)
+      stored[item] = stored.getOrDefault(item) + count
+      task.handleUpkeepReply(view, request.kind, $(%*{"ok": true, "moved": count}))
+    else:
+      doAssert false, request.kind
+  doAssert task.finished and task.ok
+  doAssert crafted == 64 and stored["bread"] == crafted, $crafted & " crafted and " & $stored
+  doAssert stored["wheat_seeds"] == 1136 and stored["wheat"] == 448 - 3*crafted - CropWheatReserve
+  doAssert view.countCarried("bread") == 8 and view.countCarried("wheat_seeds") == CropSeedReserve
+  doAssert view.countCarried("wheat") == CropWheatReserve and view.inventory.len == 12
+
+block expansionNeedsFullVerifiedShelvesAndIndoorAnchor:
+  let view = backlog()
+  let c = ChestInfo(pos: Primary, slots: 27, occupied: 27,
+    labels: @["Food & Crops"], aisle: some((-18, 67, -346)))
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.cropShelves = @[c, ChestInfo(pos: Deck, slots:54, occupied:22, labels: @["Food & Crops"])]
+  task.chests = @[c]
+  doAssert task.upkeepBayChecked and not task.expandCropShelves(view)
+  task.cropShelves[1].occupied = 54
+  task.planUpkeepStep(view)
+  doAssert task.upkeepPhase == ukScanExpand and task.targetChest == some(Primary)
+  task.handleUpkeepReply(view, "region", "error: no supported bay")
+  doAssert task.upkeepBayChecked and not task.expandCropShelves(view)
+
+block verifiedExpansionBanksCropsInTheSamePass:
+  let
+    view = backlog()
+    bay: BlockPos = (-16, 67, -346)
+    full = ChestInfo(pos: Primary, slots: 27, occupied: 27, labels: @["Food & Crops"])
+  var task = BotTask(kind: tkBaseUpkeep, upkeepCropExpansion: true,
+    upkeepPhase: ukReadBack, targetChest: some(bay), targetItem: "oak_sign",
+    labelFacing: "north", upkeepLabel: "Food & Crops", skippedTrees: @[bay],
+    cropShelves: @[full], chests: @[full, ChestInfo(pos: bay, slots: 27)])
+  task.handleUpkeepReply(view, "inspect", """{"ok":true,"block":"oak_wall_sign","facing":"north",
+    "front":["Food & Crops","","",""]}""")
+  doAssert task.upkeepPhase == ukWalkSortChest and task.upkeepSortDest == some(bay)
+  doAssert task.upkeepSortItem == "wheat_seeds"
+
+block expansionMaterialsUseVerifiedCrafting:
+  let view = backlog()
+  var
+    task = BotTask(kind: tkBaseUpkeep, upkeepCropExpansion: true, upkeepPhase: ukCraftSign,
+      upkeepCraftPurpose: "storage sign", woodPrefix: "oak", deadlineTick: 400,
+      craftQueue: @[("oak_sign", 1)])
+    input: ActorInput
+    query: Option[BotQueryReq]
+  task.stepUpkeep(view, input, query, initTable[string, int32]())
+  doAssert query.get().kind == "craft" and not input.craft
+  doAssert parseJson(query.get().payload) == %*{"recipe": "minecraft:oak_sign",
+    "output": "minecraft:oak_sign", "use": {"minecraft:oak_planks": 6, "minecraft:stick": 1}}
+  task.handleUpkeepReply(view, "craft", """{"ok":false,"error":"no inventory space"}""")
+  doAssert task.upkeepBayChecked and task.craftQueue.len == 0 and task.upkeepPhase == ukRefreshStock

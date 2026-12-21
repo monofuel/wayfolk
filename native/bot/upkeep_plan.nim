@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  ./[nav, provisions, storage_sites, types, upkeep_gear]
+  ./[crop_storage, nav, provisions, storage_sites, types, upkeep_gear]
 
 const
   UpkeepWoodKinds = ["oak", "spruce", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry"]
@@ -110,8 +110,14 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
       task.upkeepPhase = ukChestFace
       return
 
+  if task.cropShelves.len > 0:
+    if task.bankCrop(view, "wheat_seeds", CropSeedReserve): return
+    if task.stockBread(view): return
+    if task.bankCrop(view, "wheat", CropWheatReserve): return
+    if task.expandCropShelves(view): return
+
   # 3. Only expand a full category without usable room in another shared row.
-  if view.countCarried("chest") > 0 or not task.upkeepExpandChecked:
+  if not task.upkeepCropExpansion and (view.countCarried("chest") > 0 or not task.upkeepExpandChecked):
     let fullChestPos = task.expansionSource()
     if fullChestPos.isSome:
       task.targetChest = fullChestPos
@@ -483,7 +489,7 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
     var stashItem = ""
     var stashAmt = 0
     for item, total in counts:
-      if item in task.upkeepStashSkipped or total <= 0: continue
+      if item in task.upkeepStashSkipped or total <= 0 or item in ["wheat", "wheat_seeds"]: continue
       var excess = 0
       if item in looseValuables:
         excess = total
@@ -517,8 +523,6 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
           excess = total
       elif item == "cobblestone" and total > 64:
         excess = total - 64
-      elif item == "wheat_seeds" and total > 16:
-        excess = total - 16
       elif item.endsWith("_planks") and total > 32:
         excess = total - 32
       elif item.endsWith("_log") and total > 16:
@@ -538,7 +542,7 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
           task.upkeepPhase = ukWalkSortChest
           return
 
-  if task.stockBread(view): return
+  if task.cropShelves.len == 0 and task.stockBread(view): return
 
   # 6. Close any wooden base doors left open nearby (excluding plate-controlled doors).
   while task.upkeepOpenDoors.len > 0:

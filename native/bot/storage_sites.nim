@@ -1,7 +1,7 @@
 ## Keep expansion separate from travel, growing space and unknown inventories.
 
 import
-  std/[json, math, options, strformat, strutils, tables],
+  std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[nav, types]
 
 type
@@ -83,7 +83,30 @@ proc outputChest*(rows: seq[ChestInfo], item: string, view: ActorView): Option[B
       best = cost
       result = some(p)
 
-proc mergeStorage*(task: var BotTask, view: ActorView, reply: string): bool =
+proc cropLabel*(labels: seq[string]): bool =
+  ## Identify an unambiguous ordinary crop shelf by its observed sign.
+  labels.len == 1 and labels[0].toLowerAscii in ["food & crops", "food & seeds"]
+
+proc readStorageStock*(task: var BotTask, view: ActorView, reply: string) =
+  ## Keep the host's ordinary stock counts for nearby physical chest halves.
+  task.chests.setLen(0)
+  let doc = try: parseJson(reply) except JsonParsingError: return
+  let rows = doc{"chests"}
+  if not doc{"ok"}.getBool or rows.isNil or rows.kind != JArray: return
+  for row in rows:
+    if row{"x"}.isNil or row{"y"}.isNil or row{"z"}.isNil: continue
+    let p: BlockPos = (row{"x"}.getInt, row{"y"}.getInt, row{"z"}.getInt)
+    if dist2(view.x, view.z, p.x.float + 0.5, p.z.float + 0.5) > 32: continue
+    var chest = ChestInfo(pos: p)
+    let items = row{"items"}
+    if not items.isNil and items.kind == JObject:
+      for item, count in items: chest.items[item] = count.getInt
+    task.chests.add chest
+  task.chests.sort(proc(a, b: ChestInfo): int =
+    cmp(dist2(view.x, view.z, a.pos.x.float + 0.5, a.pos.z.float + 0.5),
+        dist2(view.x, view.z, b.pos.x.float + 0.5, b.pos.z.float + 0.5)))
+
+proc mergeStorage*(task: var BotTask, view: ActorView, reply: string, cropsOnly = false): bool =
   ## Join physical inventories to sign observations and queue each for verification.
   try:
     let doc = parseJson(reply)
@@ -101,6 +124,20 @@ proc mergeStorage*(task: var BotTask, view: ActorView, reply: string): bool =
       let i = seen[p]
       if c{"labels"}.isNil or c["labels"].kind != JArray: return false
       for label in c["labels"]: task.chests[i].labels.add label.getStr
+    if cropsOnly:
+      var marked: seq[BlockPos]
+      for c in task.chests:
+        if c.labels.cropLabel and abs(c.pos.y.float-view.y) <= 12: marked.add c.pos
+      for i in countdown(task.chests.high, 0):
+        let p = task.chests[i].pos
+        var potentialHalf = p in marked
+        for neighbor in marked:
+          if p.y == neighbor.y and abs(p.x-neighbor.x)+abs(p.z-neighbor.z) == 1:
+            potentialHalf = true
+            break
+        if not potentialHalf: task.chests.delete(i)
+    task.candidates.setLen(0)
+    task.candidateIdx = 0
     for c in task.chests: task.candidates.add c.pos
     result = true
   except JsonParsingError:
@@ -195,6 +232,13 @@ proc recordDeposit*(chest: var ChestInfo, item: string, moved: int) =
   if moved > partial: inc chest.occupied
   chest.space[item] = max(0,partial-moved)
   chest.items[item] = chest.items.getOrDefault(item) + moved
+
+proc verifiedCropShelves*(rows: seq[ChestInfo], view: ActorView): seq[ChestInfo] =
+  ## Retain capacity-checked crop chests within one settlement trip, including separate decks.
+  for c in rows:
+    if c.labels.cropLabel and c.slots in [27, 54] and abs(view.y-c.pos.y.float) <= 12 and
+        dist2(view.x, view.z, c.pos.x.float+0.5, c.pos.z.float+0.5) <= 32:
+      result.add c
 
 proc storageScan*(p: BlockPos): BotQueryReq =
   ## Include lower beds, the path buffer and the backing of each candidate.
@@ -608,18 +652,20 @@ proc deliveryReady*(task: var BotTask, view: ActorView, kind, reply, item: strin
 
 proc readRoomLabels*(task: var BotTask, view: ActorView, kind,reply: string) =
   ## Join physical pairs before identifying the single shared room.
-  let ok = if kind == "inspect": task.inheritPeerLabel(reply)
-    else: kind == "chestDestinations" and task.mergeStorage(view, reply)
-  if not ok:
+  if kind == "inspect" and task.candidateIdx < task.candidates.len:
+    if not task.inheritPeerLabel(reply):
+      task.skippedTrees.add task.candidates[task.candidateIdx]
+    inc task.candidateIdx
+  elif kind != "chestDestinations" or not task.mergeStorage(view, reply):
     task.finished = true
     task.ok = false
     task.message = "Storage survey incomplete. I left the chests alone."
     return
-  if kind == "inspect": inc task.candidateIdx
   if task.candidateIdx >= task.candidates.len:
     # Never plan against an
     # inaccessible chest, unrolled loot, or unobserved contents.
     task.joinPairs()
+    task.cropShelves = verifiedCropShelves(task.chests, view)
     if task.upkeepEmergencyFood:
       for i in countdown(task.chests.high, 0):
         let labels = task.chests[i].labels
@@ -631,6 +677,10 @@ proc readRoomLabels*(task: var BotTask, view: ActorView, kind,reply: string) =
     for c in task.chests:
       if not c.isDropoffChest: continue
       if found:
+        if task.buildingKind != "craftedChest" and task.cropShelves.len > 0:
+          task.chests.setLen(0)
+          task.upkeepPhase = ukRefreshStock
+          return
         task.finished = true
         task.message = "Multiple Dropoffs. I left storage alone."
         return
@@ -654,6 +704,7 @@ proc carriedSign*(view: ActorView): string =
 
 proc prepareExpansion*(task: var BotTask, view: ActorView, label = false): bool =
   ## Secure one chest or its sign only after confirming an indoor bay.
+  task.upkeepCraftPurpose = if label: "storage sign" else: "storage chest"
   if label:
     if task.upkeepSignChecked: return false
     task.upkeepSignChecked = true
@@ -694,6 +745,7 @@ proc prepareExpansion*(task: var BotTask, view: ActorView, label = false): bool 
     let needPlanksTotal = if label and not needSticks: 6 else: 8
     if havePlanks + chestPlanks + (haveLogs + chestLogs) * 4 < needPlanksTotal:
       continue
+    task.woodPrefix = wood
     # Pull sticks if needed and in chests.
     if label and haveSticks < 1 and chestSticks >= 1:
       for c in task.chests:

@@ -5,7 +5,7 @@
 
 import
   std/[json, math, options, strformat, tables, times],
-  ./[farm_bounds, farm_terrace, job_store, nav, storage_sites, types]
+  ./[crop_storage, farm_bounds, farm_terrace, job_store, nav, storage_sites, types]
 
 const
   CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots", "sugar_cane"]
@@ -33,12 +33,14 @@ proc harvestItemForCrop(cropBlock: string): string =
 proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = false,
     bed = none(BlockPos)) =
   ## Start a survival crop-harvesting and replanting pass.
+  let clearPack = bed.isSome and view.inventory.len >= CropPackHighWater and
+    (view.countCarried("wheat_seeds") > CropSeedReserve or view.countCarried("wheat") > 64)
   task = BotTask(
     kind: tkTendCrops,
     status: "checking nearby crops",
     startedTick: view.tick,
     deadlineTick: view.tick + 4800,
-    farmPhase: if bed.isSome: fmRim else: fmBed,
+    farmPhase: if clearPack: fmFindChestOut elif bed.isSome: fmRim else: fmBed,
     roadCenter: bed.get((0,0,0)),
     farmBed: bed,
     mineScanIdx: 0,
@@ -56,7 +58,6 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   if task.farmBed.isSome and not task.farmChecking and
       task.farmSurveyBlocks.getOrDefault((task.farmBed.get.x,task.farmBed.get.y-1,task.farmBed.get.z)) == "water":
     task.farmChecking = true
-    if not depositedChest: task.farmDepositCount = 0
     task.farmPhase = fmAudit
     return
   task.finished = true
@@ -68,20 +69,46 @@ proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
   elif task.farmHarvested > 0:
     task.message = &"Harvested {task.farmHarvested} and replanted {task.farmReplanted}."
     if task.farmRestored > 0: task.message.add &" Restored {task.farmRestored} trampled cells."
-    if depositedChest: task.message.add &" Stored {task.farmDepositCount} surplus items."
+    if depositedChest: task.message.add &" Stored {task.farmStoredCrops} surplus items."
+  elif depositedChest:
+    task.message = &"Stored {task.farmStoredCrops} surplus crop items."
   else:
     task.message = "Checked the farm—no crops are ripe yet. I'll keep an eye on them."
 
-proc nextShelf(task: var BotTask, view: ActorView): bool =
-  ## Try another verified food row once the nearest one fills.
-  if task.targetChest.isNone: return false
-  for i in countdown(task.chests.high, 0):
-    if task.chests[i].pos == task.targetChest.get: task.chests.delete(i)
-  task.targetChest = outputChest(task.chests,"wheat",view)
-  if task.targetChest.isNone: return false
-  task.nav = default(typeof(task.nav))
-  task.farmPhase = fmWalkChestOut
-  true
+proc finishHarvestScan(task: var BotTask, view: ActorView) =
+  ## Give a marked farm a storage pass even when its crops are still growing.
+  if task.farmHarvested > 0 or (task.farmBed.isSome and
+      (view.countCarried("wheat_seeds") > CropSeedReserve or
+       view.countCarried("wheat") > 64)):
+    task.farmPhase = fmFindChestOut
+  else:
+    task.finishFarming(view)
+
+proc farmCropReserve(task: BotTask, item: string): int =
+  ## Retain seeds and edible crops while treating accumulated wheat stacks as surplus.
+  let starting = task.farmReserve.getOrDefault(item)
+  case item
+  of "wheat_seeds", "beetroot_seeds": CropSeedReserve
+  of "wheat": min(starting, 64)
+  of "carrot", "potato": max(starting, 8)
+  else: starting
+
+proc planFarmDeposit(task: var BotTask, view: ActorView) =
+  ## Choose each harvest batch from current stock while retaining planting reserves.
+  for item in ["wheat_seeds", "beetroot_seeds", "wheat", "beetroot", "carrot", "potato", "sugar_cane"]:
+    let keep = task.farmCropReserve(item)
+    let target = cropDestination(task.cropShelves, view, item, task.skippedTrees, view.countCarried(item) - keep)
+    if target.isNone: continue
+    let (p, count) = target.get()
+    task.targetItem = item
+    task.targetChest = some(p)
+    task.farmDepositCount = count
+    task.nav = cropShelfNav(p)
+    task.status = &"storing {count} surplus {item}"
+    task.farmPhase = fmWalkChestOut
+    return
+  task.targetChest = none(BlockPos)
+  task.finishFarming(view, task.farmStoredCrops > 0)
 
 proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for crop tending.
@@ -127,10 +154,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     if task.candidates.len == 0:
       inc task.mineScanIdx
       if task.mineScanIdx >= CropBlockTypes.len:
-        if task.farmHarvested > 0:
-          task.farmPhase = fmFindChestOut
-        else:
-          finishFarming(task, view)
+        task.finishHarvestScan(view)
     else:
       task.farmPhase = fmInspect
 
@@ -168,8 +192,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if task.candidateIdx >= task.candidates.len:
         inc task.mineScanIdx
         if task.mineScanIdx >= CropBlockTypes.len:
-          if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
-          else: finishFarming(task, view)
+          task.finishHarvestScan(view)
         else:
           task.farmPhase = fmScan
 
@@ -262,7 +285,7 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           (if substrate == "farmland": fmReplant else: fmTillLevel)
         else: fmReturnCell
       return
-    finishFarming(task,view,task.farmDepositCount>0)
+    finishFarming(task,view,task.farmStoredCrops>0)
   of fmCheckCrop:
     var replanted = false
     try:
@@ -295,17 +318,28 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     else:
       inc task.mineScanIdx
       if task.mineScanIdx >= CropBlockTypes.len:
-        if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
-        else: finishFarming(task, view)
+        task.finishHarvestScan(view)
       else:
         task.farmPhase = fmScan
 
   of fmFindChestOut:
-    if not task.deliveryReady(view,kind,reply,"wheat"): return
-    if task.targetChest.isSome:
-      task.farmPhase = fmWalkChestOut
+    task.readStorageStock(view, reply)
+    task.farmPhase = fmCropLabels
+
+  of fmCropLabels:
+    if task.mergeStorage(view, reply, cropsOnly = true) and task.candidates.len > 0:
+      task.farmPhase = fmCropInspect
     else:
-      finishFarming(task, view, depositedChest = false)
+      task.finishFarming(view)
+
+  of fmCropInspect:
+    if not task.inheritPeerLabel(reply):
+      task.skippedTrees.add task.candidates[task.candidateIdx]
+    inc task.candidateIdx
+    if task.candidateIdx >= task.candidates.len:
+      task.joinPairs()
+      task.cropShelves = verifiedCropShelves(task.chests, view)
+      task.farmPhase = fmPlanDeposit
 
   of fmDepositOut:
     var moved = 0
@@ -314,9 +348,14 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       if response{"ok"}.getBool(): moved = response{"moved"}.getInt()
     except CatchableError: discard
     if moved notin 1..task.farmDepositCount: moved = 0
-    if moved == 0 and task.nextShelf(view): return
-    task.farmDepositCount = moved
-    finishFarming(task, view, depositedChest = moved > 0)
+    if task.targetChest.isSome:
+      let p = task.targetChest.get()
+      if moved > 0:
+        task.farmStoredCrops += moved
+        task.cropShelves.recordCropDeposit(p, task.targetItem, moved)
+      else:
+        task.skippedTrees.add p
+    task.farmPhase = fmPlanDeposit
 
   else:
     discard
@@ -329,7 +368,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.finished = true
       task.ok = false
       task.message = &"Harvest timed out before replant verification at {task.farmCropPos}."
-    else: finishFarming(task, view)
+    else: finishFarming(task, view, task.farmStoredCrops > 0)
     return
   if task.waitingQueryId != 0: return
 
@@ -355,8 +394,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.message = "No marked crop bed found. Left scattered plants alone."
       return
     if task.mineScanIdx >= CropBlockTypes.len:
-      if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
-      else: finishFarming(task, view)
+      task.finishHarvestScan(view)
       return
     let crop = CropBlockTypes[task.mineScanIdx]
     if task.farmBed.isSome and crop != "sugar_cane":
@@ -508,7 +546,17 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of fmFindChestOut:
-    outQuery = some(task.deliveryQuery())
+    outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}"))
+
+  of fmCropLabels:
+    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}"))
+
+  of fmCropInspect:
+    let p = task.candidates[task.candidateIdx]
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $(%*{"x": p.x, "y": p.y, "z": p.z})))
+
+  of fmPlanDeposit:
+    task.planFarmDeposit(view)
 
   of fmWalkChestOut:
     if task.targetChest.isNone:
@@ -518,27 +566,20 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.stepToChest(cp,view,input,outQuery):
       task.farmPhase = fmDepositOut
     elif task.nav.failed:
-      if not task.nextShelf(view): finishFarming(task, view, depositedChest = false)
+      task.skippedTrees.add cp
+      task.farmPhase = fmPlanDeposit
 
   of fmDepositOut:
     let cp = task.targetChest.get()
-    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
-    # Deposit surplus harvest (keep up to 8 edible carrots/potatoes for hunger/replanting).
-    var depositItem = ""
-    var depositCount = 0
-    for item in ["wheat", "beetroot", "carrot", "potato", "sugar_cane"]:
-      let have = view.countCarried(item)
-      let keep = max(task.farmReserve.getOrDefault(item), (if item in ["carrot", "potato"]: 8 else: 0))
-      if have - keep > depositCount:
-        depositItem = item
-        depositCount = clamp(have - keep, 1, 64)
-    if depositCount <= 0:
-      finishFarming(task, view, depositedChest = false)
+    let excess = view.countCarried(task.targetItem) - task.farmCropReserve(task.targetItem)
+    if excess <= 0:
+      task.farmPhase = fmPlanDeposit
       return
-    task.farmDepositCount = depositCount
+    task.farmDepositCount = min(excess, task.farmDepositCount)
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
     let req = %*{
       "action": "transfer", "direction": "deposit",
       "x": cp.x, "y": cp.y, "z": cp.z,
-      "item": "minecraft:" & depositItem, "count": depositCount
+      "item": "minecraft:" & task.targetItem, "count": task.farmDepositCount
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

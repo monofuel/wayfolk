@@ -10,7 +10,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[nav, provisions, storage_sites, types, upkeep_gear, upkeep_plan, upkeep_replies]
+  ./[crop_storage, nav, provisions, storage_sites, types, upkeep_gear, upkeep_plan, upkeep_replies]
 
 export storage_sites.classifyItemCategory, storage_sites.findSortDestination,
   storage_sites.inferChestCategory, storage_sites.isValuableItem, storage_sites.isVaultChest
@@ -48,6 +48,20 @@ proc startRecoveryMeal*(task: var BotTask, view: ActorView) =
   task.upkeepEmergencyFood = true
   task.deadlineTick = view.tick + 1600
   task.status = "looking for food to recover from injury"
+
+proc pantryRecipe(task: BotTask, item: string): BotQueryReq =
+  ## Craft a food or crop-storage item only if the vanilla result fits.
+  let wood = "minecraft:" & task.woodPrefix
+  var use = newJObject()
+  if item == "bread": use["minecraft:wheat"] = %3
+  elif item == "stick": use[wood & "_planks"] = %2
+  elif item == "chest": use[wood & "_planks"] = %8
+  elif item.endsWith("_sign"):
+    use[wood & "_planks"] = %6
+    use["minecraft:stick"] = %1
+  else: use[wood & "_log"] = %1
+  let recipe = "minecraft:" & item
+  BotQueryReq(kind: "craft", payload: $(%*{"recipe": recipe, "output": recipe, "use": use}))
 
 proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
@@ -127,7 +141,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed:
       if p notin task.skippedTrees:
         task.skippedTrees.add p
-      if task.targetChest.isNone and task.upkeepSortItem != "":
+      if task.targetChest.isNone and task.upkeepSortItem != "" and not task.upkeepSortItem.isCropDeposit:
         let altDest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2),
           task.upkeepSortItem, task.skippedTrees)
         if altDest.isNone:
@@ -139,7 +153,13 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       planUpkeepStep(task, view)
       return
     let p = task.upkeepSortDest.get()
-    let cnt = min(task.upkeepSortCount, view.countCarried(task.upkeepSortItem))
+    let keep = if task.targetChest.isSome: 0 else:
+      case task.upkeepSortItem
+      of "wheat_seeds": CropSeedReserve
+      of "wheat": CropWheatReserve
+      of "bread": (if task.upkeepBreadChecked: task.breadBefore else: 8)
+      else: 0
+    let cnt = min(task.upkeepSortCount, view.countCarried(task.upkeepSortItem) - keep)
     if cnt <= 0:
       planUpkeepStep(task, view)
       return
@@ -206,6 +226,10 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
         planUpkeepStep(task, view)
       return
     let step = task.craftQueue[0]
+    if step.item == "bread" or (task.upkeepCropExpansion and
+        task.upkeepCraftPurpose in ["storage chest", "storage sign"]):
+      outQuery = some(task.pantryRecipe(step.item))
+      return
     let id = itemIds.getOrDefault(step.item, 0)
     if id > 0:
       input.craft = true

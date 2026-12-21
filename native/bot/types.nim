@@ -161,6 +161,7 @@ type
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string
     farmHarvested*, farmReplanted*, farmDepositCount*: int
+    farmStoredCrops*: int
     farmBed*: Option[BlockPos]
     farmReserve*: Table[string,int]
     farmSilent*, farmChecking*: bool
@@ -287,6 +288,8 @@ type
     tidyDark*, tidyUnresolved*: int
     # Base upkeep (#8)
     upkeepPhase*: UpkeepPhase
+    cropShelves*: seq[ChestInfo]
+    upkeepCropExpansion*: bool
     upkeepLabel*, labelFacing*: string
     labelOnly*: bool
     upkeepDoneNotes*: seq[string]

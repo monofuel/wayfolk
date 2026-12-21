@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ./[farm_bounds, mine_routes, nav, types]
+  ./[crop_storage, farm_bounds, mine_routes, nav, types]
 
 proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
   ## Restore a suspended task cleanly after combat, fire escape, or loot salvage:
@@ -136,8 +136,8 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
       task.farmPhase = if task.farmChecking: fmReturnCell else: fmWalkReplant
     elif task.farmPhase in [fmWalk, fmInspect, fmHarvest, fmPickup, fmReplant]:
       task.farmPhase = fmScan
-    elif task.farmPhase == fmDepositOut:
-      task.farmPhase = fmWalkChestOut
+    elif task.farmPhase in [fmCropLabels, fmCropInspect, fmPlanDeposit, fmWalkChestOut, fmDepositOut]:
+      task.farmPhase = fmFindChestOut
 
   of tkSmelt:
     if task.smeltPhase in [smInspectFurnace, smClearOutput, smLoadInput, smLoadFuel, smCollect]:
@@ -175,13 +175,20 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
     if task.upkeepPhase == ukTakeDropoff:
       task.upkeepPhase = ukWalkDropoff
     elif task.upkeepPhase == ukDepositSort:
-      task.upkeepPhase = ukWalkSortChest
+      task.upkeepPhase = if task.targetChest.isNone and task.upkeepSortItem.isCropDeposit:
+        ukRefreshStock else: ukWalkSortChest
     elif task.upkeepPhase == ukWithdrawSign:
       task.upkeepPhase = ukWalkWithdrawSign
     elif task.upkeepPhase in [ukPlaceSign, ukWriteSign]:
       task.upkeepPhase = ukWalkLabel
     elif task.upkeepPhase == ukCraftSign:
-      task.upkeepPhase = ukWalkTable
+      if task.upkeepCraftPurpose == "bread" or (task.upkeepCropExpansion and
+          task.upkeepCraftPurpose in ["storage chest", "storage sign"]):
+        task.craftQueue.setLen(0)
+        if task.upkeepCraftPurpose != "bread": task.upkeepBayChecked = true
+        task.upkeepPhase = ukRefreshStock
+      else:
+        task.upkeepPhase = ukWalkTable
 
   else:
     task.pickupTicks = 0
