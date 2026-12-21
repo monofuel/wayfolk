@@ -732,3 +732,75 @@ proc formatCoopDiscoveryCallout*(disc: JsonNode, scoutTarget = ""): string =
   if summary.len > 0:
     return &"Cool find! Logged this {label}{coords} — {summary}."
   &"Cool find! Logged this {label}{coords} in our journal."
+
+proc formatSharedWorldRundown*(landmarks, discoveries: JsonNode): string =
+  ## Format a crisp, privacy-safe VR rundown of original builds, player-bookmarked favorite spots,
+  ## and recent scenic discoveries for natural queries like "what have we built?" or "our favorite spots".
+  var
+    originalBuilds: seq[string]
+    otherBuilds: seq[string]
+    bookmarks: seq[string]
+    scenicSpots: seq[string]
+
+  if landmarks != nil and landmarks.kind == JArray:
+    for i in countdown(landmarks.len - 1, 0):
+      let lm = landmarks[i]
+      if lm.kind != JObject: continue
+      let rawKind = sanitizeJournalKind(lm{"kind"}.getStr)
+      if rawKind.len == 0: continue
+      let
+        title = friendlyDesignName(rawKind)
+        blocks = max(0, lm{"blocksPlaced"}.getInt(0))
+        coords =
+          if lm.hasKey("x") and lm.hasKey("y") and lm.hasKey("z"):
+            let
+              lx = lm{"x"}.getInt
+              ly = lm{"y"}.getInt
+              lz = lm{"z"}.getInt
+            &" at ({lx},{ly},{lz})"
+          else:
+            ""
+        desc =
+          if blocks > 0: &"{title} ({blocks} blocks){coords}"
+          else: &"{title}{coords}"
+      if rawKind.startsWith("ascii:"):
+        if originalBuilds.len < 4: originalBuilds.add desc
+      else:
+        if otherBuilds.len < 3: otherBuilds.add desc
+
+  if discoveries != nil and discoveries.kind == JArray:
+    for i in countdown(discoveries.len - 1, 0):
+      let d = discoveries[i]
+      if d.kind != JObject: continue
+      let rawKind = sanitizeJournalKind(d{"kind"}.getStr)
+      if rawKind.len == 0: continue
+      let
+        label = d{"label"}.getStr(friendlyDesignName(rawKind)).strip()
+        coords =
+          if d.hasKey("x") and d.hasKey("y") and d.hasKey("z"):
+            let
+              dx = d{"x"}.getInt
+              dy = d{"y"}.getInt
+              dz = d{"z"}.getInt
+            &" at ({dx},{dy},{dz})"
+          else:
+            ""
+        desc = &"{label}{coords}"
+      if rawKind.startsWith("bookmark:") or d{"playerBookmark"}.getBool(false):
+        if bookmarks.len < 4: bookmarks.add desc
+      else:
+        if scenicSpots.len < 3: scenicSpots.add desc
+
+  var parts: seq[string]
+  if originalBuilds.len > 0:
+    parts.add "Original builds we've put up: " & originalBuilds.join(", ") & "."
+  if otherBuilds.len > 0:
+    parts.add "Settlement landmarks: " & otherBuilds.join(", ") & "."
+  if bookmarks.len > 0:
+    parts.add "Our bookmarked favorite spots: " & bookmarks.join(", ") & "."
+  if scenicSpots.len > 0:
+    parts.add "Scenic discoveries: " & scenicSpots.join(", ") & "."
+
+  if parts.len == 0:
+    return "We haven't logged any original builds or favorite spots yet — say 'remember this spot' to bookmark a place, or tell me something cool to build!"
+  parts.join(" ") & " Say 'give me a tour' whenever you want to visit them!"

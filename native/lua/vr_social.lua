@@ -385,9 +385,8 @@ local function initVrSocial(deps)
     return false, "", ""
   end
 
-  local function tryQuickVrCommand(sender, text, recipient)
+  local function normalizeVrPhrase(text)
     local s = tostring(text or ""):lower():gsub("['’]", ""):gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-    if s == "" or #s > 64 then return false end
     local dn = tostring(me.displayName or me.name or ""):lower()
     if dn ~= "" then
       s = s:gsub("^hey%s+", ""):gsub("^ok%s+", ""):gsub("^okay%s+", "")
@@ -395,7 +394,61 @@ local function initVrSocial(deps)
         s = s:sub(#dn + 2):gsub("^%s+", "")
       end
     end
-    s = s:gsub("^please%s+", ""):gsub("%s+please$", "")
+    return s:gsub("^please%s+", ""):gsub("%s+please$", "")
+  end
+
+  local function extractCreativeBuildTheme(text)
+    local s = normalizeVrPhrase(text)
+    if s == "" or #s > 110 then return nil end
+    -- Never intercept or relabel standard remodel, repair, or fixed-blueprint workflows.
+    local reserved = {
+      "remodel", "expand", "balcony", "repair", "fix", "patch", "seal", "breach", "tidy",
+      "fence", "gate", "wall", "roof", "door", "hole", "pit",
+      "house", "storage", "farm", "barn", "pasture", "coop", "guard tower", "watchtower",
+      "workshop", "smelter", "road", "street", "mine", "shaft"
+    }
+    for _, kw in ipairs(reserved) do
+      if (" " .. s .. " "):find(" " .. kw .. " ", 1, true) then
+        return nil
+      end
+    end
+    local stripped = s:gsub("^can you%s+", ""):gsub("^could you%s+", ""):gsub("^lets%s+", ""):gsub("^go%s+", "")
+    local tail = stripped:match("^build%s+(.+)$")
+      or stripped:match("^design%s+(.+)$")
+      or stripped:match("^make%s+(.+)$")
+      or stripped:match("^put up%s+(.+)$")
+    if not tail then return nil end
+    tail = tail:gsub("%s+right here$", ""):gsub("%s+beside me$", ""):gsub("%s+next to me$", "")
+      :gsub("%s+for us$", ""):gsub("%s+together$", ""):gsub("%s+nearby$", ""):gsub("%s+here$", "")
+      :gsub("^us%s+", ""):gsub("^me%s+", ""):gsub("^an?%s+", ""):gsub("^the%s+", "")
+      :gsub("^%s+", ""):gsub("%s+$", "")
+    if tail == "" or #tail < 3 then return nil end
+    return tail
+  end
+
+  local function creativeBuildContext(sender, text)
+    if type(coopBuildBrief) ~= "function" then return "" end
+    local theme = extractCreativeBuildTheme(text)
+    if not theme then return "" end
+    local ax, ay, az = math.floor(me.x or 0), math.floor(me.y or 64), math.floor(me.z or 0)
+    local p = deps.findPlayer(sender)
+    if p and p.x and p.y and p.z then
+      local dx, dz = p.x - (me.x or 0), p.z - (me.z or 0)
+      if dx * dx + dz * dz <= 24.0 * 24.0 then
+        ax, ay, az = math.floor(p.x), math.floor(p.y), math.floor(p.z)
+      end
+    end
+    local stock = (type(deps.getIdleStock) == "function") and deps.getIdleStock() or nil
+    local brief = coopBuildBrief(theme, ax, ay, az, stock)
+    if type(brief) == "string" and brief ~= "" then
+      return " " .. brief
+    end
+    return ""
+  end
+
+  local function tryQuickVrCommand(sender, text, recipient)
+    local s = normalizeVrPhrase(text)
+    if s == "" or #s > 64 then return false end
 
     local isBookmark, rawLabel = extractBookmarkLabel(s)
     if isBookmark and type(bookmarkSpot) == "function" then
@@ -426,6 +479,17 @@ local function initVrSocial(deps)
       return startGuidedTour(sender, recipient or "", "newest")
     elseif s == "tour" or s == "give me a tour" or s == "show me around" or s == "tour base" then
       return startGuidedTour(sender, recipient or "", "")
+    elseif (s == "what have we built" or s == "what did we build" or s == "what did you build"
+        or s == "what have you built" or s == "list our landmarks" or s == "list landmarks"
+        or s == "our landmarks" or s == "our builds" or s == "list our builds"
+        or s == "our favorite spots" or s == "list our favorite spots" or s == "favorite spots"
+        or s == "our bookmarks" or s == "list bookmarks" or s == "saved spots"
+        or s == "our saved spots" or s == "world recap") and type(sharedWorldRecap) == "function" then
+      local rundown = sharedWorldRecap()
+      if type(rundown) == "string" and rundown ~= "" then
+        say(rundown)
+        return true
+      end
     elseif (s == "what should we build" or s == "what should we build next" or s == "build ideas"
         or s == "any build ideas" or s == "what do you want to build") and type(creativePitch) == "function" then
       local stock = (type(deps.getIdleStock) == "function") and deps.getIdleStock() or nil
@@ -555,7 +619,8 @@ local function initVrSocial(deps)
     startGuidedTour = startGuidedTour,
     stopGuidedTour = stopGuidedTour,
     stepGuidedTour = stepGuidedTour,
-    tryQuickVrCommand = tryQuickVrCommand
+    tryQuickVrCommand = tryQuickVrCommand,
+    creativeBuildContext = creativeBuildContext
   }
 end
 

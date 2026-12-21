@@ -3,7 +3,7 @@
 ## (stairs, fences, slabs, glass, copper, bricks, planks, lighting, doors) and prior builds.
 
 import
-  std/[algorithm, json, strformat, strutils, tables],
+  std/[algorithm, json, options, strformat, strutils, tables],
   ../bot/types
 
 const
@@ -200,3 +200,81 @@ proc formatCreativePitch*(carried: seq[InvItem], stock: Table[string, int],
   if cleanIdeas.len > 0:
     return &"With what we've got in stock{spotClause}, we could build a {cleanIdeas} — pick one and I'll get started!"
   &"Let's grab a quick batch of planks and stone — we could put up a cozy lookout balcony, footbridge, or lantern gazebo{spotClause}!"
+
+proc sanitizeCreativeTheme*(raw: string): string =
+  ## Keep a compact, safe alphanumeric+space description of a player's creative build theme.
+  for ch in raw.strip().toLowerAscii():
+    if ch in {'a'..'z', '0'..'9', ' ', '-'}:
+      result.add ch
+  result = result.splitWhitespace().join(" ").strip()
+  if result.len > 48:
+    result = result[0 ..< 48].strip()
+
+proc isLocalFlatSupport(name: string): bool =
+  name in ["grass_block", "dirt", "coarse_dirt", "podzol", "rooted_dirt", "stone",
+    "sand", "red_sand", "gravel", "snow_block", "moss_block", "mud", "clay", "sandstone"]
+
+proc isLocalClearSpace(name: string): bool =
+  name in ["air", "cave_air", "grass", "tall_grass", "snow", "fern", "large_fern",
+    "dandelion", "poppy", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley"]
+
+proc findLocalClearPlot*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string): Option[tuple[x, y, z, side: int]] =
+  ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for a flat, dry 5x5 or 3x3 build plot.
+  for side in [5, 3]:
+    var
+      found = false
+      bestDist = high(int)
+      bestPlot: tuple[x, y, z, side: int]
+    let half = side div 2
+    for dy in -1 .. 0:
+      let floorY = anchor.y + dy
+      for ox in -4 .. (4 - side + 1):
+        for oz in -4 .. (4 - side + 1):
+          var ok = true
+          block checkPlot:
+            for dx in 0 ..< side:
+              for dz in 0 ..< side:
+                let
+                  wx = anchor.x + ox + dx
+                  wz = anchor.z + oz + dz
+                if not isLocalFlatSupport(blockAt((wx, floorY - 1, wz))):
+                  ok = false
+                  break checkPlot
+                for hy in 0 .. 2:
+                  if floorY + hy <= anchor.y + 2:
+                    if not isLocalClearSpace(blockAt((wx, floorY + hy, wz))):
+                      ok = false
+                      break checkPlot
+          if ok:
+            let
+              px = anchor.x + ox
+              pz = anchor.z + oz
+              d = abs(px + half - anchor.x) + abs(pz + half - anchor.z) + 2 * abs(dy)
+            if not found or d < bestDist:
+              found = true
+              bestDist = d
+              bestPlot = (px, floorY, pz, side)
+    if found:
+      return some(bestPlot)
+  none(tuple[x, y, z, side: int])
+
+proc formatCoopCreativeBuildBrief*(theme: string, anchor: BlockPos, carried: seq[InvItem],
+    stock: Table[string, int], landmarks, discoveries: JsonNode,
+    clearPlot: Option[tuple[x, y, z, side: int]]): string =
+  ## Enrich VR chat context when a player asks for an original build theme beside them
+  ## without interfering with standard blueprint, remodel, or repair workflows.
+  let cleanTheme = sanitizeCreativeTheme(theme)
+  if cleanTheme.len == 0:
+    return ""
+  var parts: seq[string]
+  parts.add &"Co-op creative build request (\"{cleanTheme}\") near ({anchor.x},{anchor.y},{anchor.z}):"
+  if clearPlot.isSome:
+    let p = clearPlot.get()
+    parts.add &"Nearby clear plot ready at ({p.x},{p.y},{p.z}) ({p.side}x{p.side} flat ground)."
+  else:
+    parts.add &"Survey nearby with inspect_block_map (radius 5, vertical 3) around ({anchor.x},{anchor.y},{anchor.z}) or omit x/y/z for automatic clear-plot selection."
+  let brief = formatSettlementBrief(carried, stock, landmarks, discoveries)
+  if brief.len > 0:
+    parts.add brief
+  parts.add "Use build_design with a descriptive name matching the theme, materials from available stock, usable access and lighting — completion is recorded automatically in our journal."
+  parts.join(" ")

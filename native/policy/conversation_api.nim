@@ -469,6 +469,35 @@ proc luaCreativePitch(L: PState): cint {.cdecl.} =
     cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}))
   1
 
+proc luaSharedWorldRecap(L: PState): cint {.cdecl.} =
+  ## sharedWorldRecap() -> privacy-safe VR rundown of original builds, player bookmarks, and scenic discoveries.
+  L.pushstring(formatSharedWorldRundown(cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}))
+  1
+
+proc luaCoopBuildBrief(L: PState): cint {.cdecl.} =
+  ## coopBuildBrief(theme, [ax, ay, az], [stockTable]) -> clear-plot + palette + creative theme brief for VR chat.
+  let theme = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: ""
+  var anchor = cur.botGridPos()
+  if L.gettop() >= 4 and L.kind(2) == TNUMBER and L.kind(3) == TNUMBER and L.kind(4) == TNUMBER:
+    anchor = (int(L.toNumber(2)), int(L.toNumber(3)), int(L.toNumber(4)))
+  var stock = initTable[string, int]()
+  if L.gettop() >= 5 and L.kind(5) == TTABLE:
+    let doc = L.toJson(5)
+    if doc.kind == JObject:
+      for k, v in doc:
+        if v.kind in {JInt, JFloat}:
+          stock[k] = v.getInt
+  let botGrid = cur.botGridPos()
+  let scanCenter =
+    if abs(anchor.x - botGrid.x) <= 2 and abs(anchor.y - botGrid.y) <= 1 and abs(anchor.z - botGrid.z) <= 2:
+      anchor
+    else:
+      botGrid
+  let clearPlot = findLocalClearPlot(scanCenter, proc(pos: BlockPos): string = cur.localBlockAt(pos))
+  L.pushstring(formatCoopCreativeBuildBrief(theme, anchor, cur.lastView.inventory, stock,
+    cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}, clearPlot))
+  1
+
 proc luaNearbySightseeing(L: PState): cint {.cdecl.} =
   ## nearbySightseeing([seenTable], [radius]) -> nearest unmentioned landmark/discovery for sightseeing commentary.
   var seen: JsonNode = nil
@@ -499,6 +528,8 @@ proc registerConversation*(L: PState) =
   L.register("recordDiscovery", luaRecordDiscovery)
   L.register("bookmarkSpot", luaBookmarkSpot)
   L.register("creativePitch", luaCreativePitch)
+  L.register("sharedWorldRecap", luaSharedWorldRecap)
+  L.register("coopBuildBrief", luaCoopBuildBrief)
   L.register("journalRecap", luaJournalRecap)
   L.register("planTourStops", luaPlanTourStops)
   L.register("pollVrWelcome", luaPollVrWelcome)

@@ -1700,7 +1700,8 @@ function on_chat(senderId, sender, text, key, recipient, actor)
     defectSummary = string.format(" Active base defects (%d): %s.",
       tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
   end
-  lmSummary = builtSummary .. lmSummary .. defectSummary
+  local creativeCtx = (type(vrMod.creativeBuildContext) == "function") and vrMod.creativeBuildContext(sender, text) or ""
+  lmSummary = builtSummary .. lmSummary .. defectSummary .. creativeCtx
   -- #103: Static rules live once in the cached system prompt (conversation.md);
   -- keep per-turn Companion context compact so adjacent user/assistant turns preserve pronoun resolution.
   local hint = string.format(

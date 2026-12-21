@@ -378,6 +378,15 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     creativePitch = function(stock)
       return "With what we've got in stock near our scenic waterfront, we could build a timber pier/dock, copper-trimmed shrine — pick one and I'll get started!"
     end
+    sharedWorldRecap = function()
+      return "Original builds we've put up: starlight pavilion (65 blocks) at (-16,65,28), copper well shrine (34 blocks) at (10,64,20). Our bookmarked favorite spots: sunset cove at (14,66,-9). Say 'give me a tour' whenever you want to visit them!"
+    end
+    _coopBriefCalls = {}
+    coopBuildBrief = function(theme, ax, ay, az, stock)
+      _coopBriefCalls[#_coopBriefCalls + 1] = { theme = theme, x = ax, y = ay, z = az }
+      return string.format("Co-op creative build request (%q) near (%d,%d,%d): Nearby clear plot ready at (%d,%d,%d) (5x5 flat ground). Build palette ready: spruce_planks=64.",
+        theme, ax, ay, az, ax, ay, az)
+    end
     bot = {
       task = function() return _curTask end,
       count = function() return 0 end,
@@ -699,9 +708,79 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     update()
     assert(#_said == preDiscSaid + 2 and _said[#_said]:find("Cool find!", 1, true) and _said[#_said]:find("woodland grove", 1, true),
       "non-targeted scenic discovery during co-op outing must log and call out cleanly")
+
+    -- 11. Shared world recap ("what have we built?", "list our landmarks", "our favorite spots") replies instantly!
+    _curTask = { active = false, kind = "tkNone" }
+    local preRecapSaid = #_said
+    for _, q in ipairs({ "What have we built?", "list our landmarks", "our favorite spots" }) do
+      on_chat(1, "Monofuel", q, "k-recap-" .. q, "", "00000000-0000-0000-0000-000000000001")
+    end
+    assert(#_said == preRecapSaid + 3, "shared world recap queries must reply immediately without waiting on LLM")
+    assert(_said[#_said]:find("starlight pavilion", 1, true) and _said[#_said]:find("sunset cove", 1, true),
+      "shared world recap must include both original ascii builds and bookmarked favorite spots")
+
+    -- 12. Co-op creative build themes enrich LLM chat hint with clear plot + palette + theme near player,
+    --     while standard remodel / repair / blueprint requests stay completely untouched!
+    me.x, me.y, me.z = 0, 64, 0
+    players = { { id = 1, name = "Monofuel", x = 12, y = 65, z = -6 } }
+    _coopBriefCalls = {}
+    for _, req in ipairs({ "Let's build a lookout tower", "build something cool here", "let's make a cozy gazebo" }) do
+      _agentHint = ""
+      on_chat(1, "Monofuel", req, "k-cb-" .. req, "", "00000000-0000-0000-0000-000000000001")
+      assert(_agentHint:find("Co-op creative build request", 1, true)
+        and _agentHint:find("Nearby clear plot ready at (12,65,-6)", 1, true)
+        and _agentHint:find("Build palette ready: spruce_planks=64", 1, true),
+        "creative theme request must enrich agentTurn hint near player: " .. req)
+    end
+    assert(#_coopBriefCalls == 3
+      and _coopBriefCalls[1].theme == "lookout tower"
+      and _coopBriefCalls[2].theme == "something cool"
+      and _coopBriefCalls[3].theme == "cozy gazebo",
+      "extracted creative themes must strip filler and location words cleanly")
+
+    -- Standard remodel / repair / fixed-blueprint requests MUST NOT trigger coopBuildBrief!
+    local beforeStd = #_coopBriefCalls
+    for _, stdReq in ipairs({ "remodel my house with a balcony", "repair the south wall", "build a house", "build a storage hall" }) do
+      _agentHint = ""
+      on_chat(1, "Monofuel", stdReq, "k-std-" .. stdReq, "", "00000000-0000-0000-0000-000000000001")
+      assert(not _agentHint:find("Co-op creative build request", 1, true),
+        "standard request must NOT be intercepted or relabeled as creative build: " .. stdReq)
+    end
+    assert(#_coopBriefCalls == beforeStd, "standard remodel/repair/blueprint commands must leave coopBuildBrief untouched")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
+
+block sharedWorldRundownAndCoopBuildBrief:
+  # Privacy-safe shared world rundown highlights original ascii:* builds + player bookmarks + scenic spots.
+  doAssert "remember this spot" in formatSharedWorldRundown(newJArray(), newJArray())
+  let built = %*[
+    {"name": "Secret Player Box", "kind": "ascii:copper_well_shrine", "x": 10, "y": 64, "z": 20, "blocksPlaced": 34},
+    {"name": "Private Tower", "kind": "watchtower", "x": -12, "y": 68, "z": 18, "blocksPlaced": 80}
+  ]
+  let disc = %*[
+    {"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22},
+    makePlayerBookmark("Sunset Cove", 14, 66, -9, 5500)
+  ]
+  let rundown = formatSharedWorldRundown(built, disc)
+  doAssert "copper well shrine (34 blocks) at (10,64,20)" in rundown, rundown
+  doAssert "sunset cove at (14,66,-9)" in rundown, rundown
+  doAssert "scenic waterfront at (32,63,-22)" in rundown, rundown
+  doAssert "Secret Player Box" notin rundown and "Private Tower" notin rundown
+
+  # Local clear-plot finder detects flat dry 5x5 plot and skips water-logged areas.
+  let flatPlot = findLocalClearPlot((12, 65, -6), proc(pos: BlockPos): string =
+    if pos.y == 64: "grass_block" else: "air")
+  doAssert flatPlot.isSome and flatPlot.get().side == 5 and flatPlot.get().y == 65
+  let wetPlot = findLocalClearPlot((12, 65, -6), proc(pos: BlockPos): string =
+    if pos.y == 64: "water" else: "air")
+  doAssert wetPlot.isNone
+
+  var stock = {"spruce_planks": 48, "lantern": 6}.toTable
+  let briefWithPlot = formatCoopCreativeBuildBrief("cozy gazebo!", (12, 65, -6), @[], stock, built, disc, flatPlot)
+  doAssert "\"cozy gazebo\"" in briefWithPlot and "5x5 flat ground" in briefWithPlot and "spruce_planks=48" in briefWithPlot
+  let briefNoPlot = formatCoopCreativeBuildBrief("lookout tower", (12, 65, -6), @[], stock, built, disc, wetPlot)
+  doAssert "inspect_block_map" in briefNoPlot and "\"lookout tower\"" in briefNoPlot
 
 block coopScoutGoalMatchingAndOpenSea:
   # Open sea detection (>= 18 water blocks) works even without >= 6 shore blocks in 9x5x9 box.
