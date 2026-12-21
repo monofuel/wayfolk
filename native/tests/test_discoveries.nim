@@ -357,8 +357,15 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
       end
       return nil
     end
+    _partyCalls = {}
+    _mockDiscovery = nil
     recordDiscovery = function()
       _discRecorded = _discRecorded + 1
+      if _mockDiscovery ~= nil then
+        local d = _mockDiscovery
+        _mockDiscovery = nil
+        return d
+      end
       return { kind = "waterfront", label = "scenic waterfront", x = 32, y = 63, z = -22 }
     end
     _bookmarks = {}
@@ -385,7 +392,10 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
       end,
       sleep_bed = function() _sleepCount = _sleepCount + 1 end,
       breed_animals = function() _breedCount = _breedCount + 1 end,
-      join_party = function() end,
+      join_party = function(leader, role, goal, ore)
+        _partyCalls[#_partyCalls + 1] = { leader = leader, role = role, goal = goal, ore = ore }
+        return true
+      end,
       build_ascii = function() return true end,
       near_structure = function() return false end,
       jobs = function() return {} end,
@@ -633,8 +643,83 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     on_chat(1, "Monofuel", "what should we build next?", "k-pitch1", "", "00000000-0000-0000-0000-000000000001")
     assert(#_said == prePitchSaid + 1 and _said[#_said]:find("timber pier/dock", 1, true),
       "what should we build next must speak instant stock/terrain-aware creative pitch")
+
+    -- 10. VR co-op exploration outings: natural phrases ("let's go explore", "let's scout around", "let's find a cave/village/ocean")
+    --     join party in explore mode with scoutTarget, log new scenic discoveries during safe tkParty walks, and stay quiet during combat!
+    local preParty = #_partyCalls
+    on_chat(1, "Monofuel", "Let's go explore!", "k-exp1", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_partyCalls == preParty + 1 and _partyCalls[#_partyCalls].goal == "explore",
+      "let's go explore must join party in explore mode")
+    local pMem = memory.get("party")
+    assert(type(pMem) == "table" and pMem.scoutTarget == "", "general explore outing leaves scoutTarget empty")
+
+    on_chat(1, "Monofuel", "Let's scout around!", "k-exp2", "", "00000000-0000-0000-0000-000000000001")
+    assert(#_partyCalls == preParty + 2 and _partyCalls[#_partyCalls].goal == "explore",
+      "let's scout around must join party in explore mode")
+
+    on_chat(1, "Monofuel", "Let's find a cave!", "k-exp3", "", "00000000-0000-0000-0000-000000000001")
+    pMem = memory.get("party")
+    assert(type(pMem) == "table" and pMem.goal == "explore" and pMem.scoutTarget == "cave",
+      "let's find a cave must persist scoutTarget='cave'")
+
+    on_chat(1, "Monofuel", "Let's find a village!", "k-exp4", "", "00000000-0000-0000-0000-000000000001")
+    pMem = memory.get("party")
+    assert(type(pMem) == "table" and pMem.scoutTarget == "village",
+      "let's find a village must persist scoutTarget='village'")
+
+    on_chat(1, "Monofuel", "Let's find an ocean!", "k-exp5", "", "00000000-0000-0000-0000-000000000001")
+    pMem = memory.get("party")
+    assert(type(pMem) == "table" and pMem.scoutTarget == "ocean",
+      "let's find an ocean must persist scoutTarget='ocean'")
+
+    -- Combat guard: while a threat is present, co-op tkParty must NOT call recordDiscovery or shout!
+    _curTask = { active = true, kind = "tkParty", status = "in Monofuel's party (scout/explore)" }
+    _mockDiscovery = { kind = "waterfront", label = "open sea", x = 120, y = 63, z = -80, summary = "wide open water" }
+    me.threatPresent, me.threatDist = true, 6.0
+    local preDiscSaid = #_said
+    tick = 9000
+    update()
+    assert(#_said == preDiscSaid and _mockDiscovery ~= nil,
+      "active combat threat must suppress co-op discovery logging and callouts")
+
+    -- Safe tick during co-op outing logs the matching ocean discovery, celebrates, and clears scoutTarget!
+    me.threatPresent, me.threatDist = false, 99.0
+    tick = 9100
+    update()
+    assert(_mockDiscovery == nil, "safe co-op tick must invoke recordDiscovery")
+    assert(#_said == preDiscSaid + 1 and _said[#_said]:find("Found it!", 1, true) and _said[#_said]:find("open sea", 1, true),
+      "matching scout target discovery must celebrate and announce coords")
+    pMem = memory.get("party")
+    assert(type(pMem) == "table" and pMem.scoutTarget == "",
+      "matching discovery must clear scoutTarget after celebrating")
+
+    -- Subsequent general discovery logs and calls out with summary after throttle window.
+    _mockDiscovery = { kind = "grove", label = "woodland grove", x = 160, y = 66, z = -90, summary = "shaded forest clearing" }
+    tick = 9300
+    update()
+    assert(#_said == preDiscSaid + 2 and _said[#_said]:find("Cool find!", 1, true) and _said[#_said]:find("woodland grove", 1, true),
+      "non-targeted scenic discovery during co-op outing must log and call out cleanly")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
 
-echo "PASS discoveries (#128 scenic journal, privacy, tour pacing, zombie defense, no home-leash yank)"
+block coopScoutGoalMatchingAndOpenSea:
+  # Open sea detection (>= 18 water blocks) works even without >= 6 shore blocks in 9x5x9 box.
+  var journal = newJArray()
+  let sea = detectScenicDiscovery((120, 64, -80), false, false, some((0, 64, 0)), none(tuple[x, z: int]),
+    journal, 4000, proc(pos: BlockPos): string =
+      if pos.y == 63 and pos.x >= 118: "water" else: "air")
+  doAssert sea.isSome and sea.get(){"kind"}.getStr == "waterfront"
+  doAssert sea.get(){"label"}.getStr == "open sea"
+  doAssert discoveryMatchesScoutGoal("waterfront", "ocean")
+  doAssert discoveryMatchesScoutGoal("cave_mouth", "cave")
+  doAssert discoveryMatchesScoutGoal("village", "village")
+  doAssert discoveryMatchesScoutGoal("overlook", "mountain")
+  doAssert discoveryMatchesScoutGoal("grove", "forest")
+  doAssert not discoveryMatchesScoutGoal("grove", "cave")
+  let hit = formatCoopDiscoveryCallout(sea.get(), "ocean")
+  doAssert "Found it!" in hit and "open sea" in hit and "(120, 64, -80)" in hit
+  let general = formatCoopDiscoveryCallout(sea.get(), "")
+  doAssert "Cool find!" in general and "open sea" in general
+
+echo "PASS discoveries (#128 scenic journal, privacy, tour pacing, zombie defense, co-op scouting, no home-leash yank)"

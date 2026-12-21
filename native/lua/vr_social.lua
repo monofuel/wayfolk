@@ -48,8 +48,21 @@ end
 
 local function initVrSocial(deps)
   local tourState = nil
-  local sightState = { lastSightTick = -999, sightSeen = {} }
+  local sightState = { lastSightTick = -999, lastDiscoverTick = -999, sightSeen = {} }
   local personaPromptBlock = _WF.catalog.personaPromptBlock
+
+  local function matchesScoutTarget(kind, target)
+    local k = tostring(kind or ""):lower()
+    local t = tostring(target or ""):lower()
+    if k == "" or t == "" then return false end
+    if t == "cave" then return k == "cave_mouth"
+    elseif t == "village" then return k == "village"
+    elseif t == "ocean" or t == "water" then return k == "waterfront"
+    elseif t == "overlook" then return k == "overlook"
+    elseif t == "grove" then return k == "grove"
+    end
+    return k == t
+  end
 
   local function isTourActive()
     return tourState ~= nil and tourState.active == true
@@ -73,8 +86,35 @@ local function initVrSocial(deps)
   end
 
   local function maybeCommentNearbySight(curKind, rec, skipStop)
-    if type(nearbySightseeing) ~= "function" or tick - sightState.lastSightTick < 160 then return end
     if curKind == "tkCombat" or deps.nearbyThreat() or me.inLava or me.inFire then return end
+    -- During active VR co-op scouting outings, automatically log cool new scenic spots together!
+    if curKind == "tkParty" and type(recordDiscovery) == "function" and tick - sightState.lastDiscoverTick >= 120 then
+      local party = memory.get("party")
+      if type(party) == "table" and (party.goal == "explore" or party.goal == "escort") then
+        sightState.lastDiscoverTick = tick
+        local disc = recordDiscovery(deps.getIdleCfg().home)
+        if type(disc) == "table" and type(disc.label) == "string" and disc.label ~= "" then
+          if disc.kind and disc.x and disc.y and disc.z then
+            sightState.sightSeen[string.format("%s@%d,%d,%d", tostring(disc.kind), disc.x, disc.y, disc.z)] = true
+          end
+          sightState.lastSightTick = tick
+          local coords = (disc.x and disc.y and disc.z) and string.format(" at (%d, %d, %d)", disc.x, disc.y, disc.z) or ""
+          local msg
+          if matchesScoutTarget(disc.kind, party.scoutTarget) then
+            msg = "Found it! We just discovered a " .. disc.label .. coords .. " — logged it in our journal!"
+            party.scoutTarget = ""
+            memory.set("party", party)
+          elseif type(disc.summary) == "string" and disc.summary ~= "" then
+            msg = "Cool find! Logged this " .. disc.label .. coords .. " — " .. disc.summary .. "."
+          else
+            msg = "Cool find! Logged this " .. disc.label .. coords .. " in our journal."
+          end
+          if rec ~= nil then tourSpeak(rec, msg) else say(msg) end
+          return
+        end
+      end
+    end
+    if type(nearbySightseeing) ~= "function" or tick - sightState.lastSightTick < 160 then return end
     local spot = nearbySightseeing(sightState.sightSeen, 12.0)
     if type(spot) ~= "table" or not spot.key or type(spot.commentary) ~= "string" or spot.commentary == "" then return end
     if skipStop and skipStop.x == spot.x and skipStop.y == spot.y and skipStop.z == spot.z then return end
@@ -313,8 +353,40 @@ local function initVrSocial(deps)
     return false, nil
   end
 
+  local function extractCoopExploreIntent(s)
+    local general = {
+      ["lets explore"] = true, ["lets go explore"] = true, ["explore together"] = true, ["go explore"] = true,
+      ["lets scout"] = true, ["lets scout around"] = true, ["scout around"] = true, ["scout together"] = true,
+      ["lets go scouting"] = true, ["go scouting"] = true,
+      ["lets go on an adventure"] = true, ["go on an adventure"] = true, ["lets adventure"] = true
+    }
+    if general[s] then return true, "", "scouting" end
+
+    local stripped = s:gsub("^lets%s+", ""):gsub("^go%s+", ""):gsub("^help me%s+", "")
+    local tail = stripped:match("^find%s+(.+)$")
+      or stripped:match("^look for%s+(.+)$")
+      or stripped:match("^scout%s+(.+)$")
+      or stripped:match("^explore%s+(.+)$")
+    if not tail then return false, "", "" end
+    tail = tail:gsub("^an?%s+", ""):gsub("^the%s+", ""):gsub("^some%s+", "")
+    if tail == "cave" or tail == "cavern" or tail == "grotto" then
+      return true, "cave", "a cave"
+    elseif tail == "village" or tail == "villagers" or tail == "town" then
+      return true, "village", "a village"
+    elseif tail == "ocean" or tail == "sea" or tail == "coast" then
+      return true, "ocean", "the ocean"
+    elseif tail == "river" or tail == "lake" or tail == "beach" or tail == "water" or tail == "waterfront" then
+      return true, "ocean", "a " .. tail
+    elseif tail == "overlook" or tail == "vista" or tail == "hill" or tail == "mountain" or tail == "ridge" then
+      return true, "overlook", "a scenic overlook"
+    elseif tail == "forest" or tail == "grove" or tail == "woods" then
+      return true, "grove", "a woodland grove"
+    end
+    return false, "", ""
+  end
+
   local function tryQuickVrCommand(sender, text, recipient)
-    local s = tostring(text or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    local s = tostring(text or ""):lower():gsub("['’]", ""):gsub("[^%w%s]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
     if s == "" or #s > 64 then return false end
     local dn = tostring(me.displayName or me.name or ""):lower()
     if dn ~= "" then
@@ -362,14 +434,23 @@ local function initVrSocial(deps)
         say(pitch)
         return true
       end
-    elseif s == "let's explore" or s == "lets explore" or s == "explore together" then
-      local role = defaultPartyRole()
-      deps.setTaskFlags(false, true)
-      memory.set("party", { leader = sender, role = role, goal = "explore", ore = "" })
-      bot.join_party(sender, role, "explore", "")
-      say("Let's explore! I'll scout ahead and watch your back.")
-      return true
-    elseif (s == "next" or s == "next stop") and tourState and tourState.active then
+    else
+      local isExplore, scoutTarget, scoutLabel = extractCoopExploreIntent(s)
+      if isExplore then
+        local role = defaultPartyRole()
+        tourState = nil
+        deps.setTaskFlags(false, true)
+        memory.set("party", { leader = sender, role = role, goal = "explore", ore = "", scoutTarget = scoutTarget })
+        bot.join_party(sender, role, "explore", "")
+        if scoutTarget ~= "" then
+          say("Let's go find " .. scoutLabel .. "! I'll scout with you, watch for zombies, and log cool spots we discover.")
+        else
+          say("Let's go explore! I'll scout with you, watch your back, and log cool spots we find together.")
+        end
+        return true
+      end
+    end
+    if (s == "next" or s == "next stop") and tourState and tourState.active then
       tourState.idx = tourState.idx + 1
       if tourState.idx <= #tourState.stops then
         tourState.phase = "start_stop"

@@ -126,6 +126,10 @@ proc detectScenicDiscovery*(bot: BlockPos, nonOverworld, nearStructure: bool,
     kind = "waterfront"
     label = "scenic waterfront"
     summary = "open water shoreline great for a dock, bridge, or fishing spot"
+  elif waterCount >= 18:
+    kind = "waterfront"
+    label = "open sea"
+    summary = "wide open water great for boating, a pier, or coastal exploration"
   elif not nearStructure and ((rockCount >= 10 and caveRoofAir >= 4) or (oreCount >= 2 and rockCount >= 8)):
     kind = "cave_mouth"
     label = "natural cave opening"
@@ -347,7 +351,7 @@ proc queryMatchesStop(query, kind, label: string, isDiscovery: bool): bool =
     return true
   if k.startsWith("bookmark:") and (q in ["bookmark", "bookmarks", "saved", "marked", "favorite", "spot", "my build"] or "bookmark" in q or "saved" in q or "marked" in q):
     return true
-  if k == "waterfront" and (q in ["river", "lake", "water", "shore", "beach", "dock", "pond"] or "water" in q or "river" in q or "lake" in q):
+  if k == "waterfront" and (q in ["river", "lake", "water", "shore", "beach", "dock", "pond", "ocean", "sea"] or "water" in q or "river" in q or "lake" in q or "ocean" in q):
     return true
   if k == "overlook" and (q in ["hill", "ridge", "vista", "view", "cliff", "highland"] or "overlook" in q or "vista" in q):
     return true
@@ -678,3 +682,53 @@ proc findNearbySightseeing*(botX, botY, botZ: float64, landmarks, discoveries: J
         }
 
   if bestNode != nil: some(bestNode) else: none(JsonNode)
+
+proc discoveryMatchesScoutGoal*(kind, target: string): bool =
+  ## Return true when a newly discovered scenic `kind` satisfies a co-op scouting `target`.
+  let
+    k = sanitizeJournalKind(kind)
+    t = target.strip().toLowerAscii()
+  if k.len == 0:
+    return false
+  if t.len == 0 or t in ["explore", "scout", "anything", "adventure"]:
+    return true
+  case t
+  of "cave", "cavern", "grotto", "mine":
+    k == "cave_mouth"
+  of "village", "villagers", "town", "outpost":
+    k == "village"
+  of "ocean", "sea", "water", "river", "lake", "beach", "shore", "waterfront":
+    k == "waterfront"
+  of "overlook", "vista", "view", "hill", "ridge", "mountain":
+    k == "overlook"
+  of "grove", "forest", "woods", "trees":
+    k == "grove"
+  else:
+    t in k
+
+proc formatCoopDiscoveryCallout*(disc: JsonNode, scoutTarget = ""): string =
+  ## Format a crisp, privacy-safe callout when a bot and player discover a new scenic spot together.
+  if disc == nil or disc.kind != JObject:
+    return ""
+  let
+    kind = sanitizeJournalKind(disc{"kind"}.getStr)
+    label = disc{"label"}.getStr(friendlyDesignName(kind)).strip()
+    summary = disc{"summary"}.getStr("").strip()
+  if kind.len == 0 or label.len == 0:
+    return ""
+  let
+    coords =
+      if disc.hasKey("x") and disc.hasKey("y") and disc.hasKey("z"):
+        let
+          dx = disc{"x"}.getInt
+          dy = disc{"y"}.getInt
+          dz = disc{"z"}.getInt
+        &" at ({dx}, {dy}, {dz})"
+      else:
+        ""
+    cleanTarget = scoutTarget.strip().toLowerAscii()
+  if cleanTarget.len > 0 and discoveryMatchesScoutGoal(kind, cleanTarget):
+    return &"Found it! We just discovered a {label}{coords} — logged it in our journal!"
+  if summary.len > 0:
+    return &"Cool find! Logged this {label}{coords} — {summary}."
+  &"Cool find! Logged this {label}{coords} in our journal."
