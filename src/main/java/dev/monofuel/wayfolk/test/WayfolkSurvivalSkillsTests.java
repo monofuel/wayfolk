@@ -480,12 +480,8 @@ public final class WayfolkSurvivalSkillsTests {
                 for (int dy = 0; dy <= 4; dy++) {
                     level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
-                BlockPos cap = origin.offset(dx, 5, dz);
-                var capSt = level.getBlockState(cap);
-                if (!capSt.getFluidState().isEmpty()
-                        || capSt.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
-                    level.setBlock(cap, Blocks.STONE.defaultBlockState(), 3);
-                }
+                // Solid stone ceiling at dy=5 stops gravel/sand/fluids at dy>=6 from falling into the corridor.
+                level.setBlock(origin.offset(dx, 5, dz), Blocks.STONE.defaultBlockState(), 3);
             }
         }
         for (int dz = 0; dz <= 6; dz++) {

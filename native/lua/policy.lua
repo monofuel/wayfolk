@@ -513,6 +513,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
   elseif choice == "build_design" and type(args.design) == "table" and type(bot.build_ascii) == "function" then
     local design = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub(" ", "_"):gsub("^ascii:", "")
     if tick < (cfg.failedUntil["design:" .. design] or 0) then
+      cfg.lastFailure = string.format("Design ascii:%s recently lacked materials; try a smaller decorative build or alternate blocks currently in stock.", design)
+      saveIdleCfg(cfg)
       log("idle: waiting for supplies for ascii:" .. design)
       return false
     end
@@ -1299,6 +1301,13 @@ function on_agent_action(turnKey, choice, args)
       if not ok then
         say("Couldn't start " .. label .. ": " .. tostring(reason or "invalid design"))
       else
+        local cfg = getIdleCfg()
+        if args.x and args.y and args.z then
+          cfg.lastDesignSite = { x = math.floor(args.x), y = math.floor(args.y), z = math.floor(args.z) }
+        else
+          cfg.lastDesignSite = nil
+        end
+        saveIdleCfg(cfg)
         actionInFlight = true
         deferredDone = nil
         say("Starting on my " .. label .. " design now.")
@@ -2167,14 +2176,19 @@ function on_task_done(kind, ok, message)
       bname, ox, oy, oz, facing = message:match("^Finished building the ([%w_:]+) at (-?%d+), (-?%d+), (-?%d+) facing (%a+) ")
     end
     if bname and bname:find("^ascii:") then
-      local lx = tonumber(ox) or math.floor(me.x or 0)
-      local ly = tonumber(oy) or math.floor(me.y or 64)
-      local lz = tonumber(oz) or math.floor(me.z or 0)
+      local cfg = getIdleCfg()
+      local lx = tonumber(ox) or (type(cfg.lastDesignSite) == "table" and cfg.lastDesignSite.x) or math.floor(me.x or 0)
+      local ly = tonumber(oy) or (type(cfg.lastDesignSite) == "table" and cfg.lastDesignSite.y) or math.floor(me.y or 64)
+      local lz = tonumber(oz) or (type(cfg.lastDesignSite) == "table" and cfg.lastDesignSite.z) or math.floor(me.z or 0)
       local placed = tonumber(message:match("%((%d+) blocks? placed%)")) or 0
       if type(recordBuiltLandmark) == "function" then
         recordBuiltLandmark(bname, lx, ly, lz, placed)
       else
         saveLandmark({ name = bname, kind = bname, x = lx, y = ly, z = lz, blocksPlaced = placed, at = tick })
+      end
+      if cfg.lastDesignSite ~= nil then
+        cfg.lastDesignSite = nil
+        saveIdleCfg(cfg)
       end
       recordedAsciiLandmark = true
     elseif bname or (kind == "tkBuildRoad" and message:find("^Verified 9x9 farm at ")) then
@@ -2188,7 +2202,7 @@ function on_task_done(kind, ok, message)
     local shortDesign = msg:match("^I need %d+ [%w_]+ to finish the ascii:(%S+) %(")
         or msg:match("^I need %d+ [%w_]+ to build a ascii:(%S+) %(")
     if shortDesign then
-      cfg.failedUntil["design:" .. shortDesign] = tick + 3600
+      cfg.failedUntil["design:" .. shortDesign] = tick + 1200
       saveIdleCfg(cfg)
     end
     local ubKind, ux, uy, uz, detailAt = msg:match("^Unfinished ([%w_:]+) at (-?%d+),(-?%d+),(-?%d+)%.()")
@@ -2387,16 +2401,20 @@ function on_task_done(kind, ok, message)
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
         if ok and finishedChoice == "build_design" and not recordedAsciiLandmark then
-          local builtName = tostring(message or ""):match("building the ([%w_:]+)") or "ascii:custom"
-          local lx = math.floor(me.x or 0)
-          local ly = math.floor(me.y or 64)
-          local lz = math.floor(me.z or 0)
-          local placed = tonumber(tostring(message or ""):match("%((%d+) blocks? placed%)")) or 0
+          local msgStr = tostring(message or "")
+          local builtName = msgStr:match("building the ([%w_:]+)") or "ascii:custom"
+          local mx, my, mz = msgStr:match(" at (-?%d+), ?(-?%d+), ?(-?%d+)")
+          local site = type(cfg.lastDesignSite) == "table" and cfg.lastDesignSite or nil
+          local lx = tonumber(mx) or (site and site.x) or math.floor(me.x or 0)
+          local ly = tonumber(my) or (site and site.y) or math.floor(me.y or 64)
+          local lz = tonumber(mz) or (site and site.z) or math.floor(me.z or 0)
+          local placed = tonumber(msgStr:match("%((%d+) blocks? placed%)")) or 0
           if type(recordBuiltLandmark) == "function" then
             recordBuiltLandmark(builtName, lx, ly, lz, placed)
           else
             saveLandmark({ name = builtName, kind = builtName, x = lx, y = ly, z = lz, blocksPlaced = placed, at = tick })
           end
+          cfg.lastDesignSite = nil
         end
       end
       if cfg.projectAction == finishedChoice then
@@ -2421,7 +2439,12 @@ function on_task_done(kind, ok, message)
         (message or ""):match("Couldn't reach build site for ([%w_]+) around") or
         ((message or ""):find("No verified street from home", 1, true) and (message or ""):match("^Unfinished ([%w_]+) at "))
       )
-      local delay = (rejKind and idleSite(rejKind)) and 200 or (finishedChoice == "build_design" and 400 or (empty and 1200 or 2400))
+      local shortBuild = (not ok and finishedChoice == "build_design") and (
+        (message or ""):find("^I need %d+ [%w_]+ to finish the ascii:") ~= nil or
+        (message or ""):find("^I need %d+ [%w_]+ to build a ascii:") ~= nil
+      )
+      local delay = (rejKind and idleSite(rejKind)) and 200
+        or (shortBuild and 160 or (finishedChoice == "build_design" and 400 or (empty and 1200 or 2400)))
       cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks

@@ -194,6 +194,10 @@ block luaAdventureLoggingAndPreDuskSafety:
       end
       return {}
     end
+    _recordedLandmarks = {}
+    recordBuiltLandmark = function(kind, x, y, z, placed)
+      _recordedLandmarks[#_recordedLandmarks + 1] = { kind = kind, x = x, y = y, z = z, placed = placed }
+    end
     recordAdventure = function(kind, msg)
       local row = { kind = "story:" .. kind, label = kind, x = math.floor(me.x), y = math.floor(me.y), z = math.floor(me.z) }
       _adventures[#_adventures + 1] = row
@@ -211,6 +215,7 @@ block luaAdventureLoggingAndPreDuskSafety:
       trade_villager = function() return true end,
       go_fishing = function() return true end,
       breed_animals = function() return true end,
+      build_ascii = function() return true, "" end,
       sleep_bed = function() _sleepCalls = _sleepCalls + 1; return true end,
       near_structure = function() return false end,
       jobs = function() return {} end,
@@ -354,6 +359,46 @@ block luaAdventureLoggingAndPreDuskSafety:
     assert(#_tourQueries == preCoolQ + 1 and _tourQueries[#_tourQueries] == "somewhere_cool"
       and _said[#_said]:find("scenic waterfront", 1, true),
       "show me somewhere cool must guide the player to the standout scenic discovery")
+
+    -- 7. recordBuiltLandmark fallback preserves true build origin even when bot walks away before completion,
+    --    and design material-shortage cooldown uses bounded 1200/160-tick ergonomics with actionable lastFailure hint!
+    tick = 22000
+    me.x, me.y, me.z = 16, 66, -22
+    local startedDesign = dispatchIdleChoice("build_design", {
+      name = "lantern_arch", x = 18, y = 66, z = -24,
+      design = { palette = { P = "oak_planks" }, layers = { { "PPP" } } }
+    })
+    assert(startedDesign ~= false and idleTaskActive == true and idleCurrentChoice == "build_design",
+      "build_design must start cleanly")
+    me.x, me.y, me.z = 52, 64, 41 -- bot walked far away before completion callback!
+    local preRecLm = #_recordedLandmarks
+    on_task_done("tkBuild", true, "Completed building the ascii:lantern_arch (22 blocks placed)")
+    assert(#_recordedLandmarks == preRecLm + 1, "completed build_design must record landmark")
+    local recLm = _recordedLandmarks[#_recordedLandmarks]
+    assert(recLm.x == 18 and recLm.y == 66 and recLm.z == -24 and recLm.placed == 22,
+      string.format("landmark must preserve true build origin (18,66,-24), got (%s,%s,%s)",
+        tostring(recLm.x), tostring(recLm.y), tostring(recLm.z)))
+
+    -- Material-shortage failure sets bounded 1200-tick per-design cooldown + 160-tick build_design breath
+    -- and gives an actionable smaller-design / alternate-stock hint when retried during cooldown.
+    tick = 23000
+    idleTaskActive = true
+    idleCurrentChoice = "build_design"
+    on_task_done("tkBuild", false, "I need 20 copper_block to build a ascii:copper_dome (carrying 2).")
+    local cfgAfterShort = memory.get("idle")
+    assert(cfgAfterShort.failedUntil["design:copper_dome"] == 23000 + 1200,
+      "per-design shortage cooldown must be bounded to 1200 ticks, got " .. tostring(cfgAfterShort.failedUntil["design:copper_dome"]))
+    assert(cfgAfterShort.failedUntil.build_design == 23000 + 160,
+      "shortage build_design retry breath must be 160 ticks, got " .. tostring(cfgAfterShort.failedUntil.build_design))
+    tick = 23200
+    local blockedRetry = dispatchIdleChoice("build_design", {
+      name = "copper_dome", x = 10, y = 64, z = 10,
+      design = { palette = { C = "copper_block" }, layers = { { "CCC" } } }
+    })
+    assert(blockedRetry == false, "design on shortage cooldown must reject retry")
+    local cfgRetry = memory.get("idle")
+    assert(type(cfgRetry.lastFailure) == "string" and cfgRetry.lastFailure:find("smaller", 1, true),
+      "design cooldown rejection must set actionable lastFailure hint: " .. tostring(cfgRetry.lastFailure))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr

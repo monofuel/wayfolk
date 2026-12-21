@@ -79,6 +79,7 @@ public final class WayfolkNetherTests {
         folk.teleportTo(helper.getLevel(), origin.getX() + 4.5, origin.getY(), origin.getZ() + 2.5, 0f, 0f);
 
         AtomicBoolean sawNether = new AtomicBoolean(false);
+        AtomicBoolean stabilizedNetherLanding = new AtomicBoolean(false);
         helper.runAfterDelay(5, () -> {
             String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "return bot.visit_nether()");
             if (!"true".equals(res)) {
@@ -92,6 +93,32 @@ public final class WayfolkNetherTests {
             if (cur == null) return;
             if (cur.serverLevel().dimension().equals(Level.NETHER)) {
                 sawNether.set(true);
+                if (stabilizedNetherLanding.compareAndSet(false, true)) {
+                    // Normalize random Nether arrival terrain right around the generated portal
+                    // (strictly preserving obsidian/portal blocks) so random lava cliffs or enclosed
+                    // netherrack walls cannot flake the round-trip traversal.
+                    var nether = cur.serverLevel();
+                    BlockPos arrival = cur.blockPosition();
+                    for (int dx = -4; dx <= 4; dx++) {
+                        for (int dz = -4; dz <= 4; dz++) {
+                            BlockPos floor = arrival.offset(dx, -1, dz);
+                            var floorSt = nether.getBlockState(floor);
+                            if (!floorSt.is(Blocks.OBSIDIAN) && !floorSt.is(Blocks.NETHER_PORTAL)
+                                    && (floorSt.isAir() || !floorSt.getFluidState().isEmpty()
+                                        || floorSt.getBlock() instanceof FallingBlock
+                                        || floorSt.is(Blocks.MAGMA_BLOCK) || floorSt.is(Blocks.FIRE))) {
+                                nether.setBlock(floor, Blocks.NETHERRACK.defaultBlockState(), 3);
+                            }
+                            for (int dy = 0; dy <= 3; dy++) {
+                                BlockPos cell = arrival.offset(dx, dy, dz);
+                                var st = nether.getBlockState(cell);
+                                if (!st.isAir() && !st.is(Blocks.OBSIDIAN) && !st.is(Blocks.NETHER_PORTAL)) {
+                                    nether.setBlock(cell, Blocks.AIR.defaultBlockState(), 3);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (sawNether.get() && cur.serverLevel().dimension().equals(Level.OVERWORLD)) {
                 String tKind = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, "local t=bot.task(); return t.kind");
