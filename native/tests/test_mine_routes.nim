@@ -484,6 +484,10 @@ block undergroundEscapeAndReturnSafety:
   shBlocks.del((-160, -3, 12))
   shBlocks.del((-160, -2, 12))
   let shRoute = @[(-38, 69, 10), (-157, -3, 11), (-158, -3, 11), (-159, -3, 11), (-160, -3, 11), (-161, -3, 11)]
+  # Add the real Snowhaven lava waterfall on the west side (-166,-8,13..14) — planner must route away from lava!
+  shBlocks[(-166, -8, 13)] = "lava"
+  shBlocks[(-166, -8, 14)] = "lava"
+  shBlocks[(-166, -7, 14)] = "lava"
   let shPlan = planUndergroundEscape(
     shBlocks, (-159, -8, 13), shRoute, some((-3, 71, 6)), none(BaseHull),
     some((-38, 69, 10)), hasPick = true, scaffoldCount = 201
@@ -492,11 +496,27 @@ block undergroundEscapeAndReturnSafety:
     "Snowhaven chasm must find solid-supported staircase up to overhead mineSteps: " & shPlan.reason
   var shPlaced = 0
   for st in shPlan.steps:
+    doAssert st.pos.x >= -162, "must route away from west lava waterfall at X=-166: " & $st.pos
     for p in st.placeBlocks:
       inc shPlaced
       doAssert p.x != -162, "must never scaffold over air void at X=-162: " & $p
       doAssert p.z != 11, "must never overwrite protected mineSteps column Z=11: " & $p
   doAssert shPlaced >= 4, "Snowhaven chasm escape requires solid-supported scaffold stairs"
+  # Verify ueWalkStep steps directly onto a verified solid stair even when distant cavern view.nearLava == true!
+  var lavaStepTask = BotTask(
+    kind: tkUndergroundEscape,
+    deadlineTick: 500,
+    tidyCenter: (-163, -8, 14),
+    tidyBlocks: {(-164, -8, 14): "cobbled_deepslate"}.toTable,
+    escapeState: EscapeState(phase: ueWalkStep, steps: @[EscapeStep(pos: (-164, -7, 14))], stepIdx: 0)
+  )
+  let lavaView = ActorView(tick: 20, x: -162.1, y: -8.0, z: 14.5, onGround: true,
+    nearLava: true, lavaRepelX: 1.0, carryingValuableGear: true)
+  var lavaIn = neutralInput(0, 0)
+  var lavaQ: Option[BotQueryReq]
+  lavaStepTask.stepUndergroundEscape(lavaView, lavaIn, lavaQ)
+  doAssert not lavaStepTask.finished and lavaIn.forward > 0.5 and lavaIn.jump,
+    "ueWalkStep must climb verified solid step instead of getting pinned by distant nearLava repulsion"
 
   # 2. Exact Softmax staircase replay (#131, #134): Monofarer at (-18,1,-327), intact 6-step lit staircase
   #    along X=-18 up to mineSteps (-18,6,-321) (d^2=61 >= 36, previously skipped to mineSign at Y=56).

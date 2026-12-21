@@ -1361,6 +1361,7 @@ local RECOVERY_MAX_LLM_ESCALATIONS = 3
 local RECOVERY_MAX_TOTAL_FAILURES = 8
 local RECOVERY_NO_PROGRESS_TICKS = 2400
 local RECOVERY_LLM_TIMEOUT_TICKS = 600
+local RECOVERY_CODE_VERSION = 2
 
 local function getStranding()
   local st = memory.get("stranding")
@@ -1384,6 +1385,7 @@ end
 
 local function saveStranding(st)
   st.savedTick = tick
+  st.version = RECOVERY_CODE_VERSION
   memory.set("stranding", st)
 end
 
@@ -1451,6 +1453,20 @@ local function checkStrandingProgress(home)
   local st = getStranding()
   if not st.active and not st.halted and not st.alertSent then
     return st
+  end
+  -- If a newer recovery code version was deployed after an earlier build halted, grant one fresh
+  -- recovery pass without clearing alerts on ordinary restarts of the same version (#129, #133).
+  if st.halted and (st.version or 1) < RECOVERY_CODE_VERSION then
+    st.halted = false
+    st.haltReason = nil
+    st.escapeAttempts = 0
+    st.llmEscalations = 0
+    st.lastLlmAdvice = nil
+    st.totalFailures = math.min(st.totalFailures or 0, 1)
+    st.lastProgressTick = tick
+    undergroundEscapeCooldownTick = -999
+    saveStranding(st)
+    log(string.format("stranding: upgraded recovery logic to v%d — retrying safe survival escape", RECOVERY_CODE_VERSION))
   end
   -- Rebase tick-relative fields after a server restart while preserving failure/halt/alert state (#129).
   if type(st.savedTick) == "number" and tick < st.savedTick then

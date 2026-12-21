@@ -45,6 +45,15 @@ proc hasAdjacentFluid(blocks: Table[BlockPos, string], p: BlockPos): bool =
       return true
   false
 
+proc hasNearbyLava(blocks: Table[BlockPos, string], p: BlockPos, r = 3): bool =
+  for dx in -r..r:
+    for dy in -2..2:
+      for dz in -r..r:
+        let b = blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz))
+        if b == "lava" or b == "flowing_lava":
+          return true
+  false
+
 proc isWalkFloor(name: string): bool =
   ground(name) or name.endsWith("_slab") or name.endsWith("_stairs") or
     name.endsWith("_planks") or name in ["dirt_path", "netherrack", "deepslate_bricks", "bricks"]
@@ -210,10 +219,12 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         if not floorOk: continue
 
         # Keep existing walkable moves cheapest, then scaffold steps, then controlled rock mining.
+        # Strongly prefer climbing away from nearby lava falls/pools so we never route near lava hazards.
+        let lavaPenalty = if hasNearbyLava(blocks, n, 3): 35 else: 0
         let stepCost =
-          if clears.len == 0 and places.len == 0: 1
-          elif clears.len == 0: 4 + places.len * 3
-          else: 6 + clears.len * 6 + places.len * 4
+          (if clears.len == 0 and places.len == 0: 1
+           elif clears.len == 0: 4 + places.len * 3
+           else: 6 + clears.len * 6 + places.len * 4) + lavaPenalty
         let nextCost = cur.cost + stepCost
         if nextCost < dist.getOrDefault(n, high(int)):
           dist[n] = nextCost
@@ -530,18 +541,48 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
         task.nav.radius = 0
 
   of ueWalkStep:
-    if stepNav(view, task.nav, input, outQuery):
-      let target = es.steps[es.stepIdx].pos
-      if view.onGround and abs(view.y - target.y.float64) <= 0.55:
+    let target = es.steps[es.stepIdx].pos
+    let
+      tx = target.x.float64 + 0.5
+      ty = target.y.float64
+      tz = target.z.float64 + 0.5
+      dx = tx - view.x
+      dz = tz - view.z
+      dHoriz = hypot(dx, dz)
+      floorOk = isWalkFloor(task.tidyBlocks.getOrDefault((target.x, target.y - 1, target.z)))
+      safeDirect = floorOk and not isFluidBlock(task.tidyBlocks.getOrDefault(target)) and
+        not isFluidBlock(task.tidyBlocks.getOrDefault((target.x, target.y + 1, target.z))) and
+        dHoriz <= 1.85 and abs(ty - view.y) <= 1.25
+    if safeDirect:
+      # Direct verified 1-block survival step so distant cavern `view.nearLava` repulsion cannot
+      # pin the bot at the bottom of a cave when stepping onto its own verified safe stairs (#131).
+      if dHoriz <= 0.35 and view.onGround and abs(view.y - ty) <= 0.55:
         es.standPos = target
         inc es.stepIdx
+        es.landingTicks = 0
+        task.prepareNextEscapeStep(view)
+        return
+      input.yaw = radToDeg(arctan2(-dx, dz)).float32
+      input.pitch = 0.0'f32
+      input.forward = if dHoriz > 0.20: 1.0'f32 else: 0.45'f32
+      input.sprint = false
+      input.sneak = false
+      if view.onGround and (ty > view.y + 0.4 or view.blocked):
+        input.jump = true
+      inc es.landingTicks
+      if es.landingTicks >= 60:
+        task.finishEscape(false, &"Blocked stepping onto ({target.x},{target.y},{target.z}).")
+    elif stepNav(view, task.nav, input, outQuery):
+      if view.onGround and abs(view.y - ty) <= 0.55:
+        es.standPos = target
+        inc es.stepIdx
+        es.landingTicks = 0
         task.prepareNextEscapeStep(view)
       else:
         inc es.landingTicks
         if es.landingTicks >= 16:
           task.finishEscape(false, &"Could not settle on escape step ({target.x},{target.y},{target.z}).")
     elif task.nav.failed:
-      let target = es.steps[es.stepIdx].pos
       task.finishEscape(false, &"Blocked stepping onto ({target.x},{target.y},{target.z}).")
 
   of ueClimbRoute:
