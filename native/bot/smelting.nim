@@ -276,6 +276,8 @@ proc planSmelt(task: var BotTask, view: ActorView) =
     task.smeltPhase = smWalkFurnace
     task.status = &"walking to furnace to smelt {task.targetItem}"
 
+const FurnaceTripTicks = 800
+
 proc startCollectFurnace*(task: var BotTask, view: ActorView, job: AsyncJobRow) =
   ## Start a brief background check-in to collect finished items from a tracked furnace.
   let fp: BlockPos = (job.x, job.y, job.z)
@@ -283,7 +285,7 @@ proc startCollectFurnace*(task: var BotTask, view: ActorView, job: AsyncJobRow) 
     kind: tkCollectFurnace,
     status: &"checking furnace for {job.outputItem}",
     startedTick: view.tick,
-    deadlineTick: view.tick + 800,
+    deadlineTick: view.tick + FurnaceTripTicks,
     targetItem: job.outputItem,
     targetCount: job.loadedCount,
     smeltPhase: smWalkFurnace,
@@ -559,6 +561,7 @@ proc handleSmeltReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     task.smeltBatch = moved
     task.smeltDeposited = 0
     if moved > 0:
+      task.deadlineTick = max(task.deadlineTick, view.tick + FurnaceTripTicks)
       task.smeltPhase = smFindChestOut
       task.status = &"storing {task.targetItem} in chest"
     else:
@@ -615,6 +618,11 @@ proc stepSmelting*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Advance furnace loading or background output collection by one game tick.
   if view.tick >= task.deadlineTick:
+    if task.kind == tkCollectFurnace and task.smeltBatch > 0:
+      task.finished = true
+      task.ok = false
+      task.message = &"Furnace delivery timed out. Stored {task.smeltDeposited} {task.targetItem} and carrying {task.smeltBatch}."
+      return
     if task.kind == tkCollectFurnace and task.asyncJobId > 0:
       let jobOpt = getAsyncJob(task.asyncJobId)
       if jobOpt.isSome:

@@ -516,6 +516,22 @@ block furnaceDeliveryFallback:
   doAssert tPartial.finished and not tPartial.ok and tPartial.smeltDeposited == 5 and tPartial.smeltBatch == 3
   doAssert "Picked up 8 stone" in tPartial.message and "stored 5" in tPartial.message and "carrying 3" in tPartial.message
 
+block furnaceDeliveryGetsItsOwnTravelTime:
+  var
+    carrier = ActorView(tick: 790, inventory: @[InvItem(item: "stone", count: 4, slot: 0)])
+    task = BotTask(kind: tkCollectFurnace, smeltPhase: smCollect, targetItem: "stone",
+      smeltLoaded: 4, deadlineTick: 800)
+    input: ActorInput
+    request: Option[BotQueryReq]
+  task.handleSmeltReply(carrier, "interact", """{"ok":true,"moved":4}""")
+  doAssert task.smeltPhase == smFindChestOut and task.deadlineTick > 800
+  carrier.tick = 800
+  task.stepSmelting(carrier, input, request)
+  doAssert not task.finished and request.get().kind == "chestDestinations"
+  carrier.tick = task.deadlineTick
+  task.stepSmelting(carrier, input, request)
+  doAssert task.finished and not task.ok and "carrying 4" in task.message
+
 block copperBlockCraftWithdraw:
   # Crafting copper_block must withdraw 9 copper_ingot per block from shared chests,
   # chunking withdrawals > 64 so FolkPlayer.transfer's 1..64 limit never rejects large crafts.
