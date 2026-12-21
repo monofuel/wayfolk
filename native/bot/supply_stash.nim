@@ -131,7 +131,7 @@ proc stepSupplyStash*(task: var BotTask, view: ActorView, input: var ActorInput,
     let p = choice.chest
     case stash.phase
     of ssInspect:
-      query = some(BotQueryReq(kind: "inspect", payload: &"{p.x},{p.y},{p.z}"))
+      query = some(BotQueryReq(kind: "inspect", payload: $(%*{"x": p.x, "y": p.y, "z": p.z})))
     of ssWalk:
       if view.stepNav(stash.nav, input, query):
         if view.onGround: stash.phase = ssDeposit

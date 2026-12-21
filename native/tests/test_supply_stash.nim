@@ -42,7 +42,7 @@ proc bankSurplus(task: var BotTask, view: var ActorView, input: var ActorInput) 
   doAssert task.tick(view, input).get().kind == "chestDestinations"
   task.answer(view, "chestDestinations", Storage)
   let inspect = task.tick(view, input).get()
-  doAssert inspect.kind == "inspect" and inspect.payload == "1,64,0"
+  doAssert inspect.kind == "inspect" and parseJson(inspect.payload) == %*{"x": 1, "y": 64, "z": 0}
   task.answer(view, "inspect", Room)
   doAssert task.tick(view, input).isNone
   let deposit = task.tick(view, input).get()
@@ -140,7 +140,7 @@ block fullChestStopsWithoutTouchingOtherStorage:
   discard task.tick(view, input)
   doAssert task.tick(view, input).get().kind == "chestDestinations"
   task.answer(view, "chestDestinations", Storage)
-  doAssert task.tick(view, input).get().payload == "1,64,0"
+  doAssert parseJson(task.tick(view, input).get().payload) == %*{"x": 1, "y": 64, "z": 0}
   var filled = newJArray()
   for slot in 0..<27: filled.add %*{"item": "gravel", "count": 64, "maxCount": 64}
   task.answer(view, "inspect", $(%*{"ok": true, "block": "chest", "containerSlots": 27, "items": filled}))
@@ -159,7 +159,8 @@ block harvestedSeedsCanMakeRoomForCrafting:
   doAssert task.tick(view, input).get().kind == "chestDestinations"
   task.answer(view, "chestDestinations",
     """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Food & Crops"]}]}""")
-  doAssert task.tick(view, input).get().kind == "inspect"
+  let inspect = task.tick(view, input).get()
+  doAssert inspect.kind == "inspect" and parseJson(inspect.payload) == %*{"x": 1, "y": 64, "z": 0}
   task.answer(view, "inspect", Room)
   discard task.tick(view, input)
   let item = parseJson(task.tick(view, input).get().payload)
