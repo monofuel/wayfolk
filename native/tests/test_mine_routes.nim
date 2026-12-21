@@ -397,18 +397,41 @@ block depositReportingAndMultiHopApproach:
   noGain.handleMineReply(nineCoal, "craftIngredients", """{"ok":true,"chests":[]}""")
   doAssert noGain.finished and not noGain.ok and "holding" notin noGain.message
 
-  # Distant signed mine (-38,69,10) from (-3,71,6) uses 18-block multi-hop and detours around perimeter walls.
+  # Snowhaven's signed mine is a direct path probe from base. A partial ravine
+  # route (or even a complete route through the lower lane) cannot move the miner.
   var farMine = BotTask(kind: tkMineResource, minePhase: mnWalkShaft, mineSign: some((-38, 69, 10)),
     nav: initNav(-37.5, 69.0, 10.5, 2.5))
-  let inBase = ActorView(x: -3.0, y: 71.0, z: 6.0, health: 20.0, onGround: true)
+  let inBase = ActorView(x: -3.0, y: 66.0, z: 6.0, health: 20.0, onGround: true)
   var hopIn: ActorInput
   var hopQ: Option[BotQueryReq]
   farMine.walkToShaft(inBase, hopIn, hopQ)
-  doAssert not farMine.finished and dist2(inBase.x, inBase.z, farMine.nav.targetX, farMine.nav.targetZ) <= 19.0
-  # Simulated wall block failure triggers lateral detour hop rather than 1-strike abort.
-  farMine.nav.failed = true
+  doAssert hopQ.isSome and hopIn.forward == 0 and not farMine.finished
+  doAssert (farMine.nav.targetX, farMine.nav.targetY, farMine.nav.targetZ) == (-37.5, 69.0, 10.5)
+  farMine.nav.applyPathReply(
+    """{"ok":true,"reached":false,"nodes":[{"x":-3,"y":66,"z":6},{"x":-4.5,"y":65,"z":6.5}]}""", 10)
+  hopQ.reset()
   farMine.walkToShaft(inBase, hopIn, hopQ)
-  doAssert not farMine.finished and farMine.mineShaftRetries == 1 and not farMine.nav.failed
+  doAssert hopIn.forward == 0 and farMine.mineShaftRetries == 0
+  farMine.nav.applyPathReply(
+    """{"ok":true,"reached":true,"nodes":[{"x":-3,"y":66,"z":6},{"x":-38.5,"y":47,"z":13.5}]}""", 11)
+  farMine.walkToShaft(inBase, hopIn, hopQ)
+  doAssert hopIn.forward == 0 and not farMine.finished and farMine.mineShaftRetries == 1 and not farMine.nav.failed
+  farMine.nav.applyPathReply(
+    """{"ok":true,"reached":true,"nodes":[{"x":-3,"y":66,"z":6},{"x":-3.5,"y":62,"z":4.5}]}""", 12)
+  farMine.walkToShaft(inBase, hopIn, hopQ)
+  doAssert hopIn.forward == 0 and farMine.mineShaftRetries == 2
+  farMine.nav.applyPathReply(
+    """{"ok":true,"reached":true,"nodes":[{"x":-3,"y":66,"z":6},{"x":-3.5,"y":64,"z":7.5},{"x":-3.5,"y":62,"z":8.5},{"x":-3.5,"y":64,"z":9.5}]}""", 13)
+  farMine.walkToShaft(inBase, hopIn, hopQ)
+  doAssert hopIn.forward > 0
+
+  var distantMine = BotTask(kind: tkMineResource, minePhase: mnWalkShaft, mineSign: some((-38, 69, 10)),
+    nav: initNav(-37.5, 69.0, 10.5, 2.5))
+  let farFromMine = ActorView(x: 14.5, y: 71.0, z: 6.5, health: 20.0, onGround: true)
+  hopQ.reset()
+  distantMine.walkToShaft(farFromMine, hopIn, hopQ)
+  doAssert hopQ.isSome and hopIn.forward == 0
+  doAssert dist2(farFromMine.x, farFromMine.z, distantMine.nav.targetX, distantMine.nav.targetZ) <= 32.01
 
   # Snowhaven signed mine (-38,69,10) under hilltop: arriving at Y=72 above the sign must still find
   # the descending -X staircase along Z=11 (floor Y=68..65) by centering mnPickShaft on the sign (#118).
@@ -533,8 +556,8 @@ block depositReportingAndMultiHopApproach:
   doAssert turnAway.minePhase == mnShaftCheck and turnAway.mineDirX == -1 and turnAway.mineDirZ == 0 and
     turnAway.clearCells.len == 0
 
-  # Surface return leg in walkBack (mineWaypoints == @[mineHome] after exiting Snowhaven signed mine
-  # 35 blocks west of base home) must use 18-block multi-hop + lateral gate detours instead of aborting (#118).
+  # Surface return after leaving the marked flight uses a verified direct path
+  # and tries lateral gate approaches if the first route descends into the ravine.
   var retHome = BotTask(kind: tkMineResource, minePhase: mnReturnSurface,
     mineHome: some((0, 71, 10)), mineSign: some((-38, 69, 10)),
     mineWaypoints: @[(0, 71, 10)], nav: initNav(0.5, 71.0, 10.5, 2.5))
@@ -542,8 +565,8 @@ block depositReportingAndMultiHopApproach:
   var retIn: ActorInput
   var retQ: Option[BotQueryReq]
   retHome.walkBack(atExit, retIn, retQ)
-  doAssert not retHome.finished and dist2(atExit.x, atExit.z, retHome.nav.targetX, retHome.nav.targetZ) <= 19.0
-  doAssert retQ.isSome and retIn.forward == 0 and retHome.nav.targetY == atExit.y
+  doAssert not retHome.finished and retQ.isSome and retIn.forward == 0
+  doAssert (retHome.nav.targetX, retHome.nav.targetY, retHome.nav.targetZ) == (0.5, 71.0, 10.5)
   retHome.nav.applyPathReply(
     """{"ok":true,"reached":true,"nodes":[{"x":-30.5,"y":72,"z":3.5},{"x":-25.5,"y":42,"z":24.5}]}""", 11)
   retQ.reset()

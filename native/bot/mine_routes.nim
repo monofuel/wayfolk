@@ -7,6 +7,9 @@ import
 const
   YardRadius = 48
   SurfaceDepth = 12
+  MineLinkDirectDistance = 38.0
+  MineLinkHop = 32.0
+  MineLinkDepth = 8
 
 proc isLavaFluid*(name: string): bool =
   ## Recognize the lava fluids a miner must avoid.
@@ -354,10 +357,40 @@ proc onLanding*(task: var BotTask, view: ActorView, y: float64): bool =
       let target = task.mineNextPos
       task.transitionToSurfaceReturn(view, &"Missed signed stair landing at {target} from {view.x:.2f},{view.y:.2f},{view.z:.2f}.")
 
+proc walkDryMineLink(view: ActorView, nav: var NavState, lowestY: int,
+    input: var ActorInput, outQuery: var Option[BotQueryReq]): bool =
+  ## Follow a surveyed dry path toward the mine entrance, its landing, or the base.
+  if view.y < lowestY.float or view.inWater or view.headInWater or view.inLava:
+    nav.failed = true
+    return false
+  for index, point in nav.waypoints:
+    if point.water or point.y < lowestY.float or
+        (index > 0 and nav.waypoints[index - 1].y - point.y > 2.001):
+      nav.failed = true
+      return false
+  nav.arrivalY = 1.2
+  let arrived = stepNav(view, nav, input, outQuery)
+  let centering = view.onGround and nav.waypoints.len > 0 and
+    floor(view.x) == floor(nav.targetX) and floor(view.z) == floor(nav.targetZ) and
+    floor(nav.waypoints[^1].x) == floor(nav.targetX) and floor(nav.waypoints[^1].z) == floor(nav.targetZ) and
+    abs(view.y - nav.waypoints[^1].y) <= 0.5
+  if not nav.completePath or (nav.waypointIdx >= nav.waypoints.len and not centering):
+    # A partial path, including its last point, supplies no onward walking evidence.
+    input.forward = 0
+    input.strafe = 0
+    input.jump = false
+    input.sprint = false
+    if not arrived and not nav.failed and not nav.waitingPath and outQuery.isNone:
+      let target = %*{"x": nav.targetX, "targetY": nav.targetY, "z": nav.targetZ,
+        "radius": clamp(nav.radius, 0.5, 4.0)}
+      nav.waitingPath = true
+      outQuery = some(BotQueryReq(kind: "path", payload: $target))
+  arrived and view.onGround
+
 proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Approach the marked flight without replacing an unreachable entrance.
-  ## Supports multi-hop & perimeter-gate detour navigation when the signed mine sits >22 blocks away (#118).
+  ## Use dry links between the base and a distant signed entrance (#118, #132).
   if task.mineSign.isSome:
     let
       goal = if task.mineWaypoints.len > 0: task.mineWaypoints[0] else: task.mineSign.get()
@@ -365,23 +398,23 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       gz = goal.z.float64 + 0.5
       finalRadius = if task.mineWaypoints.len > 0: 0.35 else: 2.5
       distGoal = dist2(view.x, view.z, gx, gz)
-    if distGoal > 22.0 and dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0:
+      lowestY = min(goal.y, task.mineHome.get(goal).y) - MineLinkDepth
+    if distGoal > MineLinkDirectDistance and dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0:
       let
-        hopX = view.x + (gx - view.x) / distGoal * 18.0
-        hopZ = view.z + (gz - view.z) / distGoal * 18.0
-      task.nav = initNav(hopX, -999.0, hopZ, 4.0)
-    if stepNav(view, task.nav, input, outQuery):
+        hopX = view.x + (gx - view.x) / distGoal * MineLinkHop
+        hopZ = view.z + (gz - view.z) / distGoal * MineLinkHop
+      task.nav = initNav(hopX, view.y, hopZ, 4.0)
+    if walkDryMineLink(view, task.nav, lowestY, input, outQuery):
       let atGoalTarget = dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0
       if not atGoalTarget:
-        if distGoal > 22.0:
+        if distGoal > MineLinkDirectDistance:
           let
-            hopX = view.x + (gx - view.x) / distGoal * 18.0
-            hopZ = view.z + (gz - view.z) / distGoal * 18.0
-          task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+            hopX = view.x + (gx - view.x) / distGoal * MineLinkHop
+            hopZ = view.z + (gz - view.z) / distGoal * MineLinkHop
+          task.nav = initNav(hopX, view.y, hopZ, 4.0)
         else:
           task.nav = initNav(gx, goal.y.float64, gz, finalRadius)
-          if task.mineWaypoints.len > 0:
-            task.nav.radius = 0.18
+          if task.mineWaypoints.len > 0: task.nav.radius = finalRadius
         return
       if task.mineWaypoints.len > 0:
         if not task.onLanding(view, task.nav.targetY): return
@@ -389,16 +422,17 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
       return
     elif task.nav.failed:
-      if task.mineWaypoints.len == 0 and task.mineShaftRetries < 6:
+      if task.mineWaypoints.len == 0 and task.mineShaftRetries < 6 and
+          view.y >= lowestY.float and not (view.inWater or view.headInWater or view.inLava):
         # Perimeter walls can block a direct chord; detour laterally toward gates before retrying the sign.
         const detours = [(0, -16), (-16, -12), (0, 16), (-16, 12), (16, -12), (16, 12)]
         let (ox, oz) = detours[task.mineShaftRetries]
         inc task.mineShaftRetries
-        task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 4.0)
+        task.nav = initNav(view.x + ox.float64, view.y, view.z + oz.float64, 4.0)
         task.status = &"routing around perimeter to signed mine ({task.mineShaftRetries}/6)"
         return
       task.blockedMine("The signed mine entrance is unreachable.")
-      return
+    return
   if stepNav(view, task.nav, input, outQuery):
     task.minePhase = if task.mineWaypoints.len == 0: mnPickShaft else: mnShaftCheck
   elif task.nav.failed:
@@ -414,30 +448,6 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.status = &"climbing out of water to find dry mine ground ({task.mineShaftRetries}/6)"
     else:
       task.minePhase = mnPickShaft
-
-proc walkSignedSurface(view: ActorView, nav: var NavState, lowestY: int,
-    input: var ActorInput, outQuery: var Option[BotQueryReq]): bool =
-  ## Walk the home leg only along a complete dry route that stays near surface elevation.
-  if view.y < lowestY.float or view.inWater or view.headInWater or view.inLava:
-    nav.failed = true
-    return false
-  for point in nav.waypoints:
-    if point.water or point.y < lowestY.float:
-      nav.failed = true
-      return false
-  let arrived = stepNav(view, nav, input, outQuery)
-  if not nav.completePath or nav.waypointIdx >= nav.waypoints.len:
-    # A partial path, including its last point, supplies no onward walking evidence.
-    input.forward = 0
-    input.strafe = 0
-    input.jump = false
-    input.sprint = false
-    if not arrived and not nav.failed and not nav.waitingPath and outQuery.isNone:
-      let target = %*{"x": nav.targetX, "targetY": nav.targetY, "z": nav.targetZ,
-        "radius": clamp(nav.radius, 0.5, 4.0)}
-      nav.waitingPath = true
-      outQuery = some(BotQueryReq(kind: "path", payload: $target))
-  arrived and view.onGround
 
 proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
@@ -457,14 +467,13 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
       hx = h.x.float64 + 0.5
       hz = h.z.float64 + 0.5
       dHome = dist2(view.x, view.z, hx, hz)
-    if dHome > 22.0 and dist2(task.nav.targetX, task.nav.targetZ, hx, hz) < 2.0:
+    if dHome > MineLinkDirectDistance and dist2(task.nav.targetX, task.nav.targetZ, hx, hz) < 2.0:
       let
-        hopX = view.x + (hx - view.x) / dHome * 18.0
-        hopZ = view.z + (hz - view.z) / dHome * 18.0
+        hopX = view.x + (hx - view.x) / dHome * MineLinkHop
+        hopZ = view.z + (hz - view.z) / dHome * MineLinkHop
       task.nav = initNav(hopX, view.y, hopZ, 4.0)
   let arrived = if surfaceHomeLeg:
-    task.nav.arrivalY = 1.2
-    walkSignedSurface(view, task.nav, task.mineHome.get().y - 8, input, outQuery)
+    walkDryMineLink(view, task.nav, task.mineHome.get().y - MineLinkDepth, input, outQuery)
   else: stepNav(view, task.nav, input, outQuery)
   if arrived:
     if surfaceHomeLeg:
@@ -474,10 +483,10 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
         hz = h.z.float64 + 0.5
         dHome = dist2(view.x, view.z, hx, hz)
       if dist2(task.nav.targetX, task.nav.targetZ, hx, hz) >= 2.0:
-        if dHome > 22.0:
+        if dHome > MineLinkDirectDistance:
           let
-            hopX = view.x + (hx - view.x) / dHome * 18.0
-            hopZ = view.z + (hz - view.z) / dHome * 18.0
+            hopX = view.x + (hx - view.x) / dHome * MineLinkHop
+            hopZ = view.z + (hz - view.z) / dHome * MineLinkHop
           task.nav = initNav(hopX, view.y, hopZ, 4.0)
         else:
           task.nav = initNav(hx, h.y.float64, hz, 2.5)
@@ -490,7 +499,7 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.chopTicks = 0
   elif task.nav.failed:
     if surfaceHomeLeg and task.mineShaftRetries < 6 and
-        view.y >= float(task.mineHome.get().y - 8) and not (view.inWater or view.headInWater or view.inLava):
+        view.y >= float(task.mineHome.get().y - MineLinkDepth) and not (view.inWater or view.headInWater or view.inLava):
       # Surface return from a distant signed mine can cross a perimeter wall; detour laterally toward gates (#118).
       const detours = [(0, 16), (16, 12), (0, -16), (16, -12), (-16, 12), (-16, -12)]
       let (ox, oz) = detours[task.mineShaftRetries]
