@@ -114,10 +114,16 @@ tasks.register('publishNative') {
         def live = file('build/reload-v1')
         live.mkdirs()
         def manifest = new groovy.json.JsonSlurper().parse(new File(staged, 'current.json'))
-        copy {
-            from staged
-            include manifest.library as String
-            into live
+        def immutable = live.toPath().resolve(manifest.library as String)
+        if (!java.nio.file.Files.exists(immutable)) {
+            def libraryTemp = java.nio.file.Files.createTempFile(live.toPath(), '.library-', '.so')
+            try {
+                java.nio.file.Files.copy(new File(staged, manifest.library as String).toPath(), libraryTemp,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                java.nio.file.Files.move(libraryTemp, immutable, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                java.nio.file.Files.deleteIfExists(libraryTemp)
+            }
         }
         def temp = java.nio.file.Files.createTempFile(live.toPath(), '.manifest-', '.json')
         try {

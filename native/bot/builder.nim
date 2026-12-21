@@ -210,7 +210,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
           if task.buildHome.isSome:
             let h = task.buildHome.get()
             minD = min(minD, dist3(h.x.float64, h.y.float64, h.z.float64, pos.x.float64, pos.y.float64, pos.z.float64))
-          if minD > 96.0:
+          if minD > 48.0:
             continue
           var info = ChestInfo(pos: pos)
           if c{"items"} != nil and c["items"].kind == JObject:

@@ -35,6 +35,20 @@ block hatchAboveBlindShaft:
   t.tidyMines = @[(1,70,0)]
   doAssert t.blindHatch(p).fill.len == 0
 
+block torchInClosedCourt:
+  var t = BotTask(tidyCenter:(0,71,0),tidyRadius:6)
+  for x in -2..2:
+    for z in -2..2:
+      for y in 67..72: t.tidyLight[(x,y,z)] = 12
+      for y in 67..70:
+        if x != 0 or z != 0 or y < 69: t.tidyBlocks[(x,y,z)] = "stone"
+  let torch = (0,69,0)
+  t.tidyBlocks[torch] = "wall_torch"
+  let repair = t.closedCourt(torch,70)
+  doAssert repair.remove == @[torch] and repair.fill.len == 2 and repair.stand.isSome
+  t.tidyBlocks.del((1,69,0))
+  doAssert t.closedCourt(torch,70).fill.len == 0
+
 proc basin(): BotTask =
   ## Build a surveyed yard with a 5 by 3 depression and an intact rim.
   result = BotTask(kind: tkTidyBase, tidyCenter: (0,71,0), tidyRadius: 5)
