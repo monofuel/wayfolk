@@ -3,7 +3,7 @@
 import
   std/[json, locks, monotimes, options, strutils, tables],
   jsony,
-  ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
+  ../[agent_reply, game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state],
   ../bot/types,
   ../observations/[block_map, discoveries, settlement_brief],
   ../folks as conversation,
@@ -255,7 +255,7 @@ proc deliverAgentTurn*(turn: conversation.StorageTurn) =
         folk.events.add Event(kind: ekGoal, key: turn.key, choice: action.choice,
           arguments: some(action.arguments))
       else:
-        folk.events.add Event(kind: ekGoal, key: turn.key)
+        folk.events.add Event(kind: ekGoal, key: turn.key, text: turn.details.replyText())
     else:
       folk.events.add Event(kind:ekAgentReply,key:turn.key,reply:turn.details,
         agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)

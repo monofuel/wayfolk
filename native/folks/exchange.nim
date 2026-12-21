@@ -16,7 +16,7 @@ const
   MaxReplyLen = 256
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
-  IdleDecisionSeconds = 45 # Total budget across up to 3 idle tool rounds (e.g. inspect_block_map -> build_design) on local models.
+  IdleDecisionSeconds = 75 # Total budget across up to 3 idle tool rounds (e.g. inspect_block_map -> build_design) on queued local GPUs.
   LiveChatSeconds = 30
   MaxToolRounds = 6
   MaxToolCalls = 8
@@ -96,14 +96,14 @@ proc writeChatDump*(path, content: string) =
 proc designArgumentSchema(): ArgumentSchema =
   ## Shared 3D stacked-layer blueprint schema for original survival builds (chat and idle).
   let entry = objectArgument([
-    ("symbol", stringArgument("One uppercase A-Z symbol.")),
+    ("symbol", stringArgument("One uppercase A-Z symbol used in layers (use '.' or space for air; do not invent undeclared symbols).")),
     ("item", stringArgument("Exact Minecraft block item ID."))], ["symbol", "item"])
   let level = ArgumentSchema(`type`: "array", maxItems: some(11),
-    items: stringArgument("One Z row (up to 11 chars). Characters are X positions, using palette symbols and . for air."))
+    items: stringArgument("One Z row (up to 11 chars). Use '.' or space for air; every other character MUST be declared in palette."))
   objectArgument([
     ("palette", ArgumentSchema(`type`: "array", maxItems: some(8), items: entry)),
     ("layers", ArgumentSchema(`type`: "array", maxItems: some(8), items: level, description: some(
-      "One array of horizontal Z rows per Y level, bottom up (1-8 layers). For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
+      "One array of horizontal Z rows per Y level, bottom up (1-8 layers). Use '.' or space for air and only declared palette symbols. For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
     ["palette", "layers"])
 
 proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle: bool): FunctionTool =
@@ -299,6 +299,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var gameActionSubmitted=false
   var gameActionsCount=0
   var gameReply=""
+  var lastRejectReason=""
   var emptyRetried=false
   var toolFormatRetries=0
   var selfObservation: ActorStatus
@@ -540,6 +541,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             exchangeDeadline=(if timedTurn: deadline.ticks else: 0), recipient=job.recipient)
       except CatchableError as error:
         allActionsOk = false
+        if call.name == "game_action":
+          lastRejectReason = error.msg
         observation = failedRead(error.msg)
       let encoded =
         if reference.isSome: toJson(reference.get())
@@ -573,3 +576,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         return
     body.tool_choice = some(%(if idle: "required" else: "auto"))
     writeChatDump(path,transcript)
+  if job.captureAction and selectedAction.isNone:
+    if lastRejectReason.len > 0:
+      return "rejected: " & lastRejectReason
+    return "empty: model returned no game_action"

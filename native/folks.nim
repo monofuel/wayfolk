@@ -192,7 +192,13 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
               recipient: job.recipient, alreadySpoken: alreadySpoken))
       except CatchableError as e:
         if job.storageKey != "":
-          let detail = if e of ModelIdleError:
+          let lowErr = e.msg.toLowerAscii()
+          let detail = if job.captureAction:
+              if e of ModelIdleError or "timeout" in lowErr or "deadline" in lowErr:
+                agentReply("timeout: " & e.msg)
+              else:
+                agentReply("error: " & e.msg)
+            elif e of ModelIdleError:
               agentReply("I couldn't get a reply from the model in time.")
             else: default(SavedAgentReply)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:detail,generation:job.generation,

@@ -208,8 +208,6 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
   """
   let harnessErr = L.load(harness, "harness")
   doAssert harnessErr == "", "harness load failed: " & harnessErr
-  let policyErr = L.load(policySrc, "policy.lua")
-  doAssert policyErr == "", "policy load failed: " & policyErr
 
   let checks = """
     -- 1. Companion chat context surfaces recent builds and scenic discoveries for "what have you been up to?".
@@ -241,13 +239,20 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     assert(_sleepCount == 0, "tour must not be interrupted by auto-sleep")
     assert(#_gotopos == preGotoCount, "tour must not be yanked home by night return_home")
 
-    -- Reachable zombie appears during tour: bot defends without cancelling the tour, then resumes walk after combat.
+    -- Reachable zombie appears during tour: bot defends ONCE cleanly (no per-tick defend spam!), then resumes walk after combat.
     me.threatPresent = true
     me.threatDist = 6.0
     players[1].x, players[1].z = 22, -16
     tick = 1060
     update()
     assert(_defendCount == 1, "tour must trigger bot.defend() against reachable zombies")
+    -- Even if tkCombat ends/resets immediately while threat stays nearby, cooldown prevents 20 Hz defend spam!
+    _curTask = { active = false, kind = "tkNone" }
+    for dt = 1, 5 do
+      tick = 1060 + dt
+      update()
+    end
+    assert(_defendCount == 1, "tour must NOT tick-spam bot.defend() during cooldown, got: " .. tostring(_defendCount))
     -- Combat ends cleanly -> next tick resumes walking to the tour stop!
     me.threatPresent = false
     me.threatDist = 99
@@ -256,15 +261,49 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     update()
     assert(#_gotopos > preGotoCount and _gotopos[#_gotopos].x == 32, "tour must resume stop after zombie combat")
 
-    -- 3. Completing tkGoto triggers recordDiscovery; completing ascii:* tkBuild saves exact origin to built_landmarks.
+    -- Bounded pace_guest: if online guest stays >18 blocks away, bot walks back once after 200 ticks and wraps up cleanly after 900 ticks (no infinite stall!).
+    me.x, me.z = 16, -12
+    players[1].x, players[1].z = -10, 10
+    local preStops = _stopCount
+    tick = 1100
+    update()
+    assert(_stopCount > preStops, "tour must pause into pace_guest when guest is >16 blocks away")
+    local preWalkBack = #_gotopos
+    tick = 1310
+    update()
+    assert(#_gotopos == preWalkBack + 1 and _gotopos[#_gotopos].x == -10, "pace_guest should gently walk back toward lagging guest after 200 ticks")
+    _curTask = { active = false, kind = "tkNone" }
+    tick = 2050
+    update()
+    assert(_said[#_said]:find("pausing the tour here", 1, true), "pace_guest must gracefully wrap up after 900 ticks instead of stalling forever: " .. tostring(_said[#_said]))
+
+    -- 3. Completing tkGoto during combat threat or return_home retreat must NOT call recordDiscovery; safe exploration tkGoto does.
+    me.threatPresent = true
+    me.threatDist = 7.0
+    on_task_done("tkGoto", true, "Retreated.")
+    assert(_discRecorded == 0, "recordDiscovery must not run while a hostile threat is present")
+    me.threatPresent = false
+    me.threatDist = 99
+    idleCurrentChoice = "return_home"
+    on_task_done("tkGoto", true, "Returned home.")
+    assert(_discRecorded == 0, "recordDiscovery must not run on return_home retreats")
+    idleCurrentChoice = "walk_to"
     on_task_done("tkGoto", true, "Arrived.")
-    assert(_discRecorded == 1, "completed tkGoto must call recordDiscovery")
+    assert(_discRecorded == 1, "completed exploration tkGoto must call recordDiscovery")
     on_task_done("tkBuild", true, "Finished building the ascii:river_bridge at 30, 64, -20 facing east (18 blocks placed).")
     local lms = memory.get("built_landmarks") or {}
     assert(#lms >= 1 and lms[#lms].kind == "ascii:river_bridge" and lms[#lms].x == 30 and lms[#lms].z == -20,
       "completed ascii:* build must persist exact origin in built_landmarks")
+
+    -- 4. Distinct on_goal diagnostics separate GPU queue timeouts from model schema/arg rejections.
+    idleDecisionKey = "agent:idle:diag1"
+    on_goal("agent:idle:diag1", "", nil, "timeout: model inactivity timeout after 75 seconds")
+    assert(_log[#_log]:find("idle: model timeout (", 1, true), "timeout must log distinct model timeout prefix: " .. tostring(_log[#_log]))
+    idleDecisionKey = "agent:idle:diag2"
+    on_goal("agent:idle:diag2", "", nil, "rejected: unknown ASCII symbol 'A' at layer 1")
+    assert(_log[#_log]:find("idle: model schema/arg rejected (", 1, true), "schema/arg rejection must log distinct rejected prefix: " .. tostring(_log[#_log]))
   """
-  let checkErr = L.load(checks, "checks")
+  let checkErr = L.load(policySrc & "\n" & checks, "policy_discoveries_checks")
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
 
 echo "PASS discoveries (#128 scenic journal, privacy, tour pacing, zombie defense, no home-leash yank)"

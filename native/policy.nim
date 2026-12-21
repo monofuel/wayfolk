@@ -843,7 +843,8 @@ proc runFolk(folk: Folk, playerCount: int) =
         L.pushstring(e.choice)
         if e.arguments.isSome: L.pushActionArguments(e.arguments.get())
         else: L.pushnil()
-        discard folk.callGlobal("on_goal", 3)
+        L.pushstring(e.text)
+        discard folk.callGlobal("on_goal", 4)
 
   for request in move(folk.actionCalls):
     if request.generation != generation or getMonoTime().ticks >= request.deadline: continue

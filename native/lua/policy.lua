@@ -448,14 +448,17 @@ local function stepGuidedTour()
   local curKind = curTask and curTask.kind or "tkNone"
   local busy = curTask and curTask.active and curKind ~= "tkNone"
 
-  -- Defend against reachable zombies along the tour without dropping the tour or yanking home.
+  -- Defend against reachable zombies along the tour without dropping the tour or tick-spamming bot.defend().
   if curKind == "tkCombat" and busy then
     return true
   end
   if worldDifficulty ~= "peaceful" and nearbyThreat() and type(bot.defend) == "function" then
-    bot.defend()
-    tourState.phase = "start_stop"
-    tourState.phaseTick = tick
+    if tick - (tourState.lastDefendTick or -999) >= 60 then
+      tourState.lastDefendTick = tick
+      bot.defend()
+      tourState.phase = "start_stop"
+      tourState.phaseTick = tick
+    end
     return true
   end
 
@@ -507,8 +510,20 @@ local function stepGuidedTour()
       local gdz = (guest.z or 0) - (me.z or 0)
       local gdist = math.sqrt(gdx * gdx + gdz * gdz)
       if gdist <= 10.0 then
+        if busy then bot.stop() end
+        tourState.paceWalkedBack = false
         tourState.phase = "start_stop"
         tourState.phaseTick = tick
+      elseif tick - tourState.phaseTick >= 900 then
+        tourSpeak(rec, "Looks like you got busy—pausing the tour here. Say 'tour' whenever you want to pick back up!")
+        tourState = nil
+        if busy then bot.stop() end
+        return false
+      elseif gdist > 18.0 and (not tourState.paceWalkedBack) and (not busy) and (tick - tourState.phaseTick >= 200) then
+        tourState.paceWalkedBack = true
+        tourState.lastNudgeTick = tick
+        bot.goto_pos(guest.x, guest.y or me.y, guest.z, 6.0)
+        tourSpeak(rec, "Coming back to grab you—we're heading over to " .. stop.name .. ".")
       elseif tick - tourState.lastNudgeTick >= 300 then
         tourState.lastNudgeTick = tick
         tourSpeak(rec, "Waiting up for you—we're heading over to " .. stop.name .. ".")
@@ -538,6 +553,10 @@ local function stepGuidedTour()
         tourSpeak(rec, stop.name .. ": " .. stop.blurb .. plaqueNote)
         tourState.phase = "admire"
         tourState.phaseTick = tick
+      elseif tick - tourState.phaseTick >= 900 then
+        tourSpeak(rec, "Looks like you got busy—wrapping up the tour here. Say 'tour' anytime to continue!")
+        tourState = nil
+        return false
       elseif gdist > 14.0 and tick - tourState.lastNudgeTick >= 300 then
         tourState.lastNudgeTick = tick
         tourSpeak(rec, "Over this way—I'm waiting by " .. stop.name .. ".")
@@ -3188,7 +3207,7 @@ local function goalMatchesVerifiedOutcome(goalId, projectText, kind, finishedCho
   return false
 end
 
-function on_goal(key, choice, args)
+function on_goal(key, choice, args, reason)
   if type(key) == "string" and key:sub(1, 15) == "agent:recovery:" then
     local st = getStranding()
     if st.llmPendingKey ~= key then return end
@@ -3334,7 +3353,16 @@ function on_goal(key, choice, args)
   end
   scheduleIdleRetry(120)
   idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 280)
-  log("idle: no executable model choice (" .. tostring(choice) .. "); will reassess shortly")
+  local diag = type(reason) == "string" and reason or ""
+  if diag:sub(1, 8) == "timeout:" then
+    log("idle: model timeout (" .. diag:sub(9):gsub("^%s+", "") .. "); will reassess shortly")
+  elseif diag:sub(1, 9) == "rejected:" then
+    log("idle: model schema/arg rejected (" .. diag:sub(10):gsub("^%s+", "") .. "); will reassess shortly")
+  elseif diag ~= "" then
+    log("idle: no executable model choice (" .. tostring(choice) .. ", " .. diag .. "); will reassess shortly")
+  else
+    log("idle: no executable model choice (" .. tostring(choice) .. "); will reassess shortly")
+  end
 end
 
 function on_task_done(kind, ok, message)
@@ -3647,7 +3675,11 @@ function on_task_done(kind, ok, message)
       log("creative: cleared unreachable plaque for " .. tostring(proj.name) .. " (landmark preserved)")
     end
   end
-  if kind == "tkGoto" and ok and type(recordDiscovery) == "function" then
+  local retreatMove = (idleCurrentChoice == "return_home" or idleCurrentChoice == "return_up"
+    or idleCurrentChoice == "escape_underground" or idleCurrentChoice == "escape_pit")
+  if kind == "tkGoto" and ok and type(recordDiscovery) == "function"
+      and (not retreatMove) and (not nearbyThreat()) and (tick - lastCombatKillTick >= 40)
+      and ((me.health or 20) >= 12) then
     local disc = recordDiscovery(getIdleCfg().home)
     if type(disc) == "table" and disc.label then
       log(string.format("exploration: discovered %s at (%d,%d,%d)", tostring(disc.label), disc.x or 0, disc.y or 0, disc.z or 0))
