@@ -119,6 +119,11 @@ proc rememberAgentTools*(folk, recipient: string, evidence: ToolExchangeMessages
       if history.len>2: history.delete(0)
       toolHistory[route]=history
 
+proc playerTurnPending(): bool {.gcsafe.} =
+  ## Give an admitted player turn first use of the shared inference route.
+  withLock gate.lock:
+    result = gate.active or jobs.peek() > 0
+
 proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], idle: bool) =
   ## Process current-generation turns and memory loads on the worker thread.
   try:
@@ -130,9 +135,10 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
       var job: Job
       var received, stopping, loading: bool
       var loadPath: string
+      let playerTurn = idle and playerTurnPending()
       withLock gate.lock:
         stopping = gate.stopping
-        if not stopping and not gate.paused:
+        if not stopping and not gate.paused and not playerTurn:
           let item = jobs.tryRecv()
           received = item.dataAvailable
           if received:
@@ -187,7 +193,7 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
       except CatchableError as e:
         if job.storageKey != "":
           let detail = if e of ModelIdleError:
-              agentReply("The model stopped responding for " & $cfg.timeout & " seconds. Please try again.")
+              agentReply("I couldn't get a reply from the model in time.")
             else: default(SavedAgentReply)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:detail,generation:job.generation,
             failed:true,memoryWriteAttempted:memoryWriteAttempted))

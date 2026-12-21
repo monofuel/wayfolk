@@ -17,6 +17,7 @@ const
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
   IdleDecisionSeconds = 18
+  LiveChatSeconds = 30
   MaxToolRounds = 6
   MaxToolCalls = 8
   MaxToolFormatRetries = 2
@@ -196,6 +197,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     idle = job.storageKey.startsWith("agent:idle:")
     companion = job.agentActions.available and not job.captureAction
     agentActions = job.agentActions.descriptions
+    timedTurn = idle or companion or job.storageKey == ""
+    seconds = if idle: IdleDecisionSeconds
+      else: LiveChatSeconds
   var tools = if companion: chattools.definitions()
     elif job.memoryOnly or idle: @[]
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
@@ -221,7 +225,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Choose one useful step for the settlement. The current local map is already provided. Call game_action with the skill name in its action field. For walk_to, copy one of the provided foot coordinates. For an enclosed design, draw its floor, walls, entrance, lighting and roof. Adapt to setbacks and preserve existing work."
+      "Choose one useful step for the settlement. The current local map is already provided. Call game_action with the skill name in its action field. For walk_to, copy one of the provided foot coordinates. A floor at layer 0 needs clear feet and head space on layers 1 and 2, including the entrance. Put a walkable room's roof on layer 3 or higher. Include light and adapt materials to real stock."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -265,7 +269,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var selfObservation: ActorStatus
 
   var selfOutputIndex= -1
-  let deadline = getMonoTime() + initDuration(seconds = IdleDecisionSeconds)
+  let deadline = getMonoTime() + initDuration(seconds = seconds)
   let rounds = if idle: 2 else: MaxToolRounds
   for round in 0..<rounds:
     if idle and round == rounds - 1:
@@ -292,9 +296,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         else:
           nil
       let remaining = (deadline - getMonoTime()).inMilliseconds
-      if idle and remaining <= 0:
-        raise newException(ValueError, "idle decision expired before an action was selected")
-      let timeout = if idle: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
+      if timedTurn and remaining <= 0:
+        raise newException(ValueError, "model turn reached its response deadline")
+      let timeout = if timedTurn: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
       let reply = api.streamResponse(body, timeout, onDelta)
       output = reply.output
       let response = reply.wire
