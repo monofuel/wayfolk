@@ -3399,7 +3399,7 @@ function on_task_done(kind, ok, message)
   elseif idleTaskActive and not ok and kind == "tkBuild" then
     local msg = message or ""
     local cfg = getIdleCfg()
-    local ubKind, ux, uy, uz = msg:match("^Unfinished ([%w_]+) at (-?%d+),(-?%d+),(-?%d+)%.")
+    local ubKind, ux, uy, uz = msg:match("^Unfinished ([%w_:]+) at (-?%d+),(-?%d+),(-?%d+)%.")
     local rkey = ubKind and string.format("%s/%s,%s,%s", ubKind, ux, uy, uz) or nil
     local rx, ry, rz = msg:match("No verified street from home to (-?%d+),(-?%d+),(-?%d+)%.")
     if rkey and rx and ry and rz then
@@ -3431,10 +3431,10 @@ function on_task_done(kind, ok, message)
       end
       saveIdleCfg(cfg)
     end
-    local building, site = msg:match("flat, clear spot nearby for the ([%w_]+) around ([%d,%-]+)")
+    local building, site = msg:match("flat, clear spot nearby for the ([%w_:]+) around ([%d,%-]+)")
     local reason = "no safe footprint"
     if not building then
-      building, site = msg:match("Couldn't reach build site for ([%w_]+) around ([%d,%-]+)")
+      building, site = msg:match("Couldn't reach build site for ([%w_:]+) around ([%d,%-]+)")
       reason = "unreachable"
     end
     if not building and ubKind and msg:find("Couldn't reach", 1, true) then

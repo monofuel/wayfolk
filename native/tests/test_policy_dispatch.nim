@@ -691,6 +691,9 @@ idleTaskActive, idleCurrentChoice = true, "build_building"
 on_task_done("tkBuild", false, "Unfinished large_house at -8,71,-35. Couldn't reach build site for large_house around -46,64,-356.")
 assert(memory.get("rejected_sites").large_house["-46,64,-356"] == "unreachable")
 assert((getIdleCfg().failedUntil.build_building or 0) <= tick + 200)
+idleTaskActive, idleCurrentChoice = true, "build_design"
+on_task_done("tkBuild", false, "Unfinished ascii:workshop at -32,64,-353. Unable to walk the entrance route.")
+assert(getIdleCfg().failedUntil["resume:ascii:workshop/-32,64,-353"] > tick)
 -- Rejected bread craft persists failure feedback and cools craft_item down instead of looping silently.
 local oldItemId = itemId
 itemId = function(name) return name == "bread" and 297 or nil end
