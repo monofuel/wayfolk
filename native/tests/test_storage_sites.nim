@@ -318,8 +318,10 @@ block aisleLanding:
   actor.onGround = true
   actor.y = 67
   doAssert task.stepToChest(tools,actor,input,request)
-  actor.y = 68
-  doAssert not task.stepToChest(tools,actor,input,request) and task.nav.failed
+  actor.y = 66
+  doAssert not task.stepToChest(tools,actor,input,request) and not task.nav.failed
+  doAssert request.get().kind == "path"
+  doAssert parseJson(request.get().payload)["targetY"].getFloat() == 67.0
 
 block blockedTrunk:
   let

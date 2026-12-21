@@ -450,7 +450,9 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
           nav.repathAt = view.tick + 20
         return false
 
-  # Request vanilla pathfinder periodically when farther than 2.5 blocks or blocked.
+  # An exact-floor destination also needs a route when the actor is just below or above it.
+  let wrongFloor = nav.arrivalY > 0 and view.onGround and dVert > max(0.5, arrivalY)
+  # Request vanilla pathfinder periodically when farther than 2.5 blocks or on the wrong floor.
   # Queries.walkingPath is bounded to +-48 horizontally and +-12 vertically, so for long
   # hikes we request a path to an intermediate point 40 blocks along the direction vector.
   if nav.escapeGate.isNone and not nav.waitingPath and outQuery.isNone and
@@ -465,7 +467,7 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       bz = floor(view.z).int
     outQuery = some(BotQueryReq(kind: "navGateScan",
       payload: &"{bx - 7},{by - 1},{bz - 7},{bx + 7},{by + 1},{bz + 7}", radius: 0))
-  elif not nav.waitingPath and dHoriz > 2.5 and
+  elif not nav.waitingPath and (dHoriz > 2.5 or wrongFloor) and
       (nav.waypoints.len == 0 or view.tick >= nav.repathAt or nav.stuckTicks >= 15):
     nav.waitingPath = true
     var reqX = if nav.escapeGate.isSome: nav.escapeGate.get().x.float64 + 0.5 else: nav.targetX
