@@ -270,6 +270,22 @@ block authoredFooting:
     else:
       doAssert t.finished and "Need dry, solid footing" in t.message
 
+block outdoorFixtureApproach:
+  let cells = @[BlueprintCell(item: "cobblestone"), BlueprintCell(dy: 1, item: "oak_fence"),
+    BlueprintCell(dy: 2, item: "torch")]
+  let actor = ActorView(onGround: true, x: 3.5, y: 64, z: 1.5,
+    inventory: @[InvItem(item: "cobblestone", count: 3), InvItem(item: "oak_fence", count: 1)])
+  var t = BotTask(kind: tkBuild, buildingKind: "ascii:lamp_post",
+    buildPhase: bsSurveySite, buildAdditive: true, origin: (1, 64, 1),
+    blueprint: Blueprint(width: 1, height: 3, depth: 1, cells: cells))
+  t.handleBuildReply(actor, "region", "1,63,1,grass_block;1,63,0,grass_block")
+  doAssert not t.finished and t.blueprint.cells == cells
+  t.beginReview()
+  t.reviewReply(actor, "1,64,1,cobblestone;1,65,1,oak_fence;1,66,1,torch;1,64,0,oak_planks")
+  doAssert not t.finished and t.nav.targetX == 1.5 and t.nav.targetZ == 1.5
+  t.stepEntry(actor, input, q)
+  doAssert t.finished and t.ok, t.message
+
 block portalExit:
   var frame: seq[string]
   let portal = netherPortalBlueprint()

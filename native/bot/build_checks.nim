@@ -455,8 +455,12 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   let
     ec = entranceCenter(task.blueprint, task.buildFacing)
     ed = entranceDir(task.buildFacing)
-  task.nav = initNav(float(task.origin.x+ec.dx+ed.dx*2)+0.5,task.origin.y.float,
-    float(task.origin.z+ec.dz+ed.dz*2)+0.5,0.4)
+  if task.buildAdditive and task.blueprint.outdoorFixture():
+    task.nav = initNav(task.origin.x.float + task.blueprint.width.float / 2, task.origin.y.float,
+      task.origin.z.float + task.blueprint.depth.float / 2, 2.5)
+  else:
+    task.nav = initNav(float(task.origin.x+ec.dx+ed.dx*2)+0.5,task.origin.y.float,
+      float(task.origin.z+ec.dz+ed.dz*2)+0.5,0.4)
   task.buildPhase = bsExitBuilding
 
 proc verified(task: var BotTask) =

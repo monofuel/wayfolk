@@ -166,7 +166,8 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
       return
   # #95: Access-first entry landing & stepped ramp outside the doorway BEFORE walls when
   # the building floor (dy=0) sits 1..2 blocks above outside ground.
-  if task.buildPlan.len == 0 and task.buildingKind != "nether_portal" and task.buildingKind != "pasture":
+  if task.buildPlan.len == 0 and task.buildingKind notin ["nether_portal", "pasture"] and
+      not (task.buildAdditive and task.blueprint.outdoorFixture()):
     var ec = entranceCenter(task.blueprint, task.buildFacing)
     if task.buildingKind == "remodel":
       for cell in task.blueprint.cells:

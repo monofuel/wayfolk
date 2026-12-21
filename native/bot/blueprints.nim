@@ -837,6 +837,13 @@ proc entranceCenter*(bp: Blueprint, facing: int): tuple[dx, dz: int] =
   of 3: (0, bp.depth div 2)
   else: (bp.width div 2, 0)
 
+proc outdoorFixture*(bp: Blueprint): bool =
+  ## A compact post or marker has no interior threshold to cross.
+  if min(bp.width, bp.depth) != 1 or max(bp.width, bp.depth) > 3: return false
+  for cell in bp.cells:
+    if cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate"): return false
+  true
+
 proc authoredEntrances*(bp: Blueprint): set[0..3] =
   ## Find entrances in the authored orientation and reject enclosed rooms with no route inside.
   if bp.width < 3 or bp.depth < 3 or bp.height < 3: return

@@ -417,6 +417,13 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsCheckSiteReach:
+    if task.buildAdditive and task.blueprint.outdoorFixture():
+      let o = task.origin
+      let tx = o.x.float + task.blueprint.width.float / 2
+      let tz = o.z.float + task.blueprint.depth.float / 2
+      outQuery = some(BotQueryReq(kind: "path",
+        payload: $(%*{"x": tx, "targetY": o.y, "z": tz, "radius": 2.5})))
+      return
     let
       ec = entranceCenter(task.blueprint, task.buildFacing)
       ed = entranceDir(task.buildFacing)
