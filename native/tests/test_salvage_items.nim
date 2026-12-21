@@ -1,7 +1,7 @@
 ## Do not deposit pre-carried ore or create replacement chests after routine pickups.
 import
-  std/[json,options,tables],
-  bot/[death_recovery,types]
+  std/[json, options, tables],
+  bot/[death_recovery, party, types]
 
 var
   input: ActorInput
@@ -87,3 +87,31 @@ t.salvageItems = @["emerald"]
 query = none(BotQueryReq)
 t.stepSalvageDrops(v, input, query, initTable[string, int32]())
 doAssert parseJson(query.get().payload)["count"].getInt == 2
+
+# Split-module smoke checks: death_recovery & party facades wire start/reply/step cleanly.
+block deathRecoverySplitSmoke:
+  var dt: BotTask
+  let dv = ActorView(x: 0, y: 64, z: 0, tick: 100, health: 20, onGround: true)
+  dt.startDeathRecovery(dv)
+  doAssert dt.kind == tkDeathRecovery and dt.deathPhase == drInspect
+  var dq = none(BotQueryReq)
+  var di = neutralInput(0, 0)
+  dt.stepDeathRecovery(dv, di, dq)
+  doAssert dq.isSome and dq.get().kind == "survival"
+  dt.handleDeathReply(dv, "survival", """{"dimension":"minecraft:overworld","lastDeath":{"x":12,"y":64,"z":-8,"droppedCount":4,"keepInventory":false,"dimension":"minecraft:overworld"}}""")
+  doAssert dt.deathPhase == drWalk and dt.deathPos == (12, 64, -8)
+
+block partySplitSmoke:
+  var pt: BotTask
+  let pv = ActorView(x: 0, y: 64, z: 0, tick: 200, health: 20, onGround: true,
+    inventory: @[InvItem(item: "iron_sword", count: 1, slot: 0)],
+    players: @[PlayerInfo(id: 7, name: "Monofuel", x: 10, y: 64, z: 0)])
+  pt.startParty(pv, "Monofuel", role = "bodyguard", goal = "adventure")
+  doAssert pt.kind == tkParty and pt.partyRole == "vanguard" and pt.partyGoal == "explore"
+  doAssert findLeader(pv, "Monofuel").isSome
+  var pq = none(BotQueryReq)
+  var pi = neutralInput(0, 0)
+  pt.stepParty(pv, pi, pq)
+  doAssert pq.isSome and pq.get().kind == "survival"
+  pt.handlePartyReply(pv, "survival", """{"health":20,"food":20,"difficulty":"easy","hostiles":[]}""")
+  doAssert pt.partyPhase == ptFollowLeader

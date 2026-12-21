@@ -1,0 +1,253 @@
+## Regression tests for #129-#134 underground stranding tracking, LLM recovery escalation, halt/alert, and safe escape clearance.
+
+import
+  std/[os],
+  ../lua53
+
+const HarnessLua = """
+local recorded = {}
+local function rec(name, ...)
+  recorded[#recorded + 1] = { fn = name, args = { ... } }
+end
+
+tick = 100
+me = {
+  name = "Racha", x = 0, y = 64, z = 0, health = 20, onGround = true,
+  hasShieldOffhand = true, shieldBlocking = false, threatPresent = false,
+  threatCreeper = false, threatCreeperSwelling = false, threatRanged = false,
+  threatCount = 0, canSleepNow = false, nonOverworld = false, nearStructure = false,
+  inFire = false, inWater = false, headInWater = false, inLava = false, nearLava = false,
+  inPit = false, hasValuableDrop = false, dropCount = 0
+}
+players = {}
+inventory = {}
+blocks = {
+  name = function() return "air" end,
+  world_solid = function() return false end,
+  world_name = function(x, y, z) return y <= -9 and "deepslate" or "air" end
+}
+
+local memStore = {}
+memory = {
+  get = function(k) return memStore[k] end,
+  set = function(k, v) memStore[k] = v end,
+  append = function(k, v)
+    memStore[k] = memStore[k] or {}
+    memStore[k][#memStore[k] + 1] = v
+  end
+}
+
+chat = { say = function(msg) rec("chat.say", msg) end, reply = function(to, msg) rec("chat.reply", to, msg) end }
+say = function(msg) rec("say", msg) end
+reply = function(...) rec("reply", ...) end
+whisper = function(to, msg) rec("whisper", to, msg) end
+world = { query = function(kind, payload, radius) rec("world.query", kind, payload, radius); return 1 end }
+query = { survival = function() end, eatFood = function() end }
+ownership = { authority = function() return "owner" end, owner = function() return "Monofuel" end, change = function() return true, "" end }
+agentPending = function() return false end
+log = function() end
+
+bot = {
+  task = function() return { active = false, kind = "tkNone", status = "idle", ok = false, suspended = false } end,
+  jobs = function() return {} end,
+  queued = function() return {} end,
+  queue = function(payload, label) rec("queue", payload, label) end,
+  count = function(name)
+    if name == "cobbled_deepslate" then return 201 end
+    if name == "iron_pickaxe" then return 4 end
+    if name == "torch" then return 60 end
+    if name == "bread" then return 8 end
+    return 0
+  end,
+  goto_pos = function(...) rec("goto_pos", ...) end,
+  stop = function() rec("stop") end,
+  sleep_bed = function() rec("sleep_bed") end,
+  escape_underground = function() rec("escape_underground") end,
+  extinguish = function() rec("extinguish") end,
+  mine_resource = function() error("unexpected mining") end,
+  escape_pit = function() error("unexpected pit excavation") end
+}
+
+_TEST_RECORDED = recorded
+_TEST_CLEAR = function()
+  for i = #recorded, 1, -1 do recorded[i] = nil end
+end
+"""
+
+const VerifyLua = """
+local function assertLastCall(expectedFn, checkArgs)
+  local found = nil
+  for i = #_TEST_RECORDED, 1, -1 do
+    if _TEST_RECORDED[i].fn == expectedFn then
+      found = _TEST_RECORDED[i]
+      break
+    end
+  end
+  assert(found ~= nil, "expected bot." .. expectedFn .. " to be called")
+  if checkArgs then checkArgs(found.args) end
+end
+
+-- A. Softmax replay: (-18, 1, -327), mineSteps (-18, 6, -321) at d^2=61 >= 36, mineSign (-19, 56, -327).
+--    Must immediately dispatch escape_underground instead of blind goto_pos(mineSign)!
+me.x, me.y, me.z = -17.7, 1.0, -326.9
+memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 } })
+memory.set("basePlan", { mineSign = { -19, 56, -327 }, mineSteps = { { -19, 56, -327 }, { -18, 6, -321 } } })
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assertLastCall("escape_underground")
+on_task_done("tkUndergroundEscape", true, "Climbed mine route to surface (-19,64,-327)")
+me.y = 64.0
+tick = tick + 10
+update()
+assert(memory.get("stranding") == nil, "#129 stranding must stay clean after Softmax escape")
+
+-- B. Snowhaven replay: (-159, -8, 13), overhead mineSteps (-160, -3, 11), night sleep-return loop,
+--    persistent failure tracking across restart, bounded LLM recovery independent of idle.enabled,
+--    strict string->string offered-action schema, zero fallthrough, timeout, halt + single alert,
+--    emergency safety active while halted, and clearance ONLY on verified safe escape!
+memory.set("stranding", nil)
+memory.set("assistance_alert", nil)
+me.x, me.y, me.z = -159.3, -8.0, 12.6
+memory.set("idle", { enabled = true, home = { x = -3, y = 71, z = 6 } })
+memory.set("basePlan", { mineSign = { -38, 69, 10 }, mineSteps = { { -38, 69, 10 }, { -160, -3, 11 } } })
+
+-- Nighttime survival query while underground must NEVER launch blind goto_pos(home) or sleep_bed!
+_TEST_CLEAR()
+tick = tick + 500
+on_query(1, { canSleepNow = true, isSleeping = false, health = 20, food = 20 })
+for _, e in ipairs(_TEST_RECORDED) do
+  assert(e.fn ~= "goto_pos" and e.fn ~= "sleep_bed", "#133 sleep-return must not loop underground")
+end
+
+-- First two surveyed escape failures persist in memory.get("stranding").
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assertLastCall("escape_underground")
+on_task_done("tkUndergroundEscape", false, "Could not place escape step.")
+local st1 = memory.get("stranding")
+assert(type(st1) == "table" and st1.active and st1.totalFailures == 1 and st1.escapeAttempts == 1, "#129 failure 1 persisted")
+
+for _ = 1, 8 do
+  tick = tick + 1200
+  on_query(1, { canSleepNow = true, isSleeping = false, health = 20, food = 20 })
+end
+local afterNight = memory.get("stranding")
+assert(afterNight.totalFailures == 1 and not afterNight.halted, "deferred sleep must not consume recovery attempts")
+
+-- Simulate server restart (tick resets below savedTick) AND disable idle chores (idle.enabled = false)!
+tick = 200
+memory.set("idle", { enabled = false, home = { x = -3, y = 71, z = 6 } })
+_TEST_CLEAR()
+update()
+assertLastCall("escape_underground")
+on_task_done("tkUndergroundEscape", false, "No safe escape path.")
+local st2 = memory.get("stranding")
+assert(st2.totalFailures == 2 and st2.escapeAttempts == 2, "#129 failure count must survive restart")
+
+-- Now escalate to LLM recovery (#130) EVEN THOUGH idle.enabled == false!
+local recCalls = 0
+local capturedKey, capturedCtx, capturedOffered
+pilotGoal = function(key, goal, context, offered, actor)
+  recCalls = recCalls + 1
+  capturedKey, capturedCtx, capturedOffered = key, context, offered
+  assert(key:sub(1, 15) == "agent:recovery:", "#130 key must start with agent:recovery:")
+  assert(actor == "", "#130 actor must be empty")
+  local nOffers = 0
+  for k, v in pairs(offered) do
+    assert(type(k) == "string" and type(v) == "string" and #v > 0, "#130 offered map must be string->string")
+    nOffers = nOffers + 1
+  end
+  assert(nOffers >= 4 and offered.escape_underground and offered.request_help, "#130 expected core recovery actions")
+  assert(context:find("-160, -8, 12", 1, true), "#130 context must include coordinates: " .. context)
+  assert(context:find("-160, -3, 11", 1, true), "#130 context must include nearest mineSteps")
+  assert(context:find("scaffold_blocks=", 1, true), "#130 context must include carried supplies")
+  return true
+end
+
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assert(recCalls == 1, "#130 must escalate to LLM recovery independent of idle.enabled")
+for _, e in ipairs(_TEST_RECORDED) do
+  assert(e.fn ~= "goto_pos" and e.fn ~= "escape_underground", "#130 must return immediately with zero fallthrough")
+end
+
+-- While llmPendingKey is active, subsequent update() and nighttime on_query() MUST NOT fall through!
+_TEST_CLEAR()
+tick = tick + 200
+update()
+on_query(2, { canSleepNow = true, isSleeping = false, health = 20, food = 20 })
+assert(#_TEST_RECORDED == 0, "#130 pending LLM recovery must block fallthrough and sleep-return")
+
+-- Timeout after 600 ticks clears llmPendingKey and records timeout failure.
+tick = tick + 650
+update()
+assert(recCalls == 2, "#130 timed-out LLM recovery retries cleanly within bounded budget")
+
+-- Valid LLM recovery choice dispatches safely; repeating identical advice is rejected!
+_TEST_CLEAR()
+on_goal(capturedKey, "walk_to", { x = -160, y = -8, z = 13 })
+assertLastCall("goto_pos", function(a) assert(a[1] == -159.5 and a[2] == -8 and a[3] == 13.5) end)
+on_task_done("tkGoto", false, "blocked")
+
+-- 3rd (final) LLM escalation: verify repeated identical advice is rejected before halting!
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assert(recCalls == 3, "#130 3rd bounded LLM escalation")
+local alertSays = 0
+local oldSay2 = say
+players = { { id = 7, name = "Monofuel", x = 0, y = 71, z = 0 } }
+say = function(msg)
+  if tostring(msg):find("Stranded underground", 1, true) then alertSays = alertSays + 1 end
+end
+on_goal(capturedKey, "walk_to", { x = -160, y = -8, z = 13 })
+assert(#_TEST_RECORDED == 0, "#130 repeated identical failed LLM advice must be rejected")
+assert(alertSays == 1, "#133 must emit exactly ONE assistance alert on budget exhaustion")
+local stHalt = memory.get("stranding")
+local alertDoc = memory.get("assistance_alert")
+assert(stHalt and stHalt.halted and stHalt.alertSent and alertDoc and alertDoc.active, "#133 halt & alert persisted")
+
+-- Halted bot stops ALL futile loops across restarts & nights, never re-emits alert,
+-- yet keeps emergency safety (onFire -> extinguish) and human commands active!
+players = {}
+tick = 50
+_TEST_CLEAR()
+update()
+on_query(3, { canSleepNow = true, isSleeping = false, health = 20, food = 20 })
+assert(#_TEST_RECORDED == 0 and alertSays == 1, "#133 halted bot must stop futile loops and never spam alert")
+on_query(4, { onFire = true, fireResistant = false, health = 18, food = 20 })
+assertLastCall("extinguish")
+say = oldSay2
+
+-- Partial climb (still underground at Y=-4) MUST NOT clear stranding/alert!
+me.y = -4.0
+tick = tick + 200
+update()
+assert(memory.get("stranding") ~= nil and memory.get("assistance_alert") ~= nil, "#129/#133 partial climb must not clear")
+
+-- Verified safe escape (grounded at surface Y=71) clears BOTH stranding and assistance_alert!
+me.x, me.y, me.z, me.onGround = -3.0, 71.0, 6.0, true
+tick = tick + 200
+update()
+assert(memory.get("stranding") == nil and memory.get("assistance_alert") == nil, "#129/#133 verified safe escape must clear all stranding state")
+pilotGoal = nil
+"""
+
+proc main() =
+  var L = newstate()
+  doAssert L != nil
+  defer: L.close()
+  L.openlibs()
+  let harnessErr = L.load(HarnessLua, "harness")
+  doAssert harnessErr == "", "harness failed: " & harnessErr
+  let policyPath = currentSourcePath().parentDir().parentDir() / "lua" / "policy.lua"
+  let policyErr = L.load(readFile(policyPath), "policy.lua")
+  doAssert policyErr == "", "policy.lua load failed: " & policyErr
+  let verifyErr = L.load(VerifyLua, "verify_stranding")
+  doAssert verifyErr == "", "stranding recovery verify failed: " & verifyErr
+  echo "PASS stranding_recovery (#129-#134 Softmax & Snowhaven underground replays)"
+
+main()
