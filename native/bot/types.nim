@@ -289,7 +289,7 @@ type
     tidyDark*, tidyUnresolved*: int
     # Base upkeep (#8)
     upkeepPhase*: UpkeepPhase
-    cropShelves*: seq[ChestInfo]
+    cropShelves*, upkeepDropoffShelves*: seq[ChestInfo]
     upkeepCropExpansion*: bool
     upkeepLabel*, labelFacing*: string
     labelOnly*: bool

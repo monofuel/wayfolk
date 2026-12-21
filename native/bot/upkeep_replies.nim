@@ -1,7 +1,7 @@
 ## Apply asynchronous host replies to the base-upkeep state machine.
 
 import
-  std/[json, options, strformat, strutils, tables],
+  std/[json, options, sequtils, strformat, strutils, tables],
   ./[crop_storage, nav, provisions, safety, storage_sites, types, upkeep_gear, upkeep_plan]
 
 proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string) =
@@ -48,6 +48,10 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       task.targetChest = some(task.targetPos)
       task.upkeepPhase = ukScanExpand
     else:
+      for row in markedRows:
+        if row.labels.len == 1 and not row.isDropoffChest and not row.isVaultChest and
+            row.pos notin task.skippedTrees and not task.chests.anyIt(it.pos == row.pos):
+          task.upkeepDropoffShelves.add row
       task.upkeepPhase = ukScanOpenDoors
 
   of ukScanOpenDoors:
@@ -159,6 +163,10 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
         let dp = task.upkeepSortDest.get()
         task.cropShelves.recordCropDeposit(dp, task.upkeepSortItem, moved)
         for c in task.chests.mitems:
+          if c.pos == dp:
+            c.recordDeposit(task.upkeepSortItem, moved)
+            break
+        for c in task.upkeepDropoffShelves.mitems:
           if c.pos == dp:
             c.recordDeposit(task.upkeepSortItem, moved)
             break

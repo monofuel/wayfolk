@@ -1,7 +1,7 @@
 ## Choose the next base-upkeep action from the current observations and inventory.
 
 import
-  std/[json, options, strformat, strutils, tables],
+  std/[json, options, sequtils, strformat, strutils, tables],
   ./[crop_storage, nav, provisions, storage_sites, types, upkeep_gear]
 
 const
@@ -49,9 +49,12 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
     if not isDropoffChest(task.chests[i]) or task.chests[i].pos in task.skippedTrees: continue
     for item, avail in task.chests[i].items:
       if avail <= 0: continue
-      let dest = findSortDestination(task.chests, task.chests[i].pos, item, task.skippedTrees)
-      if dest.isNone: continue
       let srcPos = task.chests[i].pos
+      var dest = findSortDestination(task.chests, srcPos, item, task.skippedTrees)
+      if dest.isNone and not item.isValuableItem:
+        let matching = task.upkeepDropoffShelves.filterIt(it.matchRank(item) > 0)
+        dest = findSortDestination(matching, srcPos, item, task.skippedTrees)
+      if dest.isNone: continue
       let take = min(64, avail)
       task.targetChest = some(srcPos)
       task.upkeepSortDest = dest

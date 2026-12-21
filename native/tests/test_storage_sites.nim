@@ -145,11 +145,19 @@ block inaccessible:
   b.del((-1,65,0))
   b[(-1,65,1)] = "chest"
   task.chests.add ChestInfo(pos:(3,65,2),labels: @["Wood"])
+  task.chests.add ChestInfo(pos:(4,65,2),labels: @["Misc"],slots:27,occupied:8)
   task.chests.add ChestInfo(pos:(-1,65,1))
   for k,name in b: rows.add &"{k.x},{k.y},{k.z},{name}"
   task.handleUpkeepReply(view,"region",rows.join(";"))
   doAssert task.upkeepPhase == ukScanOpenDoors and task.chests.len == 2
   doAssert task.chests[0].pos == (1,65,2) and task.chests[1].pos == (-1,65,2)
+
+  var sorting = task
+  sorting.chests[1].items["snowball"] = 62
+  sorting.handleUpkeepReply(view,"findDarkSpots","{}")
+  sorting.handleUpkeepReply(view,"survival","{}")
+  doAssert sorting.upkeepPhase == ukWalkDropoff and sorting.upkeepSortDest == some((4,65,2))
+  doAssert sorting.upkeepSortCount == 62 and sorting.chests.len == 2
 
   var routine: BotTask
   routine.startBaseUpkeep(view)

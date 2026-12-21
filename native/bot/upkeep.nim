@@ -126,6 +126,9 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     for c in task.chests:
       if some(c.pos) == task.upkeepSortDest:
         task.upkeepSortCount = min(task.upkeepSortCount,c.transferSpace(task.upkeepSortItem))
+    for c in task.upkeepDropoffShelves:
+      if some(c.pos) == task.upkeepSortDest:
+        task.upkeepSortCount = min(task.upkeepSortCount,c.transferSpace(task.upkeepSortItem))
     let req = %*{"action": "transfer", "direction": "withdraw",
       "x": p.x, "y": p.y, "z": p.z,
       "item": "minecraft:" & task.upkeepSortItem, "count": task.upkeepSortCount}
