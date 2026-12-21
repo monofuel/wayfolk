@@ -2296,7 +2296,13 @@ function on_task_done(kind, ok, message)
   if type(vrMod.recordTaskAdventure) == "function" then
     vrMod.recordTaskAdventure(kind, ok, message, idleCurrentChoice, getIdleCfg().home, lastCombatKillTick)
   end
-  if kind == "tkTendCrops" and (not ok) and type(message) == "string" and (
+  if kind == "tkTendCrops" and ok and not idleTaskActive and
+      not (type(message) == "string" and message:find("No marked crop bed", 1, true)) then
+    -- A completed background harvest respects the tend_crops cooldown cleanly (#128 Phase 6).
+    local cfg = getIdleCfg()
+    cfg.lastRun.tend_crops = tick
+    saveIdleCfg(cfg)
+  elseif kind == "tkTendCrops" and (not ok) and type(message) == "string" and (
       message:find("Could not safely replant", 1, true) or message:find("Out of ", 1, true)) then
     local cfg = getIdleCfg()
     cfg.failedUntil.tend_crops = math.max(cfg.failedUntil.tend_crops or 0, tick + 1200)
@@ -3180,25 +3186,6 @@ function update()
       if (idleTriggerNow or tick - idleLastActivityTick >= waitTicks) and freeForIdle() then
         idleTriggerNow = false
         idleLastActivityTick = tick
-        local bed = (memory.get("basePlan") or {}).farmBed
-        if bed and not closeThreatIdle and not me.canSleepNow and
-            tick >= (cfg.failedUntil.tend_crops or 0) and tick - (cfg.lastRun.tend_crops or -6000) >= 6000 then
-          dispatchIdleChoice("tend_crops")
-          return
-        end
-        local h = cfg.home
-        local lastGate, lastYard = cfg.lastRun.gate_audit or -3600, cfg.lastRun.yard_obstructions or -3600
-        if not humanNearby and not closeThreatIdle and h and h.x and h.y and h.z and
-            math.abs(h.y-me.y) < 4 and (h.x-me.x)^2 + (h.z-me.z)^2 <= 32^2 and
-            tick - botSpawnTick >= 6000 and
-            tick - math.max(lastGate, lastYard) >= 2000 then
-          local gates = lastGate <= lastYard
-          local audit = gates and "gate_audit" or "yard_obstructions"
-          recordIdleChoice(audit)
-          idleTaskActive, idleCurrentChoice = true, audit
-          bot.tidy_base(gates and 12 or 14, gates and "gates" or "yard")
-          return
-        end
         idleStockQueryTick = tick
         idleStockQueryId = query.craftIngredients()
       end

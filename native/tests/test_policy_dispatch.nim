@@ -874,6 +874,42 @@ do
     pilotGoal, bot.base_upkeep, inventory = oldPilot2, oldUpkeep, oldInv
   end
 end
+  -- Phase 6 (#128): free idle ticks go straight to the LLM stock query; no pre-LLM
+  -- tend_crops/tidy_base hijacks, and completed background harvests stamp the cooldown.
+  do
+    local oldQ, oldTend, oldTidy, oldPending, oldLook = query, bot.tend_crops, bot.tidy_base, pending, lookAt
+    local craftCalls, tendCalls, tidyCalls = 0, 0, 0
+    lookAt = function() end
+    query = { survival = function() return 1 end, craftIngredients = function() craftCalls = craftCalls + 1; return 9999 end }
+    bot.tend_crops = function() tendCalls = tendCalls + 1 end
+    bot.tidy_base = function() tidyCalls = tidyCalls + 1 end
+    pending = {}
+    memory.set("basePlan", { farmBed = { x = 0, y = 70, z = 0 } })
+    memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 64, z = 0 } })
+    me.x, me.y, me.z = 0, 64, 0
+    idleTaskActive, idleCurrentChoice = false, nil
+    idleDecisionKey, idleDecisionSentTick = nil, nil
+    idleStockQueryId, idleStockQueryTick = nil, nil
+    idleTableQuery = nil
+    idleLastHumanChatTick = tick - 5000
+    idleLastActivityTick = tick - 5000
+    update() -- seed botSpawnTick on first pass
+    tick = tick + 6000
+    idleStockQueryId, idleStockQueryTick = nil, nil
+    idleLastActivityTick = tick - 5000
+    idleLastHumanChatTick = tick - 5000
+    _TEST_CLEAR()
+    update()
+    assert(craftCalls >= 1, "free idle tick must reach the LLM via query.craftIngredients")
+    assert(tendCalls == 0 and tidyCalls == 0, "idle must not hijack into tend_crops or tidy_base")
+    -- Completed background tkTendCrops stamps the tend_crops cooldown cleanly.
+    idleTaskActive = false
+    on_task_done("tkTendCrops", true, "Tended the crops.")
+    assert(getIdleCfg().lastRun.tend_crops == tick, "background harvest must stamp lastRun.tend_crops")
+    query, bot.tend_crops, bot.tidy_base, pending, lookAt = oldQ, oldTend, oldTidy, oldPending, oldLook
+    memory.set("basePlan", nil)
+    memory.set("idle", nil)
+  end
 memory.set("idle",nil)
 _TEST_CLEAR()
 pending = playerTurns
