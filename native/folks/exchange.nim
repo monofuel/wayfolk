@@ -498,7 +498,6 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
     for call in toolCalls:
-      let isGameAction = call.name == "game_action" or (idle and call.name == "build_design")
       let wire = ConversationItem(`type`: "function_call", name: some(call.name),
         call_id: some(call.callId), arguments: some(call.arguments))
       body.input.get().add wire
@@ -506,6 +505,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     var allGameActions = toolCalls.len > 0
     var allActionsOk = true
     for call in toolCalls:
+      let isGameAction = call.name == "game_action" or (idle and call.name == "build_design")
       inc calls
       let toolStarted=getMonoTime().ticks
       var observation: ReadOutcome

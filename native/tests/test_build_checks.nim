@@ -334,6 +334,17 @@ block authoredOpeningNextToPortal:
   t.stepEntry(actor, input, q)
   doAssert t.finished and t.ok, t.message
 
+block alternateAuthoredEntrance:
+  let design = parseAsciiBlueprint("workshop", {'C': "cobblestone"}.toTable,
+    @["CCC\nCCC\nCCC", "C.C\nC.C\nC.C", "C.C\nC.C\nC.C", "CCC\nCCC\nCCC"])
+  doAssert design.ok
+  var t = BotTask(kind: tkBuild, buildingKind: design.bp.name, buildAdditive: true,
+    origin: (-15,71,25), blueprint: design.bp)
+  for z in [23,24,28,29]: t.siteBlocks[(-14,70,z)] = "grass_block"
+  doAssert t.tryOpenApproach() and t.nav.targetZ == 23.5
+  doAssert t.tryOpenApproach() and t.nav.targetZ == 29.5
+  doAssert not t.tryOpenApproach()
+
 block portalExit:
   var frame: seq[string]
   let portal = netherPortalBlueprint()

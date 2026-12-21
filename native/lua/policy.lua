@@ -3775,8 +3775,8 @@ function on_task_done(kind, ok, message)
       failed[building][site] = reason
       memory.set("rejected_sites", failed)
     end
-    if rkey and msg:find("Unable to walk the entrance route", 1, true) then
-      recordBlockedBuildSite(cfg, ux, uy, uz, "entrance walk failed")
+    if rkey and isSiteBlockReason(msg) then
+      recordBlockedBuildSite(cfg, ux, uy, uz, reason or msg)
     elseif (not shortDesign) and isSiteBlockReason(msg) then
       local sx, sy, sz = msg:match("around (-?%d+),(-?%d+),(-?%d+)")
       if not sx then sx, sy, sz = msg:match("at (-?%d+), ?(-?%d+), ?(-?%d+)") end

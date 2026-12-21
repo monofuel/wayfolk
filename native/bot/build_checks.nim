@@ -353,6 +353,22 @@ proc openAuthoredApproach*(task: BotTask, faces: set[0..3]):
       previousY = foot.get().y
       if step == 2: return some((facing, foot.get()))
 
+proc tryOpenApproach*(task: var BotTask): bool =
+  ## An open pavilion or workshop can have a dry approach on more than one side.
+  var faces = task.openAuthoredFaces()
+  for side in 0..3:
+    if (task.entryLeg and (1 shl side)) != 0: faces.excl side
+  let approach = task.openAuthoredApproach(faces)
+  if approach.isNone: return false
+  let (facing, feet) = approach.get()
+  task.entryLeg = task.entryLeg or (1 shl facing)
+  task.buildFacing = facing
+  task.nav = initNav(feet.x.float + 0.5, feet.y.float, feet.z.float + 0.5, 0.45)
+  task.nav.arrivalY = 1.05
+  task.buildPhase = bsExitBuilding
+  task.status = &"checking open entrance from {feet}"
+  true
+
 proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   ## Repair only genuinely missing cells. An unexpected solid is never a license to mine.
   if reply.startsWith("error:"):
@@ -500,14 +516,9 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
     return
   let faces = task.openAuthoredFaces()
   if faces != {}:
-    let approach = task.openAuthoredApproach(faces)
-    if approach.isNone:
+    task.entryLeg = 0
+    if not task.tryOpenApproach():
       task.stopBuild("No dry, clear approach to an authored entrance.")
-      return
-    let (facing, feet) = approach.get()
-    task.buildFacing = facing
-    task.nav = initNav(feet.x.float + 0.5, feet.y.float, feet.z.float + 0.5, 0.45)
-    task.buildPhase = bsExitBuilding
     return
   if task.buildingKind == "nether_portal":
     # Check the opening above the two rotated sill blocks, including resumed builds.
@@ -618,7 +629,8 @@ proc stepEntry*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif leg == 1: task.walkLeg(2)
     else: task.buildPhase = bsCloseEntry
   elif task.nav.failed:
-    task.stopBuild("Unable to walk the entrance route. " & task.nav.failReason)
+    if hasDoor or pier or not task.tryOpenApproach():
+      task.stopBuild("Unable to walk the entrance route. " & task.nav.failReason)
 
 proc entryQuery*(task: BotTask): BotQueryReq =
   ## Close the door from outside and read back both halves and the indoor light.
