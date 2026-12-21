@@ -136,6 +136,18 @@ proc farmNav*(p: BlockPos, radius: float64): NavState =
   result = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, radius)
   result.allowSurveyedDrop = true
 
+proc canReachPlantingCell*(view: ActorView, p: BlockPos): bool =
+  ## Stay on the bed's level and within working distance of the planting face.
+  abs(view.y - p.y.float64) <= 1.25 and
+    dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5,
+      p.y.float64 + 0.2, p.z.float64 + 0.5) <= 3.8
+
+proc plantingNav*(p: BlockPos, markedBed: bool): NavState =
+  ## Navigate to reachable footing beside one crop cell.
+  result = farmNav(p, 1.7)
+  result.allowSurveyedDrop = markedBed
+  result.arrivalY = 1.25
+
 proc enclosedWheatGap*(blocks: Table[BlockPos,string], p: BlockPos): bool =
   ## Four wheat plants around a tilled hole identify a missing plant on a marked bed.
   let (x,y,z) = p

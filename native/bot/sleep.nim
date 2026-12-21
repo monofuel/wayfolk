@@ -43,12 +43,7 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.sleepPhase = slWaitMorning
         task.status = "sleeping until morning"
         return
-      # If attackable hostiles are very close, clear them before trying to sleep.
-      if doc{"hostiles"} != nil and doc["hostiles"].kind == JArray:
-        for row in doc["hostiles"]:
-          if row{"attackable"}.getBool(false) and row{"distance"}.getFloat(99.0) <= 9.5:
-            finishSleep(task, false, "Can't sleep yet—there are hostile mobs too close to the bed.")
-            return
+      # Only vanilla's check at the actual bed determines whether rest is blocked.
       task.sleepPhase = slFindBed
       task.status = "looking for a nearby bed"
     except CatchableError:
@@ -119,8 +114,11 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.sleepWaitTicks = 0
         task.sleepPhase = slWaitMorning
         task.status = "sleeping through the night"
-      elif doc{"monstersNearby"}.getBool(false) or doc{"canSleepNow"}.getBool(false):
-        finishSleep(task, false, "Could not rest right now—monsters are within 8 blocks of the bed.")
+      elif doc{"monstersNearby"}.getBool(false):
+        task.sleepBlocked = true
+        finishSleep(task, false, "Nearby monsters kept the bed unsafe for sleeping.")
+      elif doc{"canSleepNow"}.getBool(false):
+        finishSleep(task, false, "The bed could not be used to sleep right now.")
       elif doc{"hasBedSpawn"}.getBool(false):
         finishSleep(task, true, "Set my respawn point at the bed (it's daytime, so I'll wait until dusk to sleep).")
       else:

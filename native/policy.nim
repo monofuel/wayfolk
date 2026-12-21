@@ -6,8 +6,8 @@ import
   agent_reply, bridge, chattools, game_actions, lua53, lua_values, memories,
   ownership, policy_state,
   bot/[lua_api, mining, runner, task_resume, types],
-  policy/[actor_actions, actors, conversation_api, game_view, logging, lua_memory, memory_store, mine_memory,
-    observation_dispatch, query_answer_lua, visual_dispatch, world_queries]
+  policy/[actor_actions, actor_safety, actors, conversation_api, game_view, logging, lua_memory, memory_store, mine_memory,
+    observation_dispatch, query_answer_lua, query_answers, visual_dispatch, world_queries]
 from folks import nil
 
 export QueryReq, name, devInspect, devInspectCancel, devInspectResult, devSignals, generation, heard, heardPrivate,
@@ -641,78 +641,13 @@ proc prepare(L: PState, fn: string): bool =
     return false
   true
 
-proc suspendCurrentTask(folk: Folk, reason: string) =
-  ## Save the active non-combat task cleanly so combat, fire escape, or salvage can interrupt and resume it.
-  if folk.task.kind == tkNone or folk.task.finished or folk.hasSuspendedTask:
-    return
-  folk.suspendedTask = folk.task
-  folk.suspendedTask.waitingQueryId = 0
-  folk.suspendedTask.waitingQueryKind = ""
-  folk.suspendedTask.nav.waitingPath = false
-  folk.hasSuspendedTask = true
-  folk.suspendedAtTick = tickNow
-  log(folk.name & ": suspending " & $folk.suspendedTask.kind & " " & reason)
-
 proc runFolk(folk: Folk, playerCount: int) =
   ## Step the actor's Nim task engine and thin Lua reflexive policy for one tick.
   let L = folk.L
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name, folk.entityId, blockNames, itemNames, playerNames)
-  let liveFolkCount = clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks)
-  let myPartyLeader =
-    if folk.task.kind == tkParty: folk.task.partyLeader
-    elif folk.hasSuspendedTask and folk.suspendedTask.kind == tkParty: folk.suspendedTask.partyLeader
-    else: ""
-  for fi in 0 ..< liveFolkCount:
-    let fSlot = folkSlot(fi)
-    let fId = world.read[:int32](fSlot + FolkEntityId)
-    if fId == folk.entityId: continue
-    for other in folkByName.values:
-      if other.entityId == fId:
-        let otherPartyLeader =
-          if other.task.kind == tkParty: other.task.partyLeader
-          elif other.hasSuspendedTask and other.suspendedTask.kind == tkParty: other.suspendedTask.partyLeader
-          else: ""
-        let sameParty = myPartyLeader != "" and otherPartyLeader.cmpIgnoreCase(myPartyLeader) == 0
-        folk.lastView.companions.add PlayerInfo(
-          id: fId,
-          name: other.name,
-          x: world.read[:float64](fSlot + FolkPosX),
-          y: world.read[:float64](fSlot + FolkPosY),
-          z: world.read[:float64](fSlot + FolkPosZ),
-          inSameParty: sameParty
-        )
-        break
+  folk.fillSafetyView(playerCount)
   folk.observeBase()
-  # Never use old plant positions after another player could have edited them.
-  if playerCount > 0 or folk.lastView.nonOverworld:
-    folk.watchedWheat.setLen(0)
-    folk.task.priorWheat.setLen(0)
-    folk.suspendedTask.priorWheat.setLen(0)
-  let tookDamageNow = folk.lastView.health < folk.lastHealth and folk.lastHealth > 0
-  # Fast 20 Hz fire/lava reflex: suspend current task cleanly to flee lava/fire and extinguish.
-  if folk.task.kind notin [tkExtinguish, tkCombat, tkDeathRecovery, tkNetherScout, tkVisitNether] and
-      not folk.memory{"__remote"}.getBool():
-    let v = folk.lastView
-    if v.inLava or v.inFire:
-      suspendCurrentTask(folk, "to escape fire/lava")
-      startExtinguish(folk.task, v)
-  # Fast 20 Hz hostile-mob reflex: interrupt any active task cleanly (saving it to resume after combat)
-  # when a creeper approaches/swells or any attackable hostile closes in.
-  if folk.task.kind notin [tkCombat, tkDeathRecovery, tkHuntMobs, tkExtinguish] and not folk.memory{"__remote"}.getBool():
-    let v = folk.lastView
-    let cooled = tickNow - folk.lastCombatEndTick >= 20
-    let creeperUrgent =
-      (v.threatCreeperSwelling and v.threatDist <= 12.0'f32) or
-      (v.threatCreeper and v.threatDist <= 10.0'f32 and cooled)
-    let urgentThreat =
-      if folk.task.kind == tkParty: creeperUrgent
-      else:
-        creeperUrgent or
-        (v.threatPresent and v.threatDist <= (if folk.task.kind == tkSailBoat: 10.0'f32 else: 6.5'f32) and cooled) or
-        (tookDamageNow and v.threatPresent and v.threatDist <= 14.0'f32)
-    if urgentThreat:
-      suspendCurrentTask(folk, "to handle hostile threat")
-      startCombat(folk.task, v)
+  folk.stepSafety()
   if folk.pendingResume:
     folk.pendingResume = false
     if folk.task.kind == tkNone:
@@ -833,8 +768,8 @@ proc runFolk(folk: Folk, playerCount: int) =
     if doneOk and folk.task.kind == tkBuild and not folk.lastView.nonOverworld:
       folk.saveBuildingFootprint(folk.task.buildingKind, folk.task.origin,
         folk.task.blueprint.width, folk.task.blueprint.depth)
-    if folk.task.kind == tkCombat:
-      folk.lastCombatEndTick = tickNow
+    let retryBed = folk.task.kind == tkCombat and folk.combatEnded()
+    if folk.task.kind == tkSleep: folk.sleepEnded()
     if folk.task.kind in [tkCombat, tkExtinguish, tkSalvageDrops] and folk.hasSuspendedTask:
       let wasExtinguish = folk.task.kind == tkExtinguish
       let elapsed = max(0'i64, tickNow - folk.suspendedAtTick)
@@ -855,6 +790,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         discard folk.callGlobal("on_task_done", 3)
       elif doneMsg != "" and not folk.memory{"__remote"}.getBool():
         folks.say(folk.name, doneMsg, doneRecip)
+      if retryBed and folk.task.kind == tkNone: startSleep(folk.task, folk.lastView)
 
   for e in events:
     case e.kind
@@ -895,6 +831,8 @@ proc runFolk(folk: Folk, playerCount: int) =
       folk.agentEvidence.entries.setLen(0)
       folk.agentChats.del(e.key)
     of ekQuery:
+      if e.queryResult.kind == wrLegacy and folk.readThreatReply(e.queryId, e.queryResult.legacy):
+        continue
       if L.prepare("on_query"):
         L.pushinteger(e.queryId)
         L.pushWorldReply(e.queryResult)

@@ -221,6 +221,22 @@ block failedLowerCourse:
   t.survey(Door,"")
   doAssert t.finished and not t.ok and "cobblestone" in t.message
 
+block exactPlacementAndResumedFooting:
+  let support = BlueprintCell(dx: 1, dy: -1, item: "dirt")
+  doAssert support.matchesBuildCell("grass_block")
+  doAssert not BlueprintCell(item: "dirt").matchesBuildCell("grass_block")
+  doAssert not BlueprintCell(item: "cobblestone").matchesBuildCell("air")
+  let scaffolds = BotTask(origin: (1, 2, 3), buildPlan: @[BlueprintCell(dx: 1, dy: 1, dz: 2, item: "torch")])
+  doAssert not scaffolds.availableScaffoldCell((2, 3, 5))
+  doAssert scaffolds.availableScaffoldCell((3, 3, 5))
+  var build = BotTask(kind: tkBuild, buildPhase: bsPlaceBlock,
+    blueprint: Blueprint(cells: @[BlueprintCell(item: "cobblestone")]))
+  build.handleBuildReply(view, "interact", """{"ok":true,"block":"air"}""")
+  doAssert build.placeIdx == 0 and build.placeRetries == 1
+  build.buildPhase = bsPlaceBlock
+  build.handleBuildReply(ActorView(nonOverworld: true), "interact", """{"ok":true,"block":"cobblestone"}""")
+  doAssert build.placeIdx == 1
+
 block portalExit:
   var frame: seq[string]
   let portal = netherPortalBlueprint()

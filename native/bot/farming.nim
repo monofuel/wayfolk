@@ -238,8 +238,8 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.farmCropPos = some(p)
       task.mineScanIdx = CropBlockTypes.find(crop)
       task.farmSeedItem = seedForCrop(crop)
-      task.nav = farmNav(p, 2.5)
-      task.farmPhase = if dist3(view.x,view.y,view.z,p.x.float64+0.5,p.y.float64,p.z.float64+0.5) <= 3.0:
+      task.nav = plantingNav(p, true)
+      task.farmPhase = if view.canReachPlantingCell(p):
           (if substrate == "farmland": fmReplant else: fmTillLevel)
         else: fmReturnCell
       return
@@ -431,13 +431,19 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     if view.players.len > 0 or task.nav.failed:
       task.finished = true
       task.message = &"Could not safely reach {task.farmCropPos} to replant."
-    elif stepNav(view,task.nav,input,outQuery):
+    elif task.farmCropPos.isSome and view.canReachPlantingCell(task.farmCropPos.get()):
       task.farmPhase = fmAudit
+    else:
+      discard stepNav(view,task.nav,input,outQuery)
   of fmWalkReplant:
-    if task.nav.failed:
-      finishFarming(task, view)
-    elif stepNav(view, task.nav, input, outQuery):
+    if task.farmCropPos.isNone or task.nav.failed:
+      task.finished = true
+      task.ok = false
+      task.message = &"Could not safely reach {task.farmCropPos} to replant."
+    elif view.canReachPlantingCell(task.farmCropPos.get()):
       task.farmPhase = if task.raisedWheat(view): fmSurveyLevel else: fmReplant
+    else:
+      discard stepNav(view, task.nav, input, outQuery)
   of fmSurveyLevel, fmCheckLevel:
     outQuery = some(task.terraceQuery())
   of fmLowerLevel:
@@ -447,6 +453,10 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.farmPhase = fmCheckLevel
   of fmTillLevel:
     let p = task.farmCropPos.get()
+    if not view.canReachPlantingCell(p):
+      task.nav = plantingNav(p, task.farmBed.isSome)
+      task.farmPhase = if task.farmChecking: fmReturnCell else: fmWalkReplant
+      return
     if view.occupiedCrop(p):
       task.farmPhase = fmCheckCrop
       return
@@ -467,6 +477,10 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.farmPhase = if task.candidateIdx < task.candidates.len: fmInspect else: fmScan
       return
     let p = task.farmCropPos.get()
+    if not view.canReachPlantingCell(p):
+      task.nav = plantingNav(p, task.farmBed.isSome)
+      task.farmPhase = if task.farmChecking: fmReturnCell else: fmWalkReplant
+      return
     if view.occupiedCrop((p.x,p.y-1,p.z)):
       task.farmPhase = fmCheckCrop
       return

@@ -1,6 +1,6 @@
 ## Completion checks for the existing survival builder, including retry passes.
 import
-  std/[json, math, options, strformat, strutils, tables],
+  std/[algorithm, json, math, options, strformat, strutils, tables],
   ./[blueprints, demolition, materials, nav, types, visual_capture, yard]
 
 proc buildSnapshot*(task: BotTask): JsonNode =
@@ -65,6 +65,19 @@ proc world(task: BotTask, cell: BlueprintCell): BlockPos =
   ## Convert the rotated design to absolute coordinates.
   (task.origin.x+cell.dx, task.origin.y+cell.dy, task.origin.z+cell.dz)
 
+proc matchesBuildCell*(cell: BlueprintCell, actual: string): bool =
+  ## Grass spreading on a buried dirt footing preserves its support role.
+  actual == cell.item or (cell.item == "torch" and actual == "wall_torch") or
+    (cell.dy < 0 and cell.item == "dirt" and actual == "grass_block")
+
+proc availableScaffoldCell*(task: BotTask, p: BlockPos): bool =
+  ## Keep temporary access clear of every planned cell, including later fixtures.
+  if p in task.scaffoldCells: return false
+  let plan = if task.buildPlan.len > 0: task.buildPlan else: task.blueprint.cells
+  for cell in plan:
+    if task.world(cell) == p: return false
+  true
+
 proc fishingShore*(blocks: Table[BlockPos,string], origin: BlockPos, facing: int): bool =
   ## The seven-wide pier opens onto a dry apron. Match the fishing skill's
   ## level bank and two-block cast, with open water beside the walkway.
@@ -89,6 +102,12 @@ proc fishingShore*(blocks: Table[BlockPos,string], origin: BlockPos, facing: int
 proc beginReview*(task: var BotTask) =
   ## Freeze the complete design, including steps, road connectors and foundations.
   if task.buildPlan.len == 0: task.buildPlan = task.blueprint.cells
+  if task.scaffoldCells.len > 0:
+    task.scaffoldCells.sort(proc(a, b: BlockPos): int = cmp(b.y, a.y))
+    task.placeIdx = task.blueprint.cells.len
+    task.buildPhase = bsScaffoldCleanWalk
+    task.status = "removing temporary roof scaffold before verification"
+    return
   task.siteBlocks.clear()
   task.buildTiles.setLen(0)
   task.siteTileIdx = 0
@@ -324,7 +343,7 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
         cell.item.endsWith("_fence") and got in ["stone_bricks", "cobblestone", "glass"]:
       inc matched
       continue
-    if got == cell.item or (cell.item == "torch" and got == "wall_torch"):
+    if cell.matchesBuildCell(got):
       inc matched
       if cell.item.endsWith("_door") and task.siteBlocks.getOrDefault((p.x,p.y+1,p.z)) != cell.item:
         task.stopBuild(&"Missing upper door at {p.x},{p.y+1},{p.z}.")

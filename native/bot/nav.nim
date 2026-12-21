@@ -365,7 +365,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   let anyY = nav.targetY <= -900.0
   let dHoriz = dist2(view.x, view.z, nav.targetX, nav.targetZ)
   let dVert = if anyY: 0.0 else: abs(view.y - nav.targetY)
-  if dHoriz <= nav.radius and (anyY or dVert <= max(2.2, nav.radius + 0.5)):
+  let arrivalY = if nav.arrivalY > 0: nav.arrivalY else: max(2.2, nav.radius + 0.5)
+  if dHoriz <= nav.radius and (anyY or dVert <= arrivalY):
     # At a one-block landing arrival can precede body clearance by a tick.
     var crossing = false
     for door in nav.openedDoors:

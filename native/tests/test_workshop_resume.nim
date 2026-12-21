@@ -55,7 +55,7 @@ proc main() =
     doAssert req["action"].getStr == "placeBlock" and req["item"].getStr == cell.item
     placed.add p
     if i == 21: break
-    t.handleBuildReply(view,"interact","""{"ok":true}""")
+    t.handleBuildReply(view, "interact", $(%*{"ok": true, "block": cell.item}))
     query = none(BotQueryReq)
   # Last placement landed before the interruption but its reply was lost.
   doAssert t.placedCount == 21 and t.buildPhase == bsPlaceBlock

@@ -5,7 +5,7 @@ import
   ../[bridge, lua53],
   ../bot/[farm_bounds, mine_routes, types],
   ../observations/[actor_status, block_map],
-  ./[actors, mine_memory]
+  ./[actor_safety, actors, mine_memory]
 
 var
   playerNames*: Table[int32, string]
@@ -156,6 +156,7 @@ proc pushWorld*(L: PState, playerCount: int, tick: int64) =
   L.setfield(-2, "blocked")
   let tFlags = world.read[:uint8](s + FolkThreatFlags)
   L.setNum("threatDist", world.read[:float32](s + FolkThreatDist))
+  L.setNum("reachableThreatDist", cur.verifiedThreatDistance())
   L.setInt("threatCount", cur.lastView.threatCount)
   L.pushbool((tFlags and 1'u8) != 0)
   L.setfield(-2, "threatPresent")
@@ -169,6 +170,8 @@ proc pushWorld*(L: PState, playerCount: int, tick: int64) =
   L.setfield(-2, "threatRanged")
   L.pushbool((tFlags and 16'u8) != 0)
   L.setfield(-2, "canSleepNow")
+  L.pushbool(tickNow < cur.sleepRetryAt)
+  L.setfield(-2, "sleepBackoff")
   L.pushbool((tFlags and 32'u8) != 0)
   L.setfield(-2, "hasShieldOffhand")
   L.pushbool((tFlags and 64'u8) != 0)

@@ -1,0 +1,100 @@
+## Replay blocked and open zombie approaches through the companion's actual reflex.
+
+import
+  std/[json, locks, tables],
+  bot/[sleep, types],
+  policy/[actor_safety, actors, world_queries]
+
+const
+  Hostile = """{"x":0.5,"y":70,"z":0.5,"hostiles":[{"id":23,"type":"zombie","attackable":true,"visible":true,"x":4.5,"y":70,"z":0.5}]}"""
+  OpenRoute = """{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":70,"z":0.5},{"x":4.5,"y":70,"z":0.5}]}"""
+  BehindWall = """{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":70,"z":0.5},{"x":0.5,"y":70,"z":4.5},{"x":4.5,"y":70,"z":0.5}]}"""
+
+initLock(eventLock)
+
+proc actor(): Folk =
+  ## Start with a raw nearby hostile during an active crop task.
+  Folk(name: "Wayfarer", memory: newJObject(), lastHealth: 20,
+    task: BotTask(kind: tkTendCrops),
+    lastView: ActorView(x: 0.5, y: 70.0, z: 0.5, health: 20, threatId: 23,
+      threatPresent: true, threatDist: 4, canSleepNow: true))
+
+proc walkCheck(f: Folk, sample, path: string) =
+  ## Deliver the two observation replies through their native scheduling path.
+  f.stepSafety()
+  doAssert f.task.kind == tkTendCrops and f.threats.pending != 0
+  doAssert f.readThreatReply(f.threats.pending, sample)
+  if path == "":
+    doAssert f.threats.pending == 0
+  else:
+    doAssert f.threats.pending != 0
+    doAssert f.readThreatReply(f.threats.pending, path)
+  inc tickNow
+  f.lastView.tick = tickNow
+  f.stepSafety()
+
+tickNow = 100
+let walled = actor()
+walled.lastView.tick = tickNow
+walled.walkCheck(Hostile, BehindWall)
+doAssert walled.task.kind == tkTendCrops and walled.verifiedThreatDistance() == 999
+
+tickNow = 150
+let hiddenBelow = actor()
+hiddenBelow.lastView.tick = tickNow
+hiddenBelow.walkCheck(
+  """{"hostiles":[{"id":23,"type":"zombie","attackable":true,"visible":false,"x":1.5,"y":65.0,"z":0.5}]}""", "")
+doAssert hiddenBelow.task.kind == tkTendCrops
+
+tickNow = 200
+let accessible = actor()
+accessible.lastView.tick = tickNow
+accessible.walkCheck(Hostile, OpenRoute)
+doAssert accessible.task.kind == tkCombat
+doAssert accessible.hasSuspendedTask and accessible.suspendedTask.kind == tkTendCrops
+discard accessible.combatEnded()
+doAssert accessible.threats.blocked.hasKey(23)
+
+tickNow = 250
+let injured = actor()
+injured.lastView.health = 17
+injured.stepSafety()
+doAssert injured.task.kind == tkCombat
+
+tickNow = 275
+let underFire = actor()
+underFire.lastView.tick = tickNow
+underFire.lastView.threatDist = 14
+underFire.walkCheck("""{"hostiles":[{"id":25,"type":"skeleton","attackable":true,"visible":false,
+  "ranged":true,"targetingMe":true,"x":14.5,"y":70,"z":0.5}]}""",
+  """{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":70,"z":0.5},{"x":14.5,"y":70,"z":0.5}]}""")
+doAssert underFire.task.kind == tkCombat
+
+let sleeper = actor()
+startSleep(sleeper.task, sleeper.lastView)
+sleeper.task.handleSleepReply(sleeper.lastView, "survival", Hostile)
+doAssert sleeper.task.sleepPhase == slFindBed and not sleeper.task.finished
+sleeper.task.sleepPhase = slSleep
+sleeper.task.handleSleepReply(sleeper.lastView, "sleepBed",
+  """{"ok":true,"canSleepNow":true,"sleeping":false,"monstersNearby":true}""")
+doAssert sleeper.task.finished and sleeper.task.sleepBlocked
+sleeper.sleepEnded()
+doAssert sleeper.sleepRetryAt == tickNow + 1200
+sleeper.task = BotTask()
+sleeper.lastView.tick = tickNow
+sleeper.stepSafety()
+doAssert sleeper.readThreatReply(sleeper.threats.pending,
+  """{"x":0.5,"y":70,"z":0.5,"hostiles":[{"id":23,"type":"zombie","attackable":true,"visible":false,"x":4.5,"y":70,"z":0.5}]}""")
+doAssert sleeper.readThreatReply(sleeper.threats.pending, OpenRoute)
+sleeper.stepSafety()
+doAssert sleeper.task.kind == tkCombat and sleeper.sleepClearing and not sleeper.sleepClearPending
+sleeper.task.combatDefeated = 1
+doAssert sleeper.combatEnded()
+sleeper.task = BotTask(kind: tkSleep, sleepBlocked: true)
+sleeper.sleepEnded()
+doAssert sleeper.sleepRetryAt == tickNow + 2400
+sleeper.task = BotTask()
+sleeper.lastView.canSleepNow = false
+sleeper.stepSafety()
+doAssert sleeper.sleepRetryAt == 0
+deinitLock(eventLock)

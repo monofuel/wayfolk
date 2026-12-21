@@ -8,7 +8,6 @@ import
 export bot_records, compass, materials, mine_types, road_phases, task_phases
 
 type
-
   ActorView* = object
     tick*: int64
     name*: string
@@ -58,7 +57,7 @@ type
     water*: bool
 
   NavState* = object
-    targetX*, targetY*, targetZ*, radius*: float64
+    targetX*, targetY*, targetZ*, radius*, arrivalY*: float64
     waypoints*: seq[PathPoint]
     waypointIdx*: int
     repathAt*: int64
@@ -398,6 +397,7 @@ type
     sleepPhase*: SleepPhase
     sleepBedPos*, sleepDoorPos*: Option[BlockPos]
     sleepWaitTicks*: int
+    sleepBlocked*: bool
     # Post-death recovery (#26) & spilled-loot salvage (creeper chest explosions)
     deathPhase*: DeathPhase
     deathPos*: BlockPos

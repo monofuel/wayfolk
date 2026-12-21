@@ -12,7 +12,7 @@ const
   ExtinguishTimeoutTicks = 240
   LightBaseTimeoutTicks = 1200
 
-proc hasSafetyFood(view: ActorView): bool =
+proc hasSafetyFood*(view: ActorView): bool =
   ## Return true when carrying any safe edible food item.
   for f in SafetyFoods:
     if view.findSlot(f) >= 0: return true

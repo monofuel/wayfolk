@@ -119,10 +119,10 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
 
   of tkTendCrops:
     task.pickupTicks = 0
-    if task.farmPhase in [fmPickup, fmReplant] and task.farmCropPos.isSome and task.farmSeedItem != "":
+    if task.farmPhase in [fmPickup, fmReplant, fmWalkReplant, fmReturnCell, fmTillLevel] and
+        task.farmCropPos.isSome and task.farmSeedItem != "":
       let p = task.farmCropPos.get()
-      task.nav = if task.farmBed.isSome: farmNav(p, 2.0)
-                 else: initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 2.0)
+      task.nav = plantingNav(p, task.farmBed.isSome)
       task.farmPhase = if task.farmChecking: fmReturnCell else: fmWalkReplant
     elif task.farmPhase in [fmWalk, fmInspect, fmHarvest, fmPickup, fmReplant]:
       task.farmPhase = fmScan

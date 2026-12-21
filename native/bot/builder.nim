@@ -282,12 +282,10 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
   of bsSurveySite: task.prepareBuildSite(view, kind, reply)
 
   of bsPlaceBlock:
-    var ok = false
-    try:
-      let doc = parseJson(reply)
-      ok = doc{"ok"}.getBool()
-    except CatchableError:
-      discard
+    let doc = try: parseJson(reply) except ValueError: newJObject()
+    let ok = kind == "interact" and doc{"ok"}.getBool() and
+      task.placeIdx in 0..<task.blueprint.cells.len and
+      task.blueprint.cells[task.placeIdx].matchesBuildCell(doc{"block"}.getStr())
     if ok:
       if task.placedCount == 0 and not view.nonOverworld:
         saveUnfinishedPlan(task.siteKey(view.name), $task.buildSnapshot(), task.buildAdditive)
@@ -296,12 +294,8 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.placeRetries = 0
     else:
       inc task.placeRetries
+      task.nav.radius = 0
       if task.placeRetries >= 3:
-        if task.scaffoldCells.len > 0:
-          task.scaffoldCells.sort(proc(a, b: BlockPos): int = cmp(b.y, a.y))
-          task.buildPhase = bsScaffoldCleanWalk
-          task.status = &"removing temporary roof scaffold for {task.buildingKind}"
-          return
         task.beginReview()
         return
       else:
@@ -654,11 +648,6 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     # Check the actual lower layer before continuing past a failed placement.
     if task.placeIdx >= task.blueprint.cells.len or
         view.countCarried(task.blueprint.cells[task.placeIdx].item) == 0:
-      if task.scaffoldCells.len > 0:
-        task.scaffoldCells.sort(proc(a, b: BlockPos): int = cmp(b.y, a.y))
-        task.buildPhase = bsScaffoldCleanWalk
-        task.status = &"removing temporary roof scaffold for {task.buildingKind}"
-        return
       task.beginReview()
       return
     let cell = task.blueprint.cells[task.placeIdx]
@@ -682,7 +671,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.buildPhase = bsScaffoldCleanWalk
       task.status = &"removing temporary roof scaffold before placing door"
       return
-    if dist <= 4.1 and not feetInside and not mustStepOut:
+    if task.placeRetries == 0 and dist <= 4.1 and not feetInside and not mustStepOut:
       task.chopTicks = 0
       task.buildPhase = bsPlaceBlock
       return
@@ -710,21 +699,20 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         let p1: BlockPos = (scX, task.origin.y + 1, scZ)
         let p2: BlockPos = (scX, task.origin.y + 2, scZ)
         let needY2 = wy - (float64(task.origin.y + 2) + EyeHeight) > 3.55
-        if p1 notin task.scaffoldCells:
+        if task.availableScaffoldCell(p1):
           nextSc = some(p1)
-        elif needY2:
-          # Place an adjacent 1-high step-up block before stacking y+2 so the bot walks straight up!
-          var stepUp = (scX, task.origin.y + 1, scZ)
+        else:
+          # Try an adjacent open bay before adding a second lift.
           for (sdx, sdz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
             let cx = scX + sdx
             let cz = scZ + sdz
+            let stepUp: BlockPos = (cx, task.origin.y + 1, cz)
             if cx in (task.origin.x + 1)..(task.origin.x + task.blueprint.width - 2) and
-                cz in (task.origin.z + 1)..(task.origin.z + task.blueprint.depth - 2):
-              stepUp = (cx, task.origin.y + 1, cz)
+                cz in (task.origin.z + 1)..(task.origin.z + task.blueprint.depth - 2) and
+                task.availableScaffoldCell(stepUp):
+              nextSc = some(stepUp)
               break
-          if stepUp != p1 and stepUp notin task.scaffoldCells:
-            nextSc = some(stepUp)
-          elif p2 notin task.scaffoldCells:
+          if nextSc.isNone and needY2 and p1 in task.scaffoldCells and task.availableScaffoldCell(p2):
             nextSc = some(p2)
         if nextSc.isSome:
           let sp = nextSc.get()
@@ -747,9 +735,12 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       let offX = if wx >= cx: wx - 1.8 else: wx + 1.8
       let offZ = if wz >= cz: wz - 1.8 else: wz + 1.8
       stand = (offX, stand.y, offZ)
-    let goalX = if task.placeRetries > 0 and not mustStepOut and not feetInside: wx else: stand.x
-    let goalZ = if task.placeRetries > 0 and not mustStepOut and not feetInside: wz else: stand.z
-    let goalR = if mustStepOut or feetInside: 0.6 elif task.placeRetries > 0: 1.5 else: 1.0
+    let tryOtherSide = task.placeRetries > 0 and not mustStepOut and not needsElevation
+    let side = if task.placeRetries == 1: 1.0 else: -1.0
+    # An obstructed placement needs a different face, even when already within arm's reach.
+    let goalX = if tryOtherSide: wx - side * (stand.z - wz) else: stand.x
+    let goalZ = if tryOtherSide: wz + side * (stand.x - wx) else: stand.z
+    let goalR = if mustStepOut or feetInside or task.placeRetries > 0: 0.6 else: 1.0
     let farD = dist2(view.x, view.z, goalX, goalZ)
     if farD > 24.0:
       # Returning from a distant bsGatherWood forest run or base chest supply fetch can exceed
@@ -787,9 +778,9 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
           task.beginReview()
           return
         else:
-          task.nav = initNav(wx, stand.y, wz, 1.5)
+          task.nav.radius = 0
     elif task.nav.failed:
-      if dist <= 4.45 and not feetInside:
+      if task.placeRetries == 0 and dist <= 4.45 and not feetInside and not mustStepOut:
         task.chopTicks = 0
         task.buildPhase = bsPlaceBlock
       else:
@@ -807,7 +798,9 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
             return
           task.nav.radius = 0
           return
-        task.beginReview()
+        inc task.placeRetries
+        if task.placeRetries >= 3: task.beginReview()
+        else: task.nav.radius = 0
 
   of bsPlaceBlock:
     if task.placeIdx >= task.blueprint.cells.len:

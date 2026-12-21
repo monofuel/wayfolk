@@ -26,7 +26,7 @@ var
   snapshotSerial*: uint64
   outstanding*: Table[int, AwaitedQuery]
 
-proc enqueueBotQuery*(folkName, kind, payload: string, radius = 0): int =
+proc enqueueBotQuery*(folkName, kind, payload: string, radius = 0, forBotTask = true): int =
   ## Enqueue a host query owned directly by a Nim bot task (bypasses Lua JSON marshalling).
   if worldRequests.len >= 64: return 0
   let id = nextQueryId
@@ -40,7 +40,7 @@ proc enqueueBotQuery*(folkName, kind, payload: string, radius = 0): int =
       else: kind
     worldRequests.add QueryReq(id: id, folk: folkName, kind: wireKind,
       payload: QueryPayload(shape: rawJson, text: payload), radius: radius)
-    outstanding[id] = AwaitedQuery(folk: folkName, response: wrLegacy, forBotTask: true)
+    outstanding[id] = AwaitedQuery(folk: folkName, response: wrLegacy, forBotTask: forBotTask)
   id
 
 proc luaFindBlocks(L: PState): cint {.cdecl.} =

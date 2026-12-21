@@ -296,7 +296,7 @@ public final class WayfolkBrokenBaseTests {
             if (stage[0] == 0 && crawlSealed && pitsFilled && enchEnclosed && dividerCleared >= 3 && noDamage) {
                 stage[0] = 1;
                 String walkCmd = String.format(
-                    "memory.set('idle', { enabled = false }); bot.goto_pos(%d, %d, %d, 1.4)",
+                    "memory.set('idle', { enabled = false }); bot.goto_pos(%d + 0.5, %d, %d + 0.5, 1.4)",
                     ox + 18, gy + 1, oz + 7
                 );
                 dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, walkCmd);

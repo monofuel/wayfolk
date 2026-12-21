@@ -75,8 +75,6 @@ local lastRoadReq = nil
 local salvageCooldownTick = -999
 local lastCombatKillTick = -999
 local worldDifficulty = "normal"
-local sleepRetryPending = false
-local sleepClearRetries = 0
 local waterEscapeCooldownTick = -999
 local waterEscapeAttempts = 0
 local waterEscapeLastX, waterEscapeLastZ = nil, nil
@@ -1623,7 +1621,7 @@ end
 
 local function nearbyThreat()
   local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
-  return me.threatPresent and (me.threatDist or 0) <= reach
+  return me.threatPresent and (me.reachableThreatDist or me.threatDist or 0) <= reach
 end
 
 local function freeForIdle()
@@ -3211,30 +3209,15 @@ function on_task_done(kind, ok, message)
   elseif ok and kind == "tkUndergroundEscape" then
     stCheck = checkStrandingProgress(stHome)
   end
-  if kind == "tkSleep" then
-    if ok then
-      sleepRetryPending = false
-      sleepClearRetries = 0
-    else
-      local low = tostring(message or ""):lower()
-      if (low:find("monster", 1, true) or low:find("hostile", 1, true)) and sleepClearRetries < 2 then
-        sleepRetryPending = true
-        sleepClearRetries = sleepClearRetries + 1
-        sleepRetryTick = tick - 360
-        idleTaskActive = false
-        bot.defend()
-        log("safety: clearing nearby monsters blocking sleep before retrying bed")
-        return
-      elseif low:find("couldn't find a bed", 1, true) or low:find("no bed", 1, true) then
-        local cfg = getIdleCfg()
-        local h = type(cfg.home) == "table" and cfg.home or nil
-        local nearHome = not (h and h.x and h.z) or ((me.x - h.x)^2 + (me.z - h.z)^2 <= 24^2)
-        -- Only back off for the rest of the night when actually near base home; if away from base, retry after walking home.
-        sleepRetryTick = nearHome and (tick + 12000) or (tick + 200)
-      elseif low:find("could not reach the bed", 1, true) then
-        -- Away from base or temporarily obstructed: back off 2 minutes instead of spamming every 20s.
-        sleepRetryTick = tick + 2400
-      end
+  if kind == "tkSleep" and not ok then
+    local low = tostring(message or ""):lower()
+    if low:find("couldn't find a bed", 1, true) or low:find("no bed", 1, true) then
+      local cfg = getIdleCfg()
+      local h = type(cfg.home) == "table" and cfg.home or nil
+      local nearHome = not (h and h.x and h.z) or ((me.x - h.x)^2 + (me.z - h.z)^2 <= 24^2)
+      sleepRetryTick = nearHome and (tick + 12000) or (tick + 200)
+    elseif low:find("could not reach the bed", 1, true) then
+      sleepRetryTick = tick + 2400
     end
   end
   if kind == "tkSalvageDrops" then
@@ -3246,14 +3229,6 @@ function on_task_done(kind, ok, message)
     -- Immediately re-check survival state after combat so pending death runs or spilled-loot salvage resume without delay.
     survivalTick = tick
     query.survival()
-    if sleepRetryPending and ok and (not me.threatPresent) then
-      sleepRetryPending = false
-      sleepRetryTick = tick
-      idleTaskActive = false
-      bot.sleep_bed()
-      log("safety: retrying sleep now that nearby monsters are cleared")
-      return
-    end
   end
   -- #92: Category-scoped BaseAudit defect telemetry so partial/unrelated clean scans never clear
   -- unresolved breaches/enclosures, while authoritative clean verifications restore normal building.
@@ -3885,18 +3860,10 @@ function on_query(id, reply)
   if reply.hostiles and type(reply.hostiles) == "table" then
     local nearBase = (type(bot.near_structure) == "function") and bot.near_structure()
     for _, h in ipairs(reply.hostiles) do
-      if h.attackable and h.visible and nearBase and (h.distance or 99) <= 14.0 then
+      if h.attackable and h.visible and nearBase and nearbyThreat() and (h.distance or 99) <= 14.0 then
         if not memory.get("base_intrusion_pending") then
           memory.set("base_intrusion_pending", true)
           log("base intrusion: " .. tostring(h.type or "mob") .. " spotted near base structures — scheduling lighting/perimeter check")
-        end
-      end
-      if idle or idleTaskActive then
-        local trig = (h.type == "creeper" or h.ranged or h.targetingVillager or me.hasValuableDrop) and 12.5 or 7.5
-        if h.attackable and (h.visible or h.type == "creeper") and (h.distance or 99) <= trig then
-          idleTaskActive = false
-          bot.defend()
-          return
         end
       end
     end
@@ -3926,7 +3893,7 @@ function on_query(id, reply)
   end
   local curK = (type(bot.task) == "function") and (bot.task().kind or "tkNone") or "tkNone"
   local emergencyTask = (curK == "tkSalvageDrops" or curK == "tkDeathRecovery" or curK == "tkCombat" or curK == "tkExtinguish")
-  if idle and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and (tick - sleepRetryTick >= 400) then
+  if idle and idleDecisionKey == nil and (not emergencyTask) and (tick - (botSpawnTick or 0) >= 35) and reply.canSleepNow and not reply.isSleeping and not me.sleepBackoff and (tick - sleepRetryTick >= 400) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
     local stSleep = getStranding()

@@ -3,7 +3,7 @@
 import
   std/[hashes, json, tables],
   ../[bridge, chattools, lua53, modelwire, policy_state],
-  ../bot/types
+  ../bot/[threat_watch, types]
 
 type
   Action* = object
@@ -46,6 +46,10 @@ type
     hasSuspendedTask*: bool
     suspendedAtTick*: int64
     lastCombatEndTick*: int64
+    threats*: ThreatWatch
+    sleepRetryAt*: int64
+    sleepBlockedCount*: int
+    sleepClearPending*, sleepClearing*: bool
     lastView*: ActorView
     lastHealth*: float32
     pendingResume*: bool
