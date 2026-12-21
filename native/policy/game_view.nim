@@ -339,9 +339,13 @@ proc gridBlock(i: int): int32 =
   ## Read the numeric block ID from the validated grid slot.
   world.read[:int32](cur.slot + FolkGrid + i * 4)
 
+proc botGridPos*(folk: Folk): BlockPos =
+  ## Integer block position matching the center of the actor's 9x5x9 local grid.
+  (floor(folk.lastView.x).int, floor(folk.lastView.y).int, floor(folk.lastView.z).int)
+
 proc snapshotBlockMap*(folk: Folk, args: BlockMapArguments): BlockMap =
   ## Read a bounded subset of the already-populated local grid without a world query.
-  let bot: BlockPos = (floor(folk.lastView.x).int, floor(folk.lastView.y).int, floor(folk.lastView.z).int)
+  let bot = folk.botGridPos()
   renderBlockMap(args, bot, tickNow, proc(pos: BlockPos): string =
     let
       dx = pos.x - bot.x + GridWidth div 2
@@ -350,6 +354,38 @@ proc snapshotBlockMap*(folk: Folk, args: BlockMapArguments): BlockMap =
     if dx notin 0..<GridWidth or dy notin 0..<GridHeight or dz notin 0..<GridDepth: return ""
     let index = dx + dz * GridWidth + dy * GridWidth * GridDepth
     blockNames.shortName(world.read[:int32](folk.slot + FolkGrid + index * 4)))
+
+proc luaBlockMap(L: PState): cint {.cdecl.} =
+  ## blocks.map([opts]) -> stacked Y-level ASCII map string from the local 9x5x9 snapshot.
+  ## Optional opts table supports x, y, z, radius (0..4), vertical (0..2), or x1..z2 inside local view.
+  if world == nil or cur.slot <= 0:
+    L.pushnil()
+    return 1
+  var args: BlockMapArguments
+  if L.gettop() >= 1 and L.kind(1) == TTABLE:
+    template readOptInt(field: untyped, key: cstring) =
+      let k = L.getfield(1, key)
+      if k == TNUMBER:
+        args.field = some(L.toInt(-1).int)
+      L.pop()
+    readOptInt(x, "x")
+    readOptInt(y, "y")
+    readOptInt(z, "z")
+    readOptInt(radius, "radius")
+    readOptInt(vertical, "vertical")
+    readOptInt(x1, "x1")
+    readOptInt(y1, "y1")
+    readOptInt(z1, "z1")
+    readOptInt(x2, "x2")
+    readOptInt(y2, "y2")
+    readOptInt(z2, "z2")
+  let bot = cur.botGridPos()
+  let bounds = resolveBlockMapBounds(args, bot)
+  if not bounds.fitsLocalSnapshot(bot):
+    raise newException(ValueError, "blocks.map only reads the cached 9x5x9 local grid around the bot")
+  let rendered = cur.snapshotBlockMap(args)
+  L.pushstring(rendered.map)
+  1
 
 proc luaBlockAt(L: PState): cint {.cdecl.} =
   ## Return numeric block ID at relative (dx, dy, dz), or nil outside the grid.
@@ -412,7 +448,7 @@ proc snapshotCallback*(fn: CFunction): bool =
   ## Allow side-effect-free snapshot readers during Lua bootstrap.
   fn in [luaBlockName, luaItemName, luaBlockId, luaItemId,
     luaBlockAt, luaBlockSolid, luaBlockNameAt,
-    luaBlockWorldAt, luaBlockWorldSolid, luaBlockWorldName]
+    luaBlockWorldAt, luaBlockWorldSolid, luaBlockWorldName, luaBlockMap]
 
 proc registerBlockSnapshot*(L: PState) =
   ## Register registry helpers and the `blocks` local-grid table in Lua.
@@ -420,11 +456,12 @@ proc registerBlockSnapshot*(L: PState) =
   L.register("itemName", luaItemName)
   L.register("blockId", luaBlockId)
   L.register("itemId", luaItemId)
-  L.createtable(0, 6)
+  L.createtable(0, 7)
   L.setFn("at", luaBlockAt)
   L.setFn("solid", luaBlockSolid)
   L.setFn("name", luaBlockNameAt)
   L.setFn("world_at", luaBlockWorldAt)
   L.setFn("world_solid", luaBlockWorldSolid)
   L.setFn("world_name", luaBlockWorldName)
+  L.setFn("map", luaBlockMap)
   L.setglobal("blocks")

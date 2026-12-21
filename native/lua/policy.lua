@@ -5,6 +5,7 @@
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
   build_building = "Construct a NEW standalone building on a flat open spot avoiding existing buildings, trees, crops, and roads. Keep the footprint dry. A fishing_pier requires a walkable shore with open casting water beside the entrance (pulling from chests, crafting, or harvesting trees if short). Do NOT call build_building when asked to expand, remodel, mob-proof, or add a door to an EXISTING house—use remodel_building instead. Set building to house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin with door/stations), crafting_building, storage_building, stone_storage_hall, fortress_keep, fortress_wall/perimeter_wall (9x5x3 3-tall spider-overhang mob-proof wall with 1x2 wooden door and lit parapet), enchanting_building, nether_portal, nether_bunker, pasture, pyramid, monument, hanging_garden, watchtower, or fishing_pier. Optional x, y, z.",
+  build_design = "Design and build an original survival structure (up to 11x8x11: gazebo, bridge, fountain, shrine, arch, lookout, custom cabin). Set name (short lowercase id), design { palette, layers } bottom-up, and optional x, y, z; pulls/crafts real stock and picks a clear additive plot if coordinates are omitted.",
   remodel_building = "Inspect an existing house, shed, or room in place to remodel, mob-proof, expand, or add a balcony: set name/feature to 'balcony' (attached 3x2 fenced balcony deck with doorway, supports, and lighting), 'expand' (+3-block contiguous in-place wing with shared archway, walls, windows, roof, and lighting), or omit/'mob_proof' (seal wall/roof gaps, glaze windows with fences, install ground-flush 1x2 door from outside, preserve all chests/stations/crops). Optional x, y, z (defaults to the player's location).",
   place_sign = "Place a standing wooden plaque sign at (x, y, z) and write 1-4 short lines on it (auto-crafts a wooden sign if needed). Set x, y, z and name (separate lines with '|').",
   lay_rails = "Lay a working minecart rail line with powered rails and redstone torches from your position (or x1, y1, z1) toward (x, y, z), pulling or crafting rails from base chests.",
@@ -278,7 +279,7 @@ local IDLE_ACTIONS = {
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
-  walk_to = "Move the local survey toward a clearing or landmark. Use a foot coordinate from inspect_block_map's walk_targets.",
+  walk_to = "Explore or move the local survey toward a clearing, hill, river, cave mouth, or landmark (up to 24 blocks away). Use a foot coordinate from inspect_block_map's walk_targets or a verified open floor cell.",
   rest = "Pause quietly when no useful safe work remains."
 }
 
@@ -1053,10 +1054,17 @@ local function dispatchIdleChoice(choice, args, tableScan)
     end
   elseif choice == "walk_to" and args.x and args.y and args.z then
     local x, y, z = args.x, args.y, args.z
+    local dx, dy, dz = math.abs(x - math.floor(me.x or 0)), math.abs(y - math.floor(me.y or 0)), math.abs(z - math.floor(me.z or 0))
     local floor = blocks.world_name(x, y-1, z)
-    if floor and floor ~= "air" and floor ~= "water" and floor ~= "lava"
-        and blocks.world_name(x, y, z) == "air" and blocks.world_name(x, y+1, z) == "air" then
-      bot.goto_pos(x+0.5, y, z+0.5, 0.5)
+    if floor ~= nil then
+      if floor ~= "air" and floor ~= "water" and floor ~= "lava"
+          and blocks.world_name(x, y, z) == "air" and blocks.world_name(x, y+1, z) == "air" then
+        bot.goto_pos(x+0.5, y, z+0.5, 0.5)
+        started = true
+      end
+    elseif dx <= 24 and dz <= 24 and dy <= 10 then
+      -- Wider surveyed target from inspect_block_map: let vanilla collision pathfinder verify reachability.
+      bot.goto_pos(x+0.5, y, z+0.5, 1.0)
       started = true
     end
   elseif choice == "build_design" and type(args.design) == "table" and type(bot.build_ascii) == "function" then
@@ -2344,6 +2352,29 @@ function on_agent_action(turnKey, choice, args)
       actionInFlight = true
       deferredDone = nil
       say("Inspecting the building now to remodel it in place.")
+    end
+  elseif choice == "build_design" and type(args.design) == "table" and type(bot.build_ascii) == "function" then
+    local designName = tostring(args.name or "custom_build")
+    local label = designName:gsub("_", " ")
+    if busy then
+      local payload = { action = "build_ascii", name = designName, palette = args.design.palette, layers = args.design.layers }
+      if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
+      bot.queue(payload, "build " .. label)
+      say("Added building " .. label .. " to my queue right after this.")
+    else
+      local ok, reason
+      if args.x and args.y and args.z then
+        ok, reason = bot.build_ascii(designName, args.design.palette, args.design.layers, args.x, args.y, args.z)
+      else
+        ok, reason = bot.build_ascii(designName, args.design.palette, args.design.layers, true)
+      end
+      if not ok then
+        say("Couldn't start " .. label .. ": " .. tostring(reason or "invalid design"))
+      else
+        actionInFlight = true
+        deferredDone = nil
+        say("Starting on my " .. label .. " design now.")
+      end
     end
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"

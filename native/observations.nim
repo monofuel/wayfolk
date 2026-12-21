@@ -1,16 +1,17 @@
 ## Dispatch typed read-only observations to Minecraft and encode their replies.
 
 import
-  std/[json, options, strutils],
+  std/[json, math, options, strutils, tables],
   jsony,
   chattools,
-  observations/[actor_status, arguments, entities, loaded_chests, outcomes, queries, recipes]
+  bot/types,
+  observations/[actor_status, arguments, block_map, entities, loaded_chests, outcomes, queries, recipes]
 
 export actor_status, queries
 
 type
   ObservationKind = enum
-    obStock, obRecipe, obLivestock, obFarm, obSelf
+    obStock, obRecipe, obLivestock, obFarm, obSelf, obBlockMap
 
   Observation* = ref object
     request*: ToolRequest
@@ -26,6 +27,12 @@ type
     of obLivestock: livestock: LivestockRead
     of obFarm: farm: CropRead
     of obSelf: self: ActorStatus
+    of obBlockMap:
+      mapArgs: BlockMapArguments
+      mapBot: BlockPos
+      mapRegionOk: bool
+      mapRegionError: string
+      mapBlocks: Table[BlockPos, string]
 
 proc selectItem(name: string): ObservationQuery =
   ## Build an item-targeted observation query.
@@ -94,7 +101,22 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
     result = Observation(kind: obSelf, request: request,
       self: actorStatus(memory, snapshot, request.folk, request.recipient, tick))
   of readBlockMapTool:
-    raise newException(ValueError, "block maps require the live actor grid")
+    if snapshot.position.isNone or snapshot.position.get().x.isNone or
+        snapshot.position.get().y.isNone or snapshot.position.get().z.isNone:
+      raise newException(ValueError, "block maps require the actor's current position")
+    let p = snapshot.position.get()
+    let bot: BlockPos = (floor(p.x.get()).int, floor(p.y.get()).int, floor(p.z.get()).int)
+    let bounds = resolveBlockMapBounds(request.read.blocks, bot)
+    result = Observation(
+      kind: obBlockMap,
+      request: request,
+      queries: @[ObservationQuery(kind: oqRegion, region: RegionBounds(
+        x1: bounds.xMin, y1: bounds.yMin, z1: bounds.zMin,
+        x2: bounds.xMax, y2: bounds.yMax, z2: bounds.zMax
+      ))],
+      mapArgs: request.read.blocks,
+      mapBot: bot
+    )
 
 proc queryKind*(observation: Observation): string =
   ## Name the server query kind for this read.
@@ -104,6 +126,7 @@ proc queryKind*(observation: Observation): string =
   of obLivestock: "visibleLivestock"
   of obFarm: "inspect"
   of obSelf: ""
+  of obBlockMap: "region"
 
 proc queryKind*(observation: Observation, index: int): string =
   ## Validate exact item IDs via the recipe registry after counting loaded chests.
@@ -131,6 +154,11 @@ proc recordAnswer*(observation: Observation, index: int, encoded: string) =
     of "": return
     else: inc observation.farm.other
   of obSelf: discard
+  of obBlockMap:
+    let parsed = parseRegionBlocks(encoded)
+    observation.mapRegionOk = parsed.ok
+    observation.mapRegionError = parsed.error
+    observation.mapBlocks = parsed.blocks
 
 proc recordInvalidAnswer*(observation: Observation, index: int) =
   ## Record an unavailable reply without fabricating empty stock.
@@ -142,6 +170,9 @@ proc recordInvalidAnswer*(observation: Observation, index: int) =
   of obLivestock: observation.livestock = LivestockRead()
   of obFarm: discard
   of obSelf: discard
+  of obBlockMap:
+    observation.mapRegionOk = false
+    observation.mapRegionError = "region observation unavailable"
 
 proc observationFailureWire*(detail: string): string =
   ## Serialize a failed observation consistently.
@@ -169,6 +200,16 @@ proc completeObservation*(observation: Observation, tick: int64): ReadOutcome =
     ReadOutcome(kind: readFarm, farm: bed)
   of obSelf:
     ReadOutcome(kind: readSelf, self: actorStatusAnswer(observation.self, tick))
+  of obBlockMap:
+    if not observation.mapRegionOk:
+      let detail = if observation.mapRegionError.len > 0: observation.mapRegionError
+        else: "requested block cube is unavailable or extends into unloaded chunks"
+      return failedRead(detail)
+    let blocks = observation.mapBlocks
+    ReadOutcome(kind: readBlockMap, blocks: renderBlockMap(
+      observation.mapArgs, observation.mapBot, tick,
+      proc(pos: BlockPos): string = blocks.getOrDefault(pos, "air")
+    ))
 
 proc finishObservation*(observation: Observation, tick: int64): string =
   ## Serialize the completed observation at the developer boundary.

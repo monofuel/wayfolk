@@ -108,11 +108,11 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     raise newException(ValueError, "too many requested items")
   var decodedDesign: Option[DesignSpec]
   if input.action == "build_design":
-    if not idle or input.design.isNone or not string(input.name).shortItemId:
+    if input.design.isNone or not string(input.name).shortItemId:
       raise newException(ValueError, "supply a short lowercase design name, palette and layers")
     let design = input.design.get()
-    if design.palette.len notin 1..8 or design.layers.len notin 1..6:
-      raise newException(ValueError, "a design needs 1 to 8 palette entries and 1 to 6 layers")
+    if design.palette.len notin 1..8 or design.layers.len notin 1..8:
+      raise newException(ValueError, "a design needs 1 to 8 palette entries and 1 to 8 layers")
     var seen: set[char]
     for entry in design.palette:
       if entry.symbol.len != 1 or entry.symbol[0] notin {'A'..'Z'} or entry.symbol[0] in seen or not entry.item.shortItemId:
@@ -121,8 +121,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     var used: set[char]
     var encodedLayers: seq[string]
     for rows in design.layers:
-      if rows.len notin 1..9 or rows.anyIt(it.len notin 1..9 or not it.allCharsInSet(seen + {'.'})):
-        raise newException(ValueError, "each Y layer must be an array of 1 to 9 Z rows, with up to 9 palette symbols or dots per row")
+      if rows.len notin 1..11 or rows.anyIt(it.len notin 1..11 or not it.allCharsInSet(seen + {'.'})):
+        raise newException(ValueError, "each Y layer must be an array of 1 to 11 Z rows, with up to 11 palette symbols or dots per row")
       for row in rows:
         for symbol in row:
           if symbol != '.': used.incl symbol

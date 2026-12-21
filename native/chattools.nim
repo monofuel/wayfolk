@@ -38,14 +38,20 @@ proc referenceDefinition*(): FunctionTool =
   lookupTool()
 
 proc blockMapDefinition*(): FunctionTool =
-  ## Offer the board inside the actor's ordinary cached perception.
+  ## Offer a Dwarf Fortress-style stacked Y-level ASCII block cube within perception limits (#136).
   functionTool(BlockMapTool,
-    "Read stacked ASCII Y levels in your 9x5x9 local view. Optional center x,y,z defaults to your feet. Cells outside the view are unknown. To move the survey, pick x,y,z from walk_targets; the pathfinder checks reachability.",
+    "Inspect a 3D cube of blocks as aligned stacked ASCII maps, one grid per Y level (top-down), with explicit bounds, orientation, bot position, walk_targets, and compact legend. Pass optional center (x,y,z defaulting to bot feet) with radius (0-7) and vertical (0-5), OR inclusive bounds (x1,y1,z1,x2,y2,z2) up to 15x11x15 (max 1600 cells) within 24 blocks horizontally / 16 vertically. Uses loaded chunks only (no forced chunk loads); ? marks unknown cells, . marks air, @ marks bot in air while preserving non-air blocks at bot position.",
     [("x", integerArgument(-30_000_000, 30_000_000)),
-     ("y", integerArgument(-64, 320)),
+     ("y", integerArgument(-64, 319)),
      ("z", integerArgument(-30_000_000, 30_000_000)),
-     ("radius", integerArgument(0, MapRadius)),
-     ("vertical", integerArgument(0, MapVertical))], [])
+     ("radius", integerArgument(0, MaxMapRadius)),
+     ("vertical", integerArgument(0, MaxMapVertical)),
+     ("x1", integerArgument(-30_000_000, 30_000_000)),
+     ("y1", integerArgument(-64, 319)),
+     ("z1", integerArgument(-30_000_000, 30_000_000)),
+     ("x2", integerArgument(-30_000_000, 30_000_000)),
+     ("y2", integerArgument(-64, 319)),
+     ("z2", integerArgument(-30_000_000, 30_000_000))], [])
 
 proc definitions*(): seq[FunctionTool] =
   ## Describe the clean read-only tools available to companions.
@@ -71,6 +77,7 @@ proc definitions*(): seq[FunctionTool] =
        ("include_layout", ArgumentSchema(`type`: "boolean", description: some(
          "True for crafting grid arrangement, false for ingredient counts only.")))],
       ["item", "include_layout"]),
+    blockMapDefinition(),
     referenceDefinition()
   ]
 

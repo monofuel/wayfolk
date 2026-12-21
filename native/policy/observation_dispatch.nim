@@ -5,7 +5,7 @@ import
   jsony,
   ../[chattools, game_actions, observations, policy_state],
   ../bot/[runner, storage_sites],
-  ../observations/outcomes,
+  ../observations/[block_map, outcomes],
   ./[actors, game_view, logging, mine_memory, query_answers, world_queries]
 
 type
@@ -44,8 +44,11 @@ proc devInspect*(folkName, name, arguments: string): int =
   let request = ToolRequest(id: devSequence, folk: folkName, read: readCall(name, arguments),
     generation: generation, deadline: getMonoTime().ticks + 10_000_000_000)
   if request.read.kind == readBlockMapTool:
-    devResults[request.id] = ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks))
-    return request.id
+    let bot = folk.botGridPos()
+    let bounds = resolveBlockMapBounds(request.read.blocks, bot)
+    if bounds.fitsLocalSnapshot(bot):
+      devResults[request.id] = ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks))
+      return request.id
   let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
   if observation.queries.len == 0: devResults[request.id] = completeObservation(observation, tickNow)
   else: chatObservations.add observation
@@ -95,8 +98,11 @@ proc processChatTools*() =
         continue
       if world == nil or folk.slot == 0: raise newException(ValueError, "a current world snapshot is unavailable")
       if request.read.kind == readBlockMapTool:
-        observationReply(request, ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks)))
-        continue
+        let bot = folk.botGridPos()
+        let bounds = resolveBlockMapBounds(request.read.blocks, bot)
+        if bounds.fitsLocalSnapshot(bot):
+          observationReply(request, ReadOutcome(kind: readBlockMap, blocks: folk.snapshotBlockMap(request.read.blocks)))
+          continue
       let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
       if observation.queries.len == 0: observationReply(request, completeObservation(observation, tickNow))
       else: chatObservations.add observation

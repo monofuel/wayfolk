@@ -93,6 +93,19 @@ proc writeChatDump*(path, content: string) =
   except CatchableError as error:
     stderr.writeLine("Wayfolk chat dump failed: " & error.msg & "\n" & error.getStackTrace())
 
+proc designArgumentSchema(): ArgumentSchema =
+  ## Shared 3D stacked-layer blueprint schema for original survival builds (chat and idle).
+  let entry = objectArgument([
+    ("symbol", stringArgument("One uppercase A-Z symbol.")),
+    ("item", stringArgument("Exact Minecraft block item ID."))], ["symbol", "item"])
+  let level = ArgumentSchema(`type`: "array", maxItems: some(11),
+    items: stringArgument("One Z row (up to 11 chars). Characters are X positions, using palette symbols and . for air."))
+  objectArgument([
+    ("palette", ArgumentSchema(`type`: "array", maxItems: some(8), items: entry)),
+    ("layers", ArgumentSchema(`type`: "array", maxItems: some(8), items: level, description: some(
+      "One array of horizontal Z rows per Y level, bottom up (1-8 layers). For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
+    ["palette", "layers"])
+
 proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle: bool): FunctionTool =
   ## Advertise only actions the current game adapter can execute.
   var names, descriptions: seq[string]
@@ -109,16 +122,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
       ("count", integerArgument(1, 16))]
     if "build_design" in actions:
-      let entry = objectArgument([
-        ("symbol", stringArgument("One uppercase A-Z symbol.")),
-        ("item", stringArgument("Exact Minecraft block item ID."))], ["symbol", "item"])
-      let level = ArgumentSchema(`type`: "array", maxItems: some(9),
-        items: stringArgument("One Z row. Characters are X positions, using palette symbols and . for air."))
-      fields.add ("design", objectArgument([
-        ("palette", ArgumentSchema(`type`: "array", maxItems: some(8), items: entry)),
-        ("layers", ArgumentSchema(`type`: "array", maxItems: some(6), items: level, description: some(
-          "One array of horizontal Z rows per Y level, bottom up. For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
-        ["palette", "layers"]))
+      fields.add ("design", designArgumentSchema())
     if "walk_to" in actions:
       fields.add [("x", integerArgument(-30_000_000, 30_000_000)),
         ("y", integerArgument(-64, 320)), ("z", integerArgument(-30_000_000, 30_000_000))]
@@ -134,7 +138,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
   var properties = @[
     ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
     ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
-      description: some("Optional name, such as a player name, bot name, or chest label."))),
+      description: some("Optional name, such as a player name, bot name, chest label, or lowercase build_design name."))),
     ("building", ArgumentSchema(`type`: "string", maxLength: some(64),
       description: some("Building kind for build_building: house (5x6x5 enclosed), large_house (7x6x7 enclosed mob-proof cabin), crafting_building, storage_building, stone_storage_hall, enchanting_building, nether_portal, or pasture."))),
     ("count", integerArgument(1, MaxRequestedCount)),
@@ -147,6 +151,8 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
       description: some("Lua code snippet or reflexive policy for run_lua or set_lua_policy."))),
     ("items", ArgumentSchema(`type`: "array", maxItems: some(itemSlots), items: output)),
     ("structure", structure)]
+  if "build_design" in actions:
+    properties.add ("design", designArgumentSchema())
   functionTool("game_action",
     "Carry out the player's requested gameplay action immediately. " & descriptions.join(". "),
     properties, ["action"])
@@ -206,11 +212,11 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     elif job.requireObservation: chattools.definitions()
     else: @[]
   if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots, idle)
-  if idle: tools.add chattools.blockMapDefinition()
+  if idle or job.storageKey.startsWith("agent:recovery:"): tools.add chattools.blockMapDefinition()
   if not idle and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
-  let outputBudget = if idle and "build_design" in agentActions: MaxSettlementDesignTokens
+  let outputBudget = if "build_design" in agentActions: MaxSettlementDesignTokens
     elif job.requireObservation or idle: MaxReplyTokens * 4
     else: MaxReplyTokens * 2
   let body = CreateResponseReq(
@@ -225,7 +231,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Choose one useful step for the settlement. The current local map is already provided. Call game_action with the skill name in its action field. For walk_to, copy one of the provided foot coordinates. A floor at layer 0 needs clear feet and head space on layers 1 and 2, including the entrance. Put a walkable room's roof on layer 3 or higher. Include light and adapt materials to real stock."
+      "Choose one useful, creative step for the settlement. A local 9x5x9 block map is provided; call inspect_block_map with wider radius or inclusive bounds (up to 15x11x15 within 24 blocks) whenever you want to survey terrain, roofs, rivers, hills, caves, or nearby buildings before designing or scouting. Call game_action with the skill name in its action field. For walk_to, use a supported foot coordinate from walk_targets or a verified clear spot from inspect_block_map. For build_design, design varied original structures (up to 11x8x11): a floor at layer 0 needs clear feet and head space on layers 1 and 2 including the entrance, a walkable room's roof goes on layer 3 or higher, include lighting, and adapt palette materials to real stock."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -270,7 +276,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
 
   var selfOutputIndex= -1
   let deadline = getMonoTime() + initDuration(seconds = seconds)
-  let rounds = if idle: 2 else: MaxToolRounds
+  let rounds = if idle: 3 else: MaxToolRounds
   for round in 0..<rounds:
     if idle and round == rounds - 1:
       body.tools = some(tools.filterIt(it.name == "game_action"))

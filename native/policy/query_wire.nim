@@ -44,7 +44,12 @@ proc encoded*(payload: QueryPayload): string =
   of pathRead: toJson(payload.path)
   of recipeRead: toJson(payload.recipe)
   of recipeCraft: toJson(payload.craft)
-  of observationRead: toJson(payload.observation)
+  of observationRead:
+    if payload.observation.kind == oqRegion:
+      let r = payload.observation.region
+      $r.x1 & "," & $r.y1 & "," & $r.z1 & "," & $r.x2 & "," & $r.y2 & "," & $r.z2
+    else:
+      toJson(payload.observation)
 
 proc name*(request: QueryReq): string =
   ## Expose the serialized payload under Query.name.
