@@ -8,9 +8,11 @@ import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -28,6 +30,25 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class WayfolkBlockMapTests {
     private WayfolkBlockMapTests() {}
 
+    private static void sealRimAndSkylight(ServerLevel level, int ox, int gy, int oz, int maxDx, int maxDz, int topAirDy) {
+        for (int dx = -1; dx <= maxDx + 1; dx++) {
+            for (int dz = -1; dz <= maxDz + 1; dz++) {
+                boolean rim = (dx == -1 || dx == maxDx + 1 || dz == -1 || dz == maxDz + 1);
+                if (rim) {
+                    for (int dy = -1; dy <= topAirDy + 1; dy++) {
+                        BlockPos p = new BlockPos(ox + dx, gy + dy, oz + dz);
+                        var st = level.getBlockState(p);
+                        if (!st.getFluidState().isEmpty() || st.getBlock() instanceof FallingBlock) {
+                            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+                        }
+                    }
+                    continue;
+                }
+                level.setBlock(new BlockPos(ox + dx, gy + topAirDy + 1, oz + dz), Blocks.GLASS.defaultBlockState(), 2);
+            }
+        }
+    }
+
     @GameTest(template = "empty16", batch = "block_map_136", timeoutTicks = 160)
     public static void stackedAsciiCubeLocalAndRegion(GameTestHelper helper) {
         var level = helper.getLevel();
@@ -41,11 +62,12 @@ public final class WayfolkBlockMapTests {
         for (int dx = 0; dx <= 10; dx++) {
             for (int dz = 0; dz <= 10; dz++) {
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.STONE.defaultBlockState(), 2);
-                for (int dy = 1; dy <= 5; dy++) {
+                for (int dy = 1; dy <= 6; dy++) {
                     level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.AIR.defaultBlockState(), 2);
                 }
             }
         }
+        sealRimAndSkylight(level, ox, gy, oz, 10, 10, 6);
         // North stone-brick wall with 1x2 doorway at (ox+5, gy+1..2, oz+2).
         for (int dx = 3; dx <= 7; dx++) {
             for (int dy = 1; dy <= 3; dy++) {
@@ -183,11 +205,13 @@ public final class WayfolkBlockMapTests {
             for (int dz = 0; dz < 12; dz++) {
                 level.setBlock(new BlockPos(ox + dx, gy - 1, oz + dz), Blocks.DIRT.defaultBlockState(), 2);
                 level.setBlock(new BlockPos(ox + dx, gy, oz + dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
-                for (int dy = 1; dy <= 6; dy++) {
+                for (int dy = 1; dy <= 9; dy++) {
                     level.setBlock(new BlockPos(ox + dx, gy + dy, oz + dz), Blocks.AIR.defaultBlockState(), 2);
                 }
             }
         }
+        // Keep the glass skylight cap at gy+10 so it blocks falling gravel without entering build_site's headroom scan.
+        sealRimAndSkylight(level, ox, gy, oz, 11, 11, 9);
         // Existing player oak cabin at dx=1..3, dz=1..3 with protected chest inside.
         for (int dx = 1; dx <= 3; dx++) {
             for (int dz = 1; dz <= 3; dz++) {

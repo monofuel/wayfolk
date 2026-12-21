@@ -73,6 +73,18 @@ proc finishSalvageSummary(task: var BotTask, msgOverride = "") =
 
 proc finishOrEquipSalvage(task: var BotTask, view: ActorView, msgOverride = "") =
   ## Equip salvaged armor before finishing when items are kept in inventory (e.g. rescued from a gear-stealing mob).
+  if msgOverride == "" and task.salvageRepairCrater and task.targetChest.isSome and
+      task.salvagePhase in {svScanCrater, svWalkCrater, svFillCrater}:
+    # Crater patching walks over the blast floor and can pick up remaining spilled valuables;
+    # run one final deposit pass into the chest before finishing.
+    task.salvageRepairCrater = false
+    buildSalvageDepositList(task, view)
+    if task.salvageItems.len > 0:
+      let cp = task.targetChest.get()
+      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+      task.salvagePhase = svWalkChest
+      task.status = "depositing remaining rescued items"
+      return
   if msgOverride == "" and task.targetChest.isNone and hasCarriedArmor(view) and task.salvagePhase != svEquipArmor:
     task.salvagePhase = svEquipArmor
     task.status = "equipping rescued armor"

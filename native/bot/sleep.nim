@@ -191,6 +191,13 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
         finishSleep(task, false, "Could not reach the bed.")
 
   of slCheckDoor:
+    if task.sleepBedPos.isSome:
+      let bp = task.sleepBedPos.get()
+      if dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5) > 1.9:
+        task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 1.2)
+        task.sleepPhase = slWalkBed
+        task.status = "returning to bed"
+        return
     outQuery = some(BotQueryReq(kind: "findShelter", payload: "", radius: 6))
 
   of slCloseDoor:
@@ -203,7 +210,16 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of slSleep:
+    if task.sleepBedPos.isNone:
+      finishSleep(task, false, "Lost track of the bed.")
+      return
     let bp = task.sleepBedPos.get()
+    # Combat suspend/resume can pull the bot outside the house; walk back beside the bed before sleeping.
+    if dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5) > 1.9:
+      task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 1.2)
+      task.sleepPhase = slWalkBed
+      task.status = "returning to bed"
+      return
     aimAt(view, bp.x.float64 + 0.5, bp.y.float64 + 0.3, bp.z.float64 + 0.5, input)
     let req = %*{"x": bp.x, "y": bp.y, "z": bp.z}
     outQuery = some(BotQueryReq(kind: "sleepBed", payload: $req, radius: 0))
