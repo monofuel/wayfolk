@@ -80,6 +80,7 @@ proc gateReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     task.targetItem = cells[p]
     task.placementFacing = lane.facing
     task.roadStart = lane.stand
+    task.status = &"checking gate alignment at {p}"
     task.roadPhase = rdGateRead
   of rdGateRead:
     let facing = doc{"facing"}.getStr()
@@ -106,6 +107,7 @@ proc gateReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.nextGate()
   of rdGateMine:
     if doc{"block"}.getStr() == "air" and task.mineAttempted:
+      task.status = &"recovering the gate removed at {p}"
       task.roadPhase = rdGatePickup
       task.chopTicks = 0
     else:
@@ -160,11 +162,14 @@ proc stepGateAudit*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.alignTarget(view,input,query)
   of rdGatePickup:
     if view.countCarried(task.targetItem) > 0:
-      if dist2(view.x,view.z,p.x.float64+0.5,p.z.float64+0.5) > 0.9:
+      let edge = max(abs(view.x-p.x.float64-0.5),abs(view.z-p.z.float64-0.5))
+      if edge > 0.81:
+        task.status = &"replacing the rotated gate at {p}"
         task.roadPhase = rdGatePlace
       else:
-        if abs(task.nav.targetX-stand.x.float64-0.5) > 0.1 or abs(task.nav.targetZ-stand.z.float64-0.5) > 0.1:
-          task.nav = initNav(stand.x.float64+0.5,stand.y.float64,stand.z.float64+0.5,0.4)
+        if task.nav.radius > 0.12 or abs(task.nav.targetX-stand.x.float64-0.5) > 0.1 or
+            abs(task.nav.targetZ-stand.z.float64-0.5) > 0.1:
+          task.nav = initNav(stand.x.float64+0.5,stand.y.float64,stand.z.float64+0.5,0.12)
         discard stepNav(view,task.nav,input,query)
       return
     inc task.chopTicks
