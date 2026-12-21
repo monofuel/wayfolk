@@ -25,7 +25,8 @@ proc selectCargo(task: var BotTask, view: ActorView) =
     task.minePhase = task.mineCargo.resume
     task.status = &"preparing to mine {task.mineDropItem} with room for the drops"
     return
-  for (item, reserve) in [("wheat_seeds",16),("wheat",16),("beetroot_seeds",16),
+  for (item, reserve) in [("shears",1),("stone_shovel",1),("stone_hoe",1),
+      ("wheat_seeds",16),("wheat",16),("beetroot_seeds",16),
       ("sugar_cane",4),("rotten_flesh",0),("granite",0),("diorite",0),("andesite",0),("tuff",0),("flint",0)]:
     if item == task.mineDropItem: continue
     let total = view.countCarried(item)

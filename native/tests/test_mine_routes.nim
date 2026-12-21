@@ -186,7 +186,7 @@ block signedSoftmaxMarker:
 block fullQuarryPack:
   var actor = view
   for slot in 0..35:
-    let item = if slot == 0: "diamond_pickaxe" elif slot in 1..5: "wheat_seeds" else: "shears"
+    let item = if slot == 0: "diamond_pickaxe" elif slot in 1..5: "wheat_seeds" else: "iron_ingot"
     actor.inventory.add InvItem(slot:slot,item:item,count:(if item == "wheat_seeds": 64 else: 1))
   var task: BotTask
   task.startMiningResource(actor,"cobblestone",32)
@@ -209,6 +209,10 @@ block fullQuarryPack:
   task.minePhase = mnShaftCheck
   task.mineWaypoints = @[(0,71,0),(1,70,0)]
   doAssert task.prepareMineCargo(full) and task.minePhase == mnReturnSurface
+  actor = full
+  for slot in 1..5: actor.inventory[slot] = InvItem(slot: slot, item: "shears", count: 1)
+  task.startMiningResource(actor,"cobblestone",32)
+  doAssert task.prepareMineCargo(actor) and task.mineCargo.item == "shears"
 
 block signedFlatElbow:
   let at = ActorView(x: 12.5, y: 24, z: -325.5, onGround: true, health: 20)
