@@ -111,6 +111,32 @@ block returnWithoutHome:
   task.stepMiningResource(view,controls,req,initTable[string,int32]())
   doAssert task.finished and not controls.mine
 
+block returnToSettlementDeparture:
+  let memory = %*{"idle": {"home": {"x": 0,"y": 71,"z": 10}},
+    "basePlan": {"mineSign": [-38,69,10], "farmBed": [-30,70,-22]}}
+  let farm = ActorView(x: -31.5, y: 69.9375, z: -22.5, onGround: true)
+  let folk = Folk(memory: memory, lastView: farm,
+    task: BotTask(kind: tkMineResource, mineUnderground: true, mineDropItem: "cobbled_deepslate"))
+  folk.loadMinePlan()
+  doAssert folk.task.mineHome == some((0,71,10))
+  doAssert folk.task.mineReturnAnchor == some((-32,69,-23))
+  doAssert folk.task.protectedDig((0,70,10), "stone")
+  folk.task.mineWaypoints = @[(-35,69,11), (-36,68,11)]
+  folk.task.transitionToSurfaceReturn(farm)
+  doAssert folk.task.mineWaypoints == @[(-32,69,-23), (-35,69,11), (-36,68,11)]
+  folk.task.mineWaypoints.setLen(1)
+  folk.task.nextReturnStep()
+  var controls: ActorInput
+  var req: Option[BotQueryReq]
+  folk.task.walkBack(ActorView(x: -34.5, y: 69, z: 11.5, onGround: true), controls, req)
+  doAssert req.isSome and controls.forward == 0 and parseJson(req.get().payload)["z"].getFloat() == -22.5
+  folk.task.walkBack(farm, controls, req)
+  doAssert folk.task.mineWaypoints.len == 0
+  let belowFarm = Folk(memory: memory, lastView: ActorView(x: -31.5, y: 60, z: -22.5, onGround: true),
+    task: BotTask(kind: tkMineResource, mineUnderground: true))
+  belowFarm.loadMinePlan()
+  doAssert belowFarm.task.mineReturnAnchor.isNone
+
 block wetRoof:
   let folk = Folk(task: BotTask(kind: tkMineResource,minePhase: mnShaftDig),
     lastView: ActorView(headInWater: true,hasLook: true,look: (0,32,0),lookBlock: "stone"))
@@ -432,6 +458,18 @@ block depositReportingAndMultiHopApproach:
   distantMine.walkToShaft(farFromMine, hopIn, hopQ)
   doAssert hopQ.isSome and hopIn.forward == 0
   doAssert dist2(farFromMine.x, farFromMine.z, distantMine.nav.targetX, distantMine.nav.targetZ) <= 32.01
+
+  # The Softmax sign hangs below the upper lane. Survey the intact flight from
+  # nearby ground before targeting the sign's own inaccessible elevation.
+  var softEntry = BotTask(kind: tkMineResource, minePhase: mnWalkShaft, mineSign: some((-19, 56, -327)),
+    mineHome: some((-30, 64, -340)), nav: initNav(-18.5, 56.0, -326.5, 2.5), deadlineTick: 9999)
+  let upperLane = ActorView(x: -26.5, y: 65.0, z: -329.5, health: 20.0, onGround: true)
+  hopQ.reset()
+  hopIn = ActorInput()
+  softEntry.walkToShaft(upperLane, hopIn, hopQ)
+  doAssert softEntry.minePhase == mnPickShaft and hopQ.isNone and hopIn.forward == 0
+  softEntry.stepMiningResource(upperLane, hopIn, hopQ, initTable[string, int32]())
+  doAssert hopQ.isSome and hopQ.get().payload == "-26,51,-334,-12,60,-320"
 
   # Snowhaven signed mine (-38,69,10) under hilltop: arriving at Y=72 above the sign must still find
   # the descending -X staircase along Z=11 (floor Y=68..65) by centering mnPickShaft on the sign (#118).

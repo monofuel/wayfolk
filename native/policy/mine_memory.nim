@@ -1,7 +1,7 @@
 ## Carry observed mine access between jobs in the companion's existing world memory.
 
 import
-  std/[json, options, strutils],
+  std/[json, math, options, strutils],
   ../bot/[mine_routes, types],
   ./[actors, memory_store]
 
@@ -187,7 +187,23 @@ proc loadMinePlan*(folk: Folk) =
     plan = folk.memory{"basePlan"}
     steps = plan{"mineSteps"}
   if home != nil and home.hasKey("x") and home.hasKey("y") and home.hasKey("z"):
-    folk.task.mineHome = some((home["x"].getInt(), home["y"].getInt(), home["z"].getInt()))
+    let origin: BlockPos = (home["x"].getInt(), home["y"].getInt(), home["z"].getInt())
+    folk.task.mineHome = some(origin)
+    let view = folk.lastView
+    if folk.task.kind == tkMineResource and folk.task.mineUnderground and not folk.task.mineAscending and
+        view.onGround and not (view.inWater or view.headInWater or view.inLava) and
+        view.y in (origin.y - 3).float..(origin.y + 6).float:
+      let
+        feet: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
+        hull = folk.observedExactHull()
+        farm = folk.observedFarmBed()
+      if dist2(view.x, view.z, origin.x.float, origin.z.float) <= 14.0 or
+          (hull.isSome and hull.get().contains(feet.x, feet.z)) or
+          (farm.isSome and abs(feet.y - farm.get().y) <= 1 and
+            abs(feet.x - farm.get().x) <= 6 and abs(feet.z - farm.get().z) <= 6):
+        # Return to the grounded place we actually left within the settlement.
+        # The home centroid may be across a ravine or behind another perimeter.
+        folk.task.mineReturnAnchor = some(feet)
   if steps != nil and steps.kind == JArray:
     for p in steps:
       if p.kind == JArray and p.len == 3:
