@@ -41,6 +41,24 @@ proc isProtectedBreakTarget*(blockName: string): bool =
     if name.endsWith(suffix): return true
   false
 
+proc isHazardousUseItem*(item: string): bool =
+  ## Strictly refuse fire, lava, explosive, liquid-flooding, or teleport items in free-form LLM use_held.
+  var clean = item.strip().toLowerAscii()
+  if clean.startsWith("minecraft:"): clean = clean[10..^1]
+  clean in ["flint_and_steel", "lava_bucket", "fire_charge", "tnt", "tnt_minecart",
+    "end_crystal", "respawn_anchor", "water_bucket", "powder_snow_bucket",
+    "pufferfish_bucket", "splash_potion", "lingering_potion", "ender_pearl", "chorus_fruit"]
+
+proc isSafeInteractBlock*(blockName: string): bool =
+  ## Non-destructive world blocks suitable for bare-hand right-click interaction.
+  var clean = blockName.strip().toLowerAscii()
+  if clean.startsWith("minecraft:"): clean = clean[10..^1]
+  if clean in ["lever", "bell", "note_block", "campfire", "soul_campfire",
+      "jukebox", "composter", "lectern", "cauldron"]:
+    return true
+  clean.endsWith("_button") or clean.endsWith("_door") or
+    clean.endsWith("_fence_gate") or clean.endsWith("_trapdoor")
+
 proc gateFacing(p: BlockPos, reply: string): string =
   ## Same-height flanks determine the fence line independently of approach yaw.
   if reply.startsWith("error:"): return ""

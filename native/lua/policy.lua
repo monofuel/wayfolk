@@ -504,7 +504,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       log("idle: " .. cfg.lastFailure)
       return false
     end
-  elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "build_design" then
+  elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "use_held" or choice == "build_design" then
     local _, okFree = _WF.goalVerify.dispatchIdleDesignOrFree(choice, args, cfg, me, blocks, bot, tick, saveIdleCfg, log)
     if not okFree then return false end
     started = true
@@ -904,7 +904,7 @@ local function startIdleDecision(stock)
     else
       nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, breed_animals = true,
         tidy_base = true, start_project = true, advance_project = true, build_building = true,
-        build_design = true, place_block = true, break_block = true, build_farm = true, stockpile_resources = true }
+        build_design = true, place_block = true, break_block = true, use_held = true, build_farm = true, stockpile_resources = true }
     end
   end
   local idleCooldowns = {
@@ -979,6 +979,7 @@ local function startIdleDecision(stock)
           or (not nearHome and not ((not isNight) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld)))) then
       elseif name == "place_block" and (type(bot.place_block) ~= "function" or not _WF.goalVerify.hasPlaceableBlockInInventory(inventory)) then
       elseif name == "break_block" and type(bot.mine_block) ~= "function" then
+      elseif name == "use_held" and (type(bot.use_item_at) ~= "function" or not _WF.goalVerify.canOfferUseHeld(inventory, nearHome)) then
       elseif name == "drop_item" and (type(bot.drop_item) ~= "function" or type(inventory) ~= "table" or #inventory == 0) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
         -- only pitch a new creative project when no project is already active
@@ -1251,7 +1252,7 @@ function on_agent_action(turnKey, choice, args)
       deferredDone = nil
       say("Inspecting the building now to remodel it in place.")
     end
-  elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "build_design" then
+  elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "use_held" or choice == "build_design" then
     local _, startedNow = _WF.goalVerify.dispatchChatDesignOrFree(choice, args, busy, me, blocks, bot, getIdleCfg, saveIdleCfg, say)
     if startedNow then
       actionInFlight = true
@@ -2569,6 +2570,11 @@ function on_task_done(kind, ok, message)
     elseif not chainReturn then
       returnHomeHops = 0
       returnHomeRot = 0
+    end
+    if not idleTaskActive then
+      local cfgPost = getIdleCfg()
+      local fastTick = _WF.goalVerify.nextPostTaskActivityTick(tick, cfgPost.quietDelayTicks, idleLastHumanChatTick, cfgPost, ok, finishedChoice, me.health, nearbyThreat())
+      idleLastActivityTick = math.min(idleLastActivityTick, fastTick)
     end
     return
   end

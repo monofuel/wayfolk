@@ -155,6 +155,12 @@ proc fakeModel() {.thread.} =
     doAssert "- drop_item: toss a carried item" in $dropReq["input"]
     dropConn.sendCall("game_action", %*{"action": "drop_item", "name": "minecraft:LANTERN", "count": 0})
 
+    # Phase 5: creative IdleSystemPrompt + safe use_held keep static KV-cache prefix byte-identical!
+    let (useConn, useReq) = listener.acceptRequest()
+    checkPrefix(request, useReq)
+    doAssert "- use_held: interact safely with a block" in $useReq["input"]
+    useConn.sendCall("game_action", %*{"action": "use_held", "name": "minecraft:bone_meal", "x": 3, "y": 71, "z": -5})
+
     let (chatAgain, changedChat) = listener.acceptRequest()
     checkPrefix(chat, changedChat)
     doAssert "- build_design: build an original shelter" in $changedChat["input"]
@@ -286,6 +292,17 @@ proc replyThroughWorker() =
   let dropped = turns[0].selectedAction.get()
   doAssert dropped.choice == "drop_item" and dropped.arguments.name == "lantern" and dropped.arguments.count.get() == 1
   actions.descriptions.del("drop_item")
+
+  actions.descriptions["use_held"] = "interact safely with a block"
+  reply("Probe", "", "Bonemeal garden", includeStatus = false, storageKey = "agent:idle:10",
+    captureAction = true, agentActions = actions)
+  waitFor(proc(): bool =
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert turns.len == 1 and turns[0].key == "agent:idle:10" and not turns[0].failed
+  let used = turns[0].selectedAction.get()
+  doAssert used.choice == "use_held" and used.arguments.name == "bone_meal" and used.arguments.z.get() == -5
+  actions.descriptions.del("use_held")
 
   reply("Probe", "", "Hello again", includeStatus = false, agentActions = actions, actor = FixtureActor)
   waitFor(proc(): bool = pendingReplies() > 0)

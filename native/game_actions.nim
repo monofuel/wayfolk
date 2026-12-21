@@ -214,6 +214,19 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   elif input.action == "break_block":
     if coordinateCount != 3:
       raise newException(ValueError, "break_block requires exact target coordinates x, y, z.")
+  elif input.action == "use_held":
+    if coordinateCount != 3:
+      raise newException(ValueError, "use_held requires exact target coordinates x, y, z.")
+    var useItem = strippedName.toLowerAscii()
+    if useItem.len == 0 and input.items.len > 0:
+      useItem = input.items[0].item.strip().toLowerAscii()
+    if useItem.startsWith("minecraft:"): useItem = useItem[10..^1]
+    if useItem.len == 0: useItem = "hand"
+    if not useItem.shortItemId or useItem in ["flint_and_steel", "lava_bucket", "fire_charge",
+        "tnt", "tnt_minecart", "end_crystal", "respawn_anchor", "water_bucket",
+        "powder_snow_bucket", "pufferfish_bucket", "splash_potion", "lingering_potion",
+        "ender_pearl", "chorus_fruit"]:
+      raise newException(ValueError, "use_held refused hazardous or invalid item; use a safe item like bone_meal or omit name to interact bare-handed.")
   elif input.action == "drop_item":
     var dropItem = strippedName.toLowerAscii()
     if dropItem.len == 0 and input.items.len > 0:
@@ -222,8 +235,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if not dropItem.shortItemId:
       raise newException(ValueError, "drop_item requires an exact Minecraft item ID in name.")
   if idle:
-    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block"]:
-      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block, break_block or build_design.")
+    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block", "use_held"]:
+      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block, break_block, use_held or build_design.")
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
     if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
@@ -232,9 +245,10 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
         input.items.len > 0 or cleanCount.get(1) notin 1..16:
       raise newException(ValueError, "Unsupported idle action argument.")
   var cleanName = strippedName
-  if input.action in ["place_block", "drop_item", "craft_item", "smelt_item", "mine_resource"]:
+  if input.action in ["place_block", "drop_item", "use_held", "craft_item", "smelt_item", "mine_resource"]:
     cleanName = cleanName.toLowerAscii()
     if cleanName.startsWith("minecraft:"): cleanName = cleanName[10..^1]
+    if input.action == "use_held" and cleanName.len == 0: cleanName = "hand"
   result = GameAction(
     choice: input.action,
     arguments: ActionArguments(

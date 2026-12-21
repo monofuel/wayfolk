@@ -164,8 +164,9 @@ block luaAdventureLoggingAndPreDuskSafety:
     _placedBlocks = {}
     _minedBlocks = {}
     _droppedItems = {}
+    _usedItems = {}
     _asciiCalls = {}
-    _carried = { lantern = 4, oak_planks = 12 }
+    _carried = { lantern = 4, oak_planks = 12, bone_meal = 3 }
     _lastOffered = nil
     _curTask = { active = false, kind = "tkNone", status = "idle" }
     log = function(m) _log[#_log + 1] = tostring(m) end
@@ -233,6 +234,11 @@ block luaAdventureLoggingAndPreDuskSafety:
       drop_item = function(item, count)
         _droppedItems[#_droppedItems + 1] = { item = item, count = count }
         _curTask = { active = true, kind = "tkDropItem" }
+        return true
+      end,
+      use_item_at = function(x, y, z, item, safeFree)
+        _usedItems[#_usedItems + 1] = { x = x, y = y, z = z, item = item, safeFree = safeFree }
+        _curTask = { active = true, kind = "tkUseHeld" }
         return true
       end,
       sail_boat = function() return true end,
@@ -559,6 +565,77 @@ block luaAdventureLoggingAndPreDuskSafety:
     on_task_done("tkTendCrops", false, "Crop missing at (-34, 70, -23). Could not safely replant.")
     assert((memory.get("idle").failedUntil.tend_crops or 0) == 27000 + 1200,
       "replant failure must set bounded 1200-tick tend_crops backoff")
+
+    -- 12. Phase 5 fast post-task turnaround: 80 ticks on normal clean completion, 40 ticks with selfPlan,
+    --     while failures and recent human chat (<1200 ticks) preserve full wait!
+    local cfgTurn = memory.get("idle")
+    cfgTurn.quietDelayTicks = 1200
+    cfgTurn.selfPlan = nil
+    memory.set("idle", cfgTurn)
+    idleLastHumanChatTick = -9999
+    me.x, me.y, me.z = 0, 64, 0
+    me.health, me.threatPresent, me.threatDist = 20, false, 99.0
+    tick = 28000
+    idleTaskActive = true
+    idleCurrentChoice = "place_block"
+    on_task_done("tkPlace", true, "Placed lantern at 2, 64, 2.")
+    local qd = getIdleCfg().quietDelayTicks
+    assert(idleLastActivityTick == 28000 - (qd - 80),
+      "clean completion without selfPlan must shorten wait to 80 ticks, got remaining=" .. tostring(qd - (28000 - idleLastActivityTick)))
+
+    cfgTurn = memory.get("idle")
+    cfgTurn.selfPlan = "Build a cozy lantern garden beside the path."
+    memory.set("idle", cfgTurn)
+    tick = 28500
+    idleTaskActive = true
+    idleCurrentChoice = "place_block"
+    on_task_done("tkPlace", true, "Placed lantern at 3, 64, 2.")
+    assert(idleLastActivityTick == 28500 - (qd - 40),
+      "clean completion with active selfPlan must shorten wait to 40 ticks, got remaining=" .. tostring(qd - (28500 - idleLastActivityTick)))
+
+    tick = 29000
+    idleTaskActive = true
+    idleCurrentChoice = "place_block"
+    on_task_done("tkPlace", false, "Could not place lantern.")
+    assert(idleLastActivityTick == 29000,
+      "failed task must preserve normal wait without fast turnaround")
+
+    idleLastHumanChatTick = 29200
+    tick = 29500
+    idleTaskActive = true
+    idleCurrentChoice = "place_block"
+    on_task_done("tkPlace", true, "Placed lantern at 4, 64, 2.")
+    assert(idleLastActivityTick == 29500,
+      "recent human chat (<1200 ticks) must preserve full human-chat courtesy delay")
+    idleLastHumanChatTick = -9999
+
+    -- 13. Phase 5 safe use_held / right-click world interaction: allows bone_meal & safe blocks (bell/lever/door),
+    --     strictly refuses flint_and_steel, lava_bucket, fire_charge, tnt, water_bucket, and non-interactive chests!
+    local origW3 = blocks.world_name
+    blocks.world_name = function(x, y, z)
+      if x == 2 and y == 64 and z == 2 then return "bell" end
+      if x == 3 and y == 64 and z == 2 then return "lever" end
+      if x == 4 and y == 64 and z == 2 then return "chest" end
+      if x == 5 and y == 64 and z == 2 then return "grass_block" end
+      return y <= 63 and "grass_block" or "air"
+    end
+    local preUse = #_usedItems
+    assert(dispatchIdleChoice("use_held", { name = "minecraft:bone_meal", x = 5, y = 64, z = 2 }) ~= false
+      and #_usedItems == preUse + 1 and _usedItems[#_usedItems].item == "bone_meal" and _usedItems[#_usedItems].safeFree == true,
+      "use_held must allow carried bone_meal")
+    assert(dispatchIdleChoice("use_held", { x = 2, y = 64, z = 2 }) ~= false
+      and #_usedItems == preUse + 2 and _usedItems[#_usedItems].item == "hand",
+      "use_held bare-hand must allow ringing a bell")
+    assert(dispatchIdleChoice("use_held", { name = "hand", x = 3, y = 64, z = 2 }) ~= false
+      and #_usedItems == preUse + 3, "use_held bare-hand must allow toggling a lever")
+    for _, badItem in ipairs({ "flint_and_steel", "lava_bucket", "fire_charge", "tnt", "water_bucket" }) do
+      assert(dispatchIdleChoice("use_held", { name = badItem, x = 2, y = 64, z = 2 }) == false,
+        "use_held must refuse hazardous item " .. badItem)
+    end
+    assert(dispatchIdleChoice("use_held", { name = "hand", x = 4, y = 64, z = 2 }) == false,
+      "use_held bare-hand must refuse non-interactive chest")
+    assert(#_usedItems == preUse + 3, "refused use_held calls must never dispatch bot.use_item_at")
+    blocks.world_name = origW3
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
@@ -694,6 +771,47 @@ block phase4BreakGuardDropAndGameActionsNormalization:
     discard validateIdleAction("game_action", """{"action":"break_block","x":3,"z":-4}""", offered, 0)
     doAssert false, "break_block must require all three coordinates"
   except ValueError: discard
+
+block phase5SafeUseHeldAndHazardousRefusal:
+  for haz in ["flint_and_steel", "lava_bucket", "fire_charge", "tnt", "water_bucket", "end_crystal"]:
+    doAssert isHazardousUseItem(haz), "must mark hazardous: " & haz
+  doAssert not isHazardousUseItem("bone_meal") and not isHazardousUseItem("hand")
+  for safeBlk in ["bell", "lever", "note_block", "oak_door", "spruce_fence_gate", "oak_trapdoor", "stone_button", "campfire"]:
+    doAssert isSafeInteractBlock(safeBlk), "must allow safe interact: " & safeBlk
+  doAssert not isSafeInteractBlock("chest") and not isSafeInteractBlock("tnt")
+
+  let offered = {"use_held": "Interact with block"}.toOrderedTable
+  let bm = validateIdleAction("game_action", """{"action":"use_held","name":"minecraft:bone_meal","x":2,"y":64,"z":3}""", offered, 0)
+  doAssert bm.choice == "use_held" and bm.arguments.name == "bone_meal"
+  let bare = validateIdleAction("game_action", """{"action":"use_held","x":2,"y":64,"z":3}""", offered, 0)
+  doAssert bare.choice == "use_held" and bare.arguments.name == "hand"
+  for haz in ["flint_and_steel", "lava_bucket", "fire_charge", "tnt"]:
+    try:
+      discard validateIdleAction("game_action", "{\"action\":\"use_held\",\"name\":\"" & haz & "\",\"x\":2,\"y\":64,\"z\":3}", offered, 0)
+      doAssert false, "use_held must reject hazardous item " & haz
+    except ValueError: discard
+
+  # Nim tkUseHeld bare-hand interacts cleanly with a bell and refuses a chest.
+  var bellTask = BotTask(kind: tkUseHeld, targetPos: (2, 64, 2), targetItem: "hand",
+    deadlineTick: 400, nav: initNav(2.5, 64.5, 2.5, 3.2))
+  let bellView = ActorView(x: 1.5, y: 64.0, z: 1.5, onGround: true, hasLook: true, look: (2, 64, 2), lookBlock: "bell")
+  var uIn = neutralInput(0, 0)
+  var uQ: Option[BotQueryReq]
+  for _ in 1 .. 3: stepTask(bellTask, bellView, uIn, uQ, initTable[string, int32]())
+  doAssert not bellTask.finished and not uIn.use
+  stepTask(bellTask, bellView, uIn, uQ, initTable[string, int32]())
+  doAssert uIn.use and not bellTask.finished
+  uIn = neutralInput(0, 0)
+  for _ in 1 .. 2: stepTask(bellTask, bellView, uIn, uQ, initTable[string, int32]())
+  doAssert bellTask.finished and bellTask.ok and "bell" in bellTask.message
+
+  var chestTask = BotTask(kind: tkUseHeld, targetPos: (2, 64, 2), targetItem: "hand",
+    deadlineTick: 400, nav: initNav(2.5, 64.5, 2.5, 3.2))
+  let chestView = ActorView(x: 1.5, y: 64.0, z: 1.5, onGround: true, hasLook: true, look: (2, 64, 2), lookBlock: "chest")
+  for _ in 1 .. 4:
+    uIn = neutralInput(0, 0)
+    stepTask(chestTask, chestView, uIn, uQ, initTable[string, int32]())
+  doAssert chestTask.finished and not chestTask.ok and not uIn.use
 
 block morningCheckinFormatting:
   let mPitch = formatMorningCheckin("Monofuel", "With what we've got in stock, we could build a covered market stall!", newJArray())

@@ -433,10 +433,24 @@ proc luaBotPlaceBlock(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotUseItemAt(L: PState): cint {.cdecl.} =
-  ## bot.use_item_at(x, y, z, item) -> walk within reach, aim at block, and use held item (e.g. bucket or flint_and_steel).
+  ## bot.use_item_at(x, y, z, item, [safeFreeForm]) -> walk within reach, aim at block, and use held item (or bare hand).
   const Sig = "bot.use_item_at(x, y, z, item)"
   let pos: BlockPos = (L.reqCoordInt(1, Sig, "x"), L.reqCoordInt(2, Sig, "y"), L.reqCoordInt(3, Sig, "z"))
-  let item = L.reqNonEmptyStr(4, Sig, "item")
+  var item = if L.gettop() >= 4 and L.kind(4) == TSTRING: L.toString(4).strip().toLowerAscii() else: "hand"
+  if item.startsWith("minecraft:"): item = item[10..^1]
+  if item.len == 0: item = "hand"
+  let safeFree = L.gettop() >= 5 and L.toBool(5)
+  if safeFree:
+    if isHazardousUseItem(item):
+      L.pushbool(false)
+      L.pushstring("Refused hazardous item " & item & " for free-form use_held.")
+      return 2
+    if item == "hand":
+      let existing = cur.localBlockAt(pos)
+      if existing.len > 0 and not isSafeInteractBlock(existing):
+        L.pushbool(false)
+        L.pushstring("Block " & existing & " at (" & $pos.x & "," & $pos.y & "," & $pos.z & ") is not a safe interactive block.")
+        return 2
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startUseHeld(cur.task, cur.lastView, pos, item, recip)
   L.pushbool(true)

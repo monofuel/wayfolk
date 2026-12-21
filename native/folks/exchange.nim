@@ -17,8 +17,9 @@ const
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
   IdleSystemPrompt* =
-    "Choose one useful, creative settlement step quietly. Use game_action for ordinary skills; add a short project note to continue later. " &
-    "For a new structure use the separate build_design tool if offered: pick a clear plot from inspect_block_map (radius 5, vertical 3) or omit x/y/z for automatic selection, walk closer to distant plots first, place the floor above solid ground, and include headroom and light. " &
+    "You are an imaginative Minecraft companion shaping a lively, welcoming settlement to explore and share in VR. " &
+    "Use game_action for exploration, creative detailing (place_block, break_block, use_held, drop_item), and survival upkeep that fuels your projects; add a short project note to chain multi-step ideas smoothly. " &
+    "For an original structure use the separate build_design tool if offered: give it warmth and character (glazed windows, garden beds, seats, warm lanterns, scenic viewpoints) instead of bare boxes; pick a surveyed clear plot or inspect_block_map (radius 5, vertical 3) or omit x/y/z for automatic selection, walk closer to distant plots first, place the floor above solid ground, and include headroom and light. " &
     "Plan only steps your offered skills can finish. Once a goal's target is met, transition to a distinct next project instead of hoarding excess torches/stone/bricks. " &
     "Use what you gathered, adapt if a step failed or changed nothing, leave players space, keep routes open, avoid duplicates, and do not add storage. " &
     "Raw copper smelts into copper_ingot (9 craft 1 copper_block); raw gold smelts into gold_ingot; upkeep stocks bread in shared Food from surplus wheat."
@@ -137,12 +138,12 @@ proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
         description: some("Optional short self-authored multi-step plan/intent to persist across turns (objective, next step, and how to verify it)."))),
       ("action", action),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
-        description: some("Minecraft output item ID for crafting or smelting, block/item ID for place_block or drop_item, resource for gathering, or animal species."))),
+        description: some("Minecraft output item ID for crafting or smelting, block/item ID for place_block, drop_item, or use_held (omit or 'hand' for bare-hand interact), resource for gathering, or animal species."))),
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
       ("count", integerArgument(1, 16)),
-      ("x", integerArgument(-30_000_000, 30_000_000, "Destination X for walk_to, sail_boat, place_block, or break_block.")),
-      ("y", integerArgument(-64, 319, "Required supported foot Y for walk_to or target Y for place_block/break_block. Omit for sailing.")),
-      ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z for walk_to, sail_boat, place_block, or break_block. Keep its sign."))],
+      ("x", integerArgument(-30_000_000, 30_000_000, "Destination X for walk_to, sail_boat, place_block, break_block, or use_held.")),
+      ("y", integerArgument(-64, 319, "Required supported foot Y for walk_to or target Y for place_block/break_block/use_held. Omit for sailing.")),
+      ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z for walk_to, sail_boat, place_block, break_block, or use_held. Keep its sign."))],
       ["action"])
   let output = objectArgument([
     ("item", ArgumentSchema(`type`: "string")),

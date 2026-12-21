@@ -256,6 +256,19 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let count = max(1, doc{"count"}.getInt(1))
       startDropItem(task, view, item, count, recipient)
       return (true, task.status)
+    of "use_held", "interact_block":
+      var item = doc{"item"}.getStr(doc{"name"}.getStr("hand")).strip().toLowerAscii()
+      if item.startsWith("minecraft:"): item = item[10..^1]
+      if item.len == 0: item = "hand"
+      if item in ["flint_and_steel", "lava_bucket", "fire_charge", "tnt", "tnt_minecart",
+          "end_crystal", "respawn_anchor", "water_bucket", "powder_snow_bucket",
+          "pufferfish_bucket", "splash_potion", "lingering_potion", "ender_pearl", "chorus_fruit"]:
+        return (false, "Refused hazardous item " & item & " for use_held.")
+      let px = doc{"x"}.getInt()
+      let py = doc{"y"}.getInt()
+      let pz = doc{"z"}.getInt()
+      startUseHeld(task, view, (px, py, pz), item, recipient)
+      return (true, task.status)
     of "escape_underground":
       startUndergroundEscape(task, view, recipient)
       return (true, task.status)

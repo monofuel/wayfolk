@@ -343,7 +343,26 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.targetItem == "bone_meal" and task.targetCount > 0:
       task.finished = true
       task.ok = view.countCarried("bone_meal") == task.targetCount - 1
-      task.message = if task.ok: "Used one bone meal on the wheat." else: "The wheat did not take the bone meal."
+      let tgt = if task.minePickup.len > 0: task.minePickup else: "wheat"
+      task.message = if task.ok: &"Used one bone meal on the {tgt}." else: &"The {tgt} did not take the bone meal."
+      return
+    let bareHand = task.targetItem in ["", "hand"]
+    if bareHand:
+      aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+      inc task.chopTicks
+      if task.chopTicks == 4:
+        if view.hasLook and view.look == p and isSafeInteractBlock(view.lookBlock):
+          task.minePickup = view.lookBlock
+          input.use = true
+        else:
+          task.finished = true
+          task.ok = false
+          let seen = if view.hasLook: view.lookBlock else: "unobserved"
+          task.message = &"Block at {p.x}, {p.y}, {p.z} ({seen}) is not a safe interactive block."
+      elif task.chopTicks >= 6:
+        task.finished = true
+        task.ok = true
+        task.message = &"Interacted with {task.minePickup} at {p.x}, {p.y}, {p.z}."
       return
     let slot = view.findSlot(task.targetItem)
     if slot < 0:
@@ -377,13 +396,17 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.chopTicks < 4:
       return
     if task.targetItem == "bone_meal":
+      let bonemealTarget = view.lookBlock in ["wheat", "carrots", "potatoes", "beetroots",
+        "grass_block", "moss_block", "azalea", "flowering_azalea", "sweet_berry_bush"] or
+        view.lookBlock.endsWith("_sapling")
       if view.selectedSlot == slot and view.aligned(input, p) and
-          view.lookBlock == "wheat" and not view.occupiedCrop(p):
+          bonemealTarget and not view.occupiedCrop(p):
+        task.minePickup = view.lookBlock
         task.targetCount = view.countCarried("bone_meal")
         input.use = true
       elif task.chopTicks >= 10:
         task.finished = true
-        task.message = "No clear view of the wheat."
+        task.message = "No clear view of the target plant for bone meal."
       return
     let req = %*{"slot": slot, "item": task.targetItem}
     outQuery = some(BotQueryReq(kind: "useHeld", payload: $req, radius: 0))

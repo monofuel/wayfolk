@@ -869,6 +869,89 @@ local function validateFreeDropItem(rawItem, rawCount, botApi, maxCount)
   return true, item, qty
 end
 
+local HAZARDOUS_USE_ITEMS = {
+  flint_and_steel = true, lava_bucket = true, fire_charge = true, tnt = true,
+  tnt_minecart = true, end_crystal = true, respawn_anchor = true, water_bucket = true,
+  powder_snow_bucket = true, pufferfish_bucket = true, splash_potion = true,
+  lingering_potion = true, ender_pearl = true, chorus_fruit = true
+}
+
+local SAFE_INTERACT_EXACT = {
+  lever = true, bell = true, note_block = true, campfire = true, soul_campfire = true,
+  jukebox = true, composter = true, lectern = true, cauldron = true
+}
+
+local SAFE_USE_ITEMS = {
+  hand = true, bone_meal = true, shears = true, brush = true,
+  glow_ink_sac = true, ink_sac = true, honeycomb = true, name_tag = true
+}
+
+local function isHazardousUseItem(name)
+  if type(name) ~= "string" then return false end
+  local low = name:match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+  return HAZARDOUS_USE_ITEMS[low] == true
+end
+
+local function isSafeInteractBlock(name)
+  if type(name) ~= "string" or name == "" then return false end
+  local low = name:match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+  if SAFE_INTERACT_EXACT[low] then return true end
+  return low:sub(-7) == "_button" or low:sub(-5) == "_door" or
+    low:sub(-11) == "_fence_gate" or low:sub(-9) == "_trapdoor"
+end
+
+local function validateFreeUseHeld(meX, meY, meZ, rawItem, x, y, z, blocksApi, botApi)
+  local item = tostring(rawItem or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+  if item == "" then item = "hand" end
+  if isHazardousUseItem(item) then
+    return false, string.format("rejected: use_held refused hazardous item %s.", item)
+  end
+  if not item:match("^[a-z0-9_]+$") or (not SAFE_USE_ITEMS[item] and item:sub(-4) ~= "_dye") then
+    return false, string.format("rejected: use_held only supports safe items (bone_meal, shears, brush, dye, honeycomb, glow_ink_sac, or bare hand), not %s.", item)
+  end
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    return false, "rejected: use_held requires exact target coordinates x, y, z."
+  end
+  local tx, ty, tz = math.floor(x), math.floor(y), math.floor(z)
+  local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
+    return false, string.format("rejected: use_held target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
+  end
+  if item ~= "hand" and botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
+    return false, string.format("rejected: not carrying %s to use at (%d,%d,%d).", item, tx, ty, tz)
+  end
+  if item == "hand" and blocksApi and type(blocksApi.world_name) == "function" then
+    local existing = blocksApi.world_name(tx, ty, tz)
+    if existing and not isSafeInteractBlock(existing) then
+      return false, string.format("rejected: %s at (%d,%d,%d) is not a safe interactive block (lever, button, door, gate, trapdoor, bell, note_block, campfire).", existing, tx, ty, tz)
+    end
+  end
+  return true, item, tx, ty, tz
+end
+
+local function canOfferUseHeld(invTbl, nearHome)
+  if nearHome then return true end
+  if type(invTbl) ~= "table" then return false end
+  for _, slot in ipairs(invTbl) do
+    local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+    if item ~= "" and (slot.count or 0) > 0 and (SAFE_USE_ITEMS[item] or item:sub(-4) == "_dye") then
+      return true
+    end
+  end
+  return false
+end
+
+local function nextPostTaskActivityTick(tickNow, quietDelayTicks, lastHumanChatTick, cfg, ok, finishedChoice, health, hasThreat)
+  if not ok or finishedChoice == "rest" then return tickNow end
+  if (health or 20) < 16 or hasThreat then return tickNow end
+  if tickNow - (lastHumanChatTick or -9999) < 1200 then return tickNow end
+  local waitTicks = math.max(10, quietDelayTicks or 1200)
+  local hasPlan = type(cfg) == "table" and type(cfg.selfPlan) == "string" and cfg.selfPlan ~= ""
+  local turnaround = hasPlan and 40 or 80
+  if waitTicks <= turnaround then return tickNow end
+  return tickNow - (waitTicks - turnaround)
+end
+
 local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi, tickNow, saveIdleCfg, logFn)
   if choice == "place_block" then
     if type(botApi.place_block) ~= "function" then
@@ -910,6 +993,21 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
     end
     botApi.drop_item(itemOrErr, qty)
+    return true, true
+  elseif choice == "use_held" then
+    if type(botApi.use_item_at) ~= "function" then
+      cfg.lastFailure = "rejected: use_held API is unavailable right now."
+      saveIdleCfg(cfg); return true, false
+    end
+    local okU, itemOrErr, ux, uy, uz = validateFreeUseHeld(me.x, me.y, me.z, args.name, args.x, args.y, args.z, blocksApi, botApi)
+    if not okU then
+      cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
+    end
+    local uOk, uErr = botApi.use_item_at(ux, uy, uz, itemOrErr, true)
+    if uOk == false then
+      cfg.lastFailure = "rejected: " .. tostring(uErr or "interaction blocked")
+      saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+    end
     return true, true
   elseif choice == "build_design" then
     if type(botApi.build_ascii) ~= "function" then
@@ -1022,6 +1120,25 @@ local function dispatchChatDesignOrFree(choice, args, busy, me, blocksApi, botAp
     botApi.drop_item(itemOrErr, qty)
     sayFn("Tossing " .. tostring(qty) .. " " .. itemOrErr:gsub("_", " ") .. " for you.")
     return true, true
+  elseif choice == "use_held" then
+    local wantItem = args.name or (args.items and args.items[1] and args.items[1].item) or "hand"
+    local okU, itemOrErr, ux, uy, uz = validateFreeUseHeld(me.x, me.y, me.z, wantItem, args.x, args.y, args.z, blocksApi, botApi)
+    if not okU then
+      sayFn("I can't do that interaction: " .. tostring(itemOrErr):gsub("^rejected:%s*", ""))
+      return true, false
+    elseif busy then
+      botApi.queue({ action = "use_held", x = ux, y = uy, z = uz, item = itemOrErr }, "interact at " .. tostring(ux) .. "," .. tostring(uy) .. "," .. tostring(uz))
+      sayFn("Queued that interaction right after this.")
+      return true, false
+    end
+    local uOk, uErr = botApi.use_item_at(ux, uy, uz, itemOrErr, true)
+    if uOk == false then
+      sayFn("I can't do that interaction: " .. tostring(uErr or "interaction blocked"))
+      return true, false
+    end
+    sayFn(itemOrErr == "hand" and ("Interacting with the block at " .. tostring(ux) .. ", " .. tostring(uy) .. ", " .. tostring(uz) .. ".")
+      or ("Using " .. itemOrErr:gsub("_", " ") .. " at " .. tostring(ux) .. ", " .. tostring(uy) .. ", " .. tostring(uz) .. "."))
+    return true, true
   elseif choice == "build_design" then
     local designName = tostring(args.name or "custom_build")
     local label = designName:gsub("_", " ")
@@ -1122,10 +1239,15 @@ _WF.goalVerify = {
   normalizeBuildDesign = normalizeBuildDesign,
   isProtectedBlockName = isProtectedBlockName,
   isProtectedBreakName = isProtectedBreakName,
+  isHazardousUseItem = isHazardousUseItem,
+  isSafeInteractBlock = isSafeInteractBlock,
   validateFreePlaceBlock = validateFreePlaceBlock,
   validateFreeBreakBlock = validateFreeBreakBlock,
   validateFreeDropItem = validateFreeDropItem,
+  validateFreeUseHeld = validateFreeUseHeld,
   hasPlaceableBlockInInventory = hasPlaceableBlockInInventory,
+  canOfferUseHeld = canOfferUseHeld,
+  nextPostTaskActivityTick = nextPostTaskActivityTick,
   dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,
   dispatchChatDesignOrFree = dispatchChatDesignOrFree,
   buildIdleStockAndCompleted = buildIdleStockAndCompleted
