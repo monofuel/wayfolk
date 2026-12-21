@@ -213,19 +213,27 @@ public final class WayfolkTownUpkeepTests {
 
     @GameTest(template = "empty16", batch = "town", timeoutTicks = 1200)
     public static void properIrrigatedLit9x9FarmFromDryGrass(GameTestHelper helper) {
+        var level = helper.getLevel();
+        long prevTime = level.getDayTime();
+        level.setDayTime(6000L);
+        level.updateSkyBrightness();
         BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
         flatFloor(helper, origin, 14, 14);
         BlockPos center = origin.offset(6, 0, 6);
         // Realistic messy dry ground: NO pre-placed water, NO pre-placed torches, plus weeds, a shallow puddle, and dry farmland.
-        helper.getLevel().setBlock(center.offset(1, 0, 0), Blocks.GRASS.defaultBlockState(), 3);
-        helper.getLevel().setBlock(center.offset(-2, 0, 1), Blocks.DANDELION.defaultBlockState(), 3);
-        helper.getLevel().setBlock(center.offset(2, -1, 2), Blocks.WATER.defaultBlockState(), 3);
-        helper.getLevel().setBlock(center.offset(-1, -1, -1), Blocks.FARMLAND.defaultBlockState(), 3);
-        helper.getLevel().setBlock(center.offset(-1, -1, 0), Blocks.FARMLAND.defaultBlockState(), 3);
+        level.setBlock(center.offset(1, 0, 0), Blocks.GRASS.defaultBlockState(), 3);
+        level.setBlock(center.offset(-2, 0, 1), Blocks.DANDELION.defaultBlockState(), 3);
+        level.setBlock(center.offset(2, -1, 2), Blocks.WATER.defaultBlockState(), 3);
+        level.setBlock(center.offset(-1, -1, -1), Blocks.FARMLAND.defaultBlockState(), 3);
+        level.setBlock(center.offset(-1, -1, 0), Blocks.FARMLAND.defaultBlockState(), 3);
 
         String name = "ProperFarmFolk";
         FolkPlayer folk = spawnAt(helper, name, origin.offset(1, 0, 6));
-        if (folk == null) return;
+        if (folk == null) {
+            level.setDayTime(prevTime);
+            level.updateSkyBrightness();
+            return;
+        }
         folk.getInventory().add(new ItemStack(Items.IRON_HOE, 1));
         folk.getInventory().add(new ItemStack(Items.IRON_SHOVEL, 1));
         folk.getInventory().add(new ItemStack(Items.WATER_BUCKET, 1));
@@ -239,7 +247,9 @@ public final class WayfolkTownUpkeepTests {
                 center.getX(), center.getY(), center.getZ());
             String res = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, cmd);
             if (!"true".equals(res)) {
-                Folks.despawn(helper.getLevel().getServer(), name);
+                Folks.despawn(level.getServer(), name);
+                level.setDayTime(prevTime);
+                level.updateSkyBrightness();
                 helper.fail("bot.build_farm failed: " + res);
             }
         });
@@ -250,32 +260,36 @@ public final class WayfolkTownUpkeepTests {
             if (done[0]) return;
             ticks[0]++;
             if (ticks[0] < 40 || ticks[0] % 15 != 0) return;
-            boolean hasCenterWater = helper.getLevel().getBlockState(center.below()).is(Blocks.WATER);
+            boolean hasCenterWater = level.getBlockState(center.below()).is(Blocks.WATER);
             int farmland = 0;
             int wheat = 0;
             for (int dx = -4; dx <= 4; dx++) {
                 for (int dz = -4; dz <= 4; dz++) {
                     if (dx == 0 && dz == 0) continue;
-                    if (helper.getLevel().getBlockState(center.offset(dx, -1, dz)).is(Blocks.FARMLAND)) farmland++;
-                    if (helper.getLevel().getBlockState(center.offset(dx, 0, dz)).is(Blocks.WHEAT)) wheat++;
+                    if (level.getBlockState(center.offset(dx, -1, dz)).is(Blocks.FARMLAND)) farmland++;
+                    if (level.getBlockState(center.offset(dx, 0, dz)).is(Blocks.WHEAT)) wheat++;
                 }
             }
             int torches = 0;
             for (int dx = -5; dx <= 5; dx++) {
                 for (int dz = -5; dz <= 5; dz++) {
                     if (Math.abs(dx) != 5 && Math.abs(dz) != 5) continue;
-                    if (helper.getLevel().getBlockState(center.offset(dx, 0, dz)).is(Blocks.TORCH)) torches++;
+                    if (level.getBlockState(center.offset(dx, 0, dz)).is(Blocks.TORCH)) torches++;
                 }
             }
             if (hasCenterWater && farmland >= 65 && wheat >= 65 && torches >= 6) {
                 done[0] = true;
-                Folks.despawn(helper.getLevel().getServer(), name);
+                Folks.despawn(level.getServer(), name);
+                level.setDayTime(prevTime);
+                level.updateSkyBrightness();
                 helper.succeed();
                 return;
             }
             if (ticks[0] >= 1170) {
                 done[0] = true;
-                Folks.despawn(helper.getLevel().getServer(), name);
+                Folks.despawn(level.getServer(), name);
+                level.setDayTime(prevTime);
+                level.updateSkyBrightness();
                 helper.fail("proper 9x9 farm incomplete: centerWater=" + hasCenterWater
                     + " farmland=" + farmland + " wheat=" + wheat + " torches=" + torches);
             }
