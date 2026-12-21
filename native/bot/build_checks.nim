@@ -1,7 +1,7 @@
 ## Completion checks for the existing survival builder, including retry passes.
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[blueprints, demolition, materials, nav, types, visual_capture, yard]
+  ./[blueprints, coop_shell, demolition, materials, nav, types, visual_capture, yard]
 
 proc buildSnapshot*(task: BotTask): JsonNode =
   ## Preserve the exact rotated design once construction has started.
@@ -504,6 +504,11 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
   if issue != "":
     task.stopBuild(issue)
     return
+  if task.buildingKind == "chicken_coop":
+    let enclosure = task.coopShellIssue()
+    if enclosure.len > 0:
+      task.stopBuild(enclosure)
+      return
   if task.entryDoor.item != "" and task.entryDoor.item.endsWith("_door"):
     task.checkLanding()
     if task.finished: return

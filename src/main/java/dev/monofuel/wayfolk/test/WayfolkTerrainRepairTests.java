@@ -6,6 +6,9 @@ import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Chicken;
+import net.minecraft.world.entity.animal.Fox;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -36,6 +39,16 @@ public final class WayfolkTerrainRepairTests {
         folk.getInventory().clearContent();
         folk.teleportTo(level, feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, 0, 0);
         return folk;
+    }
+
+    private static String watchTask(String kind) {
+        return """
+            local previous = on_task_done
+            on_task_done = function(kind,ok,message)
+              if kind == '%s' then terrainResult = ok and 'verified' or message end
+              if previous then previous(kind,ok,message) end
+            end
+            """.formatted(kind);
     }
 
     private static void floor(GameTestHelper test, BlockPos origin) {
@@ -173,5 +186,124 @@ public final class WayfolkTerrainRepairTests {
         test.runAfterDelay(680, () -> test.fail(run(name, """
             local t=bot.task(); return tostring(t.status)..' '..tostring(t.message)..' at '..me.x..','..me.y..','..me.z
             """) + ", pocket=" + level.getBlockState(pocket) + ", toe=" + level.getBlockState(toe)));
+    }
+
+    private static void oakTree(GameTestHelper test, BlockPos root) {
+        var level = test.getLevel();
+        for (int y = 0; y < 4; y++) {
+            level.setBlock(root.above(y), Blocks.OAK_LOG.defaultBlockState(), 3);
+        }
+        level.setBlock(root.above(4), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+    }
+
+    @GameTest(template = "empty16", batch = "guarded_replant", timeoutTicks = 760)
+    public static void harvestReplantsTheOpenStumpAndLeavesTheWallClear(GameTestHelper test) {
+        var level = test.getLevel();
+        var center = test.absolutePos(new BlockPos(8, 12, 8));
+        floor(test, center);
+        var byWall = center.west(4);
+        var inClearing = center.east(4);
+        var wall = center.west(7);
+        oakTree(test, byWall);
+        oakTree(test, inClearing);
+        for (int y = 0; y < 4; y++) {
+            level.setBlock(wall.above(y), Blocks.COBBLED_DEEPSLATE.defaultBlockState(), 3);
+        }
+
+        String name = "ReplantFolk";
+        var folk = start(test, name, center.south(2));
+        folk.getInventory().add(new ItemStack(Items.IRON_AXE));
+        folk.getInventory().add(new ItemStack(Items.OAK_SAPLING, 2));
+        test.runAfterDelay(5, () -> test.assertTrue(run(name, watchTask("tkHarvestTrees") + """
+            memory.set('idle',{enabled=false})
+            return bot.harvest_trees(8,'oak')
+            """).equals("true"), "Could not start the two-tree harvest"));
+
+        var planted = new boolean[1];
+        test.onEachTick(() -> {
+            if (test.getTick() < 5) return;
+            planted[0] |= level.getBlockState(inClearing).is(Blocks.OAK_SAPLING);
+            test.assertTrue(!level.getBlockState(byWall).is(Blocks.OAK_SAPLING), "Sapling planted by the wall");
+            String result = run(name, "return terrainResult or 'pending'");
+            if (result.equals("pending")) return;
+            test.assertTrue(result.equals("verified"), result);
+            test.assertTrue(level.getBlockState(byWall).isAir(), "The wall-side stump was not harvested");
+            test.assertTrue(planted[0], "The open stump was not replanted");
+            test.assertTrue(folk.getInventory().countItem(Items.OAK_LOG) == 8, "Harvested wood was lost");
+            test.assertTrue(level.getBlockState(wall).is(Blocks.COBBLED_DEEPSLATE), "The perimeter wall changed");
+            Folks.despawn(level.getServer(), name);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty16", batch = "roofed_chicken_coop", timeoutTicks = 1120)
+    public static void survivalCoopClosesAFullShellAgainstFoxes(GameTestHelper test) {
+        var level = test.getLevel();
+        var center = test.absolutePos(new BlockPos(8, 12, 8));
+        floor(test, center);
+        var site = center.west(2);
+        var door = center.above();
+        var home = center.north(3).above();
+        for (int z = -4; z <= -1; z++) {
+            level.setBlock(center.offset(0, 0, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        }
+        String name = "CoopKeeperFolk";
+        var folk = start(test, name, home);
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE, 47));
+        folk.getInventory().add(new ItemStack(Items.COBBLED_DEEPSLATE, 33));
+        folk.getInventory().add(new ItemStack(Items.OAK_DOOR));
+        folk.getInventory().add(new ItemStack(Items.TORCH));
+        test.runAfterDelay(5, () -> {
+            String command = """
+                memory.set('idle',{enabled=false,home={x=%d,y=%d,z=%d}})
+                return bot.build('chicken_coop',%d,%d,%d)
+                """.formatted(home.getX(), home.getY(), home.getZ(), site.getX(), site.getY(), site.getZ());
+            test.assertTrue(run(name, watchTask("tkBuild") + command).equals("true"), "Could not start the coop");
+        });
+
+        var checked = new boolean[1];
+        test.onEachTick(() -> {
+            if (checked[0] || test.getTick() < 5) return;
+            String result = run(name, "return terrainResult or 'pending'");
+            if (result.equals("pending")) return;
+            test.assertTrue(result.equals("verified"), result);
+            checked[0] = true;
+            test.assertTrue(level.getBlockState(door).is(Blocks.OAK_DOOR)
+                && !level.getBlockState(door).getValue(DoorBlock.OPEN), "The walk-through door did not close");
+            for (int x = 0; x < 5; x++) {
+                for (int z = 0; z < 5; z++) {
+                    test.assertTrue(level.getBlockState(site.offset(x, 3, z)).is(Blocks.COBBLED_DEEPSLATE),
+                        "Gap in coop roof at " + x + "," + z);
+                    for (int y = 1; y <= 2; y++) {
+                        if (x == 2 && z == 0) continue;
+                        if (x == 0 || x == 4 || z == 0 || z == 4) {
+                            var block = level.getBlockState(site.offset(x, y, z));
+                            test.assertTrue(block.is(Blocks.COBBLESTONE) || block.is(Blocks.COBBLED_DEEPSLATE),
+                                "Gap in coop wall at " + x + "," + y + "," + z);
+                        }
+                    }
+                }
+            }
+            Folks.despawn(level.getServer(), name);
+            Chicken chicken = EntityType.CHICKEN.create(level);
+            Fox fox = EntityType.FOX.create(level);
+            var inside = door.south(2);
+            chicken.moveTo(inside.getX() + 0.5, inside.getY(), inside.getZ() + 0.5);
+            fox.moveTo(door.getX() + 0.5, door.getY(), door.getZ() - 0.5);
+            level.addFreshEntity(chicken);
+            level.addFreshEntity(fox);
+            fox.setTarget(chicken);
+            test.runAfterDelay(55, () -> {
+                test.assertTrue(chicken.getHealth() == chicken.getMaxHealth(), "Fox got through the closed door");
+                fox.teleportTo(inside.getX() + 0.5, inside.getY() + 3.0, inside.getZ() + 0.5);
+                fox.setTarget(chicken);
+            });
+            test.runAfterDelay(115, () -> {
+                test.assertTrue(chicken.getHealth() == chicken.getMaxHealth(), "Fox got through the roof");
+                fox.discard();
+                chicken.discard();
+                test.succeed();
+            });
+        });
     }
 }

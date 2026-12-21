@@ -144,7 +144,7 @@ type
     enEquipArmor, enWalkPlayer, enDrop
 
   ForestryPhase* = enum
-    fsScan, fsScout, fsInspectTrunk, fsWalk, fsChop, fsClimb, fsCrown, fsDescend, fsVerifyTree, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit, fsCheckStump, fsOverhead
+    fsScan, fsScout, fsInspectTrunk, fsWalk, fsChop, fsClimb, fsCrown, fsDescend, fsVerifyTree, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit, fsCheckStump, fsOverhead, fsCheckReplant
 
   BuildPhase* = enum
     bsApproachAnchor, bsPickSite, bsRemodelScan, bsCheckSiteReach, bsSurveySite, bsCheckChests, bsGatherWood,

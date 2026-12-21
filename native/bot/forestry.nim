@@ -3,7 +3,9 @@
 
 import
   std/[algorithm, json, math, options, strformat, strutils, tables],
-  ./[nav, storage_sites, types]
+  ./[materials, nav, storage_sites, types]
+
+const ReplantRadius = 7
 
 proc isNaturalLog(name: string): bool =
   ## Identify natural overworld/nether tree trunk blocks.
@@ -16,6 +18,28 @@ proc isLeaves(name: string): bool =
 proc isGround(name: string): bool =
   ## Identify natural soil blocks under a tree stump.
   name in ["dirt", "grass_block", "podzol", "coarse_dirt", "rooted_dirt", "moss_block", "mud", "mycelium"]
+
+proc replantClear(blocks: Table[BlockPos, string], stump: BlockPos): bool =
+  ## Keep a canopy-sized buffer from walls, roofs, roads and portals.
+  if not isGround(blocks.getOrDefault((stump.x,stump.y-1,stump.z))) or
+      blocks.getOrDefault(stump) notin ["","air","snow","grass"]: return false
+  for p,name in blocks:
+    if abs(p.x-stump.x) > ReplantRadius or abs(p.z-stump.z) > ReplantRadius: continue
+    if isBuildingBlock(name) or roadTile(name) or name.endsWith("rail") or
+        name.endsWith("_bricks") or name.endsWith("_tiles") or
+        name in ["obsidian","crying_obsidian","nether_portal","farmland"]:
+      return false
+  true
+
+proc finishPickup(task: var BotTask) =
+  ## Keep the harvested wood even if the stump is unsuitable for replanting.
+  if task.logsGained < task.logsWanted:
+    task.forestPhase = fsScan
+  elif task.subHarvest:
+    task.finished = true
+    task.ok = true
+  else:
+    task.forestPhase = fsFindChest
 
 proc parseBlockScan(rawJson: string): seq[BlockPos] =
   ## Parse BlockDiscovery JSON rows into block positions.
@@ -134,6 +158,13 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.message = "I kept the logs. I couldn't verify the shared Wood aisle."
       return
     let blocks = parseRegionBlocks(reply)
+    if task.forestPhase == fsCheckReplant:
+      if task.stumpPos.isSome and blocks.replantClear(task.stumpPos.get):
+        task.forestPhase = fsReplant
+      else:
+        task.stumpPos = none(BlockPos)
+        task.finishPickup()
+      return
     if task.forestPhase == fsOverhead:
       # Sixteen nearer logs can hide the crown even directly under it.
       task.forestPhase = fsScan
@@ -172,13 +203,6 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
           task.ok = false
           task.message = &"Unfinished tree. Log remains at {p}."
           return
-      # A wall can now occupy the old stump even if the trunk is gone.
-      if task.stumpPos.isSome:
-        for dy in 0..4:
-          let b = blocks.getOrDefault((base.x,base.y+dy,base.z))
-          if b notin ["","air","snow","grass"] and not isLeaves(b):
-            task.stumpPos = none(BlockPos)
-            break
       task.pickupTicks = 0
       task.status = "picking up logs and saplings"
       task.forestPhase = fsPickup
@@ -298,15 +322,7 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
       else:
         task.forestPhase = fsDescend
     of fsReplant:
-      let gained = max(0, view.countCarried(if task.species == "": "*_log" else: task.species) - task.startLogs)
-      if gained >= task.logsWanted:
-        if task.subHarvest:
-          task.finished = true
-          task.ok = true
-          return
-        task.forestPhase = fsFindChest
-      else:
-        task.forestPhase = fsScan
+      task.finishPickup()
     of fsDeposit:
       let doc = (try: parseJson(reply) except JsonParsingError: newJObject())
       if doc{"moved"}.getInt(0) <= 0 or task.placeRetries >= 8:
@@ -540,22 +556,20 @@ proc stepForestry*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.stumpPos.isSome and sapling.endsWith("_sapling") and view.countCarried(sapling) > 0:
       let s = task.stumpPos.get()
       if dist3(view.x, view.y + EyeHeight, view.z, s.x.float64 + 0.5, s.y.float64 + 0.5, s.z.float64 + 0.5) <= 4.5:
-        task.forestPhase = fsReplant
-        let req = %*{"action": "placeBlock", "x": s.x, "y": s.y, "z": s.z, "item": sapling}
-        outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+        task.forestPhase = fsCheckReplant
         return
-    if task.logsGained >= task.logsWanted:
-      if task.subHarvest:
-        task.finished = true
-        task.ok = true
-        return
-      task.forestPhase = fsFindChest
-    else:
-      task.forestPhase = fsScan
+    task.finishPickup()
+
+  of fsCheckReplant:
+    let p = task.stumpPos.get()
+    let r = ReplantRadius
+    outQuery = some(BotQueryReq(kind: "region",
+      payload: &"{p.x-r},{p.y-3},{p.z-r},{p.x+r},{p.y+12},{p.z+r}"))
 
   of fsReplant:
-    # Waiting for interact reply (handled above).
-    discard
+    let p = task.stumpPos.get()
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": task.treeSapling}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req))
 
   of fsFindChest:
     # A scout can cut well beyond the 64-block delivery radius. Return

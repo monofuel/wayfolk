@@ -95,8 +95,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
         bestWood = p
     # A stocked door and window bars should not trigger a different lumber order.
     let fittingsReady = task.buildingKind == "chicken_coop" and
-      have.getOrDefault(task.woodPrefix & "_door") >= 1 and
-      have.getOrDefault(task.woodPrefix & "_fence") >= 2
+      have.getOrDefault(task.woodPrefix & "_door") >= 1
     if not fittingsReady and bestWood != task.woodPrefix and bestEquiv >= 8:
       task.woodPrefix = bestWood
       task.blueprint = rotateBlueprint(resolveBlueprint(task.buildingKind, bestWood), task.buildFacing)

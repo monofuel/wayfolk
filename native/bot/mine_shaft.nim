@@ -8,13 +8,14 @@ proc mineTread(name: string): bool =
   ## Accept existing walkable foundations, including supported loose blocks.
   ground(name) or name in ["gravel", "sand", "red_sand"]
 
-proc supportedTread(blocks: Table[BlockPos,string], p: BlockPos): bool =
+proc supportedTread*(blocks: Table[BlockPos,string], p: BlockPos): bool =
   ## Recognize solid treads and rigid rock edging over dry pockets.
   let floor = blocks.getOrDefault((p.x,p.y-1,p.z))
   let below = blocks.getOrDefault((p.x,p.y-2,p.z))
   let rigid = floor in ["stone", "cobblestone", "andesite", "diorite", "granite",
     "deepslate", "cobbled_deepslate", "stone_bricks", "tuff"] or floor.endsWith("_stairs")
-  (mineTread(floor) and mineTread(below)) or (rigid and not isUnsafeFluid(below)) or
+  ((mineTread(floor) or floor == "dirt_path") and mineTread(below)) or
+    (rigid and not isUnsafeFluid(below)) or
     (floor.endsWith("_planks") and mineTread(below))
 
 proc signedStep(task: var BotTask, p: BlockPos, kind: string) =
@@ -42,8 +43,13 @@ proc planMineShaft*(task: var BotTask, view: ActorView, reply: string) =
   ## Choose a walkable stair, suitable mining face, or a safe return from the observed region.
   let blocks = parseRegionMap(reply)
   let bx = floor(view.x).int
-  let by = floor(view.y).int
   let bz = floor(view.z).int
+  var by = floor(view.y).int
+  if task.mineSign.isSome and task.mineWaypoints.len > 0:
+    let landing = task.mineWaypoints[^1]
+    # A dirt path is just below its cell ceiling. Use the verified standing
+    # cell while grounded on that tread so the next descending step keeps its grade.
+    if view.onSignedTread(landing): by = landing.y
   # Universal anti-drowning reflex (both descending and ascending!): if submerged underwater,
   # immediately switch to ascent and check the column straight above our head for ANY breathable air
   # (including cave_air!). Swim straight up through open water, punch 1-2 thin ceiling blocks while

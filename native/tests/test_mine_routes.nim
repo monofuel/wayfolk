@@ -527,7 +527,7 @@ block depositReportingAndMultiHopApproach:
   softEntry.walkToShaft(upperLane, hopIn, hopQ)
   doAssert softEntry.minePhase == mnPickShaft and hopQ.isNone and hopIn.forward == 0
   softEntry.stepMiningResource(upperLane, hopIn, hopQ, initTable[string, int32]())
-  doAssert hopQ.isSome and hopQ.get().payload == "-26,51,-334,-12,60,-320"
+  doAssert hopQ.isSome and hopQ.get().payload == "-26,46,-334,-12,61,-320"
   let unreachable: BlockPos = (-21,59,-326)
   softEntry.minePhase = mnWalkShaft
   softEntry.mineWaypoints = @[unreachable]
@@ -549,7 +549,7 @@ block depositReportingAndMultiHopApproach:
   let onHill = ActorView(x: -36.5, y: 72.0, z: 10.5, health: 20.0, onGround: true)
   var pickQ: Option[BotQueryReq]
   hillPick.stepMiningResource(onHill, hopIn, pickQ, initTable[string, int32]())
-  doAssert pickQ.isSome and "-45,64,3,-31,73,17" == pickQ.get().payload
+  doAssert pickQ.isSome and "-45,59,3,-31,74,17" == pickQ.get().payload
   var stairCells: seq[string]
   for s in 0..3:
     let sx = -35 - s

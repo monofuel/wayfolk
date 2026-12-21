@@ -1,0 +1,82 @@
+## Exercise signed-mine entry, stump replanting and physical coop verification.
+
+import
+  std/[options, strutils, tables],
+  bot/[blueprints, coop_shell, forestry, mining, types]
+
+block roofedSignedMine:
+  let
+    mark: BlockPos = (-38,69,10)
+    landing: BlockPos = (-37,64,11)
+    walker = ActorView(x: -36.5, y: 68.0, z: 11.5, onGround: true)
+    stairs = @["-37,63,11,dirt_path", "-37,62,11,stone", "-37,66,11,stone_bricks",
+      "-38,62,11,stone", "-38,61,12,cobbled_deepslate", "-37,64,12,water",
+      "-36,64,11,stone_bricks"]
+  for fault in ["", "lava", "wall", "hole", "ice"]:
+    var
+      task = BotTask(kind: tkMineResource, minePhase: mnPickShaft, mineSign: some(mark),
+        skippedTrees: @[(-37,67,11)])
+      survey = stairs
+    case fault
+    of "lava": survey.add "-38,63,11,lava"
+    of "wall": survey.add "-38,64,11,stone_bricks"
+    of "hole": survey.delete(4)
+    of "ice": survey[0] = "-37,63,11,ice"
+    else: discard
+    task.handleMineReply(walker,"region",survey.join(";"))
+    if fault == "":
+      doAssert task.minePhase == mnWalkShaft and task.mineWaypoints == @[landing]
+      doAssert task.mineDirX == -1 and task.mineDirZ == 0 and task.nav.radius <= 0.2
+      task.minePhase = mnShaftCheck
+      task.mineDropItem = "cobblestone"
+      task.mineTargetY = 60
+      let onPath = ActorView(x: -36.5, y: 63.9375, z: 11.5, onGround: true)
+      task.handleMineReply(onPath,"region",survey.join(";"))
+      doAssert task.minePhase == mnShaftStep and task.mineNextPos == (-38,63,11)
+    else:
+      doAssert task.finished and task.mineWaypoints.len == 0
+
+block replantOnlyInTheClear:
+  let walker = ActorView(x: 0.5, y: 70, z: 1.5, tick: 1,
+    inventory: @[InvItem(item: "oak_log", count: 4), InvItem(item: "oak_sapling", count: 1)])
+  for obstacle in ["", "5,70,0,cobbled_deepslate_wall", "0,77,5,oak_planks",
+                   "0,72,7,nether_portal", "3,69,4,dirt_path", "0,70,0,stone_bricks", "unknown"]:
+    var
+      task = BotTask(kind: tkHarvestTrees, forestPhase: fsPickup, pickupTicks: 16,
+        logsWanted: 4, treeSapling: "oak_sapling", stumpPos: some((0,70,0)), deadlineTick: 100)
+      input: ActorInput
+      query: Option[BotQueryReq]
+    let ids = initTable[string,int32]()
+    task.stepForestry(walker,input,query)
+    doAssert task.forestPhase == fsCheckReplant and query.isNone
+    task.stepForestry(walker,input,query)
+    doAssert query.get().payload == "-7,67,-7,7,82,7"
+    let reply = if obstacle == "unknown": "error: chunk unavailable"
+      elif obstacle.len == 0: "0,69,0,dirt"
+      else: "0,69,0,dirt;" & obstacle
+    task.handleForestryReply(walker,"region",reply)
+    if obstacle.len == 0:
+      doAssert task.forestPhase == fsReplant
+      task.stepForestry(walker,input,query)
+      doAssert query.get().kind == "interact" and "oak_sapling" in query.get().payload
+    else:
+      doAssert task.forestPhase == fsFindChest and task.stumpPos.isNone
+
+block foxProofCoopInAllOrientations:
+  for facing in 0..3:
+    var task = BotTask(buildFacing: facing,
+      blueprint: rotateBlueprint(resolveBlueprint("chicken_coop","oak"),facing))
+    for cell in task.blueprint.cells:
+      task.siteBlocks[(cell.dx,cell.dy,cell.dz)] = cell.item
+      if cell.item == "oak_door":
+        task.entryDoor = cell
+        task.siteBlocks[(cell.dx,cell.dy+1,cell.dz)] = cell.item
+    doAssert task.coopShellIssue() == ""
+    task.siteBlocks[(0,2,2)] = "oak_fence"
+    if task.entryDoor.dx != 0:
+      doAssert "fox-proof coop wall" in task.coopShellIssue()
+    else:
+      doAssert "Incomplete coop door" in task.coopShellIssue()
+    task.siteBlocks[(0,2,2)] = if task.entryDoor.dx == 0: "oak_door" else: "cobblestone"
+    task.siteBlocks.del((2,3,2))
+    doAssert "fox-proof coop roof" in task.coopShellIssue()

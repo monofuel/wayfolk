@@ -2,7 +2,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_cargo, mine_light, mine_routes, nav, storage_sites, types]
+  ./[mine_cargo, mine_entry, mine_light, mine_routes, nav, storage_sites, types]
 
 proc miningOutput*(task: BotTask, view: ActorView): tuple[item:string,count:int] =
   ## Preserve the kit and pre-existing stock when delivering the requested ore.
@@ -376,10 +376,13 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
     outQuery = some(BotQueryReq(kind: "inspect", payload: $req, radius: 0))
 
   of mnPickShaft:
+    if task.mineSign.isSome:
+      outQuery = some(signedEntranceSurvey(task.mineSign.get(),view.nonOverworld))
+      return
     let
-      cx = if task.mineSign.isSome: task.mineSign.get().x else: floor(view.x).int
-      cy = if task.mineSign.isSome: task.mineSign.get().y else: floor(view.y).int
-      cz = if task.mineSign.isSome: task.mineSign.get().z else: floor(view.z).int
+      cx = floor(view.x).int
+      cy = floor(view.y).int
+      cz = floor(view.z).int
     # 15x10x15 box (span <= 14 < MAX_REGION_SIDE = 16).
     let box = &"{cx - 7},{cy - 5},{cz - 7},{cx + 7},{cy + 4},{cz + 7}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))

@@ -325,7 +325,7 @@ proc netherBunkerBlueprint*(wood = "oak"): Blueprint =
   result.sortBlueprint()
 
 proc coopBlueprint(wood: string): Blueprint =
-  ## Separate shelter for small livestock. Keep the wide cattle gates usable.
+  ## Full two-high walls and roof with a single walk-through door for poultry care.
   result = Blueprint(name: "chicken_coop", width: 5, height: 4, depth: 5)
   for x in 0..4:
     for z in 0..4:
@@ -338,7 +338,7 @@ proc coopBlueprint(wood: string): Blueprint =
       let post = x in [0,4] and z in [0,4]
       let wall = if post: "cobbled_deepslate" else: "cobblestone"
       result.addCell(x, 1, z, wall)
-      result.addCell(x, 2, z, if z == 2: wood & "_fence" else: wall)
+      result.addCell(x, 2, z, wall)
   result.addCell(2, 1, 3, "torch")
   result.sortBlueprint()
 

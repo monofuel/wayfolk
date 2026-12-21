@@ -122,7 +122,7 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
   of tkHarvestTrees:
     task.pickupTicks = 0
     task.skippedTrees.setLen(0)
-    if task.forestPhase in [fsWalk, fsChop, fsPickup, fsReplant]:
+    if task.forestPhase in [fsWalk, fsChop, fsPickup, fsCheckReplant, fsReplant]:
       task.forestPhase = fsScan
     elif task.forestPhase == fsDeposit:
       task.forestPhase = fsWalkChest

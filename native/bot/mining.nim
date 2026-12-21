@@ -6,7 +6,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_cargo, mine_execution, mine_light, mine_routes, mine_shaft, nav, storage_sites, types]
+  ./[mine_cargo, mine_entry, mine_execution, mine_light, mine_routes, mine_shaft, nav, storage_sites, types]
 
 export mine_routes.transitionToSurfaceReturn
 export mine_execution.stepMiningResource
@@ -580,6 +580,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
 
   of mnPickShaft:
     let blocks = parseRegionMap(reply)
+    if task.mineSign.isSome:
+      if not task.findSignedEntrance(view,blocks):
+        task.blockedMine("No walkable staircase by the Mine sign.")
+      return
     let bx = floor(view.x).int
     let by = floor(view.y).int
     let bz = floor(view.z).int
@@ -592,30 +596,22 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     var relaxedScore = 1e18
     var relaxedFound = false
     const dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-    # 1. Reuse an existing carved descending staircase mineshaft nearby BEFORE digging a brand-new hole!
-    # When anchored to a Mine sign, center the scan on the sign's own coordinates so approaching from
-    # a hilltop/arch 2-3 blocks above the sign never hides the staircase beneath by-2 (#118).
-    let
-      scanX = if task.mineSign.isSome: task.mineSign.get().x else: bx
-      scanY = if task.mineSign.isSome: task.mineSign.get().y else: by
-      scanZ = if task.mineSign.isSome: task.mineSign.get().z else: bz
-      yUp = if task.mineSign.isSome: 3 else: 2
-      yDn = if task.mineSign.isSome: 4 else: 2
+    # Reuse an unsigned staircase outside the yard before looking for new ground.
     var existingMineFound = false
     var existingMinePos: BlockPos = (bx, by, bz)
     var existingMineDir = (1, 0)
     var existingMineScore = 1e18
-    for ox in (scanX - 6) .. (scanX + 6):
-      for oz in (scanZ - 6) .. (scanZ + 6):
-        var gy = scanY - 1
+    for ox in (bx - 6) .. (bx + 6):
+      for oz in (bz - 6) .. (bz + 6):
+        var gy = by - 1
         var hasSolid = false
-        for y in countdown(scanY + yUp, scanY - yDn):
+        for y in countdown(by + 2, by - 2):
           let b = blocks.getOrDefault((ox, y, oz))
           if not isAirLike(b) and not isUnsafeFluid(b):
             gy = y
             hasSolid = true
             break
-        if not hasSolid or abs((gy + 1) - scanY) > yDn or not task.reusableEntrance((ox,gy+1,oz)): continue
+        if not hasSolid or abs((gy + 1) - by) > 2 or not task.reusableEntrance((ox,gy+1,oz)): continue
         for (ddx, ddz) in dirs:
           # Check if (ox, gy+1, oz) leads straight down >=2 already-carved descending steps
           # (open air at (s, -s) and (s, -s+1) with solid step floor at (s, -s-1) and zero water/lava).
@@ -643,19 +639,12 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let entryPos: BlockPos = (ox, gy + 1, oz)
             var skipped = false
             for old in task.skippedTrees:
-              if old == entryPos or (task.mineSign.isNone and
-                  dist2(old.x.float64, old.z.float64, entryPos.x.float64, entryPos.z.float64) < 3.0):
+              if dist2(old.x.float64, old.z.float64, entryPos.x.float64, entryPos.z.float64) < 3.0:
                 skipped = true
                 break
             if skipped: continue
             let d = dist2(view.x, view.z, ox.float64 + 0.5, oz.float64 + 0.5)
-            var sc = d - carvedSteps.float64 * 12.0 - (if hasTorchOrStone: 10.0 else: 0.0)
-            if task.mineSign.isSome:
-              # Prefer the supported middle of a broad stair over its broken outer lip.
-              if isAirLike(blocks.getOrDefault((ox,gy-1,oz))): continue
-              for side in [-1,1]:
-                if not isAirLike(blocks.getOrDefault((ox+side*ddz,gy,oz+side*ddx))):
-                  sc -= 5
+            let sc = d - carvedSteps.float64 * 12.0 - (if hasTorchOrStone: 10.0 else: 0.0)
             if sc < existingMineScore:
               existingMineScore = sc
               existingMinePos = entryPos
@@ -669,14 +658,13 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.mineBypassSteps = 0
       task.mineWaypoints = @[existingMinePos]
       task.nav = initNav(existingMinePos.x.float64 + 0.5, existingMinePos.y.float64, existingMinePos.z.float64 + 0.5, 1.0)
-      if task.mineSign.isSome: task.nav.radius = 0.18 # Clear the 0.30 trailing edge.
       task.minePhase = mnWalkShaft
       task.status = &"reusing existing mineshaft entrance at {existingMinePos.x}, {existingMinePos.y}, {existingMinePos.z}"
       return
 
     for ox in (bx - 6) .. (bx + 6):
       for oz in (bz - 6) .. (bz + 6):
-        if task.mineSign.isSome or task.inYard((ox, by, oz)): continue
+        if task.inYard((ox, by, oz)): continue
         # Find solid ground at (ox, oz).
         var gy = by - 1
         var hasSolid = false
@@ -753,9 +741,6 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       bestPos = relaxedPos
       bestDir = relaxedDir
     if not found:
-      if task.mineSign.isSome:
-        task.blockedMine("No walkable staircase by the Mine sign.")
-        return
       if task.mineShaftRetries < 6:
         # Probably standing inside a base building or next to a swamp/river — walk in an expanding
         # outward search (NOT a closed square that loops back to the start!) to find dry highland!
