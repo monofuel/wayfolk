@@ -225,6 +225,24 @@ block signedFlatElbow:
   doAssert task.minePhase == mnShaftStep and task.mineNextPos == (12,24,-325)
   doAssert task.clearCells.len == 0 and task.mineRampEndPos.isNone
 
+block groundedBeforeCentering:
+  let tread: BlockPos = (12,24,-326)
+  let landed = ActorView(tick: 10, x: 12.08, y: 24, z: -325.5, onGround: true, health: 20)
+  var task = BotTask(kind:tkMineResource,minePhase:mnShaftStep,mineDropItem:"cobblestone",targetCount:16,
+    mineSign:some((-19,56,-327)),mineNextPos:tread,mineTargetY:52,deadlineTick:100,
+    mineLight:MineLight(pos:some(tread),phase:mlReady,checked:10))
+  task.nav = initNav(12.5,24,-325.5)
+  task.nav.radius = 0.18
+  var input = neutralInput(0,0)
+  var q: Option[BotQueryReq]
+  task.stepMiningResource(landed,input,q,initTable[string,int32]())
+  doAssert task.minePhase == mnShaftCheck and task.mineWaypoints == @[tread]
+  doAssert not input.jump
+  let airborne = ActorView(x: 12.42, y: 24.12, z: -325.5)
+  task.minePhase = mnShaftStep
+  for i in 1..13: doAssert not task.onLanding(airborne,24)
+  doAssert task.minePhase == mnShaftStep and not airborne.onSignedTread(tread)
+
 block floodedSoftmaxLane:
   let dry = ActorView(x: 1.5, y: 51, z: -324.5, onGround: true)
   let flood = ActorView(x: 2.5, y: 49, z: -324.5, inWater: true, headInWater: true)

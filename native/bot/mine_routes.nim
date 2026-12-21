@@ -335,13 +335,19 @@ proc depthSummary*(task: BotTask, view: ActorView): string =
     rz = floor(view.z).int
   &" [deepest={d.x},{d.y},{d.z} onGround=true; return={rx},{ry},{rz} onGround={view.onGround}]"
 
+proc onSignedTread*(view: ActorView, p: BlockPos): bool =
+  ## Accept the surveyed dry cell once the actor is physically grounded on it.
+  view.onGround and not (view.inWater or view.headInWater or view.inLava) and
+    floor(view.x).int == p.x and floor(view.z).int == p.z and abs(view.y-p.y.float64) <= 0.5
+
 proc onLanding*(task: var BotTask, view: ActorView, y: float64): bool =
   ## Horizontal arrival can precede the first falling tick. Only record a grounded tread.
   if view.onGround and abs(view.y-y) <= 0.5:
     task.mineLandingTicks = 0
     return true
   inc task.mineLandingTicks
-  if task.mineLandingTicks >= 12:
+  let settleTicks = if abs(view.y-y) <= 0.5 and not view.inWater: 24 else: 12
+  if task.mineLandingTicks >= settleTicks:
     if task.minePhase == mnWalkShaft:
       task.blockedMine(&"Stair landing Y={y} missed at {view.x},{view.y},{view.z}.")
     else:

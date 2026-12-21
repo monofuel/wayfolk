@@ -557,8 +557,15 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       input.jump = not view.onGround
       transitionToSurfaceReturn(task, view, "fleeing underground hazard — retreating to surface")
       return
-    if stepNav(view, task.nav, input, outQuery):
-      if task.mineSign.isSome and not task.onLanding(view,task.mineNextPos.y.float64):
+    let tread = task.mineNextPos
+    let signed = task.mineSign.isSome
+    let atTread = signed and view.onSignedTread(tread)
+    let arrived = atTread or stepNav(view, task.nav, input, outQuery)
+    if signed and floor(view.x).int == tread.x and floor(view.z).int == tread.z and view.y >= tread.y.float64:
+      input.jump = false
+      input.sprint = false
+    if arrived:
+      if signed and not task.onLanding(view,tread.y.float64):
         # Keep nudging forward off the upper tread lip while waiting to drop onto mineNextPos.y.
         if abs(view.y - task.mineNextPos.y.float64) > 0.5:
           aimAt(view, task.mineNextPos.x.float64 + 0.5, task.mineNextPos.y.float64,
