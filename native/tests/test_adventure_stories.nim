@@ -279,9 +279,52 @@ block luaAdventureLoggingAndPreDuskSafety:
     tick = 20000
     on_task_done("tkSleep", true, "Slept through the night—it's morning now.")
     assert(#_said == preMornSaid + 2, "morning check-in must fire cleanly on the next morning")
+
+    -- 5. vr_social guards: splitSignLines handles leading/trailing pipes without shifting lines,
+    --    and tourSpeak safely falls back to "Wayfolk" when me.displayName and me.name are nil.
+    local linesLead = _WF.vrSocial.splitSignLines("|Copper Shrine|Day 4")
+    assert(linesLead[1] == "Copper Shrine" and linesLead[2] == "Day 4" and linesLead[3] == "",
+      "leading pipe must not shift sign text down to line 2")
+    local linesBlank = _WF.vrSocial.splitSignLines("Copper Shrine||Day 4|")
+    assert(linesBlank[1] == "Copper Shrine" and linesBlank[2] == "" and linesBlank[3] == "Day 4",
+      "middle blank sign line must be preserved")
+    local linesEmpty = _WF.vrSocial.splitSignLines("|||")
+    assert(linesEmpty[1] == "" and linesEmpty[4] == "", "pipe-only sign text must stay empty")
+
+    local savedName, savedDisplay = me.name, me.displayName
+    me.name, me.displayName = nil, nil
+    local preTourSaid = #_said
+    on_chat(1, "Monofuel", "give me a tour", "k-tour-nil", "", "00000000-0000-0000-0000-000000000001")
+    me.name, me.displayName = savedName, savedDisplay
+    assert(#_said == preTourSaid + 1, "tourSpeak with nil displayName/name must fall back cleanly without error")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr
+
+block decorativePaletteLowStockAndDesignTwists:
+  # Expanded VR decorative palette must surface visually rich accents.
+  for item in ["red_banner", "moss_carpet", "flower_pot", "powered_rail", "glow_item_frame",
+      "campfire", "poppy", "red_tulip", "painting", "oak_hanging_sign", "lantern", "chain",
+      "bell", "vine", "flowering_azalea", "moss_block"]:
+    doAssert isArchitecturalBlock(item), "expected decorative block in palette: " & item
+  doAssert not isArchitecturalBlock("rotten_flesh")
+
+  # Low structural stock (< 8 wood+stone+copper) must suggest charming small decorative builds instead of empty string!
+  let lowStock = {"lantern": 2, "flower_pot": 3, "red_banner": 1, "campfire": 1}.toTable
+  let lowIdeas = formatCreativeInspiration(lowStock, newJArray(), newJArray())
+  doAssert "cozy campfire nook" in lowIdeas, lowIdeas
+  doAssert "lantern path accent" in lowIdeas, lowIdeas
+  doAssert "flower-pot garden border" in lowIdeas, lowIdeas
+  doAssert "Design twist:" in lowIdeas, lowIdeas
+
+  let lowPitch = formatCreativePitch(@[], lowStock, newJArray(), newJArray())
+  doAssert "cozy campfire nook" in lowPitch and "Design twist:" notin lowPitch, lowPitch
+
+  # Design twist rotates across consecutive builds so silhouettes stay fresh.
+  let twist0 = pickDesignTwist(newJArray(), newJArray())
+  let twist1 = pickDesignTwist(%*[{"kind": "ascii:one"}], newJArray())
+  let twist2 = pickDesignTwist(%*[{"kind": "ascii:one"}, {"kind": "ascii:two"}], newJArray())
+  doAssert twist0 != twist1 and twist1 != twist2
 
 block morningCheckinFormatting:
   let mPitch = formatMorningCheckin("Monofuel", "With what we've got in stock, we could build a covered market stall!", newJArray())

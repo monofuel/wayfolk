@@ -28,8 +28,10 @@ end
 
 local function splitSignLines(raw)
   local out = { "", "", "", "" }
+  local cleaned = tostring(raw or ""):gsub("^[|%s]+", ""):gsub("[|%s]+$", "")
+  if cleaned == "" then return out end
   local idx = 1
-  for part in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
+  for part in (cleaned .. "|"):gmatch("([^|]*)|") do
     if idx <= 4 then
       out[idx] = part:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 28)
       idx = idx + 1
@@ -74,7 +76,7 @@ local function initVrSocial(deps)
 
   local function tourSpeak(recipient, text)
     if recipient and recipient ~= "" then
-      local name = me.displayName or me.name
+      local name = me.displayName or me.name or "Wayfolk"
       local hint = string.format(
         "You are %s giving a fun walking tour of your builds in Minecraft to a friend in VR.%s Say the tour line below naturally in one or two crisp spoken sentences (keep the landmark name and plaque wording intact, no robotic formatting).",
         name, personaPromptBlock()

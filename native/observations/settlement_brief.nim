@@ -9,9 +9,17 @@ import
 const
   MaxPaletteItems = 14
   MaxLandmarkItems = 8
+  CreativeDesignTwists = [
+    "arched silhouette with layered trim",
+    "sunken lantern court with corner posts",
+    "stepped lookout balcony with railing",
+    "waterfront deck with hanging lanterns",
+    "twin banner posts flanking the entrance",
+    "pitched roof with recessed glazed windows"
+  ]
 
 proc isArchitecturalBlock*(name: string): bool =
-  ## True for survival building, trim, roof, lighting, and decorative block IDs.
+  ## True for survival building, trim, roof, lighting, and VR decorative block IDs.
   if name.len == 0: return false
   if name in ["cobblestone", "cobbled_deepslate", "stone", "smooth_stone", "deepslate",
       "stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "chiseled_stone_bricks",
@@ -21,12 +29,20 @@ proc isArchitecturalBlock*(name: string): bool =
       "copper_block", "cut_copper", "exposed_copper", "weathered_copper", "oxidized_copper",
       "amethyst_block", "glass", "glass_pane", "tinted_glass", "glowstone", "sea_lantern",
       "lantern", "soul_lantern", "torch", "soul_torch", "campfire", "soul_campfire",
-      "bookshelf", "hay_block", "moss_block", "flower_pot", "ladder", "chain", "iron_bars",
-      "scaffolding", "barrel", "crafting_table", "furnace"]:
+      "bookshelf", "hay_block", "moss_block", "moss_carpet", "flower_pot", "ladder", "chain",
+      "iron_bars", "scaffolding", "barrel", "crafting_table", "furnace",
+      "rail", "powered_rail", "detector_rail", "activator_rail",
+      "item_frame", "glow_item_frame", "painting", "bell", "vine", "glow_lichen",
+      "azalea", "flowering_azalea", "azalea_leaves", "flowering_azalea_leaves",
+      "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy",
+      "cornflower", "lily_of_the_valley", "sunflower", "lilac", "rose_bush", "peony",
+      "pink_petals", "spore_blossom", "torchflower", "pitcher_plant",
+      "banner", "carpet", "flower", "sign"]:
     return true
   for suffix in ["_planks", "_log", "_wood", "_stairs", "_slab", "_fence", "_fence_gate",
       "_wall", "_door", "_trapdoor", "_wool", "_terracotta", "_concrete",
-      "_stained_glass", "_stained_glass_pane", "_bricks", "_sign"]:
+      "_stained_glass", "_stained_glass_pane", "_bricks", "_sign", "_hanging_sign",
+      "_banner", "_carpet", "_tulip", "_rail", "_azalea", "_moss"]:
     if name.endsWith(suffix):
       return true
   false
@@ -53,31 +69,71 @@ proc hasDiscoveryKind(discoveries: JsonNode, kind: string): bool =
       return true
   false
 
+proc pickDesignTwist*(landmarks, discoveries: JsonNode): string =
+  ## Rotate a compact 1-line architectural silhouette twist as the settlement grows.
+  let
+    lmCount = if landmarks != nil and landmarks.kind == JArray: landmarks.len else: 0
+    discCount = if discoveries != nil and discoveries.kind == JArray: discoveries.len else: 0
+  CreativeDesignTwists[(lmCount + discCount) mod CreativeDesignTwists.len]
+
 proc formatCreativeInspiration*(totals: Table[string, int], discoveries, landmarks: JsonNode): string =
-  ## Suggest 2-3 compact, achievable architectural ideas matched to terrain, stock, and unbuilt gaps.
+  ## Suggest 2-3 compact, achievable architectural or decorative ideas matched to terrain, stock, and unbuilt gaps.
   if totals.len == 0:
     return ""
-  var woodCount, stoneCount, copperCount, lightCount, glassCount = 0
+  var
+    woodCount, stoneCount, copperCount, lightCount, glassCount = 0
+    campfireCount, floraCount, signageCount, railCarpetCount, positiveCount = 0
   for item, count in totals:
     if count <= 0: continue
+    positiveCount += count
     if item.endsWith("_planks") or item.endsWith("_log") or item.endsWith("_stairs") or item.endsWith("_slab") or item.endsWith("_fence"):
       woodCount += count
     if item in ["cobblestone", "cobbled_deepslate", "stone", "stone_bricks", "deepslate_bricks", "bricks", "sandstone"] or item.endsWith("_bricks"):
       stoneCount += count
     if "copper" in item:
       copperCount += count
-    if item in ["lantern", "soul_lantern", "campfire", "soul_campfire", "torch", "soul_torch", "glowstone", "sea_lantern"]:
+    if item in ["lantern", "soul_lantern", "campfire", "soul_campfire", "torch", "soul_torch", "glowstone", "sea_lantern", "chain"]:
       lightCount += count
+    if item in ["campfire", "soul_campfire"]:
+      campfireCount += count
     if "glass" in item:
       glassCount += count
+    if item in ["flower_pot", "flower", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet",
+        "oxeye_daisy", "cornflower", "lily_of_the_valley", "sunflower", "lilac", "rose_bush", "peony",
+        "pink_petals", "spore_blossom", "torchflower", "pitcher_plant", "vine", "glow_lichen",
+        "azalea", "flowering_azalea", "azalea_leaves", "flowering_azalea_leaves", "moss_block", "moss_carpet"] or
+        item.endsWith("_tulip") or item.endsWith("_azalea") or item.endsWith("_moss"):
+      floraCount += count
+    if item in ["banner", "sign", "painting", "item_frame", "glow_item_frame", "bell"] or
+        item.endsWith("_banner") or item.endsWith("_sign") or item.endsWith("_hanging_sign"):
+      signageCount += count
+    if item in ["carpet", "rail", "powered_rail", "detector_rail", "activator_rail"] or
+        item.endsWith("_carpet") or item.endsWith("_rail"):
+      railCarpetCount += count
 
-  if woodCount + stoneCount + copperCount < 8:
+  if positiveCount == 0:
     return ""
 
   var ideas: seq[string]
   proc addIdea(text: string) =
     if ideas.len < 3 and text notin ideas:
       ideas.add text
+
+  let twist = pickDesignTwist(landmarks, discoveries)
+  if woodCount + stoneCount + copperCount < 8:
+    if campfireCount > 0:
+      addIdea("cozy campfire nook")
+    if lightCount > 0:
+      addIdea("lantern path accent")
+    if floraCount > 0:
+      addIdea("flower-pot garden border")
+    if signageCount > 0:
+      addIdea("banner trail plaque")
+    if railCarpetCount > 0:
+      addIdea("carpeted garden bench")
+    if ideas.len == 0:
+      addIdea("small decorative trail marker")
+    return "Fresh ideas for open plots: " & ideas.join(", ") & ". Design twist: " & twist & "."
 
   if hasDiscoveryKind(discoveries, "waterfront"):
     if not hasBuiltKeyword(landmarks, ["pier", "dock", "jetty", "wharf"]) and woodCount >= 8:
@@ -111,7 +167,7 @@ proc formatCreativeInspiration*(totals: Table[string, int], discoveries, landmar
 
   if ideas.len == 0:
     return ""
-  "Fresh ideas for open plots: " & ideas.join(", ") & "."
+  "Fresh ideas for open plots: " & ideas.join(", ") & ". Design twist: " & twist & "."
 
 proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
     landmarks: JsonNode, discoveries: JsonNode = nil): string =
@@ -197,7 +253,10 @@ proc formatCreativePitch*(carried: seq[InvItem], stock: Table[string, int],
   let rawIdeas = formatCreativeInspiration(totals, discoveries, landmarks)
   let cleanIdeas =
     if rawIdeas.startsWith("Fresh ideas for open plots: "):
-      rawIdeas["Fresh ideas for open plots: ".len .. ^1].strip(chars = {'.', ' '})
+      let body = rawIdeas["Fresh ideas for open plots: ".len .. ^1]
+      let dotIdx = body.find('.')
+      let head = if dotIdx >= 0: body[0 ..< dotIdx] else: body
+      head.strip(chars = {'.', ' '})
     else:
       ""
 
