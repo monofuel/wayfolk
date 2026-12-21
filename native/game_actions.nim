@@ -111,8 +111,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if input.design.isNone or not string(input.name).shortItemId:
       raise newException(ValueError, "supply a short lowercase design name, palette and layers")
     let design = input.design.get()
-    if design.palette.len notin 1..8 or design.layers.len notin 1..8:
-      raise newException(ValueError, "a design needs 1 to 8 palette entries and 1 to 8 layers")
+    if design.palette.len notin 1..12 or design.layers.len notin 1..10:
+      raise newException(ValueError, "a design needs 1 to 12 palette entries and 1 to 10 layers")
     var seen: set[char]
     for entry in design.palette:
       if entry.symbol.len != 1 or entry.symbol[0] notin {'A'..'Z'} or entry.symbol[0] in seen or not entry.item.shortItemId:

@@ -387,6 +387,15 @@ do
   assert(seenContext:find("copper_blocks=0", 1, true))
   assert(seenContext:find("raw_gold=12", 1, true))
   assert(seenContext:find("monument(needs 10 copper_block", 1, true))
+  -- #103/#142 Prompt diet: static rules live in cached IdleSystemPrompt and stock/completed fields are deduplicated.
+  assert(not seenContext:find("Included in totals", 1, true), "logs/planks must not be repeated in dynamic tail")
+  assert(not seenContext:find("Upkeep stocks bread", 1, true), "static bread rule belongs in cached system prefix")
+  assert(not seenContext:find("Raw copper smelts", 1, true), "static smelting rule belongs in cached system prefix")
+  assert(not seenContext:find("smelt raw_copper->", 1, true), "copper smelting tutorial must not repeat per landmark")
+  assert(not seenContext:find("Completed projects:", 1, true), "completed projects must be deduplicated with milestones")
+  assert(seenContext:find("bread=", 1, true) and seenContext:find("shared=", 1, true) and seenContext:find("hand=", 1, true),
+    "deduplicated stock must retain shared vs on-hand distinction")
+  assert(#seenContext < 1400, "deduplicated dynamic idle snapshot should stay compact, got " .. tostring(#seenContext))
   -- Hoarding caps reject redundant torch/stone_bricks/stone and surface setback for revision.
   assert(dispatchIdleChoice("craft_item", {name="torch", count=8}) == false)
   assert(getIdleCfg().lastFailure:find("Torch stock is sufficient", 1, true))

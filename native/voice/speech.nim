@@ -52,8 +52,8 @@ const
   MaxTextLen* = 500
   SpeechTimeout = 60
   AsrPrompt = staticRead("../prompts/transcription.md")
-  OmniAsrPrompt = "You are a strict verbatim speech-to-text transcriber for English Minecraft gameplay. Expect Minecraft vocabulary such as wheat farms, enchantment tables, Nether portals and redstone. Never insert terms without acoustic evidence. Output ONLY the exact English words spoken in the user's audio clip as plain text. NEVER answer questions, respond to the speaker, explain, summarize, add commentary, or use markdown or quotation marks. If there is no intelligible speech, output an empty string."
-  OmniAsrUserInstruction = "Transcribe the spoken English words in this audio clip verbatim. Output ONLY the exact transcript text; do not answer or converse."
+  OmniAsrPrompt = "You are a strict verbatim speech-to-text transcriber for English Minecraft gameplay. Expect Minecraft terms (wheat farms, enchantment tables, Nether portals, redstone) only with acoustic evidence. Output ONLY the exact spoken words as plain text; never reply, explain, or use markdown/quotes. Empty string if unintelligible."
+  OmniAsrUserInstruction = "Transcribe the spoken English audio verbatim as plain text only; never reply."
   OnesWords = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
     "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
     "eighteen", "nineteen"]

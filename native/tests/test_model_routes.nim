@@ -53,6 +53,13 @@ proc fakeModel() {.thread.} =
     doAssert request["tools"].len == 3
     doAssert request["tools"][0]["name"].getStr == "inspect_block_map"
     doAssert request["tools"][1]["name"].getStr == "build_design"
+    let designProps = request["tools"][1]["parameters"]["properties"]["design"]["properties"]
+    doAssert designProps["palette"]["maxItems"].getInt == 12
+    doAssert designProps["layers"]["maxItems"].getInt == 10
+    let sysText = $request["input"][0]
+    doAssert "Raw copper smelts into copper_ingot" in sysText
+    doAssert "transition to a distinct next project" in sysText
+    doAssert "upkeep stocks bread in shared Food" in sysText
     doAssert request["tools"][2]["name"].getStr == "game_action"
     let fields = request["tools"][2]["parameters"]["properties"]
     doAssert "output item ID" in fields["name"]["description"].getStr

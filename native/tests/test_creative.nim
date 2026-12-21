@@ -135,6 +135,70 @@ block asciiBlueprintSafety:
   doAssert not parseAsciiBlueprint("unknown", pal, @["Z"]).ok
   doAssert not parseAsciiBlueprint("too_wide", pal, @["SSSSSSSSSSSSSS"]).ok
 
+  # #128 Creative scale upgrade: 10-symbol, 9-layer tower with roofs, lanterns, flower pots, banners & stairs
+  # must validate cleanly through BOTH validateAction (1..12 palette, 1..10 layers) AND parseAsciiBlueprint!
+  let towerPalette = {
+    'S': "stone_bricks", 'P': "spruce_planks", 'R': "spruce_stairs", 'L': "lantern",
+    'F': "flower_pot", 'B': "red_banner", 'G': "glass_pane", 'C': "copper_block",
+    'D': "spruce_door", 'N': "spruce_fence"
+  }.toTable
+  let towerLayers = @[
+    "SSS\nSPS\nSDS",
+    "SGS\nP.P\nS.S",
+    "SFS\nP.P\nSBS",
+    "SSS\nPNP\nSSS",
+    "SGS\nP.P\nSLS",
+    "SSS\nPCP\nSSS",
+    "RRR\nRPR\nRRR",
+    ".C.\nCLC\n.C.",
+    "...\n.L.\n..."
+  ]
+  let towerParsed = parseAsciiBlueprint("lantern_belltower", towerPalette, towerLayers)
+  doAssert towerParsed.ok, "10-symbol 9-layer design should parse cleanly: " & towerParsed.err
+  doAssert towerParsed.bp.height == 9 and towerParsed.bp.cells.len > 40
+
+  var offered = initOrderedTable[string, string]()
+  offered["build_design"] = "build an original structure"
+  var palJson = newJArray()
+  for sym, item in towerPalette:
+    palJson.add %*{"symbol": $sym, "item": item}
+  var layersJson = newJArray()
+  for layer in towerLayers:
+    var rowArr = newJArray()
+    for row in layer.split('\n'): rowArr.add %row
+    layersJson.add rowArr
+  let validCall = %*{"action": "build_design", "name": "lantern_belltower",
+    "design": {"palette": palJson, "layers": layersJson}}
+  let validated = validateAction($validCall, offered, 8, idle = true)
+  doAssert validated.choice == "build_design" and validated.arguments.design.isSome
+  doAssert validated.arguments.design.get().palette.len == 10
+  doAssert validated.arguments.design.get().layers.len == 9
+
+  # Over-cap designs (>12 palette entries or >10 layers) must still be rejected cleanly.
+  var tooManyLayers = newJArray()
+  for _ in 0 .. 10: tooManyLayers.add %*["SSS"]
+  var rejectedLayers = false
+  try:
+    discard validateAction($(%*{"action": "build_design", "name": "too_tall",
+      "design": {"palette": [{"symbol": "S", "item": "stone_bricks"}], "layers": tooManyLayers}}),
+      offered, 8, idle = true)
+  except ValueError as err:
+    rejectedLayers = "1 to 10 layers" in err.msg
+  doAssert rejectedLayers, "11-layer design must be rejected"
+  doAssert not parseAsciiBlueprint("too_tall_bp", {'S': "stone_bricks"}.toTable,
+    @["S", "S", "S", "S", "S", "S", "S", "S", "S", "S", "S"]).ok
+
+  var tooManyPal = newJArray()
+  for i in 0 .. 12:
+    tooManyPal.add %*{"symbol": $char(ord('A') + i), "item": "stone_bricks"}
+  var rejectedPal = false
+  try:
+    discard validateAction($(%*{"action": "build_design", "name": "too_many_syms",
+      "design": {"palette": tooManyPal, "layers": [["A"]]}}), offered, 8, idle = true)
+  except ValueError as err:
+    rejectedPal = "1 to 12 palette" in err.msg
+  doAssert rejectedPal, "13-symbol design must be rejected"
+
 block creativeActionDispatch:
   var task: BotTask
   let view = ActorView(tick: 100, name: "Wayfarer", x: 0.5, y: 71.0, z: 0.5)

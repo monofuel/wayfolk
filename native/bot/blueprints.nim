@@ -675,7 +675,7 @@ proc fishingPierBlueprint*(wood = "spruce"): Blueprint =
 const
   AsciiMaxWidth* = 13
   AsciiMaxDepth* = 13
-  AsciiMaxHeight* = 8
+  AsciiMaxHeight* = 10
   AsciiMaxCells* = 450
   DisallowedBlueprintItems* = [
     "tnt", "lava", "lava_bucket", "fire", "soul_fire", "bedrock", "barrier",

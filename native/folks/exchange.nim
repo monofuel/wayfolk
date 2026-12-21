@@ -16,6 +16,12 @@ const
   MaxReplyLen = 256
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
+  IdleSystemPrompt* =
+    "Choose one useful, creative settlement step quietly. Use game_action for ordinary skills; add a short project note to continue later. " &
+    "For a new structure use the separate build_design tool if offered: pick a clear plot from inspect_block_map (radius 5, vertical 3) or omit x/y/z for automatic selection, walk closer to distant plots first, place the floor above solid ground, and include headroom and light. " &
+    "Plan only steps your offered skills can finish. Once a goal's target is met, transition to a distinct next project instead of hoarding excess torches/stone/bricks. " &
+    "Use what you gathered, adapt if a step failed or changed nothing, leave players space, keep routes open, avoid duplicates, and do not add storage. " &
+    "Raw copper smelts into copper_ingot (9 craft 1 copper_block); raw gold smelts into gold_ingot; upkeep stocks bread in shared Food from surplus wheat."
   IdleDecisionSeconds = 45 # Total budget across up to 3 idle tool rounds (e.g. inspect_block_map -> build_design) on local models.
   LiveChatSeconds = 30
   MaxToolRounds = 6
@@ -102,9 +108,9 @@ proc designArgumentSchema(): ArgumentSchema =
   let level = ArgumentSchema(`type`: "array", maxItems: some(11),
     items: stringArgument("One Z row (up to 11 chars). Use '.' or space for air; every other character MUST be declared in palette."))
   objectArgument([
-    ("palette", ArgumentSchema(`type`: "array", maxItems: some(8), items: entry)),
-    ("layers", ArgumentSchema(`type`: "array", maxItems: some(8), items: level, description: some(
-      "One array of horizontal Z rows per Y level, bottom up (1-8 layers). Use '.' or space for air and only declared palette symbols. For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
+    ("palette", ArgumentSchema(`type`: "array", maxItems: some(12), items: entry)),
+    ("layers", ArgumentSchema(`type`: "array", maxItems: some(10), items: level, description: some(
+      "One array of horizontal Z rows per Y level, bottom up (1-10 layers). Use '.' or space for air and only declared palette symbols. For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
     ["palette", "layers"])
 
 proc idleBuildTool(): FunctionTool =
@@ -290,7 +296,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Choose one useful, creative step. Use game_action for ordinary skills. For a new structure use the separate build_design tool if offered. Choose a clear plot from inspect_block_map (radius 5, vertical 3), or omit x/y/z for automatic selection. Walk closer to distant plots first. Put the floor above solid ground and include headroom and light."
+      IdleSystemPrompt
       elif recovery:
         "You are a stranded Minecraft bot. Choose one safe survival action through game_action. If needed, inspect the local terrain once with radius 5 and vertical 3. Then choose a supported observed landing or request help. Keep exact coordinate signs and do not dig into water, lava, signed stairs, or player structures."
       else: ChatPrompt)]))

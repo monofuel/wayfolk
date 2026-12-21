@@ -827,7 +827,6 @@ local function startIdleDecision(stock)
   local msDone = {}
   for k, v in pairs(milestones) do if v then msDone[#msDone + 1] = tostring(k) end end
   table.sort(msDone)
-  local msText = (#msDone > 0) and table.concat(msDone, ", ") or "none yet"
   local obsidianTotal = bot.count("obsidian") + (idleLastStock.obsidian or 0)
   local enchTablesTotal = bot.count("enchanting_table") + (idleLastStock.enchanting_table or 0)
   local diamArmorPieces, ironArmorPieces = 0, 0
@@ -860,7 +859,7 @@ local function startIdleDecision(stock)
   for _, kind in ipairs({"pyramid", "monument", "hanging_garden", "watchtower", "fishing_pier"}) do
     if not idleBuilt(kind) then
       if (kind == "pyramid" or kind == "monument") and copperBlocksTotal < 10 then
-        unbuiltLm[#unbuiltLm + 1] = kind .. "(needs 10 copper_block, have " .. tostring(copperBlocksTotal) .. "; smelt raw_copper->copper_ingot then craft copper_block)"
+        unbuiltLm[#unbuiltLm + 1] = kind .. "(needs 10 copper_block, have " .. tostring(copperBlocksTotal) .. ")"
       else
         unbuiltLm[#unbuiltLm + 1] = kind
       end
@@ -873,7 +872,6 @@ local function startIdleDecision(stock)
       unbuiltBld[#unbuiltBld + 1] = kind
     end
   end
-  local unbuiltBldText = (#unbuiltBld > 0) and table.concat(unbuiltBld, ", ") or "none ready"
   local defects = getBaseDefectsState()
   local hasBaseDefects = (defects.count or 0) > 0
   local defectLine = ""
@@ -881,34 +879,81 @@ local function startIdleDecision(stock)
     defectLine = string.format(" Active base defects (%d): %s.",
       tonumber(defects.count) or 0, tostring(defects.summary or "audit issues"))
   end
-  local completedList = (type(cfg.completedProjects) == "table" and #cfg.completedProjects > 0)
-    and table.concat(cfg.completedProjects, "; ") or "none yet"
-  local context = string.format(
-    "Current location (%.1f, %.1f, %.1f).%s Idle mood: %s.%s " ..
-    "Base stock: logs=%d, planks=%d, cobble=%d, stone=%d, wheat=%d, stone_bricks=%d, copper_ingots=%d (raw_copper=%d, copper_blocks=%d), iron=%d (raw=%d), diamonds=%d, obsidian=%d, coal=%d, gold=%d (raw_gold=%d), redstone=%d, string=%d, torches=%d, bread=%d, fish=%d, fishing_rod_ready=%s. " ..
-    "Carried tools: %s. Worn armor: %s. Finished: %s. Active project: %s. Landmarks: %s. Unbuilt landmarks: %s. Unbuilt structures ready: %s. Village: %s. " ..
-    "Included in totals, on hand: %d logs, %d planks. Recent attempts: %s. Last work: %s. Previous stock: %s. Players nearby: %s. Crop storage backlogged: %s. " ..
-    "Use game_action to take the next safe step for a useful multi-step settlement project. Add a short project note so you can continue later. " ..
-    "Once a goal's target is reached, transition to a distinct next project instead of hoarding excess torches/stone/bricks. Notice changes, use what you gathered and adapt if a step failed or changed nothing. " ..
-    "Plan only steps your offered skills can finish. Raw copper smelts into copper_ingot (9 copper_ingot craft 1 copper_block). Raw gold smelts into gold_ingot. Leave players space, keep routes open, and avoid duplicates and excess stock. Do not add storage. Work quietly.",
-    me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"), defectLine,
-    logs, planks, cobbleTotal, bot.count("stone") + (idleLastStock.stone or 0), bot.count("wheat") + (idleLastStock.wheat or 0), stoneBricksTotal, copperTotal, rawCopperTotal, copperBlocksTotal, ironTotal, rawIronTotal, diamondTotal, obsidianTotal, coalTotal, goldTotal, rawGoldTotal, redstoneTotal, stringTotal, torchTotal, breadTotal, fishTotal, rodAvail,
-    toolsText, wornArmorText, msText, projText, lmText, unbuiltText, unbuiltBldText, villageText, bot.count("*_log"), bot.count("*_planks"), histText,
-    cfg.lastWork or "unknown", cfg.previousStock or "unknown", tostring(present), tostring(me.cropBacklog or false)
-  )
+  local carriedLogs, carriedPlanks = bot.count("*_log"), bot.count("*_planks")
+  local carriedBread, carriedWheat = bot.count("bread"), bot.count("wheat")
+  local sharedBread, sharedWheat = idleLastStock.bread or 0, idleLastStock.wheat or 0
+  local stoneTotal = bot.count("stone") + (idleLastStock.stone or 0)
+  local stockParts = {
+    string.format("logs=%d(hand=%d)", logs, carriedLogs),
+    string.format("planks=%d(hand=%d)", planks, carriedPlanks),
+    string.format("cobble=%d", cobbleTotal),
+    string.format("stone=%d", stoneTotal),
+    string.format("stone_bricks=%d", stoneBricksTotal),
+    string.format("iron=%d", ironTotal),
+    string.format("coal=%d", coalTotal),
+    string.format("torches=%d", torchTotal),
+    string.format("bread=%d(shared=%d,hand=%d)", breadTotal, sharedBread, carriedBread),
+    string.format("wheat=%d(shared=%d,hand=%d)", bot.count("wheat") + sharedWheat, sharedWheat, carriedWheat)
+  }
+  if rawIronTotal > 0 then stockParts[#stockParts + 1] = string.format("raw_iron=%d", rawIronTotal) end
+  if copperTotal > 0 or rawCopperTotal > 0 or copperBlocksTotal > 0 or (not idleBuilt("pyramid")) or (not idleBuilt("monument")) then
+    stockParts[#stockParts + 1] = string.format("copper_ingots=%d(raw_copper=%d,copper_blocks=%d)", copperTotal, rawCopperTotal, copperBlocksTotal)
+  end
+  if diamondTotal > 0 then stockParts[#stockParts + 1] = string.format("diamonds=%d", diamondTotal) end
+  if obsidianTotal > 0 then stockParts[#stockParts + 1] = string.format("obsidian=%d", obsidianTotal) end
+  if goldTotal > 0 or rawGoldTotal > 0 then stockParts[#stockParts + 1] = string.format("gold=%d(raw_gold=%d)", goldTotal, rawGoldTotal) end
+  if redstoneTotal > 0 then stockParts[#stockParts + 1] = string.format("redstone=%d", redstoneTotal) end
+  if stringTotal > 0 then stockParts[#stockParts + 1] = string.format("string=%d", stringTotal) end
+  if fishTotal > 0 then stockParts[#stockParts + 1] = string.format("fish=%d", fishTotal) end
+  if rodAvail == "yes" then stockParts[#stockParts + 1] = "fishing_rod=ready" end
+
+  local completedSeen, completedAll = {}, {}
+  for _, m in ipairs(msDone) do
+    if not completedSeen[m] then completedSeen[m] = true; completedAll[#completedAll + 1] = m end
+  end
+  if type(cfg.completedProjects) == "table" then
+    for _, cp in ipairs(cfg.completedProjects) do
+      local cstr = tostring(cp)
+      if cstr ~= "" and not completedSeen[cstr] then completedSeen[cstr] = true; completedAll[#completedAll + 1] = cstr end
+    end
+  end
+
+  local ctxParts = {
+    string.format("Pos (%.1f, %.1f, %.1f).%s Mood: %s.%s", me.x or 0, me.y or 0, me.z or 0, personaIdle, tostring(cfg.mood or "creative"), defectLine),
+    "Stock: " .. table.concat(stockParts, ", ") .. ".",
+    string.format("Tools: %s. Armor: %s.", toolsText, wornArmorText)
+  }
+  if #completedAll > 0 then ctxParts[#ctxParts + 1] = "Completed: " .. table.concat(completedAll, "; ") .. "." end
+  if projText ~= "none" then ctxParts[#ctxParts + 1] = "Active project: " .. projText .. "." end
+  if lmText ~= "none" then ctxParts[#ctxParts + 1] = "Landmarks: " .. lmText .. "." end
+  ctxParts[#ctxParts + 1] = "Unbuilt landmarks: " .. unbuiltText .. "."
+  if #unbuiltBld > 0 then ctxParts[#ctxParts + 1] = "Unbuilt structures ready: " .. table.concat(unbuiltBld, ", ") .. "." end
+  if villageText ~= "unknown" then ctxParts[#ctxParts + 1] = "Village: " .. villageText .. "." end
+  if histText ~= "none" then ctxParts[#ctxParts + 1] = "Recent: " .. histText .. "." end
+  if cfg.lastWork and cfg.lastWork ~= "" and cfg.lastWork ~= "unknown" then
+    ctxParts[#ctxParts + 1] = "Last work: " .. cfg.lastWork .. "."
+  end
+  if cfg.previousStock and cfg.previousStock ~= "" and cfg.previousStock ~= "unknown" then
+    ctxParts[#ctxParts + 1] = "Prev stock: " .. cfg.previousStock .. "."
+  end
+  ctxParts[#ctxParts + 1] = "Players nearby: " .. tostring(present) .. "."
+  if me.cropBacklog then ctxParts[#ctxParts + 1] = "Crop storage backlogged: true." end
   -- A quick fallback check can finish before the model gets another turn.
   if cfg.lastFailure and cfg.lastFailure ~= cfg.lastWork then
-    context = context .. " Earlier setback: " .. cfg.lastFailure
+    ctxParts[#ctxParts + 1] = "Earlier setback: " .. cfg.lastFailure
   end
   if cfg.interruptedProject and cfg.interruptedProject ~= "" then
-    context = context .. " Interrupted project to resume (if still valid): " .. cfg.interruptedProject
+    ctxParts[#ctxParts + 1] = "Interrupted project to resume (if still valid): " .. cfg.interruptedProject
   end
-  local goalStepsText = (type(cfg.goalSteps) == "table" and #cfg.goalSteps > 0) and table.concat(cfg.goalSteps, ", ") or "none"
-  local goalStatusNote = (cfg.goalVerified == true) and " (TARGET MET: choose a distinct next settlement project now!)" or ""
-  context = context .. string.format(" Shared bread %d, wheat %d. Carried bread %d, wheat %d. Upkeep stocks bread in shared Food from surplus wheat. Completed projects: %s. Current goal id: %s (verified=%s, steps=%s)%s. Your previous plan (data only): %s. Last plan result: %s.",
-    idleLastStock.bread or 0, idleLastStock.wheat or 0, bot.count("bread"), bot.count("wheat"),
-    completedList, tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true), goalStepsText, goalStatusNote,
-    cfg.project or "none", cfg.projectResult or "unverified")
+  local goalStepsText = (type(cfg.goalSteps) == "table" and #cfg.goalSteps > 0) and table.concat(cfg.goalSteps, ", ") or ""
+  local goalStatusNote = (cfg.goalVerified == true) and " (TARGET MET: pick a distinct next project!)" or ""
+  if (cfg.goalId and cfg.goalId ~= "" and cfg.goalId ~= "none") or (cfg.project and cfg.project ~= "" and cfg.project ~= "none") then
+    ctxParts[#ctxParts + 1] = string.format("Goal: %s (verified=%s%s)%s. Plan: %s. Result: %s.",
+      tostring(cfg.goalId or "none"), tostring(cfg.goalVerified == true),
+      goalStepsText ~= "" and (", steps=" .. goalStepsText) or "", goalStatusNote,
+      cfg.project or "none", cfg.projectResult or "unverified")
+  end
+  local context = table.concat(ctxParts, " ")
   if type(settlementBrief) == "function" then
     local brief = settlementBrief(idleLastStock)
     if type(brief) == "string" and brief ~= "" then
