@@ -219,6 +219,7 @@ proc formatSettlementBrief*(carried: seq[InvItem], stock: Table[string, int],
     for p in clearPlots:
       plotRefs.add &"({p.x},{p.y},{p.z})[{p.side}x{p.side}]"
     parts.add "Surveyed clear build_design plots nearby (use x,y,z directly): " & plotRefs.join(", ") & "."
+    parts.add "Fit each build_design footprint within the offered plot's WxD size shown above; never generate a design wider or deeper than its plot. If the idea needs more room, walk_to a larger clearing first instead of oversizing into terrain."
 
   let ideas = formatCreativeInspiration(totals, discoveries, landmarks)
   if ideas.len > 0:

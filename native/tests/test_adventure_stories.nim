@@ -682,6 +682,11 @@ block decorativePaletteLowStockAndDesignTwists:
     doAssert not (10 >= pl.x and 10 < pl.x + pl.side and -20 >= pl.z and -20 < pl.z + pl.side)
   let briefWithPlots = formatSettlementBrief(@[], lowStock, newJArray(), newJArray(), plots)
   doAssert "Surveyed clear build_design plots nearby (use x,y,z directly):" in briefWithPlots, briefWithPlots
+  # Softmax 9x5/7x7 over-pick fix: the brief must bind design footprints to offered plot dimensions.
+  let p0 = plots[0]
+  doAssert "(" & $p0.x & "," & $p0.y & "," & $p0.z & ")[" & $p0.side & "x" & $p0.side & "]" in briefWithPlots, briefWithPlots
+  doAssert "Fit each build_design footprint within the offered plot's WxD size" in briefWithPlots, briefWithPlots
+  doAssert "walk_to a larger clearing first" in briefWithPlots, briefWithPlots
 
 block phase3SnowClearPlotsAndPlacementValidation:
   # Snowhaven thin snow layers (`snow`, `snow_layer`), `short_grass`, and `snow_block` ground
