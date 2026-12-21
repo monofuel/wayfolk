@@ -517,6 +517,24 @@ block undergroundEscapeAndReturnSafety:
   lavaStepTask.stepUndergroundEscape(lavaView, lavaIn, lavaQ)
   doAssert not lavaStepTask.finished and lavaIn.forward > 0.5 and lavaIn.jump,
     "ueWalkStep must climb verified solid step instead of getting pinned by distant nearLava repulsion"
+  # Verify uePlaceWalk detects player AABB shoulder overlap across block seam (-162.093 placing -162,-8,14)
+  # and steps clear instead of firing a rejected placeBlock inside its own hitbox (#131).
+  doAssert aabbOverlapsBlock(-162.093, -8.0, 14.659, (-162, -8, 14))
+  doAssert not aabbOverlapsBlock(-162.5, -8.0, 14.5, (-162, -8, 14))
+  var seamTask = BotTask(
+    kind: tkUndergroundEscape,
+    deadlineTick: 500,
+    tidyCenter: (-163, -8, 14),
+    tidyBlocks: {(-163, -9, 14): "deepslate", (-162, -9, 14): "deepslate"}.toTable,
+    escapeState: EscapeState(phase: uePlaceWalk, standPos: (-163, -8, 14), placeQueue: @[(-162, -8, 14)])
+  )
+  let seamView = ActorView(tick: 20, x: -162.093, y: -8.0, z: 14.659, onGround: true,
+    nearLava: true, lavaRepelX: 1.0, inventory: @[InvItem(item: "cobbled_deepslate", count: 64, slot: 0)])
+  var seamIn = neutralInput(0, 0)
+  var seamQ: Option[BotQueryReq]
+  seamTask.stepUndergroundEscape(seamView, seamIn, seamQ)
+  doAssert seamQ.isNone and seamTask.escapeState.phase == uePlaceWalk and seamIn.forward > 0.5,
+    "uePlaceWalk must step clear of AABB seam overlap before issuing placeBlock"
 
   # 2. Exact Softmax staircase replay (#131, #134): Monofarer at (-18,1,-327), intact 6-step lit staircase
   #    along X=-18 up to mineSteps (-18,6,-321) (d^2=61 >= 36, previously skipped to mineSign at Y=56).

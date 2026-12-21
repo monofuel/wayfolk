@@ -299,15 +299,18 @@ proc finishEscape(task: var BotTask, ok: bool, msg: string) =
   task.message = msg
   task.status = msg
 
+proc aabbOverlapsBlock*(vx, vy, vz: float64, p: BlockPos): bool =
+  ## True when a player's 0.6x1.8 hitbox overlaps block `p` (with small safety margin so vanilla placeBlock never rejects).
+  (vx + 0.35 > p.x.float64 and vx - 0.35 < p.x.float64 + 1.0) and
+  (vz + 0.35 > p.z.float64 and vz - 0.35 < p.z.float64 + 1.0) and
+  (vy + 1.85 > p.y.float64 and vy < p.y.float64 + 1.0)
+
 proc queueNextLayerPlacements(task: var BotTask, view: ActorView): bool =
   ## Schedule unplaced scaffold blocks at or below curFeetY (ascending Y, furthest-first per layer)
   ## so every block sits on verified solid support within real survival arm reach.
   let es = task.escapeState
   if es.isNil: return false
-  let
-    bx = floor(view.x).int
-    curY = floor(view.y).int
-    bz = floor(view.z).int
+  let curY = floor(view.y).int
   var needed: seq[BlockPos]
   var seen: HashSet[BlockPos]
   for i in es.stepIdx ..< es.steps.len:
@@ -318,7 +321,7 @@ proc queueNextLayerPlacements(task: var BotTask, view: ActorView): bool =
         let belowSolid = isWalkFloor(task.tidyBlocks.getOrDefault((b.x, b.y - 1, b.z))) or
             (b.x, b.y - 1, b.z) in seen
         if not belowSolid: continue
-        let inside = (bx == b.x and bz == b.z and curY in b.y .. b.y + 1)
+        let inside = aabbOverlapsBlock(view.x, view.y, view.z, b)
         let d = dist3(view.x, view.y + EyeHeight, view.z, b.x.float64 + 0.5, b.y.float64 + 0.5, b.z.float64 + 0.5)
         if i == es.stepIdx or (not inside and d <= 4.1):
           seen.incl b
@@ -459,10 +462,8 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       task.finishEscape(false, "Ran out of scaffold blocks while building escape stairs.")
       return
     let
-      bx = floor(view.x).int
       by = floor(view.y).int
-      bz = floor(view.z).int
-      insideTarget = (bx == p.x and bz == p.z and by in p.y .. p.y + 1)
+      insideTarget = aabbOverlapsBlock(view.x, view.y, view.z, p)
       d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if not insideTarget and d <= 4.1:
       es.phase = uePlaceStep
@@ -470,20 +471,41 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": item}
       outQuery = some(BotQueryReq(kind: "interact", payload: $req))
       return
-    # Walk to a safe adjacent standing cell (never inside p) within placement reach.
+    # Walk to a safe adjacent standing cell (hitbox fully clear of p) within placement reach.
     if task.nav.radius == 0 or task.nav.failed:
       var stand = es.standPos
       var bestD = 1e9
       for (dx, dz) in Cardinal:
         let cand: BlockPos = (p.x + dx, by, p.z + dz)
+        if cand == p: continue
         if isWalkFloor(task.tidyBlocks.getOrDefault((cand.x, cand.y - 1, cand.z))) and
-            isPassableEscape(task.tidyBlocks.getOrDefault(cand)):
+            isPassableEscape(task.tidyBlocks.getOrDefault(cand)) and
+            isPassableEscape(task.tidyBlocks.getOrDefault((cand.x, cand.y + 1, cand.z))):
           let cd = dist2(view.x, view.z, cand.x.float64 + 0.5, cand.z.float64 + 0.5)
           if cd < bestD:
             bestD = cd
             stand = cand
-      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, 0.4)
-    if stepNav(view, task.nav, input, outQuery):
+      task.nav = initNav(stand.x.float64 + 0.5, stand.y.float64, stand.z.float64 + 0.5, 0.3)
+      es.landingTicks = 0
+    let
+      sdx = task.nav.targetX - view.x
+      sdz = task.nav.targetZ - view.z
+      sdHoriz = hypot(sdx, sdz)
+    if insideTarget and sdHoriz <= 1.8:
+      # Direct micro-reposition off the block seam so distant cavern nearLava cannot freeze step-back (#131).
+      input.yaw = radToDeg(arctan2(-sdx, sdz)).float32
+      input.pitch = 0.0'f32
+      input.forward = 0.85'f32
+      input.sprint = false
+      input.sneak = true
+      inc es.landingTicks
+      if es.landingTicks >= 40:
+        inc es.retries
+        task.nav.radius = 0
+        es.landingTicks = 0
+        if es.retries >= 4:
+          task.finishEscape(false, &"Could not step clear to place escape step at ({p.x},{p.y},{p.z}).")
+    elif stepNav(view, task.nav, input, outQuery):
       task.nav.radius = 0
     elif task.nav.failed:
       inc es.retries
