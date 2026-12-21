@@ -20,6 +20,7 @@ const
   LiveChatSeconds = 30
   MaxToolRounds = 6
   MaxToolCalls = 8
+  CompanionItemSlots = 16
   MaxToolFormatRetries = 2
   MinStreamSentenceLen = 8
   MinStreamClauseLen = 28
@@ -118,29 +119,23 @@ proc idleBuildTool(): FunctionTool =
      ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength)))],
     ["name", "design"])
 
-proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle: bool): FunctionTool =
-  ## Advertise only actions the current game adapter can execute.
-  var names, descriptions: seq[string]
-  for name, description in actions:
-    if idle and name == "build_design": continue
-    names.add name
-    descriptions.add name & ": " & description
+proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
+  ## Describe the fixed argument vocabulary. The turn context lists the allowed actions.
+  let action = stringArgument("Exact action ID from the available game actions listed for this turn.")
   if idle:
-    var fields = @[
+    return functionTool("game_action", "Choose the next available skill for your settlement project.",
+      [
       ("project", ArgumentSchema(`type`: "string", maxLength: some(MaxProjectLength),
         description: some("Optional short note for next turn: goal and how you will verify it."))),
-      ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
+      ("action", action),
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
         description: some("Minecraft output item ID for crafting or smelting, resource for gathering, or animal species."))),
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
-      ("count", integerArgument(1, 16))]
-    if "walk_to" in actions or "sail_boat" in actions:
-      fields.add [("x", integerArgument(-30_000_000, 30_000_000, "Destination X.")),
-        ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z. Keep its sign."))]
-    if "walk_to" in actions:
-      fields.add ("y", integerArgument(-64, 319, "Walk foot Y on supported ground. Omit for sailing."))
-    return functionTool("game_action", "Choose the next skill for your settlement project. " & descriptions.join(". "),
-      fields, ["action"])
+      ("count", integerArgument(1, 16)),
+      ("x", integerArgument(-30_000_000, 30_000_000, "Destination X for walk_to or sail_boat.")),
+      ("y", integerArgument(-64, 319, "Required supported foot Y for walk_to. Omit for sailing.")),
+      ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z for walk_to or sail_boat. Keep its sign."))],
+      ["action"])
   let output = objectArgument([
     ("item", ArgumentSchema(`type`: "string")),
     ("count", integerArgument(1, MaxRequestedCount))], ["item", "count"])
@@ -148,8 +143,8 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
     ("shape", ArgumentSchema(`type`: "string", `enum`: some(@["pyramid", "platform", "wall"]))),
     ("width", integerArgument(1, 9)), ("height", integerArgument(1, 5)),
     ("depth", integerArgument(1, 9))], ["shape", "width", "height", "depth"])
-  var properties = @[
-    ("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
+  let properties = [
+    ("action", action),
     ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
       description: some("Optional name, such as a player name, bot name, chest label, or lowercase build_design name."))),
     ("building", ArgumentSchema(`type`: "string", maxLength: some(64),
@@ -163,12 +158,27 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
     ("code", ArgumentSchema(`type`: "string", maxLength: some(16_384),
       description: some("Lua code snippet or reflexive policy for run_lua or set_lua_policy."))),
     ("items", ArgumentSchema(`type`: "array", maxItems: some(itemSlots), items: output)),
-    ("structure", structure)]
-  if "build_design" in actions:
-    properties.add ("design", designArgumentSchema())
-  functionTool("game_action",
-    "Carry out the player's requested gameplay action immediately. " & descriptions.join(". "),
+    ("structure", structure),
+    ("design", designArgumentSchema())]
+  functionTool("game_action", "Carry out the player's requested available gameplay action immediately.",
     properties, ["action"])
+
+proc actionOffers(actions: OrderedTable[string, string]): string =
+  ## Put the exact current choices and skill-specific instructions after the reusable prefix.
+  if actions.len == 0: return "\nAvailable game actions this turn: none."
+  result = "\nAvailable game actions this turn (use only these):"
+  for name, description in actions:
+    result.add "\n- " & name & ": " & description
+
+proc idleContext(detail: string): string =
+  ## Omit redundant instructions and empty status fields from the generated settlement snapshot.
+  let mapAt = detail.find("\nCurrent local block map and exact walk targets:\n")
+  let snapshot = if mapAt < 0: detail else: detail[0 ..< mapAt]
+  result = snapshot.multiReplace([
+    (" Previous stock: unknown.", ""),
+    (" Your previous plan (data only): none. Last plan result: unverified.", ""),
+    (" Use game_action to take the next safe step for a useful multi-step settlement project. Add a short project note so you can continue later.", "")])
+  if mapAt >= 0: result.add detail[mapAt .. ^1]
 
 proc flushSpeechClauses*(buf: var string, streamed: var string,
     onChunk: proc(chunk: string) {.closure, gcsafe.}) =
@@ -241,24 +251,29 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     recovery = job.storageKey.startsWith("agent:recovery:")
     companion = job.agentActions.available and not job.captureAction
     agentActions = job.agentActions.descriptions
+    stableTools = idle or companion
+    memoryAvailable = not (idle or recovery) and
+      (job.requireObservation or companion or job.captureAction) and
+      not job.referenceOnly and cfg.memoryDir != "" and job.actor != ""
+    canRemember = job.canEditMemory or job.memoryAccess == "remember"
+    canForget = job.canEditMemory or job.memoryAccess == "forget"
+    enabledMemoryTools = if memoryAvailable: memories.tools(canRemember, canForget) else: @[]
     timedTurn = idle or recovery or companion or job.storageKey == ""
     seconds = if idle: IdleDecisionSeconds
       else: LiveChatSeconds
   var tools = if recovery: @[recoveryActionTool(agentActions), chattools.blockMapDefinition()]
+    elif idle: @[chattools.blockMapDefinition(), idleBuildTool(), gameActionTool(job.actionSlots, true)]
     elif companion: chattools.definitions()
-    elif job.memoryOnly or idle: @[]
+    elif job.memoryOnly: @[]
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
-  if not recovery and agentActions.len > 0 and
-      (not idle or agentActions.len > 1 or "build_design" notin agentActions):
-    tools.add gameActionTool(agentActions, job.actionSlots, idle)
-  if idle:
-    if "build_design" in agentActions: tools.add idleBuildTool()
-    tools.add chattools.blockMapDefinition()
-  if not (idle or recovery) and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
-    tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
-      job.canEditMemory or job.memoryAccess == "forget")
+  if not (idle or recovery) and (companion or agentActions.len > 0):
+    tools.add gameActionTool(if companion: CompanionItemSlots else: job.actionSlots, false)
+  if companion:
+    tools.add memories.tools(true, true)
+  else:
+    tools.add enabledMemoryTools
   let outputBudget = if "build_design" in agentActions: MaxSettlementDesignTokens
     elif recovery: RecoverySurveyTokens
     elif job.requireObservation or idle: MaxReplyTokens * 4
@@ -279,9 +294,15 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif recovery:
         "You are a stranded Minecraft bot. Choose one safe survival action through game_action. If needed, inspect the local terrain once with radius 5 and vertical 3. Then choose a supported observed landing or request help. Keep exact coordinate signs and do not dig into water, lava, signed stairs, or player structures."
       else: ChatPrompt)]))
-  let ctxMsg = message("user", if idle: job.context.detail else:
+  var turnContext = if idle: idleContext(job.context.detail) else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
-    toJson(job.context))
+    toJson(job.context)
+  if stableTools or (not recovery and agentActions.len > 0):
+    turnContext.add actionOffers(agentActions)
+  if companion:
+    let names = enabledMemoryTools.mapIt(it.name).join(", ")
+    turnContext.add "\nAvailable memory tools this turn: " & (if names == "": "none" else: names) & "."
+  let ctxMsg = message("user", turnContext)
   if job.transcript.legacyText.isSome:
     body.input.get().add ctxMsg
     body.input.get().add message("user", job.transcript.legacyText.get())
@@ -334,13 +355,19 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       body.max_output_tokens = some(min(RecoveryDecisionTokens, cfg.model.outputTokens(RecoveryDecisionTokens)))
       if reasoning == "":
         body.reasoning = some(fromJson(toJson(ModelReasoning(effort: "low")), JsonNode))
-    if idle and round == rounds - 1:
-      body.tools = some(tools.filterIt(it.name in ["game_action","build_design"]))
+    let idleDecision = idle and round == rounds - 1
+    if idleDecision:
+      body.input.get().add message("user", "Final decision round. Use the available game_action or build_design now. Terrain reads are finished for this turn.")
     if recovery and (answered or round == rounds - 1):
       body.tools = some(tools.filterIt(it.name == "game_action"))
-    if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
-      body.tools = none(seq[FunctionTool])
-      body.tool_choice = none(JsonNode)
+    let toolsClosed = round == MaxToolRounds - 1 or calls >= MaxToolCalls or gameActionSubmitted
+    if toolsClosed:
+      if stableTools:
+        # Keep the tool prefix reusable even for the final text response.
+        body.tool_choice = some(%"none")
+      else:
+        body.tools = none(seq[FunctionTool])
+        body.tool_choice = none(JsonNode)
     let encoded = responseRequestBody(body)
     let before=transcript
     let exactRequest="\n\n## Exact request JSON\n\n```json\n" & parseJson(encoded).pretty & "\n```\n"
@@ -526,11 +553,12 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         if calls>MaxToolCalls:
           observation = failedRead("chat tool call limit reached", none(bool))
           allGameActions = false
-        elif not body.tools.get(@[]).anyIt(it.name == call.name):
+        elif toolsClosed or (idleDecision and not isGameAction) or
+            not body.tools.get(@[]).anyIt(it.name == call.name):
           observation = failedRead((if idle: "This tool was not offered. Call game_action for a skill or build_design for a new blueprint when offered."
             else: "this tool was not offered"), none(bool))
           allGameActions = false
-        elif isGameAction and agentActions.len > 0:
+        elif isGameAction:
           if gameActionsCount >= 4:
             observation = failedRead("too many game actions in one turn (max 4)", none(bool))
             allActionsOk = false
@@ -562,9 +590,12 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           reference = some(lookupArguments(call.arguments))
         elif call.name in ["recall_memory","remember_fact","forget_fact"]:
           allGameActions = false
-          if call.name != "recall_memory": memoryWriteAttempted = true
-          memoryReply = some(memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
-            job.recipient!="",call.name,call.arguments,job.message,job.speakerAt))
+          if enabledMemoryTools.anyIt(it.name == call.name):
+            if call.name != "recall_memory": memoryWriteAttempted = true
+            memoryReply = some(memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
+              job.recipient!="",call.name,call.arguments,job.message,job.speakerAt))
+          else:
+            observation = failedRead("this memory tool is unavailable for this turn", none(bool))
         else:
           allGameActions = false
           observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
