@@ -1,7 +1,7 @@
 ## A split bed with a blocked edge must not move, absorb stray wheat or unload cargo.
 import
   std/[json, options, strformat, strutils],
-  bot/[farm_bounds, farming, roads, types]
+  bot/[farm_bounds, farming, roads, task_resume, types]
 
 var
   rows = newJArray()
@@ -123,6 +123,22 @@ view.drops.setLen(2)
 t.stepFarming(view,input,q)
 t.stepFarming(view,input,q)
 doAssert t.farmPhase == fmReplant
+
+for phase in [fmPickup, fmReplant]:
+  t = BotTask(kind:tkTendCrops, farmPhase:phase, farmCropPos:some((3,64,0)),
+    farmSeedItem:"wheat_seeds", targetItem:"wheat", farmHarvested:1, deadlineTick:100)
+  t.prepareResumedTask(85)
+  doAssert t.farmPhase == fmWalkReplant and t.nav.targetX == 3.5
+  var displaced = ActorView(x:16.5,y:64,z:0.5, inventory: @[InvItem(item:"wheat_seeds",count:1)])
+  q = none(BotQueryReq)
+  t.stepFarming(displaced,input,q)
+  doAssert q.get().kind == "path"
+  displaced.x = 2.0
+  q = none(BotQueryReq)
+  t.stepFarming(displaced,input,q)
+  doAssert t.farmPhase == fmReplant
+  t.stepFarming(displaced,input,q)
+  doAssert parseJson(q.get().payload)["x"].getInt == 3
 
 for blockName in ["air","carrots","wheat"]:
   t = BotTask(kind:tkTendCrops, farmPhase:fmReplant, farmCropPos:some((0,64,0)),

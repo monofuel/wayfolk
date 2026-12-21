@@ -300,7 +300,7 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Advance crop tending by one game tick.
   if view.tick >= task.deadlineTick:
-    if task.farmChecking or task.farmPhase in {fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel, fmReplant, fmCheckCrop, fmPickup}:
+    if task.farmChecking or task.farmPhase in {fmSurveyLevel, fmLowerLevel, fmCheckLevel, fmTillLevel, fmReplant, fmCheckCrop, fmPickup, fmWalkReplant}:
       task.finished = true
       task.ok = false
       task.message = &"Harvest timed out before replant verification at {task.farmCropPos}."
@@ -427,6 +427,11 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.message = &"Could not safely reach {task.farmCropPos} to replant."
     elif stepNav(view,task.nav,input,outQuery):
       task.farmPhase = fmAudit
+  of fmWalkReplant:
+    if task.nav.failed:
+      finishFarming(task, view)
+    elif stepNav(view, task.nav, input, outQuery):
+      task.farmPhase = if task.raisedWheat(view): fmSurveyLevel else: fmReplant
   of fmSurveyLevel, fmCheckLevel:
     outQuery = some(task.terraceQuery())
   of fmLowerLevel:
