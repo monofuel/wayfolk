@@ -46,6 +46,10 @@ type
 
   OptionalName = distinct string
 
+  DesignInput = object
+    palette: seq[PaletteEntry]
+    layers: seq[seq[string]]
+
   ActionInput = object
     action: string
     name: OptionalName
@@ -57,7 +61,7 @@ type
     x, y, z: Option[int]
     items: seq[RequestedItem]
     structure: Option[StructureSpec]
-    design: Option[DesignSpec]
+    design: Option[DesignInput]
 
 const
   MaxRequestedCount* = 64
@@ -102,6 +106,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     raise newException(ValueError, "Lua code exceeds 16 KiB limit")
   if input.items.len > itemSlots:
     raise newException(ValueError, "too many requested items")
+  var decodedDesign: Option[DesignSpec]
   if input.action == "build_design":
     if not idle or input.design.isNone or not string(input.name).shortItemId:
       raise newException(ValueError, "supply a short lowercase design name, palette and layers")
@@ -113,10 +118,18 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       if entry.symbol.len != 1 or entry.symbol[0] notin {'A'..'Z'} or entry.symbol[0] in seen or not entry.item.shortItemId:
         raise newException(ValueError, "palette entries need unique uppercase symbols and exact item IDs")
       seen.incl entry.symbol[0]
-    for layer in design.layers:
-      let rows = layer.split('/')
+    var used: set[char]
+    var encodedLayers: seq[string]
+    for rows in design.layers:
       if rows.len notin 1..9 or rows.anyIt(it.len notin 1..9 or not it.allCharsInSet(seen + {'.'})):
-        raise newException(ValueError, "use 1 to 9 rows per layer, separated by /, with up to 9 palette symbols or dots per row")
+        raise newException(ValueError, "each Y layer must be an array of 1 to 9 Z rows, with up to 9 palette symbols or dots per row")
+      for row in rows:
+        for symbol in row:
+          if symbol != '.': used.incl symbol
+      encodedLayers.add rows.join("/")
+    if used != seen:
+      raise newException(ValueError, "use every palette entry in the design, including any promised door or lighting, or remove unused entries")
+    decodedDesign = some(DesignSpec(palette: design.palette, layers: encodedLayers))
   elif input.design.isSome:
     raise newException(ValueError, "design is only supported for build_design")
   result = GameAction(
@@ -124,7 +137,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     arguments: ActionArguments(
       name: string(input.name).strip(),
       structure: input.structure,
-      design: input.design,
+      design: decodedDesign,
       count: input.count,
       x: input.x, y: input.y, z: input.z
     )

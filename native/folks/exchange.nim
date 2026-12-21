@@ -109,10 +109,12 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
       let entry = objectArgument([
         ("symbol", stringArgument("One uppercase A-Z symbol.")),
         ("item", stringArgument("Exact Minecraft block item ID."))], ["symbol", "item"])
+      let level = ArgumentSchema(`type`: "array", maxItems: some(9),
+        items: stringArgument("One Z row. Characters are X positions, using palette symbols and . for air."))
       fields.add ("design", objectArgument([
         ("palette", ArgumentSchema(`type`: "array", maxItems: some(8), items: entry)),
-        ("layers", ArgumentSchema(`type`: "array", maxItems: some(6), items: stringArgument(
-          "One X/Z layer. Use / between rows and . for an empty cell. Send bottom layer first.")))],
+        ("layers", ArgumentSchema(`type`: "array", maxItems: some(6), items: level, description: some(
+          "One array of horizontal Z rows per Y level, bottom up. For a 3x3 floor and walls above it: [[\"SSS\",\"SSS\",\"SSS\"],[\"S.S\",\"S.S\",\"SSS\"]].")))],
         ["palette", "layers"]))
     if "walk_to" in actions:
       fields.add [("x", integerArgument(-30_000_000, 30_000_000)),
@@ -213,7 +215,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
-      "Plan and carry out a useful improvement to this Minecraft settlement. You may design your own addition with build_design when offered. Use inspect_block_map when the current terrain matters. Finish the turn by choosing a skill via game_action. Maintain your project across turns, adapt to setbacks, and preserve existing work. Use exact Minecraft IDs."
+      "Plan and carry out a useful, visible settlement improvement. Use inspect_block_map to survey terrain. Call game_action with the skill name in its action field. build_design adds a new structure on a clear plot. For an enclosed building, draw its floor, walls, entrance, lighting and roof in the layers. Check previous results and adapt to setbacks. Preserve existing work and use exact Minecraft IDs."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -427,7 +429,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           observation = failedRead("chat tool call limit reached", none(bool))
           allGameActions = false
         elif not body.tools.get(@[]).anyIt(it.name == call.name):
-          observation = failedRead("this tool was not offered", none(bool))
+          observation = failedRead((if idle: "This tool was not offered. Call game_action and enter the skill in its action field."
+            else: "this tool was not offered"), none(bool))
           allGameActions = false
         elif call.name=="game_action" and agentActions.len > 0:
           if gameActionsCount >= 4:

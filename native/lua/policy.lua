@@ -280,7 +280,7 @@ local IDLE_ACTIONS = {
   build_farm = "Build a proper 9x9 irrigated, lit crop farm (up to 80 tiles with center water and torches) if base food/wheat stock is low.",
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
-  walk_to = "Walk to an observed nearby supported cell at x,y,z. Use the block map to choose a foothold toward home when the direct route fails.",
+  walk_to = "Walk to an observed nearby supported cell at x,y,z to survey a plot, reach materials, or find a way back to home.",
   rest = "Pause quietly when no useful safe work remains."
 }
 
@@ -1836,7 +1836,6 @@ local function startIdleDecision(stock)
         -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
         -- avoid venturing outside the lit compound at night or in thunderstorms
-      elseif name == "walk_to" and (not home or nearHome) then
       elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
           or name == "advance_project" or name == "build_building" or name == "build_farm") then
       elseif name == "build_design" and (not nearHome or cfg.mood == "chill" or type(bot.build_ascii) ~= "function") then
@@ -3583,7 +3582,7 @@ function on_task_done(kind, ok, message)
         (message or ""):match("Couldn't reach build site for ([%w_]+) around") or
         ((message or ""):find("No verified street from home", 1, true) and (message or ""):match("^Unfinished ([%w_]+) at "))
       )
-      local delay = (rejKind and idleSite(rejKind)) and 200 or (empty and 1800 or 6000)
+      local delay = (rejKind and idleSite(rejKind)) and 200 or (finishedChoice == "build_design" and 400 or (empty and 1800 or 6000))
       cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks
