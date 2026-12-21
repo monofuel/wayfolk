@@ -643,7 +643,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let entryPos: BlockPos = (ox, gy + 1, oz)
             var skipped = false
             for old in task.skippedTrees:
-              if dist2(old.x.float64, old.z.float64, entryPos.x.float64, entryPos.z.float64) < 3.0:
+              if old == entryPos or (task.mineSign.isNone and
+                  dist2(old.x.float64, old.z.float64, entryPos.x.float64, entryPos.z.float64) < 3.0):
                 skipped = true
                 break
             if skipped: continue

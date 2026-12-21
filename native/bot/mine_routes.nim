@@ -10,7 +10,7 @@ const
   MineLinkDirectDistance = 38.0
   MineLinkHop = 32.0
   MineLinkDepth = 8
-  MineLandingSurveyDistance = 10.0
+  MineLandingSurveyDistance = 24.0
 
 proc isLavaFluid*(name: string): bool =
   ## Recognize the lava fluids a miner must avoid.
@@ -437,6 +437,16 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed:
       if task.mineShaftRetries < 6 and
           view.y >= lowestY.float and not (view.inWater or view.headInWater or view.inLava):
+        if task.mineWaypoints.len > 0:
+          # A staircase can look intact from above yet be inaccessible from this
+          # side. Survey another exact tread instead of circling the same one.
+          task.skippedTrees.add task.mineWaypoints[0]
+          task.mineWaypoints.setLen(0)
+          inc task.mineShaftRetries
+          task.minePhase = mnPickShaft
+          task.status = "surveying another signed mine landing"
+          outQuery.reset()
+          return
         # Perimeter walls can block a direct chord; detour laterally toward gates before retrying the sign.
         const detours = [(0, -16), (-16, -12), (0, 16), (-16, 12), (16, -12), (16, 12)]
         let (ox, oz) = detours[task.mineShaftRetries]
@@ -523,6 +533,17 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.status = &"routing around perimeter back to base ({task.mineShaftRetries}/6)"
       return
     if surfaceHomeLeg:
+      if task.mineReturnAnchor.isSome and task.mineHome.isSome and task.mineHome != destination and
+          view.y >= lowestY.float and not (view.inWater or view.headInWater or view.inLava):
+        # The departure area can lose a dry connection during the expedition.
+        # Try the configured base arrival once, under the same dry-path checks.
+        task.mineReturnAnchor.reset()
+        task.mineWaypoints[0] = task.mineHome.get()
+        task.mineShaftRetries = 0
+        task.nextReturnStep()
+        task.status = "surveying the route to base home"
+        outQuery.reset()
+        return
       task.blockedMine("No surveyed dry walk back to the base. No new shaft was dug.")
       return
     inc task.chopTicks

@@ -132,6 +132,13 @@ block returnToSettlementDeparture:
   doAssert req.isSome and controls.forward == 0 and parseJson(req.get().payload)["z"].getFloat() == -22.5
   folk.task.walkBack(farm, controls, req)
   doAssert folk.task.mineWaypoints.len == 0
+  folk.task.mineWaypoints = @[(-32,69,-23)]
+  folk.task.nextReturnStep()
+  folk.task.mineShaftRetries = 6
+  folk.task.nav.failed = true
+  folk.task.walkBack(ActorView(x: -35.5, y: 69, z: 11.5, onGround: true), controls, req)
+  doAssert not folk.task.finished and folk.task.mineReturnAnchor.isNone and folk.task.mineShaftRetries == 0
+  doAssert folk.task.mineWaypoints == @[(0,71,10)]
   let belowFarm = Folk(memory: memory, lastView: ActorView(x: -31.5, y: 60, z: -22.5, onGround: true),
     task: BotTask(kind: tkMineResource, mineUnderground: true))
   belowFarm.loadMinePlan()
@@ -463,13 +470,22 @@ block depositReportingAndMultiHopApproach:
   # nearby ground before targeting the sign's own inaccessible elevation.
   var softEntry = BotTask(kind: tkMineResource, minePhase: mnWalkShaft, mineSign: some((-19, 56, -327)),
     mineHome: some((-30, 64, -340)), nav: initNav(-18.5, 56.0, -326.5, 2.5), deadlineTick: 9999)
-  let upperLane = ActorView(x: -26.5, y: 65.0, z: -329.5, health: 20.0, onGround: true)
+  let upperLane = ActorView(x: -18.5, y: 67.0, z: -344.5, health: 20.0, onGround: true)
   hopQ.reset()
   hopIn = ActorInput()
   softEntry.walkToShaft(upperLane, hopIn, hopQ)
   doAssert softEntry.minePhase == mnPickShaft and hopQ.isNone and hopIn.forward == 0
   softEntry.stepMiningResource(upperLane, hopIn, hopQ, initTable[string, int32]())
   doAssert hopQ.isSome and hopQ.get().payload == "-26,51,-334,-12,60,-320"
+  let unreachable: BlockPos = (-21,59,-326)
+  softEntry.minePhase = mnWalkShaft
+  softEntry.mineWaypoints = @[unreachable]
+  softEntry.nav = initNav(-20.5,59,-325.5,0.4)
+  softEntry.nav.failed = true
+  hopQ.reset()
+  softEntry.walkToShaft(upperLane, hopIn, hopQ)
+  doAssert softEntry.minePhase == mnPickShaft and softEntry.mineWaypoints.len == 0
+  doAssert softEntry.skippedTrees == @[unreachable] and softEntry.mineShaftRetries == 1
 
   # Snowhaven signed mine (-38,69,10) under hilltop: arriving at Y=72 above the sign must still find
   # the descending -X staircase along Z=11 (floor Y=68..65) by centering mnPickShaft on the sign (#118).
