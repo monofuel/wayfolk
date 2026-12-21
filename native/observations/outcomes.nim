@@ -35,6 +35,10 @@ proc failedRead*(detail: string, complete = some(false)): ReadOutcome =
   ## Describe a failed read without inventing a world result.
   ReadOutcome(kind: readFailure, failure: ReadFailure(error: detail, complete: complete))
 
+proc failureReason*(outcome: ReadOutcome): string =
+  ## Return the failure description when `outcome` is a failed read.
+  if outcome.kind == readFailure: outcome.failure.error else: ""
+
 proc usable*(outcome: ReadOutcome): bool =
   ## Check whether the game supplied usable evidence.
   case outcome.kind

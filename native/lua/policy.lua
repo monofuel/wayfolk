@@ -288,6 +288,8 @@ local IDLE_ACTIONS = {
   start_project = "Pitch and begin a creative passion project landmark (pyramid, monument, hanging_garden, watchtower, or fishing_pier) inspired by surplus materials or base events! Set building/name to the kind.",
   advance_project = "Work on the next step of your active passion project (finish building or place its cheeky wooden plaque and record it as a tour landmark).",
   walk_to = "Explore or move the local survey toward a clearing, hill, river, cave mouth, or landmark (up to 24 blocks away). Use a foot coordinate from inspect_block_map's walk_targets or a verified open floor cell.",
+  sail_boat = "Place and board a wooden boat to explore across nearby open water toward (x, z) and dismount safely on shore (daytime only). Set x, z.",
+  trade_villager = "Visit a nearby adult villager, inspect their shop offers, and make a useful survival trade with emeralds or surplus crops/stock. Optional name (desired item) and count.",
   rest = "Pause quietly when no useful safe work remains."
 }
 
@@ -418,7 +420,8 @@ local function startGuidedTour(guestName, recipient, query)
   local rec = (recipient and recipient ~= "") and recipient or (lastSpeaker and lastSpeaker.recipient) or ""
   tourState = {
     active = true, guest = guestName, recipient = rec, stops = stops, idx = 1,
-    phase = "start_stop", phaseTick = tick, lastNudgeTick = tick, walkRetries = 0
+    phase = "start_stop", phaseTick = tick, lastNudgeTick = tick, walkRetries = 0,
+    paceWalkedBack = false, lastDefendTick = -999
   }
   local first = stops[1]
   tourSpeak(rec, "Follow me! I'll show you " .. (#stops == 1 and first.name or (tostring(#stops) .. " stops, starting with " .. first.name)) .. ".")
@@ -930,6 +933,21 @@ local function dispatchIdleChoice(choice, args, tableScan)
   local started = false
   if choice == "go_fishing" then
     bot.go_fishing(args.count or 2)
+    started = true
+  elseif choice == "sail_boat" and type(bot.sail_boat) == "function" then
+    local mx, mz = me.x or 0, me.z or 0
+    local tx = tonumber(args.x) or (mx + 16)
+    local tz = tonumber(args.z) or mz
+    local dx, dz = tx - mx, tz - mz
+    local dist = math.sqrt(dx * dx + dz * dz)
+    if dist > 48.0 then
+      tx = mx + dx * (48.0 / dist)
+      tz = mz + dz * (48.0 / dist)
+    end
+    bot.sail_boat(tx, tz)
+    started = true
+  elseif choice == "trade_villager" and type(bot.trade_villager) == "function" then
+    bot.trade_villager(args.name or "", math.min(4, math.max(1, tonumber(args.count) or 1)))
     started = true
   elseif choice == "tend_crops" then
     bot.tend_crops()
@@ -1472,7 +1490,7 @@ local function pickFallbackIdle(stock)
 
   -- When the base is healthy, prefer fun exploration and scenic adventures over repetitive chore loops.
   if not hasDefects then
-    local village = memory.get("village")
+    local village = memory.get("nearest_village") or memory.get("village")
     if type(village) == "table" and village.x and village.z and ready("village_road", 9600) then
       return "village_road", { x = village.x, z = village.z }
     end
@@ -1496,12 +1514,12 @@ local function pickFallbackIdle(stock)
         end
       end
     end
-    if fishable and ready("go_fishing", 3600) then return "go_fishing", { count = 2 } end
+    if fishable and ready("go_fishing", 1600) then return "go_fishing", { count = 2 } end
   end
 
   -- Routine upkeep fallback only after creative/exploration options are on cooldown.
-  if ready("tend_crops", 6000) then return "tend_crops", {} end
-  if ready("breed_animals", 6000) then return "breed_animals", {} end
+  if ready("tend_crops", 3600) then return "tend_crops", {} end
+  if ready("breed_animals", 1800) then return "breed_animals", {} end
   if bot.count("torch") > 0 and ready("light_base", 6000) then return "light_base", { count = 14 } end
   if logs < 32 and planks < 64 and ready("harvest_trees", 9600) then return "harvest_trees", { count = 6 } end
   if ready("base_upkeep", 7200) then return "base_upkeep", {} end
@@ -1885,7 +1903,7 @@ local function startIdleDecision(stock)
     and (tostring(activeProj.kind or "custom") .. " (" .. tostring(activeProj.stage or "build") .. ")") or "none"
 
   local histText = (#cfg.history > 0) and table.concat(cfg.history, " -> ") or "none"
-  local village = memory.get("nearest_village")
+  local village = memory.get("nearest_village") or memory.get("village")
   local villageText = (type(village) == "table" and village.x and village.z)
     and string.format("(%d, %d)", village.x, village.z) or "unknown"
 
@@ -2005,10 +2023,10 @@ local function startIdleDecision(stock)
   if isNight and worldDifficulty ~= "peaceful" then
     if safeAtLitBase then
       -- Inside/beside the lit settlement with no active threat: keep building/crafting/upkeep active,
-      -- only hold dark outdoor excursions (fishing, forestry, village roads, new outer farms).
-      nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, build_farm = true }
+      -- only hold dark outdoor excursions (fishing, boating, trading, forestry, village roads, new outer farms).
+      nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, build_farm = true }
     else
-      nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true,
+      nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, breed_animals = true,
         tidy_base = true, start_project = true, advance_project = true, build_building = true,
         build_design = true, build_farm = true, stockpile_resources = true }
     end
@@ -2018,9 +2036,40 @@ local function startIdleDecision(stock)
     light_base = 2400,
     craft_item = 600,
     tidy_base = 400,
-    breed_animals = 2400,
+    breed_animals = 1400,
+    go_fishing = 1400,
+    sail_boat = 2400,
+    trade_villager = 2400,
     tend_crops = 1800
   }
+  local hasBoatSupply = (bot.count("*_boat") > 0) or (planks >= 5) or (logs >= 2)
+  if not hasBoatSupply and type(idleLastStock) == "table" then
+    for k, v in pairs(idleLastStock) do
+      if type(k) == "string" and k:sub(-5) == "_boat" and (tonumber(v) or 0) > 0 then
+        hasBoatSupply = true
+        break
+      end
+    end
+  end
+  local nearNavWater = me.hasNearWater or me.inWater
+  local nearVillage = type(village) == "table" and village.x and village.z
+    and ((me.x - village.x)^2 + (me.z - village.z)^2 <= 64^2)
+  for _, disc in ipairs(memory.get("world_discoveries") or {}) do
+    if type(disc) == "table" and disc.x and disc.z then
+      local dd2 = (me.x - disc.x)^2 + (me.z - disc.z)^2
+      if disc.kind == "waterfront" and dd2 <= 48^2 then nearNavWater = true end
+      if disc.kind == "village" and dd2 <= 64^2 then nearVillage = true end
+    end
+  end
+  local canSailNow = (not isNight) and (not me.nonOverworld) and (not nearbyThreat())
+    and ((me.health or 20) >= 16) and hasBoatSupply and nearNavWater and (type(bot.sail_boat) == "function")
+  local emeraldTotal = bot.count("emerald") + (idleLastStock.emerald or 0)
+  local hasTradeStock = emeraldTotal >= 1
+    or ((bot.count("wheat") + (idleLastStock.wheat or 0)) >= 20)
+    or (coalTotal >= 16) or (ironTotal >= 8)
+    or ((bot.count("paper") + (idleLastStock.paper or 0)) >= 24)
+  local canTradeNow = (not isNight) and (not me.nonOverworld) and (not nearbyThreat())
+    and ((me.health or 20) >= 16) and nearVillage and hasTradeStock and (type(bot.trade_villager) == "function")
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
     if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then blockedUntil = tick + 1 end
@@ -2061,6 +2110,10 @@ local function startIdleDecision(stock)
         -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available
+      elseif name == "sail_boat" and not canSailNow then
+        -- only sail in safe daytime with nearby open water and a boat/wood to craft one
+      elseif name == "trade_villager" and not canTradeNow then
+        -- only trade in safe daytime when near a village with emeralds or tradeable surplus
       elseif name == "light_base" and bot.count("torch") <= 0 then
         -- wait until carrying torches
       elseif name == "village_road" and not (type(village) == "table" and village.x and village.z) then

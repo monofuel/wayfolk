@@ -337,6 +337,50 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     tick = 3730
     update()
     assert(_escapeCalls == 3, "moving to a new position must reset escape backoff immediately")
+
+    -- 6. sail_boat & trade_villager idle offering preconditions, night gating, and bounded dispatch!
+    local _sailCalls, _tradeCalls = {}, {}
+    bot.sail_boat = function(x, z) _sailCalls[#_sailCalls + 1] = { x = x, z = z } end
+    bot.trade_villager = function(item, count) _tradeCalls[#_tradeCalls + 1] = { item = item, count = count } end
+    local _lastOffered = nil
+    pilotGoal = function(_, _, _, offered) _lastOffered = offered; return true end
+    me.x, me.y, me.z, me.health, me.onGround = 0, 64, 0, 20, true
+    me.inPit, me.canSleepNow, me.nonOverworld, me.threatPresent = false, false, false, false
+    me.hasNearWater = false
+    memory.set("village", nil)
+    memory.set("world_discoveries", nil)
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative", home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    tick = 4500
+    idleDecisionKey = nil
+    startIdleDecision({ oak_planks = 12, emerald = 4 })
+    assert(_lastOffered and _lastOffered.sail_boat == nil and _lastOffered.trade_villager == nil,
+      "sail_boat and trade_villager must NOT be offered without nearby water or nearby village")
+
+    -- Enable nearby waterfront + nearby village + daytime safe health -> BOTH must be offered!
+    me.hasNearWater = true
+    memory.set("village", { x = 24, z = -12 })
+    tick = 5000
+    idleDecisionKey = nil
+    startIdleDecision({ oak_planks = 12, emerald = 4 })
+    assert(_lastOffered and _lastOffered.sail_boat ~= nil, "sail_boat must be offered in safe daytime with water + planks")
+    assert(_lastOffered and _lastOffered.trade_villager ~= nil, "trade_villager must be offered in safe daytime near village with emeralds")
+
+    -- Nighttime Easy mode must hold BOTH sail_boat and trade_villager even at safe lit base!
+    worldDifficulty = "easy"
+    me.canSleepNow = true
+    tick = 5500
+    idleDecisionKey = nil
+    startIdleDecision({ oak_planks = 12, emerald = 4 })
+    assert(_lastOffered and _lastOffered.sail_boat == nil and _lastOffered.trade_villager == nil,
+      "sail_boat and trade_villager must be held at night on Easy mode")
+
+    -- Dispatch clamps over-distant sail_boat coords within 48 blocks and bounds trade_villager count to 1..4.
+    me.canSleepNow = false
+    dispatchIdleChoice("sail_boat", { x = 500, z = 0 })
+    assert(#_sailCalls == 1 and _sailCalls[1].x <= 48.1, "idle sail_boat must clamp distance to <=48 blocks")
+    dispatchIdleChoice("trade_villager", { name = "torch", count = 9 })
+    assert(#_tradeCalls == 1 and _tradeCalls[1].item == "torch" and _tradeCalls[1].count == 4,
+      "idle trade_villager must dispatch cleanly with bounded count")
   """
   let checkErr = L.load(policySrc & "\n" & checks, "policy_discoveries_checks")
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

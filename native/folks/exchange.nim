@@ -16,7 +16,7 @@ const
   MaxReplyLen = 256
   MaxReplyTokens = 256
   MaxSettlementDesignTokens = 4096
-  IdleDecisionSeconds = 75 # Total budget across up to 3 idle tool rounds (e.g. inspect_block_map -> build_design) on queued local GPUs.
+  IdleDecisionSeconds = 45 # Total budget across up to 3 idle tool rounds (e.g. inspect_block_map -> build_design) on local models.
   LiveChatSeconds = 30
   MaxToolRounds = 6
   MaxToolCalls = 8
@@ -123,7 +123,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int, idle:
       ("count", integerArgument(1, 16))]
     if "build_design" in actions:
       fields.add ("design", designArgumentSchema())
-    if "walk_to" in actions or "build_design" in actions:
+    if "walk_to" in actions or "build_design" in actions or "sail_boat" in actions:
       fields.add [("x", integerArgument(-30_000_000, 30_000_000, "Walk foot X or lowest X of the surveyed build footprint.")),
         ("y", integerArgument(-64, 319, "Walk foot Y or first blueprint layer, normally the air immediately above the ground (grass at Y=63 means floor Y=64).")),
         ("z", integerArgument(-30_000_000, 30_000_000, "Walk foot Z or lowest Z of the surveyed build footprint. Keep its sign."))]
@@ -541,9 +541,11 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             exchangeDeadline=(if timedTurn: deadline.ticks else: 0), recipient=job.recipient)
       except CatchableError as error:
         allActionsOk = false
-        if call.name == "game_action":
-          lastRejectReason = error.msg
+        lastRejectReason = if call.name == "game_action": error.msg else: call.name & ": " & error.msg
         observation = failedRead(error.msg)
+      let failMsg = observation.failureReason()
+      if failMsg.len > 0:
+        lastRejectReason = if call.name == "game_action": failMsg else: call.name & ": " & failMsg
       let encoded =
         if reference.isSome: toJson(reference.get())
         elif memoryReply.isSome: toJson(memoryReply.get())

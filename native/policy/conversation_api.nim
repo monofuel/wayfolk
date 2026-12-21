@@ -360,7 +360,9 @@ proc luaRecordDiscovery(L: PState): cint {.cdecl.} =
     if hdoc.kind == JObject and hdoc.hasKey("x") and hdoc.hasKey("y") and hdoc.hasKey("z"):
       home = some((hdoc{"x"}.getInt, hdoc{"y"}.getInt, hdoc{"z"}.getInt))
   var village = none(tuple[x, z: int])
-  let vdoc = cur.memory{"village"}
+  var vdoc = cur.memory{"nearest_village"}
+  if vdoc == nil or vdoc.kind != JObject:
+    vdoc = cur.memory{"village"}
   if vdoc != nil and vdoc.kind == JObject and vdoc.hasKey("x") and vdoc.hasKey("z"):
     village = some((vdoc{"x"}.getInt, vdoc{"z"}.getInt))
   var existing = cur.memory{"world_discoveries"}
