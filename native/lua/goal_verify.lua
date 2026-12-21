@@ -917,7 +917,7 @@ local function validateFreeUseHeld(meX, meY, meZ, rawItem, x, y, z, blocksApi, b
   if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
     return false, string.format("rejected: use_held target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
   end
-  if item ~= "hand" and botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
+  if item ~= "hand" and botApi and type(botApi.count) == "function" and (botApi.count(item) or 0) <= 0 then
     return false, string.format("rejected: not carrying %s to use at (%d,%d,%d).", item, tx, ty, tz)
   end
   if item == "hand" and blocksApi and type(blocksApi.world_name) == "function" then
@@ -933,7 +933,7 @@ local function canOfferUseHeld(invTbl, nearHome)
   if nearHome then return true end
   if type(invTbl) ~= "table" then return false end
   for _, slot in ipairs(invTbl) do
-    local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+    local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower():gsub("^minecraft:", "") or ""
     if item ~= "" and (slot.count or 0) > 0 and (SAFE_USE_ITEMS[item] or item:sub(-4) == "_dye") then
       return true
     end

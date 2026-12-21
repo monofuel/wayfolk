@@ -3054,7 +3054,7 @@ function update()
       end
       local nearStepReachable = (nearest ~= nil and route[nearest][2] <= by + 1)
       local openStepPos = nil
-      if not nearest and not plan.mineSign then
+      if not nearest and (not plan.mineSign or by >= home.y - 3) then
         for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do
           local x, z = bx + d[1], bz + d[2]
           if blocks.world_solid(x, by, z) and blocks.world_name(x, by + 1, z) == "air"
@@ -3103,6 +3103,8 @@ function update()
       if nearest and nearest > 1 then
         local p = route[math.max(1, nearest - 4)]
         tx, ty, tz, radius = p[1]+0.5, p[2], p[3]+0.5, 0.8
+      elseif openStepPos and by >= home.y - 3 then
+        tx, ty, tz, radius = openStepPos[1], openStepPos[2], openStepPos[3], 0.6
       elseif plan.mineSign and not nearest then
         local p = plan.mineSign
         tx, ty, tz = p[1]+0.5, p[2], p[3]+0.5

@@ -676,6 +676,23 @@ block luaAdventureLoggingAndPreDuskSafety:
       assert(gotos == 1, "night >48-block drift triggers return_home")
       bot.goto_pos = oldGoto
     end
+
+    -- 14. Phase 9: use_held namespace guard, nil-count safety, and plaque VR landmarks.
+    do
+      local inv = { { item = "minecraft:bone_meal", count = 5 } }
+      assert(_WF.goalVerify.canOfferUseHeld(inv, false), "canOfferUseHeld must accept namespaced bone_meal")
+      local nilCountBot = { count = function() return nil end }
+      local okNil, errNil = _WF.goalVerify.validateFreeUseHeld(0, 64, 0, "bone_meal", 1, 64, 0, blocks, nilCountBot)
+      assert(not okNil and type(errNil) == "string" and errNil:find("rejected", 1, true),
+        "validateFreeUseHeld must reject cleanly when bot.count returns nil")
+      memory.set("built_landmarks", {})
+      me.x, me.y, me.z = 10, 64, 20
+      idleCurrentChoice = "place_sign"
+      on_task_done("tkPlaceSign", true, "Placed sign at entrance")
+      local landmarks = memory.get("built_landmarks")
+      assert(type(landmarks) == "table" and #landmarks >= 1, "tkPlaceSign must save a VR landmark")
+      assert(landmarks[1].kind == "plaque", "landmark must be kind=plaque")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua adventure/pre-dusk test failed: " & checkErr

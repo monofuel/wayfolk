@@ -526,6 +526,17 @@ local function initVrSocial(deps)
         return story
       end
     end
+    if ok and (kind == "tkPlaceSign" or choice == "place_sign") then
+      local plaqueName = tostring(message or "Plaque"):gsub("^%s+", ""):gsub("%s+$", "")
+      if plaqueName == "" then plaqueName = "Plaque" end
+      saveLandmark({
+        kind = "plaque", name = plaqueName,
+        x = math.floor(me.x or 0), y = math.floor(me.y or 64), z = math.floor(me.z or 0),
+        blurb = plaqueName
+      })
+      log(string.format("vr: remembered plaque landmark %s at (%d,%d,%d)", plaqueName,
+        math.floor(me.x or 0), math.floor(me.y or 64), math.floor(me.z or 0)))
+    end
     return nil
   end
 

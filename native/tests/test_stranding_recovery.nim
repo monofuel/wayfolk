@@ -273,6 +273,37 @@ _TEST_CLEAR()
 tick = tick + 200
 update()
 assertLastCall("escape_underground")
+
+-- Phase 9: surface pit at Y=home.y-1 with mineSign must step out via goto_pos, not escape_underground.
+memory.set("stranding", nil)
+memory.set("assistance_alert", nil)
+me.x, me.y, me.z = 0.5, 63, 0.5
+me.inPit = true
+me.nearStructure = false
+memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 } })
+memory.set("basePlan", { mineSign = { 5, 64, 5 } })
+blocks.world_solid = function(x, y, z) return y == 63 and x == 1 and z == 0 end
+blocks.world_name = function(x, y, z) return "air" end
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assertLastCall("goto_pos")
+for _, e in ipairs(_TEST_RECORDED) do
+  assert(e.fn ~= "escape_underground", "surface pit must not dispatch underground escape")
+end
+
+-- Deep underground at Y=50 with mineSign still dispatches escape_underground (Phase 9 fix must not regress).
+memory.set("stranding", nil)
+me.x, me.y, me.z = 0.5, 50, 0.5
+me.inPit = false
+memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 } })
+memory.set("basePlan", { mineSign = { 5, 64, 5 } })
+blocks.world_solid = function() return false end
+blocks.world_name = function(x, y, z) return y <= -9 and "deepslate" or "air" end
+_TEST_CLEAR()
+tick = tick + 200
+update()
+assertLastCall("escape_underground")
 pilotGoal = nil
 """
 
