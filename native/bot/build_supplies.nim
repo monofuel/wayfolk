@@ -165,6 +165,10 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       task.craftQueue.add (item, batches)
       extraPlanksNeeded += batches * 4
       extraSticksNeeded += batches * 2
+    elif item == "ladder":
+      let batches = (deficit + 2) div 3
+      task.craftQueue.add (item, batches)
+      extraSticksNeeded += batches * 7
     elif item == "furnace":
       let reserved = freshNeeded.getOrDefault("cobblestone")
       withdrawFromChests("cobblestone", reserved + deficit * 8)

@@ -592,7 +592,7 @@ proc hangingGardenBlueprint*(wood = "spruce"): Blueprint =
 proc watchtowerBlueprint*(wood = "spruce"): Blueprint =
   ## Build a 7x6x7 mob-proof, spider-proof stone-brick & timber guard tower:
   ## solid 5x5 enclosed walls with eye-level fence viewing slits on all 4 sides, 1x2 wooden door,
-  ## 1-block outward anti-spider overhang deck at dy=4, lit crenellated parapet at dy=5, and interior torches.
+  ## Climb from inside to a lit, crenellated lookout with a one-block spider overhang.
   let door = wood & "_door"
   let log = wood & "_log"
   let fence = wood & "_fence"
@@ -612,17 +612,19 @@ proc watchtowerBlueprint*(wood = "spruce"): Blueprint =
         let corner = (dx in [1, 5]) and (dz in [1, 5])
         let isEyeSlit = dy == 2 and (
           (dz == 1 and dx in [2, 4]) or
-          (dz == 5 and dx == 3) or
+          (dz == 5 and dx in [2, 4]) or
           ((dx == 1 or dx == 5) and dz == 3)
         )
         if isEyeSlit:
           result.addCell(dx, dy, dz, fence)
         else:
           result.addCell(dx, dy, dz, if corner: log else: "stone_bricks")
-  # 1-block outward anti-spider overhang roof deck (dy = 4, full 7x7) so spiders cannot climb onto the tower.
+  # Continuous outward overhang with a ladder opening inside the tower.
   for dx in 0..6:
     for dz in 0..6:
-      result.addCell(dx, 4, dz, "stone_bricks")
+      if (dx, dz) != (3, 4): result.addCell(dx, 4, dz, "stone_bricks")
+  for dy in 1..4:
+    result.addCell(3, dy, 4, "ladder", "north")
   # Lit crenellated parapet (dy = 5) on the 5x5 wall ring (100% reachable from interior floor).
   for dx in 1..5:
     for dz in 1..5:

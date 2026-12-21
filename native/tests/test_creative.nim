@@ -364,10 +364,14 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   doAssert wt.width == 7 and wt.depth == 7 and wt.height == 6
   var eyeSlits = 0
   var overhangEdge = 0
+  var ladderLevels: set[1..4]
   for c in wt.cells:
     if c.dy == 2 and c.item == "spruce_fence": inc eyeSlits
     if c.dy == 4 and (c.dx == 0 or c.dx == 6 or c.dz == 0 or c.dz == 6): inc overhangEdge
-  doAssert eyeSlits == 5, "watchtower must have 5 eye-level fence viewing slits across all 4 sides, got " & $eyeSlits
+    if c.dx == 3 and c.dz == 4 and c.dy in 1..4 and c.item == "ladder" and c.facing == "north":
+      ladderLevels.incl c.dy
+  doAssert eyeSlits == 6, "watchtower should have sightlines on all four walls"
+  doAssert ladderLevels == {1, 2, 3, 4}, "the lookout ladder must reach through the deck"
   doAssert overhangEdge == 24, "watchtower must have full 1-block outward anti-spider overhang lip, got " & $overhangEdge
 
   # Fishing pier back railing (dz=6) must be fully fenced so players cannot walk off the back edge.
