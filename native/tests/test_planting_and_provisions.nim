@@ -1,7 +1,7 @@
 ## Exercise interrupted crop work and the small emergency bread batch.
 
 import
-  std/options,
+  std/[options, tables],
   bot/[farm_bounds, farming, provisions, task_resume, types]
 
 let
@@ -44,3 +44,25 @@ for wheat in [2, 3, 6, 12, 15]:
 var prepared = BotTask(kind: tkBaseUpkeep)
 doAssert not prepared.stockBread(ActorView(inventory:
   @[InvItem(item: "wheat", count: 12), InvItem(item: "cooked_beef", count: 3)]))
+
+block replenishSharedBread:
+  let
+    shelf: BlockPos = (-39, 64, -332)
+    baker = ActorView(inventory: @[InvItem(item: "bread", count: 8)])
+    crops = ChestInfo(pos: shelf, labels: @["Food & Crops"], slots: 54,
+      occupied: 2, items: {"wheat": 24, "bread": 9}.toTable)
+  var pantry = BotTask(kind: tkBaseUpkeep, cropShelves: @[crops])
+  doAssert pantry.stockBread(baker)
+  doAssert pantry.withdrawQueue == @[(shelf, "wheat", 12)]
+  doAssert pantry.craftQueue == @[("bread", 4)]
+
+  pantry = BotTask(kind: tkBaseUpkeep, cropShelves: @[crops])
+  pantry.cropShelves[0].items["bread"] = SharedBreadTarget - 1
+  doAssert pantry.stockBread(baker)
+  doAssert pantry.withdrawQueue == @[(shelf, "wheat", 3)]
+  doAssert pantry.craftQueue == @[("bread", 1)]
+
+  pantry = BotTask(kind: tkBaseUpkeep, cropShelves: @[crops])
+  pantry.cropShelves[0].items["bread"] = SharedBreadTarget
+  doAssert not pantry.stockBread(baker)
+  doAssert pantry.withdrawQueue.len == 0 and pantry.craftQueue.len == 0

@@ -438,7 +438,7 @@ block sharedBread:
   doAssert noWheat.craftQueue.len == 0
   # Full 36/36 inventory declutters wood salvage (trapdoors/ladders) before attempting to withdraw wheat for bread.
   doAssert classifyItemCategory("spruce_trapdoor") == "Wood"
-  doAssert classifyItemCategory("iron_trapdoor") == "Misc"
+  doAssert classifyItemCategory("iron_trapdoor") == "Ore & Stone"
   var woodBox = ChestInfo(pos:(4,65,0), labels: @["Wood"], aisle:some((1,65,0)), slots:54)
   var foodBox = ChestInfo(pos:(5,65,0), labels: @["Food & Crops"], aisle:some((1,65,0)),
     slots:54, items: {"wheat": 17, "bread": 16}.toTable)
@@ -565,6 +565,9 @@ block declutterMineralAndPlants:
     foodChest = ChestInfo(pos: (-7, 71, 4), labels: @["Food & Crops"], slots: 54, occupied: 13)
     chests = @[oreChest, woodChest, foodChest]
   doAssert findSortDestination(chests, (0, 0, 0), "copper_block") == some((-13, 71, 8))
+  doAssert findSortDestination(chests, (-11, 71, 9), "iron_door") == some((-13, 71, 8))
+  doAssert storageMatch("Wood", "iron_door") == 0
+  doAssert storageMatch("Ores & Metals", "iron_door") == 2
   doAssert findSortDestination(chests, (0, 0, 0), "rail") == some((-13, 71, 8))
   doAssert findSortDestination(chests, (0, 0, 0), "chest") == some((-11, 71, 9))
   doAssert findSortDestination(chests, (0, 0, 0), "moss_carpet") == some((-7, 71, 4))

@@ -16,13 +16,14 @@ proc classifyItemCategory*(item: string): string =
   ## Map one Minecraft item ID to its base storage chest category label.
   var clean = item.strip().toLowerAscii()
   clean.removePrefix("minecraft:")
+  if clean in ["iron_door", "iron_trapdoor"]: return "Ore & Stone"
   if clean.endsWith("_slab") or clean.endsWith("_stairs"):
     for wood in ["oak","spruce","birch","dark_oak","jungle","acacia","mangrove","cherry",
         "bamboo","bamboo_mosaic","warped","crimson"]:
       if clean.startsWith(wood & "_"): return "Wood"
     return "Ore & Stone"
   if clean.endsWith("_log") or clean.endsWith("_planks") or clean.endsWith("_sapling") or
-      clean.endsWith("_fence") or (clean.endsWith("_trapdoor") and clean != "iron_trapdoor") or
+      clean.endsWith("_fence") or clean.endsWith("_trapdoor") or
       clean.endsWith("_fence_gate") or clean.endsWith("_door") or clean.endsWith("_sign") or
       clean in ["stick", "chest", "crafting_table", "barrel", "bamboo", "ladder"]:
     "Wood"
@@ -62,7 +63,7 @@ proc storageMatch*(label, item: string): int =
     let mineral = item in ["coal","charcoal","diamond","emerald","lapis_lazuli","redstone",
       "amethyst_shard","amethyst_block","quartz","iron_nugget","gold_nugget",
       "copper_block","iron_block","gold_block","diamond_block","emerald_block","coal_block",
-      "redstone_block","lapis_block"] or
+      "redstone_block","lapis_block","iron_door","iron_trapdoor"] or
       item.startsWith("raw_") or item.endsWith("_ingot") or item.endsWith("_ore")
     if mineral and name == "ores & metals": return 2
     if not mineral and name in ["stone & building","stone & soil"]: return 2
