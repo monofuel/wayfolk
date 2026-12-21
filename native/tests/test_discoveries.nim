@@ -140,6 +140,7 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     _said = {}
     _gotopos = {}
     _defendCount = 0
+    _breedCount = 0
     _sleepCount = 0
     _stopCount = 0
     _agentHint = ""
@@ -201,6 +202,7 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
         _curTask = { active = true, kind = "tkCombat" }
       end,
       sleep_bed = function() _sleepCount = _sleepCount + 1 end,
+      breed_animals = function() _breedCount = _breedCount + 1 end,
       join_party = function() end,
       build_ascii = function() return true end,
       near_structure = function() return false end,
@@ -299,8 +301,10 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
 
     -- 4. Distinct on_goal diagnostics separate GPU queue timeouts from model schema/arg rejections.
     idleDecisionKey = "agent:idle:diag1"
+    local timeoutLogAt = #_log + 1
     on_goal("agent:idle:diag1", "", nil, "timeout: model inactivity timeout after 75 seconds")
-    assert(_log[#_log]:find("idle: model timeout (", 1, true), "timeout must log distinct model timeout prefix: " .. tostring(_log[#_log]))
+    assert(_log[timeoutLogAt]:find("idle: model timeout (", 1, true), "timeout must log distinct model timeout prefix")
+    assert(_breedCount == 1, "timeout should start an eligible ordinary task while the model recovers")
     idleDecisionKey = "agent:idle:diag2"
     on_goal("agent:idle:diag2", "", nil, "rejected: unknown ASCII symbol 'A' at layer 1")
     assert(_log[#_log]:find("idle: model schema/arg rejected (", 1, true), "schema/arg rejection must log distinct rejected prefix: " .. tostring(_log[#_log]))
