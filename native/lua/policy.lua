@@ -803,7 +803,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
   local cfg = getIdleCfg()
   if not choice or choice == "" or choice == "rest" then
     recordIdleChoice("rest")
-    idleLastActivityTick = tick
+    local retryWait = math.max(0, (cfg.quietDelayTicks or 400) - 100)
+    idleLastActivityTick = tick - retryWait
     return
   end
 
@@ -1254,7 +1255,7 @@ local function pickFallbackIdle(stock)
   end
 
   local activeProj = memory.get("passion_project")
-  if (not hasDefects) and cfg.mood ~= "chill" and type(activeProj) == "table" and activeProj.kind and ready("advance_project", 1200) then
+  if (not hasDefects) and type(activeProj) == "table" and activeProj.kind and ready("advance_project", 1200) then
     return "advance_project", {}
   end
 
@@ -1831,14 +1832,26 @@ local function startIdleDecision(stock)
   idleBuildings = {}
   local offeredNonRest = 0
   local isNight = me.canSleepNow and not me.nonOverworld
-  local nightUnsafe = worldDifficulty ~= "peaceful" and { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true, tidy_base = true, start_project = true, advance_project = true, build_building = true, build_design = true, build_farm = true, stockpile_resources = true } or {}
+  local safeAtLitBase = nearHome and not nearbyThreat()
+  local nightUnsafe = {}
+  if isNight and worldDifficulty ~= "peaceful" then
+    if safeAtLitBase then
+      -- Inside/beside the lit settlement with no active threat: keep building/crafting/upkeep active,
+      -- only hold dark outdoor excursions (fishing, forestry, village roads, new outer farms).
+      nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, build_farm = true }
+    else
+      nightUnsafe = { go_fishing = true, harvest_trees = true, village_road = true, breed_animals = true,
+        tidy_base = true, start_project = true, advance_project = true, build_building = true,
+        build_design = true, build_farm = true, stockpile_resources = true }
+    end
+  end
   local idleCooldowns = {
-    base_upkeep = urgentGearUpgrade and 400 or 3600,
-    light_base = 3600,
-    craft_item = 1200,
+    base_upkeep = urgentGearUpgrade and 400 or 2400,
+    light_base = 2400,
+    craft_item = 600,
     tidy_base = 400,
-    breed_animals = 3600,
-    tend_crops = 2400
+    breed_animals = 2400,
+    tend_crops = 1800
   }
   for name, desc in pairs(IDLE_ACTIONS) do
     local blockedUntil = cfg.failedUntil[name] or 0
@@ -1856,7 +1869,7 @@ local function startIdleDecision(stock)
           ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
             and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and (bot.count("dirt") > 0 or auditOnly)
-            and (not isNight or worldDifficulty == "peaceful") then
+            and (not isNight or worldDifficulty == "peaceful" or safeAtLitBase) then
           offered[name] = desc
           offeredNonRest = offeredNonRest + 1
         end
@@ -1865,13 +1878,13 @@ local function startIdleDecision(stock)
       elseif name == "harvest_trees" and logs >= 32 and planks >= 64 then
         -- Use the existing timber before sending another crew into the forest.
       elseif isNight and nightUnsafe[name] then
-        -- avoid venturing outside the lit compound at night or in thunderstorms
+        -- avoid venturing into unlit wild terrain at night or in thunderstorms
       elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
           or name == "advance_project" or name == "build_building" or name == "build_farm") then
-      elseif name == "build_design" and (not nearHome or cfg.mood == "chill" or type(bot.build_ascii) ~= "function") then
-      elseif name == "start_project" and (not nextLandmark(idleLastStock) or cfg.mood == "chill" or type(activeProj) == "table") then
-        -- only pitch a new creative project when mood allows and no project is already active
-      elseif name == "advance_project" and (cfg.mood == "chill" or type(activeProj) ~= "table") then
+      elseif name == "build_design" and (not nearHome or type(bot.build_ascii) ~= "function") then
+      elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
+        -- only pitch a new creative project when no project is already active
+      elseif name == "advance_project" and type(activeProj) ~= "table" then
         -- only advance when an active passion project exists
       elseif name == "build_farm" and (memory.get("basePlan") or {}).farmBed then
         -- already have a proper 9x9 irrigated farm at base
@@ -1909,9 +1922,9 @@ local function startIdleDecision(stock)
       end
     end
   end
-  -- Only offer rest when no productive skill is available or nighttime safety applies;
-  -- never tempt an active daytime model into sitting idle when exploration/building is ready.
-  if offeredNonRest == 0 or (isNight and worldDifficulty ~= "peaceful") then
+  -- Only offer rest when no productive skill is available or away/threatened at night;
+  -- never tempt an active safe-base model into sitting idle when building/exploration is ready.
+  if offeredNonRest == 0 or (isNight and worldDifficulty ~= "peaceful" and not safeAtLitBase) then
     offered.rest = IDLE_ACTIONS.rest
   end
   -- Don't leave urgent Diamond/Iron tool & armor upgrades or nearly-full inventory cleanup to an LLM coin-flip!
@@ -3240,8 +3253,10 @@ function on_goal(key, choice, args)
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then return end
   end
-  idleLastActivityTick = tick
-  log("idle: no executable model choice (" .. tostring(choice) .. "); will reassess")
+  local retryCfg = getIdleCfg()
+  idleLastActivityTick = tick - math.max(0, (retryCfg.quietDelayTicks or 400) - 100)
+  idleDecisionSentTick = math.min(idleDecisionSentTick, tick - 280)
+  log("idle: no executable model choice (" .. tostring(choice) .. "); will reassess shortly")
 end
 
 function on_task_done(kind, ok, message)
@@ -3574,7 +3589,7 @@ function on_task_done(kind, ok, message)
       cfg.lastRun["base_upkeep"] = tick
       if type(message) == "string" and (message:find("No changes made", 1, true) or
           message:lower():find("everything looks in good shape", 1, true)) then
-        cfg.failedUntil["base_upkeep"] = tick + 6000
+        cfg.failedUntil["base_upkeep"] = tick + 2400
         idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
       end
       saveIdleCfg(cfg)
@@ -3596,7 +3611,7 @@ function on_task_done(kind, ok, message)
           or "Smelting failed. Check fuel, input and available furnaces or change approach."
       elseif (message or ""):find("No marked crop bed",1,true) then
         cfg.lastWork = "No marked crop bed in range. Leave scattered plants alone."
-        cfg.failedUntil.tend_crops = tick + 24000
+        cfg.failedUntil.tend_crops = tick + 2400
         if not (memory.get("basePlan") or {}).farmBed then
           local built = memory.get("base_milestones") or {}
           built.farm_9x9 = nil
@@ -3604,14 +3619,14 @@ function on_task_done(kind, ok, message)
         end
       elseif (message or ""):find("End of open marked stairs",1,true) then
         cfg.lastWork = "Signed route exhausted. No ore recovered. Use existing stock or another skill."
-        cfg.failedUntil.stockpile_resources = tick + 24000
+        cfg.failedUntil.stockpile_resources = tick + 3600
       elseif kind == "tkMineResource" and not ok then
         local result = message or ""
         cfg.lastWork = result:sub(1, 200)
         if result:find("return stairs are obstructed", 1, true) then
-          cfg.failedUntil.stockpile_resources = tick + 24000
+          cfg.failedUntil.stockpile_resources = tick + 3600
         elseif result:find("Returned without", 1, true) then
-          cfg.failedUntil.stockpile_resources = tick + 6000
+          cfg.failedUntil.stockpile_resources = tick + 2400
         end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
@@ -3642,13 +3657,13 @@ function on_task_done(kind, ok, message)
         (message or ""):match("Couldn't reach build site for ([%w_]+) around") or
         ((message or ""):find("No verified street from home", 1, true) and (message or ""):match("^Unfinished ([%w_]+) at "))
       )
-      local delay = (rejKind and idleSite(rejKind)) and 200 or (finishedChoice == "build_design" and 400 or (empty and 1800 or 6000))
+      local delay = (rejKind and idleSite(rejKind)) and 200 or (finishedChoice == "build_design" and 400 or (empty and 1200 or 2400))
       cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks
     elseif finishedChoice == "tidy_base" and (message or ""):find("Verified 0 bank fills", 1, true) then
       local cfg = getIdleCfg()
-      cfg.failedUntil.tidy_base = tick + 3600
+      cfg.failedUntil.tidy_base = tick + 1800
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
     elseif finishedChoice == "tidy_base" and tonumber((message or ""):match("Verified (%d+) fills%. 0 pending")) ~= nil

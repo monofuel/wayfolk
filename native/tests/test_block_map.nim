@@ -274,6 +274,41 @@ block settlementBriefAndCreativeAgency:
     assert(memory.get("idle").goalVerified == true, "completed build_design must mark goalVerified=true")
     local lms = memory.get("built_landmarks") or {}
     assert(#lms >= 1 and lms[#lms].kind == "ascii:river_arch", "completed build_design must be saved to built_landmarks")
+
+    -- Audit #1 & #2: Easy-mode night at safe lit base + mood='chill' still offers build_design/advance_project (holds wild harvest_trees).
+    tick = tick + 600
+    worldDifficulty = "easy"
+    me.canSleepNow = true
+    me.threatPresent = false
+    memory.set("passion_project", { kind = "watchtower", name = "Northgate Watchtower", stage = "build" })
+    local nightCfg = memory.get("idle")
+    nightCfg.mood = "chill"
+    nightCfg.lastRun = {}
+    nightCfg.failedUntil = {}
+    memory.set("idle", nightCfg)
+    _captured.offered = nil
+    startIdleDecision({ cobblestone = 200, stone_bricks = 140, spruce_planks = 96, torch = 32 })
+    assert(_captured.offered ~= nil and _captured.offered.build_design ~= nil,
+      "Easy-mode night at safe lit base with mood='chill' must still offer build_design")
+    assert(_captured.offered.advance_project ~= nil, "mood='chill' must still offer advance_project")
+    assert(_captured.offered.harvest_trees == nil, "nighttime outdoor harvest_trees must remain held")
+    assert(_captured.offered.rest == nil, "safe lit base at night with productive skills should not offer rest")
+
+    -- Audit #3: Empty/unexecutable model choice uses bounded quick retry backoff instead of full 400-tick quiet silence.
+    on_goal(idleDecisionKey, "", {})
+    assert(idleLastActivityTick <= tick - 250, "empty model choice must use bounded quick retry instead of full quiet delay")
+    dispatchIdleChoice("rest", {})
+    assert(idleLastActivityTick <= tick - 250, "rest choice must use bounded quick retry instead of full quiet delay")
+
+    -- Audit #4: No 24,000-tick blanket lockouts on crop bed or mine route setbacks.
+    idleTaskActive = true
+    idleCurrentChoice = "tend_crops"
+    on_task_done("tkTendCrops", false, "No marked crop bed found.")
+    assert((memory.get("idle").failedUntil.tend_crops or 0) <= tick + 2400, "tend_crops backoff must stay bounded (<=2400)")
+    idleTaskActive = true
+    idleCurrentChoice = "stockpile_resources"
+    on_task_done("tkMineResource", false, "End of open marked stairs reached.")
+    assert((memory.get("idle").failedUntil.stockpile_resources or 0) <= tick + 3600, "stockpile_resources backoff must stay bounded (<=3600)")
   """
   let checkErr = L.load(policySource & "\n" & checks, "policy_creative_checks")
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
