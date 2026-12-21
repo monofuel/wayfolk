@@ -7,7 +7,8 @@ import
 const
   SafetyFoods = [
     "enchanted_golden_apple", "golden_apple", "golden_carrot", "cooked_beef", "cooked_porkchop",
-    "cooked_mutton", "cooked_salmon", "cooked_cod", "cooked_chicken", "baked_potato", "bread"
+    "cooked_mutton", "cooked_salmon", "cooked_cod", "cooked_chicken", "cooked_rabbit",
+    "baked_potato", "bread", "pumpkin_pie"
   ]
   ExtinguishTimeoutTicks = 240
   LightBaseTimeoutTicks = 1200

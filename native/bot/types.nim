@@ -302,6 +302,8 @@ type
     upkeepSignChecked*: bool
     upkeepExpandChecked*, upkeepBayChecked*: bool
     upkeepKitChecked*: bool
+    upkeepEmergencyFood*: bool
+    upkeepNextMealCheck*: int64
     upkeepBreadChecked*: bool
     breadBefore*: int
     upkeepArmorTier*: array[4, int]
@@ -379,6 +381,7 @@ type
     deathPos*: BlockPos
     deathStartInvCount*, deathDroppedCount*, deathRetries*: int
     deathLureTicks*, deathLureAttempts*, deathSnatchGrace*: int
+    deathSiteSeen*: bool
     deathLureSide*, deathArmorEquipped*, deathLastArmorTick*: int
     deathSummary*: string
     salvagePhase*: SalvagePhase

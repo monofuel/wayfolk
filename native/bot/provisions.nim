@@ -1,7 +1,7 @@
 ## Shared food provisioning and supply trips for base upkeep.
 import
   std/[options, strformat, strutils, tables],
-  ./[nav, safety, storage_sites, types]
+  ./[nav, safety, storage_sites, types, upkeep_gear]
 
 proc addCoalescedWithdraw*(queue: var seq[tuple[pos: BlockPos, item: string, count: int]],
     pos: BlockPos, item: string, count: int) =
@@ -38,8 +38,8 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     shelf: Option[BlockPos]
     room = 0
   for c in task.chests:
-    if c.aisle.isNone: continue
-    if c.pos notin task.skippedTrees and c.matchRank("wheat") > 0:
+    if c.aisle.isNone and not task.upkeepEmergencyFood: continue
+    if c.pos notin task.skippedTrees and (task.upkeepEmergencyFood or c.matchRank("wheat") > 0):
       wheat += c.items.getOrDefault("wheat")
     if c.matchRank("bread") == 0: continue
     sharedBread += c.items.getOrDefault("bread")
@@ -47,7 +47,7 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     if c.transferSpace("bread") > room:
       room = c.transferSpace("bread")
       shelf = some(c.pos)
-  let sharedRoom = if shelf.isSome and "bread" notin task.upkeepStashSkipped:
+  let sharedRoom = if not task.upkeepEmergencyFood and shelf.isSome and "bread" notin task.upkeepStashSkipped:
       max(0, min(room, SharedBreadTarget - sharedBread))
     else: 0
   if sharedRoom > 0:
@@ -65,8 +65,9 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
       task.upkeepPhase = ukWalkSortChest
       return true
   if task.upkeepBreadChecked: return false
-  let emergency = sharedBread < EmergencyLoaves and not view.hasSafetyFood()
-  let keptLoaves = if emergency: min(EmergencyLoaves, wheat div 3) else: 0
+  let emergency = (task.upkeepEmergencyFood or sharedBread < EmergencyLoaves) and not view.hasSafetyFood()
+  let mealSize = if task.upkeepEmergencyFood: 4 else: EmergencyLoaves
+  let keptLoaves = if emergency: min(mealSize, wheat div 3) else: 0
   let sharedLoaves = min(sharedRoom, max(0, (wheat - keptLoaves * 3 - WheatReserve) div 3))
   let loaves = min(MaxBreadBatch, keptLoaves + sharedLoaves)
   let carriedWheat = view.countCarried("wheat")
@@ -79,8 +80,9 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
   task.withdrawQueue.setLen(0)
   for i in 0 ..< task.chests.len:
     if missing == 0: break
-    if task.chests[i].aisle.isNone or task.chests[i].matchRank("wheat") == 0 or
-        task.chests[i].pos in task.skippedTrees: continue
+    if task.chests[i].pos in task.skippedTrees: continue
+    if not task.upkeepEmergencyFood and
+        (task.chests[i].aisle.isNone or task.chests[i].matchRank("wheat") == 0): continue
     let avail = task.chests[i].items.getOrDefault("wheat")
     let take = min(missing, avail)
     if take > 0:
@@ -99,6 +101,25 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     task.status = "finding crafting table to bake bread"
     task.upkeepPhase = ukFindTable
   true
+
+proc provisionRecoveryMeal*(task: var BotTask, view: ActorView) =
+  ## Fetch a meal before sorting or gearing up, and retain it for health recovery.
+  if view.hasSafetyFood():
+    task.status = "eating and recovering health"
+    task.upkeepPhase = ukRecoverHealth
+    return
+  for chest in task.chests:
+    if chest.pos in task.skippedTrees: continue
+    for food in UpkeepCookedFoods:
+      let available = chest.items.getOrDefault(food)
+      if available <= 0: continue
+      task.withdrawQueue = @[(chest.pos, food, min(6, available))]
+      task.walkToSupply()
+      return
+  if task.stockBread(view): return
+  task.finished = true
+  task.ok = false
+  task.message = "No reachable meal or enough wheat for bread in nearby food storage."
 
 proc cancelBaking*(task: var BotTask) =
   ## Failed or partial withdrawals must not start a batch against stale stock.

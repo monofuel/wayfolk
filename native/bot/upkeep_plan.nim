@@ -30,6 +30,9 @@ proc finishUpkeep(task: var BotTask) =
 
 proc planUpkeepStep*(task: var BotTask, view: ActorView) =
   ## Pick the next concrete base upkeep improvement from observed chests and inventory.
+  if task.upkeepEmergencyFood:
+    task.provisionRecoveryMeal(view)
+    return
   if task.buildingKind == "craftedChest":
     task.finished = true
     task.ok = task.placedCount == task.targetCount

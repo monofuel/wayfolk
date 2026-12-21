@@ -99,6 +99,12 @@ proc beginCamperLure(task: var BotTask, view: ActorView, reason: string) =
   task.status = reason
   task.deathPhase = drLureCamper
 
+proc nearDeathSite(task: BotTask, view: ActorView): bool =
+  ## A nearby respawn counts only on the same level as the dropped gear.
+  let p = task.deathPos
+  (view.onGround or view.inWater) and abs(view.y - p.y.float) <= 1.25 and
+    dist2(view.x, view.z, p.x.float + 0.5, p.z.float + 0.5) <= 2.2
+
 proc handleDeathReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async host query reply for post-death equipment recovery.
   if kind == "path":
@@ -169,12 +175,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
   if task.waitingQueryId != 0: return
   if view.inWater: input.jump = true
   if view.tick >= task.deadlineTick:
-    let gained = max(0, totalCarriedItems(view) - task.deathStartInvCount)
-    if gained > 0:
-      task.deathPhase = drEquipArmor
-    else:
-      task.deathSummary = &"Timed out recovering dropped gear from ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z})."
-      task.deathPhase = drClear
+    task.finishDeathRecovery(false, &"Timed out recovering dropped gear from {task.deathPos}; keeping the death marker.")
     return
 
   # Select any recovered weapon as soon as we pick it up!
@@ -193,7 +194,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
 
   of drWalk:
     let p = task.deathPos
-    let dToDeath = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
+    let alreadyThere = task.nearDeathSite(view)
 
     # Check if a live hostile is camping the death spot before we walk unarmed into its melee reach!
     if view.threatPresent and task.deathLureAttempts < 3 and task.deathSnatchGrace <= 0:
@@ -201,9 +202,10 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       let tz = view.z + view.threatDz.float64
       let threatFromDeath = dist2(tx, tz, p.x.float64 + 0.5, p.z.float64 + 0.5)
       let unarmed = findCarriedWeaponSlot(view) < 0
+      let meleeLimit = if alreadyThere and view.health > 8: 3.5'f32 else: 6.5'f32
       let camperClose =
         (view.threatCreeper and threatFromDeath <= 8.5 and view.threatDist <= 10.0'f32) or
-        (unarmed and threatFromDeath <= 6.5 and view.threatDist <= 6.5'f32)
+        (unarmed and threatFromDeath <= 6.5 and view.threatDist <= meleeLimit)
       if camperClose:
         beginCamperLure(task, view,
           if view.threatCreeper: "luring camping creeper away from dropped gear"
@@ -213,7 +215,8 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
     if task.deathSnatchGrace > 0:
       dec task.deathSnatchGrace
 
-    if dToDeath <= 2.2 or stepNav(view, task.nav, input, outQuery):
+    if alreadyThere or stepNav(view, task.nav, input, outQuery):
+      task.deathSiteSeen = alreadyThere
       task.pickupTicks = 0
       task.chopTicks = 0
       task.clearCells.setLen(0)
@@ -229,8 +232,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
         inc task.deathRetries
         task.nav = initNav(p.x.float64 + 0.5, -999.0, p.z.float64 + 0.5, 5.0)
       else:
-        task.deathSummary = &"Could not reach the death site at ({p.x}, {p.y}, {p.z}) to recover dropped gear."
-        task.deathPhase = drClear
+        task.finishDeathRecovery(false, &"Could not reach the death site at ({p.x}, {p.y}, {p.z}); keeping the death marker.")
 
   of drLureCamper:
     inc task.deathLureTicks
@@ -246,8 +248,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
     let drawnClear =
       (not view.threatCreeperSwelling) and
       ((not view.threatPresent and task.deathLureTicks >= 14) or
-       (threatFromDeath >= 4.5 and threatDist >= 3.0 and task.deathLureTicks >= 18) or
-       (task.deathLureTicks >= 40 and threatDist >= 2.8))
+       (threatFromDeath >= 4.5 and threatDist >= 3.0 and task.deathLureTicks >= 18))
 
     if drawnClear:
       # Arc around the opposite flank back to deathPos and sprint-snatch the dropped gear!
@@ -269,6 +270,9 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       )
       task.status = "looping back around camper to snatch dropped gear"
       task.deathPhase = drSweep
+      return
+    if task.deathLureTicks >= 100:
+      task.finishDeathRecovery(false, "A hostile stayed on the dropped gear; keeping the death marker.")
       return
 
     var awayX = view.x - tx
@@ -295,6 +299,7 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
 
   of drSweep:
     inc task.pickupTicks
+    if task.nearDeathSite(view): task.deathSiteSeen = true
     if task.deathSnatchGrace > 0:
       dec task.deathSnatchGrace
 
@@ -366,13 +371,12 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
       return
 
     # If we arrived after a flank lure and haven't actually reached deathPos yet, walk directly onto deathPos first!
-    let dToDeath = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-    if dToDeath > 2.5 and task.pickupTicks < 180:
+    if not task.deathSiteSeen and task.pickupTicks < 180:
       if dist2(task.nav.targetX, task.nav.targetZ, p.x.float64 + 0.5, p.z.float64 + 0.5) > 1.5 or task.nav.radius == 0:
         task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 1.5)
       discard stepNav(view, task.nav, input, outQuery)
       return
-    if dToDeath > 4.0 and totalCarriedItems(view) <= task.deathStartInvCount:
+    if not task.deathSiteSeen and totalCarriedItems(view) <= task.deathStartInvCount:
       finishDeathRecovery(task, false, "Could not reach death site yet; keeping death marker to retry.")
       return
 

@@ -42,6 +42,13 @@ proc startChestLabel*(task: var BotTask, view: ActorView, p: BlockPos, label, re
     replyRecipient: recipient, upkeepPhase: ukChestFace, status: "checking chest front")
   return true
 
+proc startRecoveryMeal*(task: var BotTask, view: ActorView) =
+  ## Start a focused survival supply trip, skipping ordinary upkeep chores.
+  task.startBaseUpkeep(view)
+  task.upkeepEmergencyFood = true
+  task.deadlineTick = view.tick + 1600
+  task.status = "looking for food to recover from injury"
+
 proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq], itemIds: Table[string, int32]) =
   ## Step the autonomous base upkeep pass by one game tick.
@@ -58,6 +65,11 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     input.jump = true
 
   case task.upkeepPhase
+  of ukRecoverHealth:
+    if view.tick >= task.upkeepNextMealCheck:
+      task.upkeepNextMealCheck = view.tick + 20
+      outQuery = some(BotQueryReq(kind: "survival", payload: ""))
+
   of ukRefreshStock:
     planUpkeepStep(task,view)
   of ukReadIngredients:
@@ -147,6 +159,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.stepToChest(w.pos,view,input,outQuery):
       task.upkeepPhase = ukWithdrawSign
     elif task.nav.failed:
+      if task.upkeepEmergencyFood and w.pos notin task.skippedTrees: task.skippedTrees.add w.pos
       if task.upkeepCraftPurpose == "bread":
         task.cancelBaking()
         return

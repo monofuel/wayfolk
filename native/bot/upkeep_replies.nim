@@ -2,7 +2,7 @@
 
 import
   std/[algorithm, json, options, strformat, strutils, tables],
-  ./[nav, provisions, storage_sites, types, upkeep_gear, upkeep_plan]
+  ./[nav, provisions, safety, storage_sites, types, upkeep_gear, upkeep_plan]
 
 proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async host query reply for base upkeep.
@@ -11,6 +11,17 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     return
 
   case task.upkeepPhase
+  of ukRecoverHealth:
+    let doc = try: parseJson(reply) except JsonParsingError: newJObject()
+    let food = doc{"food"}.getInt(-1)
+    let health = doc{"health"}.getFloat(view.health.float)
+    if food >= 18 and health >= 20:
+      task.finished = true
+      task.ok = true
+      task.message = "Restocked food and recovered to full health."
+    elif food in 0..17 and not view.hasSafetyFood():
+      task.upkeepPhase = ukRefreshStock
+
   of ukReadIngredients:
     task.chests.setLen(0)
     try:
@@ -172,6 +183,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     let moved = doc{"moved"}.getInt(0)
     if task.withdrawQueue.len > 0:
       let w = task.withdrawQueue[0]
+      if task.upkeepEmergencyFood and moved == 0 and w.pos notin task.skippedTrees:
+        task.skippedTrees.add w.pos
       if task.upkeepCraftPurpose == "bread" and (not doc{"ok"}.getBool or moved != w.count):
         task.cancelBaking()
         return

@@ -1,0 +1,86 @@
+## Reproduce near-respawn recovery and the injured bot's food-first supply trip.
+
+import
+  std/[json, options, strutils, tables],
+  bot/[death_recovery, types, upkeep]
+
+const
+  Death = """{"dimension":"minecraft:overworld","lastDeath":{
+    "x":-15.7,"y":64.0,"z":4.7,"droppedCount":18}}"""
+  Camper = ActorView(x: -15.7, y: 64, z: 4.7, onGround: true, tick: 900, health: 20,
+    threatPresent: true, threatDist: 5, threatDx: 5, safeDirMask: 255)
+
+block respawnOnDropsWithNearbyZombie:
+  var v = Camper
+  v.drops = @[DropInfo(x: -15.62, y: 64, z: 4.58, item: "iron_sword")]
+  var task: BotTask
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.startDeathRecovery(v)
+  task.handleDeathReply(v, "survival", Death)
+  doAssert task.deathPos == (-16, 64, 4)
+  task.stepDeathRecovery(v, input, query)
+  doAssert task.deathPhase == drSweep and task.deathSiteSeen and query.isNone
+  task.stepDeathRecovery(v, input, query)
+  doAssert input.forward > 0 and not task.finished
+  v.drops.setLen(0)
+  v.inventory = @[InvItem(slot: 0, item: "iron_sword", count: 1)]
+  for i in 1..10:
+    inc v.tick
+    task.stepDeathRecovery(v, input, query)
+    if task.deathPhase == drEquipArmor: break
+  doAssert task.deathPhase == drEquipArmor
+  task.handleDeathReply(v, "interact", """{"ok":true,"equipped":0}""")
+  task.stepDeathRecovery(v, input, query)
+  doAssert query.get().kind == "clearLastDeath"
+  task.handleDeathReply(v, "clearLastDeath", """{"ok":true}""")
+  doAssert task.finished and task.ok and "recovered 1 dropped item" in task.message
+
+block avoidImmediateCampersAndWrongLevel:
+  var view = Camper
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  var task: BotTask
+  task.startDeathRecovery(view)
+  task.handleDeathReply(view, "survival", Death)
+  view.threatDist = 2
+  view.threatDx = 2
+  task.stepDeathRecovery(view, input, query)
+  doAssert task.deathPhase == drLureCamper and not task.deathSiteSeen
+  task.startDeathRecovery(view)
+  view.threatPresent = false
+  view.y = 69
+  task.handleDeathReply(view, "survival", Death)
+  task.stepDeathRecovery(view, input, query)
+  doAssert task.deathPhase == drWalk and not task.deathSiteSeen
+
+block recoverFoodBeforeUpkeepAndWaitForHealing:
+  var view = ActorView(x: 0.5, y: 71, z: 0.5, onGround: true, tick: 100, health: 10)
+  var task: BotTask
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  let ids = initTable[string, int32]()
+  task.startRecoveryMeal(view)
+  # Two nearby labeled chests. Only the food chest is a recovery source.
+  task.handleUpkeepReply(view, "craftIngredients", """{"ok":true,"chests":[
+    {"x":0,"y":71,"z":1,"items":{"bread":16}},{"x":0,"y":71,"z":2,"items":{"bread":6}}]}""")
+  task.handleUpkeepReply(view, "chestDestinations", """{"ok":true,"chests":[
+    {"x":0,"y":71,"z":1,"labels":["Wood"]},{"x":0,"y":71,"z":2,"labels":["Food & Crops"]}]}""")
+  for count in [16, 6]:
+    task.handleUpkeepReply(view, "inspect", $(%*{"ok": true, "block": "chest", "containerSlots": 27,
+      "items": [{"item": "bread", "count": count, "maxCount": 64}]}))
+  doAssert task.upkeepPhase == ukRefreshStock
+  task.stepUpkeep(view, input, query, ids)
+  doAssert task.withdrawQueue == @[((0, 71, 2), "bread", 6)]
+  task.stepUpkeep(view, input, query, ids)
+  doAssert task.upkeepPhase == ukWithdrawSign
+  task.stepUpkeep(view, input, query, ids)
+  doAssert parseJson(query.get().payload){"item"}.getStr() == "minecraft:bread"
+  view.inventory = @[InvItem(slot: 0, item: "bread", count: 6)]
+  task.handleUpkeepReply(view, "interact", """{"ok":true,"moved":6}""")
+  task.stepUpkeep(view, input, query, ids)
+  doAssert task.upkeepPhase == ukRecoverHealth
+  task.handleUpkeepReply(view, "survival", """{"food":18,"health":10}""")
+  doAssert not task.finished
+  task.handleUpkeepReply(view, "survival", """{"food":18,"health":20}""")
+  doAssert task.finished and task.ok

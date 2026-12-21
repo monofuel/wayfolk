@@ -3,7 +3,7 @@
 import
   std/[json, options, strutils, tables],
   ../bridge,
-  ../bot/[runner, threat_watch, types],
+  ../bot/[runner, safety, threat_watch, types, upkeep],
   ./[actors, logging, world_queries]
 
 proc readCompanions(folk: Folk) =
@@ -139,6 +139,14 @@ proc stepSafety*(folk: Folk) =
     folk.threats.engaged = contact.id
     suspendCurrentTask(folk, "to handle hostile threat")
     startCombat(folk.task, v)
+    return
+  if v.onGround and not v.nonOverworld and not folk.hasSuspendedTask and
+      not folk.task.upkeepEmergencyFood and folk.task.kind notin [tkUndergroundEscape, tkEscapePit] and
+      tickNow >= folk.nextRecoveryMealTick and v.health > 0 and v.health <= 16 and not v.hasSafetyFood():
+    folk.nextRecoveryMealTick = tickNow + 120
+    folk.suspendCurrentTask("to find food after injury")
+    folk.task.startRecoveryMeal(v)
+    log(folk.name & ": prioritizing a recovery meal before ordinary work")
 
 proc combatEnded*(folk: Folk): bool =
   ## Cool down a failed engagement, or allow one bed retry after a confirmed kill.

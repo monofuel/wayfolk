@@ -620,6 +620,13 @@ proc readRoomLabels*(task: var BotTask, view: ActorView, kind,reply: string) =
     # Never plan against an
     # inaccessible chest, unrolled loot, or unobserved contents.
     task.joinPairs()
+    if task.upkeepEmergencyFood:
+      for i in countdown(task.chests.high, 0):
+        let labels = task.chests[i].labels
+        if labels.len != 1 or labels[0] notin ["Food & Crops", "Food & Seeds", "Supplies"]:
+          task.chests.delete(i)
+      task.upkeepPhase = ukRefreshStock
+      return
     var found = false
     for c in task.chests:
       if not c.isDropoffChest: continue
