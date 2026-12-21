@@ -229,7 +229,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     replyInput: proc(job: Job): seq[ConversationItem] {.gcsafe.}, trace: var string, toolEvidence: var ToolExchangeMessages,
     selectedAction: var Option[GameAction], memoryWriteAttempted: var bool,
     alreadySpoken: var bool,
-    onSpeechChunk: proc(chunk: string) {.closure, gcsafe.} = nil): string =
+    onSpeechChunk: proc(chunk: string) {.closure, gcsafe.} = nil,
+    shouldCancel: CancelModelRequest = nil): string =
   ## Request a chat reply and retain its complete context and raw response.
   const
     RecoverySurveyTokens = 1536
@@ -313,6 +314,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   # usable world read, cannot be replaced by general knowledge.
   var answered,worldAttempted,worldAnswered=false
   var gameActionSubmitted=false
+  var speechSent=false
   var gameActionsCount=0
   var gameReply=""
   var lastRejectReason=""
@@ -355,13 +357,14 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           proc(delta: string) {.closure, gcsafe.} =
             roundStreamBuf.add delta
             flushSpeechClauses(roundStreamBuf, roundStreamed, onSpeechChunk)
+            if roundStreamed.len > 0: speechSent = true
         else:
           nil
       let remaining = (deadline - getMonoTime()).inMilliseconds
       if timedTurn and remaining <= 0:
         raise newException(ValueError, "model turn reached its response deadline")
       let timeout = if timedTurn: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
-      let reply = api.streamResponse(body, timeout, onDelta)
+      let reply = api.streamResponse(body, timeout, onDelta, shouldCancel)
       if recovery and getMonoTime() >= deadline:
         raise newException(ValueError, "recovery turn reached its response deadline")
       output = reply.output
@@ -374,6 +377,13 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       for (key,value) in response.headers:
         if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]:
           responseMetadata.add "\n- " & key & ": " & value & "\n"
+    except ModelCancelledError as error:
+      writeChatDump(path, transcript & "\n## Request interrupted\n\n" & error.msg & "\n")
+      if gameActionSubmitted or memoryWriteAttempted or speechSent:
+        # An action, memory edit or audible reply may already be visible.
+        toolEvidence.entries = evidence
+        return if gameReply != "": gameReply else: "I was interrupted before I could finish the reply."
+      raise
     except CatchableError as error:
       if recovery and not recoveryIncomplete and round + 1 < rounds and getMonoTime() < deadline and
           error.msg in ["the provider ended the model stream: response.incomplete",

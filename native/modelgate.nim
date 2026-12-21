@@ -4,7 +4,7 @@ import
 type
   ModelGate* = object
     lock*: Lock
-    paused*, active*, stopping*: bool
+    paused*, active*, stopping*, interrupted*: bool
     generation*: int
     ready*, failed*: bool
     failure: array[512, char]
@@ -15,7 +15,7 @@ proc initialize*(gate: var ModelGate) =
   gate.generation = 1
 
 proc pause*(gate: var ModelGate) =
-  ## Stop admission of new model requests while any active request finishes.
+  ## Stop admitting model requests and ask any active stream to yield.
   withLock gate.lock:
     gate.paused = true
 
@@ -30,11 +30,19 @@ proc quiet*(gate: var ModelGate): bool =
     result = gate.paused and not gate.active
 
 proc stop*(gate: var ModelGate) =
-  ## Request worker shutdown only after all active model work settles.
+  ## Signal shutdown even when the worker is still inside a model request.
   withLock gate.lock:
-    if gate.active:
-      raise newException(ValueError, "model worker still has an active request")
     gate.stopping = true
+
+proc interruptRequested*(gate: var ModelGate): bool =
+  ## Let the worker observe a lifecycle interruption from its transport callback.
+  withLock gate.lock:
+    result = gate.paused or gate.stopping or gate.interrupted
+
+proc interruptActive*(gate: var ModelGate) =
+  ## Remember a priority interruption even if the new turn finishes before the next poll.
+  withLock gate.lock:
+    if gate.active: gate.interrupted = true
 
 proc reset*(gate: var ModelGate) =
   ## Clear the previous worker lifecycle and failure markers after disposal.
@@ -42,6 +50,7 @@ proc reset*(gate: var ModelGate) =
     gate.paused = false
     gate.active = false
     gate.stopping = false
+    gate.interrupted = false
     gate.ready = false
     gate.failed = false
     gate.failure = default(array[512, char])

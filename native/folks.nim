@@ -17,7 +17,7 @@ const
   ChatContextVersion = 3
 
 var
-  jobs, idleJobs: Channel[Job]
+  jobs, idleJobs, interruptedPlayerJobs: Channel[Job]
   results: Channel[FolkReply]
   speechChunks: Channel[SpeechChunk]
   storageTurns: Channel[StorageTurn]
@@ -119,10 +119,10 @@ proc rememberAgentTools*(folk, recipient: string, evidence: ToolExchangeMessages
       if history.len>2: history.delete(0)
       toolHistory[route]=history
 
-proc playerTurnPending(): bool {.gcsafe.} =
+proc playerTurnPending(): bool {.gcsafe, raises: [].} =
   ## Give an admitted player turn first use of the shared inference route.
   withLock gate.lock:
-    result = gate.active or jobs.peek() > 0
+    result = gate.active or interruptedPlayerJobs.peek() > 0 or jobs.peek() > 0
 
 proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], idle: bool) =
   ## Process current-generation turns and memory loads on the worker thread.
@@ -131,6 +131,9 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
     defer: api.close()
     withLock gate.lock:
       gate.ready = true
+    let workerGate = addr gate
+    let shouldCancel: CancelModelRequest = proc(): bool {.closure, gcsafe, raises: [].} =
+      workerGate[].interruptRequested() or (idle and playerTurnPending())
     while true:
       var job: Job
       var received, stopping, loading: bool
@@ -139,12 +142,16 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
       withLock gate.lock:
         stopping = gate.stopping
         if not stopping and not gate.paused and not playerTurn:
-          let item = jobs.tryRecv()
+          let item = if not idle and interruptedPlayerJobs.peek() > 0:
+            interruptedPlayerJobs.tryRecv()
+          else:
+            jobs.tryRecv()
           received = item.dataAvailable
           if received:
             job = item.msg
             received = job.generation == gate.generation
             gate.active = received
+            gate.interrupted = false
           elif not idle:
             (loading, loadPath) = memories.nextLoad()
             gate.active = loading
@@ -179,7 +186,7 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
           nil
       try:
         let text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction,
-          memoryWriteAttempted, alreadySpoken, onSpeechChunk)
+          memoryWriteAttempted, alreadySpoken, onSpeechChunk, shouldCancel)
         if job.storageKey != "":
           let reply = if job.captureAction and text == "": default(SavedAgentReply) else: agentReply(text)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:reply,
@@ -190,6 +197,15 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
           if reply.len > 0:
             publishReply(FolkReply(folk: job.folk, text: reply, trace: trace, generation: job.generation,
               recipient: job.recipient, alreadySpoken: alreadySpoken))
+      except ModelCancelledError:
+        if idle:
+          storageTurns.send(StorageTurn(folk: job.folk, key: job.storageKey,
+            details: agentReply("interrupted: model yielded to other work"), generation: job.generation,
+            queuedAt: job.queuedAt, failed: true))
+        else:
+          withLock gate.lock:
+            if not gate.stopping and job.generation == gate.generation:
+              interruptedPlayerJobs.send(job)
       except CatchableError as e:
         if job.storageKey != "":
           let lowErr = e.msg.toLowerAscii()
@@ -229,7 +245,9 @@ proc idleLoop(cfg: WorkerConfig) {.thread.} =
 
 proc enqueue(job: Job) =
   if job.storageKey.startsWith("agent:idle:"): idleJobs.send(job)
-  else: jobs.send(job)
+  else:
+    jobs.send(job)
+    idleGate.interruptActive()
 
 proc start*(dumpDir="chat-dumps",memoryDir="") =
   ## Start the chat worker with the configured endpoint, model and dump directory.
@@ -240,6 +258,7 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
   let timeout = requestTimeout(if model.routedModel:RoutedTimeoutSeconds else:30)
   jobs.open()
   idleJobs.open()
+  interruptedPlayerJobs.open()
   results.open()
   speechChunks.open()
   storageTurns.open()
@@ -265,6 +284,8 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
     chattools.shutdown()
     jobs.close()
     idleJobs.close()
+    interruptedPlayerJobs.close()
+    interruptedPlayerJobs = default(Channel[Job])
     idleJobs = default(Channel[Job])
     results.close()
     speechChunks.close()
@@ -277,7 +298,7 @@ proc start*(dumpDir="chat-dumps",memoryDir="") =
   running = true
 
 proc requestQuiescence*() =
-  ## Pause new turns so the current one can settle before checkpointing.
+  ## Pause admissions and interrupt active HTTP requests before checkpointing.
   gate.pause()
   idleGate.pause()
 
@@ -307,7 +328,7 @@ proc resume*() =
   idleGate.resume()
 
 proc requestStop*() =
-  ## Signal the worker to exit when its active operation has settled.
+  ## Interrupt active streams and let each worker exit on its own thread.
   if running:
     gate.stop()
     idleGate.stop()
@@ -331,6 +352,7 @@ proc shutdown*() =
   while jobs.tryRecv().dataAvailable:
     discard
   while idleJobs.tryRecv().dataAvailable: discard
+  while interruptedPlayerJobs.tryRecv().dataAvailable: discard
   while results.tryRecv().dataAvailable:
     discard
   while speechChunks.tryRecv().dataAvailable:
@@ -340,6 +362,8 @@ proc shutdown*() =
   jobs.close()
   idleJobs.close()
   idleJobs = default(Channel[Job])
+  interruptedPlayerJobs.close()
+  interruptedPlayerJobs = default(Channel[Job])
   results.close()
   speechChunks.close()
   storageTurns.close()
@@ -529,6 +553,10 @@ proc checkpoint*(): ChatState =
     if not item.dataAvailable: break
     state.jobs.add item.msg
   for job in state.jobs: enqueue(job)
+  let interrupted = interruptedPlayerJobs.tryRecv()
+  if interrupted.dataAvailable:
+    state.jobs.insert(interrupted.msg, 0)
+    interruptedPlayerJobs.send(interrupted.msg)
   while true:
     let item = results.tryRecv()
     if not item.dataAvailable: break
