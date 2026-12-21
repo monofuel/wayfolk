@@ -2719,6 +2719,9 @@ function on_query(id, reply)
       end
     end
   end
+  if type(reply.timeOfDay) == "number" then lastTimeOfDay = reply.timeOfDay end
+  -- Let surveyed recovery finish before choosing a shelter or lighting route.
+  if idle and not me.nonOverworld and getStranding().active then return end
   if idle and not me.nonOverworld and memory.get("base_intrusion_pending") then
     memory.set("base_intrusion_pending", nil)
     idleTaskActive = true
@@ -2726,7 +2729,6 @@ function on_query(id, reply)
     bot.light_base(12)
     return
   end
-  if type(reply.timeOfDay) == "number" then lastTimeOfDay = reply.timeOfDay end
   if idle and not me.nonOverworld and me.nearStructure and type(reply.timeOfDay) == "number" then
     local tod = reply.timeOfDay
     local day = reply.dayCount or 0

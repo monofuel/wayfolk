@@ -156,9 +156,9 @@ proc applyPathReply*(nav: var NavState, rawJson: string, tick: int64) =
           z: node{"z"}.getFloat(),
           water: node{"water"}.getBool()
         )
-        if nav.minimumRouteY.isSome and not point.water and
-            (point.y < nav.minimumRouteY.get() or
-            (nav.waypoints.len > 0 and nav.waypoints[^1].y - point.y > 1.25)):
+        let belowRoute = nav.minimumRouteY.isSome and point.y < nav.minimumRouteY.get()
+        let drop = nav.waypoints.len > 0 and nav.waypoints[^1].y - point.y > 1.25
+        if not point.water and (belowRoute or (drop and (nav.guardDrops or nav.minimumRouteY.isSome))):
           nav.completePath = false
           break
         nav.waypoints.add point
@@ -620,15 +620,16 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # Sneak (vanilla edge-clamp) when stepping toward an unintended sheer cliff drop (>=2 blocks)
   # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
-  if nav.minimumRouteY.isSome and not view.inWater and
-      ((cliffAhead and ty < view.y + 0.55) or view.y < nav.minimumRouteY.get()):
+  let belowRoute = nav.minimumRouteY.isSome and view.y < nav.minimumRouteY.get()
+  let guardedCliff = (nav.guardDrops or nav.minimumRouteY.isSome) and cliffAhead and ty < view.y + 0.55
+  if not view.inWater and (guardedCliff or belowRoute):
     # Stay on the ledge even when a partial path ends here or corner recovery wants to strafe.
     input.forward = 0
     input.strafe = 0
     input.jump = false
     input.sprint = false
     input.sneak = true
-    if view.y < nav.minimumRouteY.get() or nav.stuckTicks >= MaxStuckTicks:
+    if belowRoute or nav.stuckTicks >= MaxStuckTicks:
       nav.failed = true
       nav.failReason = "Stopped at an unverified drop on the walking route."
     return false
