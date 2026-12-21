@@ -405,7 +405,8 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       finalRadius = if task.mineWaypoints.len > 0: 0.35 else: 2.5
       distGoal = dist2(view.x, view.z, gx, gz)
       lowestY = min(goal.y, task.mineHome.get(goal).y) - MineLinkDepth
-    if task.mineWaypoints.len == 0 and distGoal <= MineLandingSurveyDistance and view.onGround and
+      surveyDistance = if abs(view.y - goal.y.float) <= MineLinkDepth.float: MineLandingSurveyDistance else: 10.0
+    if task.mineWaypoints.len == 0 and distGoal <= surveyDistance and view.onGround and
         view.y >= lowestY.float and view.y <= goal.y.float + 12 and
         not (view.inWater or view.headInWater or view.inLava):
       # The sign identifies the flight. Its own column can be on a wall or above
@@ -437,9 +438,9 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
     elif task.nav.failed:
       if task.mineShaftRetries < 6 and
           view.y >= lowestY.float and not (view.inWater or view.headInWater or view.inLava):
-        if task.mineWaypoints.len > 0:
+        if task.mineWaypoints.len > 0 and task.mineShaftRetries mod 2 != 0:
           # A staircase can look intact from above yet be inaccessible from this
-          # side. Survey another exact tread instead of circling the same one.
+          # side. Try another tread after giving the dry approach a detour.
           task.skippedTrees.add task.mineWaypoints[0]
           task.mineWaypoints.setLen(0)
           inc task.mineShaftRetries
