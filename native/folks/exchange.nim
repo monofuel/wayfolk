@@ -193,6 +193,26 @@ proc finishStreamedSpeech(finalLine, streamed: string,
   if tail.len > 0: onChunk(tail)
   true
 
+proc recoveryActionTool(actions: OrderedTable[string, string]): FunctionTool =
+  ## Offer only the survival recovery decision and its optional absolute coordinates.
+  var names, instructions: seq[string]
+  for name, description in actions:
+    names.add(name)
+    instructions.add(name & ": " & description)
+  functionTool("game_action", "Choose one safe recovery action. " & instructions.join(" "),
+    [("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
+     ("x", integerArgument(-30_000_000, 30_000_000)),
+     ("y", integerArgument(-64, 319)),
+     ("z", integerArgument(-30_000_000, 30_000_000))], ["action"])
+
+proc checkRecoveryCoordinates(action: GameAction) =
+  ## Reject incomplete positions before passing a captured action to survival policy.
+  let args = action.arguments
+  let complete = args.x.isSome and args.y.isSome and args.z.isSome
+  let partial = args.x.isSome or args.y.isSome or args.z.isSome
+  if not complete and (action.choice in ["walk_to", "place_step"] or partial):
+    raise newException(ValueError, "Provide all three observed recovery coordinates x, y, z.")
+
 proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     replyInput: proc(job: Job): seq[ConversationItem] {.gcsafe.}, trace: var string, toolEvidence: var ToolExchangeMessages,
     selectedAction: var Option[GameAction], memoryWriteAttempted: var bool,
@@ -202,37 +222,42 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   alreadySpoken = false
   let
     idle = job.storageKey.startsWith("agent:idle:")
+    recovery = job.storageKey.startsWith("agent:recovery:")
     companion = job.agentActions.available and not job.captureAction
     agentActions = job.agentActions.descriptions
-    timedTurn = idle or companion or job.storageKey == ""
+    timedTurn = idle or recovery or companion or job.storageKey == ""
     seconds = if idle: IdleDecisionSeconds
       else: LiveChatSeconds
-  var tools = if companion: chattools.definitions()
+  var tools = if recovery: @[recoveryActionTool(agentActions), chattools.blockMapDefinition()]
+    elif companion: chattools.definitions()
     elif job.memoryOnly or idle: @[]
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
-  if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots, idle)
-  if idle or job.storageKey.startsWith("agent:recovery:"): tools.add chattools.blockMapDefinition()
-  if not idle and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
+  if not recovery and agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots, idle)
+  if idle: tools.add chattools.blockMapDefinition()
+  if not (idle or recovery) and (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
   let outputBudget = if "build_design" in agentActions: MaxSettlementDesignTokens
+    elif recovery: 1536
     elif job.requireObservation or idle: MaxReplyTokens * 4
     else: MaxReplyTokens * 2
   let body = CreateResponseReq(
     model: cfg.model,
-    max_output_tokens: some(if idle: min(outputBudget, cfg.model.outputTokens(outputBudget))
+    max_output_tokens: some(if idle or recovery: min(outputBudget, cfg.model.outputTokens(outputBudget))
       else: cfg.model.outputTokens(outputBudget)),
     stream: some(true),
     temperature: some(llmTemperature()),
     top_p: some(llmTopP()),
     tools: (if tools.len > 0: some(tools) else: none(seq[FunctionTool])),
-    tool_choice: (if tools.len > 0: some(%(if idle: "required"
+    tool_choice: (if tools.len > 0: some(%(if idle or recovery: "required"
       elif companion or job.referenceOnly or job.captureAction: "auto"
       elif job.requireObservation: "required" else: "none")) else: none(JsonNode)),
     input: some(@[message("system", if idle:
       "Choose one useful, creative step. For a new structure, use clear_plots from your local map or call inspect_block_map with {\"radius\":5,\"vertical\":3} in a separate round. For a distant plot, walk closer first. Call game_action to act. For walk_to choose a supported foot coordinate. For build_design use the plot's origin [x,y,z] and fit within its side and layers, or omit x/y/z for automatic selection. Put your floor in air immediately above solid ground. Use only declared palette letters or dots. Leave headroom, a roof at least three blocks above the floor, and light."
+      elif recovery:
+        "You are a stranded Minecraft bot. Choose one safe survival action through game_action. If needed, inspect the local terrain once with radius 5 and vertical 3. Then choose a supported observed landing or request help. Keep exact coordinate signs and do not dig into water, lava, signed stairs, or player structures."
       else: ChatPrompt)]))
   let ctxMsg = message("user", if idle: job.context.detail else:
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
@@ -277,9 +302,11 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
 
   var selfOutputIndex= -1
   let deadline = getMonoTime() + initDuration(seconds = seconds)
-  let rounds = if idle: 3 else: MaxToolRounds
+  let rounds = if idle or recovery: 3 else: MaxToolRounds
+  var recoveryIncomplete = false
   for round in 0..<rounds:
-    if idle and round == rounds - 1:
+    if recovery: body.tool_choice = some(%"required")
+    if (idle and round == rounds - 1) or (recovery and (answered or round == rounds - 1)):
       body.tools = some(tools.filterIt(it.name == "game_action"))
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
       body.tools = none(seq[FunctionTool])
@@ -307,6 +334,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         raise newException(ValueError, "model turn reached its response deadline")
       let timeout = if timedTurn: min(cfg.timeout, ((remaining + 999) div 1000).int) else: cfg.timeout
       let reply = api.streamResponse(body, timeout, onDelta)
+      if recovery and getMonoTime() >= deadline:
+        raise newException(ValueError, "recovery turn reached its response deadline")
       output = reply.output
       let response = reply.wire
       rawResponse=response.body
@@ -318,6 +347,14 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]:
           responseMetadata.add "\n- " & key & ": " & value & "\n"
     except CatchableError as error:
+      if recovery and not recoveryIncomplete and round + 1 < rounds and getMonoTime() < deadline and
+          error.msg in ["the provider ended the model stream: response.incomplete",
+            "provider did not complete the response: incomplete"]:
+        recoveryIncomplete = true
+        if answered:
+          body.input.get().add message("user", "Use the terrain already returned. Call game_action with a safe move or request_help.")
+        transcript.add "\n## Incomplete recovery response\n\nRetrying once within the original deadline.\n"
+        continue
       writeChatDump(path,transcript & "\n## Request failure\n\n```\n" & error.msg & "\n```\n")
       if gameReply!="":
         toolEvidence.entries = evidence
@@ -396,7 +433,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           selfObservation = fresh.self
           body.input.get()[selfOutputIndex].output = some(freshWire)
           transcript.add "\n## Activity changed while answering\n\n```json\n" & freshWire & "\n```\n"
-          if round<MaxToolRounds-1:
+          if round < rounds - 1:
             writeChatDump(path,transcript)
             continue
           result="My work changed while I was checking. I haven't finished giving you an up-to-date answer yet."
@@ -461,6 +498,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           else:
             inc gameActionsCount
             let action = validateAction(call.arguments, agentActions, job.actionSlots, idle)
+            if recovery: checkRecoveryCoordinates(action)
             if action.choice == "run_lua": allGameActions = false # Answer from the returned observation.
             if job.captureAction:
               selectedAction = some(action)

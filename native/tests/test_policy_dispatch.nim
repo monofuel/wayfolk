@@ -305,6 +305,13 @@ do
   local st1 = memory.get("stranding")
   assert(type(st1) == "table" and st1.active and st1.totalFailures == 1 and st1.escapeAttempts == 1, "#129 failure 1 persisted")
 
+  for _ = 1, 8 do
+    tick = tick + 1200
+    on_query(1, { canSleepNow = true, isSleeping = false, health = 20, food = 20 })
+  end
+  local afterNight = memory.get("stranding")
+  assert(afterNight.totalFailures == 1 and not afterNight.halted, "deferred sleep must not consume recovery attempts")
+
   -- Simulate server restart (tick resets below savedTick) AND disable idle chores (idle.enabled = false)!
   tick = 200
   memory.set("idle", { enabled = false, home = { x = -3, y = 71, z = 6 } })

@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[mine_cargo, mine_routes, mining, nav, types, underground_escape],
+  bot/[mine_cargo, mine_routes, mining, nav, task_resume, types, underground_escape],
   policy/[actors, mine_memory]
 
 let view = ActorView(tick: 10, x: 0.5, y: 71, z: 0.5, onGround: true)
@@ -543,9 +543,24 @@ block depositReportingAndMultiHopApproach:
   var retQ: Option[BotQueryReq]
   retHome.walkBack(atExit, retIn, retQ)
   doAssert not retHome.finished and dist2(atExit.x, atExit.z, retHome.nav.targetX, retHome.nav.targetZ) <= 19.0
-  retHome.nav.failed = true
+  doAssert retQ.isSome and retIn.forward == 0 and retHome.nav.targetY == atExit.y
+  retHome.nav.applyPathReply(
+    """{"ok":true,"reached":true,"nodes":[{"x":-30.5,"y":72,"z":3.5},{"x":-25.5,"y":42,"z":24.5}]}""", 11)
+  retQ.reset()
   retHome.walkBack(atExit, retIn, retQ)
-  doAssert not retHome.finished and retHome.mineShaftRetries == 1 and not retHome.nav.failed
+  doAssert not retHome.finished and retHome.mineShaftRetries == 1 and not retHome.nav.failed and retIn.forward == 0
+  retHome.nav.applyPathReply(
+    """{"ok":true,"reached":true,"nodes":[{"x":-30.5,"y":72,"z":3.5},{"x":-31,"y":72,"z":5.5}]}""", 12)
+  retHome.walkBack(atExit, retIn, retQ)
+  doAssert retIn.forward > 0
+
+  # Interrupt the recorded return, then resume from the real pending waypoint instead of (0,0,0).
+  retHome.mineWaypoints.add (-33, 67, 11)
+  retHome.mineGained = 10
+  retHome.waitingQueryId = 123
+  retHome.prepareResumedTask(60)
+  doAssert retHome.waitingQueryId == 0 and retHome.mineGained == 10
+  doAssert (retHome.nav.targetX, retHome.nav.targetY, retHome.nav.targetZ) == (-32.5, 67.0, 11.5)
 
 block undergroundEscapeAndReturnSafety:
   # 1. Exact Snowhaven chasm replay (#131, #134): Wayfarer at (-159,-8,13), solid deepslate floor Y=-9

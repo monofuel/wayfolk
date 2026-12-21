@@ -275,7 +275,7 @@ proc markedFlight*(task: BotTask, p: BlockPos): bool =
   ## Stay on the existing grade until the marked flight ends.
   task.mineSign.isSome and insideRamp(task.mineSign.get(),p) and not task.pastRampEnd(p)
 
-proc nextReturnStep(task: var BotTask) =
+proc nextReturnStep*(task: var BotTask) =
   ## A wide arrival radius can consume two adjacent steps without climbing either.
   let
     wp = task.mineWaypoints[^1]
@@ -415,6 +415,30 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
     else:
       task.minePhase = mnPickShaft
 
+proc walkSignedSurface(view: ActorView, nav: var NavState, lowestY: int,
+    input: var ActorInput, outQuery: var Option[BotQueryReq]): bool =
+  ## Walk the home leg only along a complete dry route that stays near surface elevation.
+  if view.y < lowestY.float or view.inWater or view.headInWater or view.inLava:
+    nav.failed = true
+    return false
+  for point in nav.waypoints:
+    if point.water or point.y < lowestY.float:
+      nav.failed = true
+      return false
+  let arrived = stepNav(view, nav, input, outQuery)
+  if not nav.completePath or nav.waypointIdx >= nav.waypoints.len:
+    # A partial path, including its last point, supplies no onward walking evidence.
+    input.forward = 0
+    input.strafe = 0
+    input.jump = false
+    input.sprint = false
+    if not arrived and not nav.failed and not nav.waitingPath and outQuery.isNone:
+      let target = %*{"x": nav.targetX, "targetY": nav.targetY, "z": nav.targetZ,
+        "radius": clamp(nav.radius, 0.5, 4.0)}
+      nav.waitingPath = true
+      outQuery = some(BotQueryReq(kind: "path", payload: $target))
+  arrived and view.onGround
+
 proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## Retrace the marked grade without abandoning a missed tread.
@@ -425,8 +449,8 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
     task.minePhase = mnFindChestOut
     return
   if view.headInWater or (not view.onGround and view.vy < 0.05): input.jump = true
-  let surfaceHomeLeg = task.mineWaypoints.len == 1 and task.mineHome.isSome and
-    task.mineWaypoints[0] == task.mineHome.get() and floor(view.y).int >= 60
+  let surfaceHomeLeg = task.mineSign.isSome and task.mineDropItem != "surface" and
+    task.mineWaypoints.len == 1 and task.mineHome.isSome and task.mineWaypoints[0] == task.mineHome.get()
   if surfaceHomeLeg:
     let
       h = task.mineHome.get()
@@ -437,8 +461,12 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
       let
         hopX = view.x + (hx - view.x) / dHome * 18.0
         hopZ = view.z + (hz - view.z) / dHome * 18.0
-      task.nav = initNav(hopX, -999.0, hopZ, 4.0)
-  if stepNav(view,task.nav,input,outQuery):
+      task.nav = initNav(hopX, view.y, hopZ, 4.0)
+  let arrived = if surfaceHomeLeg:
+    task.nav.arrivalY = 1.2
+    walkSignedSurface(view, task.nav, task.mineHome.get().y - 8, input, outQuery)
+  else: stepNav(view, task.nav, input, outQuery)
+  if arrived:
     if surfaceHomeLeg:
       let
         h = task.mineHome.get()
@@ -450,7 +478,7 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
           let
             hopX = view.x + (hx - view.x) / dHome * 18.0
             hopZ = view.z + (hz - view.z) / dHome * 18.0
-          task.nav = initNav(hopX, -999.0, hopZ, 4.0)
+          task.nav = initNav(hopX, view.y, hopZ, 4.0)
         else:
           task.nav = initNav(hx, h.y.float64, hz, 2.5)
         return
@@ -461,12 +489,13 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
         return
     task.chopTicks = 0
   elif task.nav.failed:
-    if surfaceHomeLeg and task.mineShaftRetries < 6:
+    if surfaceHomeLeg and task.mineShaftRetries < 6 and
+        view.y >= float(task.mineHome.get().y - 8) and not (view.inWater or view.headInWater or view.inLava):
       # Surface return from a distant signed mine can cross a perimeter wall; detour laterally toward gates (#118).
       const detours = [(0, 16), (16, 12), (0, -16), (16, -12), (-16, 12), (-16, -12)]
       let (ox, oz) = detours[task.mineShaftRetries]
       inc task.mineShaftRetries
-      task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 4.0)
+      task.nav = initNav(view.x + ox.float64, view.y, view.z + oz.float64, 4.0)
       task.status = &"routing around perimeter back to base ({task.mineShaftRetries}/6)"
       return
     inc task.chopTicks

@@ -3,7 +3,7 @@
 import
   std/[json, math, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
-  ../policy/[actors, mine_memory],
+  ../policy/[actor_safety, actors, mine_memory],
   ./[blueprints, restoration, runner, types, upkeep]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
@@ -683,6 +683,8 @@ proc luaBotPartyPoint(L: PState): cint {.cdecl.} =
 proc luaBotExtinguish(L: PState): cint {.cdecl.} =
   ## bot.extinguish() -> jump into nearby water, pour a carried water bucket, or eat/drink Fire Resistance when on fire.
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  if cur.task.kind != tkExtinguish:
+    cur.suspendCurrentTask("to put out fire")
   startExtinguish(cur.task, cur.lastView, recip)
   L.pushbool(true)
   1

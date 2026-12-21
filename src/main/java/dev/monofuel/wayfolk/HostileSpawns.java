@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.level.GameRules;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.common.MinecraftForge;
@@ -17,7 +18,7 @@ import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.registries.ForgeRegistries;
 
-/** An optional per-world hostile spawn allowlist. Vanilla decides where allowed mobs can spawn. */
+/** An optional per-world hostile allowlist for spawns and saved entities. */
 public final class HostileSpawns {
     public static final GameRules.Key<GameRules.BooleanValue> RESTRICT_HOSTILES = GameRules.register(
         "wayfolkRestrictHostiles", GameRules.Category.SPAWNING, GameRules.BooleanValue.create(false));
@@ -26,7 +27,7 @@ public final class HostileSpawns {
 
     static {
         var config = new ForgeConfigSpec.Builder();
-        ALLOWED = config.comment("Hostile entity IDs allowed while wayfolkRestrictHostiles is true.")
+        ALLOWED = config.comment("Hostile entity IDs allowed while wayfolkRestrictHostiles is true. Named or owned saved mobs are retained.")
             .defineListAllowEmpty("allowedHostiles", List.of("minecraft:zombie"),
                 value -> value instanceof String id && ResourceLocation.tryParse(id) != null);
         SPEC = config.build();
@@ -52,8 +53,11 @@ public final class HostileSpawns {
     }
 
     private static void checkJoin(EntityJoinLevelEvent event) {
-        // Also cover conversions, commands and spawners with custom spawn rules.
-        if (!event.loadedFromDisk() && event.getLevel() instanceof ServerLevel level
-            && denied(level, event.getEntity().getType())) event.setCanceled(true);
+        var entity = event.getEntity();
+        if (!(event.getLevel() instanceof ServerLevel level) || !denied(level, entity.getType())) return;
+        // Persistence alone may just mean the monster picked up a dropped item.
+        if (event.loadedFromDisk() && (entity.hasCustomName()
+                || entity instanceof OwnableEntity owned && owned.getOwnerUUID() != null)) return;
+        event.setCanceled(true);
     }
 }

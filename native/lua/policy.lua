@@ -1441,7 +1441,7 @@ local RECOVERY_MAX_LLM_ESCALATIONS = 3
 local RECOVERY_MAX_TOTAL_FAILURES = 8
 local RECOVERY_NO_PROGRESS_TICKS = 2400
 local RECOVERY_LLM_TIMEOUT_TICKS = 600
-local RECOVERY_CODE_VERSION = 6
+local RECOVERY_CODE_VERSION = 7
 
 local function getStranding()
   local st = memory.get("stranding")
@@ -4050,12 +4050,9 @@ function on_query(id, reply)
     if stSleep.halted or stSleep.llmPendingKey ~= nil then
       return
     end
-    -- Never fire blind home-goto sleep retries while underground or actively stranded (#129, #133).
+    -- A deferred bedtime is not an escape attempt. Let the recovery loop act.
     if h and h.y and not me.nonOverworld and (me.y < h.y - 8 or (stSleep.active and me.y < h.y - 3)) then
       sleepRetryTick = tick
-      if stSleep.active then
-        recordStrandingFailure("sleep_return", "blocked underground during night sleep-return")
-      end
       return
     end
     if h and h.x and h.z and not me.nonOverworld and ((me.x - h.x)^2 + (me.z - h.z)^2 > 20^2) then

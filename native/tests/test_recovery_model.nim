@@ -1,0 +1,103 @@
+## Replay a terrain read and an incomplete recovery response through the real worker.
+
+import
+  std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
+  chattools, folks,
+  observations/[block_map, outcomes]
+
+var fixturePort: Channel[int]
+
+proc recoveryProvider() {.thread.} =
+  ## Return a map call, a truncated action response, and a complete observed move.
+  let listener = newSocket()
+  defer: listener.close()
+  listener.bindAddr(Port(0), "127.0.0.1")
+  listener.listen()
+  fixturePort.send(listener.getLocalAddr()[1].int)
+  for round in 0..2:
+    var client: Socket
+    listener.accept(client)
+    defer: client.close()
+    doAssert client.recvLine(timeout = 3000).startsWith("POST /v1/responses ")
+    var size = 0
+    while true:
+      let line = client.recvLine(timeout = 3000).strip()
+      if line == "": break
+      if line.toLowerAscii.startsWith("content-length:"):
+        size = parseInt(line.split(':')[1].strip())
+    let req = parseJson(client.recv(size, timeout = 3000))
+    doAssert req["model"].getStr == "alternate-recovery-fixture"
+    doAssert req["max_output_tokens"].getInt == 1536
+    doAssert req["tool_choice"].getStr == "required"
+    let tools = req["tools"]
+    doAssert tools[0]["name"].getStr == "game_action"
+    doAssert tools[0]["parameters"]["properties"].len == 4
+    if round == 0:
+      doAssert tools.len == 2 and tools[1]["name"].getStr == "inspect_block_map"
+    else:
+      doAssert tools.len == 1
+      doAssert "surveyed alternate landing" in $req["input"]
+    let contentType = if round == 1: "text/event-stream" else: "application/json"
+    let response = case round
+      of 0:
+        $(%*{"status": "completed", "output": [{"type": "function_call",
+          "name": "inspect_block_map", "call_id": "map", "arguments": """{"radius":5,"vertical":3}"""}]})
+      of 1:
+        "event: response.incomplete\ndata: " &
+          """{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}""" & "\n\n"
+      else:
+        $(%*{"status": "completed", "output": [{"type": "function_call",
+          "name": "game_action", "call_id": "escape", "arguments": """{"action":"walk_to","x":-2,"y":58,"z":-340}"""}]})
+    client.send("HTTP/1.1 200 OK\r\nContent-Type: " & contentType & "\r\nConnection: close\r\nContent-Length: " &
+      $response.len & "\r\n\r\n" & response)
+
+proc waitFor(predicate: proc(): bool) =
+  ## Bound the local worker test while servicing its real observation mailbox.
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while not predicate():
+    doAssert getMonoTime() < deadline, "recovery provider fixture timed out"
+    sleep(2)
+
+proc main() =
+  ## Verify the captured action preserves the coordinates from the observed exit.
+  let scratch = createTempDir("wayfolk-recovery-model-", "")
+  defer: removeDir(scratch)
+  fixturePort.open()
+  var fixture: Thread[void]
+  createThread(fixture, recoveryProvider)
+  putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $fixturePort.recv() & "/v1")
+  putEnv("WAYFOLK_LLM_MODEL", "alternate-recovery-fixture")
+  delEnv("WAYFOLK_LLM_MAX_OUTPUT_TOKENS")
+  start(dumpDir = scratch)
+  addFolk("Probe")
+  var actions = OfferedActions(available: true)
+  actions.descriptions["walk_to"] = "Walk to an observed dry landing"
+  actions.descriptions["request_help"] = "Request help when no safe step remains"
+  reply("Probe", "The signed return is obstructed.", "Recover safely", includeStatus = false,
+    storageKey = "agent:recovery:1", captureAction = true, agentActions = actions)
+  var
+    reads = 0
+    turns: seq[StorageTurn]
+  waitFor(proc(): bool =
+    for request in chattools.poll():
+      inc reads
+      doAssert request.read.kind == readBlockMapTool
+      chattools.respond(request, ReadOutcome(kind: readBlockMap,
+        blocks: BlockMap(ok: true, bot: (-1,57,-342), map: "surveyed alternate landing",
+          walk_targets: @[(-2,58,-340)])))
+    turns = pollStorageTurns()
+    turns.len > 0)
+  doAssert reads == 1 and not turns[0].failed
+  let selected = turns[0].selectedAction.get()
+  doAssert selected.choice == "walk_to"
+  doAssert (selected.arguments.x.get(), selected.arguments.y.get(), selected.arguments.z.get()) ==
+    (-2, 58, -340)
+  requestQuiescence()
+  waitFor(proc(): bool = quiescent())
+  requestStop()
+  waitFor(proc(): bool = stopped())
+  folks.shutdown()
+  joinThread(fixture)
+  fixturePort.close()
+
+when isMainModule: main()

@@ -37,7 +37,7 @@ proc fillSafetyView*(folk: Folk, playerCount: int) =
     folk.task.priorWheat.setLen(0)
     folk.suspendedTask.priorWheat.setLen(0)
 
-proc suspendCurrentTask(folk: Folk, reason: string) =
+proc suspendCurrentTask*(folk: Folk, reason: string) =
   ## Save the active task before a safety interruption so it can resume at verified work.
   if folk.task.kind == tkNone or folk.task.finished or folk.hasSuspendedTask: return
   folk.suspendedTask = folk.task

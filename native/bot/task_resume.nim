@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ./[farm_bounds, nav, types]
+  ./[farm_bounds, mine_routes, nav, types]
 
 proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
   ## Restore a suspended task cleanly after combat, fire escape, or loot salvage:
@@ -34,8 +34,17 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
       task.skippedTrees.setLen(0)
       if task.minePhase in [mnWalk, mnMine, mnInspect, mnPickup]:
         task.minePhase = mnScan
-      elif task.minePhase == mnShaftDig:
+      elif task.minePhase in [mnShaftDig, mnShaftStep]:
         task.minePhase = mnShaftCheck
+      elif task.minePhase == mnWalkShaft:
+        if task.mineWaypoints.len > 0 or task.mineSign.isSome:
+          let p = if task.mineWaypoints.len > 0: task.mineWaypoints[0] else: task.mineSign.get()
+          task.nav = initNav(p.x.float + 0.5, p.y.float, p.z.float + 0.5,
+            if task.mineWaypoints.len > 0: 0.4 else: 2.5)
+        else:
+          task.minePhase = mnPickShaft
+      elif task.minePhase == mnReturnSurface and task.mineWaypoints.len > 0:
+        task.nextReturnStep()
       elif task.minePhase == mnStowCargo:
         task.minePhase = mnWalkToStow
 
