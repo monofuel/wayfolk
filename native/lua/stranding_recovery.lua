@@ -48,10 +48,24 @@ local function initStrandingRecovery(deps)
   end
 
   local function underNaturalCeiling(home)
-    if not home or not home.x or not home.z or me.nearStructure then return false end
-    if (me.x - home.x)^2 + (me.z - home.z)^2 <= 48^2 then return false end
+    if not home or not home.x or not home.z or not blocks or type(blocks.name) ~= "function" then return false end
     local rock = {stone=true, deepslate=true, andesite=true, diorite=true, granite=true,
       tuff=true, dirt=true, grass_block=true, cobblestone=true, cobbled_deepslate=true}
+    if (me.x - home.x)^2 + (me.z - home.z)^2 <= 48^2 then
+      -- An idle actor several blocks below the yard can be under a broad cave
+      -- roof even though the structure above makes nearStructure true.
+      if type(home.y) ~= "number" or me.y >= home.y - 3 then return false end
+      local covered = 0
+      for dx = -1, 1 do
+        for dz = -1, 1 do
+          if rock[blocks.name(dx, 2, dz)] or rock[blocks.name(dx, 3, dz)] then
+            covered = covered + 1
+          end
+        end
+      end
+      return covered >= 6
+    end
+    if me.nearStructure then return false end
     if not rock[blocks.name(0, 2, 0)] then return false end
     local walls = 0
     for _, d in ipairs({{1,0}, {-1,0}, {0,1}, {0,-1}}) do

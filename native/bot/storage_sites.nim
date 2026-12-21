@@ -181,9 +181,18 @@ proc inheritPeerLabel*(task: var BotTask, reply: string): bool =
         if room > 0: c.space[item] = c.space.getOrDefault(item) + room
       break
     if slots == 27:
-      for c in task.chests:
+      for c in task.chests.mitems:
         if c.pos == p and c.items.len == 0 and items.len != 0:
-          task.skippedTrees.add p
+          if c.labels.len == 1:
+            # A verified shared label and exact single-chest inspection can
+            # supply stock omitted by the broad ingredients snapshot.
+            for stack in items:
+              let item = stack{"item"}.getStr
+              let count = stack{"count"}.getInt
+              if item != "" and count > 0:
+                c.items[item] = c.items.getOrDefault(item) + count
+          else:
+            task.skippedTrees.add p
       return true
     let other = connectedHalf(doc,p)
     if other.isNone: return false

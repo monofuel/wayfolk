@@ -70,6 +70,27 @@ block farmBanksAtSecondaryAndHonorsPartialReceipts:
   task.stepFarming(view, input, query)
   doAssert task.targetChest == some(Deck) and task.cropShelves[1].space["wheat_seeds"] == 51
 
+block verifiedDropoffStockPrecedesSeedDeposit:
+  const
+    Dropoff: BlockPos = (-12,71,3)
+    Misc: BlockPos = (-4,71,4)
+  let view = ActorView(x: 2.5, y: 70.5, z: 7.8, onGround: true,
+    inventory: @[InvItem(item: "wheat_seeds", count: 23)])
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  let labels = """{"ok":true,"chests":[{"x":-12,"y":71,"z":3,"labels":["Dropoff"]},
+    {"x":-4,"y":71,"z":4,"labels":["Misc"]},{"x":2,"y":71,"z":6,"labels":["Food & Crops"]}]}"""
+  let snow = """{"ok":true,"block":"chest","containerSlots":27,"items":[
+    {"item":"snowball","count":16,"maxCount":16},{"item":"snowball","count":16,"maxCount":16},
+    {"item":"snowball","count":16,"maxCount":16},{"item":"snowball","count":14,"maxCount":16}]}"""
+  for (kind, reply) in [("craftIngredients", """{"ok":true,"chests":[]}"""),
+      ("chestDestinations", labels), ("inspect", snow), ("inspect", Empty), ("inspect", Empty),
+      ("region", "error: room unavailable")]:
+    task.handleUpkeepReply(view, kind, reply)
+  task.planUpkeepStep(view)
+  doAssert task.upkeepPhase == ukWalkDropoff and task.targetChest == some(Dropoff)
+  doAssert task.upkeepSortDest == some(Misc) and task.upkeepSortCount == 62
+
 block upkeepBakesAndClearsCarriedBacklog:
   var
     view = backlog()

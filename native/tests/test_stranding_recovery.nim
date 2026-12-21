@@ -239,6 +239,17 @@ me.x, me.y, me.z, me.onGround = -3.0, 71.0, 6.0, true
 tick = tick + 200
 update()
 assert(memory.get("stranding") == nil and memory.get("assistance_alert") == nil, "#129/#133 verified safe escape must clear all stranding state")
+
+-- The cave under the workshop remains underground even near a structure at Y67.
+me.x, me.y, me.z, me.nearStructure = -10.3, 67, 4.17, true
+memory.set("idle", { enabled = true, home = { x = 0, y = 71, z = 10 } })
+blocks.name = function(dx, dy, dz) return dy == 2 and "stone" or "air" end
+_TEST_CLEAR()
+tick = tick + 200
+on_query(5, { canSleepNow = true, timeOfDay = 12000, health = 20, food = 20 })
+assert(#_TEST_RECORDED == 0, "under-yard cave must not trigger a dusk lighting or shelter trip")
+update()
+assertLastCall("escape_underground")
 pilotGoal = nil
 """
 

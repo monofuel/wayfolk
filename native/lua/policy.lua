@@ -2721,7 +2721,10 @@ function on_query(id, reply)
   end
   if type(reply.timeOfDay) == "number" then lastTimeOfDay = reply.timeOfDay end
   -- Let surveyed recovery finish before choosing a shelter or lighting route.
-  if idle and not me.nonOverworld and getStranding().active then return end
+  if idle and not me.nonOverworld then
+    local home = getIdleCfg().home
+    if getStranding().active or (home and isUnderground(home)) then return end
+  end
   if idle and not me.nonOverworld and memory.get("base_intrusion_pending") then
     memory.set("base_intrusion_pending", nil)
     idleTaskActive = true
