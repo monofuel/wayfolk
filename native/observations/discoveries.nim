@@ -399,3 +399,199 @@ proc planTourStops*(landmarks, discoveries: JsonNode, query: string,
     result.add pool[bestIdx]
     cx = float64(pool[bestIdx]{"x"}.getInt)
     cz = float64(pool[bestIdx]{"z"}.getInt)
+
+proc formatWelcomeCatchup*(playerName: string, landmarks, discoveries: JsonNode): string =
+  ## Compose a concise, privacy-safe VR welcome-back greeting highlighting the newest build and/or discovery.
+  ## Returns empty string when there is nothing real in the journal to share yet.
+  let who = if playerName.strip().len > 0: playerName.strip() else: "friend"
+
+  var
+    bestBuildKind = ""
+    bestBuildBlocks = 0
+    bestBuildIsAscii = false
+  if landmarks != nil and landmarks.kind == JArray:
+    for lm in landmarks:
+      if lm.kind != JObject: continue
+      let cleanKind = sanitizeJournalKind(lm{"kind"}.getStr)
+      if cleanKind.len == 0: continue
+      let isAscii = cleanKind.startsWith("ascii:")
+      if isAscii or not bestBuildIsAscii:
+        bestBuildKind = cleanKind
+        bestBuildBlocks = max(0, lm{"blocksPlaced"}.getInt(0))
+        bestBuildIsAscii = isAscii
+
+  var bestDiscLabel = ""
+  if discoveries != nil and discoveries.kind == JArray:
+    for i in countdown(discoveries.len - 1, 0):
+      let d = discoveries[i]
+      if d.kind != JObject: continue
+      let dk = sanitizeJournalKind(d{"kind"}.getStr)
+      if dk.len == 0: continue
+      let lbl = d{"label"}.getStr(friendlyDesignName(dk)).strip()
+      if lbl.len > 0:
+        bestDiscLabel = lbl
+        break
+
+  if bestBuildKind.len == 0 and bestDiscLabel.len == 0:
+    return ""
+
+  if bestBuildKind.len > 0:
+    let
+      title = friendlyDesignName(bestBuildKind)
+      verb = if bestBuildIsAscii: "designed and built" else: "built"
+      buildDesc = if bestBuildBlocks > 0: &"a {bestBuildBlocks}-block {title}" else: &"a {title}"
+    if bestDiscLabel.len > 0:
+      return &"Welcome back, {who}! While you were away I {verb} {buildDesc} and spotted a {bestDiscLabel} — say 'give me a tour' whenever you want to check them out!"
+    return &"Welcome back, {who}! While you were away I {verb} {buildDesc} — say 'give me a tour' if you want to see it!"
+
+  &"Welcome back, {who}! While you were away I scouted a {bestDiscLabel} nearby — say 'give me a tour' or let's go explore!"
+
+proc evaluateVrWelcome*(botX, botZ: float64, players: seq[PlayerInfo], safeToGreet: bool,
+    tick: int64, state: var JsonNode, landmarks, discoveries: JsonNode): tuple[greeting: string, persistDirty: bool] =
+  ## Track player presence/absence and emit at most one cooldown-gated, combat-safe welcome catch-up.
+  if state == nil or state.kind != JObject:
+    state = newJObject()
+  if not state.hasKey("lastSeen") or state["lastSeen"].kind != JObject:
+    state["lastSeen"] = newJObject()
+  if not state.hasKey("present") or state["present"].kind != JObject:
+    state["present"] = newJObject()
+
+  if players.len == 0:
+    state["sawEmpty"] = %true
+    state["present"] = newJObject()
+    return ("", false)
+
+  let
+    wasPresent = state["present"]
+    sawEmpty = state{"sawEmpty"}.getBool(false)
+    lastGreet = if state.hasKey("lastGreetTick"): some(state["lastGreetTick"].getBiggestInt) else: none(int64)
+  var
+    nowPresent = newJObject()
+    greeting = ""
+    dirty = false
+
+  for p in players:
+    let pname = p.name.strip()
+    if pname.len == 0: continue
+    let
+      dx = p.x - botX
+      dz = p.z - botZ
+    if dx * dx + dz * dz > 32.0 * 32.0: continue
+    nowPresent[pname] = %true
+    let alreadyHere = wasPresent.hasKey(pname) and wasPresent[pname].getBool(false)
+    let hasPrev = state["lastSeen"].hasKey(pname)
+    let prevSeen = if hasPrev: state["lastSeen"][pname].getBiggestInt else: -1'i64
+    if not alreadyHere and greeting.len == 0:
+      let wasAway = (hasPrev and (tick < prevSeen or tick - prevSeen >= 600)) or (not hasPrev and sawEmpty)
+      let cooldownOk = lastGreet.isNone or tick < lastGreet.get() or tick - lastGreet.get() >= 6000
+      if wasAway and cooldownOk and safeToGreet:
+        let msg = formatWelcomeCatchup(pname, landmarks, discoveries)
+        if msg.len > 0:
+          greeting = msg
+          state["lastGreetTick"] = %tick
+          dirty = true
+    if (not hasPrev) or tick < prevSeen or tick - prevSeen >= 100:
+      state["lastSeen"][pname] = %tick
+      dirty = true
+
+  state["present"] = nowPresent
+  (greeting, dirty)
+
+proc isSightKeySeen(seenKeys: JsonNode, key: string): bool =
+  if seenKeys == nil:
+    return false
+  case seenKeys.kind
+  of JObject:
+    seenKeys.hasKey(key) and seenKeys[key].kind == JBool and seenKeys[key].getBool
+  of JArray:
+    for item in seenKeys:
+      if item.kind == JString and item.getStr == key:
+        return true
+    false
+  else:
+    false
+
+proc findNearbySightseeing*(botX, botY, botZ: float64, landmarks, discoveries: JsonNode,
+    seenKeys: JsonNode = nil, radius = 14.0): Option[JsonNode] =
+  ## Find the nearest unmentioned built landmark or scenic discovery within `radius` for proud co-op commentary.
+  let maxDist2 = max(4.0, radius) * max(4.0, radius)
+  var
+    bestDist2 = maxDist2 + 1.0
+    bestNode: JsonNode = nil
+
+  if landmarks != nil and landmarks.kind == JArray:
+    for lm in landmarks:
+      if lm.kind != JObject or not lm.hasKey("x") or not lm.hasKey("y") or not lm.hasKey("z"):
+        continue
+      let cleanKind = sanitizeJournalKind(lm{"kind"}.getStr)
+      if cleanKind.len == 0: continue
+      let
+        lx = lm{"x"}.getInt
+        ly = lm{"y"}.getInt
+        lz = lm{"z"}.getInt
+      if abs(float64(ly) - botY) > 8.0: continue
+      let
+        dx = float64(lx) + 0.5 - botX
+        dz = float64(lz) + 0.5 - botZ
+        d2 = dx * dx + dz * dz
+      if d2 > maxDist2: continue
+      let key = &"{cleanKind}@{lx},{ly},{lz}"
+      if isSightKeySeen(seenKeys, key): continue
+      # Slight preference for original ascii:* builds over generic landmarks at similar distance.
+      let score = if cleanKind.startsWith("ascii:"): d2 * 0.7 else: d2
+      if score < bestDist2:
+        bestDist2 = score
+        let
+          title = friendlyDesignName(cleanKind)
+          blocks = max(0, lm{"blocksPlaced"}.getInt(0))
+          commentary =
+            if cleanKind.startsWith("ascii:"):
+              if blocks > 0: &"We're right by the {blocks}-block {title} I designed and built in survival!"
+              else: &"We're right by the {title} I designed and built in survival!"
+            else:
+              &"Passing our {title} right over here!"
+        bestNode = %*{
+          "key": key,
+          "name": title,
+          "kind": cleanKind,
+          "x": lx, "y": ly, "z": lz,
+          "isDiscovery": false,
+          "commentary": commentary
+        }
+
+  if bestNode != nil:
+    return some(bestNode)
+
+  if discoveries != nil and discoveries.kind == JArray:
+    for d in discoveries:
+      if d.kind != JObject or not d.hasKey("x") or not d.hasKey("y") or not d.hasKey("z"):
+        continue
+      let cleanKind = sanitizeJournalKind(d{"kind"}.getStr)
+      if cleanKind.len == 0: continue
+      let
+        dxPos = d{"x"}.getInt
+        dyPos = d{"y"}.getInt
+        dzPos = d{"z"}.getInt
+      if abs(float64(dyPos) - botY) > 8.0: continue
+      let
+        dx = float64(dxPos) + 0.5 - botX
+        dz = float64(dzPos) + 0.5 - botZ
+        d2 = dx * dx + dz * dz
+      if d2 > maxDist2: continue
+      let key = &"{cleanKind}@{dxPos},{dyPos},{dzPos}"
+      if isSightKeySeen(seenKeys, key): continue
+      if d2 < bestDist2:
+        bestDist2 = d2
+        let
+          label = d{"label"}.getStr(friendlyDesignName(cleanKind)).strip()
+          summary = d{"summary"}.getStr("a cool spot I found earlier").strip()
+        bestNode = %*{
+          "key": key,
+          "name": label,
+          "kind": cleanKind,
+          "x": dxPos, "y": dyPos, "z": dzPos,
+          "isDiscovery": true,
+          "commentary": &"There's the {label} I scouted earlier — {summary}."
+        }
+
+  if bestNode != nil: some(bestNode) else: none(JsonNode)

@@ -144,6 +144,61 @@ block originalBuildLandmarkRecording:
   doAssert "42-block copper well shrine" in tour[0]{"blurb"}.getStr
   doAssert "Private Secret" notin $tour
 
+block vrWelcomeCatchupAndSightseeing:
+  # Empty journal stays silent instead of generic filler.
+  doAssert formatWelcomeCatchup("Monofuel", newJArray(), newJArray()) == ""
+
+  let built = %*[
+    {"name": "Secret Player Box", "kind": "ascii:copper_well_shrine", "x": 10, "y": 64, "z": 20, "blocksPlaced": 34}
+  ]
+  let disc = %*[
+    {"kind": "waterfront", "label": "scenic waterfront", "x": 32, "y": 63, "z": -22,
+      "summary": "open water shoreline great for a dock, bridge, or fishing spot"}
+  ]
+  let welcomeBoth = formatWelcomeCatchup("Monofuel", built, disc)
+  doAssert "Welcome back, Monofuel!" in welcomeBoth
+  doAssert "34-block copper well shrine" in welcomeBoth
+  doAssert "scenic waterfront" in welcomeBoth
+  doAssert "give me a tour" in welcomeBoth
+  doAssert "Secret Player Box" notin welcomeBoth
+
+  let welcomeDiscOnly = formatWelcomeCatchup("Monofuel", newJArray(), disc)
+  doAssert "scenic waterfront" in welcomeDiscOnly and "Welcome back, Monofuel!" in welcomeDiscOnly
+
+  # Nim evaluateVrWelcome enforces empty-world/absence detection, combat guard, and 6000-tick reconnect cooldown.
+  var wState = newJObject()
+  let monofuel = @[PlayerInfo(id: 1, name: "Monofuel", x: 4.0, y: 64.0, z: 4.0)]
+  # Initially empty world sets sawEmpty=true without dirtying disk.
+  let r0 = evaluateVrWelcome(0.0, 0.0, @[], true, 1000, wState, built, disc)
+  doAssert r0.greeting == "" and not r0.persistDirty
+  # Player joins during combat (safeToGreet=false) -> must NOT interrupt combat!
+  let rCombat = evaluateVrWelcome(0.0, 0.0, monofuel, false, 1010, wState, built, disc)
+  doAssert rCombat.greeting == ""
+  # Player leaves and returns later (>=600 ticks) when safe -> greets ONCE!
+  discard evaluateVrWelcome(0.0, 0.0, @[], true, 1100, wState, built, disc)
+  let rWelcome = evaluateVrWelcome(0.0, 0.0, monofuel, true, 1800, wState, built, disc)
+  doAssert "Welcome back, Monofuel!" in rWelcome.greeting and rWelcome.persistDirty
+  # Reconnect inside 6000-tick cooldown must NOT spam greeting!
+  discard evaluateVrWelcome(0.0, 0.0, @[], true, 2000, wState, built, disc)
+  let rCooldown = evaluateVrWelcome(0.0, 0.0, monofuel, true, 3000, wState, built, disc)
+  doAssert rCooldown.greeting == ""
+  # Reconnect after >=6000 ticks + >=600 ticks away greets again cleanly!
+  discard evaluateVrWelcome(0.0, 0.0, @[], true, 7500, wState, built, disc)
+  let rAgain = evaluateVrWelcome(0.0, 0.0, monofuel, true, 8200, wState, built, disc)
+  doAssert "Welcome back, Monofuel!" in rAgain.greeting
+
+  # Nearby sightseeing surfaces proud privacy-safe commentary and respects seenKeys dedup.
+  let nearShrine = findNearbySightseeing(14.0, 64.0, 22.0, built, disc, newJObject(), 12.0)
+  doAssert nearShrine.isSome
+  doAssert nearShrine.get(){"name"}.getStr == "copper well shrine"
+  doAssert "34-block copper well shrine" in nearShrine.get(){"commentary"}.getStr
+  doAssert "Secret Player Box" notin $nearShrine.get()
+  var seen = %*{nearShrine.get(){"key"}.getStr: true}
+  doAssert findNearbySightseeing(14.0, 64.0, 22.0, built, disc, seen, 12.0).isNone
+  let nearWater = findNearbySightseeing(30.0, 64.0, -20.0, built, disc, seen, 12.0)
+  doAssert nearWater.isSome and nearWater.get(){"isDiscovery"}.getBool
+  doAssert "scenic waterfront" in nearWater.get(){"commentary"}.getStr
+
 block luaPolicyTourPacingCombatAndNoHomeYank:
   let policySrc = readFile("native/lua/policy.lua")
   let L = newstate()
@@ -225,6 +280,27 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
       return entry
     end
     _discRecorded = 0
+    _welcomeEnabled = false
+    _welcomeGreeted = false
+    pollVrWelcome = function(safe)
+      if _welcomeEnabled and safe and not _welcomeGreeted then
+        _welcomeGreeted = true
+        return "Welcome back, Monofuel! While you were away I designed and built a 34-block copper well shrine — say 'give me a tour' if you want to see it!"
+      end
+      return ""
+    end
+    nearbySightseeing = function(seen, radius)
+      local key = "ascii:copper_well_shrine@10,64,20"
+      if type(seen) == "table" and seen[key] then return nil end
+      if math.abs((me.x or 0) - 10) <= (radius or 12) and math.abs((me.z or 0) - 20) <= (radius or 12) then
+        return {
+          key = key, name = "copper well shrine", kind = "ascii:copper_well_shrine",
+          x = 10, y = 64, z = 20, isDiscovery = false,
+          commentary = "We're right by the 34-block copper well shrine I designed and built in survival!"
+        }
+      end
+      return nil
+    end
     recordDiscovery = function()
       _discRecorded = _discRecorded + 1
       return { kind = "waterfront", label = "scenic waterfront", x = 32, y = 63, z = -22 }
@@ -431,6 +507,40 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     dispatchIdleChoice("trade_villager", { name = "torch", count = 9 })
     assert(#_tradeCalls == 1 and _tradeCalls[1].item == "torch" and _tradeCalls[1].count == 4,
       "idle trade_villager must dispatch cleanly with bounded count")
+
+    -- 7. Proactive VR welcome catch-up Lua glue: respects combat guard and speaks returned greeting!
+    _welcomeEnabled = true
+    memory.set("village", nil)
+    memory.set("idle", { enabled = false, home = { x = 0, y = 64, z = 0 } })
+    me.x, me.y, me.z, me.health = 0, 64, 0, 20
+    _curTask = { active = false, kind = "tkNone" }
+    local preWelcomeCount = #_said
+    -- Active threat -> safeGreet=false -> must NOT interrupt combat!
+    me.threatPresent, me.threatDist = true, 6.0
+    tick = 6020
+    update()
+    assert(#_said == preWelcomeCount, "welcome catch-up must NOT interrupt active threat/combat")
+    -- Threat clears -> safeGreet=true -> speaks greeting once!
+    me.threatPresent, me.threatDist = false, 99
+    tick = 6800
+    update()
+    assert(#_said == preWelcomeCount + 1 and _said[#_said]:find("Welcome back, Monofuel!", 1, true),
+      "safe tick must speak welcome catch-up returned by pollVrWelcome")
+    tick = 7000
+    update()
+    assert(#_said == preWelcomeCount + 1, "subsequent ticks must not repeat greeting")
+
+    -- 8. Landmark-aware sightseeing commentary during co-op tkParty walk: speaks ONCE when passing build, never spams!
+    _curTask = { active = true, kind = "tkParty", status = "in Monofuel's party (buddy/explore)" }
+    me.x, me.y, me.z = 12, 64, 21
+    local preSightCount = #_said
+    tick = 8200
+    update()
+    assert(#_said == preSightCount + 1 and _said[#_said]:find("34-block copper well shrine", 1, true),
+      "co-op walk near recorded build must surface proud sightseeing commentary")
+    tick = 8500
+    update()
+    assert(#_said == preSightCount + 1, "already-commented landmark must NOT repeat during same co-op walk")
   """
   let checkErr = L.load(policySrc & "\n" & checks, "policy_discoveries_checks")
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

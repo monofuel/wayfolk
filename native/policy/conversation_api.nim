@@ -417,6 +417,34 @@ proc luaPlanTourStops(L: PState): cint {.cdecl.} =
   L.pushJson(stops)
   1
 
+proc luaPollVrWelcome(L: PState): cint {.cdecl.} =
+  ## pollVrWelcome(safeToGreet) -> bounded, cooldown-gated welcome catch-up when a player returns.
+  let safe = L.gettop() >= 1 and L.toBool(1)
+  var state = cur.memory{"vr_welcome"}
+  let hadState = state != nil and state.kind == JObject
+  let (msg, dirty) = evaluateVrWelcome(cur.lastView.x, cur.lastView.z, cur.lastView.players, safe,
+    tickNow, state, cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"})
+  if not hadState or dirty:
+    cur.memory["vr_welcome"] = state
+  if dirty:
+    cur.memoryDirty = true
+  L.pushstring(msg)
+  1
+
+proc luaNearbySightseeing(L: PState): cint {.cdecl.} =
+  ## nearbySightseeing([seenTable], [radius]) -> nearest unmentioned landmark/discovery for sightseeing commentary.
+  var seen: JsonNode = nil
+  if L.gettop() >= 1 and L.kind(1) == TTABLE:
+    seen = L.toJson(1)
+  let radius = if L.gettop() >= 2 and L.kind(2) == TNUMBER: clamp(L.toNumber(2), 4.0, 24.0) else: 14.0
+  let found = findNearbySightseeing(cur.lastView.x, cur.lastView.y, cur.lastView.z,
+    cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}, seen, radius)
+  if found.isSome:
+    L.pushJson(found.get())
+  else:
+    L.pushnil()
+  1
+
 proc registerConversation*(L: PState) =
   ## Register companion and Autopilot conversation callbacks.
   L.register("say", luaSay)
@@ -433,6 +461,8 @@ proc registerConversation*(L: PState) =
   L.register("recordDiscovery", luaRecordDiscovery)
   L.register("journalRecap", luaJournalRecap)
   L.register("planTourStops", luaPlanTourStops)
+  L.register("pollVrWelcome", luaPollVrWelcome)
+  L.register("nearbySightseeing", luaNearbySightseeing)
 
 proc addressWord(word:string):string =
   ## Normalize one address word without changing the underlying chat text.

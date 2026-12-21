@@ -378,6 +378,8 @@ local function splitSignLines(raw)
   return out
 end
 
+local vrSocial = { lastSightTick = -999, sightSeen = {} }
+
 local function tourSpeak(recipient, text)
   if recipient and recipient ~= "" then
     local name = me.displayName or me.name
@@ -389,6 +391,17 @@ local function tourSpeak(recipient, text)
   else
     say(text)
   end
+end
+
+local function maybeCommentNearbySight(curKind, rec, skipStop)
+  if type(nearbySightseeing) ~= "function" or tick - vrSocial.lastSightTick < 160 then return end
+  if curKind == "tkCombat" or nearbyThreat() or me.inLava or me.inFire then return end
+  local spot = nearbySightseeing(vrSocial.sightSeen, 12.0)
+  if type(spot) ~= "table" or not spot.key or type(spot.commentary) ~= "string" or spot.commentary == "" then return end
+  if skipStop and skipStop.x == spot.x and skipStop.y == spot.y and skipStop.z == spot.z then return end
+  vrSocial.sightSeen[spot.key] = true
+  vrSocial.lastSightTick = tick
+  if rec ~= nil then tourSpeak(rec, spot.commentary) else say(spot.commentary) end
 end
 
 local function startGuidedTour(guestName, recipient, query)
@@ -479,6 +492,9 @@ local function stepGuidedTour()
     local dz = (me.z or 0) - tz
     local dist = math.sqrt(dx * dx + dz * dz)
     if guest and dist > 6.0 then
+      maybeCommentNearbySight(curKind, rec, stop)
+    end
+    if guest and dist > 6.0 then
       local gdx = (guest.x or 0) - (me.x or 0)
       local gdz = (guest.z or 0) - (me.z or 0)
       if gdx * gdx + gdz * gdz > 16.0 * 16.0 then
@@ -557,6 +573,9 @@ local function stepGuidedTour()
           end
         end
         tourSpeak(rec, stop.name .. ": " .. stop.blurb .. plaqueNote)
+        if stop.kind and stop.x and stop.y and stop.z then
+          vrSocial.sightSeen[string.format("%s@%d,%d,%d", tostring(stop.kind), stop.x, stop.y, stop.z)] = true
+        end
         tourState.phase = "admire"
         tourState.phaseTick = tick
       elseif tick - tourState.phaseTick >= 900 then
@@ -4365,12 +4384,21 @@ function update()
 
   local curTask = bot.task()
   local active = curTask and curTask.active and curTask.kind ~= "tkNone"
+  if (tick % 20 == 0) and type(pollVrWelcome) == "function" then
+    local safeGreet = (not (active and curTask.kind == "tkCombat")) and (not nearbyThreat())
+      and (not me.inLava) and (not me.inFire) and ((me.health or 20) >= 12)
+      and (not (tourState and tourState.active)) and (tick - (idleLastHumanChatTick or -999) >= 200)
+    local msg = pollVrWelcome(safeGreet)
+    if type(msg) == "string" and msg ~= "" then say(msg) end
+  end
   if active then
     -- Throttled party creeper callout so co-op players get an audible heads-up without chat spam.
     if curTask.kind == "tkParty" and type(curTask.status) == "string"
         and curTask.status:find("WARNING: creeper", 1, true) and (tick - partyWarnTick >= 200) then
       partyWarnTick = tick
       say("Heads up—creeper close by, keeping it off you!")
+    elseif curTask.kind == "tkParty" then
+      maybeCommentNearbySight(curTask.kind, nil, nil)
     end
     -- Priority spilled-loot salvage: interrupt routine chores promptly if valuable chest drops are on the ground.
     local k = curTask.kind
