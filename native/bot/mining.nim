@@ -6,7 +6,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_execution, mine_light, mine_routes, mine_shaft, nav, storage_sites, types]
+  ./[mine_cargo, mine_execution, mine_light, mine_routes, mine_shaft, nav, storage_sites, types]
 
 export mine_routes.transitionToSurfaceReturn
 export mine_execution.stepMiningResource
@@ -102,6 +102,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     return
 
   case task.minePhase
+  of mnFindCargoRoom, mnWalkToStow, mnStowCargo:
+    task.stowCargoReply(view,kind,reply)
   of mnCheckChests:
     task.withdrawQueue.setLen(0)
     task.craftQueue.setLen(0)

@@ -22,4 +22,11 @@ type
     mnFindMineSign, mnReadMineSign,
     mnPickShaft, mnWalkShaft, mnShaftCheck, mnShaftBridge, mnShaftDig,
     mnShaftStep, mnShaftDropJunk, mnBranchScan, mnReturnSurface,
-    mnFindChestOut, mnWalkChestOut, mnDepositOut
+    mnFindChestOut, mnWalkChestOut, mnDepositOut,
+    mnFindCargoRoom, mnWalkToStow, mnStowCargo
+  MineCargo* = object
+    item*: string
+    slot*, count*: int
+    tried*: set[0..35]
+    resume*: MinePhase
+    retain*: bool

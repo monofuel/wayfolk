@@ -2,7 +2,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[mine_light, mine_routes, nav, storage_sites, types]
+  ./[mine_cargo, mine_light, mine_routes, nav, storage_sites, types]
 
 proc miningOutput*(task: BotTask, view: ActorView): tuple[item:string,count:int] =
   ## Preserve the kit and pre-existing stock when delivering the requested ore.
@@ -116,6 +116,7 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       &"Couldn't find enough {task.mineDropItem} before stopping."
     return
   if task.waitingQueryId != 0: return
+  if task.prepareMineCargo(view): return
   # Tool callers can still request "surface" directly, bypassing the idle
   # policy. Missing home must never enable blind ascent.
   if task.mineDropItem == "surface":
@@ -151,6 +152,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
   if task.needsLight(view, input, outQuery, itemIds): return
 
   case task.minePhase
+  of mnFindCargoRoom, mnWalkToStow, mnStowCargo:
+    task.stepMineCargo(view,input,outQuery)
   of mnCheckChests:
     outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
@@ -659,6 +662,9 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
   of mnFindChestOut:
     if task.mineGained == 0 and task.mineDropItem != "surface":
       task.blockedMine(&"Returned without {task.mineDropItem}. {task.status}" & task.depthSummary(view))
+      return
+    if task.mineCargo.retain:
+      task.finishMineDelivery(view)
       return
     outQuery = some(task.deliveryQuery())
 

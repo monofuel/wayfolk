@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[mine_routes, mining, nav, types, underground_escape],
+  bot/[mine_cargo, mine_routes, mining, nav, types, underground_escape],
   policy/[actors, mine_memory]
 
 let view = ActorView(tick: 10, x: 0.5, y: 71, z: 0.5, onGround: true)
@@ -182,6 +182,33 @@ block signedSoftmaxMarker:
   doAssert not verifyReturnStepWalkable(parseRegionMap(face & "-21,59,-326,cobblestone"),nextPos,fromPos).ok
   doAssert resolveMineTarget("cobblestone").blocks == @["stone"]
   doAssert resolveMineTarget("cobbled_deepslate").dropItem == "cobbled_deepslate"
+
+block fullQuarryPack:
+  var actor = view
+  for slot in 0..35:
+    let item = if slot == 0: "diamond_pickaxe" elif slot in 1..5: "wheat_seeds" else: "shears"
+    actor.inventory.add InvItem(slot:slot,item:item,count:(if item == "wheat_seeds": 64 else: 1))
+  var task: BotTask
+  task.startMiningResource(actor,"cobblestone",32)
+  doAssert actor.mineRoom("cobblestone").capacity == 0
+  doAssert task.prepareMineCargo(actor) and task.minePhase == mnFindCargoRoom
+  doAssert task.mineCargo.slot == 1 and task.mineCargo.item == "wheat_seeds"
+  # Transfer from the aisle uses the exact occupied plain stack, then rechecks the real pack.
+  task.targetChest = some((1,71,1))
+  task.minePhase = mnStowCargo
+  var input = neutralInput(0,0)
+  var query: Option[BotQueryReq]
+  task.stepMineCargo(actor,input,query)
+  let request = parseJson(query.get().payload)
+  doAssert request["direction"].getStr() == "deposit" and request["fromSlot"].getInt() == 1
+  doAssert request["requirePlain"].getBool()
+  let full = actor
+  for i in countdown(4,1): actor.inventory.delete(i)
+  task.handleMineReply(actor,"interact","""{"ok":true,"moved":64}""")
+  doAssert task.minePhase == mnCheckChests and actor.mineRoom("cobblestone").free == 4
+  task.minePhase = mnShaftCheck
+  task.mineWaypoints = @[(0,71,0),(1,70,0)]
+  doAssert task.prepareMineCargo(full) and task.minePhase == mnReturnSurface
 
 block signedFlatElbow:
   let at = ActorView(x: 12.5, y: 24, z: -325.5, onGround: true, health: 20)

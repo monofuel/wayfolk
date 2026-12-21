@@ -183,6 +183,7 @@ type
     mineDeepestGrounded*: bool
     mineDeposited*: int
     mineDepositChest*: Option[BlockPos]
+    mineCargo*: MineCargo
     farmPhase*: FarmPhase
     farmCropPos*: Option[BlockPos]
     farmSeedItem*: string

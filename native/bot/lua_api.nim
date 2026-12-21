@@ -298,11 +298,12 @@ proc luaBotSmelt(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotMineResource(L: PState): cint {.cdecl.} =
-  ## bot.mine_resource(item, [count]) -> safely mine exposed stone, coal, iron, or other natural blocks.
+  ## Safely mine natural blocks. An optional third true keeps the haul for building.
   let item = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: "cobblestone"
   let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 16
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startMiningResource(cur.task, cur.lastView, item, count, recip)
+  cur.task.mineCargo.retain = L.kind(3) == TBOOLEAN and L.toBool(3)
   L.pushbool(true)
   1
 

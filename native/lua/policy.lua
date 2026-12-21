@@ -1111,7 +1111,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       bot.mine_resource("coal", 16)
       started = true
     elseif want == "cobblestone" then
-      bot.mine_resource("cobblestone", math.max(8, math.min(32, tonumber(args.count) or 16)))
+      bot.mine_resource("cobblestone", math.max(8, math.min(32, tonumber(args.count) or 16)), true)
       started = true
     elseif want == "wood" or want == "logs" then
       if tick >= (cfg.failedUntil.harvest_trees or 0) and logs < 24 and planks < 48 then

@@ -36,6 +36,8 @@ proc prepareResumedTask*(task: var BotTask, elapsedTicks: int64) =
         task.minePhase = mnScan
       elif task.minePhase == mnShaftDig:
         task.minePhase = mnShaftCheck
+      elif task.minePhase == mnStowCargo:
+        task.minePhase = mnWalkToStow
 
   of tkBuild:
     task.pickupTicks = 0
