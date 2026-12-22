@@ -129,4 +129,36 @@ pv.x = 5.9
 stepCombat(pt, pv, pInput, pQuery)
 doAssert pt.finished and pt.message.contains("overhead roof"),
   "within 0.45 blocks of the roofed tile must duck under roof"
+
+# Phase 11: cave 2-block tunnel wall-off (#147) — overwhelmed underground while carrying
+# cobblestone must seal the tunnel with two vertical barrier blocks before disengaging.
+tickNow = 400
+var woView = ActorView(x: 0.5, y: 50.0, z: 0.5, health: 8, threatId: 41,
+  threatPresent: true, threatCount: 3, threatDist: 3, threatDx: 3.0, threatDz: 0.0,
+  inventory: @[InvItem(item: "cobblestone", count: 16, slot: 0)])
+woView.tick = tickNow
+var woTask = BotTask(kind: tkCombat, combatPhase: cbEngage, deadlineTick: tickNow + 600)
+var woInput = neutralInput(0'f32, 0'f32)
+var woQuery: Option[BotQueryReq] = none(BotQueryReq)
+stepCombat(woTask, woView, woInput, woQuery)
+doAssert woTask.combatPhase == cbWallOff, "overwhelmed underground with cobblestone must trigger wall-off"
+doAssert woQuery.isSome and woQuery.get().kind == "interact", "wall-off must issue a placeBlock query"
+doAssert woQuery.get().payload.contains("placeBlock"), "wall-off query must place a barrier block"
+stepCombat(woTask, woView, woInput, woQuery)
+doAssert woTask.combatPhase == cbRetreat, "after two barrier blocks the bot disengages behind the wall"
+doAssert woQuery.isSome and woQuery.get().payload.contains("placeBlock"),
+  "second barrier block must also be placed"
+
+# Phase 11b: creeper >= 7-block fuse-cancel (#147) — a swelling creeper must immediately
+# trigger the kite retreat (sprint away) instead of tanking the blast.
+tickNow = 450
+var crView = ActorView(x: 0.5, y: 70.0, z: 0.5, health: 20, threatId: 51,
+  threatPresent: true, threatCreeper: true, threatCreeperSwelling: true,
+  threatDist: 3, threatDx: 3.0, threatDz: 0.0)
+crView.tick = tickNow
+var crTask = BotTask(kind: tkCombat, combatPhase: cbEngage, deadlineTick: tickNow + 600)
+var crInput = neutralInput(0'f32, 0'f32)
+var crQuery: Option[BotQueryReq] = none(BotQueryReq)
+stepCombat(crTask, crView, crInput, crQuery)
+doAssert crTask.combatPhase == cbKiteCreeper, "swelling creeper must trigger fuse-cancel kite retreat"
 deinitLock(eventLock)

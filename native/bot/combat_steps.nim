@@ -2,7 +2,7 @@
 
 import
   std/[json, math, options, strformat],
-  ./[combat_common, nav, types]
+  ./[combat_common, combat_wall_off, nav, types]
 
 proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
@@ -83,6 +83,11 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     elif wepSlot >= 0 and view.selectedSlot != wepSlot:
       input.selectSlot = wepSlot.int8
+
+  # P1 cave wall-off reflex (#147): seal a confined tunnel when overwhelmed by a swarm.
+  if task.combatPhase notin [cbWallOff, cbRetreat] and wallOffTriggered(view, task):
+    task.combatPhase = cbWallOff
+    task.combatWallOffPlaced = 0
 
   case task.combatPhase
   of cbEquipArmor, cbPostEquipArmor:
@@ -423,6 +428,24 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.combatRetreatTicks >= 20:
       task.combatRetreatTicks = 0
       task.combatPhase = cbPoll
+
+  of cbWallOff:
+    # Seal the tunnel with up to two vertical barrier blocks between bot and swarm (#147).
+    let cell = wallOffCell(view, task)
+    if cell.isNone:
+      task.combatPhase = cbRetreat
+      task.combatWallOffPlaced = 0
+    else:
+      let (wx, by, wz) = cell.get()
+      let item = wallOffBarrierItem(view)
+      let py = by + task.combatWallOffPlaced  # bottom block first, then top
+      aimAt(view, wx.float64 + 0.5, py.float64 + 0.5, wz.float64 + 0.5, input)
+      let req = %*{"action": "placeBlock", "x": wx, "y": py, "z": wz, "item": item}
+      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+      inc task.combatWallOffPlaced
+      if task.combatWallOffPlaced >= 2:
+        task.combatPhase = cbRetreat  # wall built; disengage behind it
+        task.combatWallOffPlaced = 0
 
   of cbRetreat:
     inc task.combatRetreatTicks

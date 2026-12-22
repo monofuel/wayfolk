@@ -87,7 +87,7 @@ type
   CombatPhase* = enum
     cbEquipArmor, cbEquipShield, cbEquipTotem, cbDismount, cbThrowPearl, cbDrinkMilk, cbDrinkPotion, cbEatFood, cbPoll, cbRaiseShield, cbLowerShield,
     cbDeflect, cbEvadeCloud, cbBackoffCrystal, cbSnipeCrystal, cbFindShelter, cbWalkShelter, cbOpenShelterDoor, cbCloseShelterDoor,
-    cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor
+    cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor, cbWallOff
 
   SleepPhase* = enum
     slCheckSurvival, slFindBed, slWalkBed, slCheckDoor, slCloseDoor, slSleep, slWaitMorning

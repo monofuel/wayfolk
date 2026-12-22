@@ -357,6 +357,7 @@ type
     combatFood*: int
     combatEatPrefer*: string
     combatRetreatTicks*, combatDefeated*, combatHits*: int
+    combatWallOffPlaced*: int  # barrier blocks placed by the #147 cave wall-off reflex
     combatFireballId*: int
     combatFireballKind*: string
     combatFireballDist*: float64
