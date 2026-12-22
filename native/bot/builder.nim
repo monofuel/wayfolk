@@ -172,12 +172,22 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
   of bsPickSite:
     # A valid loaded tile entirely above a lake/valley returns "" (all air),
     # whereas unloaded chunks return "error: chunk unavailable".
+    let outerTile = task.siteTileIdx >= 4
     if kind != "region" or reply.startsWith("error:") or (reply.len > 0 and not readSite(reply, task.siteBlocks)):
-      task.stopBuild("Missing footprint survey.")
+      if outerTile and reply.startsWith("error:"):
+        # Unloaded outer chunk: skip this tile and keep surveying the ring.
+        inc task.siteTileIdx
+        if task.siteTileIdx >= 16:
+          pickFlatClearSite(task, view, searchRadius = 28, allowExpand = false)
+      else:
+        task.stopBuild("Missing footprint survey.")
       return
     inc task.siteTileIdx
-    if task.siteTileIdx >= 4:
-      pickFlatClearSite(task, view)
+    if task.siteTileIdx == 4:
+      pickFlatClearSite(task, view, searchRadius = 13,
+        allowExpand = task.buildingKind.startsWith("ascii:") or task.buildAdditive)
+    elif task.siteTileIdx >= 16:
+      pickFlatClearSite(task, view, searchRadius = 28, allowExpand = false)
 
   of bsRemodelScan:
     var surveyed: Table[BlockPos, string]
@@ -481,18 +491,10 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of bsPickSite:
     let (ax, ay, az) = anchorCoords(task, view)
-    # Query 4 tiles (each <= 15 per side, safely under Queries.MAX_REGION_SIDE = 16)
-    # to inspect the full 31x11x31 neighborhood around the player/anchor.
-    var x1, x2, z1, z2: int
-    case task.siteTileIdx
-    of 0:
-      x1 = ax - 15; x2 = ax; z1 = az - 15; z2 = az
-    of 1:
-      x1 = ax + 1; x2 = ax + 15; z1 = az - 15; z2 = az
-    of 2:
-      x1 = ax - 15; x2 = ax; z1 = az + 1; z2 = az + 15
-    else:
-      x1 = ax + 1; x2 = ax + 15; z1 = az + 1; z2 = az + 15
+    # Survey the full 61x61 neighborhood in 16 tiles of <= 16 per side
+    # (Queries.MAX_REGION_SIDE = 16): 4 inner tiles (-15..0 / 1..15), then a
+    # 12-tile outer ring out to +/-30 with zero gaps or overlaps.
+    let (x1, x2, z1, z2) = siteSurveyTileBox(ax, az, task.siteTileIdx)
     let top = ay + (if task.buildAdditive: max(6, task.blueprint.height + 3) else: 6)
     let box = &"{x1},{ay - 4},{z1},{x2},{top},{z2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))

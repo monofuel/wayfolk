@@ -135,16 +135,44 @@ iterator siteOrigins*(ax, az, width, depth: int, radius: int = 13): tuple[x,z:in
     for z in az-radius..az+radius-depth:
       yield (x,z)
 
-proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
+const SiteBands*: array[4, tuple[lo, hi: int]] = [(-30, -16), (-15, 0), (1, 15), (16, 30)]
+
+proc outerRingTiles(): seq[(int, int)] =
+  ## 12 (ix, iz) band pairs covering the outer survey ring, excluding the inner 4 tiles.
+  for ix in 0..3:
+    for iz in 0..3:
+      if ix in 1..2 and iz in 1..2: continue
+      result.add (ix, iz)
+
+proc siteSurveyTileBox*(ax, az, tileIdx: int): tuple[x1, x2, z1, z2: int] =
+  ## Bounds of one 2-tier survey tile: 4 inner tiles (-15..0 / 1..15), then a
+  ## 12-tile outer ring out to +/-30, each <= 16 per side with no gaps or overlaps.
+  if tileIdx < 4:
+    case tileIdx
+    of 0: return (ax - 15, ax, az - 15, az)
+    of 1: return (ax + 1, ax + 15, az - 15, az)
+    of 2: return (ax - 15, ax, az + 1, az + 15)
+    else: return (ax + 1, ax + 15, az + 1, az + 15)
+  let (ix, iz) = outerRingTiles()[tileIdx - 4]
+  (ax + SiteBands[ix].lo, ax + SiteBands[ix].hi,
+   az + SiteBands[iz].lo, az + SiteBands[iz].hi)
+
+proc isPathOrRailBlock*(name: string): bool =
+  ## Preflight parity with build_preflight.nim:46-48 — rails, paths, farmland,
+  ## slabs and stairs must stay clear, so auto-site never picks such a plot.
+  name in ["rail", "dirt_path", "farmland"] or name.endsWith("_rail") or
+    name.endsWith("_slab") or name.endsWith("_stairs")
+
+proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
+    allowExpand = false) =
   ## Score candidate footprints and facings around the anchor, avoiding trees/buildings/water
   ## and attaching the entrance to any nearby road (or facing the requesting player).
+  ## `allowExpand` keeps the build alive when no site fits inside `searchRadius`,
+  ## so the caller can continue surveying the outer ring tiles (#118/#132).
   let blocks = task.siteBlocks
   let anchor = anchorCoords(task, view)
   let (ax, ay, az) = anchor
   let baseBp = task.blueprint
-  # #132: ascii designs get a wider auto-site search (up to 36 blocks) so hilly
-  # coastal plots beyond the default 13-block survey are still found.
-  let searchRadius = if task.buildingKind.startsWith("ascii:") or baseBp.name.startsWith("ascii:"): 36 else: 13
 
   var bestScore = 1e18
   var bestOrigin = task.origin
@@ -217,7 +245,8 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
             if gy > ay:
               clearPenalty += gy - ay
             if isHazardFluid(blocks.getOrDefault((ox + dx, gy, oz + dz))) or
-                isCropOrFarmBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))):
+                isCropOrFarmBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))) or
+                isPathOrRailBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))):
               blocked = true
         if blocked: continue
 
@@ -244,6 +273,15 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
             if outerClearance < 4:
               continue
         let originY = maxGround + 1
+        # Preflight parity: the build floor itself must not carry rails, paths,
+        # farmland, slabs or stairs (build_preflight.nim:46-48).
+        for dx in 0 ..< w:
+          if blocked: break
+          for dz in 0 ..< d:
+            if isPathOrRailBlock(blocks.getOrDefault((ox + dx, originY, oz + dz))):
+              blocked = true
+              break
+        if blocked: continue
         let cx = ox.float64 + w.float64 * 0.5
         let cz = oz.float64 + d.float64 * 0.5
         let dPlayer = dist2(ax.float64, az.float64, cx, cz)
@@ -339,6 +377,10 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
     task.blueprint = rotateBlueprint(baseBp, bestFacing)
     task.roadConnector = bestRoadConn
   else:
+    if allowExpand:
+      # No site inside this survey radius; keep the build alive so the caller
+      # continues surveying the outer ring tiles (#118/#132).
+      return
     task.siteBlocks.clear()
     task.finished = true
     task.ok = false

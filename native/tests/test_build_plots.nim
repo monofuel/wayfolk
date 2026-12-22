@@ -85,3 +85,44 @@ block widenAsciiSiteSearchRadius:
     if abs(x) > 13 or abs(z) > 13: farInDefault = true
   doAssert defaultCount == 26 * 26
   doAssert not farInDefault
+
+block asciiOuterRingSiteExpansion:
+  # #118/#132: an ascii design keeps surveying when no flat plot fits the inner
+  # 13-block search, then picks the outer-ring plot at (20, 63, 20). The 5x5
+  # footprint plus its north apron is the only clear flat plot in the survey.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: Blueprint(width: 5, depth: 5, height: 1, cells: @[BlueprintCell(item: "oak_planks")]),
+    origin: (0, 64, 0), buildPhase: bsPickSite, siteTileIdx: 4)
+  for x in 20..24:
+    for z in 18..24:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  # The inner search (radius 13) cannot reach (20, 20); allowExpand keeps the build alive.
+  task.pickFlatClearSite(view, searchRadius = 13, allowExpand = true)
+  doAssert not task.finished
+  doAssert task.buildPhase == bsPickSite
+  doAssert task.siteTileIdx == 4
+  # After the outer ring tiles are surveyed, the final 28-block search finds the plot.
+  task.siteTileIdx = 16
+  task.pickFlatClearSite(view, searchRadius = 28, allowExpand = false)
+  doAssert not task.finished
+  doAssert task.buildPhase == bsCheckSiteReach
+  doAssert task.origin.x == 20 and task.origin.y == 64 and task.origin.z == 20
+
+block rejectDirtPathGroundInAutoSite:
+  # Preflight parity: a plot whose ground is dirt_path is rejected by
+  # pickFlatClearSite, while an identical grass_block plot is accepted.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  for ground in ["dirt_path", "grass_block"]:
+    var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+      blueprint: Blueprint(width: 1, depth: 1, height: 1, cells: @[BlueprintCell(item: "oak_planks")]),
+      origin: (0, 64, 0), buildPhase: bsPickSite)
+    for x in -3..3:
+      for z in -3..3:
+        task.siteBlocks[(x, 63, z)] = ground
+    task.pickFlatClearSite(view)
+    if ground == "dirt_path":
+      doAssert task.finished and not task.ok
+    else:
+      doAssert not task.finished
+      doAssert task.buildPhase == bsCheckSiteReach

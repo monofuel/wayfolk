@@ -4,7 +4,7 @@
 
 import
   std/[algorithm, json, options, strformat, strutils, tables],
-  ../bot/types
+  ../bot/[build_plots, types]
 
 const
   MaxPaletteItems = 14
@@ -295,13 +295,14 @@ proc isLocalClearSpace(name: string): bool =
     "dandelion", "poppy", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley", "pink_petals"]
 
 proc isRailOrPathOrSign(name: string): bool =
-  ## Explicitly deny minecart rails, paths, farmland, and signs in build plots (#135 friction).
+  ## Explicitly deny minecart rails, paths, farmland, signs, slabs and stairs in build plots (#135 friction).
   name == "rail" or name == "powered_rail" or name == "detector_rail" or
     name == "activator_rail" or name.endsWith("_rail") or
-    name == "dirt_path" or name == "farmland" or name.endsWith("_sign")
+    name == "dirt_path" or name == "farmland" or name.endsWith("_sign") or
+    name.endsWith("_slab") or name.endsWith("_stairs")
 
 proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string,
-    maxPlots = 3): seq[tuple[x, y, z, side: int]] =
+    maxPlots = 3, completedPlots: seq[BaseHull] = @[]): seq[tuple[x, y, z, side: int]] =
   ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for up to `maxPlots`
   ## non-overlapping flat, dry 5x5 or 3x3 build plots so the LLM can pass verified (x,y,z) directly.
   if maxPlots <= 0:
@@ -334,7 +335,8 @@ proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string
             let
               px = anchor.x + ox
               pz = anchor.z + oz
-              d = abs(px + half - anchor.x) + abs(pz + half - anchor.z) + 2 * abs(dy)
+            if overlapsBuilding((px, floorY, pz), side, side, completedPlots): continue
+            let d = abs(px + half - anchor.x) + abs(pz + half - anchor.z) + 2 * abs(dy)
             cands.add (d, side, px, floorY, pz)
   cands.sort(proc(a, b: tuple[dist, side, x, y, z: int]): int =
     result = cmp(b.side, a.side) # prefer 5x5 plots before 3x3
@@ -353,9 +355,10 @@ proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string
       if result.len >= maxPlots:
         break
 
-proc findLocalClearPlot*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string): Option[tuple[x, y, z, side: int]] =
+proc findLocalClearPlot*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string,
+    completedPlots: seq[BaseHull] = @[]): Option[tuple[x, y, z, side: int]] =
   ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for a flat, dry 5x5 or 3x3 build plot.
-  let plots = findLocalClearPlots(anchor, blockAt, maxPlots = 1)
+  let plots = findLocalClearPlots(anchor, blockAt, maxPlots = 1, completedPlots = completedPlots)
   if plots.len > 0:
     return some(plots[0])
   none(tuple[x, y, z, side: int])

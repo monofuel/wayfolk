@@ -7,7 +7,7 @@ import
   ../bot/types,
   ../observations/[adventure_stories, block_map, chat_location, discoveries, settlement_brief],
   ../folks as conversation,
-  ./[actors, game_view, logging, world_queries]
+  ./[actors, game_view, logging, mine_memory, world_queries]
 
 var publicRecipients*: Table[string, seq[string]]
 
@@ -348,7 +348,8 @@ proc luaSettlementBrief(L: PState): cint {.cdecl.} =
     landmarks = cur.memory{"built_landmarks"}
     discoveries = cur.memory{"world_discoveries"}
     clearPlots = if not cur.lastView.nonOverworld:
-      findLocalClearPlots(cur.botGridPos(), proc(pos: BlockPos): string = cur.localBlockAt(pos), maxPlots = 3)
+      findLocalClearPlots(cur.botGridPos(), proc(pos: BlockPos): string = cur.localBlockAt(pos),
+        maxPlots = 3, completedPlots = cur.settlementPlots())
     else: @[]
   var brief = formatSettlementBrief(cur.lastView.inventory, stock, landmarks, discoveries, clearPlots)
   let discRecap = formatJournalRecap(nil, discoveries, forIdle = true)
@@ -557,7 +558,8 @@ proc luaCoopBuildBrief(L: PState): cint {.cdecl.} =
       anchor
     else:
       botGrid
-  let clearPlot = findLocalClearPlot(scanCenter, proc(pos: BlockPos): string = cur.localBlockAt(pos))
+  let clearPlot = findLocalClearPlot(scanCenter, proc(pos: BlockPos): string = cur.localBlockAt(pos),
+    completedPlots = cur.settlementPlots())
   L.pushstring(formatCoopCreativeBuildBrief(theme, anchor, cur.lastView.inventory, stock,
     cur.memory{"built_landmarks"}, cur.memory{"world_discoveries"}, clearPlot))
   1
