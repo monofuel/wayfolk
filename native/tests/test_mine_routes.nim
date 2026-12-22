@@ -955,3 +955,13 @@ block mineRejectsLavaAdjacentOre:
   let deepView = ActorView(tick: 10, x: -20.5, y: 65.0, z: -30.5, onGround: true)
   task.handleMineReply(deepView, "region", "-20,63,-30,iron_ore;-20,64,-30,air;-20,62,-30,lava")
   doAssert (-20, 63, -30) in task.skippedTrees, "ore adjacent to lava must be rejected"
+
+block mineSkipsOreDirectlyOverhead:
+  # #146: an ore block directly above the bot's head (bx, by+2, bz) must be skipped,
+  # so gravel/sand/lava never drops straight onto the bot from a straight-up dig.
+  var task = BotTask(kind: tkMineResource, minePhase: mnInspect,
+    mineDropItem: "iron_ore", candidates: @[(-20, 66, -30)], candidateIdx: 0)
+  # floor(-19.5)=-20, floor(-29.5)=-30, floor(64)=64 -> head column block at y=66 is overHead.
+  let headView = ActorView(tick: 10, x: -19.5, y: 64.0, z: -29.5, onGround: true)
+  task.handleMineReply(headView, "region", "-20,66,-30,iron_ore;-20,65,-30,air")
+  doAssert (-20, 66, -30) in task.skippedTrees, "ore directly overhead must be skipped (never dig straight up)"

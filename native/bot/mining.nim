@@ -610,7 +610,10 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
           if abs(dx) + abs(dy) + abs(dz) == 1 and (isAirLike(b) or (miningObsidian and b == "water")):
             exposed = true
     let underFeet = target.x == floor(view.x).int and target.z == floor(view.z).int and target.y == floor(view.y).int - 1
-    if not safe or not exposed or underFeet or task.protectedDig(target, blocks.getOrDefault(target)):
+    # Never dig straight up into a block at/above head height in the bot's own column:
+    # gravel/sand/lava would drop straight onto the bot (#146).
+    let overHead = target.x == floor(view.x).int and target.z == floor(view.z).int and target.y >= floor(view.y).int + 2
+    if not safe or not exposed or underFeet or overHead or task.protectedDig(target, blocks.getOrDefault(target)):
       task.skippedTrees.add target
       inc task.candidateIdx
       if task.candidateIdx >= task.candidates.len:
