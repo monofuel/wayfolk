@@ -396,6 +396,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               logsCarried += take
               break
       var torchHave = view.countCarried("torch")
+      var queuedCoal = 0
+      var queuedSticks = 0
       if torchHave < 64:
         for c in chests:
           if torchHave >= 64: break
@@ -404,9 +406,39 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
             let take = min(64 - torchHave, avail)
             task.withdrawQueue.add (c.pos, "torch", take)
             torchHave += take
+      if torchHave < 8:
+        # #118: chests without torches still fuel crafting — pull coal/charcoal
+        # and sticks so the torch batch below actually triggers before descending.
+        let carriedCoal = view.countCarried("charcoal") + view.countCarried("coal")
+        let carriedSticks = view.countCarried("stick")
+        if carriedCoal < 1 or carriedSticks < 1:
+          var coalPull = if carriedCoal < 1: 2 else: 0
+          var stickPull = if carriedSticks < 1: 2 else: 0
+          for c in chests:
+            if coalPull <= 0 and stickPull <= 0: break
+            if coalPull > 0:
+              let coalAvail = c.items.getOrDefault("coal")
+              let charAvail = c.items.getOrDefault("charcoal")
+              if coalAvail > 0:
+                let take = min(coalPull, coalAvail)
+                task.withdrawQueue.add (c.pos, "coal", take)
+                coalPull -= take
+              elif charAvail > 0:
+                let take = min(coalPull, charAvail)
+                task.withdrawQueue.add (c.pos, "charcoal", take)
+                coalPull -= take
+            if stickPull > 0:
+              let avail = c.items.getOrDefault("stick")
+              if avail > 0:
+                let take = min(stickPull, avail)
+                task.withdrawQueue.add (c.pos, "stick", take)
+                stickPull -= take
+          queuedCoal = 2 - coalPull
+          queuedSticks = 2 - stickPull
       if torchHave < 64:
-        let coalAvail = view.countCarried("charcoal") + view.countCarried("coal")
-        let sticksAvail = view.countCarried("stick") + (if task.craftQueue.len > 0: 4 else: 0)
+        let coalAvail = view.countCarried("charcoal") + view.countCarried("coal") + queuedCoal
+        let sticksAvail = view.countCarried("stick") + queuedSticks +
+          (if task.craftQueue.len > 0: 4 else: 0)
         let batches = min((64 - torchHave) div 4, min(coalAvail, sticksAvail))
         if batches > 0:
           task.craftQueue.add ("torch", batches)

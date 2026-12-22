@@ -359,7 +359,9 @@ block grassAboveLitFarmPassage:
     q = none(BotQueryReq)
     t.stepFarming(actor,input,q)
     if actor.findCarriedHoe() < 0:
-      doAssert t.finished and not t.ok and "Need a hoe" in t.message and q.isNone
+      # #118: a missing hoe now starts a fetch/craft quest instead of failing.
+      doAssert q.get().kind == "craftIngredients" and t.farmPhase == fmCheckHoe
+      doAssert t.farmTriedHoe and not t.finished
       continue
     doAssert parseJson(q.get.payload) == %*{"action":"till","x":gap.x,"y":69,"z":gap.z}
     t.handleFarmReply(actor,"interact","""{"ok":true,"block":"farmland"}""")
@@ -428,3 +430,48 @@ block replantFailureSetsOkFalseAndSkipsFailedCell:
   mixed.farmPhase = fmAudit
   mixed.handleFarmReply(withSeeds, "region", mixedField)
   doAssert not mixed.finished and mixed.farmCropPos == some((-4, 70, -3)), mixed.message
+
+block autonomousHoeRestockFromChest:
+  # #118: a missing hoe triggers a chest fetch instead of failing replanting.
+  var
+    task = BotTask(kind: tkTendCrops, farmPhase: fmTillLevel,
+      farmCropPos: some((0, 64, 0)), deadlineTick: 100)
+    view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+    input: ActorInput
+    q: Option[BotQueryReq]
+  task.stepFarming(view, input, q)
+  doAssert q.get().kind == "craftIngredients" and task.farmPhase == fmCheckHoe
+  doAssert task.farmTriedHoe
+  task.handleFarmReply(view, "craftIngredients",
+    """{"ok":true,"chests":[{"x":2,"y":64,"z":0,"items":{"iron_hoe":1}}]}""")
+  doAssert task.farmPhase == fmWalkHoeChest and task.withdrawQueue.len == 1
+  doAssert task.withdrawQueue[0].item == "iron_hoe"
+  task.farmPhase = fmTakeHoe
+  q = none(BotQueryReq)
+  task.stepFarming(view, input, q)
+  doAssert q.get().kind == "interact"
+  task.handleFarmReply(view, "interact", """{"ok":true}""")
+  doAssert task.farmPhase == fmTillLevel and task.withdrawQueue.len == 0
+
+block autonomousHoeCraftedFromChestIngredients:
+  # #118: with cobblestone + sticks in a chest but no hoe, craft a stone_hoe.
+  var
+    task = BotTask(kind: tkTendCrops, farmPhase: fmTillLevel,
+      farmCropPos: some((0, 64, 0)), deadlineTick: 100)
+    view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+    input: ActorInput
+    q: Option[BotQueryReq]
+  task.stepFarming(view, input, q)
+  doAssert q.get().kind == "craftIngredients" and task.farmPhase == fmCheckHoe
+  task.handleFarmReply(view, "craftIngredients",
+    """{"ok":true,"chests":[{"x":2,"y":64,"z":0,"items":{"cobblestone":4,"stick":4}}]}""")
+  doAssert task.farmPhase == fmFindHoeTable
+  doAssert task.craftQueue.len == 1 and task.craftQueue[0].item == "stone_hoe"
+  task.handleFarmReply(view, "findBlocks", """{"rows":[{"x":1,"y":64,"z":0}]}""")
+  doAssert task.farmPhase == fmWalkHoeTable and task.tablePos == some((1, 64, 0))
+  task.farmPhase = fmCraftHoe
+  q = none(BotQueryReq)
+  task.stepFarming(view, input, q)
+  doAssert q.get().kind == "craft"
+  task.handleFarmReply(view, "craft", """{"ok":true,"crafted":1}""")
+  doAssert task.farmPhase == fmTillLevel and task.craftQueue.len == 0

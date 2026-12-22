@@ -4,7 +4,7 @@
 ## and schedules a periodic background check in SQLite.
 
 import
-  std/[json, math, options, strformat, tables, times],
+  std/[json, math, options, strformat, strutils, tables, times],
   ./[crop_storage, farm_bounds, farm_terrace, job_store, nav, storage_sites, types]
 
 const
@@ -109,6 +109,61 @@ proc planFarmDeposit(task: var BotTask, view: ActorView) =
     return
   task.targetChest = none(BlockPos)
   task.finishFarming(view, task.farmStoredCrops > 0)
+
+proc planHoeCraft*(task: var BotTask, view: ActorView, chests: seq[ChestInfo]): bool =
+  ## Queue chest pulls and stick/hoe crafting when ingredients exist; false otherwise.
+  var carriedCobble = view.countCarried("cobblestone")
+  var carriedSticks = view.countCarried("stick")
+  var carriedPlanks = 0
+  var plankItem = ""
+  for e in view.inventory:
+    if e.item.endsWith("_planks"):
+      carriedPlanks += e.count
+      if plankItem.len == 0: plankItem = e.item
+  var chestCobble = 0
+  var chestSticks = 0
+  var chestPlanks = 0
+  for c in chests:
+    chestCobble += c.items.getOrDefault("cobblestone")
+    chestSticks += c.items.getOrDefault("stick")
+    for k, v in c.items:
+      if k.endsWith("_planks") and v > 0:
+        chestPlanks += v
+        if plankItem.len == 0: plankItem = k
+  var head = ""
+  if carriedCobble + chestCobble >= 2: head = "stone_hoe"
+  elif carriedPlanks + chestPlanks >= 2: head = "wooden_hoe"
+  if head.len == 0: return false
+  # Ensure two sticks, crafting them from planks when short.
+  var stickBatches = 0
+  if carriedSticks + chestSticks < 2:
+    stickBatches = (2 - carriedSticks - chestSticks + 3) div 4
+    if carriedPlanks + chestPlanks < stickBatches * 2: return false
+  # Pull missing ingredients from nearby chests.
+  if head == "stone_hoe" and carriedCobble < 2:
+    var have = 2 - carriedCobble
+    for c in chests:
+      if have <= 0: break
+      let avail = c.items.getOrDefault("cobblestone")
+      if avail > 0:
+        let take = min(have, avail)
+        task.withdrawQueue.add (c.pos, "cobblestone", take)
+        have -= take
+  if stickBatches > 0:
+    if carriedSticks < 2:
+      let planksNeeded = stickBatches * 2
+      if carriedPlanks < planksNeeded and plankItem.len > 0:
+        var have = planksNeeded - carriedPlanks
+        for c in chests:
+          if have <= 0: break
+          let avail = c.items.getOrDefault(plankItem)
+          if avail > 0:
+            let take = min(have, avail)
+            task.withdrawQueue.add (c.pos, plankItem, take)
+            have -= take
+    task.craftQueue.add ("stick", stickBatches)
+  task.craftQueue.add (head, 1)
+  true
 
 proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for crop tending.
@@ -368,6 +423,89 @@ proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.skippedTrees.add p
     task.farmPhase = fmPlanDeposit
 
+  of fmCheckHoe:
+    # #118: survey nearby chests for a hoe, else craft one from ingredients.
+    task.withdrawQueue.setLen(0)
+    task.craftQueue.setLen(0)
+    var chests: seq[ChestInfo]
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc{"chests"}.kind == JArray:
+        for c in doc{"chests"}:
+          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          if dist3(view.x, view.y, view.z, p.x.float64, p.y.float64, p.z.float64) > 48.0: continue
+          var info = ChestInfo(pos: p)
+          if c{"items"} != nil and c{"items"}.kind == JObject:
+            for k, v in c{"items"}.pairs: info.items[k] = v.getInt()
+          chests.add info
+    except CatchableError:
+      discard
+    const hoeTiers = ["netherite_hoe", "diamond_hoe", "iron_hoe", "stone_hoe", "wooden_hoe"]
+    for tier in hoeTiers:
+      for c in chests:
+        if c.items.getOrDefault(tier) > 0:
+          task.withdrawQueue.add (c.pos, tier, 1)
+          task.farmPhase = fmWalkHoeChest
+          task.status = &"fetching a {tier} from a nearby chest"
+          return
+    if planHoeCraft(task, view, chests):
+      task.farmPhase = fmFindHoeTable
+      task.status = &"crafting a {task.craftQueue[^1].item} for the soil"
+    else:
+      task.farmPhase = fmTillLevel
+
+  of fmTakeHoe:
+    var ok = false
+    try:
+      let doc = parseJson(reply)
+      ok = doc{"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok and task.withdrawQueue.len > 0: task.withdrawQueue.delete(0)
+    elif not ok and task.withdrawQueue.len > 0: task.withdrawQueue.delete(0)
+    if task.withdrawQueue.len > 0:
+      let w = task.withdrawQueue[0]
+      task.nav = initNav(w.pos.x.float64 + 0.5, w.pos.y.float64, w.pos.z.float64 + 0.5, 3.0)
+      task.farmPhase = fmWalkHoeChest
+    else:
+      task.farmPhase = fmTillLevel
+
+  of fmFindHoeTable:
+    var bestPos: Option[BlockPos]
+    var bestDist = 1e18
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc{"rows"}.kind == JArray:
+        for row in doc{"rows"}:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
+          if d < bestDist:
+            bestDist = d
+            bestPos = some(p)
+    except CatchableError:
+      discard
+    if bestPos.isSome:
+      let tp = bestPos.get()
+      task.tablePos = some(tp)
+      task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
+      task.farmPhase = fmWalkHoeTable
+      task.status = &"walking to crafting table at {tp.x}, {tp.y}, {tp.z}"
+    else:
+      task.farmPhase = fmCraftHoe
+
+  of fmCraftHoe:
+    var ok = false
+    try:
+      let doc = parseJson(reply)
+      ok = doc{"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok and task.craftQueue.len > 0:
+      dec task.craftQueue[0].count
+      if task.craftQueue[0].count <= 0: task.craftQueue.delete(0)
+    if task.craftQueue.len == 0:
+      task.farmPhase = fmTillLevel
+
   else:
     discard
 
@@ -523,6 +661,15 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
   of fmTillLevel:
     let p = task.farmCropPos.get()
     if view.findCarriedHoe() < 0:
+      if not task.farmTriedHoe:
+        # #118: fetch or craft a hoe before giving up on replanting.
+        task.farmTriedHoe = true
+        task.withdrawQueue.setLen(0)
+        task.craftQueue.setLen(0)
+        task.farmPhase = fmCheckHoe
+        task.status = "looking for a hoe to till the soil"
+        outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
+        return
       task.finished = true
       task.ok = false
       task.message = &"Need a hoe to till the soil before replanting at {p}."
@@ -600,3 +747,76 @@ proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
       "item": "minecraft:" & task.targetItem, "count": task.farmDepositCount
     }
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of fmCheckHoe:
+    # #118: the hoe survey is issued from fmTillLevel; re-issue if no reply is pending.
+    if task.waitingQueryId == 0:
+      outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
+
+  of fmWalkHoeChest:
+    # #118: walk to the chest holding the hoe we queued, then withdraw it.
+    if task.withdrawQueue.len == 0:
+      task.farmPhase = fmTillLevel
+      return
+    let w = task.withdrawQueue[0]
+    if task.stepToChest(w.pos, view, input, outQuery):
+      task.farmPhase = fmTakeHoe
+    elif task.nav.failed:
+      task.withdrawQueue.delete(0)
+      if task.withdrawQueue.len > 0:
+        let nextW = task.withdrawQueue[0]
+        task.nav = initNav(nextW.pos.x.float64 + 0.5, nextW.pos.y.float64, nextW.pos.z.float64 + 0.5, 3.0)
+      else:
+        task.farmPhase = fmTillLevel
+
+  of fmTakeHoe:
+    if task.withdrawQueue.len == 0:
+      task.farmPhase = fmTillLevel
+      return
+    let w = task.withdrawQueue[0]
+    aimAt(view, w.pos.x.float64 + 0.5, w.pos.y.float64 + 0.5, w.pos.z.float64 + 0.5, input)
+    let req = %*{
+      "action": "transfer", "direction": "withdraw",
+      "x": w.pos.x, "y": w.pos.y, "z": w.pos.z,
+      "item": "minecraft:" & w.item, "count": w.count
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of fmFindHoeTable:
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 32))
+
+  of fmWalkHoeTable:
+    if task.tablePos.isNone:
+      task.farmPhase = fmCraftHoe
+      return
+    let tp = task.tablePos.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z,
+      tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery) or task.nav.failed:
+      task.farmPhase = fmCraftHoe
+
+  of fmCraftHoe:
+    if task.craftQueue.len == 0:
+      task.farmPhase = fmTillLevel
+      return
+    let item = task.craftQueue[0].item
+    var use = newJObject()
+    case item
+    of "stone_hoe":
+      use["minecraft:cobblestone"] = %2
+      use["minecraft:stick"] = %2
+    of "wooden_hoe", "stick":
+      var planks = ""
+      for e in view.inventory:
+        if e.item.endsWith("_planks"):
+          planks = e.item
+          break
+      if planks.len == 0:
+        planks = if task.woodPrefix.len > 0: task.woodPrefix & "_planks" else: "oak_planks"
+      use["minecraft:" & planks] = %2
+      if item == "wooden_hoe": use["minecraft:stick"] = %2
+    else:
+      discard
+    let recipe = "minecraft:" & item
+    outQuery = some(BotQueryReq(kind: "craft",
+      payload: $(%*{"recipe": recipe, "output": recipe, "use": use}), radius: 0))

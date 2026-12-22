@@ -227,6 +227,24 @@ block packedTools:
       """{"ok":true,"chests":[{"x":0,"y":71,"z":1,"items":{"iron_pickaxe":3,"stone_pickaxe":5}}]}""")
     doAssert not task.finished and task.withdrawQueue.len == 0
 
+block chestCoalSticksFuelTorchCraft:
+  # #118: with no carried torches and no chest torches, pull coal + sticks so
+  # the torch batch still triggers before descending underground.
+  var actor = ActorView(x: 0.5, y: 71, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "stone_pickaxe", count: 1)])
+  var task = BotTask(kind: tkMineResource, minePhase: mnCheckChests,
+    mineUnderground: true, mineMinTier: 0, mineDropItem: "cobblestone",
+    targetCount: 1, deadlineTick: 100)
+  task.handleMineReply(actor, "craftIngredients",
+    """{"ok":true,"chests":[{"x":1,"y":71,"z":0,"items":{"coal":3,"stick":5}}]}""")
+  var hasCoal = false
+  var hasStick = false
+  for w in task.withdrawQueue:
+    if w.item == "coal": hasCoal = true
+    if w.item == "stick": hasStick = true
+  doAssert hasCoal and hasStick
+  doAssert task.craftQueue.len == 1 and task.craftQueue[0].item == "torch"
+
 block signedSoftmaxMarker:
   # The current entrance marker is farther down than the legacy wall sign above this tread.
   let at = ActorView(x: -21.5, y: 58, z: -325.5, onGround: true, health: 20)

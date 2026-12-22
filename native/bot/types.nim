@@ -166,6 +166,7 @@ type
     farmBed*: Option[BlockPos]
     farmReserve*: Table[string,int]
     farmSilent*, farmChecking*: bool
+    farmTriedHoe*: bool
     farmRestored*: int
     priorWheat*: seq[BlockPos]
     # Enchanting
