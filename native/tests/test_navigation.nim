@@ -70,6 +70,19 @@ block unifiedActionDispatch:
     doAssert move.sneak != tread
     if tread: doAssert move.forward > 0 and not move.sprint
 
+  # #146: a sheer >3-block drop (cliff mask set) must crouch-walk: sneak on, sprint off,
+  # while a safe level step (no mask) keeps sneak off.
+  block ledgeGuardCrouchWalksBigDrop:
+    var
+      bigDropNav = initNav(4.5, 64.0, 0.5, 1.0)
+      bigDropIn = neutralInput(0, 0)
+      bigDropQ: Option[BotQueryReq]
+    bigDropNav.waypoints = @[PathPoint(x: 3.5, y: 64.0, z: 0.5)]
+    let bigDropView = ActorView(tick: 10, x: 0.5, y: 64.0, z: 0.5, onGround: true,
+      cliffDirMask: 1'u8 shl 6, overTread: true)
+    discard stepNav(bigDropView, bigDropNav, bigDropIn, bigDropQ)
+    doAssert bigDropIn.sneak and not bigDropIn.sprint, ">3-block drop must crouch-walk (sneak on, sprint off)"
+
   # A high farm destination still needs the intermediate two-block drop into the dry lane.
   for (complete,water) in [(false,false),(true,true),(true,false)]:
     var lowerLane = initNav(-27.5,70,-24.5,2.5)

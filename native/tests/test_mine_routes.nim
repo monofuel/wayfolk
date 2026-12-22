@@ -938,3 +938,20 @@ block undergroundEscapeAndReturnSafety:
   let droppedView = ActorView(x: -159.3, y: -8.0, z: 12.6, onGround: true)
   displaced.handleMineReply(droppedView, "region", "-160,-9,12,deepslate")
   doAssert displaced.minePhase == mnReturnSurface, "mid-mining displacement must abort mining and retreat"
+
+block mineSkipsOreDirectlyUnderFeet:
+  # #146: an ore block directly below the bot's feet must be skipped (never dig straight down).
+  var task = BotTask(kind: tkMineResource, minePhase: mnInspect,
+    mineDropItem: "iron_ore", candidates: @[(-20, 63, -30)], candidateIdx: 0)
+  # floor(-19.5)=-20, floor(-29.5)=-30, so the block under the feet is (-20, 63, -30).
+  let feetView = ActorView(tick: 10, x: -19.5, y: 64.0, z: -29.5, onGround: true)
+  task.handleMineReply(feetView, "region", "-20,63,-30,iron_ore;-20,64,-30,air")
+  doAssert (-20, 63, -30) in task.skippedTrees, "ore directly under feet must be skipped (never dig straight down)"
+
+block mineRejectsLavaAdjacentOre:
+  # #146: an ore block with lava adjacent must be rejected (deep lava check), not mined into.
+  var task = BotTask(kind: tkMineResource, minePhase: mnInspect,
+    mineDropItem: "iron_ore", candidates: @[(-20, 63, -30)], candidateIdx: 0)
+  let deepView = ActorView(tick: 10, x: -20.5, y: 65.0, z: -30.5, onGround: true)
+  task.handleMineReply(deepView, "region", "-20,63,-30,iron_ore;-20,64,-30,air;-20,62,-30,lava")
+  doAssert (-20, 63, -30) in task.skippedTrees, "ore adjacent to lava must be rejected"
