@@ -584,9 +584,9 @@ proc checkMiningReturnSupplies*(view: ActorView, minTier: int, requireBlocks: bo
   let fuel = view.countCarried("coal") + view.countCarried("charcoal")
   let sticks = view.countCarried("stick")
   if torches < 2 and not (fuel >= 1 and sticks >= 1):
-    return (false, "Insufficient torches or torch ingredients before descending.")
+    return (false, "Check base chests for torches or craft torches before mining.")
   if requireBlocks and view.countMiningRecoveryBlocks() < MiningRecoveryReserve:
-    return (false, "Need at least 4 recovery blocks before descending into a signed mine.")
+    return (false, "Check base chests for cobblestone or dirt recovery blocks before mining.")
   (true, "")
 
 proc verifyReturnStepWalkable*(blocks: Table[BlockPos, string], fromPos, prevPos: BlockPos): tuple[ok: bool, reason: string] =

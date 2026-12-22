@@ -68,3 +68,20 @@ block rejectBeforeTravelAndAtFinalPreflight:
         task.handleBuildReply(view, "region", "error: chunk unavailable")
       doAssert ("completed build" in task.message) == (x != -31)
       if x != -31: doAssert task.finished and not task.ok
+
+block widenAsciiSiteSearchRadius:
+  # #132: ascii designs search up to 36 blocks; the default survey stays at 13.
+  var wideCount = 0
+  var foundFarOrigin = false
+  for (x, z) in siteOrigins(0, 0, 1, 1, 36):
+    inc wideCount
+    if x == 30 and z == 30: foundFarOrigin = true
+  doAssert wideCount == 72 * 72
+  doAssert foundFarOrigin
+  var defaultCount = 0
+  var farInDefault = false
+  for (x, z) in siteOrigins(0, 0, 1, 1):
+    inc defaultCount
+    if abs(x) > 13 or abs(z) > 13: farInDefault = true
+  doAssert defaultCount == 26 * 26
+  doAssert not farInDefault

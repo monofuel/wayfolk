@@ -853,8 +853,10 @@ block undergroundEscapeAndReturnSafety:
       InvItem(item: "cobblestone", count: 16, slot: 2)
     ])
   doAssert not checkMiningReturnSupplies(noPickView, 1, true).ok
-  doAssert not checkMiningReturnSupplies(noTorchView, 1, true).ok
-  doAssert not checkMiningReturnSupplies(noScaffView, 1, true).ok
+  let torchFail = checkMiningReturnSupplies(noTorchView, 1, true)
+  doAssert not torchFail.ok and torchFail.reason.contains("Check base chests for torches")
+  let scaffFail = checkMiningReturnSupplies(noScaffView, 1, true)
+  doAssert not scaffFail.ok and scaffFail.reason.contains("recovery blocks")
   doAssert checkMiningReturnSupplies(readyView, 1, true).ok
   doAssert checkMiningReturnSupplies(noScaffView, 1, false).ok # shallow mining does not require deep scaffold reserve
 

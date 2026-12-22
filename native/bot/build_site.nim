@@ -129,10 +129,10 @@ proc groundAt*(blocks: Table[BlockPos, string], x, z, ay: int): Option[int] =
     if b != "" and not isReplaceable(b) and not isTreeBlock(b):
       return some(y)
 
-iterator siteOrigins*(ax, az, width, depth: int): tuple[x,z:int] =
+iterator siteOrigins*(ax, az, width, depth: int, radius: int = 13): tuple[x,z:int] =
   ## Keep the checked footprint within the tiled survey.
-  for x in ax-13..ax+13-width:
-    for z in az-13..az+13-depth:
+  for x in ax-radius..ax+radius-width:
+    for z in az-radius..az+radius-depth:
       yield (x,z)
 
 proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
@@ -142,6 +142,9 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
   let anchor = anchorCoords(task, view)
   let (ax, ay, az) = anchor
   let baseBp = task.blueprint
+  # #132: ascii designs get a wider auto-site search (up to 36 blocks) so hilly
+  # coastal plots beyond the default 13-block survey are still found.
+  let searchRadius = if task.buildingKind.startsWith("ascii:") or baseBp.name.startsWith("ascii:"): 36 else: 13
 
   var bestScore = 1e18
   var bestOrigin = task.origin
@@ -162,7 +165,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView) =
       let
         w = if turn == 0: baseBp.width else: baseBp.depth
         d = if turn == 0: baseBp.depth else: baseBp.width
-      for (ox,oz) in siteOrigins(ax,az,w,d):
+      for (ox,oz) in siteOrigins(ax,az,w,d,searchRadius):
         if task.buildAdditive and overlapsBuilding((ox, ay, oz), w, d, task.completedPlots): continue
         var blocked = false
         var minGround = 99999
