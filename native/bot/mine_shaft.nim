@@ -282,10 +282,7 @@ proc planMineShaft*(task: var BotTask, view: ActorView, reply: string) =
         task.skippedTrees.add task.targetPos
       task.targetPos = (0, 0, 0)
       task.status = &"avoiding fluid hazard — branch-mining at Y={by} ({task.mineGained}/{task.targetCount})"
-    let oldX = task.mineDirX
-    task.mineDirX = -task.mineDirZ
-    task.mineDirZ = oldX
-    inc task.mineTurns
+    task.rotateMineDirSafely(descending or ascendingStep, descending)
     if task.mineTurns >= 4:
       if task.mineAscending:
         if (not view.inWater) and (not view.headInWater) and by < 64 and task.mineShaftRetries < 24:
@@ -339,10 +336,7 @@ proc planMineShaft*(task: var BotTask, view: ActorView, reply: string) =
       task.minePhase = mnShaftBridge
       return
     else:
-      let oldX = task.mineDirX
-      task.mineDirX = -task.mineDirZ
-      task.mineDirZ = oldX
-      inc task.mineTurns
+      task.rotateMineDirSafely(descending or ascendingStep, descending)
       if task.mineTurns >= 4:
         if task.mineAscending:
           task.mineAscending = false
@@ -357,6 +351,22 @@ proc planMineShaft*(task: var BotTask, view: ActorView, reply: string) =
   # - Horizontal branch: 2 high (by+1 down to by).
   task.clearCells.setLen(0)
   task.clearIdx = 0
+  # Never cut the support blocks of a saved stair waypoint (#101): if a required
+  # forward step cell is a recorded stair support, treat it as a hazard right away.
+  let topCheck = if ascendingStep or steppingUp: ny + 2 elif descending: by + 2 else: by + 1
+  for y in ny..topCheck:
+    let p: BlockPos = (nx, y, nz)
+    let b = blocks.getOrDefault(p)
+    if not isAirLike(b) and not isWaterFluid(b) and task.isStairSupportBlock(p):
+      task.clearCells.setLen(0)
+      task.rotateMineDirSafely(descending or ascendingStep, descending)
+      if task.mineTurns >= 4:
+        if task.mineAscending:
+          task.mineAscending = false
+          task.minePhase = mnFindChestOut
+        else:
+          transitionToSurfaceReturn(task, view, "avoiding cutting exit stairs — climbing back up")
+      return
   # Immediately clear fallen gravel/sand at our own head/feet before anything else so we never suffocate.
   # Never add water to clearCells (water cannot be mined).
   for selfPos in [(bx, by + 1, bz), (bx, by, bz)]:
@@ -395,14 +405,14 @@ proc planMineShaft*(task: var BotTask, view: ActorView, reply: string) =
     # so ceiling veins like (-105,0,36) from (-105,-2,36) aren't skipped behind the ceiling edge (#118).
     for (dx, dy, dz) in [(0,2,0), (1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1)]:
       let p: BlockPos = (bx + dx, by + dy, bz + dz)
-      if p == (bx, by - 1, bz) or p.y < min(by, ny): continue
+      if p == (bx, by - 1, bz) or p.y < min(by, ny) or task.isStairSupportBlock(p): continue
       let b = blocks.getOrDefault(p)
       if (b in task.mineBlocks or isCollectibleOre(b)) and p notin task.clearCells and p notin veinQueue and
           not task.protectedDig(p, b):
         veinQueue.add p
     for (dx, dy, dz) in [(1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (1,1,0), (-1,1,0), (0,1,1), (0,1,-1), (0,2,0)]:
       let p: BlockPos = (nx + dx, ny + dy, nz + dz)
-      if p == (bx, by - 1, bz) or p.y < ny or
+      if p == (bx, by - 1, bz) or p.y < ny or task.isStairSupportBlock(p) or
           (descending and dx == -task.mineDirX and dz == -task.mineDirZ and dy == 0):
         continue
       let b = blocks.getOrDefault(p)
@@ -432,7 +442,7 @@ proc planMineShaft*(task: var BotTask, view: ActorView, reply: string) =
           let np: BlockPos = (p.x + ndx, p.y + ndy, p.z + ndz)
           let nb = blocks.getOrDefault(np)
           if np != (bx, by - 1, bz) and np.y >= ny and np notin task.clearCells and np notin veinQueue and
-              isCollectibleOre(nb) and not task.protectedDig(np, nb):
+              isCollectibleOre(nb) and not task.protectedDig(np, nb) and not task.isStairSupportBlock(np):
             veinQueue.add np
 
   for p in task.clearCells:

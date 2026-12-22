@@ -637,10 +637,8 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
         task.transitionToSurfaceReturn(view,"Marked stair obstructed. Returning without digging.")
         return
       # Rotate direction if we couldn't step forward cleanly.
-      let oldX = task.mineDirX
-      task.mineDirX = -task.mineDirZ
-      task.mineDirZ = oldX
-      inc task.mineTurns
+      let desc = (not task.mineAscending) and floor(view.y).int > task.mineTargetY
+      task.rotateMineDirSafely(desc or task.mineAscending, desc)
       let byNow = floor(view.y).int
       if task.mineTurns >= 4 and task.mineAscending and byNow < 64:
         # Unable to step UP in all 4 directions (e.g. trapped in a 1x1 water pit or tight ledge):

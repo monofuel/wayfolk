@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  bot/[mine_light, mining, types]
+  bot/[mine_light, mine_routes, mine_shaft, mining, types]
 
 let
   ids = {"torch":1'i32, "stick":2'i32, "spruce_planks":3'i32}.toTable()
@@ -122,3 +122,27 @@ block activeDigNotWipedAt20Ticks:
     task.handleMineReply(actor, "interact", """{"ok":false}""")
     doAssert task.sample(actor) == "interact"
     doAssert task.mineLight.targets[0] == (3,8,1)
+
+block staircaseSkips180ReverseAndSetsFlatLanding:
+  # #101: a staircase turn must never reverse 180 degrees back into the flight we just cut.
+  var task = BotTask(kind: tkMineResource, mineDirX: 1, mineDirZ: 0,
+    mineLastDirX: 1, mineLastDirZ: 0)
+  task.rotateMineDirSafely(true, true)
+  doAssert (task.mineDirX, task.mineDirZ) == (0, 1) and task.mineTurns == 1
+  doAssert task.mineBypassSteps >= 2, "a descending turn needs a flat landing before resuming"
+  task.rotateMineDirSafely(true, true)
+  doAssert (task.mineDirX, task.mineDirZ) == (0, -1) and task.mineTurns == 3,
+    "the second turn must skip the 180-degree reversal into (-1, 0)"
+  task.rotateMineDirSafely(true, true)
+  doAssert task.mineTurns >= 4
+
+block staircaseForwardSupportBlockRotatesInsteadOfCutting:
+  # #101: a forward clearance cell that is a saved stair support block must rotate away, never be cut.
+  var task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck,
+    mineDirX: 1, mineDirZ: 0, mineLastDirX: 1, mineLastDirZ: 0,
+    mineTargetY: 30, mineWaypoints: @[(1, 40, 0)])
+  let at = ActorView(x: 0.5, y: 40.0, z: 0.5, onGround: true, health: 20)
+  task.planMineShaft(at, "1,38,0,stone;1,39,0,stone;1,40,0,stone;1,41,0,stone;1,42,0,stone")
+  doAssert task.clearCells.len == 0, "the stair support block must never enter clearCells"
+  doAssert (task.mineDirX, task.mineDirZ) == (0, 1), "the miner must rotate away from the support"
+  doAssert task.mineBypassSteps >= 2

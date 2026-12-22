@@ -827,10 +827,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     try: ok = parseJson(reply){"ok"}.getBool()
     except CatchableError: discard
     if not ok:
-      let oldX = task.mineDirX
-      task.mineDirX = -task.mineDirZ
-      task.mineDirZ = oldX
-      inc task.mineTurns
+      let desc = (not task.mineAscending) and floor(view.y).int > task.mineTargetY
+      task.rotateMineDirSafely(desc or task.mineAscending, desc)
       if task.mineTurns >= 4:
         task.mineTurns = 0
         task.mineBypassSteps = 2

@@ -37,6 +37,29 @@ proc blockedMine*(task: var BotTask, reason: string) =
   task.message = reason
   task.status = reason
 
+proc rotateMineDirSafely*(task: var BotTask, stairMode: bool, descendingTurn = false) =
+  ## Rotate the mining direction 90 degrees, never reversing 180 into our own stairs (#101).
+  let oldX = task.mineDirX
+  task.mineDirX = -task.mineDirZ
+  task.mineDirZ = oldX
+  inc task.mineTurns
+  if stairMode and (task.mineLastDirX != 0 or task.mineLastDirZ != 0) and
+      (task.mineDirX, task.mineDirZ) == (-task.mineLastDirX, -task.mineLastDirZ):
+    # A single 90-degree turn would point straight back up the flight we just cut.
+    let secondX = task.mineDirX
+    task.mineDirX = -task.mineDirZ
+    task.mineDirZ = secondX
+    inc task.mineTurns
+  if descendingTurn and task.mineTurns < 4:
+    # Give the descent a 2-block flat horizontal landing before resuming (#101).
+    task.mineBypassSteps = max(task.mineBypassSteps, 2)
+
+proc isStairSupportBlock*(task: BotTask, p: BlockPos): bool =
+  ## True when p is the recorded support block below a saved mine waypoint (#101).
+  for wp in task.mineWaypoints:
+    if p == (wp.x, wp.y - 1, wp.z): return true
+  false
+
 proc contains*(bounds: BaseHull, x,z: int): bool =
   ## Include the protected perimeter itself when checking a target column.
   x in bounds.minX..bounds.maxX and z in bounds.minZ..bounds.maxZ
