@@ -74,6 +74,23 @@ proc hasAdjacentStructure(blocks: Table[BlockPos, string], p: BlockPos): bool =
       return true
   false
 
+proc protectedEscapeCell(task: BotTask, blocks: Table[BlockPos, string], p: BlockPos,
+    allowAboveSign: bool): bool =
+  ## Protect every persisted mineRoute/mineWaypoints step unconditionally, and protect
+  ## insideRamp(mineSign, p) except soft-earth/scaffold breakout strictly above sign.y+2
+  ## that is not adjacent to any structure (fixes live Snowhaven #150 overhead cone).
+  for steps in [task.mineRoute, task.mineWaypoints]:
+    for step in steps:
+      if step.x == p.x and step.z == p.z and p.y in step.y - 2 .. step.y + 1:
+        return true
+  if task.mineSign.isSome:
+    let sign = task.mineSign.get()
+    if insideRamp(sign, p) and not task.pastRampEnd(p):
+      if allowAboveSign and p.y > sign.y + 2 and not hasAdjacentStructure(blocks, p):
+        return false
+      return true
+  false
+
 proc isPassableEscape(name: string): bool =
   isAirLike(name) or name == "ladder"
 
@@ -211,7 +228,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
           # #150: soft earth (dirt/grass hillside pockets) is diggable even without a pick,
           # but never next to a player structure; yard digs stay allowed as a last resort.
           if isEscapeDiggable(hb) and (hasPick or isSoftEarth(hb)) and
-              not isShaftBuildingHazard(hb) and not dummyTask.protectedTravel(hc) and
+              not isShaftBuildingHazard(hb) and not dummyTask.protectedEscapeCell(blocks, hc, isSoftEarth(hb)) and
               not hasAdjacentFluid(blocks, hc) and
               (not dummyTask.inYard(hc) or not hasAdjacentStructure(blocks, hc)):
             clears.add hc
@@ -239,7 +256,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
             # #150: scaffold columns may pass through the outer yard (a buried natural pocket
             # must still be buildable out of); stepCost penalizes yard placements below.
             if not isScaffoldReplaceable(sb) or
-                dummyTask.protectedTravel(sp) or hasAdjacentFluid(blocks, sp):
+                dummyTask.protectedEscapeCell(blocks, sp, true) or hasAdjacentFluid(blocks, sp):
               columnSafe = false
               break
           if columnSafe and solidY > -999:

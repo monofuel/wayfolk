@@ -198,3 +198,30 @@ block yardStructureAdjacentEarthNotDug:
     for cb in st.clearBlocks:
       doAssert cb != (-39, 74, 12),
         "structure-adjacent earth must never be dug: " & $cb
+
+block snowhavenOverheadMineSignConeEscape:
+  # Live Snowhaven regression (#150): insideRamp uses unsigned abs(p.y - sign.y),
+  # which previously protected natural grass_block at y=74 above mineSign (-38,69,10).
+  var blocks: Table[BlockPos, string]
+  for x in -43 .. -33:
+    for z in 6 .. 16:
+      for y in 68 .. 73:
+        blocks[(x, y, z)] = "dirt"
+      blocks[(x, 74, z)] = "grass_block"
+      blocks[(x, 75, z)] = "snow"
+      for y in 76 .. 79:
+        blocks[(x, y, z)] = "air"
+  # Open pocket cell at (-38,73,11) standing on grass_block at y=72, sky open at y=74..79.
+  blocks[(-38, 72, 11)] = "grass_block"
+  blocks[(-38, 73, 11)] = "snow"
+  blocks[(-38, 74, 11)] = "air"
+  blocks[(-38, 75, 11)] = "air"
+  let plan = planUndergroundEscape(
+    blocks, (-38, 73, 11), @[(-39, 71, 12), (-39, 70, 13)],
+    some((0, 71, 10)), some(BaseHull(minX: -42, minZ: -42, maxX: 30, maxZ: 65)),
+    some((-38, 69, 10)), hasPick = true, scaffoldCount = 16)
+  doAssert plan.found, "pocket above mineSign must escape: " & plan.reason
+  doAssert plan.targetPos.y >= 75, "escape must reach surface y>=75, got " & $plan.targetPos
+  for st in plan.steps:
+    for cb in st.clearBlocks:
+      doAssert cb.y > 71, "must never dig at or below mineSign.y+2: " & $cb
