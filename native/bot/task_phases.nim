@@ -90,7 +90,8 @@ type
     cbSneakWarden, cbRetreat, cbKiteCreeper, cbEngage, cbAttack, cbShootBow, cbPostEquipArmor, cbWallOff
 
   SleepPhase* = enum
-    slCheckSurvival, slFindBed, slWalkBed, slCheckDoor, slCloseDoor, slSleep, slWaitMorning
+    slCheckSurvival, slFindBed, slWalkBed, slCheckDoor, slCloseDoor, slSleep, slWaitMorning,
+    slShelterSurvey, slShelterDig, slShelterCap, slShelterWaitDawn, slShelterUncap
 
   DeathPhase* = enum
     drInspect, drWalk, drLureCamper, drSweep, drEquipArmor, drClear

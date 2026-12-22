@@ -2,7 +2,7 @@
 
 import
   std/[json, locks, options, strutils, tables],
-  bot/[combat_steps, nav, sleep, types],
+  bot/[combat_steps, dusk_shelter, mine_routes, mine_types, nav, sleep, types],
   policy/[actor_safety, actors, world_queries]
 
 const
@@ -161,4 +161,82 @@ var crInput = neutralInput(0'f32, 0'f32)
 var crQuery: Option[BotQueryReq] = none(BotQueryReq)
 stepCombat(crTask, crView, crInput, crQuery)
 doAssert crTask.combatPhase == cbKiteCreeper, "swelling creeper must trigger fuse-cancel kite retreat"
+
+# Phase 12: field 3-block hidey-hole shelter (#148 Part B) — with no bed reachable at
+# dusk, dig a 3-deep hole in natural ground, cap it, wait out the night, then uncap.
+tickNow = 500
+block shelterSafetyCheck:
+  var clean = initTable[BlockPos, string]()
+  clean[(0, 63, 0)] = "dirt"
+  clean[(0, 62, 0)] = "stone"
+  clean[(0, 61, 0)] = "dirt"
+  doAssert canDigFieldShelter(clean, (0, 64, 0), none(BaseHull)),
+    "clean natural ground outside base must be diggable"
+  var watery = clean
+  watery[(1, 64, 1)] = "water"
+  doAssert not canDigFieldShelter(watery, (0, 64, 0), none(BaseHull)), "water must reject"
+  var lava = clean
+  lava[(0, 64, 0)] = "lava"
+  doAssert not canDigFieldShelter(lava, (0, 64, 0), none(BaseHull)), "lava must reject"
+  var built = clean
+  built[(0, 64, 0)] = "oak_planks"
+  doAssert not canDigFieldShelter(built, (0, 64, 0), none(BaseHull)), "building blocks must reject"
+  var farmed = clean
+  farmed[(0, 64, 0)] = "farmland"
+  doAssert not canDigFieldShelter(farmed, (0, 64, 0), none(BaseHull)), "farmland must reject"
+  var path = clean
+  path[(0, 64, 0)] = "dirt_path"
+  doAssert not canDigFieldShelter(path, (0, 64, 0), none(BaseHull)), "dirt_path must reject"
+  let hull = some(BaseHull(minX: -5, maxX: 5, minZ: -5, maxZ: 5))
+  doAssert not canDigFieldShelter(clean, (0, 64, 0), hull), "inside base hull must reject"
+  var shallow = initTable[BlockPos, string]()
+  shallow[(0, 63, 0)] = "dirt"
+  doAssert not canDigFieldShelter(shallow, (0, 64, 0), none(BaseHull)),
+    "missing dig ground below origin must reject"
+
+block shelterStateMachine:
+  var view = ActorView(x: 0.5, y: 64.0, z: 0.5, health: 20,
+    inventory: @[InvItem(item: "dirt", count: 8, slot: 0)])
+  view.tick = tickNow
+  var task = BotTask(kind: tkSleep)
+  startSleep(task, view)
+  doAssert task.sleepPhase == slCheckSurvival
+  task.handleSleepReply(view, "survival", """{"dimension":"minecraft:overworld","isSleeping":false}""")
+  doAssert task.sleepPhase == slFindBed
+  task.handleSleepReply(view, "findBlocks", """{"rows":[]}""")
+  doAssert task.sleepPhase == slShelterSurvey and task.shelterOrigin.isSome
+  doAssert task.shelterOrigin.get() == (0, 64, 0)
+  doAssert task.deadlineTick == tickNow + 24000, "shelter must extend the sleep deadline"
+  var input = neutralInput(0'f32, 0'f32)
+  var query: Option[BotQueryReq] = none(BotQueryReq)
+  stepSleep(task, view, input, query)
+  doAssert query.isSome and query.get().kind == "region"
+  doAssert query.get().payload == "-1,61,-1,1,65,1", "survey must scan the 3x5x3 shelter box"
+  task.handleSleepReply(view, "region", "0,63,0,dirt;0,62,0,dirt;0,61,0,dirt")
+  doAssert task.sleepPhase == slShelterDig and task.shelterDepth == 0
+  for depth in 0..2:
+    view.look = (0, 63 - depth, 0)
+    view.lookBlock = "air"
+    view.hasLook = true
+    stepSleep(task, view, input, query)
+    doAssert task.shelterDepth == depth + 1
+  doAssert task.sleepPhase == slShelterCap
+  stepSleep(task, view, input, query)
+  doAssert query.isSome and query.get().kind == "interact"
+  doAssert query.get().payload.contains("placeBlock")
+  doAssert query.get().payload.contains("dirt")
+  task.handleSleepReply(view, "interact", """{"ok":true}""")
+  doAssert task.sleepPhase == slShelterWaitDawn and task.sleepWaitTicks == 0
+  task.sleepWaitTicks = 19
+  stepSleep(task, view, input, query)
+  doAssert query.isSome and query.get().kind == "survival",
+    "wait-dawn must poll survival every 20 ticks"
+  task.handleSleepReply(view, "survival", """{"canSleepNow":false}""")
+  doAssert task.sleepPhase == slShelterUncap
+  view.look = (0, 63, 0)
+  view.lookBlock = "air"
+  stepSleep(task, view, input, query)
+  doAssert task.finished and task.ok
+  doAssert task.message.contains("hidey-hole")
+
 deinitLock(eventLock)

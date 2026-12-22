@@ -387,6 +387,8 @@ type
     sleepBedCandidates*: seq[BlockPos] # all nearby beds, nearest first (#135 multi-bed fallback)
     sleepWaitTicks*: int
     sleepBlocked*: bool
+    shelterOrigin*: Option[BlockPos] # field hidey-hole dig origin (#148 Part B)
+    shelterDepth*: int              # blocks dug so far in the hidey-hole
     # Post-death recovery (#26) & spilled-loot salvage (creeper chest explosions)
     deathPhase*: DeathPhase
     deathPos*: BlockPos

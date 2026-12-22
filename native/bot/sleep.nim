@@ -4,8 +4,8 @@
 ## 100-tick night transition when sleeping at dusk or during thunderstorms.
 
 import
-  std/[algorithm, json, math, options],
-  ./[nav, types]
+  std/[algorithm, json, math, options, strformat],
+  ./[dusk_shelter, mine_routes, nav, types]
 
 proc startSleep*(task: var BotTask, view: ActorView, recipient = "") =
   ## Locate a nearby Overworld bed, walk to it, and sleep (or set respawn).
@@ -64,7 +64,18 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     except CatchableError:
       discard
     if beds.len == 0:
-      finishSleep(task, false, "I couldn't find a bed nearby.")
+      # No bed reachable: offer a field hidey-hole when open surface ground and a
+      # cap block are available (#148 Part B). Never dig in the Nether/End or deep caves.
+      let capItem = shelterCapItem(view)
+      if (not view.nonOverworld) and view.y >= ShelterGroundY and capItem != "":
+        task.shelterOrigin = some((floor(view.x).int, floor(view.y).int, floor(view.z).int))
+        task.shelterDepth = 0
+        task.sleepPhase = slShelterSurvey
+        task.status = "checking ground for emergency night shelter"
+        # A full night of sheltering must not hit the normal 700-tick sleep deadline.
+        task.deadlineTick = view.tick + 24000
+      else:
+        finishSleep(task, false, "I couldn't find a bed nearby.")
       return
     beds.sort(proc(a, b: tuple[pos: BlockPos, d: float]): int = result = cmp(a.d, b.d))
     task.sleepBedCandidates = @[]
@@ -145,6 +156,31 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         finishSleep(task, false, "Woke up before morning.")
     except CatchableError:
       discard
+
+  of slShelterSurvey:
+    if kind == "region" and task.shelterOrigin.isSome:
+      if canDigFieldShelter(parseRegionMap(reply), task.shelterOrigin.get(), task.mineHull):
+        task.sleepPhase = slShelterDig
+        task.shelterDepth = 0
+        task.status = "digging an emergency night shelter"
+      else:
+        finishSleep(task, false, "I couldn't find a bed or safe shelter ground nearby.")
+
+  of slShelterCap:
+    if kind == "interact":
+      task.sleepPhase = slShelterWaitDawn
+      task.sleepWaitTicks = 0
+      task.status = "sheltered in a field hidey-hole until dawn"
+
+  of slShelterWaitDawn:
+    if kind == "survival":
+      try:
+        let doc = parseJson(reply)
+        if not doc{"canSleepNow"}.getBool(false):
+          task.sleepPhase = slShelterUncap
+          task.status = "dawn has arrived—opening the shelter cap"
+      except CatchableError:
+        discard
 
   else:
     discard
@@ -252,3 +288,55 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
     inc task.sleepWaitTicks
     if task.sleepWaitTicks mod 15 == 0:
       outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
+
+  of slShelterSurvey:
+    if task.shelterOrigin.isNone:
+      finishSleep(task, false, "Lost track of the shelter site.")
+      return
+    let o = task.shelterOrigin.get()
+    let box = &"{o.x - 1},{o.y - 3},{o.z - 1},{o.x + 1},{o.y + 1},{o.z + 1}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
+  of slShelterDig:
+    if task.shelterOrigin.isNone:
+      finishSleep(task, false, "Lost track of the shelter site.")
+      return
+    let o = task.shelterOrigin.get()
+    let py = o.y - 1 - task.shelterDepth
+    aimAt(view, o.x.float64 + 0.5, py.float64 + 0.5, o.z.float64 + 0.5, input)
+    input.mine = true
+    if view.hasLook and view.look == (o.x, py, o.z) and isAirLike(view.lookBlock):
+      inc task.shelterDepth
+      if task.shelterDepth >= 3:
+        task.sleepPhase = slShelterCap
+        task.status = "capping the shelter hole"
+      else:
+        task.status = &"digging deeper into the shelter ({task.shelterDepth}/3)"
+
+  of slShelterCap:
+    if task.shelterOrigin.isNone:
+      finishSleep(task, false, "Lost track of the shelter site.")
+      return
+    let item = shelterCapItem(view)
+    if item == "":
+      finishSleep(task, false, "Lost my cap block before sealing the shelter.")
+      return
+    let o = task.shelterOrigin.get()
+    aimAt(view, o.x.float64 + 0.5, (o.y - 1).float64 + 0.5, o.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": o.x, "y": o.y - 1, "z": o.z, "item": item}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of slShelterWaitDawn:
+    inc task.sleepWaitTicks
+    if task.sleepWaitTicks mod 20 == 0:
+      outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
+
+  of slShelterUncap:
+    if task.shelterOrigin.isNone:
+      finishSleep(task, false, "Lost track of the shelter site.")
+      return
+    let o = task.shelterOrigin.get()
+    aimAt(view, o.x.float64 + 0.5, (o.y - 1).float64 + 0.5, o.z.float64 + 0.5, input)
+    input.mine = true
+    if view.hasLook and view.look == (o.x, o.y - 1, o.z) and isAirLike(view.lookBlock):
+      finishSleep(task, true, "Sheltered safely in a field hidey-hole until dawn.")
