@@ -622,7 +622,7 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       input.swapFrom = slot.int8
       input.swapTo = 0
     aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
-    if view.hasLook and view.look == p and isNaturalMineRock(view.lookBlock):
+    if view.hasLook and view.look == p and isEscapeDiggable(view.lookBlock):
       input.mine = true
       inc es.mineTicks
       if es.mineTicks > 180:
@@ -633,7 +633,7 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       es.clearQueue.delete(0)
       es.mineTicks = 0
       task.nav.radius = 0
-    elif view.hasLook and view.look in es.clearQueue and isNaturalMineRock(view.lookBlock):
+    elif view.hasLook and view.look in es.clearQueue and isEscapeDiggable(view.lookBlock):
       # Another queued clear block is directly occluding `p`; mine it first so `p` becomes visible!
       input.mine = true
       inc es.mineTicks

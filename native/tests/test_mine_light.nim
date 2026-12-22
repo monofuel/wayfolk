@@ -225,3 +225,16 @@ block snowhavenOverheadMineSignConeEscape:
   for st in plan.steps:
     for cb in st.clearBlocks:
       doAssert cb.y > 71, "must never dig at or below mineSign.y+2: " & $cb
+
+block escapeExecutorMinesGrassBlock:
+  # Live Snowhaven regression (#150): ueClearMine must use isEscapeDiggable (not isNaturalMineRock)
+  # so looking directly at a queued grass_block sets input.mine = true instead of timing out as occluded.
+  let es = EscapeState(phase: ueClearMine, clearQueue: @[(-37, 74, 11)], steps: @[EscapeStep(pos: (-37, 74, 11))])
+  var task = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000, escapeState: es)
+  let view = ActorView(tick: 10, x: -37.5, y: 73.0, z: 11.5, onGround: true,
+    hasLook: true, look: (-37, 74, 11), lookBlock: "grass_block")
+  var input: ActorInput
+  var outQuery: Option[BotQueryReq]
+  task.stepUndergroundEscape(view, input, outQuery)
+  doAssert input.mine and not task.finished,
+    "ueClearMine must hold input.mine on queued grass_block"
