@@ -30,6 +30,11 @@ Wayfolk does not load models or change shared serving profiles.
 | `WAYFOLK_LLM_BASE_URL` | `https://switchyard.mle.monofuel.dev/v1` |
 | `WAYFOLK_LLM_MODEL` | `local` on Switchyard |
 | `WAYFOLK_LLM_API_KEY` | Placeholder; set your service's key if required |
+| `WAYFOLK_TOKEN_BROKER_SCOPE` | Unset (disabled); set `openrouter` for Softmax in-process lease rotation |
+
+For Softmax-hosted OpenRouter instances that rotate short-lived or 169-hour
+keys automatically via the Softmax token broker (zero disk secrets, zero server
+restarts), see [Softmax token broker automation](softmax-token-broker.md).
 
 For the standard profile:
 

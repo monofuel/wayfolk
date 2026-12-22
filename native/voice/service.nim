@@ -12,6 +12,7 @@
 import
   std/[locks, monotimes, options, os, strutils, tables],
   curly, jsony, mummy, openai_leap,
+  ../token_broker,
   ./[speech, wire],
   service/[audio_filters, browser_http, pairing, recording, session_store, session_types, timing, tts_cache]
 
@@ -373,6 +374,7 @@ proc speakSession(id: string) =
       var cacheBuf = ""
       var completed = true
       try:
+        let useApi = if tokenBrokerEnabled(): nil else: speechApi
         synthesizeStream(speechConfig, spoken, proc(format: string, sampleRate: int, chunk: string): bool {.closure, gcsafe.} =
           {.cast(gcsafe).}:
             if not sendAudioChunk(id, epoch, format, sampleRate, chunk, timing, speaker):
@@ -383,7 +385,7 @@ proc speakSession(id: string) =
             cacheRate = sampleRate
             cacheBuf.add chunk
           true
-        , speechApi, speaker = speaker)
+        , useApi, speaker = speaker)
       except CatchableError as error:
         stderr.writeLine("Wayfolk voice synthesis failed: " & error.msg)
         withLock stateLock:
@@ -426,10 +428,25 @@ proc workerLoop() {.thread.} =
         let stats = pcmSpeechStats(asrAudio)
         let t0 = getMonoTime().ticks
         if not isTooQuietForSpeech(asrAudio):
-          try: text = transcribe(speechConfig, asrAudio, speechApi)
-          except CatchableError as error:
-            stderr.writeLine("Wayfolk voice recognition failed: " & error.msg)
-            failed = true
+          let useApi = if tokenBrokerEnabled(): nil else: speechApi
+          let (_, asrKeyGen) = if tokenBrokerEnabled(): currentBrokerApiKey(speechConfig.apiKey) else: ("", 0)
+          try:
+            text = transcribe(speechConfig, asrAudio, useApi)
+          except CatchableError as firstErr:
+            if tokenBrokerEnabled() and isUnauthorizedModelError(firstErr.msg):
+              let (refreshed, _, _) = refreshBrokerApiKeyOnUnauthorized(asrKeyGen)
+              if refreshed:
+                try:
+                  text = transcribe(speechConfig, asrAudio, nil)
+                except CatchableError as retryErr:
+                  stderr.writeLine("Wayfolk voice recognition failed after token refresh: " & retryErr.msg)
+                  failed = true
+              else:
+                stderr.writeLine("Wayfolk voice recognition failed: " & firstErr.msg)
+                failed = true
+            else:
+              stderr.writeLine("Wayfolk voice recognition failed: " & firstErr.msg)
+              failed = true
         let afterAsr = getMonoTime().ticks
         let recMs = (afterAsr - t0) div 1_000_000
         saveVoiceRecording(recordDir, speechConfig.model, job.session, job.turn, recPlayerUuid, recPlayerName, recBot,
@@ -544,8 +561,9 @@ proc stopService*() =
       while wakeWriter.tryRecv().dataAvailable: discard
       wakeWriter.close()
       wakeWriter = default(Channel[bool])
-    speechApi.close()
-    speechApi = nil
+    if speechApi != nil:
+      speechApi.close()
+      speechApi = nil
     withLock stateLock:
       sessions.clear()
       tokens.clear()
@@ -579,7 +597,8 @@ proc startService*(path, address: string, port: int, config: SpeechConfig) =
         if revision != durableRevision: discard wakeWriter.trySend(false)
     listener = newServer(handleHttp, handleSocket, workerThreads = 4, maxBodyLen = 4096,
       maxMessageLen = 65_536)
-    speechApi = openSpeechApi(config, WorkerCount * 2)
+    if not tokenBrokerEnabled():
+      speechApi = openSpeechApi(config, WorkerCount * 2)
     jobs.open(64)
     for i in 0 ..< WorkerCount: createThread(workers[i], workerLoop)
     createThread(listenerThread, listen, (address, port))

@@ -103,7 +103,8 @@ keep transfer and recovery checks against loss or duplication.
   time and preserve behavior.
 - Improve the harness, skills, prompts and memory; model training and provider
   changes are outside the project scope. Preserve configured routing. See
-  [model configuration](docs/model-routing-and-traces.md).
+  [model configuration](docs/model-routing-and-traces.md) and
+  [Softmax token broker automation](docs/softmax-token-broker.md).
 - The README introduces the project; it is not a test catalog or implementation log.
 - Keep generic Minecraft Java 1.20.1 facts and play advice for the bot in
   `knowledge/`, not in developer docs. Add to the relevant page first and

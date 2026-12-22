@@ -3,6 +3,7 @@
 import
   std/[base64, json, math, strformat, strutils],
   curly, jsony, openai_leap, openai_leap/tokenstreams,
+  ../token_broker,
   ./shaping
 
 export TtsProfile, resolveVoicePreset, shapeVoicePcm16, parseWavPcm, deriveLlamaTtsUrl, isConfigured, cacheTag
@@ -71,8 +72,14 @@ proc wav*(pcm: string): string =
   "RIFF" & le32(36 + pcm.len) & "WAVEfmt " & le32(16) & le16(1) & le16(1) & le32(SampleRate) &
     le32(SampleRate * 2) & le16(2) & le16(16) & "data" & le32(pcm.len) & pcm
 
+proc resolvedApiKeyWithGen(config: SpeechConfig): tuple[key: string, generation: int] =
+  if tokenBrokerEnabled():
+    let (k, g) = currentBrokerApiKey(config.apiKey)
+    return ((if k.len > 0: k else: "unused"), g)
+  ((if config.apiKey.len > 0: config.apiKey else: "unused"), 0)
+
 proc resolvedApiKey(config: SpeechConfig): string =
-  if config.apiKey.len > 0: config.apiKey else: "unused"
+  resolvedApiKeyWithGen(config).key
 
 proc resolvedTtsModel(config: SpeechConfig): string =
   if config.ttsModel.len > 0: config.ttsModel else: config.model
@@ -385,11 +392,21 @@ proc synthesizeStream*(config: SpeechConfig, text: string,
       "instructions": profile.instructions,
       "input": spoken
     })
+    let (key, keyGen) = resolvedApiKeyWithGen(config)
     var headers: HttpHeaders
     headers["Content-Type"] = "application/json"
-    if config.apiKey.len > 0:
-      headers["Authorization"] = "Bearer " & config.apiKey
-    synthesizeViaCurlyWav(url, headers, payload, profile, onChunk)
+    if key.len > 0 and key != "unused":
+      headers["Authorization"] = "Bearer " & key
+    try:
+      synthesizeViaCurlyWav(url, headers, payload, profile, onChunk)
+    except CatchableError as err:
+      if tokenBrokerEnabled() and isUnauthorizedModelError(err.msg):
+        let (refreshed, nextKey, _) = refreshBrokerApiKeyOnUnauthorized(keyGen)
+        if refreshed and nextKey.len > 0:
+          headers["Authorization"] = "Bearer " & nextKey
+          synthesizeViaCurlyWav(url, headers, payload, profile, onChunk)
+          return
+      raise
     return
 
   let conn = openModelConnection(config.baseUrl, resolvedApiKey(config))

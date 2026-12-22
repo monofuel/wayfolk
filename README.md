@@ -111,7 +111,9 @@ with the mod. The current build environment targets Linux x86-64.
 3. Configure the model service on the game/server process. The repository's
    defaults point at the author's private infrastructure. See
    [model configuration](docs/model-routing-and-traces.md) for the shared
-   conversation and planning model.
+   conversation and planning model, and
+   [Softmax token broker automation](docs/softmax-token-broker.md) for
+   automatic in-process OpenRouter lease rotation on Softmax servers.
 4. Start the world and talk to your companion. `/tell <bot name> ...` keeps a
    conversation private. On an authenticated multiplayer server, joining
    creates your owned bot automatically.

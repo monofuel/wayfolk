@@ -3,7 +3,7 @@
 import
   std/[locks, monotimes, options, os, sequtils, strutils, tables],
   jsony, openai_leap, openai_leap/tokenstreams,
-  chattools, game_actions, memories, modelconfig, modelgate, modelwire,
+  chattools, game_actions, memories, modelconfig, modelgate, modelwire, token_broker,
   folks/[exchange, state]
 
 when defined(wayfolkFixtures):
@@ -127,7 +127,14 @@ proc playerTurnPending(): bool {.gcsafe, raises: [].} =
 proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], idle: bool) =
   ## Process current-generation turns and memory loads on the worker thread.
   try:
-    let api = openModelConnection(cfg.baseUrl, cfg.apiKey)
+    var activeKey = cfg.apiKey
+    var activeKeyGen = 0
+    if tokenBrokerEnabled():
+      try:
+        (activeKey, activeKeyGen) = currentBrokerApiKey(cfg.apiKey)
+      except CatchableError as err:
+        stderr.writeLine("Wayfolk token broker initial fetch deferred: " & err.msg)
+    var api = openModelConnection(cfg.baseUrl, activeKey)
     defer: api.close()
     withLock gate.lock:
       gate.ready = true
@@ -185,8 +192,39 @@ proc runWorker(cfg: WorkerConfig, gate: var ModelGate, jobs: var Channel[Job], i
         else:
           nil
       try:
-        let text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction,
-          memoryWriteAttempted, alreadySpoken, onSpeechChunk, shouldCancel)
+        if tokenBrokerEnabled():
+          let (freshKey, freshGen) = currentBrokerApiKey(cfg.apiKey)
+          if freshGen != activeKeyGen or freshKey != activeKey:
+            api.close()
+            activeKey = freshKey
+            activeKeyGen = freshGen
+            api = openModelConnection(cfg.baseUrl, activeKey)
+        var text: string
+        try:
+          text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction,
+            memoryWriteAttempted, alreadySpoken, onSpeechChunk, shouldCancel)
+        except ModelCancelledError:
+          raise
+        except CatchableError as firstErr:
+          if tokenBrokerEnabled() and isUnauthorizedModelError(firstErr.msg) and
+              not alreadySpoken and not memoryWriteAttempted and not shouldCancel():
+            let (refreshed, nextKey, nextGen) = refreshBrokerApiKeyOnUnauthorized(activeKeyGen)
+            if refreshed and nextKey.len > 0:
+              api.close()
+              activeKey = nextKey
+              activeKeyGen = nextGen
+              api = openModelConnection(cfg.baseUrl, activeKey)
+              trace = ""
+              toolEvidence = default(ToolExchangeMessages)
+              selectedAction = none(GameAction)
+              memoryWriteAttempted = false
+              alreadySpoken = false
+              text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction,
+                memoryWriteAttempted, alreadySpoken, onSpeechChunk, shouldCancel)
+            else:
+              raise
+          else:
+            raise
         if job.storageKey != "":
           let reply = if job.captureAction and text == "": default(SavedAgentReply) else: agentReply(text)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:reply,
