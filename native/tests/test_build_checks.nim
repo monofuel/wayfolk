@@ -258,7 +258,8 @@ block failedLowerCourse:
 block exactPlacementAndResumedFooting:
   let support = BlueprintCell(dx: 1, dy: -1, item: "dirt")
   doAssert support.matchesBuildCell("grass_block")
-  doAssert not BlueprintCell(item: "dirt").matchesBuildCell("grass_block")
+  doAssert BlueprintCell(item: "dirt").matchesBuildCell("grass_block") # Phase 10: grass matches dirt at any depth
+  doAssert BlueprintCell(item: "torch").matchesBuildCell("wall_torch")
   doAssert not BlueprintCell(item: "cobblestone").matchesBuildCell("air")
   let scaffolds = BotTask(origin: (1, 2, 3), buildPlan: @[BlueprintCell(dx: 1, dy: 1, dz: 2, item: "torch")])
   doAssert not scaffolds.availableScaffoldCell((2, 3, 5))

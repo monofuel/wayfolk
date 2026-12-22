@@ -769,6 +769,17 @@ block phase3SnowClearPlotsAndPlacementValidation:
   doAssert localSnowPlots.len > 0 and localSnowPlots[0].y == 71,
     "findLocalClearPlots must allow thin snow_layer and short_grass"
 
+  # Phase 10: minecart rails must never appear inside a clear build plot (#135 friction).
+  let railBlockAt = proc(p: BlockPos): string =
+    if p.y == 70: return "grass_block"
+    elif p.y == 71 and p.x == 1 and p.z == 0: return "rail"
+    elif p.y == 71: return "air"
+    "air"
+  let railPlots = findLocalClearPlots((0, 71, 0), railBlockAt, maxPlots = 3)
+  for pl in railPlots:
+    doAssert not (1 >= pl.x and 1 < pl.x + pl.side and 0 >= pl.z and 0 < pl.z + pl.side),
+      "findLocalClearPlots must reject plots containing rails"
+
   # validateIdleAction parses stringified JSON `design` (object palette + minecraft: prefix + slash layers)
   # and validates free-form `place_block` safely.
   let offered = {"build_design": "Build original", "place_block": "Place one block"}.toOrderedTable

@@ -294,6 +294,12 @@ proc isLocalClearSpace(name: string): bool =
   name in ["air", "cave_air", "grass", "short_grass", "tall_grass", "snow", "snow_layer", "fern", "large_fern",
     "dandelion", "poppy", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley", "pink_petals"]
 
+proc isRailOrPathOrSign(name: string): bool =
+  ## Explicitly deny minecart rails, paths, farmland, and signs in build plots (#135 friction).
+  name == "rail" or name == "powered_rail" or name == "detector_rail" or
+    name == "activator_rail" or name.endsWith("_rail") or
+    name == "dirt_path" or name == "farmland" or name.endsWith("_sign")
+
 proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string,
     maxPlots = 3): seq[tuple[x, y, z, side: int]] =
   ## Scan the bot's already-observed 9x5x9 neighborhood around `anchor` for up to `maxPlots`
@@ -314,12 +320,14 @@ proc findLocalClearPlots*(anchor: BlockPos, blockAt: proc(pos: BlockPos): string
                 let
                   wx = anchor.x + ox + dx
                   wz = anchor.z + oz + dz
-                if not isLocalFlatSupport(blockAt((wx, floorY - 1, wz))):
+                let floorBlock = blockAt((wx, floorY - 1, wz))
+                if isRailOrPathOrSign(floorBlock) or not isLocalFlatSupport(floorBlock):
                   ok = false
                   break checkPlot
                 for hy in 0 .. 2:
                   if floorY + hy <= anchor.y + 2:
-                    if not isLocalClearSpace(blockAt((wx, floorY + hy, wz))):
+                    let airBlock = blockAt((wx, floorY + hy, wz))
+                    if isRailOrPathOrSign(airBlock) or not isLocalClearSpace(airBlock):
                       ok = false
                       break checkPlot
           if ok:

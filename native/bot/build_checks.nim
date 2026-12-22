@@ -90,9 +90,9 @@ proc requireTorchSupport*(task: var BotTask, cells: openArray[BlueprintCell]) =
     task.stopBuild(&"Torch at {p.x},{p.y},{p.z} needs a block underneath or a wall beside it.")
 
 proc matchesBuildCell*(cell: BlueprintCell, actual: string): bool =
-  ## Grass spreading on a buried dirt footing preserves its support role.
+  ## Grass naturally grows on dirt mid-build or on site, preserving its support role.
   actual == cell.item or (cell.item == "torch" and actual == "wall_torch") or
-    (cell.dy < 0 and cell.item == "dirt" and actual == "grass_block")
+    (cell.item == "dirt" and actual == "grass_block")
 
 proc availableScaffoldCell*(task: BotTask, p: BlockPos): bool =
   ## Keep temporary access clear of every planned cell, including later fixtures.

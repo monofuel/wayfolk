@@ -382,6 +382,7 @@ type
     # Night-time bed sleeping
     sleepPhase*: SleepPhase
     sleepBedPos*, sleepDoorPos*: Option[BlockPos]
+    sleepBedCandidates*: seq[BlockPos] # all nearby beds, nearest first (#135 multi-bed fallback)
     sleepWaitTicks*: int
     sleepBlocked*: bool
     # Post-death recovery (#26) & spilled-loot salvage (creeper chest explosions)

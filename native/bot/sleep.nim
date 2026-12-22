@@ -4,7 +4,7 @@
 ## 100-tick night transition when sleeping at dusk or during thunderstorms.
 
 import
-  std/[json, math, options],
+  std/[algorithm, json, math, options],
   ./[nav, types]
 
 proc startSleep*(task: var BotTask, view: ActorView, recipient = "") =
@@ -50,8 +50,7 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       finishSleep(task, false, "Could not check survival state before sleeping.")
 
   of slFindBed:
-    var bestPos: Option[BlockPos]
-    var bestDist = 1e9
+    var beds: seq[tuple[pos: BlockPos, d: float]]
     try:
       let doc = parseJson(reply)
       let arr = if doc{"rows"} != nil and doc["rows"].kind == JArray: doc["rows"]
@@ -61,15 +60,17 @@ proc handleSleepReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         for b in arr:
           let pos: BlockPos = (b{"x"}.getInt(), b{"y"}.getInt(), b{"z"}.getInt())
           let d = dist3(view.x, view.y, view.z, pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5)
-          if d < bestDist:
-            bestDist = d
-            bestPos = some(pos)
+          beds.add (pos, d)
     except CatchableError:
       discard
-    if bestPos.isNone:
+    if beds.len == 0:
       finishSleep(task, false, "I couldn't find a bed nearby.")
       return
-    let bp = bestPos.get()
+    beds.sort(proc(a, b: tuple[pos: BlockPos, d: float]): int = result = cmp(a.d, b.d))
+    task.sleepBedCandidates = @[]
+    for bed in beds:
+      task.sleepBedCandidates.add bed.pos
+    let bp = beds[0].pos
     task.sleepBedPos = some(bp)
     let dx = bp.x.float64 + 0.5 - view.x
     let dz = bp.z.float64 + 0.5 - view.z
@@ -179,7 +180,7 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     if stepNav(view, task.nav, input, outQuery):
       let d2 = dist3(view.x, view.y, view.z, bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5)
-      if d2 <= 1.9:
+      if d2 <= 2.2:
         task.sleepPhase = slCheckDoor
       else:
         let dx = bp.x.float64 + 0.5 - view.x
@@ -191,10 +192,24 @@ proc stepSleep*(task: var BotTask, view: ActorView, input: var ActorInput,
         else:
           task.nav = initNav(bp.x.float64 + 0.5, bp.y.float64, bp.z.float64 + 0.5, 1.0)
     elif task.nav.failed:
-      if d <= 1.9:
+      if d <= 2.2:
         task.sleepPhase = slCheckDoor
       else:
-        finishSleep(task, false, "Could not reach the bed.")
+        # Multi-bed fallback: skip the unreachable bed and try the next candidate (#135).
+        var failIdx = -1
+        for i, cand in task.sleepBedCandidates:
+          if cand == bp:
+            failIdx = i
+            break
+        if failIdx >= 0:
+          task.sleepBedCandidates.delete(failIdx)
+        if task.sleepBedCandidates.len > 0:
+          let nb = task.sleepBedCandidates[0]
+          task.sleepBedPos = some(nb)
+          task.nav = initNav(nb.x.float64 + 0.5, nb.y.float64, nb.z.float64 + 0.5, 1.2)
+          task.status = "trying another bed"
+        else:
+          finishSleep(task, false, "Could not reach the bed.")
 
   of slCheckDoor:
     if task.sleepBedPos.isSome:

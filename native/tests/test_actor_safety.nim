@@ -1,7 +1,7 @@
 ## Replay blocked and open zombie approaches through the companion's actual reflex.
 
 import
-  std/[json, locks, tables],
+  std/[json, locks, options, tables],
   bot/[sleep, types],
   policy/[actor_safety, actors, world_queries]
 
@@ -97,4 +97,20 @@ sleeper.task = BotTask()
 sleeper.lastView.canSleepNow = false
 sleeper.stepSafety()
 doAssert sleeper.sleepRetryAt == 0
+
+# Phase 10: multi-bed fallback - when bed #1's nav fails, try bed #2 instead of failing.
+tickNow = 300
+var bedTask = BotTask(kind: tkSleep, sleepPhase: slWalkBed,
+  sleepBedPos: some((10, 70, 10)),
+  sleepBedCandidates: @[(10, 70, 10), (15, 70, 10)],
+  deadlineTick: tickNow + 700)
+bedTask.nav.failed = true
+var bedView = ActorView(x: 0.5, y: 70.0, z: 0.5, health: 20)
+bedView.tick = tickNow
+var bedInput = neutralInput(0'f32, 0'f32)
+var bedQuery: Option[BotQueryReq] = none(BotQueryReq)
+stepSleep(bedTask, bedView, bedInput, bedQuery)
+doAssert not bedTask.finished, "multi-bed fallback must not immediately fail"
+doAssert bedTask.sleepBedPos.isSome and bedTask.sleepBedPos.get() == (15, 70, 10),
+  "must fall back to the second bed candidate"
 deinitLock(eventLock)
