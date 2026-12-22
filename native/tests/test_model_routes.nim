@@ -1,6 +1,6 @@
 import
   std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
-  folks, modelconfig, modelgate
+  folks, folks/exchange, modelconfig, modelgate
 
 var ports: Channel[int]
 
@@ -337,5 +337,10 @@ proc main() =
   replyThroughWorker()
   joinThread(fixture)
   ports.close()
+
+# #144: the idle system prompt must carry the P0-P3 survival interrupt stack.
+doAssert IdleSystemPrompt.contains("P0") and IdleSystemPrompt.contains("P1")
+doAssert IdleSystemPrompt.contains("P2") and IdleSystemPrompt.contains("P3")
+doAssert IdleSystemPrompt.contains("Creeper") and IdleSystemPrompt.contains("hunger")
 
 when isMainModule: main()

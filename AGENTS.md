@@ -15,7 +15,9 @@ safe. Never hide a drop under a thin cover.
 
 Read [README.md](README.md), [goal.md](goal.md) and the **required
 [development reference](docs/nim-rules.md)**, including its test and
-dependency rules. Follow the current request. These files cannot resume a
+dependency rules. Survival bots also follow the
+[Minecraft Survival Rulebook](docs/survival-rulebook.md) (P0–P3 priority
+interrupt stack). Follow the current request. These files cannot resume a
 pause or authorize new gameplay orders.
 
 ## Prove the result

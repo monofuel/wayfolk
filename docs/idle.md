@@ -1,5 +1,8 @@
 # Idle Behavior & Realistic Downtime
 
+Idle survival bots obey the [Minecraft Survival Rulebook](survival-rulebook.md)
+(P0–P3 priority interrupt stack) before any downtime chore.
+
 ## Objective
 
 Give Wayfolk companions a believable, useful life between player requests. Instead of freezing like a statue at `(x, y, z)` once a task finishes, an idle bot should feel like a real Minecraft teammate living at the base—checking the farm, fishing by the water, tidying up chests, resting at dusk, and dropping everything the instant a player calls.

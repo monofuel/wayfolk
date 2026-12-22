@@ -14,6 +14,9 @@ hand your own character to the AI and take control back at any time.
 [Remote bots](docs/remote-bots.md) let an off-server controller direct a
 dedicated companion while Minecraft runs its movement and skills locally.
 
+Survival bots follow the [Minecraft Survival Rulebook](docs/survival-rulebook.md)
+(P0–P3 priority interrupt stack) enforced by native reflexes.
+
 ## Autopilot
 
 Install Wayfolk on your **Forge client** and use `/autopilot` or **G** to open
