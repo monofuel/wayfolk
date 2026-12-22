@@ -58,6 +58,22 @@ proc isWalkFloor(name: string): bool =
   ground(name) or name.endsWith("_slab") or name.endsWith("_stairs") or
     name.endsWith("_planks") or name in ["dirt_path", "netherrack", "deepslate_bricks", "bricks"]
 
+proc isSoftEarth(name: string): bool =
+  ## Natural unconsolidated earth a stranded bot can break out by hand (#150).
+  name in ["dirt", "grass_block", "podzol", "mycelium", "coarse_dirt", "rooted_dirt",
+    "sand", "red_sand", "gravel", "mud", "clay", "snow_block"]
+
+proc isEscapeDiggable(name: string): bool =
+  ## Blocks an underground escape may clear: natural mine rock, soft earth, or sandstone.
+  isNaturalMineRock(name) or isSoftEarth(name) or name in ["sandstone", "red_sandstone"]
+
+proc hasAdjacentStructure(blocks: Table[BlockPos, string], p: BlockPos): bool =
+  ## True when any Dirs6 neighbor of p is a player structure (masonry, farm, path...).
+  for (dx, dy, dz) in Dirs6:
+    if isShaftBuildingHazard(blocks.getOrDefault((p.x + dx, p.y + dy, p.z + dz))):
+      return true
+  false
+
 proc isPassableEscape(name: string): bool =
   isAirLike(name) or name == "ladder"
 
@@ -192,8 +208,12 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         for hc in checkCells:
           let hb = blocks.getOrDefault(hc)
           if isPassableEscape(hb): continue
-          if hasPick and isNaturalMineRock(hb) and not dummyTask.protectedDig(hc, hb) and
-              not hasAdjacentFluid(blocks, hc):
+          # #150: soft earth (dirt/grass hillside pockets) is diggable even without a pick,
+          # but never next to a player structure; yard digs stay allowed as a last resort.
+          if isEscapeDiggable(hb) and (hasPick or isSoftEarth(hb)) and
+              not isShaftBuildingHazard(hb) and not dummyTask.protectedTravel(hc) and
+              not hasAdjacentFluid(blocks, hc) and
+              (not dummyTask.inYard(hc) or not hasAdjacentStructure(blocks, hc)):
             clears.add hc
           else:
             headOk = false
@@ -216,7 +236,9 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
             if isWalkFloor(sb):
               solidY = sy
               break
-            if not isScaffoldReplaceable(sb) or dummyTask.inYard(sp) or
+            # #150: scaffold columns may pass through the outer yard (a buried natural pocket
+            # must still be buildable out of); stepCost penalizes yard placements below.
+            if not isScaffoldReplaceable(sb) or
                 dummyTask.protectedTravel(sp) or hasAdjacentFluid(blocks, sp):
               columnSafe = false
               break
@@ -230,11 +252,20 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
 
         # Keep existing walkable moves cheapest, then scaffold steps, then controlled rock mining.
         # Strongly prefer climbing away from nearby lava falls/pools so we never route near lava hazards.
+        # #150: digging/scaffolding inside the outer yard is heavily penalized so existing walkable
+        # routes and free climbs always win first, while a buried pocket can still break out.
         let lavaPenalty = if hasNearbyLava(blocks, n, 3): 35 else: 0
+        var yardDigCost = 0
+        for hc in clears:
+          if dummyTask.inYard(hc): inc yardDigCost
+        var yardPlaceCost = 0
+        for pl in places:
+          if dummyTask.inYard(pl): inc yardPlaceCost
         let stepCost =
           (if clears.len == 0 and places.len == 0: 1
            elif clears.len == 0: 4 + places.len * 3
-           else: 6 + clears.len * 6 + places.len * 4) + lavaPenalty
+           else: 6 + clears.len * 6 + places.len * 4) + lavaPenalty +
+          yardDigCost * 16 + yardPlaceCost * 4
         let nextCost = cur.cost + stepCost
         if nextCost < dist.getOrDefault(n, high(int)):
           dist[n] = nextCost

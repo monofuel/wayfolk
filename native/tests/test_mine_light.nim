@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  bot/[mine_light, mine_routes, mine_shaft, mining, types]
+  bot/[mine_light, mine_routes, mine_shaft, mining, types, underground_escape]
 
 let
   ids = {"torch":1'i32, "stick":2'i32, "spruce_planks":3'i32}.toTable()
@@ -136,7 +136,7 @@ block staircaseSkips180ReverseAndSetsFlatLanding:
   task.rotateMineDirSafely(true, true)
   doAssert task.mineTurns >= 4
 
-block staircaseForwardSupportBlockRotatesInsteadOfCutting:
+block staircaseForwardSupportBlockRotatesInsteadOfCut:
   # #101: a forward clearance cell that is a saved stair support block must rotate away, never be cut.
   var task = BotTask(kind: tkMineResource, minePhase: mnShaftCheck,
     mineDirX: 1, mineDirZ: 0, mineLastDirX: 1, mineLastDirZ: 0,
@@ -146,3 +146,55 @@ block staircaseForwardSupportBlockRotatesInsteadOfCutting:
   doAssert task.clearCells.len == 0, "the stair support block must never enter clearCells"
   doAssert (task.mineDirX, task.mineDirZ) == (0, 1), "the miner must rotate away from the support"
   doAssert task.mineBypassSteps >= 2
+
+block snowhavenHillsidePocketEscape:
+  # Live Snowhaven regression (#150): a bot trapped in a 2-block-deep dirt/grass
+  # hillside pocket inside the outer yard must break out by digging soft earth
+  # (no pickaxe required) instead of being refused by the blanket inYard guard.
+  var blocks: Table[BlockPos, string]
+  for x in -44 .. -34:
+    for z in 7 .. 17:
+      for y in 68 .. 76:
+        blocks[(x, y, z)] = "dirt"
+  # Carve the 2-block-deep pocket the bot is trapped in at (-39, 72, 12).
+  for y in 72 .. 73:
+    for dx in -1 .. 1:
+      for dz in -1 .. 1:
+        blocks[(-39 + dx, y, 12 + dz)] = "air"
+  # Cap the pocket with grass_block at y=74 (soft earth, diggable without a pick).
+  for dx in -2 .. 2:
+    for dz in -2 .. 2:
+      blocks[(-39 + dx, 74, 12 + dz)] = "grass_block"
+  let plan = planUndergroundEscape(
+    blocks, (-39, 72, 12), @[], some((0, 71, 10)),
+    some(BaseHull(minX: -42, minZ: -42, maxX: 30, maxZ: 65)),
+    none(BlockPos), hasPick = false, scaffoldCount = 16)
+  doAssert plan.found, "hillside dirt pocket must escape: " & plan.reason
+  doAssert plan.targetPos.y >= 75, "escape must reach y>=75, got " & $plan.targetPos
+
+block yardStructureAdjacentEarthNotDug:
+  # Building safety inside inYard: a blocking dirt/grass cell adjacent to a player
+  # structure (oak_planks) must never be cleared even when it blocks the escape (#150).
+  var blocks: Table[BlockPos, string]
+  for x in -44 .. -34:
+    for z in 7 .. 17:
+      for y in 68 .. 76:
+        blocks[(x, y, z)] = "dirt"
+  for y in 72 .. 73:
+    for dx in -1 .. 1:
+      for dz in -1 .. 1:
+        blocks[(-39 + dx, y, 12 + dz)] = "air"
+  for dx in -2 .. 2:
+    for dz in -2 .. 2:
+      blocks[(-39 + dx, 74, 12 + dz)] = "grass_block"
+  # A player structure right next to the cap cell above the bot's column.
+  blocks[(-38, 74, 12)] = "oak_planks"
+  let plan = planUndergroundEscape(
+    blocks, (-39, 72, 12), @[], some((0, 71, 10)),
+    some(BaseHull(minX: -42, minZ: -42, maxX: 30, maxZ: 65)),
+    none(BlockPos), hasPick = false, scaffoldCount = 16)
+  doAssert plan.found, "pocket must still escape via a structure-free column: " & plan.reason
+  for st in plan.steps:
+    for cb in st.clearBlocks:
+      doAssert cb != (-39, 74, 12),
+        "structure-adjacent earth must never be dug: " & $cb
