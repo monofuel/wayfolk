@@ -91,6 +91,15 @@ proc protectedEscapeCell(task: BotTask, blocks: Table[BlockPos, string], p: Bloc
       return true
   false
 
+proc canEscapeDigBlock*(task: BotTask, blocks: Table[BlockPos, string], p: BlockPos,
+    name: string, hasPick: bool): bool =
+  ## Single source of truth for blocks tkUndergroundEscape may clear (used by planner + guardExcavation).
+  isEscapeDiggable(name) and (hasPick or isSoftEarth(name)) and
+    not isShaftBuildingHazard(name) and
+    not task.protectedEscapeCell(blocks, p, isSoftEarth(name)) and
+    not hasAdjacentFluid(blocks, p) and
+    (not task.inYard(p) or not hasAdjacentStructure(blocks, p))
+
 proc isPassableEscape(name: string): bool =
   isAirLike(name) or name == "ladder"
 
@@ -227,10 +236,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
           if isPassableEscape(hb): continue
           # #150: soft earth (dirt/grass hillside pockets) is diggable even without a pick,
           # but never next to a player structure; yard digs stay allowed as a last resort.
-          if isEscapeDiggable(hb) and (hasPick or isSoftEarth(hb)) and
-              not isShaftBuildingHazard(hb) and not dummyTask.protectedEscapeCell(blocks, hc, isSoftEarth(hb)) and
-              not hasAdjacentFluid(blocks, hc) and
-              (not dummyTask.inYard(hc) or not hasAdjacentStructure(blocks, hc)):
+          if dummyTask.canEscapeDigBlock(blocks, hc, hb, hasPick):
             clears.add hc
           else:
             headOk = false

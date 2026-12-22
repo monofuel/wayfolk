@@ -2,7 +2,7 @@
 
 import
   std/[json, math, options, strutils, tables],
-  ../bot/[build_plots, mine_routes, types],
+  ../bot/[build_plots, mine_routes, types, underground_escape],
   ./[actors, memory_store]
 
 const BuildingDepth = 10
@@ -235,8 +235,13 @@ proc guardExcavation*(folk: Folk) =
     folk.task.blockedMine("No home available to check the dig boundary. Stopped without digging.")
     return
   if not v.nonOverworld: folk.task.mineHull = folk.observedHull
-  if not v.hasLook or
-      folk.task.protectedDig(v.look,v.lookBlock) or
+  let digBlocked =
+    if folk.task.kind == tkUndergroundEscape:
+      not folk.task.canEscapeDigBlock(folk.task.tidyBlocks, v.look, v.lookBlock,
+        v.hasUsablePickaxe())
+    else:
+      folk.task.protectedDig(v.look, v.lookBlock)
+  if not v.hasLook or digBlocked or
       abs(folk.action.yaw-v.yaw) > 0.1 or abs(folk.action.pitch-v.pitch) > 0.1:
     folk.action.mine = false
   else:

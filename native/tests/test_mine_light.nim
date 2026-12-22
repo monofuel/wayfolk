@@ -1,8 +1,9 @@
 ## Exercise darkness, supplies, placement failures and measured recovery on the mining entry path.
 
 import
-  std/[options, tables],
-  bot/[mine_light, mine_routes, mine_shaft, mining, types, underground_escape]
+  std/[json, options, tables],
+  bot/[mine_light, mine_routes, mine_shaft, mining, types, underground_escape],
+  policy/[actors, mine_memory]
 
 let
   ids = {"torch":1'i32, "stick":2'i32, "spruce_planks":3'i32}.toTable()
@@ -238,3 +239,28 @@ block escapeExecutorMinesGrassBlock:
   task.stepUndergroundEscape(view, input, outQuery)
   doAssert input.mine and not task.finished,
     "ueClearMine must hold input.mine on queued grass_block"
+
+block guardExcavationAllowsEscapeGrassAndBlocksStructures:
+  # Live Snowhaven regression (#150): guardExcavation must let tkUndergroundEscape
+  # mine soft earth through canEscapeDigBlock, while still blocking structure-adjacent digs.
+  var tidy: Table[BlockPos, string]
+  var folk = Folk(name: "Wayfarer",
+    memory: %*{"basePlan": {"hull": [-42, -42, 30, 65]}},
+    task: BotTask(kind: tkUndergroundEscape, mineHome: some((0, 71, 10)),
+      mineSign: some((-38, 69, 10)), tidyBlocks: tidy),
+    action: Action(mine: true, yaw: -88.0, pitch: 5.0),
+    lastView: ActorView(hasLook: true, look: (-37, 74, 11), lookBlock: "grass_block",
+      yaw: -88.0, pitch: 5.0))
+  folk.guardExcavation()
+  doAssert folk.action.mine, "escape must keep mining queued grass_block"
+
+  folk.lastView.lookBlock = "oak_planks"
+  folk.action.mine = true
+  folk.guardExcavation()
+  doAssert not folk.action.mine, "non-diggable structure block must stop the swing"
+
+  folk.task.tidyBlocks[(-36, 74, 11)] = "oak_planks"
+  folk.lastView.lookBlock = "grass_block"
+  folk.action.mine = true
+  folk.guardExcavation()
+  doAssert not folk.action.mine, "structure-adjacent earth must never be dug"
