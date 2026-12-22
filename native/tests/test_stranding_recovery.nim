@@ -43,7 +43,7 @@ say = function(msg) rec("say", msg) end
 reply = function(...) rec("reply", ...) end
 whisper = function(to, msg) rec("whisper", to, msg) end
 world = { query = function(kind, payload, radius) rec("world.query", kind, payload, radius); return 1 end }
-query = { survival = function() end, eatFood = function() end }
+query = { survival = function() end, eatFood = function() end, craftIngredients = function() return 1 end }
 ownership = { authority = function() return "owner" end, owner = function() return "Monofuel" end, change = function() return true, "" end }
 agentPending = function() return false end
 log = function() end
@@ -305,6 +305,67 @@ tick = tick + 200
 update()
 assertLastCall("escape_underground")
 pilotGoal = nil
+
+-- Phase 10: #150 stuck-watchdog dead-end escalates to the 3D escape planner, bounded by a 600-tick cooldown.
+me.x, me.y, me.z = 40.5, 70.0, 0.5
+me.nonOverworld, me.inWater, me.inPit, me.nearStructure = false, false, false, false
+blocks.world_solid = function() return false end
+blocks.world_name = function() return "air" end
+pilotGoal = nil
+memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 71, z = 10 } })
+on_task_done("tkUndergroundEscape", true, "done")
+memory.set("stranding", nil)
+memory.set("stuck_escape_until", nil)
+memory.set("assistance_alert", nil)
+for k = 1, 34 do inventory[k] = { item = "cobblestone", count = 64 } end
+_TEST_CLEAR()
+tick = tick + 100
+update()
+on_query(1, {})
+on_task_done("tkGoto", false, "dead end")
+local idleCfg = memory.get("idle")
+if type(idleCfg) == "table" and type(idleCfg.failedUntil) == "table" then
+  idleCfg.failedUntil = {}
+end
+tick = tick + 100
+update()
+on_query(1, {})
+for i = 1, 4 do
+  on_task_done("tkGoto", false, "dead end")
+end
+local escapes = 0
+for _, e in ipairs(_TEST_RECORDED) do
+  if e.fn == "escape_underground" then escapes = escapes + 1 end
+end
+assert(escapes == 1, "5 stuck failures must escalate to escape_underground once, got " .. escapes)
+assert(memory.get("stuck_escape_until") ~= nil, "escape cooldown must be recorded")
+
+-- A second burst within the 600-tick cooldown must NOT spam escape_underground.
+on_task_done("tkUndergroundEscape", true, "done")
+idleCfg = memory.get("idle")
+if type(idleCfg) == "table" and type(idleCfg.failedUntil) == "table" then
+  idleCfg.failedUntil = {}
+end
+_TEST_CLEAR()
+tick = tick + 100
+update()
+on_query(1, {})
+on_task_done("tkGoto", false, "dead end")
+idleCfg = memory.get("idle")
+if type(idleCfg) == "table" and type(idleCfg.failedUntil) == "table" then
+  idleCfg.failedUntil = {}
+end
+tick = tick + 100
+update()
+on_query(1, {})
+for i = 1, 4 do
+  on_task_done("tkGoto", false, "dead end")
+end
+escapes = 0
+for _, e in ipairs(_TEST_RECORDED) do
+  if e.fn == "escape_underground" then escapes = escapes + 1 end
+end
+assert(escapes == 0, "cooldown must suppress a second escape, got " .. escapes)
 """
 
 proc main() =

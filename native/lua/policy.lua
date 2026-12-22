@@ -2569,7 +2569,16 @@ function on_task_done(kind, ok, message)
         if navStuckFails >= 5 then
           navStuckFails = 0
           navStuckLastX = nil
-          log("stuck-watchdog: no walkable exit found after lateral detours")
+          if (not me.nonOverworld) and (not me.inWater) and tick >= (memory.get("stuck_escape_until") or 0)
+              and type(bot.escape_underground) == "function" then
+            memory.set("stuck_escape_until", tick + 600)
+            idleTaskActive = true
+            idleCurrentChoice = "escape_underground"
+            log("stuck-watchdog: lateral detours exhausted — running 3D escape planner")
+            bot.escape_underground()
+          else
+            log("stuck-watchdog: no walkable exit found after lateral detours")
+          end
           return
         end
         idleTaskActive = true

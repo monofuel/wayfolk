@@ -53,6 +53,22 @@ block modelDesign:
   resumed.planClearance(existing, resumed.blueprint.cells)
   doAssert resumed.finished and not resumed.ok and resumed.clearCells.len == 0
 
+block spaceAsAirInDesign:
+  # #150: local models pass ' ' for air in ASCII layers; normalize it to '.' instead of rejecting.
+  let offered = {"build_design": "build an original design"}.toOrderedTable
+  let action = validateAction("""{"action":"build_design","name":"arch",
+    "design":{"palette":[{"symbol":"S","item":"cobblestone"}],"layers":[["S S","S.S"],["SSS"]]}}""",
+    offered, 8, idle = true)
+  let spec = action.arguments.design.get()
+  doAssert spec.layers[0] == "S.S/S.S", "space must encode as air: " & spec.layers[0]
+  try:
+    discard validateAction("""{"action":"build_design","name":"arch",
+      "design":{"palette":[{"symbol":"S","item":"cobblestone"}],"layers":[["S A"]]}}""",
+      offered, 8, idle = true)
+    doAssert false, "undeclared letters must still be rejected"
+  except ValueError as error:
+    doAssert "Undefined symbol 'A'" in error.msg
+
 block spatialObservation:
   let args = BlockMapArguments(radius: some(1), vertical: some(1))
   let scan = renderBlockMap(args, (-8, 68, -2), 42, proc(pos: BlockPos): string =

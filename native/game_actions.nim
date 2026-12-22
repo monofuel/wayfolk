@@ -181,14 +181,17 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     for y, rows in design.layers:
       if rows.len notin 1..11:
         raise newException(ValueError, &"Layer {y + 1} needs 1 to 11 Z rows.")
+      var cleanRows: seq[string]
       for z, row in rows:
         if row.len notin 1..11:
           raise newException(ValueError, &"Layer {y + 1}, row {z + 1} needs 1 to 11 characters.")
-        for x, symbol in row:
+        let cleanRow = row.replace(' ', '.')
+        for x, symbol in cleanRow:
           if symbol notin seen + {'.'}:
             raise newException(ValueError, &"Undefined symbol '{symbol}' in layer {y + 1}, row {z + 1}, column {x + 1}. Use a declared palette symbol or '.' for air.")
           if symbol != '.': used.incl symbol
-      encodedLayers.add rows.join("/")
+        cleanRows.add cleanRow
+      encodedLayers.add cleanRows.join("/")
     if used == {}:
       raise newException(ValueError, "the design must place at least one block")
     decodedDesign = some(DesignSpec(
