@@ -366,6 +366,35 @@ for _, e in ipairs(_TEST_RECORDED) do
   if e.fn == "escape_underground" then escapes = escapes + 1 end
 end
 assert(escapes == 0, "cooldown must suppress a second escape, got " .. escapes)
+
+-- Phase 11 (#152): idle build_design blocked-site rejection must pass saveIdleCfg without nil-call error
+do
+  local cfg = { failedUntil = {}, blockedBuildSites = {} }
+  local saved = 0
+  local fakeBot = {
+    build_ascii = function() return false, "site is occupied" end
+  }
+  local handled, started = _WF.goalVerify.dispatchIdleDesignOrFree(
+    "build_design",
+    {
+      name = "garden_arch",
+      x = 10, y = 70, z = 12,
+      design = { palette = { C = "cobblestone" }, layers = { { "C" } } }
+    },
+    cfg,
+    me,
+    blocks,
+    fakeBot,
+    tick,
+    function() saved = saved + 1 end,
+    function() end
+  )
+  assert(handled == true and started == false, "blocked build_design must be handled and not started")
+  assert(saved >= 2, "saveIdleCfg must run on both site record and failure persist, got " .. tostring(saved))
+  assert(cfg.blockedBuildSites["10,70,12"] ~= nil and cfg.blockedBuildSites["10,70,12"].reason == "site is occupied",
+    "blocked build site must be recorded in cfg.blockedBuildSites")
+  assert(cfg.lastFailure == "site is occupied", "cfg.lastFailure must preserve rejection reason")
+end
 """
 
 proc main() =

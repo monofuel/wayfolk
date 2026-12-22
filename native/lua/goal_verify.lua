@@ -295,7 +295,7 @@ local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign, saveIdleC
     reason = tostring(reason or "occupied"):sub(1, 100),
     wetDesign = wetDesign
   }
-  saveIdleCfg(cfg)
+  if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
 end
 
 local function blockedBuildSitesHint(cfg)
@@ -1149,7 +1149,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     if not ok then
       if args.x and args.y and args.z and isSiteBlockReason(reason) then
-        recordBlockedBuildSite(cfg, args.x, args.y, args.z, reason)
+        recordBlockedBuildSite(cfg, args.x, args.y, args.z, reason, nil, saveIdleCfg)
       end
       cfg.lastFailure = reason; saveIdleCfg(cfg); return true, false
     end
