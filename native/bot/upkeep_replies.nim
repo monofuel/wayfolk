@@ -73,6 +73,7 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
     task.upkeepOffhandEnchanted = false
     task.upkeepOffhandWorn = false
     task.upkeepHasHealthyShield = false
+    task.upkeepHasHealthyPick = false
     task.upkeepHealthyWeaponTier = 0
     task.upkeepWornWeaponSlot = -1
     task.upkeepHasHealthyBow = false
@@ -116,6 +117,8 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
             task.upkeepHasHealthyBow = true
           if nm == "shield" and not worn:
             task.upkeepHasHealthyShield = true
+          if nm.endsWith("_pickaxe") and not isLowDurability(dmg, maxDmg, 25):
+            task.upkeepHasHealthyPick = true
           if not worn and upkeepArmorTier(nm) >= 3:
             if nm.endsWith("_helmet"): task.upkeepHasHealthyArmor[0] = true
             elif nm.endsWith("_chestplate"): task.upkeepHasHealthyArmor[1] = true

@@ -225,6 +225,44 @@ block upkeepKitKeepsWaterBucketCarried:
     if w.item == "water_bucket": hasBucket = true
   doAssert hasBucket, "upkeep kit should pull a water_bucket from the base chest"
 
+block upkeepPullsSparePickaxeWhenCarriedOneIsWorn:
+  # #149: an inventoryGear audit marking the carried pickaxe <25% durability
+  # must pull a spare pickaxe from base chests during kit prep.
+  let gearChest = ChestInfo(pos: (2, 70, 6), slots: 27, occupied: 1,
+    labels: @["Tools & Gear"], items: {"iron_pickaxe": 1}.toTable)
+  let view = ActorView(x: 2.5, y: 70.5, z: 7.8, onGround: true, tick: 100,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1)])
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.chests = @[gearChest]
+  task.upkeepExpandChecked = true
+  task.upkeepPhase = ukCheckGear
+  task.handleUpkeepReply(view, "gearAudit", """{"ok":true,"inventoryGear":[
+    {"item":"iron_pickaxe","slot":0,"enchanted":false,"damage":200,"maxDamage":253}]}""")
+  var sparePulled = false
+  for w in task.withdrawQueue:
+    if w.item in ["diamond_pickaxe", "iron_pickaxe", "stone_pickaxe"]: sparePulled = true
+  doAssert sparePulled, "worn (<25%) carried pickaxe should trigger a spare pickaxe pull"
+
+block upkeepKeepsHealthyPickaxeWithoutSpare:
+  # #149: a carried pickaxe with >=25% remaining durability needs no extra spare.
+  let gearChest = ChestInfo(pos: (2, 70, 6), slots: 27, occupied: 1,
+    labels: @["Tools & Gear"], items: {"iron_pickaxe": 1}.toTable)
+  let view = ActorView(x: 2.5, y: 70.5, z: 7.8, onGround: true, tick: 100,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1)])
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.chests = @[gearChest]
+  task.upkeepExpandChecked = true
+  task.upkeepPhase = ukCheckGear
+  task.handleUpkeepReply(view, "gearAudit", """{"ok":true,"inventoryGear":[
+    {"item":"iron_pickaxe","slot":0,"enchanted":false,"damage":100,"maxDamage":253}]}""")
+  doAssert task.upkeepHasHealthyPick, "100/253 damage leaves >=25% durability"
+  for w in task.withdrawQueue:
+    doAssert not w.item.endsWith("_pickaxe"), "healthy pickaxe should not pull a spare: " & w.item
+  for c in task.craftQueue:
+    doAssert not c.item.endsWith("_pickaxe"), "healthy pickaxe should not craft a spare: " & c.item
+
 block upkeepStowNeverDumpsWaterBucket:
   # #145: inventory stow must never stash a carried water_bucket (P0 saves need it).
   let gearChest = ChestInfo(pos: (2, 70, 6), slots: 27, occupied: 1,

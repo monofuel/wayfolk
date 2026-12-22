@@ -245,6 +245,32 @@ block chestCoalSticksFuelTorchCraft:
   doAssert hasCoal and hasStick
   doAssert task.craftQueue.len == 1 and task.craftQueue[0].item == "torch"
 
+block undergroundEmergencyLogsPull16:
+  # #149: underground departure pulls up to 16 emergency logs from chests.
+  var actor = ActorView(x: 0.5, y: 71, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "stone_pickaxe", count: 1)])
+  var task = BotTask(kind: tkMineResource, minePhase: mnCheckChests,
+    mineUnderground: true, mineMinTier: 0, mineDropItem: "cobblestone",
+    targetCount: 1, deadlineTick: 100)
+  task.handleMineReply(actor, "craftIngredients",
+    """{"ok":true,"chests":[{"x":1,"y":71,"z":0,"items":{"oak_log":20}}]}""")
+  var logTotal = 0
+  for w in task.withdrawQueue:
+    if w.item.endsWith("_log"): logTotal += w.count
+  doAssert logTotal == 16, "underground run should pull 16 logs, got " & $logTotal
+  # A partial carry still tops up to 16 total.
+  var carrier = ActorView(x: 0.5, y: 71, z: 0.5, onGround: true,
+    inventory: @[InvItem(item: "oak_log", count: 4)])
+  var topped = BotTask(kind: tkMineResource, minePhase: mnCheckChests,
+    mineUnderground: true, mineMinTier: 0, mineDropItem: "cobblestone",
+    targetCount: 1, deadlineTick: 100)
+  topped.handleMineReply(carrier, "craftIngredients",
+    """{"ok":true,"chests":[{"x":1,"y":71,"z":0,"items":{"oak_log":20}}]}""")
+  var extra = 0
+  for w in topped.withdrawQueue:
+    if w.item.endsWith("_log"): extra += w.count
+  doAssert extra == 12, "carrying 4 logs should pull 12 more, got " & $extra
+
 block signedSoftmaxMarker:
   # The current entrance marker is farther down than the legacy wall sign above this tread.
   let at = ActorView(x: -21.5, y: 58, z: -325.5, onGround: true, health: 20)

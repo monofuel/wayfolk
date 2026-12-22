@@ -41,6 +41,10 @@ proc isNearlyBroken*(damage, maxDamage: int, enchanted: bool): bool =
   let rem = max(0, maxDamage - damage)
   (rem * 100 <= maxDamage * 15) or rem <= 2
 
+proc isLowDurability*(damage, maxDamage: int, pct = 25): bool =
+  ## True when a damageable item has less than `pct`% of its max durability remaining.
+  maxDamage > 0 and max(0, maxDamage - damage) * 100 < maxDamage * pct
+
 proc findFreshWeaponSlot*(view: ActorView, excludeSlot: int): int =
   ## Return the best carried sword slot other than `excludeSlot` (used to swap a freshly crafted/pulled sword to slot 0).
   const swords = ["netherite_sword", "diamond_sword", "iron_sword", "stone_sword"]

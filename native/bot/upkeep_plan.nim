@@ -237,10 +237,12 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
     var carryDiamond = view.countCarried("diamond")
 
     # 5a. Diamond pickaxe progression FIRST when >= 3 diamonds are stocked (unlocks obsidian + fast deep mining).
+    var hasHealthyPick = task.upkeepHasHealthyPick
     var willHaveDiamondPick = view.countCarried("diamond_pickaxe") > 0 or view.countCarried("netherite_pickaxe") > 0
     if not willHaveDiamondPick:
       if pullWithReserve("diamond_pickaxe", 1, 0) > 0:
         willHaveDiamondPick = true
+        hasHealthyPick = true
         inc kitItemsAdded
       elif carryDiamond + totalInChests("diamond") >= 3 and ensureSticks(2):
         if carryDiamond < 3:
@@ -250,7 +252,34 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
           carrySticks -= 2
           task.craftQueue.add ("diamond_pickaxe", 1)
           willHaveDiamondPick = true
+          hasHealthyPick = true
           inc kitItemsAdded
+
+    # 5a1. Spare pickaxe for underground runs (#149): when the gear audit shows no
+    # healthy pickaxe (missing or all < 25% remaining durability), pull a spare from
+    # chests or craft one — never downgrade or drop the worn/enchanted original.
+    if task.upkeepHasGearAudit and not hasHealthyPick:
+      if pullWithReserve("diamond_pickaxe", 1, 0) == 0 and
+          pullWithReserve("iron_pickaxe", 1, 0) == 0 and
+          pullWithReserve("stone_pickaxe", 1, 0) == 0:
+        if carryIron + totalInChests("iron_ingot") >= 3 and ensureSticks(2):
+          if carryIron < 3:
+            carryIron += pullWithReserve("iron_ingot", 3 - carryIron, 0)
+          if carryIron >= 3:
+            carryIron -= 3
+            carrySticks -= 2
+            task.craftQueue.add ("iron_pickaxe", 1)
+            inc kitItemsAdded
+        elif carryCobble + max(0, totalInChests("cobblestone") - 4) >= 3 and ensureSticks(2):
+          if carryCobble < 3:
+            carryCobble += pullWithReserve("cobblestone", 3 - carryCobble, 4)
+          if carryCobble >= 3:
+            carryCobble -= 3
+            carrySticks -= 2
+            task.craftQueue.add ("stone_pickaxe", 1)
+            inc kitItemsAdded
+      else:
+        inc kitItemsAdded
 
     # 5a2. Melee weapon progression: upgrade stone -> iron -> diamond as materials become available
     # (never downgrading existing enchanted or superior gear).

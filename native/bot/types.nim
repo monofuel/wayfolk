@@ -322,7 +322,7 @@ type
     upkeepOffhandItem*: string
     upkeepOffhandEnchanted*: bool
     upkeepOffhandWorn*: bool
-    upkeepHasHealthyShield*: bool
+    upkeepHasHealthyShield*, upkeepHasHealthyPick*: bool
     upkeepHealthyWeaponTier*: int
     upkeepWornWeaponSlot*: int
     upkeepHasHealthyBow*: bool

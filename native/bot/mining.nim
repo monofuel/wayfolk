@@ -382,16 +382,16 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
               task.craftQueue.add ("stick", stoneStickBatches)
             task.craftQueue.add ("stone_pickaxe", canStoneNow)
 
-    # 3. Grab emergency logs (8) + torches for deep underground runs so staircases stay lit
+    # 3. Grab emergency logs (16) + torches for deep underground runs so staircases stay lit
     #    and the bot can craft fresh stone pickaxes underground to conserve iron/diamond picks.
     if task.mineUnderground:
       var logsCarried = view.countCarried("*_log")
-      if logsCarried < 8:
+      if logsCarried < 16:
         for c in chests:
-          if logsCarried >= 8: break
+          if logsCarried >= 16: break
           for k, v in c.items:
             if k.endsWith("_log") and v > 0:
-              let take = min(8 - logsCarried, v)
+              let take = min(16 - logsCarried, v)
               task.withdrawQueue.add (c.pos, k, take)
               logsCarried += take
               break
