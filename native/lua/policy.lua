@@ -2794,18 +2794,27 @@ function on_query(id, reply)
   local curTaskObj = (type(bot.task) == "function") and bot.task() or nil
   local curK = (curTaskObj and curTaskObj.kind) or "tkNone"
   local curActive = (curTaskObj and curTaskObj.active == true) or false
-  if idle and type(vrMod.shouldReturnBeforeDusk) == "function" and (type(reply.timeOfDay) == "number" or reply.isThundering == true) then
+  local duskAbortable = curActive and type(vrMod.duskAbortableTasks) == "table"
+    and vrMod.duskAbortableTasks[curK] == true
+  if (idle or duskAbortable) and type(vrMod.shouldReturnBeforeDusk) == "function"
+      and (type(reply.timeOfDay) == "number" or reply.isThundering == true)
+      and idleCurrentChoice ~= "return_home" then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
     local storming = (reply.isThundering == true)
     if vrMod.shouldReturnBeforeDusk(reply.timeOfDay, h, curK, curActive, storming) and tick >= (cfg.failedUntil.return_home or 0) then
+      if curActive then bot.cancel_all() end
       local dx, dz = h.x - me.x, h.z - me.z
       local dist = math.sqrt(dx * dx + dz * dz)
       local hop = math.min(dist, 24)
       idleTaskActive = true
       idleCurrentChoice = "return_home"
       bot.goto_pos(me.x + dx * hop / dist, dist <= 24 and (h.y or -999) or -999, me.z + dz * hop / dist, 3.0)
-      log(storming and "safety: heading home before storm" or "safety: heading home before dusk")
+      if curActive then
+        log("safety: aborting " .. curK .. " at dusk to head home")
+      else
+        log(storming and "safety: heading home before storm" or "safety: heading home before dusk")
+      end
       return
     end
   end

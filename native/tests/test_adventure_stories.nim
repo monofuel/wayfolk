@@ -158,6 +158,7 @@ block luaAdventureLoggingAndPreDuskSafety:
     _log = {}
     _said = {}
     _gotopos = {}
+    _cancels = 0
     _sleepCalls = 0
     _adventures = {}
     _discoveries = 0
@@ -217,6 +218,7 @@ block luaAdventureLoggingAndPreDuskSafety:
       task = function() return _curTask end,
       count = function(item) return _carried[item] or 0 end,
       stop = function() _curTask = { active = false, kind = "tkNone" } end,
+      cancel_all = function() _cancels = _cancels + 1; _curTask = { active = false, kind = "tkNone" } end,
       goto_pos = function(x, y, z, r)
         _gotopos[#_gotopos + 1] = { x = x, y = y, z = z, r = r }
         _curTask = { active = true, kind = "tkGoto" }
@@ -692,6 +694,55 @@ block luaAdventureLoggingAndPreDuskSafety:
       local landmarks = memory.get("built_landmarks")
       assert(type(landmarks) == "table" and #landmarks >= 1, "tkPlaceSign must save a VR landmark")
       assert(landmarks[1].kind == "plaque", "landmark must be kind=plaque")
+    end
+
+    -- 15. #148 hard sunset abort: active open-surface field tasks abort at dusk and hop toward home,
+    -- while combat/fire/sleep tasks and deep underground (y<56) chores keep running.
+    do
+      on_chat(1, "Monofuel", "stop tour", "k-stop-tour", "", "00000000-0000-0000-0000-000000000001")
+      me.x, me.y, me.z = 40, 64, 0
+      memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, failedUntil = {} })
+      local preAbortWalk, preAbortCancel = #_gotopos, _cancels
+      _curTask = { active = true, kind = "tkHarvestTrees" }
+      idleCurrentChoice = nil
+      tick = 3000
+      on_query("survival", { difficulty = "easy", timeOfDay = 11800, dayCount = 1, canSleepNow = false, isSleeping = false })
+      assert(#_gotopos == preAbortWalk + 1 and _gotopos[#_gotopos].x < 25 and _cancels == preAbortCancel + 1,
+        "active tkHarvestTrees at dusk >24 blocks from home must hard-abort, cancel and hop toward home")
+      assert(_log[#_log]:find("aborting tkHarvestTrees", 1, true),
+        "dusk abort must log the aborted task kind")
+
+      -- The return_home guard must not restart our own return walk on the next tick.
+      local preRepeatWalk = #_gotopos
+      on_query("survival", { difficulty = "easy", timeOfDay = 11800, dayCount = 1, canSleepNow = false, isSleeping = false })
+      assert(#_gotopos == preRepeatWalk, "an in-flight return_home walk must not be restarted every tick")
+
+      _curTask = { active = true, kind = "tkBuild" }
+      idleCurrentChoice = nil
+      local preBuildWalk = #_gotopos
+      tick = 3100
+      on_query("survival", { difficulty = "easy", timeOfDay = 11800, dayCount = 1, canSleepNow = false, isSleeping = false })
+      assert(#_gotopos == preBuildWalk + 1, "active tkBuild at dusk must also hard-abort toward home")
+
+      -- Non-abortable safety tasks keep running at dusk.
+      for _, kind in ipairs({ "tkCombat", "tkExtinguish", "tkSleep" }) do
+        _curTask = { active = true, kind = kind }
+        idleCurrentChoice = nil
+        local preKeepWalk = #_gotopos
+        tick = 3200
+        on_query("survival", { difficulty = "easy", timeOfDay = 11800, dayCount = 1, canSleepNow = false, isSleeping = false })
+        assert(#_gotopos == preKeepWalk, kind .. " must never be hard-aborted at dusk")
+      end
+
+      -- Deep underground (y < 56) field tasks are never dusk-aborted.
+      me.y = 40
+      _curTask = { active = true, kind = "tkHarvestTrees" }
+      idleCurrentChoice = nil
+      local preDeepWalk = #_gotopos
+      tick = 3300
+      on_query("survival", { difficulty = "easy", timeOfDay = 11800, dayCount = 1, canSleepNow = false, isSleeping = false })
+      assert(#_gotopos == preDeepWalk, "underground y<56 field tasks must not be dusk-aborted")
+      me.y = 64
     end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)

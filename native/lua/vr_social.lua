@@ -662,13 +662,23 @@ local function initVrSocial(deps)
     )
   end
 
+  -- Open-surface field chores that may be hard-aborted at dusk/storm to head home.
+  -- Combat, fire, sleep, escape, salvage, death recovery and deep mining must keep running.
+  local duskAbortableTasks = {
+    tkHarvestTrees = true, tkBuild = true, tkGoto = true,
+    tkTendCrops = true, tkFishing = true, tkTendLivestock = true
+  }
+
   local function shouldReturnBeforeDusk(tod, home, curKind, active, storming)
     local isStorm = (storming == true) or (storming == nil and me.isThundering == true)
     local isLateDay = (type(tod) == "number" and tod >= 11400 and tod < 12541)
     if (not isStorm) and (not isLateDay) then return false end
     if me.nonOverworld or isTourActive() or deps.nearbyThreat() then return false end
     if type(home) ~= "table" or not home.x or not home.z then return false end
-    if active and curKind ~= "tkNone" then return false end
+    if active and curKind ~= "tkNone" then
+      -- Hard sunset abort: only abortable open-surface field tasks, never deep underground.
+      if not (duskAbortableTasks[curKind] == true and (me.y or 64) >= 56) then return false end
+    end
     local dx, dz = (me.x or 0) - home.x, (me.z or 0) - home.z
     return (dx * dx + dz * dz) > (24.0 * 24.0)
   end
@@ -880,7 +890,8 @@ local function initVrSocial(deps)
     creativeBuildContext = creativeBuildContext,
     buildChatHint = buildChatHint,
     recordTaskAdventure = recordTaskAdventure,
-    shouldReturnBeforeDusk = shouldReturnBeforeDusk
+    shouldReturnBeforeDusk = shouldReturnBeforeDusk,
+    duskAbortableTasks = duskAbortableTasks
   }
 end
 
