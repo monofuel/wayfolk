@@ -94,7 +94,7 @@ type
     slShelterSurvey, slShelterDig, slShelterCap, slShelterWaitDawn, slShelterUncap
 
   DeathPhase* = enum
-    drInspect, drWalk, drLureCamper, drSweep, drEquipArmor, drClear
+    drInspect, drSiteCheck, drWalk, drLureCamper, drSweep, drEquipArmor, drClear
 
   SalvagePhase* = enum
     svSweep, svFindChest, svWalkChest, svFindTable, svWalkTable, svCraftChest,

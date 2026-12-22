@@ -4,8 +4,8 @@
 ##   looping back with A* `stepNav` to snatch & re-equip gear, and preserves `lastDeath` until safe.
 
 import
-  std/[json, math, options, strformat, strutils],
-  ./[nav, salvage_drops, types]
+  std/[json, math, options, strformat, strutils, tables],
+  ./[mine_routes, nav, salvage_drops, types]
 
 export salvage_drops.startSalvageDrops, salvage_drops.handleSalvageReply, salvage_drops.stepSalvageDrops
 
@@ -137,11 +137,27 @@ proc handleDeathReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.deathSummary = &"Dropped {dropped} item(s) in {deathDim} at ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z}); can't reach that dimension automatically."
         task.deathPhase = drClear
         return
-      task.nav = initNav(dx, dy, dz, 1.8)
-      task.status = &"returning to death site ({task.deathPos.x}, {task.deathPos.y}, {task.deathPos.z}) to recover {dropped} item(s)"
-      task.deathPhase = drWalk
+      task.status = "checking death site for lava hazard"
+      task.deathPhase = drSiteCheck
     except CatchableError:
       finishDeathRecovery(task, false, "Could not inspect death recovery state.")
+
+  of drSiteCheck:
+    let p = task.deathPos
+    var lavaSeen = false
+    let cells = parseRegionMap(reply)
+    for dx in -1..1:
+      for dy in -1..0:
+        for dz in -1..1:
+          let b = cells.getOrDefault((p.x + dx, p.y + dy, p.z + dz))
+          if b == "lava" or b == "flowing_lava": lavaSeen = true
+    if lavaSeen:
+      task.deathSummary = &"Death site ({p.x}, {p.y}, {p.z}) is in lava; writing off dropped gear instead of running back."
+      task.deathPhase = drClear
+    else:
+      task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 1.8)
+      task.status = &"returning to death site ({p.x}, {p.y}, {p.z}) to recover {task.deathDroppedCount} item(s)"
+      task.deathPhase = drWalk
 
   of drEquipArmor:
     var equippedNow = 0
@@ -191,6 +207,11 @@ proc stepDeathRecovery*(task: var BotTask, view: ActorView, input: var ActorInpu
   case task.deathPhase
   of drInspect:
     outQuery = some(BotQueryReq(kind: "survival", payload: "", radius: 0))
+
+  of drSiteCheck:
+    let p = task.deathPos
+    outQuery = some(BotQueryReq(kind: "region",
+      payload: &"{p.x-1},{p.y-1},{p.z-1},{p.x+1},{p.y+1},{p.z+1}", radius: 0))
 
   of drWalk:
     let p = task.deathPos

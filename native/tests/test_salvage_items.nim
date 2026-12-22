@@ -99,7 +99,9 @@ block deathRecoverySplitSmoke:
   dt.stepDeathRecovery(dv, di, dq)
   doAssert dq.isSome and dq.get().kind == "survival"
   dt.handleDeathReply(dv, "survival", """{"dimension":"minecraft:overworld","lastDeath":{"x":12,"y":64,"z":-8,"droppedCount":4,"keepInventory":false,"dimension":"minecraft:overworld"}}""")
-  doAssert dt.deathPhase == drWalk and dt.deathPos == (12, 64, -8)
+  doAssert dt.deathPhase == drSiteCheck and dt.deathPos == (12, 64, -8)
+  dt.handleDeathReply(dv, "region", "12,64,-8,stone")
+  doAssert dt.deathPhase == drWalk
 
 block partySplitSmoke:
   var pt: BotTask

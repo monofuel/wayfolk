@@ -2732,8 +2732,61 @@ function on_query(id, reply)
   local idle = not curTask or not curTask.active or curTask.kind == "tkNone"
   if reply.lastDeath and (not curTask or (curTask.kind ~= "tkDeathRecovery" and curTask.kind ~= "tkCombat" and curTask.kind ~= "tkExtinguish")) then
     idleTaskActive = false
-    bot.recover_death()
-    return
+    local ld = reply.lastDeath
+    local dx, dy, dz = ld.x or 0, ld.y or 0, ld.z or 0
+    local dTick = ld.tick or 0
+    -- #149: bounded death history (last 12000 ticks), deduped by ld.tick so repeated
+    -- 20-tick survival polls never double-count the same death.
+    local hist = memory.get("death_history") or {}
+    local kept = {}
+    for _, e in ipairs(hist) do
+      if e.tick ~= dTick and tick - (e.tick or 0) <= 12000 then
+        kept[#kept + 1] = e
+      end
+    end
+    local nearCount = 1
+    for _, e in ipairs(kept) do
+      local ex, ey, ez = e.x or 0, e.y or 0, e.z or 0
+      if math.sqrt((ex - dx) ^ 2 + (ey - dy) ^ 2 + (ez - dz) ^ 2) <= 16 then
+        nearCount = nearCount + 1
+      end
+    end
+    kept[#kept + 1] = { x = dx, y = dy, z = dz, tick = dTick }
+    memory.set("death_history", kept)
+    if nearCount >= 2 then
+      -- Repeated deaths at the same site: write off instead of suicide-looping!
+      -- Fall through (no return) so eating/fire/dusk checks still run this tick.
+      if memory.get("death_written_off_tick") ~= dTick then
+        memory.set("death_written_off_tick", dTick)
+        log("death recovery: writing off repeated death site (" .. nearCount ..
+          " deaths near (" .. dx .. "," .. dy .. "," .. dz .. "))")
+      end
+    elseif not (curTask and curTask.kind == "tkBaseUpkeep" and
+        memory.get("death_regeared_tick") == dTick) then
+      -- First death here: an unarmed/unarmored bot at base grabs spare gear before corpse-running.
+      local unarmed = true
+      for _, st in ipairs(inventory or {}) do
+        local it = st.item or ""
+        if it:match("_sword$") or it:match("_axe$") or it == "bow" or it == "trident" then
+          unarmed = false
+          break
+        end
+      end
+      local unarmored = not (wornEquipment.head or wornEquipment.chest or
+        wornEquipment.legs or wornEquipment.feet)
+      local stock = idleLastStock or {}
+      local hasBackupGear = (stock.iron_sword or 0) + (stock.stone_sword or 0) +
+        (stock.diamond_sword or 0) + (stock.iron_chestplate or 0) > 0
+      if unarmed and unarmored and me.nearStructure and idle and
+          memory.get("death_regeared_tick") ~= dTick and hasBackupGear then
+        memory.set("death_regeared_tick", dTick)
+        idleTaskActive = true
+        bot.base_upkeep()
+        return
+      end
+      bot.recover_death()
+      return
+    end
   end
   if reply.food ~= nil and (tick - eatRetryTick >= 40) then
     local hp = reply.health or 20

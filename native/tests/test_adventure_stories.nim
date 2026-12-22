@@ -160,6 +160,8 @@ block luaAdventureLoggingAndPreDuskSafety:
     _gotopos = {}
     _cancels = 0
     _sleepCalls = 0
+    _recoverDeaths = 0
+    _baseUpkeeps = 0
     _adventures = {}
     _discoveries = 0
     _placedBlocks = {}
@@ -252,6 +254,8 @@ block luaAdventureLoggingAndPreDuskSafety:
         return true, ""
       end,
       sleep_bed = function() _sleepCalls = _sleepCalls + 1; return true end,
+      recover_death = function() _recoverDeaths = _recoverDeaths + 1; _curTask = { active = true, kind = "tkDeathRecovery" } end,
+      base_upkeep = function() _baseUpkeeps = _baseUpkeeps + 1; _curTask = { active = true, kind = "tkBaseUpkeep" } end,
       near_structure = function() return false end,
       jobs = function() return {} end,
       queued = function() return {} end
@@ -743,6 +747,49 @@ block luaAdventureLoggingAndPreDuskSafety:
       on_query("survival", { difficulty = "easy", timeOfDay = 11800, dayCount = 1, canSleepNow = false, isSleeping = false })
       assert(#_gotopos == preDeepWalk, "underground y<56 field tasks must not be dusk-aborted")
       me.y = 64
+    end
+
+    -- 16. #149 non-suicide death-recovery gate: first death corpse-runs, a second
+    -- distinct death within 16 blocks writes off, same-tick polls never double-count,
+    -- and a naked bot at base with stocked gear runs base_upkeep before recover_death.
+    do
+      memory.set("death_history", nil); memory.set("death_written_off_tick", nil)
+      memory.set("death_regeared_tick", nil)
+      inventory = {}; wornEquipment = {}
+      me.nearStructure = false; me.threatPresent, me.threatDist = false, 99
+      _curTask = { active = false, kind = "tkNone" }
+      idleTaskActive = false; idleCurrentChoice = nil; idleDecisionKey = nil
+      tick = 4000
+      startIdleDecision({})
+      local preRec = _recoverDeaths
+      on_query("survival", { lastDeath = { x = 0, y = 64, z = 0, tick = 100 } })
+      assert(_recoverDeaths == preRec + 1, "first death must call bot.recover_death()")
+      _curTask = { active = false, kind = "tkNone" }; idleTaskActive = false
+      local preRec2, preLog = _recoverDeaths, #_log
+      tick = 4100
+      on_query("survival", { lastDeath = { x = 5, y = 64, z = 0, tick = 200 } })
+      assert(_recoverDeaths == preRec2, "repeated nearby death must write off, not recover_death")
+      local sawWriteOff = false
+      for i = preLog + 1, #_log do
+        if _log[i]:find("writing off repeated death site", 1, true) then sawWriteOff = true end
+      end
+      assert(sawWriteOff, "write-off must log the repeated death site")
+      local preHist = #(memory.get("death_history") or {})
+      _curTask = { active = false, kind = "tkNone" }; idleTaskActive = false
+      tick = 4200
+      on_query("survival", { lastDeath = { x = 5, y = 64, z = 0, tick = 200 } })
+      assert(#(memory.get("death_history") or {}) == preHist, "same-tick poll must not double-count")
+      memory.set("death_history", nil); memory.set("death_regeared_tick", nil)
+      me.nearStructure = true; inventory = {}; wornEquipment = {}
+      _curTask = { active = false, kind = "tkNone" }
+      idleTaskActive = false; idleCurrentChoice = nil; idleDecisionKey = nil
+      startIdleDecision({ iron_sword = 1 })
+      local preUp, preRec3 = _baseUpkeeps, _recoverDeaths
+      tick = 4300
+      on_query("survival", { lastDeath = { x = 0, y = 64, z = 0, tick = 300 } })
+      assert(_baseUpkeeps == preUp + 1, "naked bot at base must call base_upkeep for spare gear")
+      assert(_recoverDeaths == preRec3 and idleTaskActive == true,
+        "re-gear must not corpse-run in the same tick and must stay idle-active")
     end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)

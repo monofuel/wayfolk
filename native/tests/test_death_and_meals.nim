@@ -8,6 +8,7 @@ import
 const
   Death = """{"dimension":"minecraft:overworld","lastDeath":{
     "x":-15.7,"y":64.0,"z":4.7,"droppedCount":18}}"""
+  SafeSite = "-17,63,3,stone;-16,64,4,stone;-15,65,5,stone"
   Camper = ActorView(x: -15.7, y: 64, z: 4.7, onGround: true, tick: 900, health: 20,
     threatPresent: true, threatDist: 5, threatDx: 5, safeDirMask: 255)
 
@@ -20,6 +21,12 @@ block respawnOnDropsWithNearbyZombie:
   task.startDeathRecovery(v)
   task.handleDeathReply(v, "survival", Death)
   doAssert task.deathPos == (-16, 64, 4)
+  doAssert task.deathPhase == drSiteCheck
+  task.stepDeathRecovery(v, input, query)
+  doAssert query.isSome and query.get().kind == "region"
+  task.handleDeathReply(v, "region", SafeSite)
+  doAssert task.deathPhase == drWalk
+  query.reset()
   task.stepDeathRecovery(v, input, query)
   doAssert task.deathPhase == drSweep and task.deathSiteSeen and query.isNone
   task.stepDeathRecovery(v, input, query)
@@ -44,16 +51,43 @@ block avoidImmediateCampersAndWrongLevel:
   var task: BotTask
   task.startDeathRecovery(view)
   task.handleDeathReply(view, "survival", Death)
+  doAssert task.deathPhase == drSiteCheck
   view.threatDist = 2
   view.threatDx = 2
+  task.stepDeathRecovery(view, input, query)
+  doAssert query.isSome and query.get().kind == "region"
+  task.handleDeathReply(view, "region", SafeSite)
+  doAssert task.deathPhase == drWalk
   task.stepDeathRecovery(view, input, query)
   doAssert task.deathPhase == drLureCamper and not task.deathSiteSeen
   task.startDeathRecovery(view)
   view.threatPresent = false
   view.y = 69
   task.handleDeathReply(view, "survival", Death)
-  task.stepDeathRecovery(view, input, query)
+  doAssert task.deathPhase == drSiteCheck
+  task.handleDeathReply(view, "region", SafeSite)
   doAssert task.deathPhase == drWalk and not task.deathSiteSeen
+
+block lavaDeathSiteWritesOffInsteadOfWalking:
+  # #149: a lava region reply at the death site must write off the dropped gear
+  # instead of walking the bot into lava; drClear then emits clearLastDeath.
+  var view = ActorView(x: -15.7, y: 64, z: 4.7, onGround: true, tick: 900, health: 20)
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  var task: BotTask
+  task.startDeathRecovery(view)
+  task.handleDeathReply(view, "survival", Death)
+  doAssert task.deathPhase == drSiteCheck
+  task.stepDeathRecovery(view, input, query)
+  doAssert query.isSome and query.get().kind == "region"
+  doAssert query.get().payload == "-17,63,3,-15,65,5"
+  task.handleDeathReply(view, "region", "-16,64,4,lava;-16,63,4,flowing_lava")
+  doAssert task.deathPhase == drClear
+  doAssert "in lava" in task.deathSummary
+  task.stepDeathRecovery(view, input, query)
+  doAssert query.isSome and query.get().kind == "clearLastDeath"
+  task.handleDeathReply(view, "clearLastDeath", """{"ok":true}""")
+  doAssert task.finished and task.ok
 
 block recoverFoodBeforeUpkeepAndWaitForHealing:
   var view = ActorView(x: 0.5, y: 71, z: 0.5, onGround: true, tick: 100, health: 10)
