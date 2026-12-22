@@ -238,7 +238,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let ip = task.combatShelterInside.get()
     let insideDist = dist2(view.x, view.z, ip.x.float64 + 0.5, ip.z.float64 + 0.5)
-    let stopDist = if task.combatShelterDoor.isSome: 1.6 else: 0.8
+    let stopDist = if task.combatShelterDoor.isSome: 1.6 else: 0.45
     if insideDist <= stopDist and abs(view.y - ip.y.float64) <= 1.5:
       if task.combatTarget.kind == "enderman" and not task.combatUnarmed:
         task.combatUnderRoof = true
@@ -256,7 +256,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         task.combatPhase = cbOpenShelterDoor
         return
     if stepNav(view, task.nav, input, outQuery):
-      if insideDist <= 1.8:
+      if insideDist <= stopDist:
         if task.combatTarget.kind == "enderman" and not task.combatUnarmed:
           task.combatUnderRoof = true
           task.combatPhase = cbPoll
@@ -265,7 +265,7 @@ proc stepCombat*(task: var BotTask, view: ActorView, input: var ActorInput,
         else:
           finishCombat(task, true, "Ducked under overhead roof cover safe from the phantom.")
       else:
-        task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.8)
+        task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, if task.combatShelterDoor.isSome: 0.8 else: 0.4)
     elif task.nav.failed or task.combatRetreatTicks > 110:
       task.combatShelterDoor = none(BlockPos)
       task.combatShelterInside = none(BlockPos)

@@ -1,8 +1,8 @@
 ## Replay blocked and open zombie approaches through the companion's actual reflex.
 
 import
-  std/[json, locks, options, tables],
-  bot/[sleep, types],
+  std/[json, locks, options, strutils, tables],
+  bot/[combat_steps, nav, sleep, types],
   policy/[actor_safety, actors, world_queries]
 
 const
@@ -113,4 +113,20 @@ stepSleep(bedTask, bedView, bedInput, bedQuery)
 doAssert not bedTask.finished, "multi-bed fallback must not immediately fail"
 doAssert bedTask.sleepBedPos.isSome and bedTask.sleepBedPos.get() == (15, 70, 10),
   "must fall back to the second bed candidate"
+# Open-roof phantom shelter: insideDist 1.4 must NOT finish; within 0.45 must duck under roof.
+tickNow = 350
+var pv = ActorView(x: 6.9, y: 70.0, z: 7.5, health: 20)
+pv.tick = tickNow
+var pt = BotTask(kind: tkCombat, combatPhase: cbWalkShelter,
+  combatTarget: HostileEntry(id: 31, kind: "phantom", distance: 3.0),
+  combatShelterInside: some((5, 70, 7)), deadlineTick: tickNow + 600)
+pt.nav = initNav(5.5, 70.0, 7.5, 1.5)
+var pInput = neutralInput(0'f32, 0'f32)
+var pQuery: Option[BotQueryReq] = none(BotQueryReq)
+stepCombat(pt, pv, pInput, pQuery)
+doAssert not pt.finished, "open-roof cover at 1.4 blocks must not finish combat"
+pv.x = 5.9
+stepCombat(pt, pv, pInput, pQuery)
+doAssert pt.finished and pt.message.contains("overhead roof"),
+  "within 0.45 blocks of the roofed tile must duck under roof"
 deinitLock(eventLock)

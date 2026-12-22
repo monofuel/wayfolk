@@ -155,7 +155,7 @@ proc handleCombatReply*(task: var BotTask, view: ActorView, kind, reply: string)
         else:
           task.combatShelterDoor = none(BlockPos)
           task.combatShelterDoorOpen = false
-          task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.9)
+          task.nav = initNav(ip.x.float64 + 0.5, ip.y.float64, ip.z.float64 + 0.5, 0.4)
           task.status = "ducking under overhead roof cover"
         task.combatPhase = cbWalkShelter
         found = true
