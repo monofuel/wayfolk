@@ -428,3 +428,56 @@ block wallAdjacentPitSoftmax125:
   task.planTidyHoles()
   doAssert task.roadCells == @[(-17, 63, -344), (-17, 64, -344)]
   doAssert task.surfaceBanks.len == 2 and task.surfaceBanks[0] == (-17, 65, -343)
+
+block doorLandingHolePlannedAndAudited:
+  var task = BotTask(kind: tkTidyBase, buildingKind: "audit", tidyCenter: (0, 71, 0), tidyRadius: 4)
+  for x in -4..4:
+    for z in -4..4:
+      for y in 68..72:
+        task.tidyLight[(x, y, z)] = 12
+      task.tidyBlocks[(x, 68, z)] = "stone"
+      task.tidyBlocks[(x, 69, z)] = "dirt"
+      task.tidyBlocks[(x, 70, z)] = "grass_block"
+  task.tidyBlocks[(0, 71, 0)] = "oak_door"
+  task.tidyBlocks[(0, 72, 0)] = "oak_door"
+  task.tidyBlocks.del((0, 70, 1))
+  task.tidyBlocks.del((0, 69, 1))
+  doAssert task.findDoorLandingHoles() == @[(0, 69, 1), (0, 70, 1)]
+  var plan = task
+  plan.buildingKind = ""
+  plan.planTidyHoles()
+  doAssert plan.roadCells == @[(0, 69, 1), (0, 70, 1)]
+  task.auditRemnants()
+  doAssert not task.ok and "unsafe door landing" in task.message
+
+block doorLandingRespectsMineAccessAndWater:
+  var task = BotTask(kind: tkTidyBase, tidyCenter: (0, 71, 0), tidyRadius: 4)
+  for x in -4..4:
+    for z in -4..4:
+      task.tidyBlocks[(x, 68, z)] = "stone"
+      task.tidyBlocks[(x, 69, z)] = "dirt"
+      task.tidyBlocks[(x, 70, z)] = "grass_block"
+  task.tidyBlocks[(0, 71, 0)] = "spruce_fence_gate"
+  task.tidyMines = @[(0, 71, 2)]
+  task.tidyBlocks.del((0, 70, 1))
+  task.tidyBlocks[(0, 70, -1)] = "water"
+  task.tidyBlocks.del((1, 70, -1))
+  task.tidyBlocks[(1, 69, -1)] = "water"
+  doAssert task.findDoorLandingHoles().len == 0
+
+block wallDoorAdjacentSwissCheesePit:
+  var task = BotTask(kind: tkTidyBase, tidyCenter: (0, 71, 0), tidyRadius: 4)
+  for x in -4..4:
+    for z in -4..4:
+      for y in 68..72:
+        task.tidyLight[(x, y, z)] = 12
+      task.tidyBlocks[(x, 69, z)] = "stone"
+      task.tidyBlocks[(x, 70, z)] = "grass_block"
+  task.tidyBlocks[(0, 70, -1)] = "stone_bricks"
+  task.tidyBlocks[(0, 71, -1)] = "spruce_door"
+  task.tidyBlocks[(0, 72, -1)] = "spruce_door"
+  task.tidyBlocks[(2, 70, -1)] = "bricks"
+  task.tidyBlocks.del((0, 70, 0))
+  task.tidyBlocks.del((2, 70, 0))
+  task.planTidyHoles()
+  doAssert task.roadCells == @[(0, 70, 0), (2, 70, 0)]

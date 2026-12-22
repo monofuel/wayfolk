@@ -23,6 +23,14 @@ proc open(name: string): bool =
   ## Treat missing cells in a successful region response as air.
   name in ["", "air", "cave_air", "snow", "grass", "tall_grass", "fern"]
 
+proc isPortalBlock(name: string): bool =
+  name.endsWith("_door") or name.endsWith("_fence_gate")
+
+proc isRimSupport(name: string): bool =
+  ground(name) or name.endsWith("_planks") or name == "dirt_path" or
+    name.endsWith("_log") or isPortalBlock(name) or
+    name in ["bricks", "mossy_cobblestone", "polished_deepslate", "deepslate_bricks"]
+
 proc protected*(b: Survey, x, y, z: int): bool =
   ## Preserve marked access, portal blocks and built stairs in and beside a depression.
   for (dx, dz) in Cardinal:
@@ -116,6 +124,38 @@ proc planBank(task: var BotTask, y: int) =
           task.roadCells.add (x,h,z)
           task.surfaceBanks.add landing
 
+proc findDoorLandingHoles*(task: BotTask): seq[BlockPos] =
+  ## Fill holes beneath door and fence-gate landings so thresholds stay solid.
+  let
+    c = task.tidyCenter
+    r = task.tidyRadius
+    b = task.tidyBlocks
+  var holes = initHashSet[BlockPos]()
+  for p, name in task.tidyBlocks:
+    if not isPortalBlock(name): continue
+    # Skip the upper half of a two-block door; only its lower half anchors a landing.
+    if name.endsWith("_door") and task.tidyBlocks.getOrDefault((p.x, p.y - 1, p.z)).endsWith("_door"): continue
+    let floorLevel = p.y - 1
+    for dx in -1..1:
+      for dz in -1..1:
+        let lx = p.x + dx
+        let lz = p.z + dz
+        if abs(lx - c.x) > r or abs(lz - c.z) > r: continue
+        if task.mineAccess(lx, lz) or b.protected(lx, floorLevel, lz): continue
+        if not open(b.getOrDefault((lx, floorLevel, lz))): continue
+        let above = b.getOrDefault((lx, floorLevel + 1, lz))
+        if not (open(above) or isPortalBlock(above)): continue
+        var bottomY = floorLevel - 1
+        while bottomY >= c.y - ScanBelow and open(b.getOrDefault((lx, bottomY, lz))): dec bottomY
+        if floorLevel - bottomY > 4: continue
+        if not ground(b.getOrDefault((lx, bottomY, lz))): continue
+        for level in bottomY + 1..floorLevel:
+          holes.incl (lx, level, lz)
+  for h in holes: result.add h
+  result.sort(proc(a, b: BlockPos): int =
+    ## Fill bottom-up so each layer lands on the one below.
+    cmp((a.y, a.x, a.z), (b.y, b.x, b.z)))
+
 proc planTidyHoles*(task: var BotTask) =
   ## Flood outward across each depression. Reject open slopes, shafts, underground
   ## side passages and incomplete floors as a unit before scheduling any top tile.
@@ -174,14 +214,14 @@ proc planTidyHoles*(task: var BotTask) =
             if n notin seen:
               seen.incl n
               pending.add n
-          elif ground(edge) or edge.endsWith("_planks") or edge == "dirt_path" or edge.endsWith("_log"):
+          elif isRimSupport(edge):
             let above = b.getOrDefault((n.x,y+1,n.z))
             if open(above) or above.endsWith("_sign") or above in ["torch", "wall_torch"] or
-                b.wallFace(n.x, y, n.z, floorY):
+                isPortalBlock(above) or b.wallFace(n.x, y, n.z, floorY):
               inc rim
             for level in floorY+1..<y:
               let sub = b.getOrDefault((n.x,level,n.z))
-              if not (ground(sub) or sub.endsWith("_planks") or sub.endsWith("_log")): enclosed = false
+              if not isRimSupport(sub): enclosed = false
           else:
             enclosed = false
       if enclosed and rim >= 3:
@@ -191,6 +231,14 @@ proc planTidyHoles*(task: var BotTask) =
           task.roadCells.add cells
       elif deep:
         inc task.tidyUnresolved
+  let doorHoles = task.findDoorLandingHoles()
+  if doorHoles.len > 0:
+    var have = initHashSet[BlockPos]()
+    for cell in task.roadCells: have.incl cell
+    for hole in doorHoles:
+      if hole notin have:
+        have.incl hole
+        task.roadCells.add hole
   task.roadCells.sort(proc(a,b: BlockPos): int =
     ## Complete every lower layer before any of its caps.
     cmp((a.y,a.x,a.z), (b.y,b.x,b.z)))
@@ -282,6 +330,11 @@ proc auditRemnants*(task: var BotTask) =
     for lk in leaks:
       faults.add lk.formatBuildingLeak()
       primaryPts.add lk.pos
+    let doorHoles = task.findDoorLandingHoles()
+    if doorHoles.len > 0:
+      let dh = doorHoles[^1]
+      faults.add &"unsafe door landing ({doorHoles.len} missing fill blocks) at {dh.x},{dh.y},{dh.z}"
+      primaryPts.add dh
   if task.buildingKind == "breach":
     let
       c = task.tidyCenter
