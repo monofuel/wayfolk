@@ -395,6 +395,12 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
       if pullWithReserve("torch", 16 - curTorches, UpkeepTorchReserve) > 0:
         inc kitItemsAdded
 
+    # 5f. Keep one water_bucket carried for P0 fire/lava/fall saves (pull from a
+    #     base chest when missing; reserve 0 so it stays with the bot, not storage).
+    if view.countCarried("water_bucket") == 0:
+      if pullWithReserve("water_bucket", 1, 0) > 0:
+        inc kitItemsAdded
+
     # Keep one small repair stack from the verified shared aisle.
     if view.countCarried("dirt") < 4 and task.chests.len > 0 and task.chests[0].aisle.isSome:
       if pullWithReserve("dirt", YardReserve - view.countCarried("dirt"), 16) > 0:
@@ -492,7 +498,8 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
     var stashItem = ""
     var stashAmt = 0
     for item, total in counts:
-      if item in task.upkeepStashSkipped or total <= 0 or item in ["wheat", "wheat_seeds"]: continue
+      # Never stash a carried water_bucket: P0 fire/lava/fall saves need it on hand.
+      if item in task.upkeepStashSkipped or total <= 0 or item in ["wheat", "wheat_seeds", "water_bucket"]: continue
       var excess = 0
       if item in looseValuables:
         excess = total

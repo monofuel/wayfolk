@@ -207,3 +207,35 @@ block expansionMaterialsUseVerifiedCrafting:
     "output": "minecraft:oak_sign", "use": {"minecraft:oak_planks": 6, "minecraft:stick": 1}}
   task.handleUpkeepReply(view, "craft", """{"ok":false,"error":"no inventory space"}""")
   doAssert task.upkeepBayChecked and task.craftQueue.len == 0 and task.upkeepPhase == ukRefreshStock
+
+block upkeepKitKeepsWaterBucketCarried:
+  # #145: the base upkeep kit must keep one water_bucket on hand for P0 fire/lava/fall
+  # saves, pulling one from a base chest when the bot carries none.
+  let gearChest = ChestInfo(pos: (2, 70, 6), slots: 27, occupied: 2,
+    labels: @["Tools & Gear"], items: {"water_bucket": 1, "cooked_beef": 8}.toTable)
+  let view = ActorView(x: 2.5, y: 70.5, z: 7.8, onGround: true, tick: 100,
+    inventory: @[InvItem(item: "iron_pickaxe", count: 1)])
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.chests = @[gearChest]
+  task.upkeepExpandChecked = true
+  task.planUpkeepStep(view)
+  var hasBucket = false
+  for w in task.withdrawQueue:
+    if w.item == "water_bucket": hasBucket = true
+  doAssert hasBucket, "upkeep kit should pull a water_bucket from the base chest"
+
+block upkeepStowNeverDumpsWaterBucket:
+  # #145: inventory stow must never stash a carried water_bucket (P0 saves need it).
+  let gearChest = ChestInfo(pos: (2, 70, 6), slots: 27, occupied: 1,
+    labels: @["Tools & Gear"], items: {"stone": 40}.toTable)
+  let view = ActorView(x: 2.5, y: 70.5, z: 7.8, onGround: true, tick: 100,
+    inventory: @[InvItem(item: "water_bucket", count: 1), InvItem(item: "cobblestone", count: 64)])
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.chests = @[gearChest]
+  task.upkeepExpandChecked = true
+  task.upkeepKitChecked = true
+  task.planUpkeepStep(view)
+  for w in task.withdrawQueue:
+    doAssert w.item != "water_bucket", "stow must never dump a carried water_bucket"
