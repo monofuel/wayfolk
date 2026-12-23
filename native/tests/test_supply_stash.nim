@@ -1,7 +1,7 @@
 ## Exercise the survival task state machines with a full carried inventory.
 import
   std/[json, options, strutils, tables],
-  bot/[builder, crafting, supply_stash, types]
+  bot/[builder, boating, crafting, mine_cargo, nav, supply_stash, types]
 
 const
   Storage = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Stone & Soil"]},
@@ -216,3 +216,48 @@ block surplusSticksMakeRoomForCrafting:
     """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Misc"]}]}""")
   doAssert supplyStashActive(task)
   doAssert task.supplyStash.choices.len >= 1 and task.supplyStash.choices[0].stack.item == "stick"
+
+block miningSurplusPaperMakesRoomForCobble:
+  # #177: carried paper is stowable surplus for a mining load, not a blocked pack.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true, nonOverworld: true)
+  for slot in 0..<36:
+    view.inventory.add InvItem(item: "bread", slot: slot, count: 1)
+  view.inventory[0] = InvItem(item: "paper", slot: 0, count: 32)
+  var task = BotTask(kind: tkMineResource, mineDropItem: "cobblestone", targetCount: 32,
+    mineUnderground: true, minePhase: mnCheckChests)
+  doAssert task.prepareMineCargo(view) and task.minePhase == mnFindCargoRoom
+  doAssert task.mineCargo.item == "paper" and task.mineCargo.slot == 0
+
+block miningSurplusBreadAboveReserveMakesRoom:
+  # #177: bread above the 32-loaf reserve is stowable surplus for a mining load.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true, nonOverworld: true)
+  for slot in 0..<36:
+    view.inventory.add InvItem(item: "bread", slot: slot, count: 1)
+  view.inventory[0] = InvItem(item: "bread", slot: 0, count: 64)
+  var task = BotTask(kind: tkMineResource, mineDropItem: "cobblestone", targetCount: 32,
+    mineUnderground: true, minePhase: mnCheckChests)
+  doAssert task.prepareMineCargo(view) and task.minePhase == mnFindCargoRoom
+  doAssert task.mineCargo.item == "bread" and task.mineCargo.slot == 0
+
+block sailBoatWithoutAnyBoatHintsCrafting:
+  # #177: zero boats carried/chested/waterborne must say how to get one, not the old placement message.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  var task = BotTask(kind: tkSailBoat, boatPhase: btFindBoat, goalX: 40, goalZ: 40,
+    deadlineTick: 1000)
+  task.handleBoatReply(view, "survival", """{"riding":false,"nearbyBoats":[]}""")
+  doAssert task.finished and not task.ok
+  doAssert "craft a wooden boat" in task.message
+
+block sailBoatRetriesNextShoreCellAfterNavFailure:
+  # #177: an unreachable steep bank advances to the next candidate water cell instead of aborting.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  var task = BotTask(kind: tkSailBoat, boatPhase: btWalkShore, goalX: 40, goalZ: 40,
+    deadlineTick: 1000, candidates: @[(-3, 62, -16), (-5, 62, -14), (-7, 62, -12)],
+    fishWaterPos: (-3, 62, -16))
+  task.nav = initNav(-2.5, 63.0, -15.5, 1.3)
+  task.nav.failed = true
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.stepBoat(view, input, query)
+  doAssert task.candidateIdx == 1 and task.fishWaterPos == (-5, 62, -14)
+  doAssert task.boatPhase == btWalkShore and not task.finished

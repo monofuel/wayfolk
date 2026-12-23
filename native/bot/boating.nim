@@ -109,7 +109,12 @@ proc handleBoatReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       let db = dist2(view.x, view.z, b.x.float64 + 0.5, b.z.float64 + 0.5) +
                0.25 * dist2(gx, gz, b.x.float64 + 0.5, b.z.float64 + 0.5)
       cmp(da, db))
-    task.fishWaterPos = waterCells[0]
+    # Keep up to 4 sorted shore cells so an unreachable bank retries the next one (#177).
+    task.candidates.setLen(0)
+    for i in 0 ..< min(4, waterCells.len):
+      task.candidates.add waterCells[i]
+    task.candidateIdx = 0
+    task.fishWaterPos = task.candidates[0]
     let w = task.fishWaterPos
     task.nav = initNav(w.x.float64 + 0.5, w.y.float64 + 1.0, w.z.float64 + 0.5, 1.3)
     task.status = &"heading to water edge at ({w.x}, {w.y}, {w.z})"
@@ -157,7 +162,10 @@ proc handleBoatReply*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.status = &"finishing crossing toward ({task.goalX.int}, {task.goalZ.int})"
       task.boatPhase = btWalkLand
     else:
-      finishBoat(task, false, "Could not place or find a boat on the water (" & task.status & ").")
+      if findCarriedBoat(view).slot < 0 and bestId == 0:
+        finishBoat(task, false, "No boat carried, in nearby chests, or waiting on the water — craft a wooden boat (5 planks at a crafting table) before sailing.")
+      else:
+        finishBoat(task, false, "Could not place or find a boat on the water (" & task.status & ").")
 
   of btBoardBoat:
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -257,7 +265,15 @@ proc stepBoat*(task: var BotTask, view: ActorView, input: var ActorInput,
         # Maybe an empty boat is already waiting on the water.
         task.boatPhase = btFindBoat
     elif task.nav.failed:
-      task.boatPhase = btFindBoat
+      # One steep bank is not fatal: try the next reachable water cell before giving up (#177).
+      if task.candidateIdx + 1 < task.candidates.len:
+        inc task.candidateIdx
+        let w = task.candidates[task.candidateIdx]
+        task.fishWaterPos = w
+        task.nav = initNav(w.x.float64 + 0.5, w.y.float64 + 1.0, w.z.float64 + 0.5, 1.3)
+        task.status = &"heading to water edge at ({w.x}, {w.y}, {w.z})"
+      else:
+        task.boatPhase = btFindBoat
 
   of btPlaceBoat:
     let carried = findCarriedBoat(view)

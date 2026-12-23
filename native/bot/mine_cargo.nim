@@ -27,7 +27,9 @@ proc selectCargo(task: var BotTask, view: ActorView) =
     return
   for (item, reserve) in [("shears",1),("stone_shovel",1),("stone_hoe",1),
       ("wheat_seeds",16),("wheat",16),("beetroot_seeds",16),
-      ("sugar_cane",4),("rotten_flesh",0),("granite",0),("diorite",0),("andesite",0),("tuff",0),("flint",0)]:
+      ("sugar_cane",4),("rotten_flesh",0),("granite",0),("diorite",0),("andesite",0),("tuff",0),("flint",0),
+      ("paper",0),("bread",32),("stick",16),("brown_mushroom",0),("red_mushroom",0),
+      ("dirt",0),("gravel",0),("sand",0),("clay_ball",0),("bone",0),("feather",0),("leather",0),("egg",0)]:
     if item == task.mineDropItem: continue
     let total = view.countCarried(item)
     for stack in view.inventory:
