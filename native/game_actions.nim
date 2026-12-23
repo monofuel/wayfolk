@@ -151,7 +151,12 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   let normalized = normalizeBuildDesignJson(encoded)
   let input = fromJson(normalized, ActionInput)
   if input.action.len == 0 or input.action notin offered:
-    raise newException(ValueError, "the selected game action was not offered")
+    var names: seq[string] = @[]
+    for key in offered.keys:
+      names.add(key)
+    raise newException(ValueError,
+      "the selected game action was not offered (" & input.action &
+      "); choose one of: " & names.join(", "))
   let strippedName = string(input.name).strip()
   if strippedName.len > 64:
     raise newException(ValueError, "name exceeds 64 characters")

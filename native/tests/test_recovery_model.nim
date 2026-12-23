@@ -45,6 +45,17 @@ block idleBuildCoordsAndSeedDrops:
     discard validateIdleAction("game_action", """{"action":"drop_item","name":"wheat_seeds","count":65}""", offered, 0)
     doAssert false, "seed drops above 64 must be rejected"
   except ValueError: discard
+  try:
+    discard validateIdleAction("game_action", """{"action":"harvest_trees"}""", offered, 0)
+    doAssert false, "unoffered action must be rejected"
+  except ValueError as e:
+    let msg = e.msg
+    doAssert "the selected game action was not offered" in msg,
+      "rejection must keep the exact prefix: " & msg
+    doAssert "harvest_trees" in msg,
+      "rejection must name the rejected action: " & msg
+    doAssert "build_road" in msg and "drop_item" in msg,
+      "rejection must list offered actions: " & msg
 
 proc recoveryProvider() {.thread.} =
   ## Return a map call, a truncated action response, and a complete observed move.
