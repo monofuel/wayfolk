@@ -1,7 +1,7 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[blueprints, build_checks, build_supplies, builder, nav, restoration, types]
+  bot/[blueprints, build_checks, build_site, build_supplies, builder, nav, restoration, types]
 
 block remodelFittingsRequireCraftReceipt:
   let view = ActorView(inventory: @[InvItem(item: "oak_planks", count: 26),
@@ -771,3 +771,22 @@ block groundTorchClearOnResumeAndAim:
   aim = ActorInput()
   t.stepBuild(hitting, aim, q, initTable[string, int32]())
   doAssert not t.finished and aim.mine, "msg=" & t.message
+
+block additiveBuildAllowsReplaceableFoliage:
+  # Hanging vines and glow_lichen are vanilla replaceable blocks (canBeReplaced),
+  # so an additive ASCII build must place through them instead of aborting (#157).
+  let origin: BlockPos = (-6, 65, -328)
+  let cell = BlueprintCell(item: "cobblestone")
+  for hanging in ["vine", "glow_lichen"]:
+    var t = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+      blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[cell]))
+    var existing = initTable[BlockPos, string]()
+    existing[origin] = hanging
+    t.planClearance(existing, @[cell])
+    doAssert not t.finished, &"{hanging} should be replaceable in an additive build"
+  var solid = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[cell]))
+  var blocks = initTable[BlockPos, string]()
+  blocks[origin] = "oak_planks"
+  solid.planClearance(blocks, @[cell])
+  doAssert solid.finished and not solid.ok and "Existing oak_planks" in solid.message
