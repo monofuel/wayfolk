@@ -452,6 +452,43 @@ block settlementBriefAndCreativeAgency:
     idleCurrentChoice = "stockpile_resources"
     on_task_done("tkMineResource", false, "End of open marked stairs reached.")
     assert((memory.get("idle").failedUntil.stockpile_resources or 0) <= tick + 3600, "stockpile_resources backoff must stay bounded (<=3600)")
+
+    -- #174: distant unreachable builds must stop auto-resume; blocked-site ceiling aligns at 28800 ticks.
+    assert(_WF.goalVerify.isSiteBlockReason("Unfinished ascii:dusk_rest_stop at 4,65,-370. Unable to walk the entrance route. I hit a dead end trying to get over there."),
+      "entrance-route dead-end message must count as a site block reason")
+    assert(_WF.goalVerify.isSiteBlockReason("Unfinished ascii:dusk_rest_stop at 4,65,-370. No verified street from home to 6,66,-368."),
+      "no-verified-street message must count as a site block reason")
+    local origUB = bot.unfinished_builds
+    bot.unfinished_builds = function() return {{ kind = "ascii:dusk_rest_stop", x = 4, y = 65, z = -370, additive = true }} end
+    local bcfg = { blockedBuildSites = { ["4,65,-370"] = { untilTick = 25000 } } }
+    assert(_WF.goalVerify.findUnfinishedBuild(nil, bcfg, 1000) == nil,
+      "a 24000-tick blockedBuildSites entry must suppress the unfinished build")
+    bcfg.blockedBuildSites["4,65,-370"] = { untilTick = 1000 }
+    local resumed = _WF.goalVerify.findUnfinishedBuild(nil, bcfg, 1000)
+    assert(resumed ~= nil and resumed.kind == "ascii:dusk_rest_stop", "an expired blockedBuildSites entry must unblock the build")
+    bot.unfinished_builds = origUB
+
+    -- Two surface entrance-route failures near home mark the site unreachable; underground failures must not.
+    local icfg = memory.get("idle")
+    icfg.home = { x = -30, y = 64, z = -340 }
+    memory.set("idle", icfg)
+    me.x, me.y, me.z = -10, 65, -360
+    local deadEnd = "Unfinished ascii:dusk_rest_stop at 4,65,-370. Unable to walk the entrance route. I hit a dead end trying to get over there."
+    idleTaskActive = true
+    on_task_done("tkBuild", false, deadEnd)
+    idleTaskActive = true
+    on_task_done("tkBuild", false, deadEnd)
+    local rej = memory.get("rejected_sites") or {}
+    assert((rej["ascii:dusk_rest_stop"] or {})["4,65,-370"] == "unreachable",
+      "two surface entrance-route failures must reject the distant site as unreachable")
+    me.y = 40
+    local deepMsg = "Unfinished ascii:dusk_rest_stop at 5,65,-370. Unable to walk the entrance route. I hit a dead end trying to get over there."
+    idleTaskActive = true
+    on_task_done("tkBuild", false, deepMsg)
+    idleTaskActive = true
+    on_task_done("tkBuild", false, deepMsg)
+    assert(((memory.get("rejected_sites") or {})["ascii:dusk_rest_stop"] or {})["5,65,-370"] == nil,
+      "underground entrance-route failures must not reject the site")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

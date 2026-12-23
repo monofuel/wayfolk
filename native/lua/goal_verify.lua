@@ -149,7 +149,7 @@ local function findUnfinishedBuild(kindFilter, cfg, nowTick)
       local cd = math.max(failedUntil["resume:" .. rkey] or 0, failedUntil["resume:" .. tostring(ub.site)] or 0)
       local blocked = type(cfg) == "table" and type(cfg.blockedBuildSites) == "table" and cfg.blockedBuildSites[okey]
       local blockedNow = nowTick and type(blocked) == "table" and type(blocked.untilTick) == "number"
-        and blocked.untilTick > nowTick and blocked.untilTick <= nowTick + 12000
+        and blocked.untilTick > nowTick and blocked.untilTick <= nowTick + 28800
       if not rejKind[okey] and not blockedNow and (not nowTick or nowTick >= cd) then
         local dx, dz = ub.x - rx, ub.z - rz
         local d2 = dx * dx + dz * dz
@@ -380,6 +380,8 @@ local function isSiteBlockReason(msg)
     or low:find("exposed landing edge", 1, true) ~= nil
     or low:find("too close to a completed build", 1, true) ~= nil
     or low:find("collides with", 1, true) ~= nil
+    or low:find("unable to walk the entrance route", 1, true) ~= nil
+    or low:find("no verified street from home", 1, true) ~= nil
 end
 
 local function applyGoalProjectUpdate(cfg, args, idleLastStock)

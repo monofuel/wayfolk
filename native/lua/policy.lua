@@ -2291,7 +2291,10 @@ function on_task_done(kind, ok, message)
         local hdx = (me.x or cfg.home.x) - cfg.home.x
         local hdz = (me.z or cfg.home.z) - cfg.home.z
         local hdy = math.abs((me.y or cfg.home.y or 0) - (cfg.home.y or 0))
-        if hdx * hdx + hdz * hdz <= 28 * 28 and hdy <= 2.5 then
+        local sdx = (me.x or 0) - tonumber(ux)
+        local sdz = (me.z or 0) - tonumber(uz)
+        if not (isUnderground and isUnderground(cfg.home))
+            and ((hdx * hdx + hdz * hdz <= 64 * 64 and hdy <= 8) or (sdx * sdx + sdz * sdz <= 32 * 32)) then
           cfg.unreachableCounts = type(cfg.unreachableCounts) == "table" and cfg.unreachableCounts or {}
           cfg.unreachableCounts[rkey] = (cfg.unreachableCounts[rkey] or 0) + 1
           if cfg.unreachableCounts[rkey] >= 2 then
@@ -2316,7 +2319,7 @@ function on_task_done(kind, ok, message)
       reason = "unreachable"
     end
     if not building and not rkey and msg:find("No verified street from home", 1, true) then
-      building = msg:match("^Unfinished ([%w_]+) at ")
+      building = msg:match("^Unfinished ([%w_:]+) at ")
       site = cfg.lastBuildSite
       reason = "no verified street"
     end
