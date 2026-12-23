@@ -175,11 +175,23 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       raise newException(ValueError, "supply a short lowercase design name, palette and layers")
     let design = input.design.get()
     if design.palette.len notin 1..12 or design.layers.len notin 1..10:
-      raise newException(ValueError, "a design needs 1 to 12 palette entries and 1 to 10 layers")
+      raise newException(ValueError,
+        "a design needs 1 to 12 palette entries and 1 to 10 layers (got " &
+        $design.palette.len & " palette entries and " & $design.layers.len & " layers)")
     var seen: set[char]
     for entry in design.palette:
       if entry.symbol.len != 1 or entry.symbol[0] notin {'A'..'Z'} or entry.symbol[0] in seen or not entry.item.shortItemId:
-        raise newException(ValueError, "palette entries need unique uppercase symbols and exact item IDs")
+        var reason = ""
+        if entry.symbol.len != 1:
+          reason = "symbol '" & entry.symbol & "' must be exactly one character"
+        elif entry.symbol[0] notin {'A'..'Z'}:
+          reason = "symbol '" & entry.symbol & "' is not an uppercase letter"
+        elif entry.symbol[0] in seen:
+          reason = "symbol '" & entry.symbol & "' duplicates an earlier palette entry"
+        else:
+          reason = "item '" & entry.item & "' is not an exact short item ID"
+        raise newException(ValueError,
+          "palette entries need unique uppercase symbols and exact item IDs (" & reason & ")")
       seen.incl entry.symbol[0]
     var used: set[char]
     var encodedLayers: seq[string]

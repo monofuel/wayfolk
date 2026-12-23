@@ -211,8 +211,16 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
             z < bz - 24 or z > bz + 25 - blueprint.depth or
             y < max(-62, by - 12) or y > min(320 - blueprint.height, by + 12):
           raise newException(ValueError, "The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y. Walk closer and survey first.")
-        if overlapsBuilding((x, y, z), blueprint.width, blueprint.depth, cur.settlementPlots()):
-          raise newException(ValueError, "That footprint is too close to a completed build. Choose a clear plot with one block of clearance, or omit coordinates.")
+        let collision = overlappingBuilding((x, y, z), blueprint.width, blueprint.depth,
+          cur.settlementPlots())
+        if collision.isSome:
+          let hull = collision.get()
+          raise newException(ValueError,
+            "That footprint is too close to a completed build. Requested X " & $x & ".." &
+            $(x + blueprint.width - 1) & ", Z " & $z & ".." & $(z + blueprint.depth - 1) &
+            " collides with a completed build at X " & $hull.minX & ".." & $hull.maxX &
+            ", Z " & $hull.minZ & ".." & $hull.maxZ &
+            ". Choose a clear plot with one block of clearance, or omit coordinates.")
         for direction in blueprint.authoredEntrances():
           facing = direction
           break

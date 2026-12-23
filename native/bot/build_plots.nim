@@ -1,7 +1,7 @@
 ## Shared exclusion geometry for authored plots and terrain suggestions.
 
 import
-  std/[json, math, strutils],
+  std/[json, math, options, strutils],
   ./mine_types
 
 const
@@ -14,14 +14,19 @@ proc footprint*(origin: BlockPos, width, depth: int): BaseHull =
   BaseHull(minX: origin.x, minZ: origin.z,
     maxX: origin.x + width - 1, maxZ: origin.z + depth - 1)
 
-proc overlapsBuilding*(origin: BlockPos, width, depth: int,
-    buildings: openArray[BaseHull]): bool =
-  ## Give each completed footprint one clear block on every side.
+proc overlappingBuilding*(origin: BlockPos, width, depth: int,
+    buildings: openArray[BaseHull]): Option[BaseHull] =
+  ## Return the first completed footprint that overlaps the requested plot.
   let plot = footprint(origin, width, depth)
   for site in buildings:
     if plot.minX <= site.maxX + PlotClearance and plot.maxX >= site.minX - PlotClearance and
         plot.minZ <= site.maxZ + PlotClearance and plot.maxZ >= site.minZ - PlotClearance:
-      return true
+      return some(site)
+
+proc overlapsBuilding*(origin: BlockPos, width, depth: int,
+    buildings: openArray[BaseHull]): bool =
+  ## Give each completed footprint one clear block on every side.
+  overlappingBuilding(origin, width, depth, buildings).isSome
 
 proc coordinate(node: JsonNode, limit: int, value: var int): bool =
   ## Accept map coordinates also written back by Lua as integral floats.

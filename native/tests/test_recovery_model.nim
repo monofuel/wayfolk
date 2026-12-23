@@ -20,6 +20,42 @@ block separateIdleDesign:
     doAssert false, "walking must never swallow a blueprint"
   except ValueError: discard
 
+block buildDesignRejectionsNameOffenders:
+  # #169: build_design range and palette failures must name actual counts and the offending entry.
+  let offered = {"build_design": "Build a structure"}.toOrderedTable
+  try:
+    discard validateIdleAction("build_design",
+      """{"name":"shelter","design":{"palette":[],"layers":[["SS"]]}}""", offered, 0)
+    doAssert false, "empty palette must be rejected"
+  except ValueError as e:
+    doAssert "a design needs 1 to 12 palette entries and 1 to 10 layers" in e.msg,
+      "range rejection must keep the exact prefix: " & e.msg
+    doAssert "got 0 palette entries and 1 layers" in e.msg,
+      "range rejection must name the actual counts: " & e.msg
+  try:
+    discard validateIdleAction("build_design",
+      """{"name":"shelter","design":{"palette":[{"symbol":"S","item":"stone"},{"symbol":"S","item":"cobblestone"}],"layers":[["SS"]]}}""", offered, 0)
+    doAssert false, "duplicate symbol must be rejected"
+  except ValueError as e:
+    doAssert "palette entries need unique uppercase symbols and exact item IDs" in e.msg,
+      "palette rejection must keep the exact prefix: " & e.msg
+    doAssert "symbol 'S' duplicates an earlier palette entry" in e.msg,
+      "palette rejection must name the duplicate symbol: " & e.msg
+  try:
+    discard validateIdleAction("build_design",
+      """{"name":"shelter","design":{"palette":[{"symbol":"s","item":"stone"}],"layers":[["SS"]]}}""", offered, 0)
+    doAssert false, "lowercase symbol must be rejected"
+  except ValueError as e:
+    doAssert "symbol 's' is not an uppercase letter" in e.msg,
+      "palette rejection must name the bad symbol: " & e.msg
+  try:
+    discard validateIdleAction("build_design",
+      """{"name":"shelter","design":{"palette":[{"symbol":"S","item":"stone block"}],"layers":[["SS"]]}}""", offered, 0)
+    doAssert false, "invalid item ID must be rejected"
+  except ValueError as e:
+    doAssert "item 'stone block' is not an exact short item ID" in e.msg,
+      "palette rejection must name the bad item: " & e.msg
+
 block idleBuildCoordsAndSeedDrops:
   let offered = {"build_road": "Road", "place_sign": "Sign", "build_farm": "Farm",
     "build_building": "Building", "drop_item": "Drop", "tend_crops": "Crops"}.toOrderedTable

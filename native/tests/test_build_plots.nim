@@ -24,6 +24,16 @@ block readExactAndHistoricalFootprints:
   folk.lastView.nonOverworld = true
   doAssert folk.settlementPlots().len == 0
 
+block overlappingBuildingNamesCollidingHull:
+  # #169: overlappingBuilding returns the colliding footprint so callers can name its bounds.
+  let area = footprint((-37, 64, -348), 5, 3)
+  let other = footprint((10, 64, 10), 4, 4)
+  doAssert overlappingBuilding((-37, 66, -348), 3, 3, [area, other]).get() == area
+  doAssert overlappingBuilding((10, 66, 10), 1, 1, [area, other]).get() == other
+  doAssert overlappingBuilding((0, 66, 0), 1, 1, [area, other]).isNone
+  doAssert overlapsBuilding((-37, 66, -348), 3, 3, [area, other])
+  doAssert not overlapsBuilding((0, 66, 0), 1, 1, [area, other])
+
 block excludeProtectedLandFromMapAndBuilderSuggestions:
   let area = footprint((-2, 62, -2), 5, 5)
   let bot: BlockPos = (0, 64, 0)
