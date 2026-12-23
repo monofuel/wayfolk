@@ -1,7 +1,7 @@
 ## Exercise the survival task state machines with a full carried inventory.
 import
   std/[json, options, strutils, tables],
-  bot/[builder, crafting, types]
+  bot/[builder, crafting, supply_stash, types]
 
 const
   Storage = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Stone & Soil"]},
@@ -170,3 +170,49 @@ block harvestedSeedsCanMakeRoomForCrafting:
   task.answer(view, "interact", """{"ok":true,"moved":16}""")
   doAssert view.countCarried("wheat_seeds") == 64 and view.countCarried("wheat") == 64
   doAssert task.tick(view, input).isNone and input.craft
+
+block surplusPaperMakesRoomForCrafting:
+  # #172: carried paper is surplus a craft may bank; it was blocked as Food & Crops before.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  view.inventory.add InvItem(item: "paper", slot: 0, count: 32)
+  view.inventory.add InvItem(item: "iron_pickaxe", slot: 1, count: 1)
+  var task = BotTask(kind: tkCraft, targetItem: "stone_bricks", deadlineTick: 1000)
+  task.startSupplyStash("stone_bricks", @["iron_pickaxe"])
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.stepSupplyStash(view, input, query)
+  doAssert query.get().kind == "chestDestinations"
+  task.handleSupplyStashReply(view, "chestDestinations",
+    """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Misc"]}]}""")
+  doAssert supplyStashActive(task)
+  doAssert task.supplyStash.choices.len >= 1 and task.supplyStash.choices[0].stack.item == "paper"
+
+block surplusBreadMakesRoomForCrafting:
+  # #172: surplus bread above the 32-loaf reserve is stashable when shelves are full.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  view.inventory.add InvItem(item: "bread", slot: 0, count: 64)
+  view.inventory.add InvItem(item: "bread", slot: 1, count: 36)
+  var task = BotTask(kind: tkCraft, targetItem: "stone_bricks", deadlineTick: 1000)
+  task.startSupplyStash("stone_bricks", @[])
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.stepSupplyStash(view, input, query)
+  task.handleSupplyStashReply(view, "chestDestinations",
+    """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Misc"]}]}""")
+  doAssert supplyStashActive(task)
+  doAssert task.supplyStash.choices.len >= 1 and task.supplyStash.choices[0].stack.item == "bread"
+
+block surplusSticksMakeRoomForCrafting:
+  # #172: surplus sticks above the 16-stick reserve are stashable.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  view.inventory.add InvItem(item: "stick", slot: 0, count: 40)
+  view.inventory.add InvItem(item: "stick", slot: 1, count: 20)
+  var task = BotTask(kind: tkCraft, targetItem: "stone_bricks", deadlineTick: 1000)
+  task.startSupplyStash("stone_bricks", @[])
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.stepSupplyStash(view, input, query)
+  task.handleSupplyStashReply(view, "chestDestinations",
+    """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Misc"]}]}""")
+  doAssert supplyStashActive(task)
+  doAssert task.supplyStash.choices.len >= 1 and task.supplyStash.choices[0].stack.item == "stick"

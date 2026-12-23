@@ -522,7 +522,8 @@ proc storageClutter*(item: string): bool =
     "clay_ball", "gravel", "sand", "red_sand", "coarse_dirt", "cobbled_deepslate", "deepslate",
     "netherrack", "rotten_flesh", "bone", "spider_eye", "gunpowder", "rail", "powered_rail", "redstone_torch",
     "raw_iron_block", "raw_copper", "copper_ingot", "lapis_lazuli", "redstone", "sugar_cane",
-    "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "rotten_flesh", "kelp",
+    "wheat", "flint", "feather", "leather", "egg", "ink_sac", "glow_ink_sac", "kelp",
+    "paper", "brown_mushroom", "red_mushroom",
     "moss_block", "moss_carpet", "azalea", "big_dripleaf", "lily_pad", "vine", "clay", "snowball", "stone", "ladder",
     "charcoal", "furnace", "chain", "chest",
     "cod", "salmon", "tropical_fish", "pufferfish"

@@ -41,6 +41,9 @@ proc stashable(view: ActorView, stack: InvItem, protected: seq[string]): bool =
   case stack.item
   of "wheat": return view.countCarried(stack.item) - stack.count >= 64
   of "wheat_seeds": return view.countCarried(stack.item) - stack.count >= 16
+  of "bread": return view.countCarried("bread") - stack.count >= 32
+  of "stick": return view.countCarried("stick") - stack.count >= 16
+  of "paper", "sugar_cane", "rotten_flesh", "brown_mushroom", "red_mushroom": return true
   else: discard
   let category = classifyItemCategory(stack.item)
   category notin ["Tools & Gear", "Food & Crops"] and

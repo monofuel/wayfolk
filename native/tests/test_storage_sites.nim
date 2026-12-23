@@ -597,3 +597,12 @@ block declutterMineralAndPlants:
   doAssert findSortDestination(chests, (0, 0, 0), "rail") == some((-13, 71, 8))
   doAssert findSortDestination(chests, (0, 0, 0), "chest") == some((-11, 71, 9))
   doAssert findSortDestination(chests, (0, 0, 0), "moss_carpet") == some((-7, 71, 4))
+
+block declutterPaperAndMushrooms:
+  # #172: carried paper and mushrooms are surplus clutter base_upkeep should stash.
+  doAssert storageClutter("paper")
+  doAssert storageClutter("brown_mushroom")
+  doAssert storageClutter("red_mushroom")
+  doAssert storageClutter("rotten_flesh")
+  doAssert not storageClutter("bread")
+  doAssert not storageClutter("stick")

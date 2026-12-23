@@ -566,6 +566,10 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
         excess = total - 32
       elif item.endsWith("_log") and total > 16:
         excess = total - 16
+      elif item == "stick" and total > 16:
+        excess = total - 16
+      elif item == "bread" and total > 32 and not task.upkeepBreadChecked:
+        excess = total - 32
       if excess > 0:
         let dest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2), item, task.skippedTrees)
         if dest.isSome:
