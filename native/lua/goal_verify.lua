@@ -1079,7 +1079,9 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       cfg.lastFailure = "rejected: drop_item API is unavailable right now."
       saveIdleCfg(cfg); return true, false
     end
-    local okD, itemOrErr, qty = validateFreeDropItem(args.name, args.count, botApi, 16)
+    local dropKey = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+    local maxDrop = (dropKey == "wheat_seeds" or dropKey == "beetroot_seeds" or dropKey == "rotten_flesh") and 64 or 16
+    local okD, itemOrErr, qty = validateFreeDropItem(args.name, args.count, botApi, maxDrop)
     if not okD then
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
     end

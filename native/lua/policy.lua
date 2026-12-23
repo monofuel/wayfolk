@@ -923,7 +923,10 @@ local function startIdleDecision(stock)
   if urgentGearUpgrade then hints[#hints + 1] = "diamond/iron gear upgrade available via base_upkeep" end
   local needsFill = bot.count("dirt") < 4 and (idleLastStock.dirt or 0) > 16
   if needsFill then hints[#hints + 1] = "low dirt on hand (base_upkeep can restock)" end
-  if type(inventory) == "table" and #inventory >= 32 and bot.count("wheat") + bot.count("wheat_seeds") >= 128 then
+  local seedOverflow = type(inventory) == "table" and #inventory >= 30 and bot.count("wheat_seeds") >= 256
+  if seedOverflow then
+    hints[#hints + 1] = "pack clogged with " .. tostring(bot.count("wheat_seeds")) .. " wheat_seeds: call drop_item(name='wheat_seeds', count=64) to free slots, or breed_animals(name='chicken') / label an empty chest 'Food & Crops'"
+  elseif type(inventory) == "table" and #inventory >= 32 and bot.count("wheat") >= 64 then
     hints[#hints + 1] = "pack full of wheat: place_sign \"Food & Crops\" on an empty base chest or run base_upkeep to bake/stash"
   end
   if #hints > 0 then ctxParts[#ctxParts + 1] = "Hints: " .. table.concat(hints, "; ") .. "." end
@@ -1013,7 +1016,9 @@ local function startIdleDecision(stock)
     local lastAt = cfg.lastRun[name]
     local onCooldown = (cd > 0) and (lastAt ~= nil) and (tick - lastAt < cd)
     if tick >= blockedUntil and (not onCooldown) and name ~= "rest" then
-      if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then
+      if (name == "tend_crops" or name == "build_farm") and seedOverflow then
+        -- Pack is clogged with surplus wheat_seeds; free slots first.
+      elseif name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not idleBuilt("farm_9x9") then
         -- No established crop bed yet; let the LLM pick build_farm or another activity cleanly.
       elseif name == "tidy_base" then
         -- Include supported banks beyond the local block grid.
@@ -3060,7 +3065,8 @@ function update()
   local closeThreatIdle = nearbyThreat()
   if (me.health or 20) > 0 and (not me.inLava) and (not closeThreatIdle) and (tick - salvageCooldownTick >= 100)
       and (postCombatLoot or (tick - idleLastActivityTick >= 20)) then
-    if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or (me.dropCount or 0) >= 4 then
+    local packFull = type(inventory) == "table" and #inventory >= 32
+    if postCombatLoot or (me.hasValuableDrop and (me.dropCount or 0) >= 2) or ((not packFull) and (me.dropCount or 0) >= 4) then
       salvageCooldownTick = tick
       idleTaskActive = true
       bot.salvage_drops(worldDifficulty ~= "peaceful")

@@ -594,6 +594,61 @@ do
   pilotGoal, query.craftIngredients, blocks.world_name, bot.goto_pos = oldPilot, oldCraftQ, oldWorldName, oldGoto
   blocks.name = oldName
 end
+
+-- Phase 17 (#160): seed-overflow pack suppresses tend_crops/build_farm, hints 64-drop,
+-- skips non-valuable full-pack salvage, and allows 64-drop for wheat_seeds (clamping diamond to 16).
+do
+  local oldPilot = pilotGoal
+  local oldCraftQ = query.craftIngredients
+  local oldName = blocks.name
+  local oldCount = bot.count
+  local oldSalvage = bot.salvage_drops
+  local capturedOffered, capturedCtx = nil, nil
+  local salvageCalls = 0
+  pilotGoal = function(key, goal, ctx, offered)
+    capturedCtx, capturedOffered = ctx, offered
+    return true
+  end
+  query.craftIngredients = function() return 1 end
+  blocks.name = function() return "air" end
+  bot.count = function(name)
+    if name == "wheat_seeds" then return 320 end
+    return oldCount(name)
+  end
+  bot.salvage_drops = function(...) salvageCalls = salvageCalls + 1 end
+  for k = 1, #inventory do inventory[k] = nil end
+  for i = 1, 32 do
+    inventory[i] = { item = i <= 5 and "wheat_seeds" or "cobblestone", count = 64 }
+  end
+  me.x, me.y, me.z = 0.5, 70.0, 0.5
+  me.onGround, me.inWater, me.inPit, me.nonOverworld, me.canSleepNow, me.threatPresent, me.isThundering = true, false, false, false, false, false, false
+  me.dropCount, me.hasValuableDrop = 6, false
+  memory.set("stranding", nil)
+  memory.set("basePlan", { farmBed = { 4, 70, 4 } })
+  memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 70, z = 0 }, failedUntil = {} })
+  update()
+  tick = tick + 2000
+  update()
+  on_query(1, {})
+  assert(salvageCalls == 0, "non-valuable salvage_drops must be skipped when pack is full")
+  assert(capturedOffered ~= nil, "seed-overflow idle decision must run pilotGoal")
+  assert(capturedOffered.tend_crops == nil and capturedOffered.build_farm == nil,
+    "seed-overflow pack must suppress tend_crops and build_farm")
+  assert(capturedCtx and capturedCtx:find("drop_item(name='wheat_seeds', count=64)", 1, true),
+    "seed-overflow pack must hint drop_item(name='wheat_seeds', count=64)")
+  local dropped = {}
+  local fakeBot = {
+    count = function() return 320 end,
+    drop_item = function(item, qty) dropped[item] = qty end
+  }
+  local h1, ok1 = _WF.goalVerify.dispatchIdleDesignOrFree("drop_item", { name = "wheat_seeds", count = 64 }, { failedUntil = {} }, me, blocks, fakeBot, tick, function() end, function() end)
+  local h2, ok2 = _WF.goalVerify.dispatchIdleDesignOrFree("drop_item", { name = "diamond", count = 64 }, { failedUntil = {} }, me, blocks, fakeBot, tick, function() end, function() end)
+  assert(h1 and ok1 and dropped.wheat_seeds == 64, "wheat_seeds idle drop_item must allow up to 64")
+  assert(h2 and ok2 and dropped.diamond == 16, "diamond idle drop_item must remain clamped to 16")
+  for k = 1, #inventory do inventory[k] = nil end
+  me.dropCount, me.hasValuableDrop = 0, false
+  pilotGoal, query.craftIngredients, blocks.name, bot.count, bot.salvage_drops = oldPilot, oldCraftQ, oldName, oldCount, oldSalvage
+end
 """
 
 proc main() =
