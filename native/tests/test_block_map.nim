@@ -456,4 +456,28 @@ block settlementBriefAndCreativeAgency:
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
 
+block passableWalkTargetsAndFloors:
+  # A snowy/torch/fern/rail foot column emits walk_targets at Y=64 (feet level), never Y=65.
+  for foot in ["snow", "torch", "fern", "rail"]:
+    let scan = renderBlockMap(BlockMapArguments(radius: some(1), vertical: some(1)), (0, 64, 0), 90,
+      proc(pos: BlockPos): string =
+        if pos.y == 63: "stone"
+        elif pos.y == 64: foot
+        else: "air")
+    doAssert (0, 64, -1) in scan.walk_targets, "expected a Y=64 walk target with " & foot & " feet"
+    doAssert (1, 64, 0) in scan.walk_targets, "expected an east Y=64 walk target with " & foot & " feet"
+    for t in scan.walk_targets:
+      doAssert t.y == 64, "walk target with " & foot & " feet must be at Y=64, got Y=" & $t.y
+  # Fence/wall/snow/fern are never walkable floors; solid ground still is.
+  doAssert not isWalkableFloor("oak_fence")
+  doAssert not isWalkableFloor("cobblestone_wall")
+  doAssert not isWalkableFloor("snow")
+  doAssert not isWalkableFloor("fern")
+  doAssert isWalkableFloor("stone")
+  doAssert isWalkableFloor("grass_block")
+  # Passable feet blocks are recognized.
+  doAssert isWalkPassable("snow") and isWalkPassable("wall_torch")
+  doAssert isWalkPassable("fern") and isWalkPassable("rail")
+  doAssert not isWalkPassable("stone") and not isWalkPassable("cobblestone")
+
 echo "PASS block_map (#136 stacked Y-level ASCII cube, region omitted-air, bounds, chat build_design, #128 agency)"

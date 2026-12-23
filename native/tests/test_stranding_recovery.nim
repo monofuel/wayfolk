@@ -875,6 +875,59 @@ do
   })
   assert(okGround ~= nil, "ground-layer torch must be accepted: " .. tostring(errGround))
 end
+
+-- Phase 24 (#171): passable walk_targets/planWalkHop checks and escalating blocked build-site backoff.
+do
+  local oldWorldName = blocks.world_name
+  local function hop(floor, feet)
+    blocks.world_name = function(x, y, z)
+      if y == 63 then return floor end
+      if y == 64 then return feet end
+      return "air"
+    end
+    return _WF.goalVerify.planWalkHop(0, 64, 0, 1, 64, 0, 64, 4, blocks)
+  end
+  assert(hop("grass_block", "snow") == true, "planWalkHop must accept snow feet")
+  assert(hop("grass_block", "wall_torch") == true, "planWalkHop must accept wall_torch feet")
+  local okFern, errFern = hop("fern", "air")
+  assert(okFern == false and errFern:find("floor=fern", 1, true),
+    "planWalkHop must reject fern floor: " .. tostring(errFern))
+  local okWTF, errWTF = hop("wall_torch", "air")
+  assert(okWTF == false and errWTF:find("floor=wall_torch", 1, true),
+    "planWalkHop must reject wall_torch floor: " .. tostring(errWTF))
+  local okCob, errCob = hop("grass_block", "cobblestone")
+  assert(okCob == false and errCob:find("feet=cobblestone", 1, true),
+    "planWalkHop must reject cobblestone feet: " .. tostring(errCob))
+  blocks.world_name = oldWorldName
+
+  local cfgEsc = { blockedBuildSites = {} }
+  tick = 1000
+  _WF.goalVerify.recordBlockedBuildSite(cfgEsc, 10, 64, 10, "occupied", nil, nil)
+  assert(cfgEsc.blockedBuildSites["10,64,10"].untilTick == 5800, "first hit must use 4800 TTL")
+  tick = 6000
+  _WF.goalVerify.recordBlockedBuildSite(cfgEsc, 10, 64, 10, "occupied", nil, nil)
+  assert(cfgEsc.blockedBuildSites["10,64,10"].untilTick == 18000,
+    "second hit after expiry must escalate to 12000 TTL")
+  tick = 19000
+  _WF.goalVerify.recordBlockedBuildSite(cfgEsc, 10, 64, 10, "occupied", nil, nil)
+  assert(cfgEsc.blockedBuildSites["10,64,10"].untilTick == 43000,
+    "third hit after expiry must escalate to 24000 TTL")
+
+  local cfgB = { failedUntil = {}, blockedBuildSites = {} }
+  local fakeBotB = { build_ascii = function() return false, "site is occupied" end }
+  local h1, s1 = _WF.goalVerify.dispatchIdleDesignOrFree(
+    "build_design",
+    { name = "garden_arch", x = 10, y = 70, z = 12, design = { palette = { C = "cobblestone" }, layers = { { "C" } } } },
+    cfgB, me, blocks, fakeBotB, tick, function() end, function() end)
+  assert(h1 == true and s1 == false, "first build at a site must be handled")
+  local h2, s2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+    "build_design",
+    { name = "kiln_shed", x = 10, y = 70, z = 12, design = { palette = { S = "cobblestone" }, layers = { { "S" } } } },
+    cfgB, me, blocks, fakeBotB, tick, function() end, function() end)
+  assert(h2 == true and s2 == false, "repeat build at a blocked site must be rejected")
+  assert(cfgB.lastFailure and cfgB.lastFailure:find("omit x/y/z", 1, true),
+    "blocked-site rejection must mention omit x/y/z: " .. tostring(cfgB.lastFailure))
+end
 """
 
 proc main() =

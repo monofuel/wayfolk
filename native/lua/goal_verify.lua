@@ -265,12 +265,51 @@ local function preferredDefectTidyMode(byKind)
   return "surface"
 end
 
+local WALK_PASSABLE = {
+  air = true, cave_air = true, snow = true, snow_layer = true, grass = true,
+  short_grass = true, tall_grass = true, fern = true, large_fern = true,
+  dead_bush = true, torch = true, wall_torch = true, soul_torch = true,
+  soul_wall_torch = true, redstone_torch = true, redstone_wall_torch = true,
+  rail = true, powered_rail = true, detector_rail = true, activator_rail = true,
+  dandelion = true, poppy = true, blue_orchid = true, allium = true,
+  azure_bluet = true, oxeye_daisy = true, cornflower = true,
+  lily_of_the_valley = true, pink_petals = true, wheat = true, carrots = true,
+  potatoes = true, beetroots = true, moss_carpet = true
+}
+local PASSABLE_SUFFIXES = { "_carpet", "_pressure_plate", "_button", "_sign", "_wall_sign", "_sapling" }
+local BAD_WALK_FLOOR = {
+  water = true, flowing_water = true, lava = true, flowing_lava = true,
+  fire = true, soul_fire = true, cactus = true, magma_block = true,
+  sweet_berry_bush = true, cobweb = true, powder_snow = true, vine = true,
+  ladder = true, scaffolding = true
+}
+local BAD_FLOOR_SUFFIXES = { "_fence", "_wall", "_fence_gate" }
+
+local function isWalkPassable(name)
+  if not name then return false end
+  if WALK_PASSABLE[name] then return true end
+  for _, suffix in ipairs(PASSABLE_SUFFIXES) do
+    if name:sub(-#suffix) == suffix then return true end
+  end
+  return false
+end
+
+local function isBadWalkFloor(name)
+  if not name or name == "" or name == "void_air" then return true end
+  if isWalkPassable(name) then return true end
+  if BAD_WALK_FLOOR[name] then return true end
+  for _, suffix in ipairs(BAD_FLOOR_SUFFIXES) do
+    if name:sub(-#suffix) == suffix then return true end
+  end
+  return false
+end
+
 local function pruneBlockedBuildSites(cfg)
   if type(cfg.blockedBuildSites) ~= "table" then cfg.blockedBuildSites = {} end
   local keys = {}
   for k, entry in pairs(cfg.blockedBuildSites) do
     if type(entry) ~= "table" or type(entry.untilTick) ~= "number"
-        or tick >= entry.untilTick or entry.untilTick > tick + 12000 then
+        or tick >= entry.untilTick or entry.untilTick > tick + 28800 then
       cfg.blockedBuildSites[k] = nil
     else
       keys[#keys + 1] = k
@@ -289,9 +328,22 @@ local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign, saveIdleC
   local bx, by, bz = math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0)
   pruneBlockedBuildSites(cfg)
   local key = string.format("%d,%d,%d", bx, by, bz)
+  if type(cfg.blockedSiteHits) ~= "table" then cfg.blockedSiteHits = {} end
+  local hits = (cfg.blockedSiteHits[key] or 0) + 1
+  cfg.blockedSiteHits[key] = hits
+  local hitCount = 0
+  for _ in pairs(cfg.blockedSiteHits) do hitCount = hitCount + 1 end
+  if hitCount > 16 then
+    local ranked = {}
+    for k, v in pairs(cfg.blockedSiteHits) do ranked[#ranked + 1] = { k = k, hits = v } end
+    table.sort(ranked, function(a, b) return a.hits < b.hits end)
+    for i = 1, hitCount - 16 do cfg.blockedSiteHits[ranked[i].k] = nil end
+  end
+  local ttl = 4800
+  if hits >= 3 then ttl = 24000 elseif hits == 2 then ttl = 12000 end
   cfg.blockedBuildSites[key] = {
     x = bx, y = by, z = bz,
-    untilTick = tick + 4800,
+    untilTick = tick + ttl,
     reason = tostring(reason or "occupied"):sub(1, 100),
     wetDesign = wetDesign
   }
@@ -548,7 +600,7 @@ local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
   local floor = blocksApi and blocksApi.world_name(x, y - 1, z) or nil
   local feet = blocksApi and blocksApi.world_name(x, y, z) or nil
   local head = blocksApi and blocksApi.world_name(x, y + 1, z) or nil
-  if floor == "air" or floor == "water" or floor == "lava" or (feet and feet ~= "air") or (head and head ~= "air") then
+  if (floor and isBadWalkFloor(floor)) or (feet and not isWalkPassable(feet)) or (head and not isWalkPassable(head)) then
     return false, string.format("Walk target (%d,%d,%d) has floor=%s, feet=%s, head=%s. Pick an open dry foot cell.", x, y, z,
       floor or "unobserved", feet or "unobserved", head or "unobserved")
   end
@@ -1306,7 +1358,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         end
       end
       if blocked and tickNow < blocked.untilTick then
-        cfg.lastFailure = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot.",
+        cfg.lastFailure = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot or omit x/y/z for automatic plot selection.",
           blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
         saveIdleCfg(cfg); logFn("idle: rejected build_design at blocked site " .. siteKey); return true, false
       end

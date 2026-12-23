@@ -188,6 +188,35 @@ proc clearPlots(bounds: BlockMapBounds, bot: BlockPos,
             bestDistance = distance
     if best.layers > 0: result.add best
 
+proc isWalkPassable*(name: string): bool =
+  ## True for blocks a bot can stand inside without being obstructed.
+  case name
+  of "air", "cave_air", "snow", "snow_layer", "grass", "short_grass", "tall_grass",
+      "fern", "large_fern", "dead_bush", "torch", "wall_torch", "soul_torch",
+      "soul_wall_torch", "redstone_torch", "redstone_wall_torch", "rail",
+      "powered_rail", "detector_rail", "activator_rail", "dandelion", "poppy",
+      "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "cornflower",
+      "lily_of_the_valley", "pink_petals", "wheat", "carrots", "potatoes",
+      "beetroots", "moss_carpet":
+    return true
+  else:
+    for suffix in ["_carpet", "_pressure_plate", "_button", "_sign", "_wall_sign", "_sapling"]:
+      if name.endsWith(suffix): return true
+    return false
+
+proc isWalkableFloor*(name: string): bool =
+  ## True when a block can support a bot's feet without harm or obstruction.
+  if name == "" or name == "void_air" or isWalkPassable(name): return false
+  case name
+  of "water", "flowing_water", "lava", "flowing_lava", "fire", "soul_fire",
+      "cactus", "magma_block", "sweet_berry_bush", "cobweb", "powder_snow",
+      "vine", "ladder", "scaffolding":
+    return false
+  else:
+    for suffix in ["_fence", "_wall", "_fence_gate"]:
+      if name.endsWith(suffix): return false
+    return true
+
 proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
     blockAt: proc(pos: BlockPos): string, buildings: openArray[BaseHull] = []): BlockMap =
   ## Render aligned X/Z grids per Y level (top-down).
@@ -245,9 +274,7 @@ proc renderBlockMap*(args: BlockMapArguments, bot: BlockPos, tick: int64,
         for y in [bot.y, bot.y + 1, bot.y - 1]:
           if y - 1 < yMin or y + 1 > yMax: continue
           let floor = blockAt((x, y - 1, z))
-          if floor notin ["", "air", "cave_air", "void_air", "water", "flowing_water",
-              "lava", "flowing_lava", "fire", "soul_fire", "cactus", "magma_block", "sweet_berry_bush"] and
-              blockAt((x, y, z)) in ["air", "cave_air"] and
-              blockAt((x, y + 1, z)) in ["air", "cave_air"]:
+          if isWalkableFloor(floor) and isWalkPassable(blockAt((x, y, z))) and
+              isWalkPassable(blockAt((x, y + 1, z))):
             result.walk_targets.add (x, y, z)
             break direction
