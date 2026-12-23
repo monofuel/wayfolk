@@ -546,6 +546,54 @@ do
   assert(cfg.blockedBuildSites["13,71,10"] == nil,
     "headroom blueprint schema error must NOT poison cfg.blockedBuildSites for the clear plot")
 end
+
+-- Phase 16 (#159): dusk/night homeward walk_to >24 blocks from home must take a safe 24-block hop,
+-- while an outward walk_to farther from home than the bot still gets rejected.
+do
+  for k = 1, #inventory do inventory[k] = nil end
+  local oldPilot = pilotGoal
+  local oldCraftQ = query.craftIngredients
+  local oldWorldName = blocks.world_name
+  local oldName = blocks.name
+  local oldGoto = bot.goto_pos
+  local capturedKey = nil
+  local gotoCalls = 0
+  pilotGoal = function(key, goal, ctx, offered)
+    capturedKey = key
+    return true
+  end
+  query.craftIngredients = function() return 1 end
+  blocks.world_name = function(x, y, z) return y <= 69 and "grass_block" or "air" end
+  blocks.name = function() return "air" end
+  bot.goto_pos = function(...) gotoCalls = gotoCalls + 1; return true end
+  me.x, me.y, me.z = 3.5, 64.0, -36.5
+  me.onGround, me.inWater, me.nonOverworld, me.canSleepNow, me.threatPresent, me.isThundering = true, false, false, false, false, false
+  me.inPit = false
+  memory.set("stranding", nil)
+  memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = -18, y = 70, z = 33 }, failedUntil = { return_home = tick + 99999 } })
+  on_query(999, { difficulty = "normal", timeOfDay = 11800, canSleepNow = false, isThundering = false })
+  update()
+  tick = tick + 2000
+  update()
+  on_query(1, {})
+  assert(capturedKey ~= nil, "dusk idle decision must run pilotGoal")
+  on_goal(capturedKey, "walk_to", { x = -24, y = 70, z = -22 })
+  assert(gotoCalls == 1, "homeward walk_to at dusk must take a 24-block hop via bot.goto_pos")
+  local cfgAfter = memory.get("idle") or {}
+  assert(cfgAfter.lastFailure == nil, "homeward walk_to at dusk must not record a failure")
+  update()
+  tick = tick + 2000
+  update()
+  on_query(1, {})
+  on_goal(capturedKey, "walk_to", { x = 30, y = 64, z = -60 })
+  assert(gotoCalls == 1, "outward walk_to at dusk must NOT call bot.goto_pos")
+  cfgAfter = memory.get("idle") or {}
+  assert(cfgAfter.lastFailure and cfgAfter.lastFailure:find("Wait for dawn", 1, true),
+    "outward walk_to at dusk must record Wait for dawn failure")
+  on_query(999, { difficulty = "normal", timeOfDay = 6000, canSleepNow = false, isThundering = false })
+  pilotGoal, query.craftIngredients, blocks.world_name, bot.goto_pos = oldPilot, oldCraftQ, oldWorldName, oldGoto
+  blocks.name = oldName
+end
 """
 
 proc main() =

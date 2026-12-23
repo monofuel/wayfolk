@@ -531,7 +531,14 @@ local function dispatchIdleChoice(choice, args, tableScan)
       end
     end
     local safeDayExplore = (not me.nonOverworld) and (not me.canSleepNow) and (not isDuskOrStormWindow()) and (not isUnderground(cfg.home)) and (not nearbyThreat()) and ((me.health or 20) >= 16)
-    local maxReach, maxDy = safeDayExplore and 64 or 24, safeDayExplore and 16 or 10
+    local homewardWalk = false
+    if type(cfg.home) == "table" and cfg.home.x and cfg.home.z and (not me.nonOverworld) and (not me.inPit) and (not nearbyThreat()) then
+      local hdx, hdz = (me.x or cfg.home.x) - cfg.home.x, (me.z or cfg.home.z) - cfg.home.z
+      local tdx, tdz = args.x - cfg.home.x, args.z - cfg.home.z
+      local curD2, tgtD2 = hdx * hdx + hdz * hdz, tdx * tdx + tdz * tdz
+      homewardWalk = curD2 > 24 * 24 and tgtD2 < curD2
+    end
+    local maxReach, maxDy = (safeDayExplore or homewardWalk) and 64 or 24, (safeDayExplore or homewardWalk) and 16 or 10
     local okHop, tx, ty, tz, tol = _WF.goalVerify.planWalkHop(me.x, me.y, me.z, args.x, args.y, args.z, maxReach, maxDy, blocks)
     if okHop then
       bot.goto_pos(tx, ty, tz, tol)
