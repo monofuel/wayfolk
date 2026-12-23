@@ -780,6 +780,59 @@ do
     "not-carrying rejection must fall back to global inventory summary: " .. tostring(cfg21.lastFailure))
   assert(placedCalls21 == 0, "global-inventory fallback must not call place_block")
 end
+
+-- Phase 22 (#167): occupied place_block cells reject with the occupied reason even when
+-- the bot carries nothing; only a genuinely open cell falls through to "not carrying".
+do
+  local me22 = { x = 10.5, y = 71.0, z = 4.5, nearStructure = false }
+  local placedCalls22 = 0
+  local fakeBot22 = {
+    count = function() return 0 end,
+    place_block = function() placedCalls22 = placedCalls22 + 1; return true end
+  }
+
+  -- Live-occupied cell: world_name sees cobblestone at the target.
+  local blocksOcc22 = {
+    world_name = function(x, y, z)
+      if x == 10 and y == 72 and z == 4 then return "cobblestone" end
+      if x == 10 and y == 73 and z == 4 then return "air" end
+      return "stone"
+    end
+  }
+  local cfg22 = { failedUntil = {} }
+  local hA, okA = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "spruce_fence", x = 10, y = 72, z = 4 }, cfg22, me22, blocksOcc22, fakeBot22, tick, function() end, function() end)
+  assert(hA and not okA and cfg22.lastFailure:find("is already occupied by cobblestone", 1, true),
+    "live-occupied cell must reject with occupied reason, not not-carrying: " .. tostring(cfg22.lastFailure))
+  assert(not cfg22.lastFailure:find("not carrying", 1, true),
+    "live-occupied rejection must not ask the bot to craft materials: " .. tostring(cfg22.lastFailure))
+  assert(placedCalls22 == 0, "occupied rejection must not call place_block")
+
+  -- Out-of-sight cached-occupied cell: world_name returns nil, cache entry is active.
+  local blocksFar22 = { world_name = function() return nil end }
+  local cfg22b = {
+    failedUntil = {},
+    occupiedPlaceCells = { ["10,72,4"] = { block = "spruce_fence", untilTick = tick + 5000 } }
+  }
+  local hB, okB = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "spruce_fence", x = 10, y = 72, z = 4 }, cfg22b, me22, blocksFar22, fakeBot22, tick, function() end, function() end)
+  assert(hB and not okB and cfg22b.lastFailure:find("was already occupied/placed as spruce_fence", 1, true),
+    "cached-occupied cell must reject with occupied reason, not not-carrying: " .. tostring(cfg22b.lastFailure))
+  assert(not cfg22b.lastFailure:find("not carrying", 1, true),
+    "cached-occupied rejection must not ask the bot to craft materials: " .. tostring(cfg22b.lastFailure))
+  assert(placedCalls22 == 0, "cached occupied cell must not call place_block")
+
+  -- Open air cell with nothing carried still rejects with "not carrying".
+  local blocksAir22 = {
+    world_name = function(x, y, z)
+      if x == 10 and y == 72 and z == 4 then return "air" end
+      return "stone"
+    end
+  }
+  local cfg22c = { failedUntil = {} }
+  local hC, okC = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "spruce_fence", x = 10, y = 72, z = 4 }, cfg22c, me22, blocksAir22, fakeBot22, tick, function() end, function() end)
+  assert(hC and not okC and cfg22c.lastFailure:find("not carrying spruce_fence", 1, true),
+    "open air cell with no carried item must reject with not-carrying: " .. tostring(cfg22c.lastFailure))
+  assert(placedCalls22 == 0, "open-cell not-carrying rejection must not call place_block")
+end
 """
 
 proc main() =

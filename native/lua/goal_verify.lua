@@ -760,11 +760,6 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
     return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24)
   end
-  if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
-    local summary = carriedPlaceableSummary(invTbl)
-    local carryHint = summary ~= "" and (" Carried placeable blocks: " .. summary .. ".") or ""
-    return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.%s", item, tx, ty, tz, carryHint)
-  end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
     if existing and isProtectedBlockName(existing) then
@@ -776,6 +771,13 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
         and string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz) or ""
       return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; pick an open cell.%s", tx, ty, tz, existing, aboveHint)
     end
+  end
+  if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
+    local summary = carriedPlaceableSummary(invTbl)
+    local carryHint = summary ~= "" and (" Carried placeable blocks: " .. summary .. ".") or ""
+    return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.%s", item, tx, ty, tz, carryHint)
+  end
+  if blocksApi and type(blocksApi.world_name) == "function" then
     local dirs = { {0,-1,0}, {0,1,0}, {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
     local allObserved, hasSupport = true, false
     for _, d in ipairs(dirs) do
@@ -1127,6 +1129,18 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     if type(botApi.place_block) ~= "function" then
       cfg.lastFailure = "rejected: place_block API is unavailable right now."
       saveIdleCfg(cfg); return true, false
+    end
+    if type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
+      local ctx_, cty, ctz = math.floor(args.x), math.floor(args.y), math.floor(args.z)
+      local obsPre = blocksApi and type(blocksApi.world_name) == "function" and blocksApi.world_name(ctx_, cty, ctz) or nil
+      if obsPre == nil and type(cfg.occupiedPlaceCells) == "table" then
+        local occEntry = cfg.occupiedPlaceCells[string.format("%d,%d,%d", ctx_, cty, ctz)]
+        if type(occEntry) == "table" and tickNow < (occEntry.untilTick or 0) then
+          cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
+            ctx_, cty, ctz, tostring(occEntry.block or "solid"))
+          saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+        end
+      end
     end
     local okP, itemOrErr, px, py, pz = validateFreePlaceBlock(me.x, me.y, me.z, args.name, args.x, args.y, args.z, blocksApi, botApi)
     if not okP then
