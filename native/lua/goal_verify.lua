@@ -528,12 +528,22 @@ local function pickFallbackIdle(stock, deps)
   return "rest", {}
 end
 
+local function coordSignHint(mx, my, mz, tx, ty, tz, maxReach)
+  local hint = string.format(" You are at (%d,%d,%d).", mx, my, mz)
+  if (math.abs(tx - mx) > maxReach and math.abs(tx + mx) <= maxReach)
+      or (math.abs(tz - mz) > maxReach and math.abs(tz + mz) <= maxReach) then
+    hint = hint .. string.format(" Check +/- sign on X/Z (your X=%d, Z=%d).", mx, mz)
+  end
+  return hint
+end
+
 local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
   local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
   local dx, dy, dz = x - mx, y - my, z - mz
   local adx, ady, adz = math.abs(dx), math.abs(dy), math.abs(dz)
   if adx > maxReach or adz > maxReach or ady > maxDy then
     return false, string.format("Walk target (%d,%d,%d) exceeds %d blocks on X/Z or %d blocks on Y. Pick a closer waypoint.", x, y, z, maxReach, maxDy)
+      .. coordSignHint(mx, my, mz, x, y, z, maxReach)
   end
   local floor = blocksApi and blocksApi.world_name(x, y - 1, z) or nil
   local feet = blocksApi and blocksApi.world_name(x, y, z) or nil
@@ -746,6 +756,7 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
   local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
   if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
     return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
+      .. coordSignHint(mx, my, mz, tx, ty, tz, 24)
   end
   if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
     return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.", item, tx, ty, tz)
@@ -846,6 +857,7 @@ local function validateFreeBreakBlock(meX, meY, meZ, x, y, z, blocksApi, nearStr
   local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
   if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
     return false, string.format("rejected: break_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
+      .. coordSignHint(mx, my, mz, tx, ty, tz, 24)
   end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
@@ -918,6 +930,7 @@ local function validateFreeUseHeld(meX, meY, meZ, rawItem, x, y, z, blocksApi, b
   local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
   if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
     return false, string.format("rejected: use_held target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
+      .. coordSignHint(mx, my, mz, tx, ty, tz, 24)
   end
   if item ~= "hand" and botApi and type(botApi.count) == "function" and (botApi.count(item) or 0) <= 0 then
     return false, string.format("rejected: not carrying %s to use at (%d,%d,%d).", item, tx, ty, tz)

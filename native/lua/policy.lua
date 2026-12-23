@@ -524,7 +524,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       local tdx, tdz = args.x - cfg.home.x, args.z - cfg.home.z
       local cdx, cdz = (me.x or cfg.home.x) - cfg.home.x, (me.z or cfg.home.z) - cfg.home.z
       if (tdx * tdx + tdz * tdz) > 22 * 22 and (tdx * tdx + tdz * tdz) > (cdx * cdx + cdz * cdz) then
-        cfg.lastFailure = "Wait for dawn before walking more than 22 blocks from settlement home."
+        cfg.lastFailure = string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d); walk closer to home or rest.", cfg.home.x, cfg.home.y or 64, cfg.home.z)
         saveIdleCfg(cfg)
         log("idle: " .. cfg.lastFailure)
         return false

@@ -649,6 +649,26 @@ do
   me.dropCount, me.hasValuableDrop = 0, false
   pilotGoal, query.craftIngredients, blocks.name, bot.count, bot.salvage_drops = oldPilot, oldCraftQ, oldName, oldCount, oldSalvage
 end
+
+-- Phase 18 (#161): out-of-range walk_to / place_block / break_block / use_held echo bot coords
+-- and X/Z sign-flip hint, and dusk outward walk_to echoes home coords.
+do
+  local okW, errW = _WF.goalVerify.planWalkHop(-29, 65, -345, -15, 65, 330, 64, 16, blocks)
+  assert(okW == false and errW:find("You are at (-29,65,-345)", 1, true) and errW:find("Check +/- sign on X/Z (your X=-29, Z=-345)", 1, true),
+    "planWalkHop sign-flipped Z must echo bot coords and +/- sign hint: " .. tostring(errW))
+  local cfgP = { failedUntil = {} }
+  local meP = { x = -33.5, y = 65.0, z = -345.5, nearStructure = false }
+  local fakeBotP = { count = function() return 10 end, place_block = function() end, mine_block = function() return true end, use_item_at = function() end }
+  local hP, okP = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "torch", x = -33, y = 65, z = 345 }, cfgP, meP, blocks, fakeBotP, tick, function() end, function() end)
+  assert(hP and not okP and cfgP.lastFailure and cfgP.lastFailure:find("Check +/- sign on X/Z (your X=-34, Z=-346)", 1, true),
+    "place_block sign-flipped Z must include +/- sign hint: " .. tostring(cfgP.lastFailure))
+  local hB, okB = _WF.goalVerify.dispatchIdleDesignOrFree("break_block", { x = -33, y = 65, z = 345 }, cfgP, meP, blocks, fakeBotP, tick, function() end, function() end)
+  assert(hB and not okB and cfgP.lastFailure and cfgP.lastFailure:find("Check +/- sign on X/Z (your X=-34, Z=-346)", 1, true),
+    "break_block sign-flipped Z must include +/- sign hint: " .. tostring(cfgP.lastFailure))
+  local hU, okU = _WF.goalVerify.dispatchIdleDesignOrFree("use_held", { name = "hand", x = -33, y = 65, z = 345 }, cfgP, meP, blocks, fakeBotP, tick, function() end, function() end)
+  assert(hU and not okU and cfgP.lastFailure and cfgP.lastFailure:find("Check +/- sign on X/Z (your X=-34, Z=-346)", 1, true),
+    "use_held sign-flipped Z must include +/- sign hint: " .. tostring(cfgP.lastFailure))
+end
 """
 
 proc main() =
