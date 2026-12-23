@@ -264,6 +264,61 @@ proc yardScan*(task: BotTask): BotQueryReq =
     box = &"{x1},{bottom},{z1},{x2},{top},{z2}"
   BotQueryReq(kind: if q < 4: "region" else: "blockLightRegion", payload: box)
 
+proc findWideYardDepressions*(task: BotTask, gy: int): tuple[pits, cols: int, first: BlockPos] =
+  ## Detect wide multi-column grade-plane depressions (quarry trenches) for breach audits.
+  let
+    c = task.tidyCenter
+    r = task.tidyRadius
+    b = task.tidyBlocks
+  var seen: HashSet[Column]
+  for x in (c.x - r + 1)..(c.x + r - 1):
+    for z in (c.z - r + 1)..(c.z + r - 1):
+      let seed: Column = (x, z)
+      if seed in seen: continue
+      if task.mineAccess(x, z) or b.protected(x, gy, z): continue
+      if not open(b.getOrDefault((x, gy + 1, z))): continue
+      if not open(b.getOrDefault((x, gy, z))): continue
+      if not open(b.getOrDefault((x, gy - 1, z))): continue
+      var
+        pending: seq[Column] = @[seed]
+        comp: seq[Column] = @[]
+        enclosed = true
+        rim = 0
+      seen.incl seed
+      while pending.len > 0:
+        let p = pending.pop()
+        comp.add p
+        if abs(p.x - c.x) == r or abs(p.z - c.z) == r:
+          enclosed = false
+        var floorY = gy - 2
+        while floorY >= c.y - ScanBelow and open(b.getOrDefault((p.x, floorY, p.z))):
+          dec floorY
+        if gy - floorY > 6 or not ground(b.getOrDefault((p.x, floorY, p.z))):
+          enclosed = false
+        for (dx, dz) in Cardinal:
+          let n: Column = (p.x + dx, p.z + dz)
+          if abs(n.x - c.x) > r or abs(n.z - c.z) > r:
+            enclosed = false
+            continue
+          if open(b.getOrDefault((n.x, gy, n.z))) and open(b.getOrDefault((n.x, gy - 1, n.z))):
+            if task.mineAccess(n.x, n.z) or b.protected(n.x, gy, n.z):
+              enclosed = false
+            elif not open(b.getOrDefault((n.x, gy + 1, n.z))):
+              enclosed = false
+            elif n notin seen:
+              seen.incl n
+              pending.add n
+          elif isRimSupport(b.getOrDefault((n.x, gy, n.z))) and
+              isRimSupport(b.getOrDefault((n.x, gy - 1, n.z))):
+            inc rim
+          else:
+            enclosed = false
+      if enclosed and rim >= 3 and comp.len > 0:
+        if result.pits == 0:
+          result.first = (comp[0].x, gy, comp[0].z)
+        inc result.pits
+        result.cols += comp.len
+
 proc auditRemnants*(task: var BotTask) =
   ## Report suspended masonry and partial portal bars. Never infer permission to mine.
   var faults: seq[string]
@@ -364,26 +419,10 @@ proc auditRemnants*(task: var BotTask) =
       let p = underground.nearest
       faults.add &"{underground.count} dark covered floor cells below grade near {p.x},{p.y},{p.z}"
       primaryPts.add p
-    var deepPits = 0
-    var firstPit: BlockPos = (0, 0, 0)
-    for x in (c.x - r + 1)..(c.x + r - 1):
-      for z in (c.z - r + 1)..(c.z + r - 1):
-        if task.mineAccess(x, z) or task.tidyBlocks.protected(x, gy, z): continue
-        if not open(task.tidyBlocks.getOrDefault((x, gy + 1, z))): continue
-        if not open(task.tidyBlocks.getOrDefault((x, gy, z))): continue
-        if not open(task.tidyBlocks.getOrDefault((x, gy - 1, z))): continue
-        if not ground(task.tidyBlocks.getOrDefault((x, gy - 2, z))): continue
-        var rim = 0
-        for (dx, dz) in Cardinal:
-          if ground(task.tidyBlocks.getOrDefault((x + dx, gy, z + dz))) and
-              ground(task.tidyBlocks.getOrDefault((x + dx, gy - 1, z + dz))):
-            inc rim
-        if rim >= 3:
-          if deepPits == 0: firstPit = (x, gy, z)
-          inc deepPits
-    if deepPits > 0:
-      faults.add &"{deepPits} deep yard pit(s) at {firstPit.x},{firstPit.y},{firstPit.z}"
-      primaryPts.add firstPit
+    let widePits = task.findWideYardDepressions(gy)
+    if widePits.pits > 0:
+      faults.add &"{widePits.pits} deep yard pit(s) at {widePits.first.x},{widePits.first.y},{widePits.first.z}"
+      primaryPts.add widePits.first
     if task.mineHull.isSome:
       let obsolete = findObsoleteInteriorWalls(task.tidyBlocks, task.mineHull.get(),
         task.protectedBuildings, gy)

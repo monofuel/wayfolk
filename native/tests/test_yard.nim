@@ -481,3 +481,50 @@ block wallDoorAdjacentSwissCheesePit:
   task.tidyBlocks.del((2, 70, 0))
   task.planTidyHoles()
   doAssert task.roadCells == @[(0, 70, 0), (2, 70, 0)]
+
+block wideMultiBlockQuarryTrenchAuditedAndPlanned:
+  ## #87: wide 3x2 quarry trench >=2 blocks below local median grade is flagged by breach audit and planned bottom-up.
+  var task = BotTask(kind: tkTidyBase, buildingKind: "breach", tidyCenter: (0, 71, 0), tidyRadius: 6)
+  for x in -6..6:
+    for z in -6..6:
+      for y in 67..72:
+        task.tidyLight[(x, y, z)] = 12
+      task.tidyBlocks[(x, 67, z)] = "stone"
+      task.tidyBlocks[(x, 68, z)] = "stone"
+      task.tidyBlocks[(x, 69, z)] = "dirt"
+      task.tidyBlocks[(x, 70, z)] = "grass_block"
+  for x in -1..1:
+    for z in 0..1:
+      task.tidyBlocks.del((x, 70, z))
+      task.tidyBlocks.del((x, 69, z))
+  let wide = task.findWideYardDepressions(70)
+  doAssert wide.pits == 1 and wide.cols == 6, "expected 1 wide pit with 6 cols, got " & $wide
+  var plan = task
+  plan.buildingKind = ""
+  plan.planTidyHoles()
+  doAssert plan.roadCells.len == 12 and plan.roadCells[0].y == 69 and plan.roadCells[^1].y == 70
+  task.auditRemnants()
+  doAssert not task.ok and "1 deep yard pit(s) at " in task.message
+  # Signed mine entrance exempts the depression.
+  var mined = BotTask(kind: tkTidyBase, tidyCenter: (0, 71, 0), tidyRadius: 6, tidyBlocks: task.tidyBlocks, tidyMines: @[(0, 71, 2)])
+  doAssert mined.findWideYardDepressions(70).pits == 0
+
+block wideQuarryWaterExempt:
+  ## #87: natural water-filled 2x2 pond >=2 below grade must not be flagged or backfilled.
+  var task = BotTask(kind: tkTidyBase, tidyCenter: (0, 71, 0), tidyRadius: 5)
+  for x in -5..5:
+    for z in -5..5:
+      for y in 67..72:
+        task.tidyLight[(x, y, z)] = 12
+      task.tidyBlocks[(x, 67, z)] = "stone"
+      task.tidyBlocks[(x, 68, z)] = "stone"
+      task.tidyBlocks[(x, 69, z)] = "dirt"
+      task.tidyBlocks[(x, 70, z)] = "grass_block"
+  for x in 0..1:
+    for z in 0..1:
+      task.tidyBlocks.del((x, 70, z))
+      task.tidyBlocks.del((x, 69, z))
+      task.tidyBlocks[(x, 68, z)] = "water"
+  doAssert task.findWideYardDepressions(70).pits == 0
+  task.planTidyHoles()
+  doAssert task.roadCells.len == 0

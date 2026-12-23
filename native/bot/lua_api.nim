@@ -4,7 +4,7 @@ import
   std/[json, math, options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../policy/[actor_safety, actors, game_view, mine_memory],
-  ./[blueprints, build_plots, placement, restoration, runner, types, upkeep]
+  ./[blueprints, build_plots, mine_routes, placement, restoration, runner, types, upkeep]
 
 proc reqCoordInt(L: PState, idx: cint, fnSig, paramName: string): int =
   ## Require an integer Minecraft coordinate and name the exact signature on mismatch.
@@ -405,6 +405,25 @@ proc luaBotMineBlock(L: PState): cint {.cdecl.} =
       L.pushbool(false)
       L.pushstring("Refused to break protected block " & existing & " at (" & $pos.x & "," & $pos.y & "," & $pos.z & ").")
       return 2
+    # Hard base-hull no-dig guard for autonomous surface terrain digging (#87).
+    if not cur.inChat and cur.observedHull().isSome and
+        cur.observedHull().get().contains(pos.x, pos.z) and
+        pos.y <= int(floor(cur.lastView.y)):
+      const surfaceSoil = ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol",
+        "mycelium", "stone", "andesite", "granite", "diorite", "sand", "gravel", "clay",
+        "snow_block"]
+      if existing in surfaceSoil:
+        var nearSign = false
+        let ms = cur.memory{"basePlan", "mineSign"}
+        if ms != nil and ms.kind == JArray and ms.len == 3:
+          let mx = ms[0].getInt()
+          let mz = ms[2].getInt()
+          if max(abs(pos.x - mx), abs(pos.z - mz)) <= 3: nearSign = true
+        if not nearSign:
+          L.pushbool(false)
+          L.pushstring("Refused ad-hoc surface digging inside the base hull at (" &
+            $pos.x & "," & $pos.y & "," & $pos.z & ").")
+          return 2
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startMineBlock(cur.task, cur.lastView, pos, recip, protectStructures = protect)
   L.pushbool(true)
