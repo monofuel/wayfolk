@@ -376,6 +376,10 @@ local function isSiteBlockReason(msg)
     or low:find("protected", 1, true) ~= nil
     or low:find("not clear", 1, true) ~= nil
     or low:find("authored entrance", 1, true) ~= nil
+    or low:find("clear at", 1, true) ~= nil
+    or low:find("exposed landing edge", 1, true) ~= nil
+    or low:find("too close to a completed build", 1, true) ~= nil
+    or low:find("collides with", 1, true) ~= nil
 end
 
 local function applyGoalProjectUpdate(cfg, args, idleLastStock)
@@ -601,8 +605,15 @@ local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
   local feet = blocksApi and blocksApi.world_name(x, y, z) or nil
   local head = blocksApi and blocksApi.world_name(x, y + 1, z) or nil
   if (floor and isBadWalkFloor(floor)) or (feet and not isWalkPassable(feet)) or (head and not isWalkPassable(head)) then
-    return false, string.format("Walk target (%d,%d,%d) has floor=%s, feet=%s, head=%s. Pick an open dry foot cell.", x, y, z,
+    local msg = string.format("Walk target (%d,%d,%d) has floor=%s, feet=%s, head=%s. Pick an open dry foot cell.", x, y, z,
       floor or "unobserved", feet or "unobserved", head or "unobserved")
+    local above = blocksApi and blocksApi.world_name(x, y + 2, z) or nil
+    if feet and not isWalkPassable(feet) and not isBadWalkFloor(feet)
+        and (head == nil or isWalkPassable(head))
+        and (above == nil or isWalkPassable(above)) then
+      msg = msg .. string.format(" Try (%d,%d,%d) above %s.", x, y + 1, z, feet)
+    end
+    return false, msg
   end
   local dist = math.sqrt(dx * dx + dz * dz)
   if dist > 24.0 then
@@ -1184,7 +1195,7 @@ local function validateIdleBuildRoad(meX, meZ, args)
   local dx, dz = x2 - x1, z2 - z1
   local dist = math.sqrt(dx * dx + dz * dz)
   if dist < 4 then
-    return false, string.format("rejected: build_road destination (%d,%d) is under 4 blocks away; pick a farther target.", x2, z2)
+    return false, string.format("rejected: build_road destination (%d,%d) is under 4 blocks from your position (%d,%d); pick a target 4-32 blocks away.", x2, z2, x1, z1)
   end
   if dist > 32 then
     x2 = x1 + math.floor(dx * 32 / dist + 0.5)

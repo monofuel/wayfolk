@@ -928,6 +928,34 @@ do
   assert(cfgB.lastFailure and cfgB.lastFailure:find("omit x/y/z", 1, true),
     "blocked-site rejection must mention omit x/y/z: " .. tostring(cfgB.lastFailure))
 end
+
+-- Phase 25 (#173): site-block reasons, walk_to step-up hint, and build_road current-pos rejection.
+do
+  assert(_WF.goalVerify.isSiteBlockReason("Keep spruce_slab clear at -5,70,-1.") == true,
+    "Keep <block> clear at <pos> must be a site block reason")
+  assert(_WF.goalVerify.isSiteBlockReason("Keep existing stone clear at 3,64,5.") == true,
+    "Keep existing <block> clear at <pos> must be a site block reason")
+  assert(_WF.goalVerify.isSiteBlockReason("Exposed landing edge at -10,71,-2.") == true,
+    "Exposed landing edge must be a site block reason")
+  assert(_WF.goalVerify.isSiteBlockReason("Build too close to a completed build.") == true,
+    "too close to a completed build must be a site block reason")
+  assert(_WF.goalVerify.isSiteBlockReason("Design collides with existing wall.") == true,
+    "collides with must be a site block reason")
+
+  blocks.world_name = function(x, y, z)
+    if y == 70 then return "dirt" end
+    if y == 71 then return "grass_block" end
+    return "air"
+  end
+  local okW, errW = _WF.goalVerify.planWalkHop(-10, 71, -2, -10, 71, -2, 64, 4, blocks)
+  assert(okW == false and errW:find("Try (-10,72,-2) above grass_block.", 1, true),
+    "planWalkHop must suggest stepping up above a solid walkable foot: " .. tostring(errW))
+
+  local okR, errR = _WF.goalVerify.validateIdleBuildRoad(-10, -1, { x = -10, z = -2 })
+  assert(okR == false and errR:find("under 4 blocks", 1, true)
+    and errR:find("(-10,-1)", 1, true) and errR:find("4-32", 1, true),
+    "build_road rejection must name current position and 4-32 range: " .. tostring(errR))
+end
 """
 
 proc main() =
