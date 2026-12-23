@@ -916,6 +916,9 @@ local function startIdleDecision(stock)
   if urgentGearUpgrade then hints[#hints + 1] = "diamond/iron gear upgrade available via base_upkeep" end
   local needsFill = bot.count("dirt") < 4 and (idleLastStock.dirt or 0) > 16
   if needsFill then hints[#hints + 1] = "low dirt on hand (base_upkeep can restock)" end
+  if type(inventory) == "table" and #inventory >= 32 and bot.count("wheat") + bot.count("wheat_seeds") >= 128 then
+    hints[#hints + 1] = "pack full of wheat: place_sign \"Food & Crops\" on an empty base chest or run base_upkeep to bake/stash"
+  end
   if #hints > 0 then ctxParts[#ctxParts + 1] = "Hints: " .. table.concat(hints, "; ") .. "." end
   local context = table.concat(ctxParts, " ")
   if type(settlementBrief) == "function" then

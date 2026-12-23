@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  bot/[farm_bounds, farming, provisions, task_resume, types],
+  bot/[farm_bounds, farming, provisions, safety, task_resume, types],
   observations/chat_location
 
 let
@@ -67,6 +67,32 @@ block replenishSharedBread:
   pantry.cropShelves[0].items["bread"] = SharedBreadTarget
   doAssert not pantry.stockBread(baker)
   doAssert pantry.withdrawQueue.len == 0 and pantry.craftQueue.len == 0
+
+block fullPackCarriedWheatBreadCompression:
+  # Ticket #156: a >=30-slot pack carrying >=64 wheat with no labeled shelf room
+  # must still bake from carried wheat into existing bread stacks instead of giving up.
+  var inv: seq[InvItem] = @[]
+  for _ in 0 ..< 6: inv.add InvItem(item: "wheat", count: 64)
+  inv.add InvItem(item: "wheat", count: 37)            # 421 carried wheat total
+  inv.add InvItem(item: "bread", count: 8)             # 56 free bread room in this stack
+  while inv.len < 36: inv.add InvItem(item: "wheat_seeds", count: 64)
+  doAssert inv.len == 36
+  let packer = ActorView(inventory: inv)
+  doAssert packer.hasSafetyFood()                       # bread keeps emergency=false
+  var pantry = BotTask(kind: tkBaseUpkeep)               # no cropShelves -> shelf.isNone
+  doAssert pantry.stockBread(packer)
+  doAssert pantry.craftQueue == @[("bread", 56)]         # min(56 room, min(64, (421-12) div 3))
+  doAssert pantry.withdrawQueue.len == 0                # baked purely from carried wheat
+  doAssert pantry.upkeepPhase == ukFindTable
+  doAssert pantry.breadBefore == 8 + 56
+
+  # Non-full pack keeps the old behavior: no shelf room and not >=30 slots -> give up.
+  var smallInv: seq[InvItem] = @[]
+  for _ in 0 ..< 4: smallInv.add InvItem(item: "wheat", count: 64)   # 256 wheat
+  smallInv.add InvItem(item: "bread", count: 8)
+  doAssert smallInv.len == 5
+  var smallPantry = BotTask(kind: tkBaseUpkeep)
+  doAssert not smallPantry.stockBread(ActorView(inventory: smallInv))
 
 block locationOnMovingBetweenLevels:
   let legacy = "ABOVE GROUND on the surface (NOT in a cave—ignore any older cave messages)"

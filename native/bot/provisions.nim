@@ -75,7 +75,12 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
   let usableWheat = if backlog: carriedWheat else: wheat
   let sharedLoaves = min(sharedRoom, max(0, (usableWheat - keptLoaves * 3 - CropWheatReserve) div 3))
   let batchLimit = if backlog: MaxBacklogBreadBatch else: MaxBreadBatch
-  let loaves = min(view.supplyRoom("bread"), min(batchLimit, keptLoaves + sharedLoaves))
+  var loaves = min(view.supplyRoom("bread"), min(batchLimit, keptLoaves + sharedLoaves))
+  # A full pack carrying wheat can still bake into existing bread stacks, freeing slots without a chest (#156).
+  let noShelfExpansionLeft = task.cropShelves.len == 0 or (task.upkeepCropExpansion and task.upkeepBayChecked)
+  let packFull = view.inventory.len >= 30 and backlog and sharedRoom == 0 and noShelfExpansionLeft and view.supplyRoom("bread") > 0
+  let packLoaves = if packFull: min(view.supplyRoom("bread"), min(MaxBacklogBreadBatch, (carriedWheat - CropWheatReserve) div 3)) else: 0
+  loaves = max(loaves, packLoaves)
   if loaves <= 0: return false
   var missing = max(0, loaves * 3 - carriedWheat)
   if missing > view.supplyRoom("wheat"): return false
@@ -94,7 +99,7 @@ proc stockBread*(task: var BotTask, view: ActorView): bool =
     task.withdrawQueue.setLen(0)
     return false
   task.upkeepBreadChecked = true
-  task.breadBefore = carriedBread + min(keptLoaves, loaves)
+  task.breadBefore = carriedBread + min(keptLoaves + packLoaves, loaves)
   task.craftQueue = @[("bread", loaves)]
   task.upkeepCraftPurpose = "bread"
   if task.withdrawQueue.len > 0:
