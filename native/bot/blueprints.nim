@@ -752,6 +752,19 @@ proc parseAsciiBlueprint*(name: string, palette: Table[char, string],
       inc dz
   if bp.cells.len == 0:
     return (false, Blueprint(), "ASCII blueprint contains no blocks")
+  var grid = initTable[(int, int, int), string]()
+  for c in bp.cells:
+    grid[(c.dx, c.dy, c.dz)] = c.item
+  var kept: seq[BlueprintCell]
+  for c in bp.cells:
+    if c.item.endsWith("_door"):
+      if grid.getOrDefault((c.dx, c.dy - 1, c.dz)).endsWith("_door"):
+        continue # Deduplicate explicit upper door half; placing lower half places both blocks.
+      let above = grid.getOrDefault((c.dx, c.dy + 1, c.dz))
+      if above.len > 0 and not above.endsWith("_door"):
+        return (false, Blueprint(), "door '" & c.item & "' at (" & $c.dx & "," & $c.dy & "," & $c.dz & ") is blocked overhead by '" & above & "' at layer " & $(c.dy + 1) & " (doors are 2 blocks tall; leave the cell above a door empty)")
+    kept.add c
+  bp.cells = kept
   bp.sortBlueprint()
   (true, bp, "")
 

@@ -395,6 +395,39 @@ do
     "blocked build site must be recorded in cfg.blockedBuildSites")
   assert(cfg.lastFailure == "site is occupied", "cfg.lastFailure must preserve rejection reason")
 end
+
+-- Phase 12 (#153): 3 identical Expected failures on an unfinished build must retire it via rejected_sites
+do
+  for k = 1, #inventory do inventory[k] = nil end
+  local oldUnf = bot.unfinished_builds
+  local oldBuild = bot.build
+  local oldCraftQ = query.craftIngredients
+  bot.unfinished_builds = function()
+    return { { kind = "ascii:stone_well_shelter", x = 8, y = 65, z = -346, additive = true } }
+  end
+  bot.build = function() return true end
+  query.craftIngredients = function() return 1 end
+  memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 70, z = 0 }, failedUntil = {} })
+  memory.set("rejected_sites", nil)
+  me.x, me.y, me.z = 0.5, 70.0, 0.5
+  me.inWater, me.nonOverworld, me.task = false, false, nil
+  local errMsg = "Unfinished ascii:stone_well_shelter at 8,65,-346. Expected iron_door at 10,66,-342, found air."
+  for i = 1, 3 do
+    tick = tick + 2000
+    update()
+    on_query(1, {})
+    on_task_done("tkBuild", false, errMsg)
+    local rej = memory.get("rejected_sites") or {}
+    if i < 3 then
+      assert(not (rej["ascii:stone_well_shelter"] and rej["ascii:stone_well_shelter"]["8,65,-346"]),
+        "must not reject before 3 identical stall failures")
+    else
+      assert(rej["ascii:stone_well_shelter"] and rej["ascii:stone_well_shelter"]["8,65,-346"] == "stalled_defect",
+        "3 identical Expected failures must mark unfinished build as stalled_defect")
+    end
+  end
+  bot.unfinished_builds, bot.build, query.craftIngredients = oldUnf, oldBuild, oldCraftQ
+end
 """
 
 proc main() =

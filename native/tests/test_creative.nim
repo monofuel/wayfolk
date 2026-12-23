@@ -697,3 +697,19 @@ block runnerSplitRoundtrip:
   doAssert q.isSome and q.get().kind == "survival"
   clearTask(resumed)
   doAssert resumed.kind == tkNone
+
+block asciiDoorHeadroomValidation:
+  let blocked = parseAsciiBlueprint("stone_well_shelter",
+    {'C': "cobblestone", 'D': "iron_door"}.toTable,
+    @["CCC\nCCC\nCCC", "CDC\nC.C\nCCC", "CCC\nC.C\nCCC"])
+  doAssert not blocked.ok and "blocked overhead" in blocked.err,
+    "door blocked by cobblestone at dy+1 must be rejected"
+
+  let twoLayerDoor = parseAsciiBlueprint("oak_shed",
+    {'C': "cobblestone", 'D': "oak_door"}.toTable,
+    @["CCC\nCCC\nCCC", "CDC\nC.C\nCCC", "CDC\nC.C\nCCC", "CCC\nCCC\nCCC"])
+  doAssert twoLayerDoor.ok, "explicit upper door half must be accepted: " & twoLayerDoor.err
+  var doorCells = 0
+  for c in twoLayerDoor.bp.cells:
+    if c.item == "oak_door": inc doorCells
+  doAssert doorCells == 1, "upper door half must deduplicate to 1 lower placement, got " & $doorCells

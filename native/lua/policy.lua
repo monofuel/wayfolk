@@ -2232,6 +2232,23 @@ function on_task_done(kind, ok, message)
       saveIdleCfg(cfg)
     elseif rkey then
       cfg.failedUntil["resume:" .. rkey] = tick + 1800
+      local detail = detailAt and msg:sub(detailAt):match("^%s*(.-)%s*$") or ""
+      if detail:find("^Expected ") then
+        cfg.resumeStalls = type(cfg.resumeStalls) == "table" and cfg.resumeStalls or {}
+        local st = cfg.resumeStalls[rkey]
+        if type(st) == "table" and st.detail == detail then
+          st.count = (st.count or 1) + 1
+        else
+          st = { detail = detail, count = 1 }
+        end
+        cfg.resumeStalls[rkey] = st
+        if st.count >= 3 then
+          local failed = memory.get("rejected_sites") or {}
+          failed[ubKind] = failed[ubKind] or {}
+          failed[ubKind][string.format("%s,%s,%s", ux, uy, uz)] = "stalled_defect"
+          memory.set("rejected_sites", failed)
+        end
+      end
       if msg:find("Unable to walk the entrance route", 1, true) and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
         local hdx = (me.x or cfg.home.x) - cfg.home.x
         local hdz = (me.z or cfg.home.z) - cfg.home.z
