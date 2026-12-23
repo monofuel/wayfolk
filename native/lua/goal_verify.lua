@@ -767,7 +767,10 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz)
     end
     if existing and not REPLACEABLE_PLACE_CELLS[existing] then
-      return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; pick an open cell.", tx, ty, tz, existing)
+      local above = blocksApi.world_name(tx, ty + 1, tz)
+      local aboveHint = (above == "air" or above == "cave_air")
+        and string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz) or ""
+      return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; pick an open cell.%s", tx, ty, tz, existing, aboveHint)
     end
     local dirs = { {0,-1,0}, {0,1,0}, {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
     local allObserved, hasSupport = true, false
@@ -1056,6 +1059,35 @@ local function nextPostTaskActivityTick(tickNow, quietDelayTicks, lastHumanChatT
   return tickNow - (waitTicks - turnaround)
 end
 
+local function pruneOccupiedPlaceCells(cfg, tickNow)
+  if type(cfg.occupiedPlaceCells) ~= "table" then cfg.occupiedPlaceCells = {}; return end
+  local count = 0
+  for k, v in pairs(cfg.occupiedPlaceCells) do
+    if type(v) ~= "table" or tickNow >= (v.untilTick or 0) then
+      cfg.occupiedPlaceCells[k] = nil
+    else
+      count = count + 1
+    end
+  end
+  while count > 24 do
+    local oldestK, oldestT = nil, math.huge
+    for k, v in pairs(cfg.occupiedPlaceCells) do
+      if (v.untilTick or 0) < oldestT then oldestK, oldestT = k, (v.untilTick or 0) end
+    end
+    if not oldestK then break end
+    cfg.occupiedPlaceCells[oldestK] = nil
+    count = count - 1
+  end
+end
+
+local function recordOccupiedPlaceCell(cfg, x, y, z, blk, tickNow)
+  pruneOccupiedPlaceCells(cfg, tickNow)
+  cfg.occupiedPlaceCells[string.format("%d,%d,%d", x, y, z)] = {
+    block = tostring(blk or "solid"),
+    untilTick = tickNow + 6000
+  }
+end
+
 local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi, tickNow, saveIdleCfg, logFn)
   if choice == "place_block" then
     if type(botApi.place_block) ~= "function" then
@@ -1064,13 +1096,29 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     local okP, itemOrErr, px, py, pz = validateFreePlaceBlock(me.x, me.y, me.z, args.name, args.x, args.y, args.z, blocksApi, botApi)
     if not okP then
+      local occBlk = tostring(itemOrErr or ""):match("is already occupied by ([%w_]+);")
+      if occBlk and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
+        recordOccupiedPlaceCell(cfg, math.floor(args.x), math.floor(args.y), math.floor(args.z), occBlk, tickNow)
+      end
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
+    end
+    pruneOccupiedPlaceCells(cfg, tickNow)
+    local occKey = string.format("%d,%d,%d", px, py, pz)
+    local obs = blocksApi and type(blocksApi.world_name) == "function" and blocksApi.world_name(px, py, pz) or nil
+    if obs ~= nil then
+      cfg.occupiedPlaceCells[occKey] = nil
+    elseif cfg.occupiedPlaceCells[occKey] then
+      cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
+        px, py, pz, tostring(cfg.occupiedPlaceCells[occKey].block or "solid"))
+      saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
     end
     local pOk, pErr = botApi.place_block(px, py, pz, itemOrErr)
     if pOk == false then
       cfg.lastFailure = "rejected: " .. tostring(pErr or "placement blocked")
       saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
     end
+    recordOccupiedPlaceCell(cfg, px, py, pz, itemOrErr, tickNow)
+    saveIdleCfg(cfg)
     return true, true
   elseif choice == "break_block" then
     if type(botApi.mine_block) ~= "function" then
@@ -1085,6 +1133,10 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     if mOk == false then
       cfg.lastFailure = "rejected: " .. tostring(mErr or "protected block")
       saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+    end
+    if type(cfg.occupiedPlaceCells) == "table" then
+      cfg.occupiedPlaceCells[string.format("%d,%d,%d", bxOrErr, by, bz)] = nil
+      saveIdleCfg(cfg)
     end
     return true, true
   elseif choice == "drop_item" then

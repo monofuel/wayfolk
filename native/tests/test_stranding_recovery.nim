@@ -700,6 +700,53 @@ do
   assert(found, "water escape must call bot.goto_pos toward the shore lip, not blind homeward ty=-999")
   blocks.world_name = oldWorldName
 end
+
+-- Phase 20 (#165): occupied place_block hints air above, caches cell across out-of-sight retries,
+-- yields to live air observation, and clears on break_block.
+do
+  local cfg20 = { failedUntil = {} }
+  local me20 = { x = 10.5, y = 71.0, z = 4.5, nearStructure = false }
+  local placedCalls = 0
+  local fakeBot20 = {
+    count = function() return 16 end,
+    place_block = function() placedCalls = placedCalls + 1; return true end,
+    mine_block = function() return true end
+  }
+  local blocksOcc = {
+    world_name = function(x, y, z)
+      if x == 10 and y == 72 and z == 4 then return "cobblestone" end
+      if x == 10 and y == 73 and z == 4 then return "air" end
+      return "stone"
+    end
+  }
+  local h1, ok1 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "cobblestone", x = 10, y = 72, z = 4 }, cfg20, me20, blocksOcc, fakeBot20, tick, function() end, function() end)
+  assert(h1 and not ok1 and cfg20.lastFailure:find("(10,73,4) above it is air.", 1, true),
+    "occupied rejection must hint air cell above: " .. tostring(cfg20.lastFailure))
+  assert(placedCalls == 0, "occupied rejection must not call place_block")
+
+  local blocksFar = { world_name = function() return nil end }
+  local h2, ok2 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "cobblestone", x = 10, y = 72, z = 4 }, cfg20, me20, blocksFar, fakeBot20, tick + 100, function() end, function() end)
+  assert(h2 and not ok2 and cfg20.lastFailure:find("was already occupied/placed as cobblestone", 1, true),
+    "out-of-sight retry of occupied cell must reject from cache: " .. tostring(cfg20.lastFailure))
+  assert(placedCalls == 0, "cached occupied cell must not call place_block out of sight")
+
+  local blocksAir = {
+    world_name = function(x, y, z)
+      if x == 10 and y == 72 and z == 4 then return "air" end
+      return "stone"
+    end
+  }
+  local h3, ok3 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "cobblestone", x = 10, y = 72, z = 4 }, cfg20, me20, blocksAir, fakeBot20, tick + 200, function() end, function() end)
+  assert(h3 and ok3 and placedCalls == 1, "live air observation must override cache and allow place_block")
+
+  local h4, ok4 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "cobblestone", x = 10, y = 72, z = 4 }, cfg20, me20, blocksFar, fakeBot20, tick + 300, function() end, function() end)
+  assert(h4 and not ok4 and placedCalls == 1, "post-placement out-of-sight retry must be rejected by cache")
+
+  local h5, ok5 = _WF.goalVerify.dispatchIdleDesignOrFree("break_block", { x = 10, y = 72, z = 4 }, cfg20, me20, blocksFar, fakeBot20, tick + 400, function() end, function() end)
+  assert(h5 and ok5, "break_block must succeed out of sight on non-protected cell")
+  local h6, ok6 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "cobblestone", x = 10, y = 72, z = 4 }, cfg20, me20, blocksFar, fakeBot20, tick + 500, function() end, function() end)
+  assert(h6 and ok6 and placedCalls == 2, "break_block must clear occupied cache so out-of-sight place_block succeeds again")
+end
 """
 
 proc main() =
