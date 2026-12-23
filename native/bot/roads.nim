@@ -872,13 +872,14 @@ proc stepRoadOrFarm*(task: var BotTask, view: ActorView, input: var ActorInput,
         advanceRoadCell(task,view)
       return
     if d <= 3.5 or stepNav(view, task.nav, input, outQuery):
+      task.placeRetries = 0
       if task.kind == tkTidyBase:
         task.targetPos = p
         task.roadPhase = rdTidySupport
       else:
         task.roadPhase = rdInspectCol
     elif task.nav.failed:
-      advanceRoadCell(task, view)
+      if not task.noteRoadNavFail(): advanceRoadCell(task, view)
     # Avoid needless jumping on farmland while tending/planting so we never trample tilled tiles.
     if task.roadIsFarm and view.onGround and (not view.blocked) and (not view.inWater):
       input.jump = false

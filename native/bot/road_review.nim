@@ -10,6 +10,15 @@ proc roadBlocked*(task: var BotTask, reason: string) =
   task.ok = false
   task.message = &"Road incomplete after {task.roadPlaced} placements. {reason}"
 
+proc noteRoadNavFail*(task: var BotTask): bool =
+  ## Count consecutive unreachable road cells; fail fast after six (#178).
+  inc task.placeRetries
+  if task.kind == tkBuildRoad and not task.roadIsFarm and task.placeRetries >= 6:
+    let p = if task.roadIdx < task.roadCells.len: task.roadCells[task.roadIdx] else: task.roadCenter
+    task.roadBlocked(&"Road route blocked near ({p.x}, {p.z}) after {task.placeRetries} consecutive unreachable cells.")
+    return true
+  false
+
 proc nextStep(task: var BotTask) =
   let
     p = task.roadCells[task.roadIdx]
@@ -179,6 +188,8 @@ proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
       task.targetPos = ground
       task.roadRetried = true
       task.roadPhase = rdRetryPath
+    elif findCarriedShovel(view) < 0:
+      task.roadBlocked(&"Unpaved gap at {ground} — no shovel carried; craft a stone or iron shovel before building roads.")
     else:
       task.roadBlocked(&"Unpaved gap at {ground}.")
     return

@@ -747,3 +747,43 @@ block asciiDoorHeadroomValidation:
   for c in twoLayerDoor.bp.cells:
     if c.item == "oak_door": inc doorCells
   doAssert doorCells == 1, "upper door half must deduplicate to 1 lower placement, got " & $doorCells
+
+block roadNavFailAbortsAfterSixUnreachableCells:
+  # #178: consecutive unreachable road cells must fail fast instead of walking every remaining tile.
+  var cells: seq[BlockPos]
+  for i in 0..<10: cells.add (-3 + i, 67, -11)
+  var task = BotTask(kind: tkBuildRoad, roadPhase: rdWalkCell, deadlineTick: 100000,
+    roadCells: cells, roadIdx: 0, roadCenter: (-3, 67, -11))
+  var view = ActorView(x: 40.5, y: 67.0, z: 40.5, tick: 10, onGround: true)
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  for i in 1..6:
+    task.nav.failed = true
+    task.stepRoadOrFarm(view, input, query)
+    if task.finished: break
+  doAssert task.finished and not task.ok, task.message
+  doAssert "consecutive unreachable cells" in task.message, task.message
+  doAssert task.placeRetries == 6
+  doAssert task.roadIdx < task.roadCells.len, "must abort before walking all remaining cells"
+
+block roadArrivalResetsNavFailCounter:
+  # #178: a successful arrival at a road cell resets the consecutive-failure counter.
+  var cells: seq[BlockPos]
+  for i in 0..<4: cells.add (-3 + i, 67, -11)
+  var task = BotTask(kind: tkBuildRoad, roadPhase: rdWalkCell, deadlineTick: 100000,
+    roadCells: cells, roadIdx: 1, roadCenter: (-3, 67, -11), placeRetries: 4)
+  var view = ActorView(x: -1.5, y: 67.0, z: -10.5, tick: 10, onGround: true)
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.stepRoadOrFarm(view, input, query)
+  doAssert task.placeRetries == 0 and task.roadPhase == rdInspectCol, task.message
+
+block readRoadWithoutShovelHintsCrafting:
+  # #178: an unpaved dirt gap with no shovel carried must tell the LLM to craft one first.
+  var task = BotTask(kind: tkBuildRoad, roadPhase: rdReadRoad, deadlineTick: 100000,
+    roadCells: @[(-3, 67, -11)], roadIdx: 0, roadCenter: (-3, 67, -11), roadHeight: 67)
+  var view = ActorView(x: -2.5, y: 67.0, z: -10.5, tick: 10, onGround: true)
+  task.readRoad(view, "region", "-3,66,-11,grass_block")
+  doAssert task.finished and not task.ok, task.message
+  doAssert "Unpaved gap at " in task.message, task.message
+  doAssert "no shovel carried; craft a stone or iron shovel" in task.message, task.message
