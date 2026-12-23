@@ -73,6 +73,8 @@ proc fakeModel() {.thread.} =
     doAssert request["tools"][2]["name"].getStr == "game_action"
     let fields = request["tools"][2]["parameters"]["properties"]
     doAssert "output item ID" in fields["name"]["description"].getStr
+    doAssert fields["count"]["maximum"].getInt == 64,
+      "idle drop_item count must allow up to MaxRequestedCount (64)"
     doAssert "destination" notin fields and "code" notin fields
     doAssert "Probe" notin $request["input"]
     doAssert "- base_upkeep: sort shared supplies" in $request["input"]

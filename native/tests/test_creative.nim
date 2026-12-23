@@ -115,6 +115,21 @@ block authoredSouthEntrance:
     doAssert false, "a roofed room needs standing headroom"
   except ValueError as error:
     doAssert "headroom" in error.msg
+    doAssert "3x3 footprint" in error.msg, "rejection must name the design footprint: " & error.msg
+    doAssert "(1, 1..2, 1)" in error.msg, "rejection must name the blocked center column: " & error.msg
+    doAssert "pedestal" in error.msg, "rejection must give 3x3 center-pedestal guidance: " & error.msg
+  let sealed5x5 = parseAsciiBlueprint("vault", {'S': "cobblestone"}.toTable,
+    @["SSSSS\nSSSSS\nSSSSS\nSSSSS\nSSSSS",
+      "SSSSS\nS...S\nS...S\nS...S\nSSSSS",
+      "SSSSS\nS...S\nS...S\nS...S\nSSSSS",
+      "SSSSS\nSSSSS\nSSSSS\nSSSSS\nSSSSS"])
+  doAssert sealed5x5.ok
+  try:
+    discard sealed5x5.bp.prepareAuthoredBlueprint()
+    doAssert false, "a sealed 5x5 room needs an entrance"
+  except ValueError as error:
+    doAssert "headroom" in error.msg
+    doAssert "dy=1..2" in error.msg, "sealed large room must mention dy=1..2 edge guidance: " & error.msg
 
 block asciiBlueprintSafety:
   let pal = {'S': "minecraft:stone_bricks", 'C': "copper_block", 'T': "torch"}.toTable

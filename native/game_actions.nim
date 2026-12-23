@@ -154,9 +154,12 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     var names: seq[string] = @[]
     for key in offered.keys:
       names.add(key)
+    var hint = ""
+    if input.action == "build_design":
+      hint = " Call the separate build_design tool instead when available."
     raise newException(ValueError,
       "the selected game action was not offered (" & input.action &
-      "); choose one of: " & names.join(", "))
+      "); choose one of: " & names.join(", ") & hint)
   let strippedName = string(input.name).strip()
   if strippedName.len > 64:
     raise newException(ValueError, "name exceeds 64 characters")

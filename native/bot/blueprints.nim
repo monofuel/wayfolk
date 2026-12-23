@@ -893,7 +893,23 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
       if (ax, 0, az) in cells and (clear(ax, 1, az) or feet.endsWith("_door")) and clear(ax, 2, az) and
           clear(ax - dx, 1, az - dz) and clear(ax - dx, 2, az - dz): result.incl facing
   if result.len == 0:
-    raise newException(ValueError, "Leave two full blocks of headroom at the entrance and through to the floor under the roof.")
+    let c1 = cells.getOrDefault((cx, 1, cz))
+    let c2 = cells.getOrDefault((cx, 2, cz))
+    var reason = ""
+    if not clear(cx, 1, cz) or not clear(cx, 2, cz):
+      var blockers: seq[string] = @[]
+      if not clear(cx, 1, cz): blockers.add(c1)
+      if not clear(cx, 2, cz): blockers.add(c2)
+      reason = "blocking block(s) at (" & $cx & ", 1..2, " & $cz & "): " & blockers.join(", ") & ". "
+      if bp.width <= 3 or bp.depth <= 3:
+        reason &= "On a 3x3 roofed footprint, leave center dy=1..2 open (or use 5x5 for a center well/pedestal)."
+      else:
+        reason &= "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
+    else:
+      reason = "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
+    raise newException(ValueError,
+      "Leave two full blocks of headroom at the entrance and through to the floor under the roof. " &
+      "Design is " & $bp.width & "x" & $bp.depth & " footprint, " & $bp.height & " tall; " & reason)
 
 proc prepareAuthoredBlueprint*(bp: Blueprint): Blueprint =
   ## Align the entry north before automatic site search rotates the plan.

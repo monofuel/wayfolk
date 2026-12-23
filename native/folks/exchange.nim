@@ -141,7 +141,7 @@ proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
       ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
         description: some("Minecraft output item ID for crafting or smelting, block/item ID for place_block, drop_item, or use_held (omit or 'hand' for bare-hand interact), resource for gathering, or animal species."))),
       ("building", ArgumentSchema(`type`: "string", description: some("One offered building or project kind."))),
-      ("count", integerArgument(1, 16)),
+      ("count", integerArgument(1, MaxRequestedCount, "Quantity (1-16 normally; up to 64 for drop_item on wheat_seeds, beetroot_seeds, or rotten_flesh).")),
       ("x", integerArgument(-30_000_000, 30_000_000, "Destination X for walk_to, sail_boat, place_block, break_block, or use_held.")),
       ("y", integerArgument(-64, 319, "Required supported foot Y for walk_to or target Y for place_block/break_block/use_held. Omit for sailing.")),
       ("z", integerArgument(-30_000_000, 30_000_000, "Destination Z for walk_to, sail_boat, place_block, break_block, or use_held. Keep its sign."))],

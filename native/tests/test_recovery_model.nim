@@ -92,6 +92,17 @@ block idleBuildCoordsAndSeedDrops:
       "rejection must name the rejected action: " & msg
     doAssert "build_road" in msg and "drop_item" in msg,
       "rejection must list offered actions: " & msg
+  try:
+    discard validateIdleAction("game_action", """{"action":"build_design","name":"shelter"}""", offered, 0)
+    doAssert false, "build_design must be rejected when not offered"
+  except ValueError as e:
+    let msg = e.msg
+    doAssert "the selected game action was not offered" in msg,
+      "rejection must keep the exact prefix: " & msg
+    doAssert "build_design" in msg,
+      "rejection must name the rejected action: " & msg
+    doAssert "separate build_design tool" in msg,
+      "rejection must hint to call the separate build_design tool: " & msg
 
 proc recoveryProvider() {.thread.} =
   ## Return a map call, a truncated action response, and a complete observed move.
