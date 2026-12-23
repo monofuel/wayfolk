@@ -747,6 +747,39 @@ do
   local h6, ok6 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "cobblestone", x = 10, y = 72, z = 4 }, cfg20, me20, blocksFar, fakeBot20, tick + 500, function() end, function() end)
   assert(h6 and ok6 and placedCalls == 2, "break_block must clear occupied cache so out-of-sight place_block succeeds again")
 end
+
+-- Phase 21 (#166): not-carrying place_block rejection lists carried placeable blocks
+-- (top 8 by count) and omits non-placeable tools/food; falls back to global inventory.
+do
+  local me21 = { x = 10.5, y = 71.0, z = 4.5, nearStructure = false }
+  local placedCalls21 = 0
+  local fakeBot21 = {
+    count = function() return 0 end,
+    place_block = function() placedCalls21 = placedCalls21 + 1; return true end
+  }
+  local blocksAir21 = { world_name = function() return "air" end }
+  local inv21 = {
+    { item = "cobblestone", count = 64 },
+    { item = "spruce_planks", count = 16 },
+    { item = "iron_pickaxe", count = 1 },
+    { item = "bread", count = 8 }
+  }
+  local okV, errV = _WF.goalVerify.validateFreePlaceBlock(10.5, 71.0, 4.5, "spruce_fence", 10, 72, 4, blocksAir21, fakeBot21, inv21)
+  assert(okV == false and errV:find("Carried placeable blocks: cobblestone(64), spruce_planks(16).", 1, true),
+    "not-carrying rejection must list carried placeable blocks: " .. tostring(errV))
+  assert(not errV:find("iron_pickaxe", 1, true) and not errV:find("bread", 1, true),
+    "not-carrying rejection must omit non-placeable tools/food: " .. tostring(errV))
+  assert(placedCalls21 == 0, "not-carrying rejection must not call place_block")
+
+  local oldInv21 = inventory
+  inventory = { { item = "cobblestone", count = 8 }, { item = "spruce_fence", count = 3 } }
+  local cfg21 = { failedUntil = {} }
+  local h21, ok21 = _WF.goalVerify.dispatchIdleDesignOrFree("place_block", { name = "glass", x = 10, y = 72, z = 4 }, cfg21, me21, blocksAir21, fakeBot21, tick, function() end, function() end)
+  inventory = oldInv21
+  assert(h21 and not ok21 and cfg21.lastFailure:find("Carried placeable blocks: cobblestone(8), spruce_fence(3).", 1, true),
+    "not-carrying rejection must fall back to global inventory summary: " .. tostring(cfg21.lastFailure))
+  assert(placedCalls21 == 0, "global-inventory fallback must not call place_block")
+end
 """
 
 proc main() =

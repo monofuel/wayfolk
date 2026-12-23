@@ -744,7 +744,9 @@ local function isProtectedBlockName(name)
   return low:sub(-12) == "_shulker_box" or low:sub(-5) == "_sign" or low:sub(-13) == "_hanging_sign" or low:sub(-4) == "_bed"
 end
 
-local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi, botApi)
+local carriedPlaceableSummary -- forward decl; defined after the PLACEABLE_DECOR tables below
+
+local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi, botApi, invTbl)
   local item = tostring(rawItem or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
   if item == "" or not item:match("^[a-z0-9_]+$") or FORBIDDEN_PLACE_ITEMS[item] then
     return false, "rejected: place_block requires a safe placeable block item ID in name."
@@ -759,7 +761,9 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24)
   end
   if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
-    return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.", item, tx, ty, tz)
+    local summary = carriedPlaceableSummary(invTbl)
+    local carryHint = summary ~= "" and (" Carried placeable blocks: " .. summary .. ".") or ""
+    return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.%s", item, tx, ty, tz, carryHint)
   end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
@@ -818,6 +822,36 @@ local function hasPlaceableBlockInInventory(invTbl)
     end
   end
   return false
+end
+
+carriedPlaceableSummary = function(invTbl)
+  local tbl = type(invTbl) == "table" and invTbl or inventory
+  if type(tbl) ~= "table" then return "" end
+  local counts, order = {}, {}
+  for _, slot in ipairs(tbl) do
+    local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+    if item ~= "" and (slot.count or 0) > 0 then
+      local placeable = PLACEABLE_DECOR_EXACT[item]
+      if not placeable then
+        for _, suf in ipairs(PLACEABLE_DECOR_SUFFIXES) do
+          if #item > #suf and item:sub(-#suf) == suf then placeable = true; break end
+        end
+      end
+      if placeable then
+        if not counts[item] then order[#order + 1] = item end
+        counts[item] = (counts[item] or 0) + slot.count
+      end
+    end
+  end
+  table.sort(order, function(a, b)
+    if counts[a] ~= counts[b] then return counts[a] > counts[b] end
+    return a < b
+  end)
+  local parts = {}
+  for i = 1, math.min(8, #order) do
+    parts[#parts + 1] = string.format("%s(%d)", order[i], counts[order[i]])
+  end
+  return table.concat(parts, ", ")
 end
 
 local PROTECTED_BREAK_EXTRA = {
