@@ -411,6 +411,8 @@ do
   memory.set("rejected_sites", nil)
   me.x, me.y, me.z = 0.5, 70.0, 0.5
   me.inWater, me.nonOverworld, me.task = false, false, nil
+  me.canSleepNow = false
+  on_query(999, { difficulty = "normal", timeOfDay = 6000, canSleepNow = false, isThundering = false })
   local errMsg = "Unfinished ascii:stone_well_shelter at 8,65,-346. Expected iron_door at 10,66,-342, found air."
   for i = 1, 3 do
     tick = tick + 2000

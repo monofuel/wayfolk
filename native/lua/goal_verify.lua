@@ -131,7 +131,7 @@ local function canFishNow(stock)
   return str >= 2 and (sticks >= 3 or planks >= 2 or logs >= 1)
 end
 
-local function findUnfinishedBuild(kindFilter, cfg, nowTick)
+local function findUnfinishedBuild(kindFilter, cfg, nowTick, holdDistant)
   if type(bot.unfinished_builds) ~= "function" then return nil end
   local okU, list = pcall(bot.unfinished_builds)
   if not okU or type(list) ~= "table" then return nil end
@@ -139,6 +139,13 @@ local function findUnfinishedBuild(kindFilter, cfg, nowTick)
   local failedUntil = (type(cfg) == "table" and cfg.failedUntil) or {}
   local rx = me.x or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.x) or 0
   local rz = me.z or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.z) or 0
+  -- #176: dusk/night/storm holds never resume builds distant from home.
+  local holdHome = holdDistant == true and type(cfg) == "table"
+    and type(cfg.home) == "table" and cfg.home.x and cfg.home.z
+  if holdHome then
+    local mdx, mdz = (me.x or cfg.home.x) - cfg.home.x, (me.z or cfg.home.z) - cfg.home.z
+    if mdx * mdx + mdz * mdz > 22 * 22 then return nil end
+  end
   local best, bestD2 = nil, nil
   for _, ub in ipairs(list) do
     if (not kindFilter or ub.kind == kindFilter) and ub.kind and ub.x and ub.y and ub.z
@@ -150,7 +157,12 @@ local function findUnfinishedBuild(kindFilter, cfg, nowTick)
       local blocked = type(cfg) == "table" and type(cfg.blockedBuildSites) == "table" and cfg.blockedBuildSites[okey]
       local blockedNow = nowTick and type(blocked) == "table" and type(blocked.untilTick) == "number"
         and blocked.untilTick > nowTick and blocked.untilTick <= nowTick + 28800
-      if not rejKind[okey] and not blockedNow and (not nowTick or nowTick >= cd) then
+      local held = false
+      if holdHome then
+        local bdx, bdz = ub.x - cfg.home.x, ub.z - cfg.home.z
+        held = bdx * bdx + bdz * bdz > 22 * 22
+      end
+      if not held and not rejKind[okey] and not blockedNow and (not nowTick or nowTick >= cd) then
         local dx, dz = ub.x - rx, ub.z - rz
         local d2 = dx * dx + dz * dz
         if not best or d2 < bestD2 then

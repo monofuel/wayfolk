@@ -489,6 +489,48 @@ block settlementBriefAndCreativeAgency:
     on_task_done("tkBuild", false, deepMsg)
     assert(((memory.get("rejected_sites") or {})["ascii:dusk_rest_stop"] or {})["5,65,-370"] == nil,
       "underground entrance-route failures must not reject the site")
+
+    -- #176: dusk/night holds must not auto-resume distant unfinished builds or street spurs.
+    local origUB176 = bot.unfinished_builds
+    bot.unfinished_builds = function()
+      return {{ kind = "ascii:dusk_hold_probe", x = 7, y = 65, z = -372, additive = true }}
+    end
+    local hcfg = { home = { x = -30, y = 64, z = -340 }, failedUntil = {} }
+    me.x, me.y, me.z = -10, 65, -360
+    assert(_WF.goalVerify.findUnfinishedBuild(nil, hcfg, 1000, true) == nil,
+      "distant me + holdDistant must suppress the unfinished build")
+    me.x, me.y, me.z = -30, 64, -340
+    assert(_WF.goalVerify.findUnfinishedBuild(nil, hcfg, 1000, true) == nil,
+      "distant build + holdDistant must be skipped even when standing at home")
+    local resumed176 = _WF.goalVerify.findUnfinishedBuild(nil, hcfg, 1000, false)
+    assert(resumed176 ~= nil and resumed176.kind == "ascii:dusk_hold_probe",
+      "without holdDistant the distant build must still resume")
+    -- A nearby unfinished build within 22 blocks of home must still be returned under holdDistant.
+    bot.unfinished_builds = function()
+      return {{ kind = "ascii:nearby_hold_probe", x = -24, y = 64, z = -340, additive = true }}
+    end
+    me.x, me.y, me.z = -30, 64, -340
+    local nearby176 = _WF.goalVerify.findUnfinishedBuild(nil, hcfg, 1000, true)
+    assert(nearby176 ~= nil and nearby176.kind == "ascii:nearby_hold_probe",
+      "nearby build within 22 blocks must still resume under holdDistant")
+    bot.unfinished_builds = origUB176
+
+    -- policy.lua: a dusk hold defers a distant pendingRoad spur without consuming it.
+    _captured.roadCalls = {}
+    bot.build_road = function(x1, z1, x2, z2)
+      _captured.roadCalls[#_captured.roadCalls+1] = { x1 = x1, z1 = z1, x2 = x2, z2 = z2 }
+    end
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
+      home = { x = -30, y = 64, z = -340 },
+      pendingRoad = { x = 7, y = 65, z = -372, site = "ascii:dusk_hold_probe" },
+      lastRun = {}, failedUntil = {}, history = {} })
+    me.x, me.y, me.z = -10, 65, -360
+    me.canSleepNow = true
+    worldDifficulty = "normal"
+    startIdleDecision({ cobblestone = 200, spruce_planks = 64, torch = 16 })
+    assert(#_captured.roadCalls == 0, "dusk hold must not dispatch build_road for a distant spur")
+    assert(memory.get("idle").pendingRoad ~= nil, "deferred pendingRoad must survive the dusk hold")
+    me.canSleepNow = false
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

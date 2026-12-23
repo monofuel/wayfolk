@@ -1135,29 +1135,44 @@ local function startIdleDecision(stock)
       return
     end
   end
+  -- #176: dusk/night/storm holds defer distant street spurs and unfinished-build resumes.
+  local duskHold = isDuskOrStormWindow()
+    or (me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful")
   -- Connect any completed-shell doorway missing a street link with a short (<=8 block) spur before resuming verification.
   if type(cfg.pendingRoad) == "table" and cfg.pendingRoad.x and cfg.pendingRoad.z and not me.nonOverworld then
     local pr = cfg.pendingRoad
-    cfg.pendingRoad = nil
-    saveIdleCfg(cfg)
-    local hx = (type(cfg.home) == "table" and cfg.home.x) or pr.x
-    local hz = (type(cfg.home) == "table" and cfg.home.z) or pr.z
-    local dx, dz = hx - pr.x, hz - pr.z
-    local dist = math.sqrt(dx * dx + dz * dz)
-    local tx, tz = hx, hz
-    if dist > 8 then
-      tx = math.floor(pr.x + dx / dist * 8 + 0.5)
-      tz = math.floor(pr.z + dz / dist * 8 + 0.5)
+    local deferRoad = false
+    if duskHold and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local hdx = (me.x or cfg.home.x) - cfg.home.x
+      local hdz = (me.z or cfg.home.z) - cfg.home.z
+      local sdx = pr.x - cfg.home.x
+      local sdz = pr.z - cfg.home.z
+      if hdx * hdx + hdz * hdz > 22 * 22 or sdx * sdx + sdz * sdz > 22 * 22 then
+        deferRoad = true
+      end
     end
-    idleTaskActive = true
-    idleCurrentChoice = "build_road"
-    idleLastActivityTick = tick
-    log(string.format("idle: connecting street spur (%d,%d)->(%d,%d) before verifying %s", pr.x, pr.z, tx, tz, tostring(pr.site or "build")))
-    bot.build_road(pr.x, pr.z, tx, tz)
-    return
+    if not deferRoad then
+      cfg.pendingRoad = nil
+      saveIdleCfg(cfg)
+      local hx = (type(cfg.home) == "table" and cfg.home.x) or pr.x
+      local hz = (type(cfg.home) == "table" and cfg.home.z) or pr.z
+      local dx, dz = hx - pr.x, hz - pr.z
+      local dist = math.sqrt(dx * dx + dz * dz)
+      local tx, tz = hx, hz
+      if dist > 8 then
+        tx = math.floor(pr.x + dx / dist * 8 + 0.5)
+        tz = math.floor(pr.z + dz / dist * 8 + 0.5)
+      end
+      idleTaskActive = true
+      idleCurrentChoice = "build_road"
+      idleLastActivityTick = tick
+      log(string.format("idle: connecting street spur (%d,%d)->(%d,%d) before verifying %s", pr.x, pr.z, tx, tz, tostring(pr.site or "build")))
+      bot.build_road(pr.x, pr.z, tx, tz)
+      return
+    end
   end
   -- Never abandon a partial unfinished build shell in-world; resume & verify it in place first.
-  local pendingBuild = not me.nonOverworld and findUnfinishedBuild(nil, cfg, tick) or nil
+  local pendingBuild = not me.nonOverworld and findUnfinishedBuild(nil, cfg, tick, duskHold) or nil
   if pendingBuild then
     cfg.lastBuildSite = string.format("%d,%d,%d", pendingBuild.x, pendingBuild.y, pendingBuild.z)
     saveIdleCfg(cfg)
