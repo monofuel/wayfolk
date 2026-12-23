@@ -669,6 +669,37 @@ do
   assert(hU and not okU and cfgP.lastFailure and cfgP.lastFailure:find("Check +/- sign on X/Z (your X=-34, Z=-346)", 1, true),
     "use_held sign-flipped Z must include +/- sign hint: " .. tostring(cfgP.lastFailure))
 end
+
+-- Phase 19 (#163): water escape must find a distant climbable shore lip via the widened
+-- +-10 scan instead of falling through to blind homeward ty=-999 hops into a river cliff.
+do
+  local oldWorldName = blocks.world_name
+  blocks.world_name = function(x, y, z)
+    if y == 62 and x == 7 and z == 0 then return "grass_block" end
+    if y == 62 then return "water" end
+    return "air"
+  end
+  me.x, me.y, me.z = 0.5, 62.5, 0.5
+  me.inWater, me.nonOverworld, me.onGround = true, false, false
+  memory.set("idle", { enabled = true, home = { x = -20, y = 64, z = -20 } })
+  memory.set("stranding", nil)
+  _TEST_CLEAR()
+  tick = tick + 200
+  update()
+  local found = false
+  for i = #_TEST_RECORDED, 1, -1 do
+    local r = _TEST_RECORDED[i]
+    if r.fn == "goto_pos" then
+      found = true
+      assert(r.args[1] == 7.5 and r.args[2] == 63 and r.args[3] == 0.5,
+        "water escape must target the distant grass_block lip (7.5,63,0.5), got "
+          .. tostring(r.args[1]) .. "," .. tostring(r.args[2]) .. "," .. tostring(r.args[3]))
+      break
+    end
+  end
+  assert(found, "water escape must call bot.goto_pos toward the shore lip, not blind homeward ty=-999")
+  blocks.world_name = oldWorldName
+end
 """
 
 proc main() =

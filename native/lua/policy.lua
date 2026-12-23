@@ -3270,13 +3270,16 @@ function update()
     -- swimmer beneath a bridge, even alongside a reachable ice sheet.
     if cfg.enabled and waterEscapeAttempts % 3 ~= 2 then
       local y = math.floor(me.y)
-      local best, tx, tz = 2.5^2
-      for x = math.floor(curX)-2, math.floor(curX)+2 do
-        for z = math.floor(curZ)-2, math.floor(curZ)+2 do
+      local span = waterEscapeAttempts % 3 == 0 and 10 or 2
+      local best, tx, tz = (span + 0.5)^2, nil, nil
+      for x = math.floor(curX)-span, math.floor(curX)+span do
+        for z = math.floor(curZ)-span, math.floor(curZ)+span do
           local floor = blocks.world_name(x,y,z)
           local d = (x+0.5-curX)^2 + (z+0.5-curZ)^2
           if d < best and (floor == "ice" or floor == "packed_ice" or floor == "grass_block"
-              or floor == "sand" or floor == "dirt" or floor == "stone" or floor == "gravel")
+              or floor == "sand" or floor == "dirt" or floor == "stone" or floor == "gravel"
+              or floor == "cobblestone" or floor == "clay" or floor == "mud" or floor == "sandstone"
+              or floor == "coarse_dirt" or floor == "podzol" or floor == "snow_block")
               and blocks.world_name(x,y+1,z) == "air" and blocks.world_name(x,y+2,z) == "air" then
             best, tx, tz = d, x+0.5, z+0.5
           end
@@ -3284,7 +3287,7 @@ function update()
       end
       if tx then
         idleTaskActive, idleCurrentChoice = true, "shore"
-        bot.goto_pos(tx, y+1, tz, 0.3)
+        bot.goto_pos(tx, y+1, tz, best > 2.5^2 and 0.6 or 0.3)
         return
       end
     end
