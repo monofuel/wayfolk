@@ -440,7 +440,7 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
       let
         hopX = view.x + (gx - view.x) / distGoal * MineLinkHop
         hopZ = view.z + (gz - view.z) / distGoal * MineLinkHop
-      task.nav = initNav(hopX, view.y, hopZ, 4.0)
+      task.nav = initNav(hopX, -999.0, hopZ, 4.0)
     if walkDryMineLink(view, task.nav, lowestY, input, outQuery):
       let atGoalTarget = dist2(task.nav.targetX, task.nav.targetZ, gx, gz) < 2.0
       if not atGoalTarget:
@@ -448,7 +448,7 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
           let
             hopX = view.x + (gx - view.x) / distGoal * MineLinkHop
             hopZ = view.z + (gz - view.z) / distGoal * MineLinkHop
-          task.nav = initNav(hopX, view.y, hopZ, 4.0)
+          task.nav = initNav(hopX, -999.0, hopZ, 4.0)
         else:
           task.nav = initNav(gx, goal.y.float64, gz, finalRadius)
           if task.mineWaypoints.len > 0: task.nav.radius = finalRadius
@@ -475,7 +475,7 @@ proc walkToShaft*(task: var BotTask, view: ActorView, input: var ActorInput,
         const detours = [(0, -16), (-16, -12), (0, 16), (-16, 12), (16, -12), (16, 12)]
         let (ox, oz) = detours[task.mineShaftRetries]
         inc task.mineShaftRetries
-        task.nav = initNav(view.x + ox.float64, view.y, view.z + oz.float64, 4.0)
+        task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 4.0)
         task.status = &"routing around perimeter to signed mine ({task.mineShaftRetries}/6)"
         return
       task.blockedMine("The signed mine entrance is unreachable.")
@@ -525,7 +525,7 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
       let
         hopX = view.x + (hx - view.x) / dHome * MineLinkHop
         hopZ = view.z + (hz - view.z) / dHome * MineLinkHop
-      task.nav = initNav(hopX, view.y, hopZ, 4.0)
+      task.nav = initNav(hopX, -999.0, hopZ, 4.0)
   let reachedBase = surfaceHomeLeg and view.onGround and not (view.inWater or view.headInWater or view.inLava) and
     dist2(view.x, view.z, destination.get().x.float + 0.5, destination.get().z.float + 0.5) <= 2.5 and
     view.y - destination.get().y.float in 0.0..2.1
@@ -550,7 +550,7 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
           let
             hopX = view.x + (hx - view.x) / dHome * MineLinkHop
             hopZ = view.z + (hz - view.z) / dHome * MineLinkHop
-          task.nav = initNav(hopX, view.y, hopZ, 4.0)
+          task.nav = initNav(hopX, -999.0, hopZ, 4.0)
         else:
           task.nav = initNav(hx, h.y.float64, hz, 2.5)
         return
@@ -563,7 +563,7 @@ proc walkBack*(task: var BotTask, view: ActorView, input: var ActorInput,
       const detours = [(0, 16), (16, 12), (0, -16), (16, -12), (-16, 12), (-16, -12)]
       let (ox, oz) = detours[task.mineShaftRetries]
       inc task.mineShaftRetries
-      task.nav = initNav(view.x + ox.float64, view.y, view.z + oz.float64, 4.0)
+      task.nav = initNav(view.x + ox.float64, -999.0, view.z + oz.float64, 4.0)
       task.status = &"routing around perimeter back to base ({task.mineShaftRetries}/6)"
       return
     if surfaceHomeLeg:

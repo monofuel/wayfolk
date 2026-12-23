@@ -1,7 +1,7 @@
 ## Exercise the survival task state machines with a full carried inventory.
 import
   std/[json, options, strutils, tables],
-  bot/[builder, boating, crafting, mine_cargo, nav, supply_stash, types]
+  bot/[builder, boating, crafting, mine_cargo, mine_routes, nav, supply_stash, types]
 
 const
   Storage = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Stone & Soil"]},
@@ -261,3 +261,29 @@ block sailBoatRetriesNextShoreCellAfterNavFailure:
   task.stepBoat(view, input, query)
   doAssert task.candidateIdx == 1 and task.fishWaterPos == (-5, 62, -14)
   doAssert task.boatPhase == btWalkShore and not task.finished
+
+block signedMineApproachHopsFollowSurfaceY:
+  # #180: distant signed-mine hops and perimeter detours follow the surface, not view.y.
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  var task = BotTask(kind: tkMineResource, minePhase: mnWalkShaft, mineSign: some((60, 64, 0)),
+    mineHome: some((0, 64, 0)), nav: initNav(60.5, 64.0, 0.5, 2.5))
+  task.walkToShaft(ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true), input, query)
+  doAssert task.nav.targetY == -999.0, "intermediate hop must use surface-following Y"
+  task.nav.failed = true
+  task.walkToShaft(ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true), input, query)
+  doAssert task.nav.targetY == -999.0, "perimeter detour must use surface-following Y"
+  doAssert task.mineShaftRetries == 1, "detour should bump retry counter"
+
+block signedMineReturnHopsFollowSurfaceY:
+  # #180: surface-home-leg hops and detours follow the surface; final approach keeps exact h.y.
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  var task = BotTask(kind: tkMineResource, minePhase: mnReturnSurface, mineSign: some((60, 64, 0)),
+    mineHome: some((0, 64, 0)), mineWaypoints: @[(0, 64, 0)], nav: initNav(0.5, 64.0, 0.5, 2.5))
+  task.walkBack(ActorView(x: 60.5, y: 64.0, z: 0.5, onGround: true), input, query)
+  doAssert task.nav.targetY == -999.0, "return intermediate hop must use surface-following Y"
+  task.nav.failed = true
+  task.walkBack(ActorView(x: 60.5, y: 64.0, z: 0.5, onGround: true), input, query)
+  doAssert task.nav.targetY == -999.0, "return perimeter detour must use surface-following Y"
+  doAssert task.mineShaftRetries == 1, "return detour should bump retry counter"
