@@ -428,6 +428,51 @@ do
   end
   bot.unfinished_builds, bot.build, query.craftIngredients = oldUnf, oldBuild, oldCraftQ
 end
+
+-- Phase 13 (#154): unstartable advance_project must not be offered, and stale lastFailure must not poison on_goal rejectStreak
+do
+  for k = 1, #inventory do inventory[k] = nil end
+  local oldPilot = pilotGoal
+  local oldCraftQ = query.craftIngredients
+  local capturedOffered = nil
+  local capturedKey = nil
+  pilotGoal = function(key, goal, ctx, offered)
+    capturedKey = key
+    capturedOffered = offered
+    return true
+  end
+  query.craftIngredients = function() return 1 end
+  me.x, me.y, me.z = 0.5, 70.0, 0.5
+  me.onGround, me.inWater, me.nonOverworld, me.canSleepNow, me.threatPresent = true, false, false, false, false
+  -- Exhaust all 18 idleSite offsets for monument around (0,70,0)
+  local rejMon = {}
+  for _, off in ipairs({
+    {0,0},{16,0},{0,-16},{16,-16},{-16,0},{0,16},
+    {-16,-16},{-16,16},{16,16},{0,32},{-16,32},{32,0},
+    {16,32},{32,16},{32,-16},{0,-32},{16,-32},{-16,-32}
+  }) do
+    rejMon[string.format("%d,%d,%d", off[1], 70, off[2])] = "occupied"
+  end
+  memory.set("rejected_sites", { monument = rejMon })
+  memory.set("passion_project", { kind = "monument", name = "Monument", stage = "build" })
+  memory.set("idle", {
+    enabled = true, quietDelayTicks = 10, home = { x = 0, y = 70, z = 0 },
+    failedUntil = {}, lastFailure = "The footprint must fit within 24 blocks on X/Z."
+  })
+  tick = tick + 2000
+  update()
+  on_query(1, {})
+  assert(capturedOffered ~= nil and capturedOffered.advance_project == nil,
+    "advance_project with all candidate sites rejected must NOT be offered")
+  -- Even if a model returns advance_project directly, stale lastFailure must not trigger rejectStreak
+  on_goal(capturedKey, "advance_project", {})
+  local cfgAfter = memory.get("idle") or {}
+  assert((cfgAfter.rejectStreak or 0) == 0,
+    "stale lastFailure from an earlier action must not bump rejectStreak on a different choice")
+  memory.set("passion_project", nil)
+  memory.set("rejected_sites", nil)
+  pilotGoal, query.craftIngredients = oldPilot, oldCraftQ
+end
 """
 
 proc main() =

@@ -1019,8 +1019,10 @@ local function startIdleDecision(stock)
       elseif name == "drop_item" and (type(bot.drop_item) ~= "function" or type(inventory) ~= "table" or #inventory == 0) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then
         -- only pitch a new creative project when no project is already active
-      elseif name == "advance_project" and type(activeProj) ~= "table" then
-        -- only advance when an active passion project exists
+      elseif name == "advance_project" and (type(activeProj) ~= "table"
+          or (activeProj.stage == "plaque" and not (activeProj.signX and activeProj.signY and activeProj.signZ))
+          or (activeProj.stage ~= "plaque" and not (CREATIVE_IDEAS[activeProj.kind] and not idleBuilt(activeProj.kind) and idleSite(activeProj.kind)))) then
+        -- only advance when the active passion project has an executable next step
       elseif name == "build_farm" and (memory.get("basePlan") or {}).farmBed then
         -- already have a proper 9x9 irrigated farm at base
       elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4
@@ -1941,6 +1943,7 @@ function on_goal(key, choice, args, reason)
     cfg.projectAction = choice
     cfg.projectResult = (choice == "rest") and "Rested. No work completed." or (choice .. " pending verification")
     if choice == "rest" then cfg.projectAction = nil end
+    cfg.lastFailure = nil
     saveIdleCfg(cfg)
     log("idle: model selected " .. choice)
     if dispatchIdleChoice(choice, args or {}) ~= false then
