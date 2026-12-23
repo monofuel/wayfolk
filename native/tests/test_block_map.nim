@@ -4,7 +4,7 @@
 import
   std/[json, options, os, sequtils, strutils, tables],
   chattools, game_actions, lua53, observations,
-  bot/types,
+  bot/[forestry, types],
   observations/[arguments, block_map, outcomes, settlement_brief],
   ./lua_test_helper
 
@@ -558,5 +558,24 @@ block passableWalkTargetsAndFloors:
   doAssert isWalkPassable("snow") and isWalkPassable("wall_torch")
   doAssert isWalkPassable("fern") and isWalkPassable("rail")
   doAssert not isWalkPassable("stone") and not isWalkPassable("cobblestone")
+
+block forestryScoutFollowsSurfaceY:
+  # #179: a 56-block scout must aim at surface-following Y (-999.0), not the
+  # forest origin's locked Y, or hilly terrain sends the scout underground.
+  var tree = BotTask(forestPhase: fsScan, forestOrigin: (0, 71, 0))
+  tree.handleForestryReply(ActorView(x: 0.5, y: 71.0, z: 0.5), "findBlocks", """{"rows":[]}""")
+  doAssert tree.nav.targetY == -999.0, "scout nav must use surface-following Y, got " & $tree.nav.targetY
+  doAssert tree.forestPhase == fsScout and tree.forestScoutIdx == 1
+  # First scout offset is (0, -56): X/Z still come from origin + offset.
+  doAssert tree.nav.targetX == 0.5 and tree.nav.targetZ == -55.5
+
+block forestryExhaustedScoutsNamesOriginAndHint:
+  # #179: after four failed scouts the failure message names the searched origin
+  # and hints at open woods or saplings instead of a bare "nearby".
+  var tree = BotTask(forestPhase: fsScan, forestOrigin: (-21, 64, -326), forestScoutIdx: 4)
+  tree.handleForestryReply(ActorView(x: -21.5, y: 64.0, z: -326.5), "findBlocks", """{"rows":[]}""")
+  doAssert tree.finished and not tree.ok
+  doAssert "(-21, 64, -326)" in tree.message, tree.message
+  doAssert "open woods" in tree.message and "saplings" in tree.message, tree.message
 
 echo "PASS block_map (#136 stacked Y-level ASCII cube, region omitted-air, bounds, chat build_design, #128 agency)"

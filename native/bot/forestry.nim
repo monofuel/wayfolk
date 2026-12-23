@@ -138,13 +138,13 @@ proc handleForestryReply*(task: var BotTask, view: ActorView, kind, reply: strin
         inc task.forestScoutIdx
         let tx = task.forestOrigin.x + ox
         let tz = task.forestOrigin.z + oz
-        task.nav = initNav(tx.float64 + 0.5, task.forestOrigin.y.float64, tz.float64 + 0.5, 6.0)
+        task.nav = initNav(tx.float64 + 0.5, -999.0, tz.float64 + 0.5, 6.0)
         task.status = &"scouting farther out for trees ({tx}, {tz})"
         task.forestPhase = fsScout
       else:
         task.finished = true
         task.ok = false
-        task.message = "I couldn't find any reachable natural trees nearby."
+        task.message = &"I couldn't find any reachable natural trees near ({task.forestOrigin.x}, {task.forestOrigin.y}, {task.forestOrigin.z}). Try walking toward open woods, or plant saplings where you'd like trees."
     else:
       task.forestPhase = fsInspectTrunk
   of "region":

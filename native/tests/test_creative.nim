@@ -3,9 +3,11 @@
 import
   std/[json, options, strutils, tables],
   jsony,
-  game_actions, minecraftfacts,
+  game_actions, lua53, minecraftfacts,
   bot/[blueprints, build_checks, build_site, builder, crafting, creative, mining, road_review, roads, runner, smelting, types, upkeep],
+  bot/lua_api,
   observations/block_map,
+  policy/actors,
   voice/speech
 
 block creativeBlueprints:
@@ -787,3 +789,21 @@ block readRoadWithoutShovelHintsCrafting:
   doAssert task.finished and not task.ok, task.message
   doAssert "Unpaved gap at " in task.message, task.message
   doAssert "no shovel carried; craft a stone or iron shovel" in task.message, task.message
+
+block buildDesignRangeRejectionNamesSiteAndOmitHint:
+  # #179: an out-of-range explicit build site must name the requested coords,
+  # footprint size, bot position, and the omit-x/y/z hint instead of a bare warning.
+  var L = newstate()
+  defer: L.close()
+  L.openlibs()
+  cur = Folk(name: "TestFolk", entityId: 1, slot: 0, memory: %*{},
+    lastView: ActorView(x: 10.0, y: 64.0, z: -28.0))
+  registerBotApi(L)
+  let err = L.load("""
+    local ok, msg = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS" }, 40, 64, 40, true)
+    assert(ok == false, "out-of-range site must be rejected")
+    assert(msg:find("The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y.", 1, true), msg)
+    assert(msg:find("Requested (40,64,40) (3x1) from your position (10,64,-28)", 1, true), msg)
+    assert(msg:find("omit x/y/z for automatic plot selection", 1, true), msg)
+  """, "range_check")
+  doAssert err == "", "build_design range rejection check failed: " & err
