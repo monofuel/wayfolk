@@ -444,6 +444,7 @@ block luaAdventureLoggingAndPreDuskSafety:
     tick = 24000
     me.x, me.y, me.z = 0, 64, 0
     me.nonOverworld, me.canSleepNow, me.threatPresent, me.threatDist, me.health = false, false, false, 99.0, 20
+    on_query("survival", { difficulty = "easy", timeOfDay = 6000, dayCount = 1, canSleepNow = false, isSleeping = false })
     local preHopCount = #_gotopos
     local okFarWalk = dispatchIdleChoice("walk_to", { x = 50, y = 64, z = 0 })
     assert(okFarWalk ~= false and #_gotopos == preHopCount + 1, "50-block safe daytime walk_to must step cleanly")

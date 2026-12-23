@@ -473,6 +473,47 @@ do
   memory.set("rejected_sites", nil)
   pilotGoal, query.craftIngredients = oldPilot, oldCraftQ
 end
+
+-- Phase 14 (#155): dusk suppresses outward chores and rejects outward walk_to > 22 blocks from home
+do
+  for k = 1, #inventory do inventory[k] = nil end
+  local oldPilot = pilotGoal
+  local oldCraftQ = query.craftIngredients
+  local oldWorldName = blocks.world_name
+  local oldGoto = bot.goto_pos
+  local capturedOffered, capturedCtx, capturedKey = nil, nil, nil
+  local gotoCalls = 0
+  pilotGoal = function(key, goal, ctx, offered)
+    capturedKey, capturedCtx, capturedOffered = key, ctx, offered
+    return true
+  end
+  query.craftIngredients = function() return 1 end
+  blocks.world_name = function(x, y, z) return y <= 69 and "grass_block" or "air" end
+  bot.goto_pos = function(...) gotoCalls = gotoCalls + 1; return true end
+  me.x, me.y, me.z = 18.5, 70.0, 0.5
+  me.onGround, me.inWater, me.nonOverworld, me.canSleepNow, me.threatPresent, me.isThundering = true, false, false, false, false, false
+  memory.set("idle", { enabled = true, quietDelayTicks = 10, home = { x = 0, y = 70, z = 0 }, failedUntil = {} })
+  on_query(999, { difficulty = "normal", timeOfDay = 11800, canSleepNow = false, isThundering = false })
+  tick = tick + 2000
+  update()
+  on_query(1, {})
+  assert(capturedOffered ~= nil, "dusk idle decision must run pilotGoal")
+  assert(capturedOffered.harvest_trees == nil and capturedOffered.build_road == nil and capturedOffered.go_fishing == nil,
+    "dusk must suppress outward chores (harvest_trees/build_road/go_fishing)")
+  assert(capturedCtx and capturedCtx:find("stay within 22 blocks", 1, true), "dusk context must include stay-near-home hint")
+  on_goal(capturedKey, "walk_to", { x = 40, y = 70, z = 0 })
+  local cfgAfter = memory.get("idle") or {}
+  assert(gotoCalls == 0, "outward walk_to during dusk must NOT call bot.goto_pos")
+  assert(cfgAfter.lastFailure and cfgAfter.lastFailure:find("Wait for dawn", 1, true),
+    "outward walk_to during dusk must record Wait for dawn failure")
+  tick = tick + 2000
+  update()
+  on_query(1, {})
+  on_goal(capturedKey, "walk_to", { x = 10, y = 70, z = 0 })
+  assert(gotoCalls == 1, "homeward/in-base walk_to during dusk must call bot.goto_pos")
+  on_query(999, { difficulty = "normal", timeOfDay = 6000, canSleepNow = false, isThundering = false })
+  pilotGoal, query.craftIngredients, blocks.world_name, bot.goto_pos = oldPilot, oldCraftQ, oldWorldName, oldGoto
+end
 """
 
 proc main() =

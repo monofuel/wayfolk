@@ -58,6 +58,12 @@ local returnHomeHops = 0
 local returnHomeRot = 0
 local lastTimeOfDay = nil
 
+local function isDuskOrStormWindow()
+  if me.nonOverworld or worldDifficulty == "peaceful" then return false end
+  return (type(lastTimeOfDay) == "number" and lastTimeOfDay >= 11400 and lastTimeOfDay < 12541)
+    or me.isThundering == true
+end
+
 local function nearbyThreat()
   local reach = (me.threatRanged or me.threatCreeper) and 12.5 or 10.0
   return me.threatPresent and (me.reachableThreatDist or me.threatDist or 0) <= reach
@@ -513,7 +519,18 @@ local function dispatchIdleChoice(choice, args, tableScan)
       started = idleSite(bkind,true)
     end
   elseif choice == "walk_to" and args.x and args.y and args.z then
-    local safeDayExplore = (not me.nonOverworld) and (not me.canSleepNow) and (not isUnderground(cfg.home)) and (not nearbyThreat()) and ((me.health or 20) >= 16)
+    local duskOrNight = isDuskOrStormWindow() or (me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful")
+    if duskOrNight and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local tdx, tdz = args.x - cfg.home.x, args.z - cfg.home.z
+      local cdx, cdz = (me.x or cfg.home.x) - cfg.home.x, (me.z or cfg.home.z) - cfg.home.z
+      if (tdx * tdx + tdz * tdz) > 22 * 22 and (tdx * tdx + tdz * tdz) > (cdx * cdx + cdz * cdz) then
+        cfg.lastFailure = "Wait for dawn before walking more than 22 blocks from settlement home."
+        saveIdleCfg(cfg)
+        log("idle: " .. cfg.lastFailure)
+        return false
+      end
+    end
+    local safeDayExplore = (not me.nonOverworld) and (not me.canSleepNow) and (not isDuskOrStormWindow()) and (not isUnderground(cfg.home)) and (not nearbyThreat()) and ((me.health or 20) >= 16)
     local maxReach, maxDy = safeDayExplore and 64 or 24, safeDayExplore and 16 or 10
     local okHop, tx, ty, tz, tol = _WF.goalVerify.planWalkHop(me.x, me.y, me.z, args.x, args.y, args.z, maxReach, maxDy, blocks)
     if okHop then
@@ -911,9 +928,11 @@ local function startIdleDecision(stock)
   if blockedHint ~= "" then
     context = context .. blockedHint
   end
+  local isDusk = isDuskOrStormWindow()
   if home and home.x and home.y and home.z then
     context = context .. string.format(" Settlement home is (%d,%d,%d).", math.floor(home.x), math.floor(home.y), math.floor(home.z))
     if not nearHome then context = context .. " Work toward home before starting construction or resource trips." end
+    if isDusk then context = context .. " Dusk is approaching: stay within 22 blocks of settlement home until morning." end
   end
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
@@ -933,6 +952,8 @@ local function startIdleDecision(stock)
         tidy_base = true, start_project = true, advance_project = true, build_building = true,
         build_design = true, place_block = true, break_block = true, use_held = true, build_farm = true, stockpile_resources = true, build_road = true }
     end
+  elseif isDusk then
+    nightUnsafe = { go_fishing = true, sail_boat = true, trade_villager = true, harvest_trees = true, village_road = true, build_farm = true, build_road = true }
   end
   local idleCooldowns = {
     base_upkeep = urgentGearUpgrade and 400 or 2400,
@@ -966,8 +987,7 @@ local function startIdleDecision(stock)
       if disc.kind == "village" and dd2 <= 64^2 then nearVillage = true end
     end
   end
-  local isLateAfternoon = (not me.nonOverworld) and (worldDifficulty ~= "peaceful")
-    and type(lastTimeOfDay) == "number" and lastTimeOfDay >= 11400 and lastTimeOfDay < 12541
+  local isLateAfternoon = isDusk
   local canSailNow = (not isNight) and (not isLateAfternoon) and (not me.nonOverworld) and (not nearbyThreat())
     and ((me.health or 20) >= 16) and hasBoatSupply and nearNavWater and (type(bot.sail_boat) == "function")
   local emeraldTotal = bot.count("emerald") + (idleLastStock.emerald or 0)
@@ -1000,7 +1020,7 @@ local function startIdleDecision(stock)
         end
       elseif name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then
         -- An idle supply run must not search for new shafts around the settlement.
-      elseif isNight and nightUnsafe[name] then
+      elseif (isNight or isDusk) and nightUnsafe[name] then
         -- avoid venturing into unlit wild terrain at night or in thunderstorms
       elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
           or name == "advance_project" or name == "build_building" or name == "build_farm") then
