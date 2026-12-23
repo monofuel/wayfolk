@@ -557,6 +557,25 @@ block railTurnsPortalSuppliesAndAquiferAscent:
   shop[(-17,74,10)] = "vine"
   doAssert "vine" in shop.roadDefect((-18,71,10),false,obstacle) and obstacle == (-17,74,10)
   shop.del((-17,74,10))
+
+  # #175: passable road fixtures (torches, signs, plates, carpets) must not fail
+  # road verification, while real obstructions like cobblestone and fern still do.
+  for fixture in ["torch", "wall_torch", "soul_torch", "redstone_wall_torch",
+      "oak_sign", "oak_wall_sign", "oak_pressure_plate", "oak_button",
+      "red_carpet", "moss_carpet", "cave_air", "snow_layer"]:
+    shop[(-19,72,10)] = fixture
+    doAssert shop.roadDefect((-18,71,10),false,obstacle) == "",
+      "passable fixture " & fixture & " must not obstruct the road"
+    shop.del((-19,72,10))
+  shop[(-19,72,10)] = "cobblestone"
+  doAssert "obstructs" in shop.roadDefect((-18,71,10),false,obstacle),
+    "cobblestone in road headroom must still be flagged"
+  shop.del((-19,72,10))
+  shop[(-18,73,10)] = "fern"
+  doAssert "fern" in shop.roadDefect((-18,71,10),false,obstacle),
+    "fern in road headroom must still be flagged"
+  shop.del((-18,73,10))
+
   shop.del((-18,71,10))
   shop[(-18,70,10)] = "spruce_slab"
   shop.del((-17,71,10))

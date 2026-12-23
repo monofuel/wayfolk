@@ -79,6 +79,14 @@ proc walkRoad*(task: var BotTask, view: ActorView, input: var ActorInput,
     else:
       task.pickupTicks = 0
 
+proc isPassableRoadFixture(name: string): bool =
+  ## Road-side fixtures that never obstruct walking: torches, signs, plates,
+  ## buttons, carpets and thin snow/cave air (#175).
+  name in ["cave_air", "snow_layer", "torch", "wall_torch", "soul_torch",
+    "soul_wall_torch", "redstone_torch", "redstone_wall_torch", "moss_carpet"] or
+    name.endsWith("_carpet") or name.endsWith("_pressure_plate") or
+    name.endsWith("_button") or name.endsWith("_sign")
+
 proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool,
                  obstacle: var BlockPos): string =
   ## Check a measured road cross-section. A pass along the middle alone misses
@@ -106,7 +114,7 @@ proc roadDefect*(blocks: Table[BlockPos,string], p: BlockPos, alongX: bool,
       return &"Missing road tile at {x},{y},{z}."
     for h in countdown(y+3,y+1):
       let b = blocks.getOrDefault((x,h,z))
-      if b in ["","air","snow"] or (h == y+1 and b.endsWith("rail")): continue
+      if b in ["","air","snow"] or isPassableRoadFixture(b) or (h == y+1 and b.endsWith("rail")): continue
       obstacle = (x,h,z)
       return &"{b} obstructs the road at {x},{h},{z}."
 
@@ -191,7 +199,7 @@ proc readRoad*(task: var BotTask, view: ActorView, kind, reply: string) =
       let defect = blocks.roadDefect((p.x,y-1,p.z),alongX,obstacle)
       if defect != "":
         let plant = blocks.getOrDefault(obstacle)
-        if plant in ["vine","grass","tall_grass"]:
+        if plant in ["vine","grass","tall_grass","short_grass","fern","large_fern","dead_bush"]:
           task.targetPos = obstacle
           task.targetItem = plant
           task.mineAttempted = false
