@@ -204,6 +204,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   var cleanCount = input.count
   if cleanCount.isSome and cleanCount.get() == 0:
     cleanCount = some(1)
+  var dropItem = ""
   if input.action == "place_block":
     if coordinateCount != 3:
       raise newException(ValueError, "place_block requires exact target coordinates x, y, z.")
@@ -231,21 +232,25 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
         "ender_pearl", "chorus_fruit"]:
       raise newException(ValueError, "use_held refused hazardous or invalid item; use a safe item like bone_meal or omit name to interact bare-handed.")
   elif input.action == "drop_item":
-    var dropItem = strippedName.toLowerAscii()
+    dropItem = strippedName.toLowerAscii()
     if dropItem.len == 0 and input.items.len > 0:
       dropItem = input.items[0].item.strip().toLowerAscii()
     if dropItem.startsWith("minecraft:"): dropItem = dropItem[10..^1]
     if not dropItem.shortItemId:
       raise newException(ValueError, "drop_item requires an exact Minecraft item ID in name.")
   if idle:
-    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block", "use_held"]:
+    if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block", "use_held",
+        "build_road", "place_sign", "build_farm", "build_building"]:
       raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block, break_block, use_held or build_design.")
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
     if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
       raise newException(ValueError, "Sail_boat needs destination X and Z.")
+    if input.action == "build_road" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
+      raise newException(ValueError, "Build_road needs destination X and Z.")
+    let maxIdleCount = if input.action == "drop_item" and dropItem in ["wheat_seeds", "beetroot_seeds", "rotten_flesh"]: 64 else: 16
     if code != "" or destination != "" or input.structure.isSome or
-        input.items.len > 0 or cleanCount.get(1) notin 1..16:
+        input.items.len > 0 or cleanCount.get(1) notin 1..maxIdleCount:
       raise newException(ValueError, "Unsupported idle action argument.")
   var cleanName = strippedName
   if input.action in ["place_block", "drop_item", "use_held", "craft_item", "smelt_item", "mine_resource"]:

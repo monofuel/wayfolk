@@ -20,6 +20,32 @@ block separateIdleDesign:
     doAssert false, "walking must never swallow a blueprint"
   except ValueError: discard
 
+block idleBuildCoordsAndSeedDrops:
+  let offered = {"build_road": "Road", "place_sign": "Sign", "build_farm": "Farm",
+    "build_building": "Building", "drop_item": "Drop", "tend_crops": "Crops"}.toOrderedTable
+  doAssert validateIdleAction("game_action", """{"action":"build_road","x":10,"z":-4}""", offered, 0).choice == "build_road"
+  doAssert validateIdleAction("game_action", """{"action":"place_sign","x":10,"y":64,"z":-4}""", offered, 0).choice == "place_sign"
+  doAssert validateIdleAction("game_action", """{"action":"build_farm","x":10,"y":64,"z":-4}""", offered, 0).choice == "build_farm"
+  doAssert validateIdleAction("game_action", """{"action":"build_building","x":10,"y":64,"z":-4}""", offered, 0).choice == "build_building"
+  try:
+    discard validateIdleAction("game_action", """{"action":"build_road","x":10}""", offered, 0)
+    doAssert false, "build_road must require both X and Z"
+  except ValueError: discard
+  try:
+    discard validateIdleAction("game_action", """{"action":"tend_crops","x":10,"y":64,"z":-4}""", offered, 0)
+    doAssert false, "tend_crops must not accept coordinates"
+  except ValueError: discard
+  doAssert validateIdleAction("game_action", """{"action":"drop_item","name":"wheat_seeds","count":64}""", offered, 0).choice == "drop_item"
+  doAssert validateIdleAction("game_action", """{"action":"drop_item","name":"rotten_flesh","count":64}""", offered, 0).choice == "drop_item"
+  try:
+    discard validateIdleAction("game_action", """{"action":"drop_item","name":"diamond","count":64}""", offered, 0)
+    doAssert false, "diamond drops must stay clamped to 16"
+  except ValueError: discard
+  try:
+    discard validateIdleAction("game_action", """{"action":"drop_item","name":"wheat_seeds","count":65}""", offered, 0)
+    doAssert false, "seed drops above 64 must be rejected"
+  except ValueError: discard
+
 proc recoveryProvider() {.thread.} =
   ## Return a map call, a truncated action response, and a complete observed move.
   let listener = newSocket()
