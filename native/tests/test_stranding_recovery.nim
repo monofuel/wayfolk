@@ -833,6 +833,48 @@ do
     "open air cell with no carried item must reject with not-carrying: " .. tostring(cfg22c.lastFailure))
   assert(placedCalls22 == 0, "open-cell not-carrying rejection must not call place_block")
 end
+
+-- Phase 23 (#168): normalizeBuildDesign rejects unsupported torches on slabs/stairs/air
+-- (Softmax stone_courtyard_well replay) while accepting full blocks, fences, wall-torches, and ground layer.
+do
+  local badWell, errWell = _WF.goalVerify.normalizeBuildDesign({
+    palette = { C = "cobblestone", S = "oak_slab", T = "torch" },
+    layers = { "CCC/C.C/CCC", "S.S/.../S.S", "T../.../..." }
+  })
+  assert(badWell == nil and errWell and errWell:find("puts torch on layer 3 over oak_slab", 1, true),
+    "torch on oak_slab with air sides must be rejected: " .. tostring(errWell))
+
+  local okCobble, errCobble = _WF.goalVerify.normalizeBuildDesign({
+    palette = { C = "cobblestone", T = "torch" },
+    layers = { "CCC", ".T." }
+  })
+  assert(okCobble ~= nil, "torch directly on cobblestone must be accepted: " .. tostring(errCobble))
+
+  local badFloat, errFloat = _WF.goalVerify.normalizeBuildDesign({
+    palette = { C = "cobblestone", T = "torch" },
+    layers = { "C.C", ".T." }
+  })
+  assert(badFloat == nil and errFloat and errFloat:find("over air", 1, true),
+    "floating torch over air with no solid wall must be rejected: " .. tostring(errFloat))
+
+  local okFence, errFence = _WF.goalVerify.normalizeBuildDesign({
+    palette = { F = "spruce_fence", T = "torch" },
+    layers = { "F..", "T.." }
+  })
+  assert(okFence ~= nil, "torch atop spruce_fence must be accepted: " .. tostring(errFence))
+
+  local okWall, errWall = _WF.goalVerify.normalizeBuildDesign({
+    palette = { C = "cobblestone", T = "torch" },
+    layers = { "C..", "CT." }
+  })
+  assert(okWall ~= nil, "wall-mounted torch beside cobblestone must be accepted: " .. tostring(errWall))
+
+  local okGround, errGround = _WF.goalVerify.normalizeBuildDesign({
+    palette = { T = "torch" },
+    layers = { "T.." }
+  })
+  assert(okGround ~= nil, "ground-layer torch must be accepted: " .. tostring(errGround))
+end
 """
 
 proc main() =

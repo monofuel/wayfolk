@@ -657,6 +657,24 @@ local function parseMiniJson(str)
   return val, nil
 end
 
+local TORCH_ITEMS = { torch = true, soul_torch = true, redstone_torch = true }
+local NON_TORCH_FRAGMENTS = {
+  "_slab", "_stairs", "_carpet", "_trapdoor", "_door", "_bed", "_banner",
+  "_sign", "_pane", "_rail", "_button", "_pressure_plate",
+  "chest", "iron_bars", "chain", "ladder", "flower_pot"
+}
+local function isTorchTopSupport(b)
+  if type(b) ~= "string" or b == "" then return false end
+  if b:match("air$") or b == "water" or b == "lava" or b:match("torch$") or b:match("lantern$") or b:match("campfire$") then return false end
+  for _, frag in ipairs(NON_TORCH_FRAGMENTS) do
+    if b:find(frag, 1, true) then return false end
+  end
+  return true
+end
+local function isTorchWallSupport(b)
+  if not isTorchTopSupport(b) then return false end
+  return not (b:find("glass", 1, true) or b:find("_fence", 1, true) or b:match("_wall$"))
+end
 local function normalizeBuildDesign(raw)
   local design = raw
   if type(design) == "string" then
@@ -714,6 +732,45 @@ local function normalizeBuildDesign(raw)
   end
   if #layers == 0 then
     return nil, "rejected: build_design design.layers is missing or empty; provide bottom-up ASCII layers."
+  end
+  if #layers >= 2 then
+    local grid = {}
+    for ly, lstr in ipairs(layers) do
+      local rows = {}
+      for row in tostring(lstr):gmatch("[^/\r\n]+") do
+        rows[#rows + 1] = row:match("^%s*(.-)%s*$")
+      end
+      grid[ly] = rows
+    end
+    local function cellItem(ly, rz, cx)
+      local rows = grid[ly]
+      local row = rows and rows[rz]
+      if not row or cx < 1 or cx > #row then return "" end
+      local ch = row:sub(cx, cx)
+      if ch == "." or ch == " " then return "" end
+      return pal[ch] or ""
+    end
+    for ly = 2, #grid do
+      for rz, row in ipairs(grid[ly]) do
+        for cx = 1, #row do
+          local item = cellItem(ly, rz, cx)
+          if TORCH_ITEMS[item] then
+            local below = cellItem(ly - 1, rz, cx)
+            local okSup = isTorchTopSupport(below)
+              or isTorchWallSupport(cellItem(ly, rz, cx - 1))
+              or isTorchWallSupport(cellItem(ly, rz, cx + 1))
+              or isTorchWallSupport(cellItem(ly, rz - 1, cx))
+              or isTorchWallSupport(cellItem(ly, rz + 1, cx))
+            if not okSup then
+              local belowLabel = below ~= "" and below or "air"
+              return nil, string.format(
+                "rejected: build_design puts %s on layer %d over %s with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).",
+                item, ly, belowLabel)
+            end
+          end
+        end
+      end
+    end
   end
   return { palette = pal, layers = layers }, nil
 end
