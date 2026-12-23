@@ -312,6 +312,8 @@ end
 
 local function isSiteBlockReason(msg)
   local low = tostring(msg or ""):lower()
+  -- Blueprint schema errors are never site obstructions (#158).
+  if low:find("headroom", 1, true) or low:find("footprint must fit", 1, true) then return false end
   return low:find("flat, clear spot", 1, true) ~= nil
     or low:find("solid footing", 1, true) ~= nil
     or low:find("couldn't reach", 1, true) ~= nil
@@ -321,7 +323,7 @@ local function isSiteBlockReason(msg)
     or low:find("overlap", 1, true) ~= nil
     or low:find("protected", 1, true) ~= nil
     or low:find("not clear", 1, true) ~= nil
-    or low:find("entrance", 1, true) ~= nil
+    or low:find("authored entrance", 1, true) ~= nil
 end
 
 local function applyGoalProjectUpdate(cfg, args, idleLastStock)

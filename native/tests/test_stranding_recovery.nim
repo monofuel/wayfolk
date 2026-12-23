@@ -514,6 +514,38 @@ do
   on_query(999, { difficulty = "normal", timeOfDay = 6000, canSleepNow = false, isThundering = false })
   pilotGoal, query.craftIngredients, blocks.world_name, bot.goto_pos = oldPilot, oldCraftQ, oldWorldName, oldGoto
 end
+
+-- Phase 15 (#158): blueprint headroom/schema errors must not blacklist clear build sites
+do
+  assert(_WF.goalVerify.isSiteBlockReason("Leave two full blocks of headroom at the entrance and through to the floor under the roof.") == false,
+    "headroom blueprint schema error must NOT be treated as a site obstruction")
+  assert(_WF.goalVerify.isSiteBlockReason("No dry, clear approach to an authored entrance.") == true,
+    "authored entrance approach error must be treated as a site obstruction")
+  assert(_WF.goalVerify.isSiteBlockReason("Missing terrain around the authored entrance.") == true,
+    "missing terrain around authored entrance must be treated as a site obstruction")
+  local cfg = { failedUntil = {}, blockedBuildSites = {} }
+  local fakeBot = {
+    build_ascii = function() return false, "Leave two full blocks of headroom at the entrance and through to the floor under the roof." end
+  }
+  local handled, started = _WF.goalVerify.dispatchIdleDesignOrFree(
+    "build_design",
+    {
+      name = "stone_courtyard_well",
+      x = 13, y = 71, z = 10,
+      design = { palette = { C = "cobblestone" }, layers = { { "C" } } }
+    },
+    cfg,
+    me,
+    blocks,
+    fakeBot,
+    tick,
+    function() end,
+    function() end
+  )
+  assert(handled == true and started == false, "headroom-failing build_design must be handled and not started")
+  assert(cfg.blockedBuildSites["13,71,10"] == nil,
+    "headroom blueprint schema error must NOT poison cfg.blockedBuildSites for the clear plot")
+end
 """
 
 proc main() =
