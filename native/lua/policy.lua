@@ -2697,6 +2697,13 @@ function on_task_done(kind, ok, message)
     speakTaskUpdate(message)
     humanRequestedTask = false
   else
+    -- #232: persist storage backoff for background/post-reload tkBaseUpkeep completions.
+    if kind == "tkBaseUpkeep" and type(message) == "string" and message:find("Shared storage is full", 1, true) then
+      local cfg = getIdleCfg()
+      cfg.failedUntil.base_upkeep = math.max(cfg.failedUntil.base_upkeep or 0, tick + 6000)
+      cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
+      saveIdleCfg(cfg)
+    end
     log("background task done (" .. tostring(kind) .. "): " .. tostring(message))
   end
 end

@@ -502,6 +502,37 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(not hintW:find("craft_item(name='chest')", 1, true),
       "storage hint must not recommend rejected chest crafting: " .. tostring(hintW))
     end
+
+    do
+    -- (x) #232: grass is not solid support; wall hits hint stepped-up cells; background upkeep persists backoff.
+    local botX = { count = function() return 16 end }
+    local blGrassX = mkBlocks({ ["-2,65,-296"] = "grass", ["-2,64,-296"] = "grass_block" })
+    local okX1, errX1 = _WF.goalVerify.validateFreePlaceBlock(-2, 66, -296, "cobblestone", -2, 66, -296, blGrassX, botX, {})
+    assert(not okX1 and errX1:find("floats in mid-air", 1, true)
+      and errX1:find("Solid ground below is grass_block at (-2,64,-296); try (-2,65,-296).", 1, true),
+      "grass below must not count as support and must hint the solid ground: " .. tostring(errX1))
+
+    local blWallX = mkBlocks({ ["-4,71,8"] = "spruce_planks",
+      ["-3,71,8"] = "spruce_planks", ["-5,71,8"] = "spruce_planks",
+      ["-4,71,9"] = "spruce_planks", ["-4,71,7"] = "spruce_planks",
+      ["-4,72,8"] = "spruce_planks", ["-4,73,8"] = "spruce_planks",
+      ["-3,72,8"] = "spruce_planks", ["-5,72,8"] = "spruce_planks",
+      ["-4,72,9"] = "spruce_planks", ["-4,72,7"] = "air" })
+    local okX2, errX2 = _WF.goalVerify.validateFreePlaceBlock(-4, 71, 8, "cobblestone", -4, 71, 8, blWallX, botX, {})
+    assert(not okX2 and errX2:find("Open adjacent cell: (-4,72,7).", 1, true),
+      "solid wall hit must hint the stepped-up open cell: " .. tostring(errX2))
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = false
+    on_task_done("tkBaseUpkeep", true, "Shared storage is full with no open indoor bay — build more storage or clear chest space.")
+    local cfgX = getIdleCfg()
+    assert((cfgX.failedUntil.storage_full or 0) > tick and (cfgX.failedUntil.base_upkeep or 0) > tick,
+      "background tkBaseUpkeep storage-full completion must persist storage backoffs")
+    assert((cfgX.failedUntil.storage_full or 0) >= tick + 12000,
+      "storage_full backoff must be at least 12000 ticks: " .. tostring(cfgX.failedUntil.storage_full))
+    assert((cfgX.failedUntil.base_upkeep or 0) >= tick + 6000,
+      "base_upkeep backoff must be at least 6000 ticks: " .. tostring(cfgX.failedUntil.base_upkeep))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

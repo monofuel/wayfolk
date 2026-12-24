@@ -1241,8 +1241,9 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
         aboveHint = string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz)
       end
       -- #214/#219: when no above-hint applies, suggest an open adjacent cell (including two up).
+      -- #232: also scan stepped-up cardinal neighbors so wall/structure hits get a concrete hint.
       if aboveHint == "" then
-        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
+        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
           local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
           if isDryOpenCell(nb) then
             aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
@@ -1265,7 +1266,8 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
       if nb == nil then
         allObserved = false
-      elseif nb ~= "air" and nb ~= "cave_air" and nb ~= "water" and nb ~= "lava" then
+      elseif not isPlaceReplaceable(nb) then
+        -- #232: replaceable foliage (grass, fern, snow...) is not a valid support face.
         hasSupport = true
       end
     end
