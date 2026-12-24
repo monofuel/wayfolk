@@ -25,6 +25,8 @@ proc finishUpkeep(task: var BotTask, view: ActorView) =
     task.upkeepDoneNotes.add &"closed {task.upkeepClosedDoors} open door(s)"
   if task.upkeepDoneNotes.len > 0:
     task.message = "Base upkeep done: " & task.upkeepDoneNotes.join("; ") & "."
+    if view.inventory.len >= 34 and task.chests.len > 0:
+      task.message &= " Shared storage is full with no open indoor bay — build more storage or clear chest space."
   elif task.upkeepSortedItems == 0 and task.upkeepStashedItems == 0 and task.upkeepClosedDoors == 0 and
       view.inventory.len >= 34 and task.chests.len > 0:
     task.ok = false

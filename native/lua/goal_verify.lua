@@ -1484,6 +1484,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       if blocked and tickNow < blocked.untilTick then
         blocked.rejectCount = (blocked.rejectCount or 0) + 1
         if blocked.rejectCount >= 2 then
+          blocked.untilTick = math.max(blocked.untilTick or 0, tickNow + 9600)
           useExplicit = false
           cfg.lastDesignSite = nil
           saveIdleCfg(cfg)

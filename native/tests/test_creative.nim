@@ -834,3 +834,17 @@ block buildDesignRangeRejectionNamesSiteAndOmitHint:
     assert(msg:find("omit x/y/z for automatic plot selection", 1, true), msg)
   """, "range_check")
   doAssert err == "", "build_design range rejection check failed: " & err
+
+block longNamesAllowedForSignAndProject:
+  # #196: place_sign and start_project accept up to 120-char names; other actions keep 64.
+  let offered = {"place_sign": "sign", "start_project": "project", "craft_item": "craft"}.toOrderedTable
+  let longName = "a".repeat(80)
+  doAssert validateAction($(%*{"action": "place_sign", "name": longName}), offered, 8).choice == "place_sign"
+  doAssert validateAction($(%*{"action": "start_project", "name": longName}), offered, 8).choice == "start_project"
+  var rejected = false
+  try:
+    discard validateAction($(%*{"action": "craft_item", "name": longName}), offered, 8)
+  except ValueError as e:
+    rejected = true
+    doAssert "name exceeds 64 characters" in e.msg, e.msg
+  doAssert rejected, "80-char craft_item name must still be rejected"

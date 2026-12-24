@@ -655,6 +655,7 @@ block settlementBriefAndCreativeAgency:
     assert(not okIC184 and errIC184:find("Pick a different open air cell", 1, true),
       "idle place_sign must steer past protected chests: " .. tostring(errIC184))
 
+    do
     -- #190: midair place_block rejection includes solid ground hint when ground is below.
     local blocksGround190 = { world_name = function(x, y, z)
       if y == 64 then return "grass_block" end
@@ -666,7 +667,9 @@ block settlementBriefAndCreativeAgency:
     assert(not okMid190, "midair target must be rejected")
     assert(errMid190:find("Solid ground below is grass_block at (0,64,0); try (0,65,0).", 1, true),
       "midair rejection must include ground hint: " .. tostring(errMid190))
+    end
 
+    do
     -- #190: floating torch under a ceiling block includes lantern hang hint.
     local torchCeilErr = select(2, _WF.goalVerify.normalizeBuildDesign(
       { palette = { T = "torch", S = "cobblestone" },
@@ -678,7 +681,9 @@ block settlementBriefAndCreativeAgency:
       "torch rejection must mention wall support: " .. tostring(torchCeilErr))
     assert(torchCeilErr:find("use lantern to hang", 1, true),
       "torch rejection under ceiling must hint lantern: " .. tostring(torchCeilErr))
+    end
 
+    do
     -- #190: start_project with already-built landmark falls back to nextLandmark.
     memory.set("base_milestones", { watchtower = true })
     memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
@@ -699,7 +704,9 @@ block settlementBriefAndCreativeAgency:
       "start_project must fall back to unbuilt landmark, got: " .. tostring(proj190 and proj190.kind))
     memory.set("base_milestones", nil)
     memory.set("passion_project", nil)
+    end
 
+    do
     -- #191: unchanged read-only breach audit cools down 5 min (6000 ticks), not 60s.
     memory.set("base_defects", { count = 1, byKind = { enclosure = { count = 1, repaired = false, summary = "enclosure breach" } }, summary = "enclosure breach" })
     memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
@@ -712,7 +719,9 @@ block settlementBriefAndCreativeAgency:
     local fbUnrepaired = pickFallbackIdle({ cobblestone = 200, spruce_planks = 64, torch = 16 })
     assert(fbUnrepaired ~= "tidy_base",
       "unrepaired breach must not return tidy_base within 6000-tick cooldown, got: " .. tostring(fbUnrepaired))
+    end
 
+    do
     -- #191: post-repair re-audit fires immediately (40 ticks).
     memory.set("base_defects", { count = 1, byKind = { enclosure = { count = 1, repaired = true, summary = "enclosure breach" } }, summary = "enclosure breach" })
     memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
@@ -722,7 +731,9 @@ block settlementBriefAndCreativeAgency:
     assert(fbRepaired == "tidy_base",
       "post-repair re-audit must return tidy_base immediately, got: " .. tostring(fbRepaired))
     memory.set("base_defects", nil)
+    end
 
+    do
     -- #192: torch over an oak_slab with air sides is rejected (slab is not top support).
     local blocksSlab192 = { world_name = function(x, y, z)
       if y == 63 then return "oak_slab" end
@@ -735,7 +746,9 @@ block settlementBriefAndCreativeAgency:
       "slab rejection must name the block: " .. tostring(errSlab192))
     assert(errSlab192:find("no adjacent solid wall", 1, true),
       "slab rejection must mention wall support: " .. tostring(errSlab192))
+    end
 
+    do
     -- #192: torch under a ceiling with air below and air sides is rejected.
     local blocksCeil192 = { world_name = function(x, y, z)
       if y == 65 then return "stone_bricks" end
@@ -748,7 +761,9 @@ block settlementBriefAndCreativeAgency:
       "ceiling rejection must name air below: " .. tostring(errCeil192))
     assert(errCeil192:find("no adjacent solid wall", 1, true),
       "ceiling rejection must mention wall support: " .. tostring(errCeil192))
+    end
 
+    do
     -- #192: torch over cobblestone with air sides is accepted.
     local blocksCobble192 = { world_name = function(x, y, z)
       if y == 63 then return "cobblestone" end
@@ -757,7 +772,9 @@ block settlementBriefAndCreativeAgency:
     local okCobble192 = _WF.goalVerify.validateFreePlaceBlock(
       0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksCobble192, nil, nil)
     assert(okCobble192 == true, "torch over cobblestone must be accepted")
+    end
 
+    do
     -- #192: torch over air with a stone_bricks horizontal side is accepted.
     local blocksSide192 = { world_name = function(x, y, z)
       if x == -1 then return "stone_bricks" end
@@ -766,7 +783,9 @@ block settlementBriefAndCreativeAgency:
     local okSide192 = _WF.goalVerify.validateFreePlaceBlock(
       0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksSide192, nil, nil)
     assert(okSide192 == true, "torch against a stone_bricks wall must be accepted")
+    end
 
+    do
     -- #194: midair lantern is rejected; hanging lantern under a ceiling is accepted.
     local midLanternErr = select(2, _WF.goalVerify.normalizeBuildDesign(
       { palette = { L = "lantern" }, layers = { "...", ".L.", "..." } }, nil, nil, nil, nil))
@@ -777,7 +796,9 @@ block settlementBriefAndCreativeAgency:
       { palette = { L = "lantern", S = "cobblestone" }, layers = { "...", ".L.", ".S." } },
       nil, nil, nil, nil)
     assert(hangLantern ~= nil, "hanging lantern under a ceiling must be accepted")
+    end
 
+    do
     -- #194: side-wall-only lantern is rejected; hanging and floor lanterns are accepted.
     local blocksWall194 = { world_name = function(x, y, z)
       if x == -1 then return "stone_bricks" end
@@ -802,7 +823,9 @@ block settlementBriefAndCreativeAgency:
     local okFloor194 = _WF.goalVerify.validateFreePlaceBlock(
       0.5, 64.0, 0.5, "lantern", 0, 64, 0, blocksFloor194, nil, nil)
     assert(okFloor194 == true, "floor lantern must be accepted")
+    end
 
+    do
     -- #195: storageOverflowHint stays nil until storage_full backoff is active and the pack is full.
     assert(_WF.goalVerify.storageOverflowHint({ failedUntil = {} }, 100, {}) == nil,
       "hint must be nil when storage_full backoff is inactive")
@@ -822,7 +845,9 @@ block settlementBriefAndCreativeAgency:
       "hint must give expansion advice: " .. tostring(hint195))
     assert(not hint195:find("iron_sword", 1, true),
       "hint must skip tools/weapons: " .. tostring(hint195))
+    end
 
+    do
     -- #195: an occupied place_sign target suggests the first open adjacent cell.
     local blocksSign195 = { world_name = function(x, y, z)
       if x == 0 and y == 65 and z == 0 then return "stone" end
@@ -835,6 +860,24 @@ block settlementBriefAndCreativeAgency:
     assert(not okSign195, "occupied sign target must be rejected")
     assert(errSign195:find("Open adjacent cell: (0,66,0)", 1, true),
       "rejection must suggest the open neighbor above: " .. tostring(errSign195))
+    end
+
+    do
+    -- #196: a repeatedly blocked site (rejectCount 1 -> 2) extends the block to at least tick+9600.
+    tick = 1000
+    local cfg196 = { failedUntil = {}, blockedBuildSites = {
+      ["-29,64,-338"] = { x = -29, y = 64, z = -338, rejectCount = 1, untilTick = 5000, reason = "occupied" } } }
+    local bot196 = { build_ascii = function() return true, "" end }
+    local handled196, started196 = _WF.goalVerify.dispatchIdleDesignOrFree(
+      "build_design", { name = "kiln_shed", x = -29, y = 64, z = -338,
+        design = { palette = { S = "cobblestone" }, layers = { "SSS" } } },
+      cfg196, { x = 0, y = 64, z = 0 }, nil, bot196, 1000, function() end, function() end)
+    local entry196 = cfg196.blockedBuildSites["-29,64,-338"]
+    assert(entry196 and entry196.rejectCount == 2,
+      "second hit must increment rejectCount to 2, got: " .. tostring(entry196 and entry196.rejectCount))
+    assert(entry196.untilTick >= 1000 + 9600,
+      "repeated blocked site must extend untilTick to at least tick+9600: " .. tostring(entry196.untilTick))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

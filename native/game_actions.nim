@@ -161,8 +161,9 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       "the selected game action was not offered (" & input.action &
       "); choose one of: " & names.join(", ") & hint)
   let strippedName = string(input.name).strip()
-  if strippedName.len > 64:
-    raise newException(ValueError, "name exceeds 64 characters")
+  let maxNameLen = if input.action in ["place_sign", "start_project"]: 120 else: 64
+  if strippedName.len > maxNameLen:
+    raise newException(ValueError, &"name exceeds {maxNameLen} characters")
   let destination = string(input.destination).strip()
   if destination.len > 160:
     raise newException(ValueError, "destination exceeds 160 characters")

@@ -339,3 +339,24 @@ block fullPackNoChangesReportsFullStorageFailure:
   task.planUpkeepStep(view)
   doAssert task.finished and not task.ok
   doAssert "Shared storage is full" in task.message
+
+block partialStashStillReportsFullStorage:
+  # #196: a partial stash (1-2 items) must still surface the shared-storage-full suffix
+  # so #195's backoff + LLM hint trigger even when upkeep squeezes items into a full pack.
+  var view = ActorView(x: -18.5, y: 67, z: -346.5, tick: 100, onGround: true)
+  for i in 0..<35:
+    view.inventory.add InvItem(slot: i, item: "wheat_seeds", count: 64)
+  let shelf = ChestInfo(pos: Primary, slots: 27, occupied: 27,
+    labels: @["Food & Crops"], items: {"wheat_seeds": 1728}.toTable)
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.cropShelves = @[shelf]
+  task.chests = @[shelf]
+  task.upkeepBayChecked = true
+  task.upkeepCropExpansion = true
+  task.upkeepKitChecked = true
+  task.upkeepExpandChecked = true
+  task.upkeepStashedItems = 2
+  task.planUpkeepStep(view)
+  doAssert task.finished and task.ok
+  doAssert "Shared storage is full" in task.message, task.message
