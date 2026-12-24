@@ -885,6 +885,9 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
   if item == "" or not item:match("^[a-z0-9_]+$") or FORBIDDEN_PLACE_ITEMS[item] then
     return false, "rejected: place_block requires a safe placeable block item ID in name."
   end
+  if item:sub(-5) == "_sign" or item:sub(-13) == "_hanging_sign" then
+    return false, "rejected: place_block creates a blank uneditable sign; use place_sign with text instead (or label_chest to label a chest)."
+  end
   if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
     return false, "rejected: place_block requires exact coordinates x, y, z."
   end
@@ -897,7 +900,10 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
     if existing and isProtectedBlockName(existing) then
-      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz)
+      local signHint = (existing:sub(-5) == "_sign" or existing:sub(-13) == "_hanging_sign")
+        and " A sign already exists there; pick a different open cell or choose another task."
+        or " Pick a different open air cell instead of overwriting protected blocks."
+      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz) .. signHint
     end
     if existing and not REPLACEABLE_PLACE_CELLS[existing] then
       local above = blocksApi.world_name(tx, ty + 1, tz)
@@ -1166,7 +1172,10 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(sx, sy, sz)
     if existing and isProtectedBlockName(existing) then
-      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, sx, sy, sz)
+      local signHint = (existing:sub(-5) == "_sign" or existing:sub(-13) == "_hanging_sign")
+        and " A sign already exists there; pick a different open cell or choose another task."
+        or " Pick a different open air cell instead of overwriting protected blocks."
+      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, sx, sy, sz) .. signHint
     end
     if existing and existing ~= "air" and existing ~= "cave_air"
         and existing ~= "snow" and existing ~= "snow_layer" then

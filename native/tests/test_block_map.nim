@@ -114,6 +114,27 @@ block inclusiveBoundsAndLimits:
   expectFail("unknown argument rejected via renameHook"):
     discard readCall(BlockMapTool, """{"bogus": 3}""")
 
+block signFlipHintOnPerceptionRejection:
+  # #184: an opposite-sign Z range from the bot's Z gets an explicit +/- steering hint.
+  let bot: BlockPos = (-26, 66, -358)
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-30), y1: some(64), z1: some(357),
+      x2: some(-22), y2: some(68), z2: some(367)), bot)
+    doAssert false, "opposite-sign Z range must be rejected"
+  except ValueError as error:
+    doAssert "extends past perception range" in error.msg, error.msg
+    doAssert "check +/- sign on X/Z" in error.msg, error.msg
+  # An ordinary same-sign out-of-range box keeps the plain rejection without the hint.
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-30), y1: some(64), z1: some(-390),
+      x2: some(-22), y2: some(68), z2: some(-380)), bot)
+    doAssert false, "out-of-range box must be rejected"
+  except ValueError as error:
+    doAssert "extends past perception range" in error.msg, error.msg
+    doAssert "check +/- sign on X/Z" notin error.msg, error.msg
+
 block idleBuildCoordinates:
   var offered: OrderedTable[string, string]
   offered["build_design"] = "Build an authored design"
@@ -552,6 +573,48 @@ block settlementBriefAndCreativeAgency:
     assert(torchErr:find("(row 1, col 2)", 1, true), "rejection must name row/col: " .. tostring(torchErr))
     assert(torchErr:find("no adjacent solid wall", 1, true), "rejection must keep the wall hint")
     assert(torchErr:find("puts torch on layer 2 over air", 1, true), "rejection must keep the puts/layer/over prefix")
+
+    -- #184: place_block rejects blank sign items and steers to place_sign.
+    local okSign184, errSign184 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "spruce_sign", 0, 65, 0, nil, nil, nil)
+    assert(not okSign184, "spruce_sign place_block must be rejected")
+    assert(errSign184:find("blank uneditable sign", 1, true),
+      "sign rejection must explain the blank sign: " .. tostring(errSign184))
+    assert(errSign184:find("use place_sign", 1, true),
+      "sign rejection must steer to place_sign: " .. tostring(errSign184))
+    local okHang184, errHang184 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "oak_hanging_sign", 0, 65, 0, nil, nil, nil)
+    assert(not okHang184 and errHang184:find("blank uneditable sign", 1, true),
+      "hanging sign place_block must be rejected: " .. tostring(errHang184))
+
+    -- #184: a protected sign cell keeps the classic prefix and adds a sign-specific steer.
+    local blocksSign184 = { world_name = function() return "spruce_wall_sign" end }
+    local okPS184, errPS184 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "cobblestone", 0, 65, 0, blocksSign184, nil, nil)
+    assert(not okPS184, "protected sign cell must reject place_block")
+    assert(errPS184:find("rejected: cannot replace protected block spruce_wall_sign at (0,65,0).", 1, true),
+      "protected rejection must keep the classic prefix: " .. tostring(errPS184))
+    assert(errPS184:find("A sign already exists there", 1, true),
+      "protected sign rejection must steer away: " .. tostring(errPS184))
+
+    -- #184: a protected non-sign cell gets the open-air-cell hint instead.
+    local blocksChest184 = { world_name = function() return "chest" end }
+    local okPC184, errPC184 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "cobblestone", 0, 65, 0, blocksChest184, nil, nil)
+    assert(not okPC184, "protected chest cell must reject place_block")
+    assert(errPC184:find("Pick a different open air cell", 1, true),
+      "protected chest rejection must steer to an open cell: " .. tostring(errPC184))
+
+    -- #184: idle place_sign steers past protected sign and chest cells the same way.
+    local fakeBotSign184 = { place_sign = function() end }
+    local okIS184, errIS184 = _WF.goalVerify.validateIdlePlaceSign(
+      0.5, 64.0, 0.5, { x = 0, y = 65, z = 0 }, blocksSign184, fakeBotSign184)
+    assert(not okIS184 and errIS184:find("A sign already exists there", 1, true),
+      "idle place_sign must steer past protected signs: " .. tostring(errIS184))
+    local okIC184, errIC184 = _WF.goalVerify.validateIdlePlaceSign(
+      0.5, 64.0, 0.5, { x = 0, y = 65, z = 0 }, blocksChest184, fakeBotSign184)
+    assert(not okIC184 and errIC184:find("Pick a different open air cell", 1, true),
+      "idle place_sign must steer past protected chests: " .. tostring(errIC184))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

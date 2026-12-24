@@ -110,7 +110,13 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
   if result.xMin < bot.x - MaxPerceptionHoriz or result.xMax > bot.x + MaxPerceptionHoriz or
       result.zMin < bot.z - MaxPerceptionHoriz or result.zMax > bot.z + MaxPerceptionHoriz or
       result.yMin < bot.y - MaxPerceptionVert or result.yMax > bot.y + MaxPerceptionVert:
-    reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range")
+    let
+      midX = (result.xMin + result.xMax) div 2
+      midZ = (result.zMin + result.zMax) div 2
+    var signHint = ""
+    if (abs(bot.x) >= 24 and bot.x * midX < 0) or (abs(bot.z) >= 24 and bot.z * midZ < 0):
+      signHint = "; check +/- sign on X/Z"
+    reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range{signHint}")
 
 proc fitsLocalSnapshot*(bounds: BlockMapBounds, bot: BlockPos): bool =
   ## True when every cell in `bounds` lies inside the already-cached 9x5x9 local grid.
