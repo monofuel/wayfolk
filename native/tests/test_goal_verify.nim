@@ -413,6 +413,28 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(errS2:find("fluids cannot be placed", 1, true),
       "water_bucket rejection must keep fluid prefix: " .. tostring(errS2))
     end
+
+    do
+    -- (t) #228: nearby unreachable blocked sites reject adjacent build_design spots; distant ones pass.
+    local cfgT = { home = { x = 0, y = 64, z = 0 }, failedUntil = {}, lastRun = {},
+      blockedBuildSites = {
+        ["-10,71,-8"] = { x = -10, y = 71, z = -8, reason = "unreachable", untilTick = 5000 } } }
+    local builtT = 0
+    local botT = { build_ascii = function() builtT = builtT + 1; return true, "" end }
+    local designT = { palette = { C = "cobblestone" }, layers = { "CCC", "CCC" } }
+    local okT1, resT1 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+      { name = "hut", design = designT, x = -11, y = 71, z = -8 },
+      cfgT, { x = -11, y = 71, z = -8 }, nil, botT, 1000, function() end, function() end)
+    assert(okT1 == true and resT1 == false, "adjacent unreachable site must reject the build")
+    assert(builtT == 0, "rejected build must not call build_ascii")
+    assert(cfgT.lastFailure:find("blocked/occupied", 1, true),
+      "rejection must name the blocked site: " .. tostring(cfgT.lastFailure))
+    local okT2, resT2 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+      { name = "hut", design = designT, x = -14, y = 71, z = -8 },
+      cfgT, { x = -14, y = 71, z = -8 }, nil, botT, 1000, function() end, function() end)
+    assert(okT2 == true and resT2 == true, "distant spot must be allowed: " .. tostring(cfgT.lastFailure))
+    assert(builtT == 1, "allowed build must call build_ascii once")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

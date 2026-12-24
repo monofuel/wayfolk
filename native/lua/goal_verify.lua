@@ -1870,9 +1870,15 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         or cfg.blockedBuildSites[string.format("%d,%d,%d", x, y+1, z)]
       if not blocked then
         for _, entry in pairs(cfg.blockedBuildSites) do
-          if entry.wetDesign == "ascii:" .. design and math.abs(entry.y-y) <= 1
-              and math.max(math.abs(entry.x-x), math.abs(entry.z-z)) <= 2 then
-            blocked = entry; break
+          local near = math.abs(entry.y-y) <= 1
+              and math.max(math.abs(entry.x-x), math.abs(entry.z-z)) <= 2
+          if near and tickNow < (entry.untilTick or 0) then
+            local rlow = tostring(entry.reason or ""):lower()
+            if entry.wetDesign == "ascii:" .. design
+                or rlow:find("unreachable", 1, true)
+                or rlow:find("couldn't reach", 1, true) then
+              blocked = entry; break
+            end
           end
         end
       end

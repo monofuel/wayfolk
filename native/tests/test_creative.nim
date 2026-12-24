@@ -123,7 +123,7 @@ block authoredSouthEntrance:
     doAssert "headroom" in error.msg
     doAssert "3x3 footprint" in error.msg, "rejection must name the design footprint: " & error.msg
     doAssert "(1, 1..2, 1)" in error.msg, "rejection must name the blocked center column: " & error.msg
-    doAssert "pedestal" in error.msg, "rejection must give 3x3 center-pedestal guidance: " & error.msg
+    doAssert "at least 4 layers" in error.msg, "height-3 roof must get the raise-the-roof guidance: " & error.msg
   let sealed5x5 = parseAsciiBlueprint("vault", {'S': "cobblestone"}.toTable,
     @["SSSSS\nSSSSS\nSSSSS\nSSSSS\nSSSSS",
       "SSSSS\nS...S\nS...S\nS...S\nSSSSS",
@@ -908,3 +908,29 @@ block authoredEntrancesFixtureAndWideFacade:
   doAssert p2.ok
   doAssert 0 in p2.bp.authoredEntrances()  # off-center doorway at dx=1, north facade
   discard p2.bp.prepareAuthoredBlueprint()
+
+block authoredEntrancesHeightThreeRoofGuidance:
+  # #228: a height-3 roofed blueprint cannot clear dy=1..2 (dy=2 IS the roof),
+  # so it must get the raise-the-roof guidance instead of the impossible 3x3 hint.
+  let roof3 = parseAsciiBlueprint("kiosk", {'P': "spruce_planks"}.toTable,
+    @["PPP\nPPP\nPPP", "P.P\n...\nP.P", "PPP\nPPP\nPPP"])
+  doAssert roof3.ok
+  var err3 = ""
+  try:
+    discard roof3.bp.authoredEntrances()
+    doAssert false, "a 3x3x3 roofed kiosk must be rejected"
+  except ValueError as e:
+    err3 = e.msg
+  doAssert "at least 4 layers" in err3, err3
+  doAssert "raise the roof to layer 4+ or omit the roof" in err3, err3
+  doAssert not ("leave center dy=1..2 open" in err3), err3
+  let roof4 = parseAsciiBlueprint("kiosk4", {'P': "spruce_planks"}.toTable,
+    @["PPP\nPPP\nPPP", "P.P\n.P.\nP.P", "P.P\n...\nP.P", "PPP\nPPP\nPPP"])
+  doAssert roof4.ok
+  var err4 = ""
+  try:
+    discard roof4.bp.authoredEntrances()
+    doAssert false, "a 3x3x4 roofed kiosk with a blocked center must be rejected"
+  except ValueError as e:
+    err4 = e.msg
+  doAssert "On a 3x3 roofed footprint, leave center dy=1..2 open" in err4, err4

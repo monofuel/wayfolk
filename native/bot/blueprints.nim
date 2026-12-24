@@ -907,14 +907,21 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
       if not clear(cx, 1, cz): blockers.add(c1)
       if not clear(cx, 2, cz): blockers.add(c2)
       reason = "blocking block(s) at (" & $cx & ", 1..2, " & $cz & "): " & blockers.join(", ") & ". "
-      if bp.width <= 3 and bp.depth <= 3:
+      if bp.height <= 3:
+        # #228: on a height-3 roofed blueprint dy=2 IS the roof, so clearing dy=1..2 is impossible.
+        reason &= "A roofed design needs at least 4 layers (floor at layer 1/dy=0, 2 blocks of open headroom at layers 2-3/dy=1..2, roof at layer 4+/dy=3+); raise the roof to layer 4+ or omit the roof."
+      elif bp.width <= 3 and bp.depth <= 3:
         reason &= "On a 3x3 roofed footprint, leave center dy=1..2 open (or use 5x5 for a center well/pedestal)."
       elif bp.width <= 3 or bp.depth <= 3:
         reason &= "On a narrow " & $bp.width & "x" & $bp.depth & " roofed footprint, leave at least one edge column and its inner cell clear at dy=1..2."
       else:
         reason &= "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
     else:
-      reason = "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
+      if bp.height <= 3:
+        # #228: defensive mirror of the blocked-center height-3 guidance.
+        reason = "A roofed design needs at least 4 layers (floor at layer 1/dy=0, 2 blocks of open headroom at layers 2-3/dy=1..2, roof at layer 4+/dy=3+); raise the roof to layer 4+ or omit the roof."
+      else:
+        reason = "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
     raise newException(ValueError,
       "Leave two full blocks of headroom at the entrance and through to the floor under the roof. " &
       "Design is " & $bp.width & "x" & $bp.depth & " footprint, " & $bp.height & " tall; " & reason)
