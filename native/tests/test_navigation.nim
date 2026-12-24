@@ -1,7 +1,7 @@
 ## Unit checks for core A* navigation, survival blueprints, and unified bot action dispatch.
 
 import
-  std/[json, options, tables],
+  std/[json, math, options, tables],
   navigation,
   bot/[blueprints, mining, nav, runner, types]
 
@@ -369,3 +369,51 @@ block budgetsRecoveryBlocksBeforeSignedDescent:
     """{"ok":true,"chests":[{"x":2,"y":71,"z":2,"items":{"dirt":2}},{"x":3,"y":71,"z":2,"items":{"cobblestone":20}}]}""")
   doAssert task.minePhase == mnWalkChest
   doAssert task.withdrawQueue == @[((2,71,2),"dirt",2),((3,71,2),"cobblestone",1)]
+
+block verifiedStepCrossesCoarseCliffMask:
+  # #183: a complete A* path with 1-block steps must not freeze on a coarse
+  # 8-way cliff mask octant, but near-lava still guards the drop.
+  var task: BotTask
+  var view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl 6)
+  task.startGoto(view, 8.5, -999.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":70,"z":0.5},{"x":2.5,"y":69,"z":0.5},{"x":8.5,"y":69,"z":0.5}]}""",20)
+  doAssert task.nav.completePath and task.nav.waypoints.len == 4
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert input.forward > 0 and not task.nav.failed
+  view.nearLava = true
+  input = neutralInput(0,0)
+  task.stepGoto(view,input,query)
+  doAssert input.forward == 0 and input.sneak
+
+block truncatedExplicitYWalkProbesLateralDetour:
+  # #183: an explicit-Y guarded walk truncated at a drop probes a lateral
+  # detour instead of re-requesting the same straight-line path.
+  var task: BotTask
+  let view = ActorView(tick: 100, x: -16.5, y: 66.0, z: -324.5, onGround: true)
+  task.startGoto(view, -30.5, 64.0, -340.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":false,"nodes":[{"x":-16.5,"y":66,"z":-324.5},{"x":-15.5,"y":63,"z":-324.5},{"x":-14.5,"y":63,"z":-324.5}]}""",100)
+  doAssert not task.nav.completePath
+  task.nav.stuckTicks = 16
+  task.nav.waitingPath = false
+  # Throttle the periodic gate scan so the lateral detour branch is reached,
+  # matching the in-game window between gate scans.
+  task.nav.gateScanTick = view.tick
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert query.isSome and query.get().kind == "path"
+  let req = parseJson(query.get().payload)
+  let rx = req{"x"}.getFloat()
+  let rz = req{"z"}.getFloat()
+  # Direct line toward (-30.5,-340.5) at 4 blocks; the detour must be laterally offset.
+  let dHoriz = hypot(-30.5 - view.x, -340.5 - view.z)
+  let dirX = (-30.5 - view.x) / max(dHoriz, 1.0)
+  let dirZ = (-340.5 - view.z) / max(dHoriz, 1.0)
+  let directX = view.x + dirX * 4.0
+  let directZ = view.z + dirZ * 4.0
+  doAssert hypot(rx - directX, rz - directZ) > 2.0

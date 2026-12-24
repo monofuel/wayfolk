@@ -499,6 +499,15 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         let dirZ = (nav.targetZ - view.z) / max(dHoriz, 1.0)
         reqX = view.x + dirX * 8.0 - dirZ * 28.0 * side
         reqZ = view.z + dirZ * 8.0 + dirX * 28.0 * side
+    elif nav.escapeGate.isNone and not anyY and (nav.guardDrops or nav.minimumRouteY.isSome) and
+        not nav.completePath and nav.stuckTicks >= 15:
+      # A truncated explicit-Y guarded walk hit a drop: probe a lateral detour around it.
+      let side = if ((view.tick div 120) mod 2) == 0: 1.0 else: -1.0
+      let dirX = (nav.targetX - view.x) / max(dHoriz, 1.0)
+      let dirZ = (nav.targetZ - view.z) / max(dHoriz, 1.0)
+      reqX = view.x + dirX * 4.0 - dirZ * 10.0 * side
+      reqZ = view.z + dirZ * 4.0 + dirX * 10.0 * side
+      reqY = view.y
     let req = %*{
       "x": reqX,
       "z": reqZ,
@@ -621,7 +630,12 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
   let belowRoute = nav.minimumRouteY.isSome and view.y < nav.minimumRouteY.get()
-  let guardedCliff = (nav.guardDrops or nav.minimumRouteY.isSome) and cliffAhead and ty < view.y + 0.55
+  let verifiedStep = (not view.nearLava) and nav.completePath and
+    nav.waypointIdx < nav.waypoints.len and
+    view.y - ty <= 1.25 and
+    (nav.minimumRouteY.isNone or ty >= nav.minimumRouteY.get())
+  let guardedCliff = (nav.guardDrops or nav.minimumRouteY.isSome) and cliffAhead and
+    ty < view.y + 0.55 and not verifiedStep
   if not view.inWater and (guardedCliff or belowRoute):
     # Stay on the ledge even when a partial path ends here or corner recovery wants to strafe.
     input.forward = 0
