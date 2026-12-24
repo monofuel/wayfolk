@@ -179,6 +179,8 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
     if not isOpenSignSpot(p):
       var nudged = none(BlockPos)
       const offsets = [
+        (0, -1, 0), (0, -2, 0), (0, -3, 0),
+        (1, -1, 0), (-1, -1, 0), (0, -1, 1), (0, -1, -1),
         (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
         (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
         (0, 1, 0), (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1)
@@ -331,7 +333,7 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
 
   of sgInspectSpot:
     let p = task.targetPos
-    let box = &"{p.x - 2},{p.y - 2},{p.z - 2},{p.x + 2},{p.y + 2},{p.z + 2}"
+    let box = &"{p.x - 2},{p.y - 4},{p.z - 2},{p.x + 2},{p.y + 2},{p.z + 2}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of sgPlace:

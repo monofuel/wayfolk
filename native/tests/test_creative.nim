@@ -661,6 +661,13 @@ block railTurnsPortalSuppliesAndAquiferAscent:
     """{"ok":true,"block":"oak_sign","front":["Vaulted Gallery","","",""],"back":["Vaulted Gallery","","",""]}""")
   doAssert signTask.finished and signTask.ok
 
+  # Midair sign target snaps straight down to solid ground beneath it.
+  var midair = BotTask(kind: tkPlaceSign, targetPos: (-22, 70, -343), signPhase: sgInspectSpot)
+  let midairRegion = "-22,67,-343,grass_block;-22,68,-343,air;-22,69,-343,air"
+  midair.handlePlaceSignReply(signView, "region", midairRegion)
+  doAssert not midair.finished and midair.signPhase == sgPlace and midair.targetPos == (-22, 68, -343),
+    "midair sign must snap down to ground, got: " & $midair.targetPos
+
   # 7. Existing mineshaft reuse + surface escape finishes cleanly without claiming cobblestone mined.
   var reuseMine: BotTask
   let surfView = ActorView(tick: 480, x: 0.5, y: 71.0, z: 0.5,

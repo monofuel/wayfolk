@@ -97,3 +97,76 @@ block exteriorLandingAcceptsNetherTerrain:
   for blockName in terrain.mvalues: blockName = "netherrack"
   let landing = entryTask().planDoorLanding(terrain)
   doAssert landing.issue == "" and landing.columns.len == 9 and landing.fill == @[top]
+
+block buildBatchSizesForNewCraftables:
+  doAssert buildBatchSize("iron_nugget") == 9
+  doAssert buildBatchSize("glass_pane") == 16
+  doAssert buildBatchSize("cobblestone_wall") == 6
+  doAssert buildBatchSize("oak_trapdoor") == 2
+  doAssert buildBatchSize("polished_deepslate") == 4
+  doAssert buildBatchSize("deepslate_bricks") == 4
+
+block planSuppliesCraftsLanternFromIronAndCoal:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "lantern")]
+  let view = ActorView(inventory: @[InvItem(item: "iron_ingot", count: 1), InvItem(item: "coal", count: 1)])
+  task.planSupplies(view)
+  doAssert task.craftQueue.len >= 2
+  var hasNugget, hasTorch, hasLantern = false
+  for step in task.craftQueue:
+    if step.item == "iron_nugget": hasNugget = true
+    if step.item == "torch": hasTorch = true
+    if step.item == "lantern": hasLantern = true
+  doAssert hasNugget and hasTorch and hasLantern
+
+block planSuppliesCraftsChainFromIron:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "chain")]
+  let view = ActorView(inventory: @[InvItem(item: "iron_ingot", count: 2)])
+  task.planSupplies(view)
+  var hasNugget, hasChain = false
+  for step in task.craftQueue:
+    if step.item == "iron_nugget": hasNugget = true
+    if step.item == "chain": hasChain = true
+  doAssert hasNugget and hasChain
+
+block planSuppliesCraftsDeepslateBricksFromCobbledDeepslate:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "deepslate_bricks")]
+  let view = ActorView(inventory: @[InvItem(item: "cobbled_deepslate", count: 8)])
+  task.planSupplies(view)
+  var hasPolished, hasBricks = false
+  for step in task.craftQueue:
+    if step.item == "polished_deepslate": hasPolished = true
+    if step.item == "deepslate_bricks": hasBricks = true
+  doAssert hasPolished and hasBricks
+
+block planSuppliesCraftsCobblestoneWall:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "cobblestone_wall")]
+  let view = ActorView(inventory: @[InvItem(item: "cobblestone", count: 6)])
+  task.planSupplies(view)
+  var hasWall = false
+  for step in task.craftQueue:
+    if step.item == "cobblestone_wall": hasWall = true
+  doAssert hasWall
+
+block planSuppliesCraftsOakTrapdoorFromPlanks:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "oak_trapdoor")]
+  let view = ActorView(inventory: @[InvItem(item: "oak_planks", count: 6)])
+  task.planSupplies(view)
+  var hasTrapdoor = false
+  for step in task.craftQueue:
+    if step.item == "oak_trapdoor": hasTrapdoor = true
+  doAssert hasTrapdoor
+
+block planSuppliesCraftsHayBlockFromWheat:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "hay_block"), BlueprintCell(dx: 1, item: "hay_block")]
+  let view = ActorView(inventory: @[InvItem(item: "wheat", count: 18)])
+  task.planSupplies(view)
+  var hayCount = 0
+  for step in task.craftQueue:
+    if step.item == "hay_block": hayCount += step.count
+  doAssert hayCount == 2

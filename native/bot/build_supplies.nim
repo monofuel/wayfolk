@@ -34,6 +34,21 @@ proc buildSupplyReady*(task: var BotTask, view: ActorView, item: string, count: 
     if craft.item == "stone_bricks": protected.add "stone"
     if craft.item in ["bookshelf", "book", "paper", "enchanting_table"]:
       protected.add ["leather", "sugar_cane", "paper", "book", "obsidian", "diamond"]
+    if craft.item in ["lantern", "chain", "iron_nugget"]:
+      protected.add ["iron_ingot", "iron_nugget", "torch"]
+    if craft.item in ["polished_deepslate", "deepslate_bricks"]:
+      protected.add ["cobbled_deepslate", "polished_deepslate"]
+    if craft.item == "glass_pane": protected.add "glass"
+    if craft.item == "hay_block": protected.add "wheat"
+    if craft.item.endsWith("_wall"):
+      let base = if craft.item == "cobblestone_wall": "cobblestone"
+        elif craft.item == "stone_brick_wall": "stone_bricks"
+        elif craft.item == "cobbled_deepslate_wall": "cobbled_deepslate"
+        elif craft.item == "deepslate_brick_wall": "deepslate_bricks"
+        elif craft.item == "brick_wall": "bricks"
+        elif craft.item == "mossy_cobblestone_wall": "mossy_cobblestone"
+        else: ""
+      if base != "": protected.add base
   task.startSupplyStash(item, protected)
 
 proc buildBatchSize*(item: string): int =
@@ -45,6 +60,11 @@ proc buildBatchSize*(item: string): int =
       item in ["ladder", "paper"]: 3
   elif item == "rail": 16
   elif item == "powered_rail": 6
+  elif item == "iron_nugget": 9
+  elif item == "glass_pane": 16
+  elif item.endsWith("_wall"): 6
+  elif item.endsWith("_trapdoor"): 2
+  elif item in ["polished_deepslate", "deepslate_bricks", "polished_andesite", "polished_diorite", "polished_granite"]: 4
   else: 1
 
 proc planSupplies*(task: var BotTask, view: ActorView) =
@@ -342,6 +362,109 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       if craftShelves > 0:
         task.craftQueue.add ("bookshelf", craftShelves)
         extraPlanksNeeded += craftShelves * 6
+    elif item == "lantern":
+      withdrawFromChests("iron_nugget", deficit * 8)
+      var nuggets = virtualHave.getOrDefault("iron_nugget")
+      if nuggets < deficit * 8:
+        let ingotsNeeded = (deficit * 8 - nuggets + 8) div 9
+        withdrawFromChests("iron_ingot", ingotsNeeded)
+        let craftNuggets = min(ingotsNeeded, virtualHave.getOrDefault("iron_ingot"))
+        if craftNuggets > 0:
+          task.craftQueue.add ("iron_nugget", craftNuggets)
+          virtualHave["iron_ingot"] = virtualHave.getOrDefault("iron_ingot") - craftNuggets
+          virtualHave["iron_nugget"] = virtualHave.getOrDefault("iron_nugget") + craftNuggets * 9
+      withdrawFromChests("torch", deficit)
+      var torches = virtualHave.getOrDefault("torch")
+      if torches < deficit:
+        let torchBatches = (deficit - torches + 3) div 4
+        withdrawFromChests("coal", torchBatches)
+        var fuel = virtualHave.getOrDefault("coal")
+        if fuel < torchBatches:
+          withdrawFromChests("charcoal", torchBatches - fuel)
+          fuel += virtualHave.getOrDefault("charcoal")
+        let craftTorch = min(torchBatches, fuel)
+        if craftTorch > 0:
+          task.craftQueue.add ("torch", craftTorch)
+          extraSticksNeeded += craftTorch
+          virtualHave["torch"] = torches + craftTorch * 4
+          virtualHave["coal"] = virtualHave.getOrDefault("coal") - craftTorch
+      let craftLanterns = min(deficit, min(virtualHave.getOrDefault("iron_nugget") div 8, virtualHave.getOrDefault("torch")))
+      if craftLanterns > 0:
+        task.craftQueue.add ("lantern", craftLanterns)
+        virtualHave["iron_nugget"] = virtualHave.getOrDefault("iron_nugget") - craftLanterns * 8
+        virtualHave["torch"] = virtualHave.getOrDefault("torch") - craftLanterns
+    elif item == "chain":
+      withdrawFromChests("iron_nugget", deficit * 2)
+      let nuggets = virtualHave.getOrDefault("iron_nugget")
+      let ingotsForNuggets = if nuggets < deficit * 2: (deficit * 2 - nuggets + 8) div 9 else: 0
+      withdrawFromChests("iron_ingot", deficit + ingotsForNuggets)
+      let availIngots = virtualHave.getOrDefault("iron_ingot")
+      let maxChains = min(deficit, (availIngots * 9 + nuggets) div 11)
+      let needNuggets = max(0, maxChains * 2 - nuggets)
+      let craftNuggets = if needNuggets > 0: (needNuggets + 8) div 9 else: 0
+      if craftNuggets > 0:
+        task.craftQueue.add ("iron_nugget", craftNuggets)
+        virtualHave["iron_ingot"] = virtualHave.getOrDefault("iron_ingot") - craftNuggets
+        virtualHave["iron_nugget"] = virtualHave.getOrDefault("iron_nugget") + craftNuggets * 9
+      if maxChains > 0:
+        task.craftQueue.add ("chain", maxChains)
+        virtualHave["iron_nugget"] = virtualHave.getOrDefault("iron_nugget") - maxChains * 2
+        virtualHave["iron_ingot"] = virtualHave.getOrDefault("iron_ingot") - maxChains
+    elif item == "polished_deepslate":
+      let batches = (deficit + 3) div 4
+      withdrawFromChests("cobbled_deepslate", batches * 4)
+      let craftable = min(batches, virtualHave.getOrDefault("cobbled_deepslate") div 4)
+      if craftable > 0:
+        task.craftQueue.add ("polished_deepslate", craftable)
+        virtualHave["cobbled_deepslate"] = virtualHave.getOrDefault("cobbled_deepslate") - craftable * 4
+    elif item == "deepslate_bricks":
+      let batches = (deficit + 3) div 4
+      withdrawFromChests("polished_deepslate", batches * 4)
+      var pd = virtualHave.getOrDefault("polished_deepslate")
+      if pd < batches * 4:
+        let pdBatches = (batches * 4 - pd + 3) div 4
+        withdrawFromChests("cobbled_deepslate", pdBatches * 4)
+        let craftPd = min(pdBatches, virtualHave.getOrDefault("cobbled_deepslate") div 4)
+        if craftPd > 0:
+          task.craftQueue.add ("polished_deepslate", craftPd)
+          virtualHave["cobbled_deepslate"] = virtualHave.getOrDefault("cobbled_deepslate") - craftPd * 4
+          virtualHave["polished_deepslate"] = virtualHave.getOrDefault("polished_deepslate") + craftPd * 4
+      let craftBricks = min(batches, virtualHave.getOrDefault("polished_deepslate") div 4)
+      if craftBricks > 0:
+        task.craftQueue.add ("deepslate_bricks", craftBricks)
+        virtualHave["polished_deepslate"] = virtualHave.getOrDefault("polished_deepslate") - craftBricks * 4
+    elif item.endsWith("_wall"):
+      let wallBase = if item == "cobblestone_wall": "cobblestone"
+        elif item == "stone_brick_wall": "stone_bricks"
+        elif item == "cobbled_deepslate_wall": "cobbled_deepslate"
+        elif item == "deepslate_brick_wall": "deepslate_bricks"
+        elif item == "brick_wall": "bricks"
+        elif item == "mossy_cobblestone_wall": "mossy_cobblestone"
+        else: ""
+      if wallBase != "":
+        let batches = (deficit + 5) div 6
+        withdrawFromChests(wallBase, batches * 6)
+        let craftable = min(batches, virtualHave.getOrDefault(wallBase) div 6)
+        if craftable > 0:
+          task.craftQueue.add (item, craftable)
+          virtualHave[wallBase] = virtualHave.getOrDefault(wallBase) - craftable * 6
+    elif item == "glass_pane":
+      let batches = (deficit + 15) div 16
+      withdrawFromChests("glass", batches * 6)
+      let craftable = min(batches, virtualHave.getOrDefault("glass") div 6)
+      if craftable > 0:
+        task.craftQueue.add ("glass_pane", craftable)
+        virtualHave["glass"] = virtualHave.getOrDefault("glass") - craftable * 6
+    elif item == "hay_block":
+      withdrawFromChests("wheat", deficit * 9)
+      let craftable = min(deficit, virtualHave.getOrDefault("wheat") div 9)
+      if craftable > 0:
+        task.craftQueue.add ("hay_block", craftable)
+        virtualHave["wheat"] = virtualHave.getOrDefault("wheat") - craftable * 9
+    elif item.endsWith("_trapdoor") and item.startsWith(task.woodPrefix & "_"):
+      let batches = (deficit + 1) div 2
+      task.craftQueue.add (item, batches)
+      extraPlanksNeeded += batches * 6
 
   # Craft sticks before fences/gates if needed.
   if extraSticksNeeded > 0:
