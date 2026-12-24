@@ -305,8 +305,7 @@ type
     upkeepSortItem*: string
     upkeepSortCount*: int
     upkeepSortDest*: Option[BlockPos]
-    upkeepSortedItems*: int
-    upkeepStashedItems*: int
+    upkeepSortedItems*, upkeepStashedItems*, upkeepHayBatches*: int
     upkeepStashSkipped*: seq[string]
     upkeepSignChecked*: bool
     upkeepExpandChecked*, upkeepBayChecked*: bool

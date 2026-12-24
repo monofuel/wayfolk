@@ -54,6 +54,7 @@ proc pantryRecipe(task: BotTask, item: string): BotQueryReq =
   let wood = "minecraft:" & task.woodPrefix
   var use = newJObject()
   if item == "bread": use["minecraft:wheat"] = %3
+  elif item == "hay_block": use["minecraft:wheat"] = %9
   elif item == "stick": use[wood & "_planks"] = %2
   elif item == "chest": use[wood & "_planks"] = %8
   elif item.endsWith("_sign"):
@@ -229,7 +230,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
         planUpkeepStep(task, view)
       return
     let step = task.craftQueue[0]
-    if step.item == "bread" or (task.upkeepCropExpansion and
+    if step.item in ["bread", "hay_block"] or (task.upkeepCropExpansion and
         task.upkeepCraftPurpose in ["storage chest", "storage sign"]):
       outQuery = some(task.pantryRecipe(step.item))
       return

@@ -2,7 +2,7 @@
 
 import
   std/[json, options, strutils, tables],
-  bot/[crop_storage, farming, types, upkeep, upkeep_plan]
+  bot/[crop_storage, farming, storage_sites, types, upkeep, upkeep_plan]
 
 const
   Primary: BlockPos = (-17, 67, -346)
@@ -277,3 +277,65 @@ block upkeepStowNeverDumpsWaterBucket:
   task.planUpkeepStep(view)
   for w in task.withdrawQueue:
     doAssert w.item != "water_bucket", "stow must never dump a carried water_bucket"
+
+block hayBlockClassifiedAsFoodAndCrops:
+  doAssert classifyItemCategory("hay_block") == "Food & Crops"
+  doAssert ChestInfo(labels: @["Food & Crops"]).matchRank("hay_block") > 0
+
+block compressesFullShelfWheatToHay:
+  var view = ActorView(x: -18.5, y: 67, z: -346.5, tick: 100, onGround: true)
+  view.inventory.add InvItem(slot: 0, item: "wheat", count: 14)
+  for i in 0..<6:
+    view.inventory.add InvItem(slot: i + 1, item: "bread", count: if i < 5: 64 else: 61)
+  for i in 0..<28:
+    let item = if i mod 3 == 0: "wheat_seeds" elif i mod 3 == 1: "paper" else: "sugar_cane"
+    view.inventory.add InvItem(slot: i + 7, item: item, count: 64)
+  doAssert view.inventory.len == 35
+  let shelf = ChestInfo(pos: Primary, slots: 27, occupied: 27,
+    labels: @["Food & Crops"], items: {"wheat": 448, "wheat_seeds": 1280}.toTable)
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.cropShelves = @[shelf]
+  task.chests = @[shelf]
+  task.upkeepBayChecked = true
+  task.upkeepCropExpansion = true
+  task.planUpkeepStep(view)
+  doAssert task.upkeepPhase == ukFindTable
+  doAssert task.craftQueue == @[("hay_block", 1)]
+  var input: ActorInput
+  var query: Option[BotQueryReq]
+  task.upkeepPhase = ukCraftSign
+  task.craftQueue = @[("hay_block", 1)]
+  task.stepUpkeep(view, input, query, initTable[string, int32]())
+  doAssert query.get().kind == "craft"
+  doAssert parseJson(query.get().payload) == %*{"recipe": "minecraft:hay_block",
+    "output": "minecraft:hay_block", "use": {"minecraft:wheat": 9}}
+  task.upkeepPhase = ukWithdrawSign
+  task.withdrawQueue = @[(Primary, "wheat", 64)]
+  task.handleUpkeepReply(view, "interact", """{"ok":true,"moved":64}""")
+  doAssert task.cropShelves[0].occupied == 26
+  doAssert task.cropShelves[0].items["wheat"] == 384
+  view.inventory[0].count = 1
+  view.inventory.add InvItem(slot: 35, item: "hay_block", count: 8)
+  task.upkeepHayBatches = 1
+  doAssert task.compressWheatToHay(view)
+  doAssert task.upkeepPhase == ukWalkSortChest
+  doAssert task.upkeepSortItem == "hay_block"
+
+block fullPackNoChangesReportsFullStorageFailure:
+  var view = ActorView(x: -18.5, y: 67, z: -346.5, tick: 100, onGround: true)
+  for i in 0..<35:
+    view.inventory.add InvItem(slot: i, item: "wheat_seeds", count: 64)
+  let shelf = ChestInfo(pos: Primary, slots: 27, occupied: 27,
+    labels: @["Food & Crops"], items: {"wheat_seeds": 1728}.toTable)
+  var task: BotTask
+  task.startBaseUpkeep(view)
+  task.cropShelves = @[shelf]
+  task.chests = @[shelf]
+  task.upkeepBayChecked = true
+  task.upkeepCropExpansion = true
+  task.upkeepKitChecked = true
+  task.upkeepExpandChecked = true
+  task.planUpkeepStep(view)
+  doAssert task.finished and not task.ok
+  doAssert "Shared storage is full" in task.message

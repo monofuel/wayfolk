@@ -193,13 +193,21 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       let w = task.withdrawQueue[0]
       if task.upkeepEmergencyFood and moved == 0 and w.pos notin task.skippedTrees:
         task.skippedTrees.add w.pos
+      if task.upkeepCraftPurpose == "hay_block" and (not doc{"ok"}.getBool or moved == 0) and
+          w.pos notin task.skippedTrees:
+        task.skippedTrees.add w.pos
       if moved > 0:
         if task.upkeepCraftPurpose == "combat kit":
           task.upkeepDoneNotes.add &"withdrew {moved} {w.item}"
         template accountWithdrawal(rows: var seq[ChestInfo]) =
           for row in rows.mitems:
             if row.pos != w.pos: continue
-            let left = row.items.getOrDefault(w.item) - moved
+            let prev = row.items.getOrDefault(w.item)
+            let left = max(0, prev - moved)
+            if prev > 0 and row.occupied > 0:
+              let stackMax = if w.item in ["egg", "ender_pearl", "snowball", "bucket"]: 16 else: 64
+              let freed = (prev + stackMax - 1) div stackMax - (left + stackMax - 1) div stackMax
+              if freed > 0: row.occupied = max(0, row.occupied - freed)
             if left > 0: row.items[w.item] = left
             else: row.items.del(w.item)
             break
@@ -255,8 +263,11 @@ proc handleUpkeepReply*(task: var BotTask, view: ActorView, kind, reply: string)
       if task.craftQueue[0].count <= 0:
         task.craftQueue.delete(0)
         if item == "bread": task.upkeepDoneNotes.add "baked bread from surplus wheat"
+        elif item == "hay_block" and "compressed surplus wheat into hay bales" notin task.upkeepDoneNotes:
+          task.upkeepDoneNotes.add "compressed surplus wheat into hay bales"
     else:
       if item != "bread": task.upkeepBayChecked = true
+      if item == "hay_block": task.upkeepHayBatches = 99
       task.cancelBaking()
 
   of ukEquipGear:

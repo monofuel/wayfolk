@@ -13,7 +13,7 @@ const
   UpkeepFlintReserve = 2
   UpkeepFeatherReserve = 2
 
-proc finishUpkeep(task: var BotTask) =
+proc finishUpkeep(task: var BotTask, view: ActorView) =
   ## Complete the upkeep pass with an honest summary of actual changes made.
   task.finished = true
   task.ok = true
@@ -25,6 +25,10 @@ proc finishUpkeep(task: var BotTask) =
     task.upkeepDoneNotes.add &"closed {task.upkeepClosedDoors} open door(s)"
   if task.upkeepDoneNotes.len > 0:
     task.message = "Base upkeep done: " & task.upkeepDoneNotes.join("; ") & "."
+  elif task.upkeepSortedItems == 0 and task.upkeepStashedItems == 0 and task.upkeepClosedDoors == 0 and
+      view.inventory.len >= 34 and task.chests.len > 0:
+    task.ok = false
+    task.message = "Shared storage is full with no open indoor bay — build more storage or clear chest space."
   else:
     task.message = "Checked the shared room. No changes made."
 
@@ -114,10 +118,12 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
       return
 
   if task.cropShelves.len > 0:
+    if task.upkeepHayBatches > 0 and task.compressWheatToHay(view): return
     if task.bankCrop(view, "wheat_seeds", CropSeedReserve): return
     if task.stockBread(view): return
     if task.bankCrop(view, "wheat", CropWheatReserve): return
     if task.expandCropShelves(view): return
+    if task.compressWheatToHay(view): return
 
   # 3. Only expand a full category without usable room in another shared row.
   if not task.upkeepCropExpansion and (view.countCarried("chest") > 0 or not task.upkeepExpandChecked):
@@ -528,7 +534,7 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
     var stashAmt = 0
     for item, total in counts:
       # Never stash a carried water_bucket: P0 fire/lava/fall saves need it on hand.
-      if item in task.upkeepStashSkipped or total <= 0 or item in ["wheat", "wheat_seeds", "water_bucket"]: continue
+      if item in task.upkeepStashSkipped or total <= 0 or item in ["wheat", "wheat_seeds", "water_bucket", "hay_block"]: continue
       var excess = 0
       if item in looseValuables:
         excess = total
@@ -568,7 +574,7 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
         excess = total - 16
       elif item == "stick" and total > 16:
         excess = total - 16
-      elif item == "bread" and total > 32 and not task.upkeepBreadChecked:
+      elif item == "bread" and total > 32:
         excess = total - 32
       if excess > 0:
         let dest = findSortDestination(task.chests, (low(int) div 2, low(int) div 2, low(int) div 2), item, task.skippedTrees)
@@ -599,4 +605,4 @@ proc planUpkeepStep*(task: var BotTask, view: ActorView) =
     task.upkeepPhase = ukWalkCloseDoor
     return
 
-  finishUpkeep(task)
+  finishUpkeep(task, view)

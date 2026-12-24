@@ -40,7 +40,7 @@ proc classifyItemCategory*(item: string): string =
       "sugar_cane", "bread", "beef", "cooked_beef", "mutton", "cooked_mutton", "porkchop",
       "cooked_porkchop", "chicken", "cooked_chicken", "cod", "cooked_cod", "salmon",
       "cooked_salmon", "cooked_rabbit", "baked_potato", "dried_kelp", "brown_mushroom", "red_mushroom", "tropical_fish", "pufferfish", "apple", "melon_slice", "pumpkin",
-      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh",
+      "egg", "leather", "feather", "bone", "bone_meal", "paper", "rotten_flesh", "hay_block",
       "moss_block", "moss_carpet", "azalea", "big_dripleaf", "lily_pad", "vine"] or
       clean.endsWith("_wool"):
     "Food & Crops"
