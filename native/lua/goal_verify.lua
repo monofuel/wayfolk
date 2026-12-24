@@ -445,6 +445,47 @@ local function blockedBuildSitesHint(cfg)
   return " Avoid recently blocked/occupied build sites (pick a fresh surveyed clear plot): " .. table.concat(coords, ", ") .. "."
 end
 
+-- #211: refuse place targets that were recently recorded as unreachable.
+local function blockedUnreachableTarget(cfg, x, y, z, nowTick)
+  if type(cfg) ~= "table" then return nil end
+  pruneBlockedBuildSites(cfg)
+  local bx, by, bz = math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0)
+  local entry = type(cfg.blockedBuildSites) == "table"
+    and cfg.blockedBuildSites[string.format("%d,%d,%d", bx, by, bz)] or nil
+  if entry and (nowTick or 0) < (entry.untilTick or 0)
+      and tostring(entry.reason or ""):lower():find("unreachable", 1, true) then
+    return string.format("Target (%d,%d,%d) was recently unreachable; walk closer by a safe route or pick a different reachable coordinate.", bx, by, bz)
+  end
+  return nil
+end
+
+-- #211: record unreachable place_block/place_sign failures as blocked sites with a short backoff.
+local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveIdleCfg)
+  if type(cfg) ~= "table" then return false end
+  local msg = tostring(message or "")
+  if kind == "tkPlaceSign" and msg:find("Couldn't reach", 1, true) then
+    local sx, sy, sz = msg:match("%((-?%d+), ?(-?%d+), ?(-?%d+)%)")
+    if sx and sy and sz then
+      recordBlockedBuildSite(cfg, sx, sy, sz, "unreachable", nil, nil)
+    end
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 600)
+    if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+    return true
+  elseif kind == "tkPlace" and msg:find("Cannot reach", 1, true) then
+    local sx, sy, sz = msg:match("x:%s*(-?%d+),%s*y:%s*(-?%d+),%s*z:%s*(-?%d+)")
+    if not sx then sx, sy, sz = msg:match("%((-?%d+), ?(-?%d+), ?(-?%d+)%)") end
+    if sx and sy and sz then
+      recordBlockedBuildSite(cfg, sx, sy, sz, "unreachable", nil, nil)
+    end
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 600)
+    if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+    return true
+  end
+  return false
+end
+
 local function isSiteBlockReason(msg)
   local low = tostring(msg or ""):lower()
   -- Blueprint schema errors are never site obstructions (#158).
@@ -1358,6 +1399,27 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   return true, sx, sy, sz, lines[1], lines[2], lines[3], lines[4]
 end
 
+-- #211: place_sign idle dispatch that also refuses recently unreachable targets.
+local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, saveIdleCfg, logFn)
+  local okS, a, b, c, d, e, f, g =
+    validateIdlePlaceSign(me.x, me.y, me.z, args, blocksApi, botApi)
+  if not okS then
+    cfg.lastFailure = a
+    saveIdleCfg(cfg)
+    logFn("idle: " .. tostring(a))
+    return false
+  end
+  local blk = blockedUnreachableTarget(cfg, a, b, c, tickNow)
+  if blk then
+    cfg.lastFailure = blk
+    saveIdleCfg(cfg)
+    logFn("idle: " .. blk)
+    return false
+  end
+  botApi.place_sign(a, b, c, d, e, f, g)
+  return true
+end
+
 local function canOfferBuildRoad(opts)
   opts = opts or {}
   if opts.isNight then return false end
@@ -1462,6 +1524,13 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         recordOccupiedPlaceCell(cfg, math.floor(args.x), math.floor(args.y), math.floor(args.z), occBlk, tickNow)
       end
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
+    end
+    local blk = blockedUnreachableTarget(cfg, px, py, pz, tickNow)
+    if blk then
+      cfg.lastFailure = blk
+      saveIdleCfg(cfg)
+      logFn("idle: " .. blk)
+      return true, false
     end
     pruneOccupiedPlaceCells(cfg, tickNow)
     local occKey = string.format("%d,%d,%d", px, py, pz)
@@ -2044,6 +2113,9 @@ _WF.goalVerify = {
   dispatchIdleStockpile = dispatchIdleStockpile,
   normalizeSmeltItem = normalizeSmeltItem,
   dispatchIdleSmelt = dispatchIdleSmelt,
+  blockedUnreachableTarget = blockedUnreachableTarget,
+  recordUnreachablePlaceFailure = recordUnreachablePlaceFailure,
+  dispatchIdlePlaceSign = dispatchIdlePlaceSign,
   pruneIdleMemory = pruneIdleMemory,
   pruneRejectedSites = pruneRejectedSites,
   nextPostTaskActivityTick = nextPostTaskActivityTick,

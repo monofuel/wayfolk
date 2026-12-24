@@ -876,6 +876,32 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     assert((getIdleCfg().failedUntil.stockpile_resources or 0) >= tickBefore210 + 1200,
       "unreachable mine entrance must set a stockpile_resources backoff")
     end
+
+    do
+    -- #211: unreachable place_block/place_sign failures record blocked sites, back off, and are refused on retry.
+    memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive, idleCurrentChoice = true, "place_block"
+    on_task_done("tkPlace", false, "Cannot reach (x: -4, y: 63, z: -16) from here. Move closer by a safe route or choose a reachable block.")
+    local siteA = getIdleCfg().blockedBuildSites["-4,63,-16"]
+    assert(siteA and siteA.reason == "unreachable", "tkPlace unreachable must record -4,63,-16 as unreachable")
+    assert(getIdleCfg().failedUntil.place_block >= tick + 600, "tkPlace unreachable must back off place_block")
+    idleTaskActive, idleCurrentChoice = true, "place_sign"
+    on_task_done("tkPlaceSign", false, "Couldn't reach (-4, 63, -16) to place sign.")
+    local siteB = getIdleCfg().blockedBuildSites["-4,63,-16"]
+    assert(siteB and siteB.reason == "unreachable", "tkPlaceSign unreachable must record -4,63,-16 as unreachable")
+    assert(getIdleCfg().failedUntil.place_sign >= tick + 600, "tkPlaceSign unreachable must back off place_sign")
+    local msgC = _WF.goalVerify.blockedUnreachableTarget(getIdleCfg(), -4, 63, -16, tick)
+    assert(msgC and msgC:find("recently unreachable", 1, true), "blockedUnreachableTarget must flag the recent unreachable site")
+    local signCalls = 0
+    me.x, me.y, me.z = -4, 64, -16
+    local okSignC = _WF.goalVerify.dispatchIdlePlaceSign(me, { x = -4, y = 63, z = -16, name = "Harbor Pier" },
+      blocks, { place_sign = function() signCalls = signCalls + 1 end }, getIdleCfg(), tick, saveIdleCfg, log)
+    assert(okSignC == false and signCalls == 0, "place_sign must refuse a recently unreachable target without placing")
+    memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive, idleCurrentChoice = true, "build_design"
+    on_task_done("tkBuild", false, "Unfinished ascii:spruce_lookout_deck at -17,71,-38. Couldn't reach build site for ascii:spruce_lookout_deck around -3,68,-11.")
+    assert(getIdleCfg().failedUntil.build_design >= tick + 1200, "unreachable build site must widen build_design backoff to 1200")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

@@ -320,15 +320,9 @@ local function dispatchIdleChoice(choice, args, tableScan)
     end
     started = true
   elseif choice == "place_sign" then
-    local okS, a, b, c, d, e, f, g =
-      _WF.goalVerify.validateIdlePlaceSign(me.x, me.y, me.z, args, blocks, bot)
-    if not okS then
-      cfg.lastFailure = a
-      saveIdleCfg(cfg)
-      log("idle: " .. tostring(a))
+    if not _WF.goalVerify.dispatchIdlePlaceSign(me, args, blocks, bot, cfg, tick, saveIdleCfg, log) then
       return false
     end
-    bot.place_sign(a, b, c, d, e, f, g)
     started = true
   elseif choice == "build_road" then
     local okR, a, b, c, d = _WF.goalVerify.validateIdleBuildRoad(me.x, me.z, args)
@@ -2394,6 +2388,9 @@ function on_task_done(kind, ok, message)
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
         cfg.lastWork = message:sub(1, 240)
       end
+      if not ok and (kind == "tkPlace" or kind == "tkPlaceSign") then
+        _WF.goalVerify.recordUnreachablePlaceFailure(cfg, kind, message, tick, saveIdleCfg)
+      end
       if kind == "tkSmelt" then
         cfg.lastWork = ok and "Furnace loaded. Check actual output stock before crafting."
           or "Smelting failed. Check fuel, input and available furnaces or change approach."
@@ -2463,8 +2460,12 @@ function on_task_done(kind, ok, message)
         (message or ""):find("^I need %d+ [%w_]+ to finish the ascii:") ~= nil or
         (message or ""):find("^I need %d+ [%w_]+ to build a ascii:") ~= nil
       )
+      local unreachableSite = (not ok and finishedChoice == "build_design") and (
+        (message or ""):find("Couldn't reach build site", 1, true) ~= nil or
+        (message or ""):find("flat, clear spot", 1, true) ~= nil
+      )
       local delay = (rejKind and idleSite(rejKind)) and 200
-        or (shortBuild and 160 or (finishedChoice == "build_design" and 400 or (empty and 1200 or 2400)))
+        or (shortBuild and 160 or (unreachableSite and 1200 or (finishedChoice == "build_design" and 400 or (empty and 1200 or 2400))))
       cfg.failedUntil[finishedChoice] = math.max(cfg.failedUntil[finishedChoice] or 0, tick + delay)
       saveIdleCfg(cfg)
       idleLastActivityTick = tick - cfg.quietDelayTicks
