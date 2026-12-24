@@ -574,6 +574,7 @@ local function pickFallbackIdle(stock)
     idleBuildReady = idleBuildReady,
     nearbyThreat = nearbyThreat,
     getWorldDifficulty = function() return worldDifficulty end,
+    isDuskOrStorm = isDuskOrStormWindow,
     getWornEquipment = function() return wornEquipment end
   })
 end

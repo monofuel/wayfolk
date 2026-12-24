@@ -772,6 +772,47 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert((cfgAF2.failedUntil.storage_full or 0) >= tick + 12000,
       "background storage-full mining failure must back off storage_full by 12000 ticks")
     end
+
+    do
+    -- (ag) #245: pre-dusk/storm fallback prefers rest over expeditions, and sign
+    -- hints scan dy in {-1,0,1} so signs over oak_sign at Y-1 get a usable cell.
+    memory.set("basePlan", { mineSign = true })
+    bot = { count = function() return 0 end }
+    me.canSleepNow = false
+    local function agDeps(dusk)
+      return {
+        getIdleCfg = function() return { home = { x = 0, y = 64, z = 0 },
+          failedUntil = {}, lastRun = { base_upkeep = tick } } end,
+        getWornEquipment = function() return {} end,
+        idleBuildReady = function() return false end,
+        idleBuilt = function() return true end,
+        nearbyThreat = function() return false end,
+        nextLandmark = function() return nil end,
+        getWorldDifficulty = function() return "normal" end,
+        isDuskOrStorm = dusk
+      }
+    end
+    local restName = _WF.goalVerify.pickFallbackIdle({}, agDeps(function() return true end))
+    assert(restName == "rest",
+      "pre-dusk/storm fallback must prefer rest over expeditions: " .. tostring(restName))
+    local dayName = _WF.goalVerify.pickFallbackIdle({}, agDeps(function() return false end))
+    assert(dayName == "stockpile_resources",
+      "control: daytime fallback must still choose stockpile_resources: " .. tostring(dayName))
+
+    local signBlocks = mkBlocks({ ["-28,65,-338"] = "oak_sign", ["-27,64,-338"] = "grass_block" })
+    local botAg = { place_sign = function() return true end }
+    local okAbove, errAbove = _WF.goalVerify.validateIdlePlaceSign(-28, 66, -338,
+      { x = -28, y = 66, z = -338, name = "Waypoint" }, signBlocks, botAg)
+    assert(not okAbove and errAbove:find("over oak_sign", 1, true),
+      "sign over oak_sign must be rejected: " .. tostring(errAbove))
+    assert(errAbove:find("Open supported cell nearby: (-27,65,-338).", 1, true),
+      "sign over oak_sign must hint the supported cell one row down: " .. tostring(errAbove))
+    local okOnSign, errOnSign = _WF.goalVerify.validateIdlePlaceSign(-28, 65, -338,
+      { x = -28, y = 65, z = -338, name = "Waypoint" }, signBlocks, botAg)
+    assert(not okOnSign, "targeting an existing sign must be rejected: " .. tostring(errOnSign))
+    assert(errOnSign:find("Open supported cell nearby: (-27,65,-338).", 1, true),
+      "existing-sign rejection must hint the supported cell: " .. tostring(errOnSign))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

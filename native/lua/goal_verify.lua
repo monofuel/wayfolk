@@ -715,7 +715,7 @@ local function pickFallbackIdle(stock, deps)
     end
   end
 
-  if me.canSleepNow and not me.nonOverworld and deps.getWorldDifficulty() ~= "peaceful" then
+  if (me.canSleepNow or (type(deps.isDuskOrStorm) == "function" and deps.isDuskOrStorm())) and not me.nonOverworld and deps.getWorldDifficulty() ~= "peaceful" then
     if ready("base_upkeep", 7200) then return "base_upkeep", {} end
     return "rest", {}
   end
@@ -1598,6 +1598,20 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   if type(botApi) ~= "table" or type(botApi.place_sign) ~= "function" then
     return false, "rejected: place_sign API is unavailable right now."
   end
+  -- #245: scan horizontal and diagonal cells (dy in {-1,0,1}) for a dry open cell
+  -- with solid support below, so signs over oak_sign at Y-1 get a usable hint.
+  local function findNearbySignCell(cx, cy, cz)
+    for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1},
+        {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1},
+        {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
+      local nx, ny, nz = cx + d[1], cy + d[2], cz + d[3]
+      if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
+          and isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz)) then
+        return string.format(" Open supported cell nearby: (%d,%d,%d).", nx, ny, nz)
+      end
+    end
+    return ""
+  end
   local sx = math.floor(tonumber(args.x) or math.floor(meX or 0))
   local sy = math.floor(tonumber(args.y) or math.floor(meY or 64))
   local sz = math.floor(tonumber(args.z) or math.floor(meZ or 0))
@@ -1611,7 +1625,8 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
     local existing = blocksApi.world_name(sx, sy, sz)
     if existing and isProtectedBlockName(existing) then
       local signHint = (existing:sub(-5) == "_sign" or existing:sub(-13) == "_hanging_sign")
-        and " A sign already exists there; pick a different open cell or choose another task."
+        and (" A sign already exists there; pick a different open cell or choose another task."
+          .. findNearbySignCell(sx, sy, sz))
         or " Pick a different open air cell instead of overwriting protected blocks."
       return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, sx, sy, sz) .. signHint
     end
@@ -1660,15 +1675,9 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
           groundHint = string.format(" You are at (%d,%d,%d); pick solid ground near Y=%d.", mx, my, mz, my)
         end
       elseif below ~= "air" and below ~= "cave_air" then
-        -- #225: e.g. wall_torch below; suggest a nearby dry open cell with solid support.
-        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1} }) do
-          local nx, ny, nz = sx + d[1], sy + d[2], sz + d[3]
-          if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
-              and isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz)) then
-            groundHint = string.format(" Open supported cell nearby: (%d,%d,%d).", nx, ny, nz)
-            break
-          end
-        end
+        -- #225/#245: e.g. wall_torch or oak_sign below; suggest a nearby dry open
+        -- cell with solid support, scanning dy in {-1,0,1}.
+        groundHint = findNearbySignCell(sx, sy, sz)
       end
       return false, string.format("rejected: cannot place sign at (%d,%d,%d) over %s; pick an open cell resting on solid ground.", sx, sy, sz, below) .. groundHint
     end
