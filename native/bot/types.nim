@@ -191,6 +191,7 @@ type
     treeStepItem*, treeSapling*: string
     stumpPos*: Option[BlockPos]
     candidates*: seq[BlockPos]
+    candidateFacings*: seq[int]
     candidateIdx*: int
     skippedTrees*: seq[BlockPos]
     chopTicks*: int

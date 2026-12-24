@@ -307,3 +307,48 @@ block buildOriginSignHintSuggestsFlippedCoords:
   doAssert buildOriginSignHint(0, 0, 50, 64, 50) == ""
   # #207: a target barely past maxReach never suggests a bogus sign flip.
   doAssert buildOriginSignHint(1, 10, -4, 63, -16) == ""
+
+block crossFacingBackupRotatesBlueprint:
+  # #243: a backup plot whose only valid facing differs from the winner's is
+  # recorded with its own facing and rotated into place on fallback.
+  let view = ActorView(x: 1.5, y: 64, z: 6.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite)
+  for x in 0..2:
+    for z in -1..2:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+    task.siteBlocks[(x, 63, -2)] = "dirt_path"
+  for x in 8..10:
+    for z in 0..3:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+    task.siteBlocks[(x, 63, 4)] = "dirt_path"
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  doAssert task.origin == (0, 64, 0)
+  doAssert task.buildFacing == 0
+  doAssert task.candidates == @[(8, 64, 0)]
+  doAssert task.candidateFacings == @[2]
+  doAssert tryNextBuildSite(task)
+  doAssert task.origin == (8, 64, 0)
+  doAssert task.buildFacing == 2
+
+block relaxedTierBackupBehindTierZeroWinner:
+  # #243: soft foliage in the tier-0 margin rejects the farther island, but the
+  # relaxed tier still accepts it as a backup.
+  let view = ActorView(x: 1.5, y: 64, z: 6.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite,
+    buildAdditive: true)
+  for x in 0..2:
+    for z in -1..2:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+    task.siteBlocks[(x, 63, -2)] = "dirt_path"
+  for x in 8..10:
+    for z in -1..2:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+    task.siteBlocks[(x, 63, -2)] = "dirt_path"
+  task.siteBlocks[(6, 64, 1)] = "oak_leaves"
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  doAssert task.origin == (0, 64, 0)
+  doAssert (8, 64, 0) in task.candidates

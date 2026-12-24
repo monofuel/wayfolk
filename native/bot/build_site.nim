@@ -192,10 +192,13 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
     @[(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]
   # #193: runner-up plots kept as reach-failure backups (same facing as the winner).
   var runners: seq[tuple[score: float64, origin: BlockPos, facing: int]]
+  # Origins that are spatially distinct from each other, used to stop early once
+  # enough backups exist.
+  var distinctSpots: seq[BlockPos]
   # Additions can share an edge with masonry. The footprint, roads and door
   # approaches are still checked, and additive construction never clears blocks.
-  for (maxSlope, allowFoliage, margin) in plots:
-    if foundAny: break
+  for tierIdx, (maxSlope, allowFoliage, margin) in plots:
+    if foundAny and distinctSpots.len >= 4: break
     for turn in 0..ord(baseBp.width != baseBp.depth):
       let
         w = if turn == 0: baseBp.width else: baseBp.depth
@@ -376,8 +379,15 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
           let faceDot = (toHomeX / toLen) * ed.dx.float64 + (toHomeZ / toLen) * ed.dz.float64
           let faceBonus = if roadBonus < 0.0: 0.0 else: -faceDot * 12.0
 
-          let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus + hullBonus
+          let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus + hullBonus +
+            tierIdx.float64 * 1000.0
           runners.add (score, (ox, originY, oz), facing)
+          var spotDup = false
+          for s in distinctSpots:
+            if dist2(ox.float64, oz.float64, s.x.float64, s.z.float64) < 6.0:
+              spotDup = true
+              break
+          if not spotDup: distinctSpots.add (ox, originY, oz)
           if score < bestScore:
             bestScore = score
             bestOrigin = (ox, originY, oz)
@@ -394,10 +404,10 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
     runners.sort(proc(a, b: tuple[score: float64, origin: BlockPos, facing: int]): int =
       if a.score < b.score: -1 elif a.score > b.score: 1 else: 0)
     task.candidates.setLen(0)
+    task.candidateFacings.setLen(0)
     task.candidateIdx = 0
     for r in runners:
       if task.candidates.len >= 6: break
-      if r.facing != bestFacing: continue
       let o = r.origin
       if dist2(o.x.float64, o.z.float64, bestOrigin.x.float64, bestOrigin.z.float64) < 6.0: continue
       var dup = false
@@ -405,7 +415,9 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
         if dist2(o.x.float64, o.z.float64, c.x.float64, c.z.float64) < 6.0:
           dup = true
           break
-      if not dup: task.candidates.add o
+      if not dup:
+        task.candidates.add o
+        task.candidateFacings.add r.facing
   else:
     if allowExpand:
       # No site inside this survey radius; keep the build alive so the caller
@@ -429,6 +441,7 @@ proc tryNextBuildSite*(task: var BotTask): bool =
     if task.siteTileIdx == 4 and (task.buildingKind.startsWith("ascii:") or task.buildAdditive):
       task.siteBlocks.clear()
       task.candidates.setLen(0)
+      task.candidateFacings.setLen(0)
       task.candidateIdx = 0
       task.roadConnector.setLen(0)
       task.buildPhase = bsPickSite
@@ -436,6 +449,11 @@ proc tryNextBuildSite*(task: var BotTask): bool =
       return true
     return false
   task.origin = task.candidates[task.candidateIdx]
+  let nextFacing = if task.candidateIdx < task.candidateFacings.len: task.candidateFacings[task.candidateIdx] else: task.buildFacing
+  let rotDelta = ((nextFacing - task.buildFacing) mod 4 + 4) mod 4
+  if rotDelta != 0:
+    task.blueprint = rotateBlueprint(task.blueprint, rotDelta)
+    task.buildFacing = nextFacing
   inc task.candidateIdx
   task.siteBlocks.clear()
   task.roadConnector.setLen(0)
