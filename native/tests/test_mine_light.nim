@@ -1,7 +1,7 @@
 ## Exercise darkness, supplies, placement failures and measured recovery on the mining entry path.
 
 import
-  std/[json, options, tables],
+  std/[json, options, strutils, tables],
   bot/[mine_light, mine_routes, mine_shaft, mining, types, underground_escape],
   policy/[actors, mine_memory]
 
@@ -264,3 +264,49 @@ block guardExcavationAllowsEscapeGrassAndBlocksStructures:
   folk.action.mine = true
   folk.guardExcavation()
   doAssert not folk.action.mine, "structure-adjacent earth must never be dug"
+
+block elevatedPerchDescendsInsteadOfPillaring:
+  var blocks: Table[BlockPos, string]
+  for i in 0..6:
+    blocks[(-23, 90 - i, -10 - i)] = "cobblestone"
+  let scanTask = BotTask(kind: tkUndergroundEscape, tidyCenter: (-23, 91, -10),
+    tidyRadius: EscapeRadius, mineHome: some((0, 71, 10)))
+  let q = scanTask.escapeScanQuery()
+  doAssert ",79," in q.payload and ",94," in q.payload, "must scan downward: " & q.payload
+  let plan = planUndergroundEscape(blocks, (-23, 91, -10), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = true, scaffoldCount = 64)
+  doAssert plan.found and plan.targetPos.y == 85, "must descend to y=85: " & plan.reason
+  for st in plan.steps:
+    doAssert st.placeBlocks.len == 0 and st.pos.y <= 91
+  var stepTask = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (-23, 91, -10), tidyRadius: EscapeRadius, mineHome: some((0, 71, 10)),
+    tidyBlocks: blocks, escapeState: EscapeState(phase: ueWalkStep,
+      standPos: (-23, 86, -15), steps: @[EscapeStep(pos: (-23, 85, -16))], stepIdx: 0))
+  var inp: ActorInput
+  var outQ: Option[BotQueryReq]
+  stepTask.stepUndergroundEscape(ActorView(tick: 10, x: -22.5, y: 85.0, z: -15.5, onGround: true), inp, outQ)
+  doAssert not stepTask.finished and stepTask.escapeState.phase == ueSurvey and stepTask.escapeState.surveys == 1
+
+block elevatedLedgeSafeTwoBlockDrop:
+  var blocks: Table[BlockPos, string]
+  blocks[(0, 81, 0)] = "cobblestone"
+  blocks[(1, 79, 0)] = "cobblestone"
+  let plan = planUndergroundEscape(blocks, (0, 82, 0), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = false, scaffoldCount = 16)
+  doAssert plan.found and plan.targetPos == (1, 80, 0) and plan.steps.len == 1
+  doAssert plan.steps[0].placeBlocks.len == 0 and plan.steps[0].clearBlocks.len == 0
+  var dropTask = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (0, 82, 0), mineHome: some((0, 71, 10)), tidyBlocks: blocks,
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (0, 82, 0),
+      steps: @[EscapeStep(pos: (1, 80, 0))], stepIdx: 0))
+  var inp: ActorInput
+  var outQ: Option[BotQueryReq]
+  dropTask.stepUndergroundEscape(ActorView(tick: 10, x: 0.5, y: 82.0, z: 0.5, onGround: true), inp, outQ)
+  doAssert not dropTask.finished and inp.forward > 0 and not inp.sneak
+
+block elevatedSheerPillarNeverSkyPillars:
+  var blocks: Table[BlockPos, string]
+  blocks[(0, 90, 0)] = "cobblestone"
+  let plan = planUndergroundEscape(blocks, (0, 91, 0), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = false, scaffoldCount = 64)
+  doAssert not plan.found, "sheer elevated pillar must never sky-pillar upward"

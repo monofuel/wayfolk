@@ -103,6 +103,10 @@ proc canEscapeDigBlock*(task: BotTask, blocks: Table[BlockPos, string], p: Block
 proc isPassableEscape(name: string): bool =
   isAirLike(name) or name == "ladder"
 
+proc isDescentEscape*(home: Option[BlockPos], y: int): bool =
+  ## True when the bot is stranded well above home and must descend, not climb.
+  home.isSome and y > home.get().y + 3
+
 proc isScaffoldReplaceable(name: string): bool =
   ## Only truly replaceable cells can accept a vanilla placeBlock call; never try to
   ## place scaffold directly onto torches, ladders, rails, or non-replaceable fixtures.
@@ -124,6 +128,7 @@ proc hasUsablePickaxe*(view: ActorView): bool =
 
 proc escapeScanQuery*(task: BotTask): BotQueryReq =
   ## Four 9x16x9 terrain quadrants covering c.x+-8, c.y-3..c.y+12, c.z+-8.
+  ## When stranded above home, scan downward instead of pillaring upward (#199).
   let
     c = task.tidyCenter
     r = task.tidyRadius
@@ -132,7 +137,8 @@ proc escapeScanQuery*(task: BotTask): BotQueryReq =
     x2 = if (q and 1) == 0: c.x else: c.x + r
     z1 = if (q and 2) == 0: c.z - r else: c.z + 1
     z2 = if (q and 2) == 0: c.z else: c.z + r
-    bottom = max(-64, c.y - EscapeScanBelow)
+    descentMode = isDescentEscape(task.mineHome, c.y)
+    bottom = if descentMode: max(-64, c.y - EscapeScanAbove) else: max(-64, c.y - EscapeScanBelow)
     top = min(319, bottom + 15)
   BotQueryReq(kind: "region", payload: &"{x1},{bottom},{z1},{x2},{top},{z2}")
 
@@ -152,8 +158,9 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
   let
     x0 = start.x - radius + 1
     x1 = start.x + radius - 1
-    y0 = max(-63, start.y - EscapeScanBelow + 1)
-    y1 = min(317, start.y + EscapeScanAbove - 2)
+    descentMode = isDescentEscape(home, start.y)
+    y0 = if descentMode: max(-63, start.y - EscapeScanAbove + 1) else: max(-63, start.y - EscapeScanBelow + 1)
+    y1 = if descentMode: min(317, start.y + EscapeScanBelow - 2) else: min(317, start.y + EscapeScanAbove - 2)
     z0 = start.z - radius + 1
     z1 = start.z + radius - 1
 
@@ -183,6 +190,9 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
   var bestHighGoal = none(BlockPos)
   var bestHighY = start.y
   var bestHighCost = high(int)
+  var bestLowGoal = none(BlockPos)
+  var bestLowDist = high(int)
+  var bestLowCost = high(int)
 
   while pq.len > 0:
     let cur = pq.pop()
@@ -190,20 +200,30 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
     let p = cur.pos
 
     if p != start:
-      if p in routeMap:
-        let ri = routeMap[p]
-        # Accept route nodes strictly above start, or any route node closer to surface than start.
-        if p.y > start.y or (p.y == start.y and (startIdx < 0 or ri < startIdx)):
-          # Prefer lower route index (closer to surface) and lower effort cost.
-          let score = cur.cost * 4 + ri
-          if score < bestRouteScore:
-            bestRouteScore = score
-            bestRouteGoal = some(p)
-      if p.y > bestHighY or (p.y == bestHighY and cur.cost < bestHighCost):
-        if isWalkFloor(blocks.getOrDefault((p.x, p.y - 1, p.z))) or edgePlace.getOrDefault(p).len > 0:
-          bestHighY = p.y
-          bestHighCost = cur.cost
-          bestHighGoal = some(p)
+      if not descentMode:
+        if p in routeMap:
+          let ri = routeMap[p]
+          # Accept route nodes strictly above start, or any route node closer to surface than start.
+          if p.y > start.y or (p.y == start.y and (startIdx < 0 or ri < startIdx)):
+            # Prefer lower route index (closer to surface) and lower effort cost.
+            let score = cur.cost * 4 + ri
+            if score < bestRouteScore:
+              bestRouteScore = score
+              bestRouteGoal = some(p)
+        if p.y > bestHighY or (p.y == bestHighY and cur.cost < bestHighCost):
+          if isWalkFloor(blocks.getOrDefault((p.x, p.y - 1, p.z))) or edgePlace.getOrDefault(p).len > 0:
+            bestHighY = p.y
+            bestHighCost = cur.cost
+            bestHighGoal = some(p)
+      else:
+        # #199: stranded above home — prefer the walkable landing closest to home elevation.
+        if p.y < start.y and isWalkFloor(blocks.getOrDefault((p.x, p.y - 1, p.z))):
+          let dHome = abs(p.y - home.get().y)
+          if bestLowGoal.isNone or dHome < bestLowDist or
+              (dHome == bestLowDist and cur.cost < bestLowCost):
+            bestLowDist = dHome
+            bestLowCost = cur.cost
+            bestLowGoal = some(p)
 
     # Stop exploring very expensive states once a route goal is already locked in.
     if bestRouteGoal.isSome and cur.cost > (bestRouteScore div 4) + 32:
@@ -213,12 +233,23 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
 
     let usedSoFar = usedScaffold.getOrDefault(p, 0)
     for (dx, dz) in Cardinal:
-      for dy in [-1, 0, 1]:
+      for dy in (if descentMode: @[-3, -2, -1, 0, 1] else: @[-1, 0, 1]):
         let n: BlockPos = (p.x + dx, p.y + dy, p.z + dz)
         if n.x notin x0..x1 or n.y notin y0..y1 or n.z notin z0..z1: continue
         if n in avoid: continue
         if isFluidBlock(blocks.getOrDefault(n)) or isFluidBlock(blocks.getOrDefault((n.x, n.y + 1, n.z))):
           continue
+
+        # #199: safe zero-fall-damage drops (dy in [-3, -2]) require the whole fall
+        # column to be clear air; never dig or scaffold for a drop.
+        if dy <= -2:
+          var dropOk = true
+          for fy in n.y..(p.y + 1):
+            let fb = blocks.getOrDefault((n.x, fy, n.z))
+            if not isPassableEscape(fb) or isFluidBlock(fb):
+              dropOk = false
+              break
+          if not dropOk: continue
 
         # 1. Check headroom cells required for stepping p -> n.
         # Clear overhead (p.x, p.y+2, p.z) FIRST on climbs so the ceiling never occludes (n.x, n.y+1, n.z).
@@ -248,7 +279,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         let belowPos: BlockPos = (n.x, n.y - 1, n.z)
         let belowBlk = blocks.getOrDefault(belowPos)
         var floorOk = isWalkFloor(belowBlk)
-        if not floorOk and dy >= 0 and isScaffoldReplaceable(belowBlk) and scaffoldCount > usedSoFar:
+        if not floorOk and not descentMode and dy >= 0 and isScaffoldReplaceable(belowBlk) and scaffoldCount > usedSoFar:
           # Scan down for solid non-fluid floor within MaxScaffoldHeight blocks.
           var solidY = -999
           var columnSafe = true
@@ -284,10 +315,12 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         var yardPlaceCost = 0
         for pl in places:
           if dummyTask.inYard(pl): inc yardPlaceCost
+        let dropPenalty = if dy <= -2: abs(dy) * 2 else: 0
         let stepCost =
           (if clears.len == 0 and places.len == 0: 1
            elif clears.len == 0: 4 + places.len * 3
            else: 6 + clears.len * 6 + places.len * 4) + lavaPenalty +
+          dropPenalty +
           yardDigCost * 16 + yardPlaceCost * 4
         let nextCost = cur.cost + stepCost
         if nextCost < dist.getOrDefault(n, high(int)):
@@ -299,13 +332,16 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
           pq.push(PQNode(cost: nextCost, pos: n))
 
   let chosen =
-    if bestRouteGoal.isSome: bestRouteGoal
+    if descentMode: bestLowGoal
+    elif bestRouteGoal.isSome: bestRouteGoal
     elif bestHighGoal.isSome and bestHighY > start.y: bestHighGoal
     else: none(BlockPos)
 
   if chosen.isNone:
     let why =
-      if not hasPick and scaffoldCount == 0:
+      if descentMode:
+        "No safe downward path toward home elevation inside surveyed terrain."
+      elif not hasPick and scaffoldCount == 0:
         "No walkable climb, pickaxe, or scaffold blocks available."
       elif scaffoldCount == 0:
         "No walkable climb or safe dig route (and no scaffold blocks carried)."
@@ -333,7 +369,8 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
     routeIdx: rIdx,
     steps: revSteps,
     targetPos: goal,
-    reason: if joined: &"rejoining mine route at ({goal.x},{goal.y},{goal.z})"
+    reason: if descentMode: &"descending to lower landing ({goal.x},{goal.y},{goal.z})"
+            elif joined: &"rejoining mine route at ({goal.x},{goal.y},{goal.z})"
             else: &"climbing to higher landing ({goal.x},{goal.y},{goal.z})"
   )
 
@@ -438,8 +475,12 @@ proc prepareNextEscapeStep(task: var BotTask, view: ActorView) =
     let rx = floor(view.x).int
     let ry = floor(view.y).int
     let rz = floor(view.z).int
-    if not es.joinedRoute and ry > task.tidyCenter.y and task.mineHome.isSome and
-        ry < task.mineHome.get().y - 3 and task.resurveyEscape(view): return
+    if not es.joinedRoute and task.mineHome.isSome:
+      let upward = not isDescentEscape(task.mineHome, task.tidyCenter.y) and
+          ry > task.tidyCenter.y and ry < task.mineHome.get().y - 3
+      let downward = isDescentEscape(task.mineHome, task.tidyCenter.y) and
+          ry < task.tidyCenter.y and ry > task.mineHome.get().y + 3
+      if (upward or downward) and task.resurveyEscape(view): return
     let suffix = if es.joinedRoute: " and rejoined mine route" else: ""
     task.finishEscape(true, &"Escaped to ({rx},{ry},{rz}){suffix} ({es.placedCount} placed, {es.minedCount} mined).")
     return
@@ -460,7 +501,8 @@ proc prepareNextEscapeStep(task: var BotTask, view: ActorView) =
   task.nav = initNav(st.pos.x.float64 + 0.5, st.pos.y.float64, st.pos.z.float64 + 0.5, 0.25)
   es.landingTicks = 0
   es.phase = ueWalkStep
-  task.status = &"stepping up to ({st.pos.x}, {st.pos.y}, {st.pos.z})"
+  let verb = if st.pos.y < es.standPos.y: "stepping down to" else: "stepping up to"
+  task.status = &"{verb} ({st.pos.x}, {st.pos.y}, {st.pos.z})"
 
 proc handleUndergroundEscapeReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   let es = task.escapeState
@@ -524,7 +566,12 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
     return
   if view.tick >= task.deadlineTick:
     let ry = floor(view.y).int
-    if ry > task.tidyCenter.y + 1:
+    if isDescentEscape(task.mineHome, task.tidyCenter.y):
+      if ry < task.tidyCenter.y - 1:
+        task.finishEscape(true, &"Escaped downward from Y={task.tidyCenter.y} to Y={ry} ({es.placedCount} placed, {es.minedCount} mined).")
+      else:
+        task.finishEscape(false, "Timed out executing underground escape.")
+    elif ry > task.tidyCenter.y + 1:
       task.finishEscape(true, &"Escaped upward from Y={task.tidyCenter.y} to Y={ry} ({es.placedCount} placed, {es.minedCount} mined).")
     else:
       task.finishEscape(false, "Timed out executing underground escape.")
@@ -676,8 +723,9 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       task.prepareNextEscapeStep(view)
       return
     inc es.landingTicks
+    let maxYDelta = max(1.25, abs(target.y - es.standPos.y).float64 + 0.35)
     if view.onGround and (not floorOk or dHoriz > 1.85 or
-        abs(ty - view.y) > 1.25 or es.landingTicks >= 70):
+        abs(ty - view.y) > maxYDelta or es.landingTicks >= 70):
       task.rejectLanding(view,target)
       return
     if not floorOk or dHoriz > 1.85 or view.y < min(ty,es.standPos.y.float)-0.3:
