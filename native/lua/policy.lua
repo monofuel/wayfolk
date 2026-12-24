@@ -562,6 +562,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
   elseif choice == "stockpile_resources" and (memory.get("basePlan") or {}).mineSign then
     local stock = idleLastStock or {}
     local want = tostring(args.name or ""):lower():gsub("%s+", "_")
+    local holdWood = isDuskOrStormWindow() or (me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful")
     local diamonds = bot.count("diamond") + (stock.diamond or 0)
     local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
     local ironIngots = bot.count("iron_ingot") + (stock.iron_ingot or 0)
@@ -593,7 +594,10 @@ local function dispatchIdleChoice(choice, args, tableScan)
       bot.mine_resource("cobblestone", math.max(8, math.min(32, tonumber(args.count) or 16)), true)
       started = true
     elseif want == "wood" or want == "logs" then
-      if tick >= (cfg.failedUntil.harvest_trees or 0) and logs < 24 and planks < 48 then
+      if holdWood then
+        cfg.lastFailure = "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, or upkeep task."
+        saveIdleCfg(cfg)
+      elseif tick >= (cfg.failedUntil.harvest_trees or 0) and logs < 24 and planks < 48 then
         return dispatchIdleChoice("harvest_trees", {count=6})
       end
     elseif rawIron >= 6 and ironIngots < 32 then
@@ -619,7 +623,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     elseif coalTotal < 24 then
       bot.mine_resource("coal", 16)
       started = true
-    elseif logs < 24 and planks < 48 and tick >= (cfg.failedUntil.harvest_trees or 0) then
+    elseif logs < 24 and planks < 48 and tick >= (cfg.failedUntil.harvest_trees or 0) and not holdWood then
       return dispatchIdleChoice("harvest_trees", {count=6})
     end
   elseif choice == "start_project" or choice == "advance_project" then

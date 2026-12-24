@@ -841,8 +841,8 @@ local function normalizeBuildDesign(raw)
             if not okSup then
               local belowLabel = below ~= "" and below or "air"
               return nil, string.format(
-                "rejected: build_design puts %s on layer %d over %s with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).",
-                item, ly, belowLabel)
+                "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).",
+                item, ly, belowLabel, rz, cx)
             end
           end
         end

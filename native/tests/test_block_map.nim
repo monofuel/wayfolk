@@ -531,6 +531,27 @@ block settlementBriefAndCreativeAgency:
     assert(#_captured.roadCalls == 0, "dusk hold must not dispatch build_road for a distant spur")
     assert(memory.get("idle").pendingRoad ~= nil, "deferred pendingRoad must survive the dusk hold")
     me.canSleepNow = false
+
+    -- #181: stockpile_resources wood/logs hold harvest_trees at dusk/night and record a dawn-hold lastFailure.
+    memory.set("basePlan", { mineSign = { x = 0, y = 64, z = 0 } })
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
+      home = { x = 0, y = 71, z = 0 }, lastRun = {}, failedUntil = {}, history = {} })
+    me.canSleepNow = true
+    me.nonOverworld = false
+    worldDifficulty = "normal"
+    dispatchIdleChoice("stockpile_resources", { name = "wood" })
+    assert(memory.get("idle").lastFailure ==
+      "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, or upkeep task.",
+      "dusk wood stockpile must record a dawn-hold lastFailure, got: " .. tostring(memory.get("idle").lastFailure))
+    me.canSleepNow = false
+
+    -- #181: floating-torch build_design rejection names the 1-based (row, col) cell.
+    local torchErr = select(2, _WF.goalVerify.normalizeBuildDesign(
+      { palette = { S = "cobblestone", T = "torch" }, layers = { "...", ".T." } }))
+    assert(torchErr ~= nil, "floating torch design must be rejected")
+    assert(torchErr:find("(row 1, col 2)", 1, true), "rejection must name row/col: " .. tostring(torchErr))
+    assert(torchErr:find("no adjacent solid wall", 1, true), "rejection must keep the wall hint")
+    assert(torchErr:find("puts torch on layer 2 over air", 1, true), "rejection must keep the puts/layer/over prefix")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
