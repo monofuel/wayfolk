@@ -839,6 +839,28 @@ block buildDesignRangeRejectionNamesSiteAndOmitHint:
   """, "range_check")
   doAssert err == "", "build_design range rejection check failed: " & err
 
+block buildDesignRangeRejectionAddsBoundsHint:
+  # #221: an out-of-range explicit build site lists the allowed origin bounds
+  # unless a sign-flip hint already applies.
+  var L = newstate()
+  defer: L.close()
+  L.openlibs()
+  cur = Folk(name: "TestFolk", entityId: 1, slot: 0, memory: %*{},
+    lastView: ActorView(x: 10.0, y: 64.0, z: -28.0))
+  registerBotApi(L)
+  let err = L.load("""
+    local ok, msg = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS" }, 40, 64, -10, true)
+    assert(ok == false, "out-of-range site must be rejected")
+    assert(msg:find("Allowed origin X=", 1, true), msg)
+    assert(msg:find("Z=", 1, true), msg)
+    assert(not msg:find("Did you mean", 1, true), msg)
+    local ok2, msg2 = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS" }, 10, 64, 30, true)
+    assert(ok2 == false, "sign-flipped site must be rejected")
+    assert(msg2:find("Did you mean", 1, true), msg2)
+    assert(not msg2:find("Allowed origin", 1, true), msg2)
+  """, "bounds_check")
+  doAssert err == "", "build_design bounds hint check failed: " & err
+
 block longNamesAllowedForSignAndProject:
   # #196: place_sign and start_project accept up to 120-char names; other actions keep 64.
   let offered = {"place_sign": "sign", "start_project": "project", "craft_item": "craft"}.toOrderedTable

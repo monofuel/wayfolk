@@ -210,12 +210,16 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
         if x < bx - 24 or x > bx + 25 - blueprint.width or
             z < bz - 24 or z > bz + 25 - blueprint.depth or
             y < max(-62, by - 12) or y > min(320 - blueprint.height, by + 12):
+          let signHint = buildOriginSignHint(bx, bz, x, y, z)
+          let boundsHint = if signHint == "": " Allowed origin X=" & $(bx - 24) & ".." & $(bx + 25 - blueprint.width) &
+              ", Y=" & $max(-62, by - 12) & ".." & $min(320 - blueprint.height, by + 12) &
+              ", Z=" & $(bz - 24) & ".." & $(bz + 25 - blueprint.depth) & "." else: ""
           raise newException(ValueError,
             "The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y. " &
             "Requested (" & $x & "," & $y & "," & $z & ") (" & $blueprint.width & "x" & $blueprint.depth &
             ") from your position (" & $bx & "," & $by & "," & $bz & "). " &
             "Pick coordinates within 24 blocks of your position, walk closer first, or omit x/y/z for automatic plot selection." &
-            buildOriginSignHint(bx, bz, x, y, z))
+            signHint & boundsHint)
         let collision = overlappingBuilding((x, y, z), blueprint.width, blueprint.depth,
           cur.settlementPlots())
         if collision.isSome:

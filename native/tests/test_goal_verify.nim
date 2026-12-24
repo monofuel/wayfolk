@@ -20,7 +20,8 @@ blocks = { name = function() return "air" end, world_solid = function() return f
 bot = {
   task = function() return { active = false, kind = "tkNone", status = "idle" } end,
   jobs = function() return {} end,
-  queued = function() return {} end
+  queued = function() return {} end,
+  goto_pos = function() return true end
 }
 log = function() end
 say = function() end
@@ -253,6 +254,34 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     local okM, errM = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "cobblestone", 0, 72, 0, mkBlocks({}), botK, {})
     assert(not okM and errM:find("You are at (0,64,0)", 1, true) and errM:find("near Y=64", 1, true),
       "midair place must anchor to bot Y: " .. tostring(errM))
+
+    -- (m) #221: unreachable tkBuild origins tag as unreachable; sign supply shortage backs off place_sign.
+    local cfgM = { blockedBuildSites = {
+      ["2,70,8"] = { x = 2, y = 70, z = 8, untilTick = tick + 4800,
+        reason = "Couldn't reach build site for ascii:copper_shrine around 2,70,8" } } }
+    local hintM = _WF.goalVerify.blockedBuildSitesHint(cfgM)
+    assert(hintM:find("— unreachable", 1, true),
+      "unreachable build origin must tag — unreachable: " .. tostring(hintM))
+    local msgM = _WF.goalVerify.blockedUnreachableTarget(cfgM, 2, 70, 8, tick)
+    assert(msgM ~= nil and msgM:find("was recently unreachable", 1, true),
+      "unreachable build origin must be refused: " .. tostring(msgM))
+
+    local cfgN = { home = { x = 0, y = 64, z = 0 }, failedUntil = {} }
+    local okN = _WF.goalVerify.recordUnreachablePlaceFailure(cfgN, "tkPlaceSign",
+      "Couldn't craft a plaque sign—not enough planks or logs nearby.", 1000, nil)
+    assert(okN == true, "sign supply shortage must be handled")
+    assert(cfgN.failedUntil.place_sign >= 1600,
+      "sign supply shortage must back off place_sign by at least 600 ticks")
+    assert(next(cfgN.blockedBuildSites or {}) == nil,
+      "sign supply shortage must not block a build site")
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = true
+    idleCurrentChoice = "stockpile_resources"
+    local tickBeforeM = tick
+    on_task_done("tkMineResource", false, "Check base chests for torches or craft torches before mining.")
+    assert((getIdleCfg().failedUntil.stockpile_resources or 0) >= tickBeforeM + 600,
+      "torch-less mining refusal must back off stockpile_resources")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

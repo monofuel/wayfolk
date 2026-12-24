@@ -2414,6 +2414,9 @@ function on_task_done(kind, ok, message)
           cfg.failedUntil.stockpile_resources = tick + 2400
         elseif result:find("mine entrance is unreachable", 1, true) or result:find("reach the remembered mine entrance", 1, true) or result:find("mine marker is no longer visible", 1, true) then
           cfg.failedUntil.stockpile_resources = tick + 1200
+        elseif result:find("craft torches before mining", 1, true) then
+          -- #221: mining refused for lack of torches backs off stockpile briefly.
+          cfg.failedUntil.stockpile_resources = tick + 600
         end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)

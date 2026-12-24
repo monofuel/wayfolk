@@ -442,7 +442,7 @@ local function blockedBuildSitesHint(cfg)
       reason = " — water in the footprint; move this design to dry ground"
     else
       local rlow = tostring(entry.reason or ""):lower()
-      if rlow:find("unreachable", 1, true) then
+      if rlow:find("unreachable", 1, true) or rlow:find("couldn't reach", 1, true) then
         reason = " — unreachable"
       elseif rlow:find("collides with", 1, true) or rlow:find("too close to a completed build", 1, true) then
         reason = " — collides with completed build"
@@ -467,7 +467,7 @@ local function blockedUnreachableTarget(cfg, x, y, z, nowTick)
     and cfg.blockedBuildSites[string.format("%d,%d,%d", bx, by, bz)] or nil
   if entry and (nowTick or 0) < (entry.untilTick or 0) then
     local rlow = tostring(entry.reason or ""):lower()
-    if rlow:find("unreachable", 1, true) then
+    if rlow:find("unreachable", 1, true) or rlow:find("couldn't reach", 1, true) then
       return string.format("Target (%d,%d,%d) was recently unreachable; walk closer by a safe route or pick a different reachable coordinate.", bx, by, bz)
     elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true)
         or rlow:find("no clear ground for sign", 1, true) then
@@ -499,6 +499,12 @@ local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveId
     end
     cfg.failedUntil = cfg.failedUntil or {}
     cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 400)
+    if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+    return true
+  elseif kind == "tkPlaceSign" and msg:find("not enough planks or logs", 1, true) then
+    -- #221: sign plaque supply shortage backs off place_sign without blocking the site.
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 600)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
     return true
   elseif kind == "tkPlace" and msg:find("Cannot reach", 1, true) then
