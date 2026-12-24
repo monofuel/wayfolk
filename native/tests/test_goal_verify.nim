@@ -550,6 +550,21 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(signY:find("Must rest on solid ground", 1, true),
       "idle place_sign must require solid ground: " .. tostring(signY))
     end
+
+    do
+    -- (z) #234: tidy_base failure clauses for dark covered floors and unsafe door landings
+    -- must record yard/lighting defects so preferredDefectTidyMode switches to "yard".
+    memory.set("base_defects", nil)
+    idleTaskActive = true
+    idleCurrentChoice = "tidy_base"
+    on_task_done("tkTidyBase", false,
+      "12 dark covered floor cells below grade near 4,67,10; unsafe door landing (2 missing fill blocks) at 15,72,21")
+    local stZ = _WF.goalVerify.getBaseDefectsState()
+    assert(stZ.byKind.yard ~= nil, "unsafe door landing clause must record a yard defect")
+    assert(stZ.byKind.lighting ~= nil, "dark covered floor clause must record a lighting defect")
+    assert(_WF.goalVerify.preferredDefectTidyMode(stZ.byKind) == "yard",
+      "yard defect must switch the preferred tidy mode to yard")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

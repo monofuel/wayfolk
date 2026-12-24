@@ -932,7 +932,8 @@ local function startIdleDecision(stock)
         local auditOnly = hasBaseDefects and (bk.yard == nil) and
           ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
-            and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2 and (bot.count("dirt") > 0 or auditOnly)
+            and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2
+            and (bot.count("dirt") > 0 or (idleLastStock.dirt or 0) > 0 or auditOnly)
             and (not isNight or worldDifficulty == "peaceful" or safeAtLitBase) then
           offered[name] = desc
           offeredNonRest = offeredNonRest + 1
@@ -2039,14 +2040,15 @@ function on_task_done(kind, ok, message)
             local ax, ay, az = clause:match("%(near [%w_]+ (-?%d+),(-?%d+),(-?%d+)%)")
             if not ax then ax, ay, az = clause:match("at (-?%d+),(-?%d+),(-?%d+)") end
             addClause("enclosure", clause, { x = tonumber(ax), y = tonumber(ay), z = tonumber(az) })
-          elseif clause:find("dark building interior", 1, true) then
+          elseif clause:find("dark building interior", 1, true) or clause:find("dark covered floor", 1, true) then
             addClause("lighting", clause)
           elseif clause:find("masonry hole", 1, true) or clause:find("floating ", 1, true)
               or clause:find("overhanging ", 1, true) or clause:find("partial portal", 1, true)
               or clause:find("powered corner", 1, true) or clause:find("rail", 1, true) then
             addClause("masonry", clause)
           elseif clause:find("depressions deferred", 1, true) or clause:find("planned blocks remain", 1, true)
-              or clause:find("still pending", 1, true) or clause:find("deep yard pit", 1, true) then
+              or clause:find("still pending", 1, true) or clause:find("deep yard pit", 1, true)
+              or clause:find("unsafe door landing", 1, true) then
             local filledN = tonumber(clause:match("Verified (%d+) fills%. 0 pending, 0 dark"))
             if filledN and filledN > 0 then
               -- All fillable enclosed yard pits in this survey were filled; remaining deferred depression is protected/exterior.
