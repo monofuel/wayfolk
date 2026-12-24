@@ -655,6 +655,36 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert((cfgAC2.failedUntil.storage_full or 0) >= tick + 12000,
       "background storage-full mining failure must back off storage_full by 12000 ticks")
     end
+
+    do
+    -- (ad) #239: torch hang hint only for full solid blocks above (never slabs/stairs/fences/glass);
+    -- unsupported free-place lights suggest a nearby dry open cell that already supports a light.
+    local _, errSlabAD = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { T = "torch", S = "spruce_slab" }, layers = { "...", ".T.", ".S." } }, nil, nil, nil, nil)
+    assert(errSlabAD ~= nil and not errSlabAD:find("Or use lantern to hang", 1, true),
+      "torch under spruce_slab must not get a lantern hang hint: " .. tostring(errSlabAD))
+    assert(errSlabAD:find("replace it with '.'", 1, true),
+      "slab torch rejection must keep the replace hint: " .. tostring(errSlabAD))
+    local _, errPlanksAD = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { T = "torch", P = "spruce_planks" }, layers = { "...", ".T.", ".P." } }, nil, nil, nil, nil)
+    assert(errPlanksAD ~= nil and errPlanksAD:find("Or use lantern to hang", 1, true),
+      "torch under spruce_planks must get a lantern hang hint: " .. tostring(errPlanksAD))
+    assert(errPlanksAD:find("replace it with '.'", 1, true),
+      "planks torch rejection must keep the replace hint: " .. tostring(errPlanksAD))
+
+    local function mkAD(specials)
+      return { world_name = function(x, y, z)
+        local key = x .. "," .. y .. "," .. z
+        if specials[key] then return specials[key] end
+        return "air"
+      end }
+    end
+    local botAD = { count = function() return 16 end }
+    local blAD = mkAD({ ["-15,71,6"] = "spruce_sign", ["-14,71,6"] = "cobblestone" })
+    local okAD, errAD = _WF.goalVerify.validateFreePlaceBlock(-15, 72, 6, "lantern", -15, 72, 6, blAD, botAD, {})
+    assert(not okAD and errAD:find("Open supported cell nearby: (-14,72,6).", 1, true),
+      "unsupported lantern must suggest the supported nearby cell: " .. tostring(errAD))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

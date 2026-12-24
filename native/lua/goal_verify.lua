@@ -1125,9 +1125,9 @@ local function normalizeBuildDesign(raw)
             if not okSup then
               local belowLabel = below ~= "" and below or "air"
               local above = cellItem(ly + 1, rz, cx)
-              local ceilingHint = above ~= "" and " Or use lantern to hang from the block above." or ""
+              local ceilingHint = isTorchWallSupport(above) and " Or use lantern to hang from the solid block above." or ""
               local errText = string.format(
-                "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).%s",
+                "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).%s (or replace it with '.' if unneeded).",
                 item, ly, belowLabel, rz, cx, ceilingHint)
               -- #223: keep the first violation as the main error; list later ones compactly.
               if not firstLightErr then
@@ -1298,6 +1298,18 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
       return false, msg
     end
+    -- #239: suggest a nearby dry open cell that already supports a light.
+    local function findNearbyLightSupport(isLantern)
+      for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
+        local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
+        if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
+            and (isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz))
+              or (isLantern and isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz)))) then
+          return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
+        end
+      end
+      return ""
+    end
     if TORCH_ITEMS[item] then
       local below = blocksApi.world_name(tx, ty - 1, tz)
       local sides = { {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
@@ -1312,14 +1324,14 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
       if below ~= nil and allSidesObserved
           and not isTorchTopSupport(below) and not wallSupport then
-        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — below is %s with no adjacent solid wall; place torches on full blocks/fences/walls or against a solid wall.", item, tx, ty, tz, below)
+        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — below is %s with no adjacent solid wall; place torches on full blocks/fences/walls or against a solid wall.", item, tx, ty, tz, below) .. findNearbyLightSupport(false)
       end
     elseif LANTERN_ITEMS[item] then
       local below = blocksApi.world_name(tx, ty - 1, tz)
       local above = blocksApi.world_name(tx, ty + 1, tz)
       if below ~= nil and above ~= nil
           and not isTorchTopSupport(below) and not isLanternCeilingSupport(above) then
-        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — neither below (%s) nor above (%s) can support a lantern; place on a solid block or hanging beneath a ceiling.", item, tx, ty, tz, below, above)
+        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — neither below (%s) nor above (%s) can support a lantern; place on a solid block or hanging beneath a ceiling.", item, tx, ty, tz, below, above) .. findNearbyLightSupport(true)
       end
     end
   end
