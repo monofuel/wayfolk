@@ -856,7 +856,7 @@ block settlementBriefAndCreativeAgency:
       "hint must name the carried slot count: " .. tostring(hint195))
     assert(hint195:find("paper x324, bread x248", 1, true),
       "hint must rank top surplus items: " .. tostring(hint195))
-    assert(hint195:find("craft_item(name='chest')", 1, true),
+    assert(hint195:find("build_design a small storage annex", 1, true) and not hint195:find("craft_item(name='chest')", 1, true),
       "hint must give expansion advice: " .. tostring(hint195))
     assert(not hint195:find("iron_sword", 1, true),
       "hint must skip tools/weapons: " .. tostring(hint195))

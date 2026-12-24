@@ -480,6 +480,20 @@ local function blockedUnreachableTarget(cfg, x, y, z, nowTick)
       return string.format("Target (%d,%d,%d) recently failed placement (%s); pick a supported open coordinate.", bx, by, bz, tostring(entry.reason))
     end
   end
+  -- #231: an active unreachable site right next door also refuses the target, so
+  -- place_sign/build_design cannot bypass it at an adjacent coordinate.
+  if type(cfg.blockedBuildSites) == "table" then
+    for _, e in pairs(cfg.blockedBuildSites) do
+      if type(e) == "table" and (nowTick or 0) < (e.untilTick or 0) then
+        local rlow = tostring(e.reason or ""):lower()
+        if (rlow:find("unreachable", 1, true) or rlow:find("couldn't reach", 1, true))
+            and math.abs((e.y or 0) - by) <= 1
+            and math.max(math.abs((e.x or 0) - bx), math.abs((e.z or 0) - bz)) <= 2 then
+          return string.format("Target (%d,%d,%d) is right next to recently unreachable (%d,%d,%d); walk closer by a safe route or pick a different reachable coordinate.", bx, by, bz, e.x, e.y, e.z)
+        end
+      end
+    end
+  end
   return nil
 end
 
@@ -1176,6 +1190,11 @@ local REPLACEABLE_PLACE_CELLS = {
 
 local function isDryOpenCell(name) return name ~= nil and REPLACEABLE_PLACE_CELLS[name] == true and name ~= "water" end
 
+-- #231: cells that must never count as solid ground when scanning downward for support.
+local function isPlaceReplaceable(name)
+  return name ~= nil and (REPLACEABLE_PLACE_CELLS[name] == true or name == "lava")
+end
+
 local function isProtectedBlockName(name)
   if type(name) ~= "string" or name == "" then return false end
   local low = name:lower():gsub("^minecraft:", "")
@@ -1255,10 +1274,11 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       local foundGround = false
       for dy = 1, 8 do
         local gb = blocksApi.world_name(tx, ty - dy, tz)
-        if gb ~= nil and gb ~= "air" and gb ~= "cave_air" and gb ~= "water" and gb ~= "lava" then
+        -- #231: replaceable foliage (grass, fern, snow...) is not solid ground.
+        if gb ~= nil and not isPlaceReplaceable(gb) then
           foundGround = true
           local above = blocksApi.world_name(tx, ty - dy + 1, tz)
-          if above == "air" or above == "cave_air" then
+          if isDryOpenCell(above) then
             msg = msg .. string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).", gb, tx, ty - dy, tz, tx, ty - dy + 1, tz)
           end
           break
@@ -1574,7 +1594,8 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
           local gb = blocksApi.world_name(sx, sy - dy, sz)
           if gb ~= nil and isTorchTopSupport(gb) then
             local ga = blocksApi.world_name(sx, sy - dy + 1, sz)
-            if ga == "air" or ga == "cave_air" then
+            -- #231: dry open cells (grass, snow, ...) count as standable ground.
+            if isDryOpenCell(ga) then
               groundHint = string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).",
                 gb, sx, sy - dy, sz, sx, sy - dy + 1, sz)
               break
@@ -2100,7 +2121,7 @@ local function storageOverflowHint(cfg, nowTick, inventory)
     top[#top + 1] = string.format("%s x%d", ranked[i].name, ranked[i].count)
   end
   local topStr = table.concat(top, ", ")
-  return string.format("shared storage is full (%d slots carried%s): craft_item(name='chest') + place_block indoors, build_design a small storage annex with chests, or drop_item excess renewable clutter (paper/sugar_cane/wheat_seeds) to free slots",
+  return string.format("shared storage is full (%d slots carried%s): build_design a small storage annex with chests, craft_item carried surplus into useful blocks/tools, or drop_item excess renewable clutter (paper/sugar_cane/wheat_seeds) to free slots",
     #inventory, topStr ~= "" and ("; top surplus: " .. topStr) or "")
 end
 

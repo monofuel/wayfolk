@@ -473,6 +473,35 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
       isNight = true, safeAtLitBase = false, planks = 8, logs = 0, inventory = {}, stock = {} })
     assert(okV3 == false, "dusk/night sign offer must be refused away from the lit base even with planks")
     end
+
+    do
+    -- (w) #231: grass foliage is not solid ground; nearby unreachable sites refuse adjacent targets.
+    local blGrass = mkBlocks({ ["-2,65,-296"] = "grass", ["-2,64,-296"] = "grass_block" })
+    local botW = { count = function() return 16 end }
+    local okW1, errW1 = _WF.goalVerify.validateFreePlaceBlock(-2, 66, -296, "cobblestone", -2, 67, -296, blGrass, botW, {})
+    assert(not okW1 and errW1:find("Solid ground below is grass_block at (-2,64,-296); try (-2,65,-296).", 1, true),
+      "floating above grass must skip foliage and hint the solid ground below: " .. tostring(errW1))
+
+    local cfgW = { blockedBuildSites = {
+      ["1,73,-293"] = { x = 1, y = 73, z = -293, reason = "unreachable", untilTick = 5000 } } }
+    local msgW1 = _WF.goalVerify.blockedUnreachableTarget(cfgW, 3, 74, -291, tick)
+    assert(msgW1 ~= nil and msgW1:find("right next to recently unreachable (1,73,-293)", 1, true),
+      "adjacent unreachable site must refuse the nearby target: " .. tostring(msgW1))
+    local msgW2 = _WF.goalVerify.blockedUnreachableTarget(cfgW, 6, 74, -291, tick)
+    assert(msgW2 == nil, "site 5 blocks away must not refuse: " .. tostring(msgW2))
+    local cfgW2 = { blockedBuildSites = {
+      ["5,64,5"] = { x = 5, y = 64, z = 5, reason = "no valid support face", untilTick = 5000 } } }
+    local msgW3 = _WF.goalVerify.blockedUnreachableTarget(cfgW2, 6, 64, 5, tick)
+    assert(msgW3 == nil, "exact placement failures must not spread to neighboring cells: " .. tostring(msgW3))
+
+    local invW = {}
+    for i = 1, 30 do invW[i] = { item = "cobblestone", count = 1 } end
+    local hintW = _WF.goalVerify.storageOverflowHint({ failedUntil = { storage_full = tick + 1200 } }, tick, invW)
+    assert(hintW ~= nil and hintW:find("build_design a small storage annex", 1, true),
+      "storage hint must recommend a build_design storage annex: " .. tostring(hintW))
+    assert(not hintW:find("craft_item(name='chest')", 1, true),
+      "storage hint must not recommend rejected chest crafting: " .. tostring(hintW))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
