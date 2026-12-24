@@ -1702,7 +1702,7 @@ local function storageOverflowHint(cfg, nowTick, inventory)
 end
 
 -- #202: at dusk/night, refuse walk_to targets farther than 22 blocks from home
--- than the bot currently is; two failures within 600 ticks back off walk_to.
+-- than the bot currently is; two failures within 2400 ticks back off walk_to.
 local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
   if not duskOrNight or type(cfg) ~= "table" or type(cfg.home) ~= "table"
       or not cfg.home.x or not cfg.home.z then return nil end
@@ -1710,15 +1710,25 @@ local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
   local cdx, cdz = (meX or cfg.home.x) - cfg.home.x, (meZ or cfg.home.z) - cfg.home.z
   if (tdx * tdx + tdz * tdz) > 22 * 22 and (tdx * tdx + tdz * tdz) > (cdx * cdx + cdz * cdz) then
     local prevTick = tonumber(cfg.nightWalkFailTick) or -999999
-    cfg.nightWalkFails = ((tickNow - prevTick) <= 600) and ((tonumber(cfg.nightWalkFails) or 0) + 1) or 1
+    cfg.nightWalkFails = ((tickNow - prevTick) <= 2400) and ((tonumber(cfg.nightWalkFails) or 0) + 1) or 1
     cfg.nightWalkFailTick = tickNow
     if cfg.nightWalkFails >= 2 then
       cfg.failedUntil = cfg.failedUntil or {}
-      cfg.failedUntil.walk_to = math.max(cfg.failedUntil.walk_to or 0, tickNow + 600)
+      cfg.failedUntil.walk_to = math.max(cfg.failedUntil.walk_to or 0, tickNow + 1200)
     end
     return string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d); walk closer to home or rest.", cfg.home.x, cfg.home.y or 64, cfg.home.z)
   end
   return nil
+end
+
+-- #204: stockpile_resources is only worth offering when some stockpile is short.
+local function canOfferStockpile(opts)
+  opts = opts or {}
+  if not opts.hasMineSign then return false end
+  if (opts.iron or 0) < 32 or (opts.diamonds or 0) < 24 or (opts.coal or 0) < 24 or (opts.cobble or 0) < 64 then
+    return true
+  end
+  return (not opts.holdWood) and (not opts.woodOnCooldown) and (opts.logs or 0) < 24 and (opts.planks or 0) < 48
 end
 
 _WF.goalVerify = {
@@ -1757,6 +1767,7 @@ _WF.goalVerify = {
   canOfferBuildRoad = canOfferBuildRoad,
   validateIdleBuildRoad = validateIdleBuildRoad,
   nightWalkGuard = nightWalkGuard,
+  canOfferStockpile = canOfferStockpile,
   nextPostTaskActivityTick = nextPostTaskActivityTick,
   dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,
   dispatchChatDesignOrFree = dispatchChatDesignOrFree,

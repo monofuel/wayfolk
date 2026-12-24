@@ -895,19 +895,52 @@ block settlementBriefAndCreativeAgency:
     end
 
     do
-    -- #202: night walk_to guard refuses far targets and backs off after two quick failures.
+    -- #202/#204: night walk_to guard refuses far targets and backs off after two failures within 2400 ticks.
     local cfg202 = { home = { x = 0, y = 64, z = 0 } }
     local err1 = _WF.goalVerify.nightWalkGuard(0, 0, 30, 64, 0, cfg202, 1000, true)
     assert(err1 ~= nil and err1:find("Wait for dawn", 1, true),
       "first outward night walk must be refused: " .. tostring(err1))
     assert(not cfg202.failedUntil or not cfg202.failedUntil.walk_to,
       "first failure must not set failedUntil.walk_to")
-    local err2 = _WF.goalVerify.nightWalkGuard(0, 0, 30, 64, 0, cfg202, 1200, true)
+    local err2 = _WF.goalVerify.nightWalkGuard(0, 0, 30, 64, 0, cfg202, 1850, true)
     assert(err2 ~= nil, "second outward night walk must be refused")
-    assert(cfg202.failedUntil and cfg202.failedUntil.walk_to >= 1200 + 600,
-      "second failure within 600 ticks must back off walk_to")
-    assert(_WF.goalVerify.nightWalkGuard(0, 0, 5, 64, 0, cfg202, 1300, true) == nil,
+    assert(cfg202.failedUntil and cfg202.failedUntil.walk_to >= 1850 + 1200,
+      "second failure within an 850-tick gap must back off walk_to")
+    assert(_WF.goalVerify.nightWalkGuard(0, 0, 5, 64, 0, cfg202, 1900, true) == nil,
       "inward walk toward home must be allowed")
+    end
+
+    do
+    -- #204: canOfferStockpile gates stockpile_resources on real shortages.
+    assert(_WF.goalVerify.canOfferStockpile({ hasMineSign = true, iron = 40, diamonds = 30, coal = 30,
+      cobble = 80, logs = 30, planks = 60, holdWood = false, woodOnCooldown = true }) == false,
+      "full stockpiles with wood on cooldown must not offer stockpile_resources")
+    assert(_WF.goalVerify.canOfferStockpile({ hasMineSign = true, iron = 40, diamonds = 30, coal = 30,
+      cobble = 40, logs = 30, planks = 60 }) == true, "cobble below 64 must keep stockpile_resources offered")
+    end
+
+    do
+    -- #204: wood stockpile during harvest_trees cooldown records a no-trees lastFailure.
+    memory.set("basePlan", { mineSign = { x = 0, y = 64, z = 0 } })
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative", home = { x = 0, y = 71, z = 0 },
+      lastRun = {}, failedUntil = { harvest_trees = 999999 }, history = {} })
+    me.canSleepNow = false
+    worldDifficulty = "normal"
+    dispatchIdleChoice("stockpile_resources", { name = "wood" })
+    local lf204 = memory.get("idle").lastFailure or ""
+    assert(lf204:find("No reachable natural trees", 1, true), "no-trees lastFailure expected: " .. lf204)
+    end
+
+    do
+    -- #204: stone stockpile aliases to cobblestone mining.
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative", home = { x = 0, y = 71, z = 0 },
+      lastRun = {}, failedUntil = {}, history = {} })
+    local origMine204, stoneCalls204 = bot.mine_resource, {}
+    bot.mine_resource = function(res, count, ...) stoneCalls204[#stoneCalls204+1] = { res = res, count = count } end
+    dispatchIdleChoice("stockpile_resources", { name = "stone" })
+    bot.mine_resource = origMine204
+    assert(#stoneCalls204 == 1 and stoneCalls204[1].res == "cobblestone",
+      "stone stockpile must mine cobblestone, got " .. #stoneCalls204 .. " calls")
     end
 
     do

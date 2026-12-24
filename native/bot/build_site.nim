@@ -38,8 +38,12 @@ proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCe
       let occupied = existing.getOrDefault(p)
       let alreadyBuilt = (task.buildPlan.len > 0 or cell.dy == 0) and cell.matchesBuildCell(occupied)
       if not alreadyBuilt and not isReplaceable(occupied) and occupied notin ["vine", "glow_lichen"]:
+        let groundHint = if cell.dy == 0 and occupied in ["grass_block", "dirt", "coarse_dirt", "podzol",
+            "sand", "gravel", "stone", "snow_block", "clay"]:
+          &" Your origin y={task.origin.y} is inside the ground—try y={task.origin.y + 1} to build on top of terrain."
+        else: ""
         task.stopBuild(&"Existing {occupied} at {p.x},{p.y},{p.z} blocks the design. " &
-          &"The plan requests {cell.item} at that cell. For a patch, use '.' over existing blocks and place only in the gaps. " &
+          &"The plan requests {cell.item} at that cell.{groundHint} For a patch, use '.' over existing blocks and place only in the gaps. " &
           "For a new structure, survey a different clear plot or omit x/y/z for site selection.")
         break
     return

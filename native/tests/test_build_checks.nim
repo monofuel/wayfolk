@@ -827,6 +827,32 @@ block additiveBuildAllowsReplaceableFoliage:
   solid.planClearance(blocks, @[cell])
   doAssert solid.finished and not solid.ok and "Existing oak_planks" in solid.message
 
+block groundOriginHintInAdditiveClearance:
+  # #204: an additive build whose dy=0 cell hits ground terrain hints to build on top;
+  # non-ground blocks and dy>=1 cells keep the plain clearance message.
+  let origin: BlockPos = (5, 63, -34)
+  let cell = BlueprintCell(item: "cobblestone")
+  var t = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[cell]))
+  var gravel = initTable[BlockPos, string]()
+  gravel[origin] = "gravel"
+  t.planClearance(gravel, @[cell])
+  doAssert t.finished and not t.ok and "try y=64 to build on top of terrain" in t.message,
+    "msg=" & t.message
+  var planks = initTable[BlockPos, string]()
+  planks[origin] = "oak_planks"
+  var t2 = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[cell]))
+  t2.planClearance(planks, @[cell])
+  doAssert "inside the ground" notin t2.message, "msg=" & t2.message
+  var t3 = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1,
+      cells: @[BlueprintCell(dx: 0, dy: 1, dz: 0, item: "cobblestone")]))
+  var above = initTable[BlockPos, string]()
+  above[(5, 64, -34)] = "gravel"
+  t3.planClearance(above, t3.blueprint.cells)
+  doAssert "inside the ground" notin t3.message, "msg=" & t3.message
+
 block floatingLanternStopsBuild:
   # #194: a dy>=1 lantern with air above and below and no supporting plan cell must
   # clear the stale unfinished_build row (buildVerifyPasses = -1) and stop cleanly.
