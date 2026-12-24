@@ -459,7 +459,13 @@ proc stepToChest*(task: var BotTask, p: BlockPos, view: ActorView,
       task.nav.routeToFloor = true
     if not view.stepNav(task.nav,input,query): return false
     # Crossing the lid can put the center inside the aisle before the feet land.
-    return view.onGround and abs(view.y-a.y.float) <= task.nav.arrivalY
+    if view.onGround and abs(view.y - a.y.float) <= task.nav.arrivalY:
+      return true
+    # Standing off-ground at the aisle (slab/chest edge) must not livelock forever.
+    inc task.nav.stuckTicks
+    if task.nav.stuckTicks >= 60:
+      task.nav.failed = true
+    return false
   # Preserve standalone supply runs without a storage hall.
   view.stepNav(task.nav,input,query)
 

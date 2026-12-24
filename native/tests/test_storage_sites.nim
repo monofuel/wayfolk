@@ -331,6 +331,32 @@ block aisleLanding:
   doAssert request.get().kind == "path"
   doAssert parseJson(request.get().payload)["targetY"].getFloat() == 67.0
 
+block airborneAisleRetryBound:
+  # #209: standing off-ground at the aisle must not livelock; bound retries and fail nav.
+  let tools: BlockPos = (-16,67,-348)
+  var
+    task = BotTask(chests: @[ChestInfo(pos: tools, aisle: some((-16,67,-349)))])
+    actor = ActorView(x: -15.5, y: 67.1, z: -348.5, onGround: false)
+    input: ActorInput
+    request: Option[BotQueryReq]
+  for tick in 1..59:
+    doAssert not task.stepToChest(tools, actor, input, request)
+    doAssert not task.nav.failed
+  doAssert task.nav.stuckTicks == 59
+  doAssert not task.stepToChest(tools, actor, input, request)
+  doAssert task.nav.failed
+
+block upkeepTimeoutNamesStatus:
+  # #209: the upkeep timeout message names the phase it was stuck in.
+  var task = BotTask(status: "walking to the storage hall", deadlineTick: 10)
+  let worker = ActorView(x: 0.5, y: 65, z: 0.5, tick: 20)
+  var
+    input: ActorInput
+    query: Option[BotQueryReq]
+  task.stepUpkeep(worker, input, query, initTable[string,int32]())
+  doAssert task.finished and not task.ok
+  doAssert "(during: walking to the storage hall)" in task.message
+
 block blockedTrunk:
   let
     actor = ActorView(x: -45.5, y: 68, z: -274.5, onGround: true)

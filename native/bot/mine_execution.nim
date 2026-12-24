@@ -365,6 +365,16 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       task.minePhase = if task.candidateIdx < task.candidates.len: mnInspect else: mnScan
 
   of mnFindMineSign:
+    if task.mineSign.isSome:
+      let sp = task.mineSign.get()
+      if dist2(view.x, view.z, sp.x.float64 + 0.5, sp.z.float64 + 0.5) > 36.0:
+        if abs(task.nav.targetX - (sp.x.float64 + 0.5)) > 0.1 or abs(task.nav.targetZ - (sp.z.float64 + 0.5)) > 0.1:
+          task.nav = initNav(sp.x.float64 + 0.5, sp.y.float64, sp.z.float64 + 0.5, 16.0)
+          task.status = &"walking closer to remembered mine entrance ({sp.x}, {sp.y}, {sp.z})"
+        if not stepNav(view, task.nav, input, outQuery):
+          if task.nav.failed:
+            task.blockedMine("Couldn't reach the remembered mine entrance.")
+          return
     outQuery = some(BotQueryReq(kind: "findBlocks", payload: task.signPattern(), radius: 48))
 
   of mnReadMineSign:

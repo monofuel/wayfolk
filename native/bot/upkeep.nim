@@ -73,7 +73,7 @@ proc stepUpkeep*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     task.finished = true
     task.ok = false
-    task.message = "Upkeep timed out before I could verify the room."
+    task.message = if task.status.len > 0: &"Upkeep timed out before I could verify the room (during: {task.status})." else: "Upkeep timed out before I could verify the room."
     return
   if task.waitingQueryId != 0: return
   if view.headInWater:

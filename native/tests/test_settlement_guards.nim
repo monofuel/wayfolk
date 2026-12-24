@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  bot/[blueprints, coop_shell, forestry, mining, types]
+  bot/[blueprints, coop_shell, forestry, mining, nav, types]
 
 block roofedSignedMine:
   let
@@ -80,3 +80,33 @@ block foxProofCoopInAllOrientations:
     task.siteBlocks[(0,2,2)] = if task.entryDoor.dx == 0: "oak_door" else: "cobblestone"
     task.siteBlocks.del((2,3,2))
     doAssert "fox-proof coop roof" in task.coopShellIssue()
+
+block rememberedMineSignApproach:
+  # #209: walk toward a remembered mine entrance before scanning for signs.
+  let mark: BlockPos = (-38,69,10)
+  let farView = ActorView(x: 18.5, y: 69.0, z: 10.5, onGround: true)
+  var
+    task = BotTask(kind: tkMineResource, minePhase: mnFindMineSign, mineSign: some(mark),
+      deadlineTick: 100000)
+    input: ActorInput
+    query: Option[BotQueryReq]
+  task.stepMiningResource(farView, input, query, initTable[string,int32]())
+  doAssert query.isNone or query.get().kind != "findBlocks"
+  doAssert "walking closer to remembered mine entrance" in task.status
+  doAssert abs(task.nav.targetX + 37.5) < 0.1 and abs(task.nav.targetZ - 10.5) < 0.1
+  # A failed approach ends the mine run with the remembered-entrance message.
+  var failedTask = BotTask(kind: tkMineResource, minePhase: mnFindMineSign,
+    mineSign: some(mark), deadlineTick: 100000)
+  failedTask.nav = initNav(-37.5, 69.0, 10.5, 16.0)
+  failedTask.nav.failed = true
+  query = none(BotQueryReq)
+  failedTask.stepMiningResource(farView, input, query, initTable[string,int32]())
+  doAssert failedTask.finished and not failedTask.ok
+  doAssert failedTask.message == "Couldn't reach the remembered mine entrance."
+  # Within 36 blocks the sign scan is issued as before.
+  let nearView = ActorView(x: -30.5, y: 69.0, z: 10.5, onGround: true)
+  var closeTask = BotTask(kind: tkMineResource, minePhase: mnFindMineSign,
+    mineSign: some(mark), deadlineTick: 100000)
+  query = none(BotQueryReq)
+  closeTask.stepMiningResource(nearView, input, query, initTable[string,int32]())
+  doAssert query.isSome and query.get().kind == "findBlocks"
