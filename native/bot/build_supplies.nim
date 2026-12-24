@@ -4,6 +4,9 @@ import
   std/[json, strformat, strutils, tables],
   ./[blueprints, build_checks, nav, supply_stash, types]
 
+const BurnableLogs* = ["oak_log", "spruce_log", "birch_log", "dark_oak_log",
+  "acacia_log", "jungle_log", "mangrove_log", "cherry_log"]
+
 proc buildFittingCraft*(view: ActorView, item: string): BotQueryReq =
   ## Ask the survival adapter to craft a fence or table only if the output fits.
   var ingredients = newJObject()
@@ -41,7 +44,7 @@ proc buildSupplyReady*(task: var BotTask, view: ActorView, item: string, count: 
     if craft.item == "glass_pane": protected.add "glass"
     if craft.item == "hay_block": protected.add "wheat"
     if craft.item == "barrel": protected.add task.woodPrefix & "_slab"
-    if craft.item == "campfire": protected.add task.woodPrefix & "_log"
+    if craft.item == "campfire": protected.add BurnableLogs
     if craft.item.endsWith("_wall"):
       let base = if craft.item == "cobblestone_wall": "cobblestone"
         elif craft.item == "stone_brick_wall": "stone_bricks"
@@ -484,11 +487,29 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       let craftable = min(deficit, fuel)
       if craftable > 0:
         task.craftQueue.add ("campfire", craftable)
-        extraLogsNeeded += craftable * 3
         extraSticksNeeded += craftable * 3
         let useCoal = min(craftable, virtualHave.getOrDefault("coal"))
         virtualHave["coal"] = virtualHave.getOrDefault("coal") - useCoal
         virtualHave["charcoal"] = virtualHave.getOrDefault("charcoal") - (craftable - useCoal)
+        # Campfires burn any burnable log, so spend spare logs of every species
+        # before asking for more of the blueprint's own wood.
+        var needLogs = craftable * 3
+        let reservedOwn = freshNeeded.getOrDefault(logItem) + extraLogsNeeded
+        withdrawFromChests(logItem, reservedOwn + needLogs)
+        let ownTake = min(needLogs, max(0, virtualHave.getOrDefault(logItem) - reservedOwn))
+        if ownTake > 0:
+          extraLogsNeeded += ownTake
+          needLogs -= ownTake
+        for lg in BurnableLogs:
+          if needLogs <= 0: break
+          if lg == logItem: continue
+          let reserved = freshNeeded.getOrDefault(lg)
+          withdrawFromChests(lg, reserved + needLogs)
+          let take = min(needLogs, max(0, virtualHave.getOrDefault(lg) - reserved))
+          if take > 0:
+            virtualHave[lg] = virtualHave.getOrDefault(lg) - take
+            needLogs -= take
+        if needLogs > 0: extraLogsNeeded += needLogs
     elif item.endsWith("_trapdoor") and item.startsWith(task.woodPrefix & "_"):
       let batches = (deficit + 1) div 2
       task.craftQueue.add (item, batches)
@@ -559,7 +580,8 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
   if totalLogsNeeded > logsAvailable and not task.buildTriedWood and task.withdrawQueue.len == 0:
     task.buildTriedWood = true
     task.logsWanted = clamp(totalLogsNeeded - logsAvailable, 4, 64)
-    task.species = if isCustomBp or task.landingSupply.count > 0: logItem else: ""
+    let needsSpeciesWood = freshNeeded.getOrDefault(logItem) > 0 or freshNeeded.getOrDefault(planks) > 0
+    task.species = if (isCustomBp and needsSpeciesWood) or task.landingSupply.count > 0: logItem else: ""
     task.startLogs = view.countCarried(if task.species == "": "*_log" else: task.species)
     task.logsGained = 0
     task.forestScoutIdx = 0

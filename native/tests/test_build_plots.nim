@@ -237,7 +237,7 @@ block bsCheckSiteReachFallsBackToBackupCandidate:
   doAssert task.buildPhase == bsCheckSiteReach
   doAssert task.origin != firstOrigin
   var steps = 0
-  while not task.finished and steps < 5:
+  while not task.finished and steps < 10:
     inc steps
     task.handleBuildReply(view, "path", """{"ok":true,"reached":false,"nodes":[]}""")
   doAssert task.finished and not task.ok
@@ -274,3 +274,17 @@ block openAuthoredApproachAcceptsSlabRoadAndSideOffset:
   blocks[(0, 63, -2)] = "cobblestone_slab"
   let app = openAuthoredApproach(blocks, bp, (0, 64, 0), 0, {0})
   doAssert app.isSome and app.get().feet.x == 0
+
+block tryNextBuildSiteExpandsInnerRingBackups:
+  # #201: exhausted inner-ring backups on an ascii/additive build resume plot
+  # search at the same survey tile instead of failing the build.
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo", buildAdditive: true,
+    blueprint: Blueprint(width: 1, depth: 1, height: 1, cells: @[BlueprintCell(item: "oak_planks")]),
+    origin: (0, 64, 0), buildPhase: bsCheckSiteReach, siteTileIdx: 4)
+  task.candidates = @[(1, 64, 0), (2, 64, 0)]
+  task.candidateIdx = 2
+  doAssert tryNextBuildSite(task)
+  doAssert task.buildPhase == bsPickSite and task.siteTileIdx == 4
+  doAssert task.candidates.len == 0 and task.candidateIdx == 0
+  task.siteTileIdx = 16
+  doAssert not tryNextBuildSite(task)

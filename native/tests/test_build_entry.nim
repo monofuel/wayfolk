@@ -195,3 +195,33 @@ block planSuppliesCraftsCampfireFromCoalLogsAndSticks:
   doAssert hasCampfire and hasStick,
     "campfire must plan crafting with sticks: " & $task.craftQueue
   doAssert task.logsWanted >= 3, "campfire must reserve 3 logs, got: " & $task.logsWanted
+
+block campfireBurnsAnyChestLogInsteadOfGatheringSpeciesWood:
+  # #201: a stone+campfire custom build spends chest spruce_log for the campfire
+  # instead of falling into bsGatherWood hunting for oak_log.
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "campfire")]
+  var shelf = ChestInfo(pos: (2, 70, 3))
+  shelf.items["spruce_log"] = 5
+  task.chests.add shelf
+  let view = ActorView(inventory: @[InvItem(item: "coal", count: 1)])
+  task.planSupplies(view)
+  doAssert task.buildPhase == bsWalkChest,
+    "campfire must fetch chest logs, not gather: " & $task.buildPhase
+  var hasSpruce, hasCampfire = false
+  for w in task.withdrawQueue:
+    if w.item == "spruce_log": hasSpruce = true
+  for step in task.craftQueue:
+    if step.item == "campfire": hasCampfire = true
+  doAssert hasSpruce and hasCampfire,
+    "campfire must withdraw spruce_log and craft: " & $task.withdrawQueue
+
+block campfireGatherWoodAcceptsAnyTreeSpecies:
+  # #201: with zero logs anywhere, a stone+campfire build gathers any species.
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "campfire")]
+  let view = ActorView(inventory: @[InvItem(item: "coal", count: 1)])
+  task.planSupplies(view)
+  doAssert task.buildPhase == bsGatherWood
+  doAssert task.species == "",
+    "stone+campfire build must harvest any tree species, got: " & task.species

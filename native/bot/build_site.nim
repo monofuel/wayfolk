@@ -391,7 +391,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
     task.candidates.setLen(0)
     task.candidateIdx = 0
     for r in runners:
-      if task.candidates.len >= 3: break
+      if task.candidates.len >= 6: break
       if r.facing != bestFacing: continue
       let o = r.origin
       if dist2(o.x.float64, o.z.float64, bestOrigin.x.float64, bestOrigin.z.float64) < 6.0: continue
@@ -420,7 +420,16 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
 
 proc tryNextBuildSite*(task: var BotTask): bool =
   ## Fall back to the next spatially-distinct auto-picked candidate plot when bsCheckSiteReach fails (#193).
-  if task.candidateIdx >= task.candidates.len: return false
+  if task.candidateIdx >= task.candidates.len:
+    if task.siteTileIdx == 4 and (task.buildingKind.startsWith("ascii:") or task.buildAdditive):
+      task.siteBlocks.clear()
+      task.candidates.setLen(0)
+      task.candidateIdx = 0
+      task.roadConnector.setLen(0)
+      task.buildPhase = bsPickSite
+      task.status = &"expanding plot search for {task.blueprint.name}"
+      return true
+    return false
   task.origin = task.candidates[task.candidateIdx]
   inc task.candidateIdx
   task.siteBlocks.clear()

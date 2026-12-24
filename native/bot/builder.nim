@@ -587,7 +587,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     if task.craftQueue.len == 0:
       task.buildPhase = bsSurveySite
       return
-    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 14))
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 24))
 
   of bsWalkTable:
     if task.tablePos.isNone:
