@@ -382,6 +382,21 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(not okQ3 and errQ3:find("Open adjacent cell: (1,64,0).", 1, true),
       "occupied place must suggest dry replaceable neighbor: " .. tostring(errQ3))
     end
+
+    do
+    -- (r) #226: out-of-reach place/sign rejections name the exact allowed origin box.
+    local okR1, errR1 = _WF.goalVerify.validateFreePlaceBlock(-15, 69, -5, "cobblestone", -24, 70, -30, nil, nil, nil)
+    assert(not okR1 and errR1:find("Allowed X=-39..9, Y=59..79, Z=-29..19, or walk_to closer first.", 1, true),
+      "far place must name the allowed box: " .. tostring(errR1))
+    local okR2, errR2 = _WF.goalVerify.validateFreePlaceBlock(-15, 69, -30, "cobblestone", -15, 69, 30, nil, nil, nil)
+    assert(not okR2 and errR2:find("Did you mean (-15,69,-30)?", 1, true)
+      and not errR2:find("Allowed X=", 1, true),
+      "sign flip must keep the Did-you-mean hint without a box: " .. tostring(errR2))
+    local okR3, errR3 = _WF.goalVerify.validateIdlePlaceSign(-15, 69, -5,
+      { x = -15, y = 69, z = -25, name = "Trail" }, nil, { place_sign = function() return true end })
+    assert(not okR3 and errR3:find("Allowed X=-31..1, Z=-21..11, or walk_to closer first.", 1, true),
+      "far idle sign must name the 16-block box: " .. tostring(errR3))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

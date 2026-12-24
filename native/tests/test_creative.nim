@@ -861,6 +861,24 @@ block buildDesignRangeRejectionAddsBoundsHint:
   """, "bounds_check")
   doAssert err == "", "build_design bounds hint check failed: " & err
 
+block buildAsciiCollisionNamesClearOriginShifts:
+  # #226: a footprint colliding with a completed build names exact non-colliding origin shifts.
+  var L = newstate()
+  defer: L.close()
+  L.openlibs()
+  cur = Folk(name: "TestFolk", entityId: 1, slot: 0,
+    memory: %*{"basePlan": {"buildings": [
+      {"kind": "workshop", "x": -30, "y": 64, "z": -303, "w": 3, "d": 3}]}},
+    lastView: ActorView(x: -30.0, y: 64.0, z: -302.0))
+  registerBotApi(L)
+  let err = L.load("""
+    local ok, msg = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS", "SSS", "SSS" }, -31, 64, -303, true)
+    assert(ok == false, "colliding site must be rejected")
+    assert(msg:find("clear origin shifts: X<=", 1, true), msg)
+    assert(msg:find("Z<=", 1, true), msg)
+  """, "collision_check")
+  doAssert err == "", "build_design collision shift check failed: " & err
+
 block longNamesAllowedForSignAndProject:
   # #196: place_sign and start_project accept up to 120-char names; other actions keep 64.
   let offered = {"place_sign": "sign", "start_project": "project", "craft_item": "craft"}.toOrderedTable

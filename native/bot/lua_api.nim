@@ -229,7 +229,9 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
             $(x + blueprint.width - 1) & ", Z " & $z & ".." & $(z + blueprint.depth - 1) &
             " collides with a completed build at X " & $hull.minX & ".." & $hull.maxX &
             ", Z " & $hull.minZ & ".." & $hull.maxZ &
-            ". Choose a clear plot with one block of clearance, or omit coordinates.")
+            ". Choose a clear plot with one block of clearance, or omit coordinates." &
+            " (clear origin shifts: X<=" & $(hull.minX - blueprint.width - 1) & " or X>=" & $(hull.maxX + 2) &
+            ", Z<=" & $(hull.minZ - blueprint.depth - 1) & " or Z>=" & $(hull.maxZ + 2) & ").")
         for direction in blueprint.authoredEntrances():
           facing = direction
           break
