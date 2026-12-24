@@ -389,6 +389,40 @@ block verifiedStepCrossesCoarseCliffMask:
   task.stepGoto(view,input,query)
   doAssert input.forward == 0 and input.sneak
 
+block anyyPartialPathCrossesCliffMaskButStopsNearLava:
+  # #187: an anyY overland partial path (reached:false) with safe 1-block
+  # descending steps must cross a coarse cliff mask, yet still stop near lava.
+  var task: BotTask
+  var view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl 6)
+  task.startGoto(view, 8.5, -999.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":false,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":70,"z":0.5},{"x":2.5,"y":69,"z":0.5},{"x":8.5,"y":69,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath and task.nav.waypoints.len == 4
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert input.forward > 0 and not task.nav.failed
+  view.nearLava = true
+  input = neutralInput(0,0)
+  task.stepGoto(view,input,query)
+  doAssert input.forward == 0 and input.sneak
+
+block anyyPartialPathStopsWhenWaypointsEndAtDrop:
+  # #187: once an anyY partial path's waypoints run out at a drop, the guarded
+  # cliff check still stops the bot at the ledge instead of walking off.
+  var task: BotTask
+  let view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl 6)
+  task.startGoto(view, 8.5, -999.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":false,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":67,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath and task.nav.waypoints.len == 1
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert input.forward == 0 and input.sneak
+
 block truncatedExplicitYWalkProbesLateralDetour:
   # #183: an explicit-Y guarded walk truncated at a drop probes a lateral
   # detour instead of re-requesting the same straight-line path.

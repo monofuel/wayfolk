@@ -452,6 +452,23 @@ block settlementBriefAndCreativeAgency:
     assert(call186.a == true and call186.b == nil and call186.c == nil,
       "fallback must omit explicit x/y/z, got a=" .. tostring(call186.a) .. " b=" .. tostring(call186.b))
 
+    -- #187: build_road offers need a shovel or slabs when inventory is known.
+    local roadBot = { build_road = function() end }
+    assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
+      inventory = { { item = "cobblestone", count = 64 } }, stock = { cobblestone = 64 } }) == false,
+      "cobble without a shovel/slab must not offer build_road")
+    assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
+      inventory = { { item = "iron_shovel", count = 1 } } }) == true,
+      "an iron shovel in inventory must allow build_road")
+    assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
+      inventory = {}, stock = { stone_shovel = 1 } }) == true,
+      "a stone shovel in stock must allow build_road")
+    assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
+      inventory = { { item = "cobblestone_slab", count = 8 } } }) == true,
+      "cobblestone slabs must allow build_road")
+    assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64 }) == true,
+      "omitting inventory must stay backwards compatible")
+
     -- Softmax repeatedly shifted the same dock across water beside the workshop.
     idleTaskActive = true
     idleCurrentChoice = "build_design"

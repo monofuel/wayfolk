@@ -930,7 +930,7 @@ end
     idleLastActivityTick = tick - 5000
 
     -- Offers: wood stock -> place_sign; cobble stock in daytime -> build_road; sand -> smelt_item.
-    startIdleDecision({ oak_planks = 10, cobblestone = 20, coal = 60, stone = 140, sand = 8 })
+    startIdleDecision({ oak_planks = 10, cobblestone = 20, coal = 60, stone = 140, sand = 8, stone_shovel = 1 })
     assert(lastOffered and lastOffered.place_sign ~= nil, "place_sign must be offered with wood stock")
     assert(lastOffered and lastOffered.build_road ~= nil, "build_road must be offered in daytime with cobble stock")
     assert(lastOffered and lastOffered.smelt_item ~= nil, "smelt_item must be offered with sand stock")

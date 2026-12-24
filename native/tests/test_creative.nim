@@ -790,6 +790,26 @@ block readRoadWithoutShovelHintsCrafting:
   doAssert "Unpaved gap at " in task.message, task.message
   doAssert "no shovel carried; craft a stone or iron shovel" in task.message, task.message
 
+block buildRoadFailsFastOnUnpavedDirtWithoutShovel:
+  # #187: an unpaved dirt gap with no shovel must fail fast instead of silently
+  # skipping every dirt tile until the deadline.
+  var task = BotTask(kind: tkBuildRoad, roadPhase: rdInspectCol, deadlineTick: 100000,
+    roadCells: @[(-3, 67, -11)], roadIdx: 0, roadCenter: (-3, 67, -11))
+  var view = ActorView(x: -3.5, y: 67.0, z: -11.5, tick: 10, onGround: true)
+  task.handleRoadReply(view, "region", "-3,66,-11,grass_block;-3,67,-11,air;-3,65,-11,stone")
+  doAssert task.finished and not task.ok, task.message
+  doAssert "no shovel carried; craft a stone or iron shovel" in task.message, task.message
+
+block buildRoadAllowsCobbleOverWaterWithoutShovel:
+  # #187: water tiles still accept carried cobblestone without a shovel.
+  var task = BotTask(kind: tkBuildRoad, roadPhase: rdInspectCol, deadlineTick: 100000,
+    roadCells: @[(-3, 67, -11)], roadIdx: 0, roadCenter: (-3, 67, -11))
+  var view = ActorView(x: -3.5, y: 67.0, z: -11.5, tick: 10, onGround: true,
+    inventory: @[InvItem(item: "cobblestone", count: 64)])
+  task.handleRoadReply(view, "region", "-3,66,-11,water;-3,67,-11,air")
+  doAssert not task.finished, task.message
+  doAssert task.roadPhase == rdPlaceCobble and task.targetItem == "cobblestone", task.message
+
 block buildDesignRangeRejectionNamesSiteAndOmitHint:
   # #179: an out-of-range explicit build site must name the requested coords,
   # footprint size, bot position, and the omit-x/y/z hint instead of a bare warning.

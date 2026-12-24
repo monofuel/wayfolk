@@ -630,7 +630,8 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
   # or lava drop-off, without freezing at the top of normal 1-block-per-step staircases.
   let cliffAhead = (not view.inWater) and isCliffDirection(view, dx, dz)
   let belowRoute = nav.minimumRouteY.isSome and view.y < nav.minimumRouteY.get()
-  let verifiedStep = (not view.nearLava) and nav.completePath and
+  let verifiedStep = (not view.nearLava) and
+    (nav.completePath or (anyY and hypot(dx, dz) <= 1.8)) and
     nav.waypointIdx < nav.waypoints.len and
     view.y - ty <= 1.25 and
     (nav.minimumRouteY.isNone or ty >= nav.minimumRouteY.get())

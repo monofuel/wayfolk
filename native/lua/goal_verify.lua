@@ -1206,6 +1206,27 @@ local function canOfferBuildRoad(opts)
   if opts.isNight then return false end
   if opts.nonOverworld then return false end
   if type(opts.botApi) ~= "table" or type(opts.botApi.build_road) ~= "function" then return false end
+  -- #187: road paving needs a shovel or slabs; reject when inventory is known to lack them.
+  if type(opts.inventory) == "table" then
+    local hasPaving = false
+    for _, slot in ipairs(opts.inventory) do
+      local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+      if (item:sub(-7) == "_shovel" or item == "cobblestone_slab") and (slot.count or 0) > 0 then
+        hasPaving = true
+        break
+      end
+    end
+    if not hasPaving then
+      for k, v in pairs(opts.stock or {}) do
+        if type(k) == "string" and (k:sub(-7) == "_shovel" or k == "cobblestone_slab")
+            and (tonumber(v) or 0) > 0 then
+          hasPaving = true
+          break
+        end
+      end
+    end
+    if not hasPaving then return false end
+  end
   if ((opts.cobbleTotal or 0) + (opts.stoneBricksTotal or 0)) >= 12 then return true end
   return (opts.planks or 0) >= 16
 end

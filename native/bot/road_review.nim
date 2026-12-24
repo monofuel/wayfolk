@@ -10,6 +10,14 @@ proc roadBlocked*(task: var BotTask, reason: string) =
   task.ok = false
   task.message = &"Road incomplete after {task.roadPlaced} placements. {reason}"
 
+proc unpavedGapNoShovel*(task: var BotTask, view: ActorView, p: BlockPos, groundY: int): bool =
+  ## #187: fail fast on an unpaved dirt gap when no shovel is carried, instead of
+  ## silently skipping every dirt tile until the deadline.
+  if task.roadIsFarm: return false
+  if findCarriedShovel(view) >= 0: return false
+  task.roadBlocked(&"Unpaved gap at ({p.x}, {groundY}, {p.z}) — no shovel carried; craft a stone or iron shovel before building roads.")
+  true
+
 proc noteRoadNavFail*(task: var BotTask): bool =
   ## Count consecutive unreachable road cells; fail fast after six (#178).
   inc task.placeRetries

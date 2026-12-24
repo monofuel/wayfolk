@@ -1053,7 +1053,8 @@ local function startIdleDecision(stock)
           planks = planks, logs = logs, inventory = inventory, stock = idleLastStock }) then
         -- No wood/sign plaque stock, or unsafe night placement away from the lit base
       elseif name == "build_road" and not _WF.goalVerify.canOfferBuildRoad({
-          botApi = bot, cobbleTotal = cobbleTotal, stoneBricksTotal = stoneBricksTotal, planks = planks }) then
+          botApi = bot, cobbleTotal = cobbleTotal, stoneBricksTotal = stoneBricksTotal, planks = planks,
+          inventory = inventory, stock = idleLastStock }) then
         -- Not enough cobblestone/stone bricks/planks for a connecting road
       elseif name == "drop_item" and (type(bot.drop_item) ~= "function" or type(inventory) ~= "table" or #inventory == 0) then
       elseif name == "start_project" and (not nextLandmark(idleLastStock) or type(activeProj) == "table") then

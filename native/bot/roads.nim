@@ -535,8 +535,9 @@ proc handleRoadReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         task.targetPos = (p.x, groundY + 1, p.z)
         task.targetItem = "cobblestone_slab"
         task.roadPhase = rdPlaceCobble
-      elif findCarriedShovel(view) >= 0 and isGroundDirt(surf) and isAirOrPlant(above) and
+      elif isGroundDirt(surf) and isAirOrPlant(above) and
           colBlocks.getOrDefault(groundY - 1) != "":
+        if unpavedGapNoShovel(task, view, p, groundY): return
         task.roadPhase = rdFlattenPath
       else:
         advanceRoadCell(task, view)
