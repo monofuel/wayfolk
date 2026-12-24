@@ -533,6 +533,23 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert((cfgX.failedUntil.base_upkeep or 0) >= tick + 6000,
       "base_upkeep backoff must be at least 6000 ticks: " .. tostring(cfgX.failedUntil.base_upkeep))
     end
+
+    do
+    -- (y) #233: catalog descriptions carry the upfront build/craft/sign rules.
+    local descA = _WF.catalog.ACTIONS.build_design
+    local descI = _WF.catalog.IDLE_ACTIONS.build_design
+    for _, d in ipairs({ descA, descI }) do
+      assert(d:find("no water/lava/buckets", 1, true), "build_design must warn against fluids: " .. tostring(d))
+      assert(d:find(">=4 layers", 1, true), "build_design must state the roofed layer minimum: " .. tostring(d))
+      assert(d:find("never float them on the top layer", 1, true), "build_design must forbid top-layer lights: " .. tostring(d))
+    end
+    local craftY = _WF.catalog.IDLE_ACTIONS.craft_item
+    assert(craftY:find("Never craft chests/barrels directly", 1, true),
+      "idle craft_item must forbid direct chest/barrel crafting: " .. tostring(craftY))
+    local signY = _WF.catalog.IDLE_ACTIONS.place_sign
+    assert(signY:find("Must rest on solid ground", 1, true),
+      "idle place_sign must require solid ground: " .. tostring(signY))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
