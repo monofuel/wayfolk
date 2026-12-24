@@ -492,6 +492,17 @@ local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveId
     cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 600)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
     return true
+  elseif kind == "tkPlace" and msg:find("no valid support face", 1, true) then
+    -- #215: fence/lantern placed with no support face backs off place_block briefly.
+    local sx, sy, sz = msg:match("x=(-?%d+),%s*y=(-?%d+),%s*z=(-?%d+)")
+    if not sx then sx, sy, sz = msg:match("at (-?%d+), ?(-?%d+), ?(-?%d+)") end
+    if sx and sy and sz then
+      recordBlockedBuildSite(cfg, sx, sy, sz, "no valid support face", nil, nil)
+    end
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
+    if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+    return true
   end
   return false
 end
@@ -1913,7 +1924,11 @@ local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
       cfg.failedUntil = cfg.failedUntil or {}
       cfg.failedUntil.walk_to = math.max(cfg.failedUntil.walk_to or 0, tickNow + 1200)
     end
-    return string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d); walk closer to home or rest.", cfg.home.x, cfg.home.y or 64, cfg.home.z)
+    -- #215: keep the dawn prefix but add target distance and concrete safe home bounds.
+    local hx, hy, hz = math.floor(cfg.home.x), math.floor(cfg.home.y or 64), math.floor(cfg.home.z)
+    local dist = math.floor(math.sqrt(tdx * tdx + tdz * tdz) + 0.5)
+    return string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d) (target (%d,%d,%d) is %d blocks away; stay within X=%d..%d, Z=%d..%d or rest).",
+      hx, hy, hz, math.floor(tx), math.floor(ty or hy), math.floor(tz), dist, hx - 22, hx + 22, hz - 22, hz + 22)
   end
   return nil
 end
