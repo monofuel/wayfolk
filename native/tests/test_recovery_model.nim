@@ -56,6 +56,21 @@ block buildDesignRejectionsNameOffenders:
     doAssert "item 'stone block' is not an exact short item ID" in e.msg,
       "palette rejection must name the bad item: " & e.msg
 
+block redundantAirPaletteEntryIsDropped:
+  # #186: a redundant '.'=air palette entry must be filtered out before validation.
+  let offered = {"build_design": "Build a structure"}.toOrderedTable
+  let okDesign = validateIdleAction("build_design",
+    """{"name":"shelter","design":{"palette":[{"symbol":".","item":"air"},{"symbol":"S","item":"stone"}],"layers":[["S."]]}}""", offered, 0)
+  doAssert okDesign.choice == "build_design"
+  doAssert okDesign.arguments.design.get().palette.len == 1,
+    "redundant '.'=air entry must be dropped from decodedDesign.palette"
+  try:
+    discard validateIdleAction("build_design",
+      """{"name":"shelter","design":{"palette":[{"symbol":".","item":"cobblestone"},{"symbol":"S","item":"stone"}],"layers":[["S."]]}}""", offered, 0)
+    doAssert false, "'.'=cobblestone must still be rejected"
+  except ValueError as e:
+    doAssert "symbol '.' is not an uppercase letter" in e.msg, e.msg
+
 block idleBuildCoordsAndSeedDrops:
   let offered = {"build_road": "Road", "place_sign": "Sign", "build_farm": "Farm",
     "build_building": "Building", "drop_item": "Drop", "tend_crops": "Crops"}.toOrderedTable

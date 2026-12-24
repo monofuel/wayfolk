@@ -430,6 +430,28 @@ block settlementBriefAndCreativeAgency:
     })
     assert(okFresh ~= false, "fresh clear coordinates must still be accepted")
 
+    -- #186: repeated build_design at a blocked site must fall back to automatic plot selection.
+    -- Re-record the blocked site so this scenario starts from a fresh rejectCount (the
+    -- okRepeat dispatch above already consumed one rejection of this entry).
+    on_task_done("tkBuild", false, "I couldn't find a flat, clear spot nearby for the ascii:kiln_shed around -29,64,-338 without hitting buildings.")
+    local blockedSite186 = { name = "kiln_shed", x = -29, y = 64, z = -338,
+      design = { palette = { S = "cobblestone" }, layers = { "SSS" } } }
+    _captured.buildAsciiCalls = {}
+    idleTaskActive = true
+    idleCurrentChoice = "build_design"
+    assert(dispatchIdleChoice("build_design", blockedSite186) == false,
+      "first hit at blocked site (-29,64,-338) must be rejected")
+    local entry186 = memory.get("idle").blockedBuildSites["-29,64,-338"]
+    assert(entry186 and entry186.rejectCount == 1,
+      "first hit must increment rejectCount to 1, got: " .. tostring(entry186 and entry186.rejectCount))
+    assert(#_captured.buildAsciiCalls == 0, "first hit must not call build_ascii")
+    assert(dispatchIdleChoice("build_design", blockedSite186) ~= false,
+      "second hit must fall back to automatic plot selection instead of rejecting")
+    assert(#_captured.buildAsciiCalls == 1, "fallback must call build_ascii exactly once")
+    local call186 = _captured.buildAsciiCalls[1]
+    assert(call186.a == true and call186.b == nil and call186.c == nil,
+      "fallback must omit explicit x/y/z, got a=" .. tostring(call186.a) .. " b=" .. tostring(call186.b))
+
     -- Softmax repeatedly shifted the same dock across water beside the workshop.
     idleTaskActive = true
     idleCurrentChoice = "build_design"

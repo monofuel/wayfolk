@@ -177,12 +177,14 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if input.design.isNone or not strippedName.shortItemId:
       raise newException(ValueError, "supply a short lowercase design name, palette and layers")
     let design = input.design.get()
-    if design.palette.len notin 1..12 or design.layers.len notin 1..10:
+    let filteredPalette = design.palette.filterIt(not (
+      it.symbol == "." and it.item.strip().toLowerAscii() in ["air", "minecraft:air", "cave_air", ""]))
+    if filteredPalette.len notin 1..12 or design.layers.len notin 1..10:
       raise newException(ValueError,
         "a design needs 1 to 12 palette entries and 1 to 10 layers (got " &
-        $design.palette.len & " palette entries and " & $design.layers.len & " layers)")
+        $filteredPalette.len & " palette entries and " & $design.layers.len & " layers)")
     var seen: set[char]
-    for entry in design.palette:
+    for entry in filteredPalette:
       if entry.symbol.len != 1 or entry.symbol[0] notin {'A'..'Z'} or entry.symbol[0] in seen or not entry.item.shortItemId:
         var reason = ""
         if entry.symbol.len != 1:
@@ -215,7 +217,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if used == {}:
       raise newException(ValueError, "the design must place at least one block")
     decodedDesign = some(DesignSpec(
-      palette: design.palette.filterIt(it.symbol[0] in used), layers: encodedLayers))
+      palette: filteredPalette.filterIt(it.symbol[0] in used), layers: encodedLayers))
   elif input.design.isSome:
     raise newException(ValueError, "design is only supported for build_design")
   let coordinateCount = ord(input.x.isSome) + ord(input.y.isSome) + ord(input.z.isSome)

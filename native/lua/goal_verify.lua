@@ -1377,7 +1377,8 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       saveIdleCfg(cfg); logFn("idle: waiting for supplies for ascii:" .. design); return true, false
     end
     pruneBlockedBuildSites(cfg)
-    if args.x and args.y and args.z then
+    local useExplicit = (args.x and args.y and args.z) ~= nil
+    if useExplicit then
       local x, y, z = math.floor(args.x), math.floor(args.y), math.floor(args.z)
       local siteKey = string.format("%d,%d,%d", x, y, z)
       local blocked = cfg.blockedBuildSites[siteKey]
@@ -1392,23 +1393,34 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         end
       end
       if blocked and tickNow < blocked.untilTick then
-        cfg.lastFailure = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot or omit x/y/z for automatic plot selection.",
-          blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
-        saveIdleCfg(cfg); logFn("idle: rejected build_design at blocked site " .. siteKey); return true, false
+        blocked.rejectCount = (blocked.rejectCount or 0) + 1
+        if blocked.rejectCount >= 2 then
+          useExplicit = false
+          cfg.lastDesignSite = nil
+          saveIdleCfg(cfg)
+          logFn("idle: falling back to automatic plot selection after repeated blocked site " .. siteKey)
+        else
+          cfg.lastFailure = string.format("Build site (%d,%d,%d) is blocked/occupied (%s); pick a different surveyed clear plot or omit x/y/z for automatic plot selection.",
+            blocked.x, blocked.y, blocked.z, tostring(blocked.reason or "occupied"))
+          saveIdleCfg(cfg)
+          logFn("idle: rejected build_design at blocked site " .. siteKey)
+          return true, false
+        end
+      else
+        cfg.lastDesignSite = { x = x, y = y, z = z }
+        saveIdleCfg(cfg)
       end
-      cfg.lastDesignSite = { x = x, y = y, z = z }
-      saveIdleCfg(cfg)
     else
       cfg.lastDesignSite = nil
     end
     local ok, reason
-    if args.x and args.y and args.z then
+    if useExplicit then
       ok, reason = botApi.build_ascii(args.name, designObj.palette, designObj.layers, args.x, args.y, args.z, true)
     else
       ok, reason = botApi.build_ascii(args.name, designObj.palette, designObj.layers, true)
     end
     if not ok then
-      if args.x and args.y and args.z and isSiteBlockReason(reason) then
+      if useExplicit and isSiteBlockReason(reason) then
         recordBlockedBuildSite(cfg, args.x, args.y, args.z, reason, nil, saveIdleCfg)
       end
       cfg.lastFailure = reason; saveIdleCfg(cfg); return true, false
