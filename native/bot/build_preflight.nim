@@ -201,6 +201,18 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     if p notin task.clearCells: task.clearCells.add p
   if task.buildPlan.len == 0: task.buildLanding = entrance.columns
   task.landingSupply = default(typeof(task.landingSupply))
+  if task.buildAdditive and task.buildPlan.len == 0:
+    var remaining: seq[BlueprintCell]
+    for cell in planned.cells:
+      let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
+      if not (cell.dy == 0 and cell.matchesBuildCell(existing.getOrDefault(p))):
+        remaining.add cell
+    if remaining.len < planned.cells.len:
+      if remaining.len == 0:
+        task.stopBuild("Every cell in this design already matches existing blocks here; pick an open plot or omit x/y/z.")
+        return
+      task.buildPlan = planned.cells
+      planned.cells = remaining
   task.blueprint = move(planned)
   task.placeIdx = 0
   task.placedCount = 0

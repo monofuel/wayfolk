@@ -862,12 +862,15 @@ local function normalizeBuildDesign(raw)
                 item, ly, belowLabel, rz, cx, ceilingHint)
             end
           elseif LANTERN_ITEMS[item] then
-            local okSup = isTorchTopSupport(cellItem(ly - 1, rz, cx))
-              or isLanternCeilingSupport(cellItem(ly + 1, rz, cx))
+            local belowItem = cellItem(ly - 1, rz, cx)
+            local aboveItem = cellItem(ly + 1, rz, cx)
+            local okSup = isTorchTopSupport(belowItem) or isLanternCeilingSupport(aboveItem)
             if not okSup then
+              local belowLbl = belowItem ~= "" and belowItem or "air"
+              local aboveLbl = aboveItem ~= "" and aboveItem or "air"
               return nil, string.format(
-                "rejected: build_design puts %s on layer %d in midair (row %d, col %d) with no solid block directly below or above; place lanterns on top of a solid block or hanging beneath a ceiling block.",
-                item, ly, rz, cx)
+                "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d.",
+                item, ly, rz, cx, ly - 1, belowLbl, ly + 1, aboveLbl, ly - 1, rz, cx, ly + 1, rz, cx)
             end
           end
         end

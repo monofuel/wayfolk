@@ -1,7 +1,7 @@
 ## Verify repair scope, exact threshold traversal and failed postconditions.
 import
   std/[json, options, strformat, strutils, tables],
-  bot/[blueprints, build_checks, build_site, build_supplies, builder, nav, restoration, types]
+  bot/[blueprints, build_checks, build_preflight, build_site, build_supplies, builder, nav, restoration, types]
 
 block remodelFittingsRequireCraftReceipt:
   let view = ActorView(inventory: @[InvItem(item: "oak_planks", count: 26),
@@ -802,3 +802,36 @@ block floatingLanternStopsBuild:
   doAssert t.finished and not t.ok
   doAssert t.buildVerifyPasses == -1
   doAssert "Cannot place floating lantern at 0,65,0" in t.message
+
+block additiveBuildReusesMatchingFloorCells:
+  # #197: an additive design whose dy=0 cells already match existing blocks keeps them
+  # in buildPlan (placement skips them) while the blueprint carries only the new cells.
+  const origin: BlockPos = (0, 64, 0)
+  let survey = "0,64,0,cobblestone;0,63,0,stone"
+  let view = ActorView(inventory: @[InvItem(item: "oak_fence", count: 1)])
+  var task = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    buildingKind: "custom",
+    blueprint: Blueprint(width: 1, height: 2, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 0, dz: 0, item: "cobblestone"),
+      BlueprintCell(dx: 0, dy: 1, dz: 0, item: "oak_fence")]))
+  task.prepareBuildSite(view, "region", survey)
+  doAssert not task.finished, task.message
+  doAssert task.buildPlan.len == 2
+  doAssert task.blueprint.cells.len == 1
+  doAssert task.blueprint.cells[0].item == "oak_fence" and task.blueprint.cells[0].dy == 1
+  # A dy=0 mismatch against a solid existing block still aborts the build.
+  var mismatch = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    buildingKind: "custom",
+    blueprint: Blueprint(width: 1, height: 2, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 0, dz: 0, item: "oak_planks"),
+      BlueprintCell(dx: 0, dy: 1, dz: 0, item: "oak_fence")]))
+  mismatch.prepareBuildSite(view, "region", survey)
+  doAssert mismatch.finished and not mismatch.ok and "Existing cobblestone" in mismatch.message
+  # An all-matching single-cell design has nothing left to place.
+  var allMatch = BotTask(kind: tkBuild, buildAdditive: true, origin: origin,
+    buildingKind: "custom",
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 0, dz: 0, item: "cobblestone")]))
+  allMatch.prepareBuildSite(view, "region", survey)
+  doAssert allMatch.finished and not allMatch.ok and
+    "already matches existing blocks" in allMatch.message

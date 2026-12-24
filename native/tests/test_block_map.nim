@@ -799,6 +799,20 @@ block settlementBriefAndCreativeAgency:
     end
 
     do
+    -- #197: midair lantern rejection names below/above layer contents and exact support cells.
+    local err197 = select(2, _WF.goalVerify.normalizeBuildDesign(
+      { palette = { L = "lantern" },
+        layers = { ".../...", ".../.L.", ".../..." } }, nil, nil, nil, nil))
+    assert(err197 ~= nil, "midair lantern must be rejected")
+    assert(err197:find("layer 1=air, layer 3=air", 1, true),
+      "rejection must name below/above layer contents: " .. tostring(err197))
+    assert(err197:find("at layer 1 row 2 col 2", 1, true),
+      "rejection must give the below support cell: " .. tostring(err197))
+    assert(err197:find("at layer 3 row 2 col 2", 1, true),
+      "rejection must give the above support cell: " .. tostring(err197))
+    end
+
+    do
     -- #194: side-wall-only lantern is rejected; hanging and floor lanterns are accepted.
     local blocksWall194 = { world_name = function(x, y, z)
       if x == -1 then return "stone_bricks" end

@@ -987,7 +987,7 @@ local function startIdleDecision(stock)
     place_sign = 1800,
     build_road = 1200
   }
-  local hasBoatSupply = (bot.count("*_boat") > 0) or (planks >= 5) or (logs >= 2)
+  local hasBoatSupply = (bot.count("*_boat") > 0)
   if not hasBoatSupply and type(idleLastStock) == "table" then
     for k, v in pairs(idleLastStock) do
       if type(k) == "string" and k:sub(-5) == "_boat" and (tonumber(v) or 0) > 0 then

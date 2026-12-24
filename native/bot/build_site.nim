@@ -36,7 +36,7 @@ proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCe
     for cell in planCells:
       let p: BlockPos = (task.origin.x + cell.dx, task.origin.y + cell.dy, task.origin.z + cell.dz)
       let occupied = existing.getOrDefault(p)
-      let alreadyBuilt = task.buildPlan.len > 0 and cell.matchesBuildCell(occupied)
+      let alreadyBuilt = (task.buildPlan.len > 0 or cell.dy == 0) and cell.matchesBuildCell(occupied)
       if not alreadyBuilt and not isReplaceable(occupied) and occupied notin ["vine", "glow_lichen"]:
         task.stopBuild(&"Existing {occupied} at {p.x},{p.y},{p.z} blocks the design. " &
           &"The plan requests {cell.item} at that cell. For a patch, use '.' over existing blocks and place only in the gaps. " &

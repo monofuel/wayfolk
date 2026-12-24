@@ -572,8 +572,8 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     memory.set("village", { x = 24, z = -12 })
     tick = 5000
     idleDecisionKey = nil
-    startIdleDecision({ oak_planks = 12, emerald = 4 })
-    assert(_lastOffered and _lastOffered.sail_boat ~= nil, "sail_boat must be offered in safe daytime with water + planks")
+    startIdleDecision({ oak_planks = 12, emerald = 4, oak_boat = 1 })
+    assert(_lastOffered and _lastOffered.sail_boat ~= nil, "sail_boat must be offered in safe daytime with water + a boat")
     assert(_lastOffered and _lastOffered.trade_villager ~= nil, "trade_villager must be offered in safe daytime near village with emeralds")
 
     -- Nighttime Easy mode must hold BOTH sail_boat and trade_villager even at safe lit base!

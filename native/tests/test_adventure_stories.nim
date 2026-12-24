@@ -308,7 +308,7 @@ block luaAdventureLoggingAndPreDuskSafety:
     idleDecisionKey = nil
     tick = 5000
     on_query("survival", { difficulty = "easy", timeOfDay = 4000, dayCount = 1, canSleepNow = false, isSleeping = false })
-    startIdleDecision({ oak_planks = 12, emerald = 4 })
+    startIdleDecision({ oak_planks = 12, emerald = 4, oak_boat = 1 })
     assert(_lastOffered and _lastOffered.sail_boat ~= nil and _lastOffered.trade_villager ~= nil,
       "midday safe base must offer sail_boat and trade_villager")
 
