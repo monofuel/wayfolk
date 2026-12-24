@@ -944,6 +944,23 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
       return false, msg
     end
+    if TORCH_ITEMS[item] then
+      local below = blocksApi.world_name(tx, ty - 1, tz)
+      local sides = { {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
+      local allSidesObserved, wallSupport = true, false
+      for _, d in ipairs(sides) do
+        local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
+        if nb == nil then
+          allSidesObserved = false
+        elseif isTorchWallSupport(nb) then
+          wallSupport = true
+        end
+      end
+      if below ~= nil and allSidesObserved
+          and not isTorchTopSupport(below) and not wallSupport then
+        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — below is %s with no adjacent solid wall; place torches on full blocks/fences/walls or against a solid wall.", item, tx, ty, tz, below)
+      end
+    end
   end
   return true, item, tx, ty, tz
 end

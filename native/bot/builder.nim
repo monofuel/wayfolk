@@ -479,7 +479,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
         else:
           let feet = approach.get().feet
           outQuery = some(BotQueryReq(kind: "path",
-            payload: $(%*{"x": feet.x.float + 0.5, "targetY": feet.y, "z": feet.z.float + 0.5, "radius": 0.65})))
+            payload: $(%*{"x": feet.x.float + 0.5, "targetY": feet.y, "z": feet.z.float + 0.5, "radius": 1.5})))
       return
     let
       ec = entranceCenter(task.blueprint, task.buildFacing)

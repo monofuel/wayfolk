@@ -55,3 +55,13 @@ block unreachableLedge:
     q = none(BotQueryReq)
     action.stepTask(ledge,input,q,initTable[string,int32]())
     doAssert action.finished and "dead end" in action.message and q.isNone
+
+block placementErrorSurfacing:
+  var t = BotTask(kind: tkPlace, targetPos: (-30, 64, -348), targetItem: "torch")
+  handlePlacementReply(t, ActorView(), "interact", """{"ok":false,"error":"unsupported placement"}""")
+  doAssert t.finished and not t.ok
+  doAssert t.message == "Could not place torch at -30, 64, -348: unsupported placement."
+  var clean = BotTask(kind: tkPlace, targetPos: (-30, 64, -348), targetItem: "torch")
+  handlePlacementReply(clean, ActorView(), "interact", """{"ok":false}""")
+  doAssert clean.finished and not clean.ok
+  doAssert clean.message == "Could not place torch at -30, 64, -348."

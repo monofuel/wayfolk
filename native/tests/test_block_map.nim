@@ -722,6 +722,50 @@ block settlementBriefAndCreativeAgency:
     assert(fbRepaired == "tidy_base",
       "post-repair re-audit must return tidy_base immediately, got: " .. tostring(fbRepaired))
     memory.set("base_defects", nil)
+
+    -- #192: torch over an oak_slab with air sides is rejected (slab is not top support).
+    local blocksSlab192 = { world_name = function(x, y, z)
+      if y == 63 then return "oak_slab" end
+      return "air"
+    end }
+    local okSlab192, errSlab192 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksSlab192, nil, nil)
+    assert(not okSlab192, "torch over oak_slab with air sides must be rejected")
+    assert(errSlab192:find("below is oak_slab", 1, true),
+      "slab rejection must name the block: " .. tostring(errSlab192))
+    assert(errSlab192:find("no adjacent solid wall", 1, true),
+      "slab rejection must mention wall support: " .. tostring(errSlab192))
+
+    -- #192: torch under a ceiling with air below and air sides is rejected.
+    local blocksCeil192 = { world_name = function(x, y, z)
+      if y == 65 then return "stone_bricks" end
+      return "air"
+    end }
+    local okCeil192, errCeil192 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksCeil192, nil, nil)
+    assert(not okCeil192, "torch under ceiling with air below must be rejected")
+    assert(errCeil192:find("below is air", 1, true),
+      "ceiling rejection must name air below: " .. tostring(errCeil192))
+    assert(errCeil192:find("no adjacent solid wall", 1, true),
+      "ceiling rejection must mention wall support: " .. tostring(errCeil192))
+
+    -- #192: torch over cobblestone with air sides is accepted.
+    local blocksCobble192 = { world_name = function(x, y, z)
+      if y == 63 then return "cobblestone" end
+      return "air"
+    end }
+    local okCobble192 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksCobble192, nil, nil)
+    assert(okCobble192 == true, "torch over cobblestone must be accepted")
+
+    -- #192: torch over air with a stone_bricks horizontal side is accepted.
+    local blocksSide192 = { world_name = function(x, y, z)
+      if x == -1 then return "stone_bricks" end
+      return "air"
+    end }
+    local okSide192 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksSide192, nil, nil)
+    assert(okSide192 == true, "torch against a stone_bricks wall must be accepted")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

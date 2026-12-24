@@ -89,10 +89,19 @@ proc handlePlacementReply*(task: var BotTask, view: ActorView, kind, reply: stri
   elif kind == "path":
     applyPathReply(task.nav, reply, view.tick)
   elif kind == "interact":
-    task.ok = (try: parseJson(reply){"ok"}.getBool() except CatchableError: false)
+    let doc = try: parseJson(reply) except CatchableError: newJObject()
+    task.ok = doc{"ok"}.getBool()
     task.finished = true
-    task.message = (if task.ok: "Placed " else: "Could not place ") & task.targetItem &
-      &" at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
+    if task.ok:
+      task.message = "Placed " & task.targetItem &
+        &" at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
+    else:
+      let err = doc{"error"}.getStr()
+      if err.len > 0:
+        task.message = &"Could not place {task.targetItem} at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}: {err}."
+      else:
+        task.message = "Could not place " & task.targetItem &
+          &" at {task.targetPos.x}, {task.targetPos.y}, {task.targetPos.z}."
 
 proc stepBlockApproach*(task: var BotTask, view: ActorView, reach: float64,
     input: var ActorInput, outQuery: var Option[BotQueryReq]): bool =
