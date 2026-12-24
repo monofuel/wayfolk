@@ -452,7 +452,7 @@ block settlementBriefAndCreativeAgency:
     assert(call186.a == true and call186.b == nil and call186.c == nil,
       "fallback must omit explicit x/y/z, got a=" .. tostring(call186.a) .. " b=" .. tostring(call186.b))
 
-    -- #187: build_road offers need a shovel or slabs when inventory is known.
+    -- #202: build_road offers need a CARRIED shovel when inventory is known.
     local roadBot = { build_road = function() end }
     assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
       inventory = { { item = "cobblestone", count = 64 } }, stock = { cobblestone = 64 } }) == false,
@@ -461,11 +461,11 @@ block settlementBriefAndCreativeAgency:
       inventory = { { item = "iron_shovel", count = 1 } } }) == true,
       "an iron shovel in inventory must allow build_road")
     assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
-      inventory = {}, stock = { stone_shovel = 1 } }) == true,
-      "a stone shovel in stock must allow build_road")
+      inventory = {}, stock = { stone_shovel = 1 } }) == false,
+      "a chest-only shovel must not offer build_road (#202)")
     assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64,
-      inventory = { { item = "cobblestone_slab", count = 8 } } }) == true,
-      "cobblestone slabs must allow build_road")
+      inventory = { { item = "cobblestone_slab", count = 8 } } }) == false,
+      "cobblestone slabs without a carried shovel must not offer build_road (#202)")
     assert(_WF.goalVerify.canOfferBuildRoad({ botApi = roadBot, cobbleTotal = 64 }) == true,
       "omitting inventory must stay backwards compatible")
 
@@ -891,6 +891,30 @@ block settlementBriefAndCreativeAgency:
       "second hit must increment rejectCount to 2, got: " .. tostring(entry196 and entry196.rejectCount))
     assert(entry196.untilTick >= 1000 + 9600,
       "repeated blocked site must extend untilTick to at least tick+9600: " .. tostring(entry196.untilTick))
+    end
+
+    do
+    -- #202: night walk_to guard refuses far targets and backs off after two quick failures.
+    local cfg202 = { home = { x = 0, y = 64, z = 0 } }
+    local err1 = _WF.goalVerify.nightWalkGuard(0, 0, 30, 64, 0, cfg202, 1000, true)
+    assert(err1 ~= nil and err1:find("Wait for dawn", 1, true),
+      "first outward night walk must be refused: " .. tostring(err1))
+    assert(not cfg202.failedUntil or not cfg202.failedUntil.walk_to,
+      "first failure must not set failedUntil.walk_to")
+    local err2 = _WF.goalVerify.nightWalkGuard(0, 0, 30, 64, 0, cfg202, 1200, true)
+    assert(err2 ~= nil, "second outward night walk must be refused")
+    assert(cfg202.failedUntil and cfg202.failedUntil.walk_to >= 1200 + 600,
+      "second failure within 600 ticks must back off walk_to")
+    assert(_WF.goalVerify.nightWalkGuard(0, 0, 5, 64, 0, cfg202, 1300, true) == nil,
+      "inward walk toward home must be allowed")
+    end
+
+    do
+    -- #202: a sign-flipped Z target gets an explicit "Did you mean" suggestion.
+    local ok202, msg202 = _WF.goalVerify.planWalkHop(-29, 65, -345, -15, 65, 330, 16, 4, nil)
+    assert(not ok202, "far sign-flipped target must be rejected")
+    assert(msg202:find("Did you mean (-15,65,-330)?", 1, true),
+      "hint must suggest the sign-corrected target: " .. tostring(msg202))
     end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)

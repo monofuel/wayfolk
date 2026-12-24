@@ -930,6 +930,8 @@ end
     idleLastActivityTick = tick - 5000
 
     -- Offers: wood stock -> place_sign; cobble stock in daytime -> build_road; sand -> smelt_item.
+    -- #202: build_road needs a CARRIED shovel, so carry one alongside the stock.
+    inventory = { { item = "stone_shovel", count = 1 } }
     startIdleDecision({ oak_planks = 10, cobblestone = 20, coal = 60, stone = 140, sand = 8, stone_shovel = 1 })
     assert(lastOffered and lastOffered.place_sign ~= nil, "place_sign must be offered with wood stock")
     assert(lastOffered and lastOffered.build_road ~= nil, "build_road must be offered in daytime with cobble stock")

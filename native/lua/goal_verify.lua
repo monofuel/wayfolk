@@ -600,9 +600,12 @@ end
 
 local function coordSignHint(mx, my, mz, tx, ty, tz, maxReach)
   local hint = string.format(" You are at (%d,%d,%d).", mx, my, mz)
-  if (math.abs(tx - mx) > maxReach and math.abs(tx + mx) <= maxReach)
-      or (math.abs(tz - mz) > maxReach and math.abs(tz + mz) <= maxReach) then
-    hint = hint .. string.format(" Check +/- sign on X/Z (your X=%d, Z=%d).", mx, mz)
+  local flipX = math.abs(tx - mx) > maxReach and math.abs(tx + mx) <= maxReach
+  local flipZ = math.abs(tz - mz) > maxReach and math.abs(tz + mz) <= maxReach
+  if flipX or flipZ then
+    local sx = flipX and -tx or tx
+    local sz = flipZ and -tz or tz
+    hint = hint .. string.format(" Check +/- sign on X/Z (your X=%d, Z=%d). Did you mean (%d,%d,%d)?", mx, mz, sx, ty, sz)
   end
   return hint
 end
@@ -1277,26 +1280,18 @@ local function canOfferBuildRoad(opts)
   if opts.isNight then return false end
   if opts.nonOverworld then return false end
   if type(opts.botApi) ~= "table" or type(opts.botApi.build_road) ~= "function" then return false end
-  -- #187: road paving needs a shovel or slabs; reject when inventory is known to lack them.
+  -- #202: road_review.nim aborts on unpaved tiles without a CARRIED shovel,
+  -- so require one; chest stock and slabs no longer count as paving.
   if type(opts.inventory) == "table" then
-    local hasPaving = false
+    local hasShovel = false
     for _, slot in ipairs(opts.inventory) do
       local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
-      if (item:sub(-7) == "_shovel" or item == "cobblestone_slab") and (slot.count or 0) > 0 then
-        hasPaving = true
+      if item:sub(-7) == "_shovel" and (slot.count or 0) > 0 then
+        hasShovel = true
         break
       end
     end
-    if not hasPaving then
-      for k, v in pairs(opts.stock or {}) do
-        if type(k) == "string" and (k:sub(-7) == "_shovel" or k == "cobblestone_slab")
-            and (tonumber(v) or 0) > 0 then
-          hasPaving = true
-          break
-        end
-      end
-    end
-    if not hasPaving then return false end
+    if not hasShovel then return false end
   end
   if ((opts.cobbleTotal or 0) + (opts.stoneBricksTotal or 0)) >= 12 then return true end
   return (opts.planks or 0) >= 16
@@ -1706,6 +1701,26 @@ local function storageOverflowHint(cfg, nowTick, inventory)
     #inventory, topStr ~= "" and ("; top surplus: " .. topStr) or "")
 end
 
+-- #202: at dusk/night, refuse walk_to targets farther than 22 blocks from home
+-- than the bot currently is; two failures within 600 ticks back off walk_to.
+local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
+  if not duskOrNight or type(cfg) ~= "table" or type(cfg.home) ~= "table"
+      or not cfg.home.x or not cfg.home.z then return nil end
+  local tdx, tdz = tx - cfg.home.x, tz - cfg.home.z
+  local cdx, cdz = (meX or cfg.home.x) - cfg.home.x, (meZ or cfg.home.z) - cfg.home.z
+  if (tdx * tdx + tdz * tdz) > 22 * 22 and (tdx * tdx + tdz * tdz) > (cdx * cdx + cdz * cdz) then
+    local prevTick = tonumber(cfg.nightWalkFailTick) or -999999
+    cfg.nightWalkFails = ((tickNow - prevTick) <= 600) and ((tonumber(cfg.nightWalkFails) or 0) + 1) or 1
+    cfg.nightWalkFailTick = tickNow
+    if cfg.nightWalkFails >= 2 then
+      cfg.failedUntil = cfg.failedUntil or {}
+      cfg.failedUntil.walk_to = math.max(cfg.failedUntil.walk_to or 0, tickNow + 600)
+    end
+    return string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d); walk closer to home or rest.", cfg.home.x, cfg.home.y or 64, cfg.home.z)
+  end
+  return nil
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -1741,6 +1756,7 @@ _WF.goalVerify = {
   storageOverflowHint = storageOverflowHint,
   canOfferBuildRoad = canOfferBuildRoad,
   validateIdleBuildRoad = validateIdleBuildRoad,
+  nightWalkGuard = nightWalkGuard,
   nextPostTaskActivityTick = nextPostTaskActivityTick,
   dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,
   dispatchChatDesignOrFree = dispatchChatDesignOrFree,

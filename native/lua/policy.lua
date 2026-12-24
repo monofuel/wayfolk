@@ -520,15 +520,12 @@ local function dispatchIdleChoice(choice, args, tableScan)
     end
   elseif choice == "walk_to" and args.x and args.y and args.z then
     local duskOrNight = isDuskOrStormWindow() or (me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful")
-    if duskOrNight and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
-      local tdx, tdz = args.x - cfg.home.x, args.z - cfg.home.z
-      local cdx, cdz = (me.x or cfg.home.x) - cfg.home.x, (me.z or cfg.home.z) - cfg.home.z
-      if (tdx * tdx + tdz * tdz) > 22 * 22 and (tdx * tdx + tdz * tdz) > (cdx * cdx + cdz * cdz) then
-        cfg.lastFailure = string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d); walk closer to home or rest.", cfg.home.x, cfg.home.y or 64, cfg.home.z)
-        saveIdleCfg(cfg)
-        log("idle: " .. cfg.lastFailure)
-        return false
-      end
+    local nightErr = _WF.goalVerify.nightWalkGuard(me.x, me.z, args.x, args.y, args.z, cfg, tick, duskOrNight)
+    if nightErr then
+      cfg.lastFailure = nightErr
+      saveIdleCfg(cfg)
+      log("idle: " .. cfg.lastFailure)
+      return false
     end
     local safeDayExplore = (not me.nonOverworld) and (not me.canSleepNow) and (not isDuskOrStormWindow()) and (not isUnderground(cfg.home)) and (not nearbyThreat()) and ((me.health or 20) >= 16)
     local homewardWalk = false
@@ -951,7 +948,7 @@ local function startIdleDecision(stock)
   if home and home.x and home.y and home.z then
     context = context .. string.format(" Settlement home is (%d,%d,%d).", math.floor(home.x), math.floor(home.y), math.floor(home.z))
     if not nearHome then context = context .. " Work toward home before starting construction or resource trips." end
-    if isDusk then context = context .. " Dusk is approaching: stay within 22 blocks of settlement home until morning." end
+    if isDusk or (me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful") then context = context .. " Night/dusk: stay within 22 blocks of home until dawn." end
   end
   local key = "agent:idle:" .. tostring(tick)
   -- Only offer currently feasible idle actions (never offer fishing without a rod/string or recently failed chores).
