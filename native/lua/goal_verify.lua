@@ -942,8 +942,13 @@ local function normalizeBuildDesign(raw)
             if not okSup then
               local belowLbl = belowItem ~= "" and belowItem or "air"
               local aboveLbl = aboveItem ~= "" and aboveItem or "air"
+              if ly == #grid then
+                return nil, string.format(
+                  "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, top layer — no ceiling above); put a solid block directly below at layer %d row %d col %d, move it under a roof block on a lower layer, or replace it with '.'.",
+                  item, ly, rz, cx, ly - 1, belowLbl, ly - 1, rz, cx)
+              end
               return nil, string.format(
-                "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d.",
+                "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d. (or replace it with '.' if unneeded).",
                 item, ly, rz, cx, ly - 1, belowLbl, ly + 1, aboveLbl, ly - 1, rz, cx, ly + 1, rz, cx)
             end
           end
@@ -1820,6 +1825,100 @@ local function canOfferSmelt(opts)
   return needsItem or needsCharcoal or needsStone
 end
 
+-- #208: auto-stash only on true inventory overflow, never while storage_full is active.
+local function shouldAutoStashOverflow(cfg, nowTick, inventory)
+  if type(cfg) ~= "table" or type(inventory) ~= "table" or #inventory < 34 then return false end
+  if type(cfg.failedUntil) == "table" and (cfg.failedUntil.storage_full or 0) > (nowTick or 0) then return false end
+  local upkeepBlocked = (type(cfg.failedUntil) == "table" and cfg.failedUntil.base_upkeep) or 0
+  local upkeepLast = type(cfg.lastRun) == "table" and cfg.lastRun.base_upkeep or nil
+  return (nowTick or 0) >= upkeepBlocked and (upkeepLast == nil or (nowTick or 0) - upkeepLast >= 1200)
+end
+
+-- #208: stockpile_resources dispatch extracted from policy.lua so the idle offer path stays thin.
+local function dispatchIdleStockpile(args, cfg, botApi, tickNow, stock, holdWood, saveIdleCfg, dispatchIdleChoice)
+  local want = tostring(args.name or ""):lower():gsub("%s+", "_")
+  local cobbleTotal = botApi.count("cobblestone") + (stock.cobblestone or 0)
+  local diamonds = botApi.count("diamond") + (stock.diamond or 0)
+  local rawIron = botApi.count("raw_iron") + (stock.raw_iron or 0)
+  local ironIngots = botApi.count("iron_ingot") + (stock.iron_ingot or 0)
+  local coalTotal = botApi.count("coal") + (stock.coal or 0) + botApi.count("charcoal") + (stock.charcoal or 0)
+  local logs, planks = totalLogsAndPlanks(stock)
+  local hasIronPick = (botApi.count("iron_pickaxe") + botApi.count("diamond_pickaxe") + botApi.count("netherite_pickaxe")
+    + (stock.iron_pickaxe or 0) + (stock.diamond_pickaxe or 0) + (stock.netherite_pickaxe or 0)) > 0
+  local canMineDiamond = hasIronPick or ironIngots >= 3
+  if want == "diamond" or want == "diamonds" then
+    if canMineDiamond then
+      botApi.mine_resource("diamond", 6)
+    elseif rawIron >= 3 then
+      botApi.smelt("iron_ingot", math.min(16, rawIron))
+    else
+      botApi.mine_resource("iron", 12)
+    end
+    return true, false
+  elseif want == "iron" then
+    if rawIron >= 6 then
+      botApi.smelt("iron_ingot", math.min(16, rawIron))
+    else
+      botApi.mine_resource("iron", 12)
+    end
+    return true, false
+  elseif want == "coal" or want == "charcoal" then
+    botApi.mine_resource("coal", 16)
+    return true, false
+  elseif want == "cobblestone" or want == "stone" then
+    botApi.mine_resource("cobblestone", math.max(8, math.min(32, tonumber(args.count) or 16)), true)
+    return true, false
+  elseif want == "wood" or want == "logs" then
+    if holdWood then
+      cfg.lastFailure = "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, or upkeep task."
+      saveIdleCfg(cfg)
+      return false, false
+    elseif tickNow < (cfg.failedUntil.harvest_trees or 0) then
+      cfg.lastFailure = "No reachable natural trees found recently; walk toward woods or pick an ore/cobblestone/build task."
+      saveIdleCfg(cfg)
+      return false, false
+    elseif logs >= 24 or planks >= 48 then
+      cfg.lastFailure = string.format("Wood stockpile already stocked (logs=%d, planks=%d); pick iron, diamond, coal, cobblestone, or a build task.", logs, planks)
+      saveIdleCfg(cfg)
+      return false, false
+    else
+      return dispatchIdleChoice("harvest_trees", {count=6}), true
+    end
+  elseif rawIron >= 6 and ironIngots < 32 then
+    botApi.smelt("iron_ingot", math.min(16, rawIron))
+    return true, false
+  elseif canMineDiamond and (ironIngots + rawIron) >= 10 and diamonds < 16 then
+    -- Don't hoard 48 iron forever before ever touching diamonds: once we have an iron pickaxe (or ingots
+    -- to craft one) and solid iron reserves, push straight into the Diamond Age!
+    botApi.mine_resource("diamond", 6)
+    return true, false
+  elseif (ironIngots + rawIron) < 32 then
+    botApi.mine_resource("iron", 12)
+    return true, false
+  elseif diamonds < 24 then
+    if canMineDiamond then
+      botApi.mine_resource("diamond", 6)
+    elseif rawIron >= 3 then
+      botApi.smelt("iron_ingot", math.min(16, rawIron))
+    else
+      botApi.mine_resource("iron", 12)
+    end
+    return true, false
+  elseif coalTotal < 24 then
+    botApi.mine_resource("coal", 16)
+    return true, false
+  elseif logs < 24 and planks < 48 and tickNow >= (cfg.failedUntil.harvest_trees or 0) and not holdWood then
+    return dispatchIdleChoice("harvest_trees", {count=6}), true
+  elseif cobbleTotal < 64 then
+    botApi.mine_resource("cobblestone", 16, true)
+    return true, false
+  else
+    cfg.lastFailure = "Ore, coal, wood, and cobblestone stockpiles are already full; pick a building, crafting, or exploration task."
+    saveIdleCfg(cfg)
+    return false, false
+  end
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -1858,6 +1957,8 @@ _WF.goalVerify = {
   nightWalkGuard = nightWalkGuard,
   canOfferStockpile = canOfferStockpile,
   canOfferSmelt = canOfferSmelt,
+  shouldAutoStashOverflow = shouldAutoStashOverflow,
+  dispatchIdleStockpile = dispatchIdleStockpile,
   pruneIdleMemory = pruneIdleMemory,
   pruneRejectedSites = pruneRejectedSites,
   nextPostTaskActivityTick = nextPostTaskActivityTick,

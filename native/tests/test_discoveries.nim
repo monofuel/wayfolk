@@ -810,6 +810,22 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     assert(not okWalk207 and not (msgWalk207:find("Did you mean", 1, true)),
       "near-miss walk target must not suggest a sign flip: " .. tostring(msgWalk207))
     end
+
+    do
+    -- #208: overflow auto-stash respects storage_full; top-layer lantern hint avoids layer N+1.
+    local inv208 = {}
+    for i = 1, 35 do inv208[i] = {} end
+    assert(_WF.goalVerify.shouldAutoStashOverflow({ failedUntil = { storage_full = 2000 }, lastRun = {} }, 1000, inv208) == false,
+      "active storage_full backoff must suppress overflow auto-stash")
+    assert(_WF.goalVerify.shouldAutoStashOverflow({ failedUntil = {}, lastRun = {} }, 1000, inv208) == true,
+      "ready upkeep with no storage_full must allow overflow auto-stash")
+    local lanternErr208 = select(2, _WF.goalVerify.normalizeBuildDesign(
+      { palette = { C = "cobblestone", L = "lantern" }, layers = { "CCC", "...", ".L." } }, nil, nil, nil, nil))
+    assert(lanternErr208 ~= nil and lanternErr208:find("top layer", 1, true),
+      "top-layer midair lantern must say top layer: " .. tostring(lanternErr208))
+    assert(not lanternErr208:find("layer 4", 1, true),
+      "top-layer hint must never mention a nonexistent layer 4: " .. tostring(lanternErr208))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

@@ -558,89 +558,11 @@ local function dispatchIdleChoice(choice, args, tableScan)
     bot.build_farm(fx, fy, fz, true)
     started = true
   elseif choice == "stockpile_resources" and (memory.get("basePlan") or {}).mineSign then
-    local stock = idleLastStock or {}
-    local want = tostring(args.name or ""):lower():gsub("%s+", "_")
     local holdWood = isDuskOrStormWindow() or (me.canSleepNow and not me.nonOverworld and worldDifficulty ~= "peaceful")
-    local cobbleTotal = bot.count("cobblestone") + (stock.cobblestone or 0)
-    local diamonds = bot.count("diamond") + (stock.diamond or 0)
-    local rawIron = bot.count("raw_iron") + (stock.raw_iron or 0)
-    local ironIngots = bot.count("iron_ingot") + (stock.iron_ingot or 0)
-    local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
-    local logs, planks = totalLogsAndPlanks(stock)
-    local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")
-      + (stock.iron_pickaxe or 0) + (stock.diamond_pickaxe or 0) + (stock.netherite_pickaxe or 0)) > 0
-    local canMineDiamond = hasIronPick or ironIngots >= 3
-    if want == "diamond" or want == "diamonds" then
-      if canMineDiamond then
-        bot.mine_resource("diamond", 6)
-      elseif rawIron >= 3 then
-        bot.smelt("iron_ingot", math.min(16, rawIron))
-      else
-        bot.mine_resource("iron", 12)
-      end
-      started = true
-    elseif want == "iron" then
-      if rawIron >= 6 then
-        bot.smelt("iron_ingot", math.min(16, rawIron))
-      else
-        bot.mine_resource("iron", 12)
-      end
-      started = true
-    elseif want == "coal" or want == "charcoal" then
-      bot.mine_resource("coal", 16)
-      started = true
-    elseif want == "cobblestone" or want == "stone" then
-      bot.mine_resource("cobblestone", math.max(8, math.min(32, tonumber(args.count) or 16)), true)
-      started = true
-    elseif want == "wood" or want == "logs" then
-      if holdWood then
-        cfg.lastFailure = "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, or upkeep task."
-        saveIdleCfg(cfg)
-        return false
-      elseif tick < (cfg.failedUntil.harvest_trees or 0) then
-        cfg.lastFailure = "No reachable natural trees found recently; walk toward woods or pick an ore/cobblestone/build task."
-        saveIdleCfg(cfg)
-        return false
-      elseif logs >= 24 or planks >= 48 then
-        cfg.lastFailure = string.format("Wood stockpile already stocked (logs=%d, planks=%d); pick iron, diamond, coal, cobblestone, or a build task.", logs, planks)
-        saveIdleCfg(cfg)
-        return false
-      else
-        return dispatchIdleChoice("harvest_trees", {count=6})
-      end
-    elseif rawIron >= 6 and ironIngots < 32 then
-      bot.smelt("iron_ingot", math.min(16, rawIron))
-      started = true
-    elseif canMineDiamond and (ironIngots + rawIron) >= 10 and diamonds < 16 then
-      -- Don't hoard 48 iron forever before ever touching diamonds: once we have an iron pickaxe (or ingots
-      -- to craft one) and solid iron reserves, push straight into the Diamond Age!
-      bot.mine_resource("diamond", 6)
-      started = true
-    elseif (ironIngots + rawIron) < 32 then
-      bot.mine_resource("iron", 12)
-      started = true
-    elseif diamonds < 24 then
-      if canMineDiamond then
-        bot.mine_resource("diamond", 6)
-      elseif rawIron >= 3 then
-        bot.smelt("iron_ingot", math.min(16, rawIron))
-      else
-        bot.mine_resource("iron", 12)
-      end
-      started = true
-    elseif coalTotal < 24 then
-      bot.mine_resource("coal", 16)
-      started = true
-    elseif logs < 24 and planks < 48 and tick >= (cfg.failedUntil.harvest_trees or 0) and not holdWood then
-      return dispatchIdleChoice("harvest_trees", {count=6})
-    elseif cobbleTotal < 64 then
-      bot.mine_resource("cobblestone", 16, true)
-      started = true
-    else
-      cfg.lastFailure = "Ore, coal, wood, and cobblestone stockpiles are already full; pick a building, crafting, or exploration task."
-      saveIdleCfg(cfg)
-      return false
-    end
+    local okStock, delegated = _WF.goalVerify.dispatchIdleStockpile(args, cfg, bot, tick, idleLastStock or {}, holdWood, saveIdleCfg, dispatchIdleChoice)
+    if delegated then return okStock end
+    if not okStock then return false end
+    started = true
   elseif choice == "start_project" or choice == "advance_project" then
     local proj = memory.get("passion_project")
     if choice == "start_project" or type(proj) ~= "table" then
@@ -1127,10 +1049,7 @@ local function startIdleDecision(stock)
   end
   -- Thin Reflex Lua: only auto-stash on true inventory overflow (>= 34 slots so drops aren't lost).
   -- Optional dirt restock and gear upgrades are passed to the LLM as hints instead of hijacking its turn.
-  local upkeepBlocked = cfg.failedUntil["base_upkeep"] or 0
-  local upkeepLast = cfg.lastRun["base_upkeep"]
-  local inventoryOverflow = (type(inventory) == "table" and #inventory >= 34)
-  if inventoryOverflow and tick >= upkeepBlocked and (upkeepLast == nil or tick - upkeepLast >= 1200) then
+  if _WF.goalVerify.shouldAutoStashOverflow(cfg, tick, inventory) then
     if type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local hdx = cfg.home.x - (me.x or cfg.home.x)
       local hdz = cfg.home.z - (me.z or cfg.home.z)
