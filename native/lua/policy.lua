@@ -2386,7 +2386,13 @@ function on_task_done(kind, ok, message)
       cfg.lastWork = finishedChoice .. (unchanged and " changed nothing" or not ok and " failed" or " returned successfully")
       -- This crafting result contains only item IDs and counts, never player context.
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
-        cfg.lastWork = message:sub(1, 240)
+        -- #222: missing-materials craft failures back off craft_item briefly.
+        cfg.failedUntil.craft_item = math.max(cfg.failedUntil.craft_item or 0, tick + 400)
+        if message:find("_ingot", 1, true) then
+          cfg.lastWork = (message .. " Use smelt_item to smelt ingots first or gather missing stock."):sub(1, 240)
+        else
+          cfg.lastWork = message:sub(1, 240)
+        end
       end
       if not ok and (kind == "tkPlace" or kind == "tkPlaceSign" or kind == "tkMine") then
         _WF.goalVerify.recordUnreachablePlaceFailure(cfg, kind, message, tick, saveIdleCfg)
@@ -2412,7 +2418,7 @@ function on_task_done(kind, ok, message)
           cfg.failedUntil.stockpile_resources = tick + 3600
         elseif result:find("Returned without", 1, true) then
           cfg.failedUntil.stockpile_resources = tick + 2400
-        elseif result:find("mine entrance is unreachable", 1, true) or result:find("reach the remembered mine entrance", 1, true) or result:find("mine marker is no longer visible", 1, true) then
+        elseif result:find("mine entrance is unreachable", 1, true) or result:find("reach the remembered mine entrance", 1, true) or result:find("mine marker is no longer visible", 1, true) or result:find("No surveyed dry walk back", 1, true) then
           cfg.failedUntil.stockpile_resources = tick + 1200
         elseif result:find("craft torches before mining", 1, true) then
           -- #221: mining refused for lack of torches backs off stockpile briefly.

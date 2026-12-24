@@ -449,6 +449,12 @@ local function blockedBuildSitesHint(cfg)
       elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true)
           or rlow:find("no clear ground for sign", 1, true) then
         reason = " — no valid support"
+      elseif rlow:find("keep rail clear", 1, true) or rlow:find("clear at", 1, true) then
+        -- #222: rail/path clearance refusals tag their own reason.
+        reason = " — rail/path clearance"
+      elseif rlow:find("blocks the design", 1, true) then
+        -- #222: an existing block inside the footprint tags its own reason.
+        reason = " — existing block in footprint"
       end
     end
     coords[#coords + 1] = string.format("(%d,%d,%d)%s", entry.x, entry.y, entry.z, reason)

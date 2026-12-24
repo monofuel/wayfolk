@@ -282,6 +282,36 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     on_task_done("tkMineResource", false, "Check base chests for torches or craft torches before mining.")
     assert((getIdleCfg().failedUntil.stockpile_resources or 0) >= tickBeforeM + 600,
       "torch-less mining refusal must back off stockpile_resources")
+
+    -- (n) #222: rail/path clearance and existing-block tags; dry walk back and ingot craft backoffs.
+    local cfgN = { blockedBuildSites = {
+      ["-5,71,1"] = { x = -5, y = 71, z = 1, untilTick = tick + 4800, reason = "Keep rail clear at -5,71,1." },
+      ["-30,64,-340"] = { x = -30, y = 64, z = -340, untilTick = tick + 4800,
+        reason = "Existing cobblestone at -30,64,-340 blocks the design." } } }
+    local hintN = _WF.goalVerify.blockedBuildSitesHint(cfgN)
+    assert(hintN:find("— rail/path clearance", 1, true),
+      "rail clearance site must tag — rail/path clearance: " .. tostring(hintN))
+    assert(hintN:find("— existing block in footprint", 1, true),
+      "existing-block site must tag — existing block in footprint: " .. tostring(hintN))
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = true
+    idleCurrentChoice = "stockpile_resources"
+    local tickBeforeN = tick
+    on_task_done("tkMineResource", false, "No surveyed dry walk back to the base. No new shaft was dug.")
+    assert((getIdleCfg().failedUntil.stockpile_resources or 0) >= tickBeforeN + 1200,
+      "dry walk back failure must back off stockpile_resources by 1200 ticks")
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = true
+    idleCurrentChoice = "craft_item"
+    on_task_done("tkCraft", false, "Missing materials to craft copper_block: 63 copper_ingot.")
+    local cfgCraft = getIdleCfg()
+    assert((cfgCraft.failedUntil.craft_item or 0) >= tick + 400,
+      "missing-materials craft failure must back off craft_item by 400 ticks")
+    assert(cfgCraft.lastWork:find("Missing materials to craft copper_block", 1, true)
+      and cfgCraft.lastWork:find("Use smelt_item", 1, true),
+      "ingot craft failure must keep the prefix and hint smelt_item: " .. tostring(cfgCraft.lastWork))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
