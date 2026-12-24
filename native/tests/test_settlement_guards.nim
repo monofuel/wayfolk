@@ -217,6 +217,8 @@ block buildDesignNotOfferedHintAndMalformedJson:
   except ValueError as e:
     doAssert "walk_to" notin e.msg, "must not suggest walk_to when absent: " & e.msg
     doAssert "from the offered list above" in e.msg, e.msg
+    doAssert "NOT available this turn" in e.msg, e.msg
+    doAssert "do NOT call build_design" in e.msg, e.msg
   let withWalk = {"walk_to": "Walk", "place_block": "Place"}.toOrderedTable
   try:
     discard validateAction("""{"action":"build_design"}""", withWalk, 0)
@@ -229,6 +231,24 @@ block buildDesignNotOfferedHintAndMalformedJson:
     doAssert false, "malformed build_design JSON must be rejected"
   except ValueError as e:
     doAssert "Malformed JSON in build_design arguments" in e.msg, e.msg
+
+block lanternBlocksCenterWalkHeadroom:
+  # #240: a lantern hanging in the center walk column of a roofed 5x5 gazebo must
+  # steer the author to move it or raise the roof, not the generic height guidance.
+  let gazebo = parseAsciiBlueprint("gazebo", {'O': "spruce_planks", 'L': "lantern"}.toTable,
+    @["OOOOO\nOOOOO\nOOOOO\nOOOOO\nOOOOO",
+      "OOOOO\nO...O\nO...O\nO...O\nOOOOO",
+      "OOOOO\nO...O\nO.L.O\nO...O\nOOOOO",
+      "OOOOO\nOOOOO\nOOOOO\nOOOOO\nOOOOO"])
+  doAssert gazebo.ok, gazebo.err
+  var err = ""
+  try:
+    discard gazebo.bp.authoredEntrances()
+    doAssert false, "a roofed gazebo with a center lantern must be rejected"
+  except ValueError as e:
+    err = e.msg
+  doAssert "blocks 2-block walking headroom" in err, err
+  doAssert "layer 4/dy=3" in err, err
 
 block slabCollisionNamesShiftBounds:
   # #236: a build footprint colliding with a protected road/path/slab/stair/rail/farmland

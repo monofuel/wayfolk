@@ -910,6 +910,9 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
       if bp.height <= 3:
         # #228: on a height-3 roofed blueprint dy=2 IS the roof, so clearing dy=1..2 is impossible.
         reason &= "A roofed design needs at least 4 layers (floor at layer 1/dy=0, 2 blocks of open headroom at layers 2-3/dy=1..2, roof at layer 4+/dy=3+); raise the roof to layer 4+ or omit the roof."
+      elif c1 in ["lantern", "soul_lantern"] or c2 in ["lantern", "soul_lantern"]:
+        # #240: a lantern hanging in the center walk column blocks the 2-block headroom.
+        reason &= "A lantern at dy=1..2 blocks 2-block walking headroom—move the lantern off the center walk tile (e.g. onto an outer post/corner) or raise the roof to >=5 layers and hang it at layer 4/dy=3."
       elif bp.width <= 3 and bp.depth <= 3:
         reason &= "On a 3x3 roofed footprint, leave center dy=1..2 open (or use 5x5 for a center well/pedestal)."
       elif bp.width <= 3 or bp.depth <= 3:

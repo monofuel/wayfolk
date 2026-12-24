@@ -179,7 +179,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     var hint = ""
     if input.action == "build_design":
       let suggestion = if "walk_to" in offered: "like walk_to" else: "from the offered list above"
-      hint = " Call the separate build_design tool instead when available (if not listed, build_design is on cooldown—pick an offered action " & suggestion & " first)."
+      hint = " build_design is NOT available this turn (on cooldown or gated)—do NOT call build_design; pick an offered action " & suggestion & " instead."
     raise newException(ValueError,
       "the selected game action was not offered (" & input.action &
       "); choose one of: " & names.join(", ") & hint)

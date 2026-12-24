@@ -116,8 +116,8 @@ block idleBuildCoordsAndSeedDrops:
       "rejection must keep the exact prefix: " & msg
     doAssert "build_design" in msg,
       "rejection must name the rejected action: " & msg
-    doAssert "separate build_design tool" in msg,
-      "rejection must hint to call the separate build_design tool: " & msg
+    doAssert "do NOT call build_design" in msg,
+      "rejection must steer away from build_design when unoffered: " & msg
     doAssert "on cooldown" in msg,
       "rejection must explain the build_design cooldown: " & msg
 
