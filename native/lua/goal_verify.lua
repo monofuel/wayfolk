@@ -832,7 +832,7 @@ local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
       msg = msg .. string.format(" Try (%d,%d,%d) above %s.", x, y + 1, z, feet)
     elseif blocksApi then
       -- #223: no lift-off option; point at a nearby open dry foot cell instead.
-      for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
+      for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1} }) do
         local nx, ny, nz = x + d[1], y + d[2], z + d[3]
         local nf = blocksApi.world_name(nx, ny - 1, nz)
         local nfeet = blocksApi.world_name(nx, ny, nz)
@@ -1052,7 +1052,7 @@ local function normalizeBuildDesign(raw)
   table.sort(palKeys)
   for _, sym in ipairs(palKeys) do
     if DISALLOWED_FLUID_PALETTE[pal[sym]] then
-      return nil, string.format("rejected: build_design palette symbol '%s' uses '%s' (fluids cannot be placed in build_design—not even via buckets; use solid blocks like cobblestone, planks, glass, or stairs instead).", sym, pal[sym])
+      return nil, string.format("rejected: build_design palette symbol '%s' uses '%s' (fluids cannot be placed in build_design—not even via buckets; leave a well/fountain basin open with '.' or use solid blocks like cobblestone, planks, glass, or stairs instead).", sym, pal[sym])
     end
   end
   local rawLayers = design.layers

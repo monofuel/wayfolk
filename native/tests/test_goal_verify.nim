@@ -452,6 +452,27 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
       { home = { x = -30, y = 64, z = -340 } }, 1000, true)
     assert(cornerU2 == nil, "corner (-15,-325) inside the inscribed box must be allowed")
     end
+
+    do
+    -- (v) #230: stepped-up dry foot hint; well-basin fluid hint; dusk sign refusal.
+    local blTerrace = mkBlocks({ ["0,70,0"] = "dirt", ["0,71,0"] = "cobblestone", ["0,72,0"] = "cobblestone",
+      ["1,70,0"] = "lava", ["1,71,0"] = "grass_block", ["1,72,0"] = "air", ["1,73,0"] = "air",
+      ["-1,71,0"] = "cobblestone", ["0,71,1"] = "cobblestone", ["0,71,-1"] = "cobblestone",
+      ["0,73,0"] = "cobblestone" })
+    local okV1, errV1 = _WF.goalVerify.planWalkHop(0, 64, 0, 0, 71, 0, 64, 16, blTerrace)
+    assert(not okV1 and errV1:find("Open dry foot cell nearby: (1,72,0).", 1, true),
+      "terrace-adjacent blocked target must hint the stepped-up dry foot cell: " .. tostring(errV1))
+
+    local okV2, errV2 = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { W = "water" }, layers = { "W" } }, nil, nil, nil, nil)
+    assert(not okV2 and errV2:find("leave a well/fountain basin open with '.'", 1, true),
+      "fluid palette must hint leaving a well/fountain basin open: " .. tostring(errV2))
+
+    local okV3 = _WF.goalVerify.canOfferPlaceSign({
+      botApi = { place_sign = function() return true end },
+      isNight = true, safeAtLitBase = false, planks = 8, logs = 0, inventory = {}, stock = {} })
+    assert(okV3 == false, "dusk/night sign offer must be refused away from the lit base even with planks")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

@@ -944,12 +944,12 @@ local function startIdleDecision(stock)
       elseif not nearHome and home and (name == "stockpile_resources" or name == "start_project"
           or name == "advance_project" or name == "build_building" or name == "build_farm") then
       elseif name == "build_design" and (type(bot.build_ascii) ~= "function"
-          or (not nearHome and not ((not isNight) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld)))) then
+          or (not nearHome and not ((not isNight) and (not isDusk) and (not nearbyThreat()) and (me.health or 20) >= 16 and me.onGround and (not me.nonOverworld)))) then
       elseif name == "place_block" and (type(bot.place_block) ~= "function" or not _WF.goalVerify.hasPlaceableBlockInInventory(inventory)) then
       elseif name == "break_block" and type(bot.mine_block) ~= "function" then
       elseif name == "use_held" and (type(bot.use_item_at) ~= "function" or not _WF.goalVerify.canOfferUseHeld(inventory, nearHome)) then
       elseif name == "place_sign" and not _WF.goalVerify.canOfferPlaceSign({
-          botApi = bot, isNight = isNight, safeAtLitBase = safeAtLitBase,
+          botApi = bot, isNight = isNight or isDusk, safeAtLitBase = safeAtLitBase,
           planks = planks, logs = logs, inventory = inventory, stock = idleLastStock }) then
         -- No wood/sign plaque stock, or unsafe night placement away from the lit base
       elseif name == "build_road" and not _WF.goalVerify.canOfferBuildRoad({
