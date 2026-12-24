@@ -1,7 +1,7 @@
 ## Exercise the survival task state machines with a full carried inventory.
 import
   std/[json, options, strutils, tables],
-  bot/[builder, boating, crafting, mine_cargo, mine_routes, nav, supply_stash, types]
+  bot/[builder, boating, crafting, creative_signs, mine_cargo, mine_routes, nav, supply_stash, types]
 
 const
   Storage = """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"labels":["Stone & Soil"]},
@@ -287,3 +287,37 @@ block signedMineReturnHopsFollowSurfaceY:
   task.walkBack(ActorView(x: 60.5, y: 64.0, z: 0.5, onGround: true), input, query)
   doAssert task.nav.targetY == -999.0, "return perimeter detour must use surface-following Y"
   doAssert task.mineShaftRetries == 1, "return detour should bump retry counter"
+
+block craftLanternAndStoneSlabPlanIntermediates:
+  # #185: lantern plans expand iron_nugget/torch intermediates before the final craft.
+  var actor = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var craft = BotTask()
+  craft.startCrafting(actor, "lantern", 2)
+  craft.handleCraftReply(actor, "craftIngredients",
+    """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"items":{"iron_ingot":4,"coal":2,"oak_planks":4}}]}""")
+  craft.handleCraftReply(actor, "findBlocks", """{"rows":[{"x":2,"y":64,"z":0}]}""")
+  doAssert not craft.finished, craft.message
+  doAssert craft.withdrawQueue == @[
+    ((1, 64, 0), "iron_ingot", 2), ((1, 64, 0), "coal", 1), ((1, 64, 0), "oak_planks", 2)],
+    $craft.withdrawQueue
+  doAssert craft.craftQueue == @[("iron_nugget", 2), ("stick", 1), ("torch", 1), ("lantern", 2)],
+    $craft.craftQueue
+
+  # stone_brick_slab maps to the exact stone_bricks base block.
+  var slab = BotTask()
+  slab.startCrafting(actor, "stone_brick_slab", 6)
+  slab.handleCraftReply(actor, "craftIngredients",
+    """{"ok":true,"chests":[{"x":1,"y":64,"z":0,"items":{"stone_bricks":8}}]}""")
+  slab.handleCraftReply(actor, "findBlocks", """{"rows":[{"x":2,"y":64,"z":0}]}""")
+  doAssert not slab.finished, slab.message
+  doAssert slab.withdrawQueue == @[(((1, 64, 0), "stone_bricks", 3))], $slab.withdrawQueue
+  doAssert slab.craftQueue == @[("stone_brick_slab", 1)], $slab.craftQueue
+
+block placeSignHeadroomRejectionNamesCoordsAndBlocks:
+  # #185: the headroom rejection names the target coordinates and observed blocks.
+  var view = ActorView(x: -11.5, y: 72, z: 9.5, tick: 10, onGround: true)
+  var task = BotTask(kind: tkPlaceSign, targetPos: (-12, 72, 9), signPhase: sgInspectSpot)
+  task.handlePlaceSignReply(view, "region", "-12,71,9,chest")
+  doAssert task.finished and not task.ok, task.message
+  doAssert "(-12,72,9)" in task.message, task.message
+  doAssert "below=chest" in task.message, task.message

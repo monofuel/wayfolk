@@ -34,7 +34,27 @@ proc normalizeCraftName(raw: string): string =
   of "bows": result = "bow"
   of "beds": result = "bed"
   of "crafting_tables", "workbench": result = "crafting_table"
+  of "lanterns": result = "lantern"
+  of "chains": result = "chain"
+  of "iron_nuggets": result = "iron_nugget"
+  of "gold_nuggets": result = "gold_nugget"
+  of "hay_blocks", "hay_bales", "hay_bale": result = "hay_block"
+  of "glass_panes": result = "glass_pane"
+  of "campfires": result = "campfire"
   else: discard
+
+const WoodPrefixes = ["oak", "spruce", "birch", "dark_oak", "jungle", "acacia", "mangrove", "cherry", "bamboo"]
+
+proc blockRecipeBase(pfx: string): string =
+  ## Map a wood or stone/brick prefix to its exact vanilla base block name.
+  if pfx in WoodPrefixes: return pfx & "_planks"
+  case pfx
+  of "stone_brick": "stone_bricks"
+  of "brick": "bricks"
+  of "cobblestone", "stone", "cobbled_deepslate", "andesite", "diorite", "granite", "sandstone": pfx
+  of "deepslate_brick": "deepslate_bricks"
+  of "deepslate_tile": "deepslate_tiles"
+  else: ""
 
 proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec] =
   ## Return known survival crafting ingredients for common tools and blocks.
@@ -59,6 +79,24 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
   if item.endsWith("_boat"):
     let pfx = item[0 ..< item.len - "_boat".len]
     return some(RecipeSpec(ingredients: @[(pfx & "_planks", 5)], outputCount: 1, needsTable: true))
+  if item.endsWith("_trapdoor"):
+    let pfx = item[0 ..< item.len - "_trapdoor".len]
+    if pfx == "iron":
+      return some(RecipeSpec(ingredients: @[("iron_ingot", 4)], outputCount: 1, needsTable: false))
+    if pfx in WoodPrefixes:
+      return some(RecipeSpec(ingredients: @[(pfx & "_planks", 6)], outputCount: 2, needsTable: true))
+  if item.endsWith("_slab") or item.endsWith("_stairs") or item.endsWith("_wall"):
+    let suffix = if item.endsWith("_slab"): "_slab" elif item.endsWith("_stairs"): "_stairs" else: "_wall"
+    let pfx = item[0 ..< item.len - suffix.len]
+    let base = blockRecipeBase(pfx)
+    if base != "":
+      let isWood = pfx in WoodPrefixes
+      if item.endsWith("_slab"):
+        return some(RecipeSpec(ingredients: @[(base, 3)], outputCount: 6, needsTable: true))
+      if item.endsWith("_stairs"):
+        return some(RecipeSpec(ingredients: @[(base, 6)], outputCount: 4, needsTable: true))
+      if not isWood:
+        return some(RecipeSpec(ingredients: @[(base, 6)], outputCount: 6, needsTable: true))
 
   case item
   of "stick":
@@ -71,6 +109,20 @@ proc recipeFor(item, woodPrefix: string, torchFuel = "coal"): Option[RecipeSpec]
     some(RecipeSpec(ingredients: @[("cobblestone", 8)], outputCount: 1, needsTable: true))
   of "torch":
     some(RecipeSpec(ingredients: @[(torchFuel, 1), ("stick", 1)], outputCount: 4, needsTable: false))
+  of "iron_nugget":
+    some(RecipeSpec(ingredients: @[("iron_ingot", 1)], outputCount: 9, needsTable: false))
+  of "gold_nugget":
+    some(RecipeSpec(ingredients: @[("gold_ingot", 1)], outputCount: 9, needsTable: false))
+  of "lantern":
+    some(RecipeSpec(ingredients: @[("iron_nugget", 8), ("torch", 1)], outputCount: 1, needsTable: true))
+  of "chain":
+    some(RecipeSpec(ingredients: @[("iron_nugget", 2), ("iron_ingot", 1)], outputCount: 1, needsTable: true))
+  of "hay_block":
+    some(RecipeSpec(ingredients: @[("wheat", 9)], outputCount: 1, needsTable: true))
+  of "glass_pane":
+    some(RecipeSpec(ingredients: @[("glass", 6)], outputCount: 16, needsTable: true))
+  of "campfire":
+    some(RecipeSpec(ingredients: @[(log, 3), ("stick", 3), (torchFuel, 1)], outputCount: 1, needsTable: true))
   of "bucket":
     some(RecipeSpec(ingredients: @[("iron_ingot", 3)], outputCount: 1, needsTable: true))
   of "flint_and_steel":
@@ -314,7 +366,34 @@ proc planCraft(task: var BotTask, view: ActorView) =
           totalPlanksNeeded += stickBatches * 2
       elif ing.item == planks:
         totalPlanksNeeded += needTotal
-      elif task.targetItem == "torch" and ing.item in ["coal", "charcoal"]:
+      elif ing.item == "iron_nugget":
+        let nuggetShort = pullFromChests(task, virtualHave, "iron_nugget", needTotal)
+        if nuggetShort > 0:
+          let nuggetBatches = (nuggetShort + 8) div 9
+          let ingotShort = pullFromChests(task, virtualHave, "iron_ingot", nuggetBatches)
+          if ingotShort > 0:
+            missing.add &"{ingotShort} iron_ingot (or {nuggetShort} iron_nugget)"
+          else:
+            task.craftQueue.add ("iron_nugget", nuggetBatches)
+      elif ing.item == "torch":
+        let torchShort = pullFromChests(task, virtualHave, "torch", needTotal)
+        if torchShort > 0:
+          let torchBatches = (torchShort + 3) div 4
+          let primary = torchFuel
+          let secondary = if primary == "coal": "charcoal" else: "coal"
+          let fuelShort = pullFromChests(task, virtualHave, primary, torchBatches)
+          if fuelShort > 0:
+            let fuelShort2 = pullFromChests(task, virtualHave, secondary,
+              virtualHave.getOrDefault(secondary) + fuelShort)
+            if fuelShort2 > 0:
+              missing.add &"{fuelShort2} coal or charcoal"
+          let stickShort = pullFromChests(task, virtualHave, "stick", torchBatches)
+          if stickShort > 0:
+            let stickBatches = (stickShort + 3) div 4
+            task.craftQueue.add ("stick", stickBatches)
+            totalPlanksNeeded += stickBatches * 2
+          task.craftQueue.add ("torch", torchBatches)
+      elif task.targetItem in ["torch", "campfire"] and ing.item in ["coal", "charcoal"]:
         let primary = ing.item
         let secondary = if primary == "coal": "charcoal" else: "coal"
         let short1 = pullFromChests(task, virtualHave, primary, needTotal)

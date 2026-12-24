@@ -193,7 +193,10 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
       else:
         task.finished = true
         task.ok = false
-        task.message = "Couldn't place sign—no clear open spot with overhead headroom nearby."
+        let belowName = (let b = blocks.getOrDefault((p.x, p.y - 1, p.z)); if b == "": "air" else: b)
+        let atName = (let a = blocks.getOrDefault((p.x, p.y, p.z)); if a == "": "air" else: a)
+        let aboveName = (let u = blocks.getOrDefault((p.x, p.y + 1, p.z)); if u == "": "air" else: u)
+        task.message = &"Couldn't place sign at ({p.x},{p.y},{p.z})—no clear open spot with overhead headroom nearby (below={belowName}, at={atName}, above={aboveName}). Walk to open ground or pick clear coordinates."
         return
     task.signPhase = sgPlace
 
