@@ -1382,7 +1382,7 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
     if existing and existing ~= "air" and existing ~= "cave_air"
         and existing ~= "snow" and existing ~= "snow_layer" then
       local reject = string.format("rejected: target (%d,%d,%d) is occupied by %s; pick an open cell.", sx, sy, sz, existing)
-      for _, d in ipairs({ {0,1,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1} }) do
+      for _, d in ipairs({ {0,1,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
         local neighbor = blocksApi.world_name(sx + d[1], sy + d[2], sz + d[3])
         if neighbor == "air" or neighbor == "cave_air" then
           reject = reject .. string.format(" Open adjacent cell: (%d,%d,%d).", sx + d[1], sy + d[2], sz + d[3])
@@ -1417,11 +1417,28 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   return true, sx, sy, sz, lines[1], lines[2], lines[3], lines[4]
 end
 
+-- #213: forward declaration so dispatchIdlePlaceSign can prune occupied place cells.
+local pruneOccupiedPlaceCells
+
 -- #211: place_sign idle dispatch that also refuses recently unreachable targets.
 local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, saveIdleCfg, logFn)
   local okS, a, b, c, d, e, f, g =
     validateIdlePlaceSign(me.x, me.y, me.z, args, blocksApi, botApi)
   if not okS then
+    -- #213: repeated occupied place_sign cells back off place_sign and record the cell.
+    if a and tostring(a):find("is occupied by", 1, true) and args and args.x and args.y and args.z then
+      pruneOccupiedPlaceCells(cfg, tickNow)
+      local occKey = string.format("%d,%d,%d", math.floor(args.x), math.floor(args.y), math.floor(args.z))
+      local prevOcc = cfg.occupiedPlaceCells and cfg.occupiedPlaceCells[occKey] or nil
+      if prevOcc and (tickNow or 0) < (prevOcc.untilTick or 0) then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 400)
+      end
+      cfg.occupiedPlaceCells[occKey] = {
+        untilTick = (tickNow or 0) + 2400,
+        block = tostring(a):match("is occupied by ([%w_]+)") or "block"
+      }
+    end
     cfg.lastFailure = a
     saveIdleCfg(cfg)
     logFn("idle: " .. tostring(a))
@@ -1488,7 +1505,7 @@ local function nextPostTaskActivityTick(tickNow, quietDelayTicks, lastHumanChatT
   return tickNow - (waitTicks - turnaround)
 end
 
-local function pruneOccupiedPlaceCells(cfg, tickNow)
+pruneOccupiedPlaceCells = function(cfg, tickNow)
   if type(cfg.occupiedPlaceCells) ~= "table" then cfg.occupiedPlaceCells = {}; return end
   local count = 0
   for k, v in pairs(cfg.occupiedPlaceCells) do

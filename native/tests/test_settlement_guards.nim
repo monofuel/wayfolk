@@ -2,7 +2,8 @@
 
 import
   std/[options, strutils, tables],
-  bot/[blueprints, coop_shell, forestry, mining, nav, types]
+  bot/[blueprints, coop_shell, forestry, mining, nav, types],
+  observations/block_map
 
 block roofedSignedMine:
   let
@@ -110,3 +111,25 @@ block rememberedMineSignApproach:
   query = none(BotQueryReq)
   closeTask.stepMiningResource(nearView, input, query, initTable[string,int32]())
   doAssert query.isSome and query.get().kind == "findBlocks"
+
+block nearestInRangeBoxHint:
+  # #213: an out-of-range box without a sign flip suggests the nearest in-range box.
+  let bot: BlockPos = (-33, 65, -358)
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-59), y1: some(59), z1: some(-362),
+      x2: some(-49), y2: some(65), z2: some(-352)), bot)
+    doAssert false, "out-of-range box must be rejected"
+  except ValueError as error:
+    doAssert "extends past perception range" in error.msg, error.msg
+    doAssert "nearest in-range box: X=-57..-49, Y=59..65, Z=-362..-352" in error.msg, error.msg
+    doAssert "check +/- sign" notin error.msg, error.msg
+  # A completely disjoint box omits the nearest-box hint.
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-59), y1: some(59), z1: some(-410),
+      x2: some(-49), y2: some(65), z2: some(-400)), bot)
+    doAssert false, "disjoint box must be rejected"
+  except ValueError as error:
+    doAssert "extends past perception range" in error.msg, error.msg
+    doAssert "nearest in-range box" notin error.msg, error.msg

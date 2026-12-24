@@ -922,6 +922,21 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
       "sign-flipped target must keep sign hint: " .. tostring(msgFlip212))
     assert(not msgFlip212:find("intermediate waypoint", 1, true), "sign-flipped target must not add midpoint hint")
     end
+    do
+    -- #213: repeated occupied place_sign cells record the cell and back off; {0,2,0} opens an above-above cell.
+    local occBlocks = { world_name = function() return "stone" end }
+    local cfg213 = { failedUntil = {}, occupiedPlaceCells = {} }
+    local botApi213 = { place_sign = function() end }
+    local noSave = function() end
+    me.x, me.y, me.z = -4, 65, -16
+    _WF.goalVerify.dispatchIdlePlaceSign(me, { x = -4, y = 65, z = -16, name = "Test" }, occBlocks, botApi213, cfg213, tick, noSave, log)
+    assert(cfg213.occupiedPlaceCells["-4,65,-16"], "first occupied call must record the cell")
+    _WF.goalVerify.dispatchIdlePlaceSign(me, { x = -4, y = 65, z = -16, name = "Test" }, occBlocks, botApi213, cfg213, tick, noSave, log)
+    assert(cfg213.failedUntil.place_sign >= tick + 400, "second occupied call must back off place_sign")
+    local occBlocks2 = { world_name = function(x, y, z) if y == 67 then return "air" end return "stone" end }
+    local okAbove, msgAbove = _WF.goalVerify.validateIdlePlaceSign(-4, 65, -16, { x = -4, y = 65, z = -16, name = "Test" }, occBlocks2, botApi213)
+    assert(okAbove == false and msgAbove:find("Open adjacent cell: (-4,67,-16)", 1, true), "two-up neighbor must open: " .. tostring(msgAbove))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

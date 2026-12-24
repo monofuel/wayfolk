@@ -126,6 +126,17 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
       if sx1 >= bot.x - MaxPerceptionHoriz and sx2 <= bot.x + MaxPerceptionHoriz and
           sz1 >= bot.z - MaxPerceptionHoriz and sz2 <= bot.z + MaxPerceptionHoriz:
         signHint.add &" (try X={sx1}..{sx2}, Z={sz1}..{sz2})"
+    else:
+      # #213: no sign flip — suggest the nearest in-range box by clamping to perception range.
+      let
+        cx1 = max(result.xMin, bot.x - MaxPerceptionHoriz)
+        cx2 = min(result.xMax, bot.x + MaxPerceptionHoriz)
+        cy1 = max(result.yMin, bot.y - MaxPerceptionVert)
+        cy2 = min(result.yMax, bot.y + MaxPerceptionVert)
+        cz1 = max(result.zMin, bot.z - MaxPerceptionHoriz)
+        cz2 = min(result.zMax, bot.z + MaxPerceptionHoriz)
+      if cx1 <= cx2 and cy1 <= cy2 and cz1 <= cz2:
+        signHint = &"; nearest in-range box: X={cx1}..{cx2}, Y={cy1}..{cy2}, Z={cz1}..{cz2}"
     reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range{signHint}")
 
 proc fitsLocalSnapshot*(bounds: BlockMapBounds, bot: BlockPos): bool =
