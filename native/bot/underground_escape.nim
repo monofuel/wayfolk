@@ -180,6 +180,7 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
   var edgeClear: Table[BlockPos, seq[BlockPos]]
   var edgePlace: Table[BlockPos, seq[BlockPos]]
   var usedScaffold: Table[BlockPos, int]
+  var pillarNodes: HashSet[BlockPos]
 
   dist[start] = 0
   usedScaffold[start] = 0
@@ -193,6 +194,8 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
   var bestLowGoal = none(BlockPos)
   var bestLowDist = high(int)
   var bestLowCost = high(int)
+  var bestSurfaceGoal = none(BlockPos)
+  var bestSurfaceCost = high(int)
 
   while pq.len > 0:
     let cur = pq.pop()
@@ -210,8 +213,16 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
             if score < bestRouteScore:
               bestRouteScore = score
               bestRouteGoal = some(p)
+        if home.isSome and p notin pillarNodes and p.y > start.y and p.y >= home.get().y and
+            edgePlace.getOrDefault(p).len == 0 and isWalkFloor(blocks.getOrDefault((p.x, p.y - 1, p.z))) and
+            isPassableEscape(blocks.getOrDefault((p.x, p.y + 2, p.z))) and
+            isPassableEscape(blocks.getOrDefault((p.x, p.y + 3, p.z))):
+          if cur.cost < bestSurfaceCost:
+            bestSurfaceCost = cur.cost
+            bestSurfaceGoal = some(p)
         if p.y > bestHighY or (p.y == bestHighY and cur.cost < bestHighCost):
-          if isWalkFloor(blocks.getOrDefault((p.x, p.y - 1, p.z))) or edgePlace.getOrDefault(p).len > 0:
+          if p notin pillarNodes and
+              (isWalkFloor(blocks.getOrDefault((p.x, p.y - 1, p.z))) or edgePlace.getOrDefault(p).len > 0):
             bestHighY = p.y
             bestHighCost = cur.cost
             bestHighGoal = some(p)
@@ -329,11 +340,36 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
           edgeClear[n] = clears
           edgePlace[n] = places
           usedScaffold[n] = usedSoFar + places.len
+          pillarNodes.excl n
+          pq.push(PQNode(cost: nextCost, pos: n))
+
+    # #200: allow straight-up 1x1 jump-pillar in the starting shaft (up to 3 blocks high)
+    # ONLY as a stepping stone to climb out of 1x1/1x2 pits onto a Cardinal rim or mineRoute.
+    if not descentMode and (p == start or p in pillarNodes) and p.y < start.y + 3 and scaffoldCount > usedSoFar:
+      let n: BlockPos = (p.x, p.y + 1, p.z)
+      let head2: BlockPos = (p.x, p.y + 2, p.z)
+      if n.y in y0..y1 and n notin avoid and
+          isScaffoldReplaceable(blocks.getOrDefault(p)) and
+          not dummyTask.protectedEscapeCell(blocks, p, true) and
+          not hasAdjacentFluid(blocks, p) and
+          isPassableEscape(blocks.getOrDefault(n)) and not isFluidBlock(blocks.getOrDefault(n)) and
+          isPassableEscape(blocks.getOrDefault(head2)) and not isFluidBlock(blocks.getOrDefault(head2)):
+        let lavaPenalty = if hasNearbyLava(blocks, n, 3): 35 else: 0
+        let yardPlaceCost = if dummyTask.inYard(p): 4 else: 0
+        let nextCost = cur.cost + 14 + lavaPenalty + yardPlaceCost
+        if nextCost < dist.getOrDefault(n, high(int)):
+          dist[n] = nextCost
+          parent[n] = p
+          edgeClear[n] = @[]
+          edgePlace[n] = @[p]
+          usedScaffold[n] = usedSoFar + 1
+          pillarNodes.incl n
           pq.push(PQNode(cost: nextCost, pos: n))
 
   let chosen =
     if descentMode: bestLowGoal
     elif bestRouteGoal.isSome: bestRouteGoal
+    elif bestSurfaceGoal.isSome: bestSurfaceGoal
     elif bestHighGoal.isSome and bestHighY > start.y: bestHighGoal
     else: none(BlockPos)
 
@@ -604,6 +640,24 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": item}
       outQuery = some(BotQueryReq(kind: "interact", payload: $req))
       return
+    # #200: jump-pillar — the placement target is the block directly under the bot's feet.
+    let pillarUnderSelf = es.stepIdx < es.steps.len and es.steps[es.stepIdx].pos == (p.x, p.y + 1, p.z)
+    if pillarUnderSelf:
+      let
+        pdx = p.x.float64 + 0.5 - view.x
+        pdz = p.z.float64 + 0.5 - view.z
+        pHoriz = hypot(pdx, pdz)
+      aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+      if pHoriz > 0.30 and view.onGround:
+        input.yaw = radToDeg(arctan2(-pdx, pdz)).float32
+        input.forward = 0.45'f32
+        input.sneak = true
+      elif view.onGround:
+        input.jump = true
+      inc es.landingTicks
+      if es.landingTicks >= 60:
+        task.finishEscape(false, &"Could not jump-place escape block at ({p.x},{p.y},{p.z}).")
+      return
     # Walk to a safe adjacent standing cell (hitbox fully clear of p) within placement reach.
     if task.nav.radius == 0 or task.nav.failed:
       var stand = es.standPos
@@ -734,6 +788,16 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
     if isFluidBlock(task.tidyBlocks.getOrDefault(target)) or
         isFluidBlock(task.tidyBlocks.getOrDefault((target.x,target.y+1,target.z))):
       task.rejectLanding(view,target)
+      return
+    # #200: straight-up jump-pillar step — jump in place instead of steering into the block face.
+    let sameColRise = target.x == es.standPos.x and target.z == es.standPos.z and target.y == es.standPos.y + 1
+    if sameColRise:
+      if view.onGround and view.y < ty - 0.1:
+        input.jump = true
+      elif dHoriz > 0.20:
+        input.yaw = radToDeg(arctan2(-dx, dz)).float32
+        input.forward = 0.45'f32
+        input.sneak = true
       return
     let rising = target.y > es.standPos.y
     input.yaw = radToDeg(arctan2(-dx, dz)).float32

@@ -310,3 +310,63 @@ block elevatedSheerPillarNeverSkyPillars:
   let plan = planUndergroundEscape(blocks, (0, 91, 0), @[], some((0, 71, 10)),
     none(BaseHull), none(BlockPos), hasPick = false, scaffoldCount = 64)
   doAssert not plan.found, "sheer elevated pillar must never sky-pillar upward"
+
+block softmaxOneByOnePitJumpPillar:
+  # Live Softmax replay (#200): a 1x1x2 pit at (-29,63,-360) with 2-block walls on all
+  # four sides must escape by jump-pilling one cobblestone straight up onto the y=65 rim.
+  var blocks: Table[BlockPos, string]
+  blocks[(-29, 62, -360)] = "grass_block"
+  blocks[(-30, 63, -360)] = "dirt"
+  blocks[(-30, 64, -360)] = "cobblestone"
+  blocks[(-30, 65, -360)] = "cobblestone"
+  blocks[(-29, 63, -361)] = "dirt"
+  blocks[(-29, 64, -361)] = "cobblestone"
+  blocks[(-29, 63, -359)] = "dirt"
+  blocks[(-29, 64, -359)] = "grass_block"
+  blocks[(-30, 64, -359)] = "cobblestone"
+  blocks[(-28, 64, -359)] = "cobblestone"
+  blocks[(-28, 63, -360)] = "torch"
+  blocks[(-28, 64, -360)] = "cobblestone"
+  let plan = planUndergroundEscape(blocks, (-29, 63, -360), @[], some((-30, 64, -340)),
+    some(BaseHull(minX: -72, minZ: -378, maxX: 53, maxZ: -301)),
+    none(BlockPos), hasPick = false, scaffoldCount = 59)
+  doAssert plan.found and plan.targetPos.y == 65 and plan.steps.len == 2,
+    "pit must jump-pillar onto the y=65 rim: " & plan.reason
+  doAssert plan.steps[0].pos == (-29, 64, -360) and plan.steps[0].placeBlocks == @[(-29, 63, -360)],
+    "first step must place cobblestone under the bot"
+  doAssert plan.steps[1].placeBlocks.len == 0 and plan.steps[1].clearBlocks.len == 0,
+    "second step must walk free onto the rim"
+
+block jumpPillarExecutorJumpsThenPlacesAirborne:
+  # The uePlaceWalk executor must jump in place while grounded, then emit the
+  # placeBlock interact once airborne above the target cell.
+  var task = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (-29, 63, -360),
+    tidyBlocks: {(-29, 62, -360): "grass_block"}.toTable(),
+    escapeState: EscapeState(phase: uePlaceWalk, standPos: (-29, 63, -360),
+      placeQueue: @[(-29, 63, -360)],
+      steps: @[EscapeStep(pos: (-29, 64, -360), placeBlocks: @[(-29, 63, -360)])],
+      stepIdx: 0))
+  var inp: ActorInput
+  var outQ: Option[BotQueryReq]
+  task.stepUndergroundEscape(ActorView(tick: 10, x: -28.5, y: 63.0, z: -359.5, onGround: true,
+    inventory: @[InvItem(item: "cobblestone", count: 16, slot: 0)]), inp, outQ)
+  doAssert outQ.isNone and inp.jump and task.escapeState.phase == uePlaceWalk,
+    "grounded jump-pillar must jump in place without querying"
+  var inp2: ActorInput
+  var outQ2: Option[BotQueryReq]
+  task.stepUndergroundEscape(ActorView(tick: 11, x: -28.5, y: 64.15, z: -359.5, onGround: false,
+    inventory: @[InvItem(item: "cobblestone", count: 16, slot: 0)]), inp2, outQ2)
+  doAssert outQ2.isSome and outQ2.get().kind == "interact",
+    "airborne jump-pillar must place the block"
+  doAssert "\"x\":-29" in outQ2.get().payload and "\"y\":63" in outQ2.get().payload,
+    "placement must target the cell under the bot: " & outQ2.get().payload
+  doAssert task.escapeState.phase == uePlaceStep
+
+block flatOpenGroundNeverNeedlePillars:
+  # A lone 1x1 floor cell must never terminate on a jump-pillar needle with no higher rim.
+  var blocks: Table[BlockPos, string]
+  blocks[(0, 62, 0)] = "grass_block"
+  let plan = planUndergroundEscape(blocks, (0, 63, 0), @[], some((0, 64, 0)),
+    none(BaseHull), none(BlockPos), hasPick = false, scaffoldCount = 64)
+  doAssert not plan.found, "flat open ground must never needle-pillar upward"
