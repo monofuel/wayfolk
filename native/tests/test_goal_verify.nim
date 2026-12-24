@@ -685,6 +685,24 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(not okAD and errAD:find("Open supported cell nearby: (-14,72,6).", 1, true),
       "unsupported lantern must suggest the supported nearby cell: " .. tostring(errAD))
     end
+
+    do
+    -- (ae) #241: a zero-fill yard survey clears the yard defect and backs off tidy_base for an
+    -- hour, while a survey still reporting pending fills keeps recording the yard defect.
+    memory.set("base_defects", nil)
+    on_task_done("tkTidyBase", false, "unsafe door landing (2 missing fill blocks) at 15,72,21")
+    assert((_WF.goalVerify.getBaseDefectsState().byKind.yard or {}).summary ~= nil,
+      "unsafe door landing clause must record a yard defect")
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    on_task_done("tkTidyBase", false, "Verified 0 fills. 0 pending, 0 dark and 2 open or protected depressions deferred.")
+    assert(_WF.goalVerify.getBaseDefectsState().byKind.yard == nil,
+      "zero-fill survey must clear the yard defect")
+    assert((getIdleCfg().failedUntil.tidy_base or 0) >= tick + 3600,
+      "zero-fill survey must back off tidy_base by 3600 ticks")
+    on_task_done("tkTidyBase", false, "Verified 0 fills. 2 pending, 0 dark and 1 open or protected depressions deferred.")
+    assert(_WF.goalVerify.getBaseDefectsState().byKind.yard ~= nil,
+      "pending-fill survey must keep recording the yard defect")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

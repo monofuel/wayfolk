@@ -2054,9 +2054,16 @@ function on_task_done(kind, ok, message)
               or clause:find("still pending", 1, true) or clause:find("deep yard pit", 1, true)
               or clause:find("unsafe door landing", 1, true) then
             local filledN = tonumber(clause:match("Verified (%d+) fills%. 0 pending, 0 dark"))
-            if filledN and filledN > 0 then
+            if filledN and filledN >= 0 then
               -- All fillable enclosed yard pits in this survey were filled; remaining deferred depression is protected/exterior.
               clearBaseDefectKinds({ "yard" }, tick)
+              st.byKind.yard = nil
+              if filledN == 0 then
+                -- #241: a zero-fill survey means no yard work was possible; back off tidy_base to stop repeat loops.
+                local cfg = getIdleCfg()
+                cfg.failedUntil.tidy_base = math.max(cfg.failedUntil.tidy_base or 0, tick + 3600)
+                saveIdleCfg(cfg)
+              end
             else
               addClause("yard", clause)
               local darkN = tonumber(clause:match("(%d+)%s+dark"))
