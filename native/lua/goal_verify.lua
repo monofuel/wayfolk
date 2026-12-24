@@ -953,7 +953,7 @@ local NON_TORCH_FRAGMENTS = {
 -- #219: blocks that never support a torch on top, matched exactly (never as substrings,
 -- since grass_block, packed_ice and blue_ice ARE valid torch supports).
 local NON_TORCH_EXACT = {
-  dirt_path = true, farmland = true, snow = true, snow_layer = true, ice = true,
+  dirt_path = true, farmland = true, snow = true, snow_layer = true, ice = true, rail = true,
   frosted_ice = true, grass = true, short_grass = true, tall_grass = true,
   fern = true, large_fern = true, dead_bush = true, vine = true, sugar_cane = true,
   wheat = true, carrots = true, potatoes = true, beetroots = true, scaffolding = true,
@@ -1151,6 +1151,8 @@ local REPLACEABLE_PLACE_CELLS = {
   tall_grass = true, fern = true, large_fern = true, dead_bush = true, vine = true, water = true
 }
 
+local function isDryOpenCell(name) return name ~= nil and REPLACEABLE_PLACE_CELLS[name] == true and name ~= "water" end
+
 local function isProtectedBlockName(name)
   if type(name) ~= "string" or name == "" then return false end
   local low = name:lower():gsub("^minecraft:", "")
@@ -1200,7 +1202,7 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       if aboveHint == "" then
         for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
           local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
-          if nb == "air" or nb == "cave_air" then
+          if isDryOpenCell(nb) then
             aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
             break
           end
@@ -1519,12 +1521,24 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
     if existing and existing ~= "air" and existing ~= "cave_air"
         and existing ~= "snow" and existing ~= "snow_layer" then
       local reject = string.format("rejected: target (%d,%d,%d) is occupied by %s; pick an open cell.", sx, sy, sz, existing)
+      local fallbackHint = ""
       for _, d in ipairs({ {0,1,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
-        local neighbor = blocksApi.world_name(sx + d[1], sy + d[2], sz + d[3])
-        if neighbor == "air" or neighbor == "cave_air" then
-          reject = reject .. string.format(" Open adjacent cell: (%d,%d,%d).", sx + d[1], sy + d[2], sz + d[3])
-          break
+        local nx, ny, nz = sx + d[1], sy + d[2], sz + d[3]
+        local neighbor = blocksApi.world_name(nx, ny, nz)
+        if isDryOpenCell(neighbor) then
+          if fallbackHint == "" then
+            fallbackHint = string.format(" Open adjacent cell: (%d,%d,%d).", nx, ny, nz)
+          end
+          local nbBelow = blocksApi.world_name(nx, ny - 1, nz)
+          if nbBelow == nil or isTorchTopSupport(nbBelow) then
+            reject = reject .. string.format(" Open adjacent cell: (%d,%d,%d).", nx, ny, nz)
+            fallbackHint = nil
+            break
+          end
         end
+      end
+      if fallbackHint then
+        reject = reject .. fallbackHint
       end
       return false, reject
     end
@@ -1546,6 +1560,16 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
         end
         if groundHint == "" then
           groundHint = string.format(" You are at (%d,%d,%d); pick solid ground near Y=%d.", mx, my, mz, my)
+        end
+      elseif below ~= "air" and below ~= "cave_air" then
+        -- #225: e.g. wall_torch below; suggest a nearby dry open cell with solid support.
+        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1} }) do
+          local nx, ny, nz = sx + d[1], sy + d[2], sz + d[3]
+          if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
+              and isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz)) then
+            groundHint = string.format(" Open supported cell nearby: (%d,%d,%d).", nx, ny, nz)
+            break
+          end
         end
       end
       return false, string.format("rejected: cannot place sign at (%d,%d,%d) over %s; pick an open cell resting on solid ground.", sx, sy, sz, below) .. groundHint

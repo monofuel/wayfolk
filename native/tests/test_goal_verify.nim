@@ -351,6 +351,37 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(cfgSmelt.lastWork:find("No raw_copper carried or in nearby chests", 1, true),
       "no-copper smelt failure must preserve the message: " .. tostring(cfgSmelt.lastWork))
     end
+
+    do
+    -- (q) #225: dry replaceable cells suggest as open adjacent; wall_torch below gets supported-cell hint.
+    local function mkQ(specials)
+      return { world_name = function(x, y, z)
+        local key = x .. "," .. y .. "," .. z
+        if specials[key] then return specials[key] end
+        return "air"
+      end }
+    end
+    local botQ = { place_sign = function() return true end }
+    local blRail = mkQ({ ["0,71,0"] = "rail", ["0,71,1"] = "short_grass", ["0,70,1"] = "grass_block" })
+    local okQ1, errQ1 = _WF.goalVerify.validateIdlePlaceSign(0, 71, 0,
+      { x = 0, y = 71, z = 0, name = "Rail Stop" }, blRail, botQ)
+    assert(not okQ1 and errQ1:find("Open adjacent cell: (0,71,1).", 1, true),
+      "rail-occupied sign must suggest dry ground-supported cell: " .. tostring(errQ1))
+    assert(not errQ1:find("(0,72,0)", 1, true),
+      "air over rail must not be suggested: " .. tostring(errQ1))
+
+    local blTorch = mkQ({ ["0,63,0"] = "wall_torch", ["1,63,0"] = "grass_block" })
+    local okQ2, errQ2 = _WF.goalVerify.validateIdlePlaceSign(0, 64, 0,
+      { x = 0, y = 64, z = 0, name = "Wall Sign" }, blTorch, botQ)
+    assert(not okQ2 and errQ2:find("Open supported cell nearby: (1,64,0).", 1, true),
+      "wall_torch below must suggest supported nearby cell: " .. tostring(errQ2))
+
+    local blCobble = mkQ({ ["0,64,0"] = "cobblestone", ["0,65,0"] = "stone", ["1,64,0"] = "short_grass" })
+    local botKQ = { count = function() return 16 end }
+    local okQ3, errQ3 = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "cobblestone", 0, 64, 0, blCobble, botKQ, {})
+    assert(not okQ3 and errQ3:find("Open adjacent cell: (1,64,0).", 1, true),
+      "occupied place must suggest dry replaceable neighbor: " .. tostring(errQ3))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
