@@ -242,3 +242,19 @@ block bsCheckSiteReachFallsBackToBackupCandidate:
     task.handleBuildReply(view, "path", """{"ok":true,"reached":false,"nodes":[]}""")
   doAssert task.finished and not task.ok
   doAssert "Couldn't reach build site" in task.message
+
+block additiveSiteAvoidsLeavesInsideFootprint:
+  # #194: an additive auto-site must avoid oak_leaves directly inside the footprint.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite,
+    buildAdditive: true)
+  for x in -7..7:
+    for z in -7..7:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  task.siteBlocks[(0, 64, 0)] = "oak_leaves"
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  let ox = task.origin.x
+  let oz = task.origin.z
+  doAssert not ((0 in ox ..< ox + 3) and (0 in oz ..< oz + 3))

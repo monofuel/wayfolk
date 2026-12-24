@@ -220,7 +220,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
                 blocked = true
                 break
               if inMargin and isSoftFoliage(b):
-                if not allowFoliage:
+                if not allowFoliage or (inside and task.buildAdditive and not isReplaceable(b) and b notin ["vine", "glow_lichen"]):
                   blocked = true
                   break
                 elif inside:

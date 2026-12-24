@@ -752,6 +752,21 @@ local function isTorchWallSupport(b)
   if not isTorchTopSupport(b) then return false end
   return not (b:find("glass", 1, true) or b:find("_fence", 1, true) or b:match("_wall$"))
 end
+local LANTERN_ITEMS = { lantern = true, soul_lantern = true }
+local LANTERN_CEILING_BLOCKERS = {
+  snow = true, snow_layer = true, grass = true, short_grass = true,
+  tall_grass = true, fern = true, large_fern = true, dead_bush = true, vine = true,
+}
+local LANTERN_CEILING_SUFFIXES = { "_carpet", "_pressure_plate", "_button", "rail", "_banner", "_sign" }
+local function isLanternCeilingSupport(name)
+  if type(name) ~= "string" or name == "" then return false end
+  if name:match("air$") or name == "water" or name == "lava" then return false end
+  if LANTERN_CEILING_BLOCKERS[name] or TORCH_ITEMS[name] or LANTERN_ITEMS[name] then return false end
+  for _, suffix in ipairs(LANTERN_CEILING_SUFFIXES) do
+    if name:sub(-#suffix) == suffix then return false end
+  end
+  return true
+end
 local function normalizeBuildDesign(raw)
   local design = raw
   if type(design) == "string" then
@@ -845,6 +860,14 @@ local function normalizeBuildDesign(raw)
               return nil, string.format(
                 "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).%s",
                 item, ly, belowLabel, rz, cx, ceilingHint)
+            end
+          elseif LANTERN_ITEMS[item] then
+            local okSup = isTorchTopSupport(cellItem(ly - 1, rz, cx))
+              or isLanternCeilingSupport(cellItem(ly + 1, rz, cx))
+            if not okSup then
+              return nil, string.format(
+                "rejected: build_design puts %s on layer %d in midair (row %d, col %d) with no solid block directly below or above; place lanterns on top of a solid block or hanging beneath a ceiling block.",
+                item, ly, rz, cx)
             end
           end
         end
@@ -959,6 +982,13 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       if below ~= nil and allSidesObserved
           and not isTorchTopSupport(below) and not wallSupport then
         return false, string.format("rejected: cannot place %s at (%d,%d,%d) — below is %s with no adjacent solid wall; place torches on full blocks/fences/walls or against a solid wall.", item, tx, ty, tz, below)
+      end
+    elseif LANTERN_ITEMS[item] then
+      local below = blocksApi.world_name(tx, ty - 1, tz)
+      local above = blocksApi.world_name(tx, ty + 1, tz)
+      if below ~= nil and above ~= nil
+          and not isTorchTopSupport(below) and not isLanternCeilingSupport(above) then
+        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — neither below (%s) nor above (%s) can support a lantern; place on a solid block or hanging beneath a ceiling.", item, tx, ty, tz, below, above)
       end
     end
   end

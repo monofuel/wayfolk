@@ -790,3 +790,15 @@ block additiveBuildAllowsReplaceableFoliage:
   blocks[origin] = "oak_planks"
   solid.planClearance(blocks, @[cell])
   doAssert solid.finished and not solid.ok and "Existing oak_planks" in solid.message
+
+block floatingLanternStopsBuild:
+  # #194: a dy>=1 lantern with air above and below and no supporting plan cell must
+  # clear the stale unfinished_build row (buildVerifyPasses = -1) and stop cleanly.
+  var t = BotTask(kind: tkBuild, buildingKind: "ascii:lamp", origin: (0, 64, 0),
+    blueprint: Blueprint(width: 1, height: 2, depth: 1,
+      cells: @[BlueprintCell(dx: 0, dy: 1, dz: 0, item: "lantern")]))
+  t.beginReview()
+  t.reviewReply(ActorView(tick: 10), "0,65,0,air")
+  doAssert t.finished and not t.ok
+  doAssert t.buildVerifyPasses == -1
+  doAssert "Cannot place floating lantern at 0,65,0" in t.message

@@ -809,7 +809,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
           var sideZ = sp.z.float64 + 0.5
           if sp.x > task.origin.x + 1: sideX -= 1.5 else: sideX += 1.5
           stand = (sideX, float64(task.origin.y + 1), sideZ)
-    if feetInside and dist2(stand.x, stand.z, wx, wz) < 1.25:
+    if (feetInside or cell.dy <= 2) and dist2(stand.x, stand.z, wx, wz) < 1.25:
       # Never clamp back onto a corner block's own center; step inward toward the building center.
       let cx = task.origin.x.float64 + task.blueprint.width.float64 * 0.5
       let cz = task.origin.z.float64 + task.blueprint.depth.float64 * 0.5

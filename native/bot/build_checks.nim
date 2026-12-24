@@ -472,6 +472,21 @@ proc reviewReply*(task: var BotTask, view: ActorView, reply: string) =
           task.buildVerifyPasses = -1
         task.stopBuild(&"Expected {cell.item} at {p.x},{p.y},{p.z}, found {got}. Left it intact.")
         return
+    if cell.dy >= 1 and cell.item in ["lantern", "soul_lantern"]:
+      let below = task.siteBlocks.getOrDefault((p.x, p.y - 1, p.z), "air")
+      let above = task.siteBlocks.getOrDefault((p.x, p.y + 1, p.z), "air")
+      if isReplaceable(below) and isReplaceable(above):
+        var hasSupport = false
+        for c in task.buildPlan:
+          if c.dx == cell.dx and c.dz == cell.dz and
+              (c.dy == cell.dy - 1 or c.dy == cell.dy + 1) and
+              c.item notin ["torch", "soul_torch", "lantern", "soul_lantern"]:
+            hasSupport = true
+            break
+        if not hasSupport:
+          task.buildVerifyPasses = -1
+          task.stopBuild(&"Cannot place floating {cell.item} at {p.x},{p.y},{p.z} with air above and below.")
+          return
     missing.add cell
     needByItem[cell.item] = needByItem.getOrDefault(cell.item) + 1
     if view.countCarried(cell.item) >= needByItem[cell.item]:

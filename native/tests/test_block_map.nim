@@ -766,6 +766,42 @@ block settlementBriefAndCreativeAgency:
     local okSide192 = _WF.goalVerify.validateFreePlaceBlock(
       0.5, 64.0, 0.5, "torch", 0, 64, 0, blocksSide192, nil, nil)
     assert(okSide192 == true, "torch against a stone_bricks wall must be accepted")
+
+    -- #194: midair lantern is rejected; hanging lantern under a ceiling is accepted.
+    local midLanternErr = select(2, _WF.goalVerify.normalizeBuildDesign(
+      { palette = { L = "lantern" }, layers = { "...", ".L.", "..." } }, nil, nil, nil, nil))
+    assert(midLanternErr ~= nil, "midair lantern must be rejected")
+    assert(midLanternErr:find("in midair", 1, true),
+      "midair lantern rejection must say midair: " .. tostring(midLanternErr))
+    local hangLantern = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { L = "lantern", S = "cobblestone" }, layers = { "...", ".L.", ".S." } },
+      nil, nil, nil, nil)
+    assert(hangLantern ~= nil, "hanging lantern under a ceiling must be accepted")
+
+    -- #194: side-wall-only lantern is rejected; hanging and floor lanterns are accepted.
+    local blocksWall194 = { world_name = function(x, y, z)
+      if x == -1 then return "stone_bricks" end
+      return "air"
+    end }
+    local okWall194, errWall194 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "lantern", 0, 64, 0, blocksWall194, nil, nil)
+    assert(not okWall194, "side-wall-only lantern must be rejected")
+    assert(errWall194:find("neither below", 1, true),
+      "lantern rejection must mention below/above: " .. tostring(errWall194))
+    local blocksCeil194 = { world_name = function(x, y, z)
+      if y == 65 then return "stone_bricks" end
+      return "air"
+    end }
+    local okCeil194 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "lantern", 0, 64, 0, blocksCeil194, nil, nil)
+    assert(okCeil194 == true, "hanging lantern under a ceiling must be accepted")
+    local blocksFloor194 = { world_name = function(x, y, z)
+      if y == 63 then return "cobblestone" end
+      return "air"
+    end }
+    local okFloor194 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 64.0, 0.5, "lantern", 0, 64, 0, blocksFloor194, nil, nil)
+    assert(okFloor194 == true, "floor lantern must be accepted")
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
