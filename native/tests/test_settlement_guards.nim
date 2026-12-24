@@ -133,3 +133,33 @@ block nearestInRangeBoxHint:
   except ValueError as error:
     doAssert "extends past perception range" in error.msg, error.msg
     doAssert "nearest in-range box" notin error.msg, error.msg
+
+block clampedSpanHint:
+  # #218: an oversized cube within per-axis clamp limits suggests a clamped box.
+  let bot: BlockPos = (-18, 68, -349)
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-22), y1: some(64), z1: some(-357),
+      x2: some(-14), y2: some(70), z2: some(-342)), bot)
+    doAssert false, "oversized cube must be rejected"
+  except ValueError as error:
+    doAssert "block cube is too wide" in error.msg, error.msg
+    doAssert "try clamped box X=-22..-14, Y=64..70, Z=-357..-343" in error.msg, error.msg
+  # A clamped box that would exceed the cell-volume limit omits the hint (#218 review).
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-22), y1: some(64), z1: some(-357),
+      x2: some(-8), y2: some(74), z2: some(-342)), bot)
+    doAssert false, "volume-exceeding cube must be rejected"
+  except ValueError as error:
+    doAssert "block cube is too wide" in error.msg, error.msg
+    doAssert "try clamped box" notin error.msg, error.msg
+  # A span beyond the clamp limits omits the clamped-box hint.
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-48), y1: some(64), z1: some(-357),
+      x2: some(11), y2: some(70), z2: some(-342)), bot)
+    doAssert false, "huge cube must be rejected"
+  except ValueError as error:
+    doAssert "block cube is too wide" in error.msg, error.msg
+    doAssert "try clamped box" notin error.msg, error.msg

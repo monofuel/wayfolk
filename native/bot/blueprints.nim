@@ -723,8 +723,8 @@ proc parseAsciiBlueprint*(name: string, palette: Table[char, string],
     let item = sanitizeBlueprintItem(v)
     if item == "":
       let lowered = v.strip().toLowerAscii().replace("minecraft:", "")
-      if lowered in ["water", "flowing_water", "lava", "flowing_lava"]:
-        return (false, Blueprint(), "disallowed or invalid palette item for '" & $k & "': " & v & " (fluids cannot be placed in build_design; use solid blocks like cobblestone, planks, glass, or stairs instead)")
+      if lowered in ["water", "flowing_water", "lava", "flowing_lava", "water_bucket", "lava_bucket", "bucket", "powder_snow_bucket"]:
+        return (false, Blueprint(), "disallowed or invalid palette item for '" & $k & "': " & v & " (fluids cannot be placed in build_design—not even via buckets; use solid blocks like cobblestone, planks, glass, or stairs instead)")
       return (false, Blueprint(), "disallowed or invalid palette item for '" & $k & "': " & v)
     safePalette[k] = item
   var bp = Blueprint(name: if cleanName.startsWith("ascii:"): cleanName else: "ascii:" & cleanName)

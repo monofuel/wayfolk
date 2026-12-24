@@ -102,7 +102,14 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
     ySpan = result.yMax - result.yMin + 1
     zSpan = result.zMax - result.zMin + 1
   if xSpan > MaxCubeSpanX or zSpan > MaxCubeSpanZ or ySpan > MaxCubeSpanY:
-    reject(&"Requested {xSpan}x{ySpan}x{zSpan} block cube is too wide; check endpoint signs and inclusive spans")
+    var clampHint = ""
+    if xSpan <= 28 and ySpan <= 20 and zSpan <= 28:
+      let cx2 = min(result.xMax, result.xMin + MaxCubeSpanX - 1)
+      let cy2 = min(result.yMax, result.yMin + MaxCubeSpanY - 1)
+      let cz2 = min(result.zMax, result.zMin + MaxCubeSpanZ - 1)
+      if (cx2 - result.xMin + 1) * (cy2 - result.yMin + 1) * (cz2 - result.zMin + 1) <= MaxCubeVolume:
+        clampHint = &"; try clamped box X={result.xMin}..{cx2}, Y={result.yMin}..{cy2}, Z={result.zMin}..{cz2}"
+    reject(&"Requested {xSpan}x{ySpan}x{zSpan} block cube is too wide; check endpoint signs and inclusive spans{clampHint}")
   let volume = xSpan * ySpan * zSpan
   if volume > MaxCubeVolume:
     reject(&"Requested {xSpan}x{ySpan}x{zSpan} ({volume} cells) exceeds the {MaxCubeVolume}-cell limit")

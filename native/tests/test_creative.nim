@@ -24,6 +24,10 @@ block fluidPaletteRejected:
   let parsed = parseAsciiBlueprint("pool", {'W': "water"}.toTable, @["WWW", "WWW"])
   doAssert not parsed.ok
   doAssert "fluids cannot be placed in build_design" in parsed.err
+  # #218: fluid buckets are rejected with the same fluids hint.
+  let bucketParsed = parseAsciiBlueprint("pool", {'W': "water_bucket"}.toTable, @["WWW", "WWW"])
+  doAssert not bucketParsed.ok
+  doAssert "fluids cannot be placed in build_design" in bucketParsed.err
 
 block modelDesign:
   let offered = {"build_design": "build an original design"}.toOrderedTable

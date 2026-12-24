@@ -157,6 +157,16 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     local hintI = _WF.goalVerify.blockedBuildSitesHint(cfgI)
     assert(hintI:find("— no valid support", 1, true),
       "hint must tag no-support sites with '— no valid support': " .. tostring(hintI))
+
+    -- (j) #218: top-layer midair lantern gets the concrete 2-cell hanging fix hint.
+    local _, errJ = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { C = "cobblestone", L = "lantern" }, layers = { "CCC", "...", ".L." } }, nil, nil, nil, nil)
+    assert(errJ ~= nil and errJ:find("top layer — no ceiling above", 1, true),
+      "top-layer lantern must say top layer: " .. tostring(errJ))
+    assert(errJ:find("hang the lantern beneath it at layer 2 row 1 col 2", 1, true),
+      "top-layer lantern must give the 2-cell hanging fix: " .. tostring(errJ))
+    assert(not errJ:find("layer 4", 1, true),
+      "top-layer hint must never mention a nonexistent layer 4: " .. tostring(errJ))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

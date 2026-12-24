@@ -1028,8 +1028,8 @@ local function normalizeBuildDesign(raw)
               local aboveLbl = aboveItem ~= "" and aboveItem or "air"
               if ly == #grid then
                 return nil, string.format(
-                  "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, top layer — no ceiling above); put a solid block directly below at layer %d row %d col %d, move it under a roof block on a lower layer, or replace it with '.'.",
-                  item, ly, rz, cx, ly - 1, belowLbl, ly - 1, rz, cx)
+                  "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, top layer — no ceiling above); put a roof block at layer %d row %d col %d and hang the lantern beneath it at layer %d row %d col %d, or put a solid block below at layer %d row %d col %d, or replace it with '.'.",
+                  item, ly, rz, cx, ly - 1, belowLbl, ly, rz, cx, ly - 1, rz, cx, ly - 1, rz, cx)
               end
               return nil, string.format(
                 "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d. (or replace it with '.' if unneeded).",
