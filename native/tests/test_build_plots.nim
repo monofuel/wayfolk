@@ -1,7 +1,7 @@
 ## Protect completed builds even where the surveyed layer looks clear.
 import
   std/[json, options, strutils, tables],
-  bot/[build_plots, build_site, builder, types],
+  bot/[build_checks, build_plots, build_site, builder, types],
   observations/[block_map],
   policy/[actors, mine_memory]
 
@@ -136,3 +136,57 @@ block rejectDirtPathGroundInAutoSite:
     else:
       doAssert not task.finished
       doAssert task.buildPhase == bsCheckSiteReach
+
+proc alcoveBlueprint(): Blueprint =
+  ## 3x3x4 roofed alcove: floor dy=0, roof dy=3, walls dy=1..2 on south/east/west,
+  ## leaving only north (1, 1..2, 0) open so openAuthoredFaces == {0}.
+  var cells: seq[BlueprintCell] = @[]
+  for dx in 0..2:
+    for dz in 0..2:
+      cells.add BlueprintCell(dx: dx, dy: 0, dz: dz, item: "cobblestone")
+      cells.add BlueprintCell(dx: dx, dy: 3, dz: dz, item: "oak_planks")
+  for dy in 1..2:
+    for dx in 0..2:
+      cells.add BlueprintCell(dx: dx, dy: dy, dz: 2, item: "cobblestone")  # south wall
+    for dz in 0..2:
+      cells.add BlueprintCell(dx: 2, dy: dy, dz: dz, item: "cobblestone")  # east wall
+      cells.add BlueprintCell(dx: 0, dy: dy, dz: dz, item: "cobblestone")  # west wall
+  Blueprint(width: 3, depth: 3, height: 4, cells: cells)
+
+block pickFlatClearSiteSkipsPlotWithNoDryAuthoredApproach:
+  # #189: an additive ascii:* blueprint with an authored opening skips a closer
+  # plot whose entrance steps off a drop and picks a valid plot with dry approach.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(),
+    origin: (0, 64, 0), buildPhase: bsPickSite, buildAdditive: true)
+  # Closer plot (0,64,0) has a 1-block lower step at the authored entrance.
+  for x in -3..3:
+    for z in -3..3:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  task.siteBlocks[(1, 62, -1)] = "grass_block"  # lower step at entrance
+  task.siteBlocks[(1, 63, -1)] = "air"  # air above the step
+  # Farther plot (4,64,0) has dry grass approach.
+  for x in 2..6:
+    for z in -3..3:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  let survey = task.siteBlocks
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  doAssert task.buildPhase == bsCheckSiteReach
+  doAssert openAuthoredApproach(survey, task.blueprint, task.origin, task.buildFacing, task.openAuthoredFaces()).isSome
+
+block openAuthoredApproachAcceptsGroundCover:
+  # #189: harmless walkable ground cover never rejects a dry authored entrance.
+  let bp = alcoveBlueprint()
+  var blocks = initTable[BlockPos, string]()
+  for x in -3..3:
+    for z in -3..3:
+      blocks[(x, 63, z)] = "grass_block"
+  # Add ground cover on north approach cells.
+  blocks[(1, 64, -1)] = "short_grass"
+  blocks[(1, 64, -2)] = "poppy"
+  let faces = openAuthoredFaces(bp, true)
+  doAssert faces == {0}
+  let approach = openAuthoredApproach(blocks, bp, (0, 64, 0), 0, faces)
+  doAssert approach.isSome

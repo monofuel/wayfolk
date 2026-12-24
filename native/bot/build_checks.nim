@@ -325,25 +325,30 @@ proc approachStep(task: var BotTask) =
     task.buildPlan.add step
     return
 
-proc openAuthoredFaces*(task: BotTask): set[0..3] =
+proc openAuthoredFaces*(bp: Blueprint, buildAdditive: bool): set[0..3] =
   ## Actual doors and gates retain their own crossing and closure checks.
-  if not task.buildAdditive: return
-  for cell in task.blueprint.cells:
+  if not buildAdditive: return
+  for cell in bp.cells:
     if cell.item.endsWith("_door") or cell.item.endsWith("_fence_gate"): return
-  try: return task.blueprint.authoredEntrances()
+  try: return bp.authoredEntrances()
   except ValueError: return
 
-proc openAuthoredApproach*(task: BotTask, faces: set[0..3]):
-    Option[tuple[facing: int, feet: BlockPos]] =
+proc openAuthoredFaces*(task: BotTask): set[0..3] =
+  openAuthoredFaces(task.blueprint, task.buildAdditive)
+
+proc openAuthoredApproach*(blocks: Table[BlockPos, string], bp: Blueprint, origin: BlockPos,
+    buildFacing: int, faces: set[0..3]): Option[tuple[facing: int, feet: BlockPos]] =
   ## Find a supported, two-step walk from an authored opening to the street.
-  let o = task.origin
-  template at(p: BlockPos): string = task.siteBlocks.getOrDefault(p)
+  let o = origin
+  template at(p: BlockPos): string = blocks.getOrDefault(p)
   template clear(b: string): bool =
-    b in ["", "air", "cave_air", "snow", "grass", "tall_grass", "fern", "torch", "wall_torch"]
+    b in ["", "air", "cave_air", "snow", "grass", "tall_grass", "fern", "torch", "wall_torch",
+      "short_grass", "large_fern", "snow_layer", "moss_carpet", "dandelion", "poppy",
+      "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley"]
   for i in 0..3:
-    let facing = (task.buildFacing + i) mod 4
+    let facing = (buildFacing + i) mod 4
     if facing notin faces: continue
-    let center = task.blueprint.entranceCenter(facing)
+    let center = bp.entranceCenter(facing)
     let dir = entranceDir(facing)
     var previousY = o.y + 1
     for step in 1..2:
@@ -359,6 +364,10 @@ proc openAuthoredApproach*(task: BotTask, faces: set[0..3]):
       if foot.isNone: break
       previousY = foot.get().y
       if step == 2: return some((facing, foot.get()))
+
+proc openAuthoredApproach*(task: BotTask, faces: set[0..3]):
+    Option[tuple[facing: int, feet: BlockPos]] =
+  openAuthoredApproach(task.siteBlocks, task.blueprint, task.origin, task.buildFacing, faces)
 
 proc tryOpenApproach*(task: var BotTask): bool =
   ## An open pavilion or workshop can have a dry approach on more than one side.

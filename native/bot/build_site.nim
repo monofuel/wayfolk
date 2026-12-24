@@ -316,6 +316,12 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
             if apronBad: break
           if apronBad: continue
 
+          if task.buildAdditive and not rotBp.outdoorFixture():
+            let authoredFaces = openAuthoredFaces(rotBp, true)
+            if authoredFaces != {} and
+                openAuthoredApproach(blocks, rotBp, (ox, originY, oz), facing, authoredFaces).isNone:
+              continue
+
           let ec = entranceCenter(rotBp, facing)
           let ed = entranceDir(facing)
           let perpX = -ed.dz
