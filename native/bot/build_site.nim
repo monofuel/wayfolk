@@ -1,7 +1,7 @@
 ## Flat clear site selection and hazard/road/crop preservation rules for tkBuild.
 
 import
-  std/[math, options, strformat, strutils, tables],
+  std/[algorithm, math, options, strformat, strutils, tables],
   ./[blueprints, build_checks, build_plots, demolition, door_landings, types]
 
 proc protectCompletedPlot*(task: var BotTask) =
@@ -185,6 +185,8 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
     @[(0, false, 2), (1, false, 1), (1, false, 0), (1, true, 1), (1, true, 0)]
   else:
     @[(0, false, 2), (1, false, 2), (1, false, 1), (2, false, 1), (2, true, 1)]
+  # #193: runner-up plots kept as reach-failure backups (same facing as the winner).
+  var runners: seq[tuple[score: float64, origin: BlockPos, facing: int]]
   # Additions can share an edge with masonry. The footprint, roads and door
   # approaches are still checked, and additive construction never clears blocks.
   for (maxSlope, allowFoliage, margin) in plots:
@@ -214,7 +216,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
                 blocked = true
                 break
               if not inMargin and not alongside: continue
-              if inMargin and ((isBuildingBlock(b) and b != "torch") or isCropOrFarmBlock(b) or isTreeTrunk(b)):
+              if inMargin and ((isBuildingBlock(b) and (b != "torch" or (inside and task.buildAdditive))) or isCropOrFarmBlock(b) or isTreeTrunk(b)):
                 blocked = true
                 break
               if inMargin and isSoftFoliage(b):
@@ -370,6 +372,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
           let faceBonus = if roadBonus < 0.0: 0.0 else: -faceDot * 12.0
 
           let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus + hullBonus
+          runners.add (score, (ox, originY, oz), facing)
           if score < bestScore:
             bestScore = score
             bestOrigin = (ox, originY, oz)
@@ -382,6 +385,22 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
     task.buildFacing = bestFacing
     task.blueprint = rotateBlueprint(baseBp, bestFacing)
     task.roadConnector = bestRoadConn
+    # #193: keep up to 3 spatially-distinct same-facing runner-ups as backups.
+    runners.sort(proc(a, b: tuple[score: float64, origin: BlockPos, facing: int]): int =
+      if a.score < b.score: -1 elif a.score > b.score: 1 else: 0)
+    task.candidates.setLen(0)
+    task.candidateIdx = 0
+    for r in runners:
+      if task.candidates.len >= 3: break
+      if r.facing != bestFacing: continue
+      let o = r.origin
+      if dist2(o.x.float64, o.z.float64, bestOrigin.x.float64, bestOrigin.z.float64) < 6.0: continue
+      var dup = false
+      for c in task.candidates:
+        if dist2(o.x.float64, o.z.float64, c.x.float64, c.z.float64) < 6.0:
+          dup = true
+          break
+      if not dup: task.candidates.add o
   else:
     if allowExpand:
       # No site inside this survey radius; keep the build alive so the caller
@@ -398,3 +417,14 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
   let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
   task.status = &"checking path to {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z} facing {facingName}"
   task.buildPhase = bsCheckSiteReach
+
+proc tryNextBuildSite*(task: var BotTask): bool =
+  ## Fall back to the next spatially-distinct auto-picked candidate plot when bsCheckSiteReach fails (#193).
+  if task.candidateIdx >= task.candidates.len: return false
+  task.origin = task.candidates[task.candidateIdx]
+  inc task.candidateIdx
+  task.siteBlocks.clear()
+  task.roadConnector.setLen(0)
+  let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]
+  task.status = &"checking alternate plot for {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z} facing {facingName}"
+  true

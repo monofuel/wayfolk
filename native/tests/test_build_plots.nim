@@ -190,3 +190,55 @@ block openAuthoredApproachAcceptsGroundCover:
   doAssert faces == {0}
   let approach = openAuthoredApproach(blocks, bp, (0, 64, 0), 0, faces)
   doAssert approach.isSome
+
+block rejectTorchInsideAdditiveFootprintAllowInMargin:
+  # #193: an additive footprint rejects a torch inside it, but a margin torch is fine.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite,
+    buildAdditive: true)
+  for x in -7..7:
+    for z in -7..7:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  task.siteBlocks[(0, 64, 0)] = "torch"
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  let ox = task.origin.x
+  let oz = task.origin.z
+  doAssert not ((0 in ox ..< ox + 3) and (0 in oz ..< oz + 3))
+  # A torch one block outside a 3x3 plot still allows picking (0, 64, 0).
+  var marginTask = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite,
+    buildAdditive: true)
+  for x in -1..3:
+    for z in -1..3:
+      marginTask.siteBlocks[(x, 63, z)] = "grass_block"
+  marginTask.siteBlocks[(-1, 64, 1)] = "torch"
+  marginTask.pickFlatClearSite(view)
+  doAssert not marginTask.finished
+  let mx = marginTask.origin.x
+  let mz = marginTask.origin.z
+  doAssert not ((-1 in mx ..< mx + 3) and (1 in mz ..< mz + 3))
+
+block bsCheckSiteReachFallsBackToBackupCandidate:
+  # #193: an unreachable auto-picked plot falls back to spatially distinct backups.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+  var task = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite)
+  for x in -12..12:
+    for z in -12..12:
+      task.siteBlocks[(x, 63, z)] = "grass_block"
+  task.pickFlatClearSite(view)
+  doAssert not task.finished
+  doAssert task.candidates.len >= 1
+  let firstOrigin = task.origin
+  task.handleBuildReply(view, "path", """{"ok":true,"reached":false,"nodes":[]}""")
+  doAssert not task.finished
+  doAssert task.buildPhase == bsCheckSiteReach
+  doAssert task.origin != firstOrigin
+  var steps = 0
+  while not task.finished and steps < 5:
+    inc steps
+    task.handleBuildReply(view, "path", """{"ok":true,"reached":false,"nodes":[]}""")
+  doAssert task.finished and not task.ok
+  doAssert "Couldn't reach build site" in task.message

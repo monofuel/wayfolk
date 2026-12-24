@@ -158,7 +158,8 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
         task.planClearance(task.siteBlocks, task.blueprint.cells)
         if task.finished: return
         let approach = task.openAuthoredApproach(task.openAuthoredFaces())
-        if approach.isNone: task.stopBuild("No dry, clear approach to an authored entrance.")
+        if approach.isNone:
+          if not task.tryNextBuildSite(): task.stopBuild("No dry, clear approach to an authored entrance.")
         else: task.buildFacing = approach.get().facing
       return
     let doc = (try: parseJson(reply) except CatchableError: newJObject())
@@ -166,6 +167,7 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
       task.buildPhase = bsCheckChests
       task.status = &"planning {task.blueprint.name} at {task.origin.x} {task.origin.y} {task.origin.z}"
     else:
+      if task.tryNextBuildSite(): return
       let anchor = anchorCoords(task, view)
       task.stopBuild(&"Couldn't reach build site for {task.buildingKind} around {anchor.x},{anchor.y},{anchor.z}.")
     return
@@ -475,7 +477,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       else:
         let approach = task.openAuthoredApproach(faces)
         if approach.isNone:
-          task.stopBuild("No dry, clear approach to an authored entrance.")
+          if not task.tryNextBuildSite(): task.stopBuild("No dry, clear approach to an authored entrance.")
         else:
           let feet = approach.get().feet
           outQuery = some(BotQueryReq(kind: "path",
