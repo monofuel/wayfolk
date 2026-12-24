@@ -578,6 +578,37 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
       enclosure = { count = 1, sample = "building enclosure leak" } })
     assert(modeAB == "breach", "dark building interior must fall through to breach: " .. tostring(modeAB))
     end
+
+    do
+    -- (ab) #236: road/path/slab/rail clearance blocks reject a 1-block nudge and fall back
+    -- to automatic plot selection on repeat, while a 2+ block shift is not blocked.
+    local cfgAB = { home = { x = 0, y = 64, z = 0 }, failedUntil = {}, lastRun = {},
+      blockedBuildSites = {
+        ["-3,71,-4"] = { x = -3, y = 71, z = -4,
+          reason = "Keep spruce_slab clear at 3,70,-2.", untilTick = 5000 } } }
+    local builtAB = 0
+    local botAB = { build_ascii = function() builtAB = builtAB + 1; return true, "" end }
+    local designAB = { palette = { C = "cobblestone" }, layers = { "CCC", "CCC" } }
+    local okAB1, resAB1 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+      { name = "hut", design = designAB, x = -3, y = 71, z = -3 },
+      cfgAB, { x = -3, y = 71, z = -3 }, nil, botAB, 1000, function() end, function() end)
+    assert(okAB1 == true and resAB1 == false, "1-block nudge onto a clearance block must be rejected")
+    assert(builtAB == 0, "rejected nudge must not call build_ascii")
+    assert(cfgAB.lastFailure:find("blocked/occupied", 1, true),
+      "rejection must name the blocked site: " .. tostring(cfgAB.lastFailure))
+    local okAB2, resAB2 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+      { name = "hut", design = designAB, x = -3, y = 71, z = -3 },
+      cfgAB, { x = -3, y = 71, z = -3 }, nil, botAB, 1000, function() end, function() end)
+    assert(okAB2 == true and resAB2 == true,
+      "repeat nudge must fall back to automatic plot selection: " .. tostring(cfgAB.lastFailure))
+    assert(builtAB == 1, "fallback build must call build_ascii once")
+    local okAB3, resAB3 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+      { name = "hut", design = designAB, x = -5, y = 71, z = -4 },
+      cfgAB, { x = -5, y = 71, z = -4 }, nil, botAB, 1000, function() end, function() end)
+    assert(okAB3 == true and resAB3 == true,
+      "2+ block shift must not be treated as blocked: " .. tostring(cfgAB.lastFailure))
+    assert(builtAB == 2, "shifted build must call build_ascii")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

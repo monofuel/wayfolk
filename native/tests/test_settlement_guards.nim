@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  bot/[blueprints, coop_shell, forestry, mining, nav, types, underground_escape],
+  bot/[blueprints, build_preflight, coop_shell, forestry, mining, nav, types, underground_escape],
   game_actions,
   observations/block_map
 
@@ -229,3 +229,18 @@ block buildDesignNotOfferedHintAndMalformedJson:
     doAssert false, "malformed build_design JSON must be rejected"
   except ValueError as e:
     doAssert "Malformed JSON in build_design arguments" in e.msg, e.msg
+
+block slabCollisionNamesShiftBounds:
+  # #236: a build footprint colliding with a protected road/path/slab/stair/rail/farmland
+  # cell must append exact clear-origin shift bounds (matching #226) after the Keep prefix.
+  var task = BotTask(kind: tkBuild, buildingKind: "custom", origin: (-3, 71, -4),
+    blueprint: Blueprint(name: "hut", width: 7, height: 5, depth: 5, cells: @[
+      BlueprintCell(dx: 0, dy: 0, dz: 0, item: "cobblestone")]))
+  let view = ActorView(tick: 10)
+  # spruce_slab at (3,70,-2) sits inside the 7x5 footprint (X -3..3, Z -4..0, Y 70..71).
+  task.prepareBuildSite(view, "region", "3,70,-2,spruce_slab")
+  doAssert task.finished and not task.ok, task.message
+  # stopBuild prepends "Unfinished {kind} at {origin}. ", so check the Keep prefix is present.
+  doAssert "Keep spruce_slab clear at 3,70,-2." in task.message, task.message
+  doAssert "X<=-4 or X>=4, Z<=-7 or Z>=-1" in task.message, task.message
+  doAssert "omit x/y/z" in task.message, task.message

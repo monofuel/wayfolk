@@ -51,7 +51,7 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
           if cell.item == b and (cell.dx,cell.dy,cell.dz) ==
               (p.x-task.origin.x,p.y-task.origin.y,p.z-task.origin.z): matches = true
         if matches: continue
-        task.stopBuild(&"Keep {b} clear at {p.x},{p.y},{p.z}.")
+        task.stopBuild(&"Keep {b} clear at {p.x},{p.y},{p.z}. Shift origin outside that cell (X<={p.x - task.blueprint.width} or X>={p.x + 1}, Z<={p.z - task.blueprint.depth} or Z>={p.z + 1}) or omit x/y/z for automatic plot selection.")
         return
   task.clearCells.setLen(0)
   task.clearIdx = 0
