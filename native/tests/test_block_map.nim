@@ -602,7 +602,7 @@ block settlementBriefAndCreativeAgency:
     worldDifficulty = "normal"
     dispatchIdleChoice("stockpile_resources", { name = "wood" })
     assert(memory.get("idle").lastFailure ==
-      "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, or upkeep task.",
+      "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, upkeep, or underground mining (iron/coal/cobblestone/diamond) task.",
       "dusk wood stockpile must record a dawn-hold lastFailure, got: " .. tostring(memory.get("idle").lastFailure))
     me.canSleepNow = false
 

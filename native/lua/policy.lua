@@ -315,43 +315,10 @@ local function dispatchIdleChoice(choice, args, tableScan)
     bot.harvest_trees(math.min(args.count or 6, 12), args.name or "", "")
     started = true
   elseif choice == "smelt_item" then
-    local stock = idleLastStock or {}
-    local item = tostring((args.items and args.items[1] and args.items[1].item) or args.name or "charcoal"):lower():gsub("^minecraft:", "")
-    local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 8, 16)
-    local smeltable = {
-      charcoal = true, iron_ingot = true, gold_ingot = true, copper_ingot = true,
-      glass = true, stone = true, smooth_stone = true, brick = true, nether_brick = true,
-      cooked_beef = true, cooked_porkchop = true, cooked_mutton = true, cooked_chicken = true,
-      cooked_cod = true, cooked_salmon = true, cooked_rabbit = true, baked_potato = true,
-      dried_kelp = true, terracotta = true, green_dye = true, sponge = true
-    }
-    local coalTotal = bot.count("coal") + (stock.coal or 0) + bot.count("charcoal") + (stock.charcoal or 0)
-    local stoneTotal = bot.count("stone") + (stock.stone or 0)
-    if not smeltable[item] then
-      cfg.lastWork = "smelt_item rejected: " .. item .. " has no furnace recipe; use craft_item instead."
-      cfg.lastFailure = cfg.lastWork
-      cfg.failedUntil.smelt_item = tick + 1200
-      saveIdleCfg(cfg)
-      log("idle: " .. cfg.lastWork)
+    if not _WF.goalVerify.dispatchIdleSmelt(args, cfg, bot, tick, idleLastStock or {}, saveIdleCfg, log) then
       return false
-    elseif item == "charcoal" and coalTotal >= 48 then
-      cfg.lastWork = "Coal/charcoal stock is sufficient (" .. tostring(coalTotal) .. "). Choose a different material or project."
-      cfg.lastFailure = cfg.lastWork
-      cfg.failedUntil.smelt_item = tick + 600
-      saveIdleCfg(cfg)
-      log("idle: skipped smelting charcoal (already have " .. tostring(coalTotal) .. " coal/charcoal)")
-      return false
-    elseif item == "stone" and stoneTotal >= 128 then
-      cfg.lastWork = "Stone stock is sufficient (" .. tostring(stoneTotal) .. "). Craft from existing stone, smelt raw_copper/raw_iron/raw_gold, or start a new project."
-      cfg.lastFailure = cfg.lastWork
-      cfg.failedUntil.smelt_item = tick + 600
-      saveIdleCfg(cfg)
-      log("idle: skipped smelting stone (already have " .. tostring(stoneTotal) .. " stone)")
-      return false
-    else
-      bot.smelt(item, count)
-      started = true
     end
+    started = true
   elseif choice == "place_sign" then
     local okS, a, b, c, d, e, f, g =
       _WF.goalVerify.validateIdlePlaceSign(me.x, me.y, me.z, args, blocks, bot)
@@ -2448,6 +2415,8 @@ function on_task_done(kind, ok, message)
           cfg.failedUntil.stockpile_resources = tick + 3600
         elseif result:find("Returned without", 1, true) then
           cfg.failedUntil.stockpile_resources = tick + 2400
+        elseif result:find("mine entrance is unreachable", 1, true) or result:find("reach the remembered mine entrance", 1, true) or result:find("mine marker is no longer visible", 1, true) then
+          cfg.failedUntil.stockpile_resources = tick + 1200
         end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)

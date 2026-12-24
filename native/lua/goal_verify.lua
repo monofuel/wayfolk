@@ -1870,7 +1870,7 @@ local function dispatchIdleStockpile(args, cfg, botApi, tickNow, stock, holdWood
     return true, false
   elseif want == "wood" or want == "logs" then
     if holdWood then
-      cfg.lastFailure = "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, or upkeep task."
+      cfg.lastFailure = "Wait for dawn before chopping outdoor trees; choose an indoor craft, smelt, upkeep, or underground mining (iron/coal/cobblestone/diamond) task."
       saveIdleCfg(cfg)
       return false, false
     elseif tickNow < (cfg.failedUntil.harvest_trees or 0) then
@@ -1919,6 +1919,89 @@ local function dispatchIdleStockpile(args, cfg, botApi, tickNow, stock, holdWood
   end
 end
 
+-- #210: normalize a requested smelt input/output name to the furnace output item,
+-- matching native/bot/smelting.nim normalizeSmeltTarget.
+local smeltInputMap = {
+  iron = "iron_ingot", iron_ingots = "iron_ingot", raw_iron = "iron_ingot",
+  iron_ore = "iron_ingot", deepslate_iron_ore = "iron_ingot",
+  gold = "gold_ingot", gold_ingots = "gold_ingot", raw_gold = "gold_ingot",
+  gold_ore = "gold_ingot", deepslate_gold_ore = "gold_ingot",
+  copper = "copper_ingot", copper_ingots = "copper_ingot", raw_copper = "copper_ingot",
+  copper_ore = "copper_ingot", deepslate_copper_ore = "copper_ingot",
+  sand = "glass", red_sand = "glass",
+  cobblestone = "stone", cobble = "stone",
+  clay_ball = "brick", bricks = "brick",
+  netherrack = "nether_brick",
+  steak = "cooked_beef", beef = "cooked_beef", raw_beef = "cooked_beef",
+  pork = "cooked_porkchop", porkchop = "cooked_porkchop", raw_porkchop = "cooked_porkchop",
+  chicken = "cooked_chicken", raw_chicken = "cooked_chicken",
+  mutton = "cooked_mutton", raw_mutton = "cooked_mutton",
+  cod = "cooked_cod", raw_cod = "cooked_cod",
+  salmon = "cooked_salmon", raw_salmon = "cooked_salmon",
+  rabbit = "cooked_rabbit", raw_rabbit = "cooked_rabbit",
+  potato = "baked_potato", potatoes = "baked_potato",
+  kelp = "dried_kelp",
+  cactus = "green_dye",
+  wet_sponge = "sponge",
+  ancient_debris = "netherite_scrap", scrap = "netherite_scrap",
+  log = "charcoal", logs = "charcoal", wood = "charcoal"
+}
+
+local function normalizeSmeltItem(raw)
+  local s = tostring(raw or ""):lower():gsub("^%s*(.-)%s*$", "%1")
+  s = s:gsub("^minecraft:", ""):gsub("%s+", "_")
+  local mapped = smeltInputMap[s]
+  if mapped then return mapped end
+  if s:match("_log$") then return "charcoal" end
+  return s
+end
+
+-- #210: smelt_item dispatch extracted from policy.lua so raw inputs normalize before smelting.
+local function dispatchIdleSmelt(args, cfg, botApi, tickNow, stock, saveIdleCfg, logFn)
+  args = args or {}
+  stock = stock or {}
+  local item = normalizeSmeltItem((args.items and args.items[1] and args.items[1].item) or args.name or "charcoal")
+  local count = math.min((args.items and args.items[1] and args.items[1].count) or args.count or 8, 16)
+  local smeltable = {
+    charcoal = true, iron_ingot = true, gold_ingot = true, copper_ingot = true,
+    glass = true, stone = true, smooth_stone = true, brick = true, nether_brick = true,
+    cooked_beef = true, cooked_porkchop = true, cooked_mutton = true, cooked_chicken = true,
+    cooked_cod = true, cooked_salmon = true, cooked_rabbit = true, baked_potato = true,
+    dried_kelp = true, terracotta = true, green_dye = true, sponge = true,
+    netherite_scrap = true
+  }
+  local coalTotal = botApi.count("coal") + (stock.coal or 0) + botApi.count("charcoal") + (stock.charcoal or 0)
+  local stoneTotal = botApi.count("stone") + (stock.stone or 0)
+  if not smeltable[item] then
+    cfg.lastWork = "smelt_item rejected: " .. item .. " has no furnace recipe; use craft_item instead."
+    cfg.lastFailure = cfg.lastWork
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.smelt_item = tickNow + 1200
+    saveIdleCfg(cfg)
+    logFn("idle: " .. cfg.lastWork)
+    return false
+  elseif item == "charcoal" and coalTotal >= 48 then
+    cfg.lastWork = "Coal/charcoal stock is sufficient (" .. tostring(coalTotal) .. "). Choose a different material or project."
+    cfg.lastFailure = cfg.lastWork
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.smelt_item = tickNow + 600
+    saveIdleCfg(cfg)
+    logFn("idle: skipped smelting charcoal (already have " .. tostring(coalTotal) .. " coal/charcoal)")
+    return false
+  elseif item == "stone" and stoneTotal >= 128 then
+    cfg.lastWork = "Stone stock is sufficient (" .. tostring(stoneTotal) .. "). Craft from existing stone, smelt copper_ingot/iron_ingot/gold_ingot, or start a new project."
+    cfg.lastFailure = cfg.lastWork
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.smelt_item = tickNow + 600
+    saveIdleCfg(cfg)
+    logFn("idle: skipped smelting stone (already have " .. tostring(stoneTotal) .. " stone)")
+    return false
+  else
+    botApi.smelt(item, count)
+    return true
+  end
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -1959,6 +2042,8 @@ _WF.goalVerify = {
   canOfferSmelt = canOfferSmelt,
   shouldAutoStashOverflow = shouldAutoStashOverflow,
   dispatchIdleStockpile = dispatchIdleStockpile,
+  normalizeSmeltItem = normalizeSmeltItem,
+  dispatchIdleSmelt = dispatchIdleSmelt,
   pruneIdleMemory = pruneIdleMemory,
   pruneRejectedSites = pruneRejectedSites,
   nextPostTaskActivityTick = nextPostTaskActivityTick,

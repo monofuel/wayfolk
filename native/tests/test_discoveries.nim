@@ -826,6 +826,56 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     assert(not lanternErr208:find("layer 4", 1, true),
       "top-layer hint must never mention a nonexistent layer 4: " .. tostring(lanternErr208))
     end
+
+    do
+    -- #210: raw smelting inputs normalize to furnace outputs; unsmeltable items back off; holdWood hints mining.
+    assert(_WF.goalVerify.normalizeSmeltItem("raw_copper") == "copper_ingot", "raw_copper must map to copper_ingot")
+    assert(_WF.goalVerify.normalizeSmeltItem("raw_iron") == "iron_ingot", "raw_iron must map to iron_ingot")
+    assert(_WF.goalVerify.normalizeSmeltItem("minecraft:raw_gold") == "gold_ingot", "namespaced raw_gold must map to gold_ingot")
+    assert(_WF.goalVerify.normalizeSmeltItem("sand") == "glass", "sand must map to glass")
+    assert(_WF.goalVerify.normalizeSmeltItem("cobblestone") == "stone", "cobblestone must map to stone")
+    assert(_WF.goalVerify.normalizeSmeltItem("oak_log") == "charcoal", "oak_log must map to charcoal")
+    assert(_WF.goalVerify.normalizeSmeltItem("beef") == "cooked_beef", "beef must map to cooked_beef")
+
+    local _smeltCalls210 = {}
+    local bot210 = {
+      count = function() return 0 end,
+      smelt = function(item, count) _smeltCalls210[#_smeltCalls210 + 1] = { item = item, count = count } end
+    }
+    local cfgSmelt210 = { failedUntil = {}, lastRun = {} }
+    assert(_WF.goalVerify.dispatchIdleSmelt({ name = "raw_copper", count = 8 },
+      cfgSmelt210, bot210, 5000, {}, function() end, function() end) == true,
+      "dispatchIdleSmelt must accept raw_copper")
+    assert(#_smeltCalls210 == 1 and _smeltCalls210[1].item == "copper_ingot" and _smeltCalls210[1].count == 8,
+      "dispatchIdleSmelt must smelt normalized copper_ingot x8")
+
+    local cfgTorch210 = { failedUntil = {}, lastRun = {} }
+    assert(_WF.goalVerify.dispatchIdleSmelt({ name = "torch", count = 4 },
+      cfgTorch210, bot210, 5000, {}, function() end, function() end) == false,
+      "torch must be rejected as unsmeltable")
+    assert(cfgTorch210.failedUntil.smelt_item == 5000 + 1200,
+      "rejected smelt must set a 1200-tick backoff")
+    assert(tostring(cfgTorch210.lastFailure):find("has no furnace recipe", 1, true),
+      "rejection must mention the missing furnace recipe: " .. tostring(cfgTorch210.lastFailure))
+
+    local cfgWood210 = { failedUntil = {}, lastRun = {} }
+    assert(_WF.goalVerify.dispatchIdleStockpile({ name = "wood" }, cfgWood210,
+      bot210, 5000, {}, true, function() end, function() end) == false,
+      "holdWood wood request must be refused")
+    assert(tostring(cfgWood210.lastFailure):find("underground mining", 1, true),
+      "holdWood refusal must point at underground mining: " .. tostring(cfgWood210.lastFailure))
+    end
+
+    do
+    -- #210: a failed tkMineResource with an unreachable signed entrance backs off stockpile_resources.
+    memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = true
+    idleCurrentChoice = "stockpile_resources"
+    local tickBefore210 = tick
+    on_task_done("tkMineResource", false, "The signed mine entrance is unreachable.")
+    assert((getIdleCfg().failedUntil.stockpile_resources or 0) >= tickBefore210 + 1200,
+      "unreachable mine entrance must set a stockpile_resources backoff")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr
