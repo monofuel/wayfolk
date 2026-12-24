@@ -156,7 +156,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       names.add(key)
     var hint = ""
     if input.action == "build_design":
-      hint = " Call the separate build_design tool instead when available."
+      hint = " Call the separate build_design tool instead when available (if not listed, build_design is on cooldown—pick an offered action like walk_to first)."
     raise newException(ValueError,
       "the selected game action was not offered (" & input.action &
       "); choose one of: " & names.join(", ") & hint)

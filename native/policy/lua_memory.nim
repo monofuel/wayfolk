@@ -22,18 +22,20 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
   let key = L.toString(1)
   if key.len notin 1 .. 128:
     raise newException(ValueError, "memory keys must contain between 1 and 128 bytes")
+  if L.kind(2) <= TNIL:
+    if not cur.memory.hasKey(key): return 0
+  else:
+    let val = L.toJson(2)
+    if cur.memory.hasKey(key) and cur.memory[key] == val: return 0
   var candidate = cur.memory.copy()
   if L.kind(2) <= TNIL:
-    if candidate.hasKey(key):
-      candidate.delete(key)
+    candidate.delete(key)
   else:
     candidate[key] = L.toJson(2)
-  if candidate != cur.memory:
-    let encoded = toJson(candidate)
-    if encoded.len > MaxMemoryBytes:
-      raise newException(ValueError, "memory exceeds 64 KiB limit")
-    cur.memory = memoryDocument(encoded)
-    cur.memoryDirty = true
+  if toJson(candidate).len > MaxMemoryBytes:
+    raise newException(ValueError, "memory exceeds 64 KiB limit")
+  cur.memory = candidate
+  cur.memoryDirty = true
 
 proc luaMemoryKeys(L: PState): cint {.cdecl.} =
   ## List the keys present in this actor's policy memory.

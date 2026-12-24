@@ -747,6 +747,36 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
         "standard request must NOT be intercepted or relabeled as creative build: " .. stdReq)
     end
     assert(#_coopBriefCalls == beforeStd, "standard remodel/repair/blueprint commands must leave coopBuildBrief untouched")
+
+    do
+    -- #205: pruneIdleMemory drops expired backoffs and caps oversized aux counters.
+    local cfg205 = { failedUntil = { ["resume:a"] = 900, ["resume:b"] = 1100, walk_to = "x" },
+      unreachableCounts = {} }
+    for i = 1, 30 do cfg205.unreachableCounts["site" .. i] = i end
+    _WF.goalVerify.pruneIdleMemory(cfg205, 1000)
+    assert(cfg205.failedUntil["resume:a"] == nil, "expired backoff must be dropped")
+    assert(cfg205.failedUntil["resume:b"] == 1100, "active backoff must survive")
+    assert(cfg205.failedUntil.walk_to == nil, "non-number backoff must be dropped")
+    local n205 = 0
+    for _ in pairs(cfg205.unreachableCounts) do n205 = n205 + 1 end
+    assert(n205 == 24, "aux counter table must cap at 24 keys, got " .. n205)
+    end
+
+    do
+    -- #205: findUnfinishedBuild prunes orphan ascii rejects, keeps active and builtin ones.
+    memory.set("rejected_sites", {
+      ["ascii:shed"] = { ["10,64,10"] = true, ["20,64,20"] = true },
+      monument = { ["5,64,5"] = true } })
+    bot.unfinished_builds = function()
+      return { { kind = "ascii:shed", x = 10, y = 64, z = 10, additive = true } }
+    end
+    _WF.goalVerify.findUnfinishedBuild(nil, { home = { x = 0, y = 64, z = 0 } }, 1000, false)
+    local rej205 = memory.get("rejected_sites")
+    assert(rej205["ascii:shed"]["20,64,20"] == nil, "orphan ascii reject must be pruned")
+    assert(rej205["ascii:shed"]["10,64,10"] == true, "active ascii reject must be kept")
+    assert(rej205.monument ~= nil, "builtin monument rejects must survive")
+    bot.unfinished_builds = nil
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

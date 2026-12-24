@@ -288,3 +288,14 @@ block tryNextBuildSiteExpandsInnerRingBackups:
   doAssert task.candidates.len == 0 and task.candidateIdx == 0
   task.siteTileIdx = 16
   doAssert not tryNextBuildSite(task)
+
+block originalPlotsCappedAt96:
+  # #205: basePlan.originalPlots stays bounded at 96 entries for ascii designs.
+  var plots = newJArray()
+  for i in 0 ..< 100:
+    plots.add %*{"kind": "ascii:old_shed", "x": i, "y": 64, "z": 0, "w": 3, "d": 3}
+  let folk = Folk(memory: %*{"basePlan": {"originalPlots": plots}})
+  folk.saveBuildingFootprint("ascii:new_shed", (500, 64, 0), 3, 3)
+  let capped = folk.memory{"basePlan", "originalPlots"}
+  doAssert capped.len == 96
+  doAssert capped.elems[^1]{"kind"}.getStr == "ascii:new_shed"

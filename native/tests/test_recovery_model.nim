@@ -118,6 +118,8 @@ block idleBuildCoordsAndSeedDrops:
       "rejection must name the rejected action: " & msg
     doAssert "separate build_design tool" in msg,
       "rejection must hint to call the separate build_design tool: " & msg
+    doAssert "on cooldown" in msg,
+      "rejection must explain the build_design cooldown: " & msg
 
 proc recoveryProvider() {.thread.} =
   ## Return a map call, a truncated action response, and a complete observed move.

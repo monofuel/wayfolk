@@ -131,11 +131,82 @@ local function canFishNow(stock)
   return str >= 2 and (sticks >= 3 or planks >= 2 or logs >= 1)
 end
 
+-- #205: drop expired backoffs and cap auxiliary counter tables inside idle cfg.
+local function pruneIdleMemory(cfg, nowTick)
+  if type(cfg) ~= "table" or type(nowTick) ~= "number" then return end
+  if type(cfg.failedUntil) == "table" then
+    for k, v in pairs(cfg.failedUntil) do
+      if type(v) ~= "number" or v <= nowTick then cfg.failedUntil[k] = nil end
+    end
+  end
+  for _, tname in ipairs({ "resumeStalls", "unreachableCounts", "blockedSiteHits" }) do
+    if type(cfg[tname]) == "table" then
+      local keys = {}
+      for k in pairs(cfg[tname]) do keys[#keys + 1] = k end
+      if #keys > 24 then
+        table.sort(keys)
+        for i = 1, #keys - 24 do cfg[tname][keys[i]] = nil end
+      end
+    end
+  end
+end
+
+-- #205: prune rejected_sites so orphaned ascii entries and oversized builtin lists stay bounded.
+local function pruneRejectedSites(rejected, activeUnfinished)
+  if type(rejected) ~= "table" then return false end
+  local changed = false
+  local activeSet = {}
+  if type(activeUnfinished) == "table" then
+    for _, ub in ipairs(activeUnfinished) do
+      if ub.kind and ub.x and ub.y and ub.z then
+        activeSet[ub.kind] = activeSet[ub.kind] or {}
+        activeSet[ub.kind][string.format("%d,%d,%d", ub.x, ub.y, ub.z)] = true
+      end
+    end
+  end
+  local hasActive = type(activeUnfinished) == "table" and #activeUnfinished > 0
+  local asciiTotal = 0
+  for kind, sites in pairs(rejected) do
+    if tostring(kind):find("^ascii:") and type(sites) == "table" then
+      for _ in pairs(sites) do asciiTotal = asciiTotal + 1 end
+    end
+  end
+  for kind, sites in pairs(rejected) do
+    if type(sites) ~= "table" then
+      rejected[kind] = nil
+      changed = true
+    elseif tostring(kind):find("^ascii:") then
+      if hasActive or asciiTotal > 16 then
+        for okey in pairs(sites) do
+          if not (activeSet[kind] and activeSet[kind][okey]) then
+            sites[okey] = nil
+            changed = true
+          end
+        end
+        if next(sites) == nil then
+          rejected[kind] = nil
+          changed = true
+        end
+      end
+    else
+      local ks = {}
+      for k in pairs(sites) do ks[#ks + 1] = k end
+      if #ks > 32 then
+        table.sort(ks)
+        for i = 1, #ks - 32 do sites[ks[i]] = nil end
+        changed = true
+      end
+    end
+  end
+  return changed
+end
+
 local function findUnfinishedBuild(kindFilter, cfg, nowTick, holdDistant)
   if type(bot.unfinished_builds) ~= "function" then return nil end
   local okU, list = pcall(bot.unfinished_builds)
   if not okU or type(list) ~= "table" then return nil end
   local rejected = memory.get("rejected_sites") or {}
+  if pruneRejectedSites(rejected, list) then pcall(memory.set, "rejected_sites", rejected) end
   local failedUntil = (type(cfg) == "table" and cfg.failedUntil) or {}
   local rx = me.x or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.x) or 0
   local rz = me.z or (type(cfg) == "table" and type(cfg.home) == "table" and cfg.home.z) or 0
@@ -1768,6 +1839,8 @@ _WF.goalVerify = {
   validateIdleBuildRoad = validateIdleBuildRoad,
   nightWalkGuard = nightWalkGuard,
   canOfferStockpile = canOfferStockpile,
+  pruneIdleMemory = pruneIdleMemory,
+  pruneRejectedSites = pruneRejectedSites,
   nextPostTaskActivityTick = nextPostTaskActivityTick,
   dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,
   dispatchChatDesignOrFree = dispatchChatDesignOrFree,

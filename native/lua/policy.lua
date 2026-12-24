@@ -87,6 +87,7 @@ local function getIdleCfg()
 end
 
 local function saveIdleCfg(cfg)
+  _WF.goalVerify.pruneIdleMemory(cfg, tick)
   cfg.savedTick = tick
   memory.set("idle", cfg)
 end

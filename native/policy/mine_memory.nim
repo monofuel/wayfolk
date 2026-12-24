@@ -162,7 +162,8 @@ proc saveBuildingFootprint*(folk: Folk, kind: string, origin: BlockPos, width, d
         entry{"z"}.getInt(low(int)) == origin.z:
       return
   arr.add %*{"kind": kind, "x": origin.x, "y": origin.y, "z": origin.z, "w": w, "d": d}
-  while not original and arr.len > 32:
+  let maxPlots = if original: 96 else: 32
+  while arr.len > maxPlots:
     arr.elems.delete(0)
   let curExact = folk.observedExactHull()
   if curExact.isSome and not original:
