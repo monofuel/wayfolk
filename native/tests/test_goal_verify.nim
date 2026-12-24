@@ -565,6 +565,19 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(_WF.goalVerify.preferredDefectTidyMode(stZ.byKind) == "yard",
       "yard defect must switch the preferred tidy mode to yard")
     end
+
+    do
+    -- (aa) #235: dark covered floor lighting defects prefer yard mode so cavity lights still run,
+    -- while dark building interior falls through to breach (handled by light_base).
+    local modeAA = _WF.goalVerify.preferredDefectTidyMode({
+      lighting = { count = 1, sample = "12 dark covered floor cells below grade near 4,67,10" },
+      enclosure = { count = 1, sample = "building enclosure leak" } })
+    assert(modeAA == "yard", "dark covered floor lighting must prefer yard mode: " .. tostring(modeAA))
+    local modeAB = _WF.goalVerify.preferredDefectTidyMode({
+      lighting = { count = 1, sample = "dark building interior" },
+      enclosure = { count = 1, sample = "building enclosure leak" } })
+    assert(modeAB == "breach", "dark building interior must fall through to breach: " .. tostring(modeAB))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

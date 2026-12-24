@@ -178,7 +178,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       names.add(key)
     var hint = ""
     if input.action == "build_design":
-      hint = " Call the separate build_design tool instead when available (if not listed, build_design is on cooldown—pick an offered action like walk_to first)."
+      let suggestion = if "walk_to" in offered: "like walk_to" else: "from the offered list above"
+      hint = " Call the separate build_design tool instead when available (if not listed, build_design is on cooldown—pick an offered action " & suggestion & " first)."
     raise newException(ValueError,
       "the selected game action was not offered (" & input.action &
       "); choose one of: " & names.join(", ") & hint)
@@ -344,7 +345,11 @@ proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, st
     itemSlots: int): GameAction =
   ## Normalize the blueprint tool to the same survival action as player orders.
   if tool == "build_design":
-    let args = parseJson(encoded)
+    var args: JsonNode
+    try:
+      args = parseJson(encoded)
+    except JsonParsingError as e:
+      raise newException(ValueError, "Malformed JSON in build_design arguments (" & e.msg & "); pass a single valid JSON object with name and design { palette, layers }.")
     if args.kind != JObject:
       raise newException(ValueError, "A build_design call needs an object with a name and design.")
     args["action"] = %"build_design"

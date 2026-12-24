@@ -3,6 +3,7 @@
 import
   std/[options, strutils, tables],
   bot/[blueprints, coop_shell, forestry, mining, nav, types, underground_escape],
+  game_actions,
   observations/block_map
 
 block roofedSignedMine:
@@ -205,3 +206,26 @@ block waterBasinUndergroundEscape:
     none(BaseHull), none(BlockPos), true, 4)
   for st in lavaPlan.steps:
     doAssert st.pos != (19, 62, 41), "lava cell must never be entered"
+
+block buildDesignNotOfferedHintAndMalformedJson:
+  # #235: an unoffered build_design must only suggest walk_to when walk_to is offered,
+  # and malformed build_design JSON must raise a helpful ValueError instead of a raw parse error.
+  let noWalk = {"place_block": "Place", "build_road": "Road"}.toOrderedTable
+  try:
+    discard validateAction("""{"action":"build_design"}""", noWalk, 0)
+    doAssert false, "unoffered build_design must be rejected"
+  except ValueError as e:
+    doAssert "walk_to" notin e.msg, "must not suggest walk_to when absent: " & e.msg
+    doAssert "from the offered list above" in e.msg, e.msg
+  let withWalk = {"walk_to": "Walk", "place_block": "Place"}.toOrderedTable
+  try:
+    discard validateAction("""{"action":"build_design"}""", withWalk, 0)
+    doAssert false, "unoffered build_design must be rejected"
+  except ValueError as e:
+    doAssert "like walk_to" in e.msg, "must suggest walk_to when offered: " & e.msg
+  let offered = {"build_design": "Build"}.toOrderedTable
+  try:
+    discard validateIdleAction("build_design", "{not valid json", offered, 0)
+    doAssert false, "malformed build_design JSON must be rejected"
+  except ValueError as e:
+    doAssert "Malformed JSON in build_design arguments" in e.msg, e.msg

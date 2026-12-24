@@ -931,9 +931,12 @@ local function startIdleDecision(stock)
         local bk = defects.byKind or {}
         local auditOnly = hasBaseDefects and (bk.yard == nil) and
           ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
+        local darkFloorTorch = bk.lighting ~= nil
+          and tostring(bk.lighting.sample or ""):find("dark covered floor", 1, true)
+          and (bot.count("torch") > 0 or (idleLastStock.torches or 0) > 0)
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
             and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2
-            and (bot.count("dirt") > 0 or (idleLastStock.dirt or 0) > 0 or auditOnly)
+            and (bot.count("dirt") > 0 or (idleLastStock.dirt or 0) > 0 or auditOnly or darkFloorTorch)
             and (not isNight or worldDifficulty == "peaceful" or safeAtLitBase) then
           offered[name] = desc
           offeredNonRest = offeredNonRest + 1

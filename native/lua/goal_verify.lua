@@ -338,6 +338,10 @@ end
 local function preferredDefectTidyMode(byKind)
   if type(byKind) ~= "table" then return "surface" end
   if byKind.yard and (byKind.yard.count or 0) > 0 then return "yard" end
+  if byKind.lighting and (byKind.lighting.count or 0) > 0
+      and tostring(byKind.lighting.sample or ""):find("dark covered floor", 1, true) then
+    return "yard"
+  end
   if (byKind.breach and (byKind.breach.count or 0) > 0)
       or (byKind.enclosure and (byKind.enclosure.count or 0) > 0)
       or (byKind.obsolete and (byKind.obsolete.count or 0) > 0)
