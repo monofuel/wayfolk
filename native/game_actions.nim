@@ -357,3 +357,14 @@ proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, st
   result = validateAction(encoded, offered, itemSlots, idle = true)
   if result.choice == "build_design":
     raise newException(ValueError, "Call the separate build_design tool with name and design { palette, layers }.")
+
+proc unofferedToolMessage*(callName: string, idle: bool,
+    agentActions: OrderedTable[string, string]): string =
+  ## Explain why an unoffered tool call was rejected, steering idle callers to game_action.
+  if not idle:
+    return "this tool was not offered"
+  if callName != "build_design" and callName in agentActions:
+    return &"Use game_action with {{\"action\":\"{callName}\", ...}} ({callName} is an offered action inside game_action, not a separate tool)."
+  if callName == "build_design" and "build_design" notin agentActions:
+    return "build_design is currently on cooldown and not offered this turn. Call game_action with one of the offered actions instead."
+  "This tool was not offered. Call game_action for a skill or build_design for a new blueprint when offered."

@@ -603,8 +603,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           allGameActions = false
         elif toolsClosed or (idleDecision and not isGameAction) or
             not body.tools.get(@[]).anyIt(it.name == call.name):
-          observation = failedRead((if idle: "This tool was not offered. Call game_action for a skill or build_design for a new blueprint when offered."
-            else: "this tool was not offered"), none(bool))
+          observation = failedRead(unofferedToolMessage(call.name, idle, agentActions), none(bool))
           allGameActions = false
         elif isGameAction:
           if gameActionsCount >= 4:

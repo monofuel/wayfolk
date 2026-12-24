@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  bot/[blueprints, build_preflight, coop_shell, forestry, mining, nav, types, underground_escape],
+  bot/[blueprints, build_preflight, build_site, coop_shell, forestry, mining, nav, types, underground_escape],
   game_actions,
   observations/block_map
 
@@ -244,3 +244,33 @@ block slabCollisionNamesShiftBounds:
   doAssert "Keep spruce_slab clear at 3,70,-2." in task.message, task.message
   doAssert "X<=-4 or X>=4, Z<=-7 or Z>=-1" in task.message, task.message
   doAssert "omit x/y/z" in task.message, task.message
+
+block groundHintCoversNaturalTerrain:
+  # #237: a dy==0 natural stone/soil terrain block (e.g. andesite) must emit the
+  # "inside the ground" hint, while a built block like cobblestone must not.
+  var andesiteTask = BotTask(kind: tkBuild, buildingKind: "custom", origin: (0, 64, 0),
+    buildAdditive: true,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 0, dz: 0, item: "cobblestone")]))
+  andesiteTask.planClearance({(0, 64, 0): "andesite"}.toTable, andesiteTask.blueprint.cells)
+  doAssert andesiteTask.finished and not andesiteTask.ok, andesiteTask.message
+  doAssert "Your origin y=64 is inside the ground—try y=65 to build on top of terrain." in andesiteTask.message, andesiteTask.message
+  var cobbleTask = BotTask(kind: tkBuild, buildingKind: "custom", origin: (0, 64, 0),
+    buildAdditive: true,
+    blueprint: Blueprint(width: 1, height: 1, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 0, dz: 0, item: "stone")]))
+  cobbleTask.planClearance({(0, 64, 0): "cobblestone"}.toTable, cobbleTask.blueprint.cells)
+  doAssert cobbleTask.finished and not cobbleTask.ok, cobbleTask.message
+  doAssert "is inside the ground" notin cobbleTask.message, cobbleTask.message
+
+block unofferedToolMessageSteersIdleCallers:
+  # #237: unoffered tool messages must steer idle callers to game_action and explain
+  # build_design cooldown, instead of a bare "not offered".
+  let actions = {"walk_to": "Walk", "place_block": "Place"}.toOrderedTable
+  doAssert unofferedToolMessage("walk_to", false, actions) == "this tool was not offered"
+  doAssert unofferedToolMessage("walk_to", true, actions) ==
+    "Use game_action with {\"action\":\"walk_to\", ...} (walk_to is an offered action inside game_action, not a separate tool)."
+  doAssert unofferedToolMessage("build_design", true, actions) ==
+    "build_design is currently on cooldown and not offered this turn. Call game_action with one of the offered actions instead."
+  doAssert unofferedToolMessage("mystery_tool", true, actions) ==
+    "This tool was not offered. Call game_action for a skill or build_design for a new blueprint when offered."
