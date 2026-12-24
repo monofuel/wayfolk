@@ -932,7 +932,8 @@ local function startIdleDecision(stock)
         local auditOnly = hasBaseDefects and (bk.yard == nil) and
           ((bk.breach ~= nil) or (bk.enclosure ~= nil) or (bk.obsolete ~= nil) or (bk.masonry ~= nil) or (bk.other ~= nil))
         local darkFloorTorch = bk.lighting ~= nil
-          and tostring(bk.lighting.sample or ""):find("dark covered floor", 1, true)
+          and (tostring(bk.lighting.summary or ""):find("dark covered floor", 1, true)
+            or tostring(bk.lighting.summary or ""):find("dark yard cavity", 1, true))
           and (bot.count("torch") > 0 or (idleLastStock.torches or 0) > 0)
         if home and home.x and home.z and home.y and me.onGround and math.abs(me.y-home.y) < 1.1
             and (me.x-home.x)^2 + (me.z-home.z)^2 <= 24^2
@@ -2095,7 +2096,12 @@ function on_task_done(kind, ok, message)
       end
     end
   elseif kind == "tkLightBase" and ok then
-    clearBaseDefectKinds({ "lighting" }, tick)
+    -- #238: a surface light_base scan must not clear below-grade "dark covered floor"
+    -- lighting defects; only tkTidyBase cavity lighting / breach audit verifies those.
+    local curLight = tostring((getBaseDefectsState().byKind.lighting or {}).summary or "")
+    if not curLight:find("dark covered floor", 1, true) then
+      clearBaseDefectKinds({ "lighting" }, tick)
+    end
   elseif kind == "tkPlace" and ok then
     local st = getBaseDefectsState()
     if st.byKind.breach and (idleCurrentChoice == "repair_breach"
@@ -2437,6 +2443,10 @@ function on_task_done(kind, ok, message)
         elseif result:find("craft torches before mining", 1, true) then
           -- #221: mining refused for lack of torches backs off stockpile briefly.
           cfg.failedUntil.stockpile_resources = tick + 600
+        elseif result:find("No safe storage space", 1, true) then
+          -- #238: mining load had no safe storage; back off stockpile and storage.
+          cfg.failedUntil.stockpile_resources = math.max(cfg.failedUntil.stockpile_resources or 0, tick + 6000)
+          cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
         end
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
@@ -2706,6 +2716,13 @@ function on_task_done(kind, ok, message)
     if kind == "tkBaseUpkeep" and type(message) == "string" and message:find("Shared storage is full", 1, true) then
       local cfg = getIdleCfg()
       cfg.failedUntil.base_upkeep = math.max(cfg.failedUntil.base_upkeep or 0, tick + 6000)
+      cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
+      saveIdleCfg(cfg)
+    end
+    -- #238: persist storage backoff for background/post-reload tkMineResource storage-full failures.
+    if kind == "tkMineResource" and not ok and type(message) == "string" and message:find("No safe storage space", 1, true) then
+      local cfg = getIdleCfg()
+      cfg.failedUntil.stockpile_resources = math.max(cfg.failedUntil.stockpile_resources or 0, tick + 6000)
       cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
       saveIdleCfg(cfg)
     end

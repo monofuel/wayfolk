@@ -570,12 +570,12 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     -- (aa) #235: dark covered floor lighting defects prefer yard mode so cavity lights still run,
     -- while dark building interior falls through to breach (handled by light_base).
     local modeAA = _WF.goalVerify.preferredDefectTidyMode({
-      lighting = { count = 1, sample = "12 dark covered floor cells below grade near 4,67,10" },
-      enclosure = { count = 1, sample = "building enclosure leak" } })
+      lighting = { count = 1, summary = "12 dark covered floor cells below grade near 4,67,10" },
+      enclosure = { count = 1, summary = "building enclosure leak" } })
     assert(modeAA == "yard", "dark covered floor lighting must prefer yard mode: " .. tostring(modeAA))
     local modeAB = _WF.goalVerify.preferredDefectTidyMode({
-      lighting = { count = 1, sample = "dark building interior" },
-      enclosure = { count = 1, sample = "building enclosure leak" } })
+      lighting = { count = 1, summary = "dark building interior" },
+      enclosure = { count = 1, summary = "building enclosure leak" } })
     assert(modeAB == "breach", "dark building interior must fall through to breach: " .. tostring(modeAB))
     end
 
@@ -608,6 +608,52 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(okAB3 == true and resAB3 == true,
       "2+ block shift must not be treated as blocked: " .. tostring(cfgAB.lastFailure))
     assert(builtAB == 2, "shifted build must call build_ascii")
+    end
+
+    do
+    -- (ac) #238: surface tkLightBase preserves below-grade cavity lighting defects but clears
+    -- surface ones; tkMineResource "No safe storage space" backs off stockpile + storage in
+    -- both the idle and background completion paths.
+    memory.set("base_defects", nil)
+    idleTaskActive = true
+    idleCurrentChoice = "tidy_base"
+    on_task_done("tkTidyBase", false, "12 dark covered floor cells below grade near 4,67,10")
+    assert((_WF.goalVerify.getBaseDefectsState().byKind.lighting or {}).summary ~= nil,
+      "dark covered floor clause must record a lighting defect")
+    on_task_done("tkLightBase", true, "No dark tiles or unattended doors found within 14 blocks.")
+    local lightAC = (_WF.goalVerify.getBaseDefectsState().byKind.lighting or {})
+    assert(lightAC.summary and lightAC.summary:find("dark covered floor", 1, true),
+      "surface tkLightBase must preserve below-grade dark covered floor lighting: " .. tostring(lightAC.summary))
+
+    memory.set("base_defects", nil)
+    idleTaskActive = true
+    idleCurrentChoice = "tidy_base"
+    on_task_done("tkTidyBase", false, "dark building interior near 4,67,10")
+    assert((_WF.goalVerify.getBaseDefectsState().byKind.lighting or {}).summary ~= nil,
+      "dark building interior clause must record a lighting defect")
+    on_task_done("tkLightBase", true, "No dark tiles or unattended doors found within 14 blocks.")
+    assert(_WF.goalVerify.getBaseDefectsState().byKind.lighting == nil,
+      "surface tkLightBase must clear surface dark building interior lighting")
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = true
+    idleCurrentChoice = "stockpile_resources"
+    local tickBeforeAC = tick
+    on_task_done("tkMineResource", false, "No safe storage space for a mining load of raw_iron.")
+    local cfgAC = getIdleCfg()
+    assert((cfgAC.failedUntil.stockpile_resources or 0) >= tickBeforeAC + 6000,
+      "idle storage-full mining failure must back off stockpile_resources by 6000 ticks")
+    assert((cfgAC.failedUntil.storage_full or 0) >= tickBeforeAC + 12000,
+      "idle storage-full mining failure must back off storage_full by 12000 ticks")
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = false
+    on_task_done("tkMineResource", false, "No safe storage space for a mining load of raw_iron.")
+    local cfgAC2 = getIdleCfg()
+    assert((cfgAC2.failedUntil.stockpile_resources or 0) >= tick + 6000,
+      "background storage-full mining failure must back off stockpile_resources by 6000 ticks")
+    assert((cfgAC2.failedUntil.storage_full or 0) >= tick + 12000,
+      "background storage-full mining failure must back off storage_full by 12000 ticks")
     end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
