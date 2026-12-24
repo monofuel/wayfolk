@@ -397,6 +397,22 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(not okR3 and errR3:find("Allowed X=-31..1, Z=-21..11, or walk_to closer first.", 1, true),
       "far idle sign must name the 16-block box: " .. tostring(errR3))
     end
+
+    do
+    -- (s) #227: fluid palette symbols are rejected before layer/lantern checks.
+    local okS1, errS1 = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { W = "water", L = "lantern" }, layers = { "W", "L" } }, nil, nil, nil, nil)
+    assert(not okS1 and errS1:find("fluids cannot be placed in build_design", 1, true),
+      "water palette must be rejected as fluid: " .. tostring(errS1))
+    assert(not errS1:find("no ceiling above", 1, true),
+      "fluid rejection must precede lantern midair check: " .. tostring(errS1))
+    local okS2, errS2 = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { B = "minecraft:water_bucket", C = "cobblestone" }, layers = { "BC" } }, nil, nil, nil, nil)
+    assert(not okS2 and errS2:find("palette symbol 'B' uses 'water_bucket'", 1, true),
+      "water_bucket palette must name symbol B: " .. tostring(errS2))
+    assert(errS2:find("fluids cannot be placed", 1, true),
+      "water_bucket rejection must keep fluid prefix: " .. tostring(errS2))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

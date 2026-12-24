@@ -144,6 +144,10 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
         cz2 = min(result.zMax, bot.z + MaxPerceptionHoriz)
       if cx1 <= cx2 and cy1 <= cy2 and cz1 <= cz2:
         signHint = &"; nearest in-range box: X={cx1}..{cx2}, Y={cy1}..{cy2}, Z={cz1}..{cz2}"
+      else:
+        # #227: completely disjoint box — point the bot toward the target center.
+        let midY = (result.yMin + result.yMax) div 2
+        signHint = &"; target box is completely outside perception range — walk_to closer toward ({midX},{midY},{midZ}) first"
     reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range{signHint}")
 
 proc fitsLocalSnapshot*(bounds: BlockMapBounds, bot: BlockPos): bool =

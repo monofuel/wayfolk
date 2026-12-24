@@ -1001,6 +1001,11 @@ local function isLanternCeilingSupport(name)
   end
   return true
 end
+local DISALLOWED_FLUID_PALETTE = {
+  water = true, flowing_water = true, lava = true, flowing_lava = true,
+  water_bucket = true, lava_bucket = true, bucket = true, powder_snow_bucket = true
+}
+
 local function normalizeBuildDesign(raw)
   local design = raw
   if type(design) == "string" then
@@ -1040,6 +1045,15 @@ local function normalizeBuildDesign(raw)
   end
   if next(pal) == nil then
     return nil, "rejected: build_design design.palette is missing or empty; map symbols to exact block item IDs."
+  end
+  -- #227: fluids are never placeable in a design; reject before layer/lantern checks.
+  local palKeys = {}
+  for sym in pairs(pal) do palKeys[#palKeys + 1] = sym end
+  table.sort(palKeys)
+  for _, sym in ipairs(palKeys) do
+    if DISALLOWED_FLUID_PALETTE[pal[sym]] then
+      return nil, string.format("rejected: build_design palette symbol '%s' uses '%s' (fluids cannot be placed in build_design—not even via buckets; use solid blocks like cobblestone, planks, glass, or stairs instead).", sym, pal[sym])
+    end
   end
   local rawLayers = design.layers
   local layers = {}

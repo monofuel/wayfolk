@@ -133,6 +133,7 @@ block nearestInRangeBoxHint:
   except ValueError as error:
     doAssert "extends past perception range" in error.msg, error.msg
     doAssert "nearest in-range box" notin error.msg, error.msg
+    doAssert "walk_to closer toward (-54,62,-405)" in error.msg, error.msg
 
 block clampedSpanHint:
   # #218: an oversized cube within per-axis clamp limits suggests a clamped box.
