@@ -461,7 +461,7 @@ local function pickFallbackIdle(stock, deps)
     if bk.breach and bk.breach.crawl and bk.breach.x and (not bk.breach.repaired) and hasMasonry and ready("repair_breach", 200) then
       return "repair_breach", { x = bk.breach.x, y = bk.breach.y, z = bk.breach.z, hasTorch = bk.breach.hasTorch }
     end
-    if bk.yard and nearHome and bot.count("dirt") > 0 and ready("tidy_base", 200) then
+    if bk.yard and nearHome and bot.count("dirt") > 0 and ready("tidy_base", 1200) then
       return "tidy_base", { mode = "yard" }
     end
     if bk.enclosure and bk.enclosure.x and (not bk.enclosure.repaired)
@@ -481,7 +481,7 @@ local function pickFallbackIdle(stock, deps)
     end
     local needsReaudit = (bk.breach and bk.breach.repaired) or (bk.enclosure and bk.enclosure.repaired)
       or (bk.obsolete and bk.obsolete.repaired)
-    if wantsAudit and nearHome and ready("tidy_base", needsReaudit and 40 or 400) then
+    if wantsAudit and nearHome and ready("tidy_base", needsReaudit and 40 or 6000) then
       return "tidy_base", { mode = "breach" }
     end
     if bk.yard and bot.count("dirt") == 0 and (stock.dirt or 0) > 0 and ready("base_upkeep", 1200) then

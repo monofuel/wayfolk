@@ -699,6 +699,29 @@ block settlementBriefAndCreativeAgency:
       "start_project must fall back to unbuilt landmark, got: " .. tostring(proj190 and proj190.kind))
     memory.set("base_milestones", nil)
     memory.set("passion_project", nil)
+
+    -- #191: unchanged read-only breach audit cools down 5 min (6000 ticks), not 60s.
+    memory.set("base_defects", { count = 1, byKind = { enclosure = { count = 1, repaired = false, summary = "enclosure breach" } }, summary = "enclosure breach" })
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
+      home = { x = 0, y = 71, z = 0 }, lastRun = { tidy_base = tick - 500 },
+      failedUntil = {}, history = {} })
+    me.x, me.y, me.z = 0, 71, 0
+    me.onGround = true
+    me.canSleepNow = false
+    worldDifficulty = "normal"
+    local fbUnrepaired = pickFallbackIdle({ cobblestone = 200, spruce_planks = 64, torch = 16 })
+    assert(fbUnrepaired ~= "tidy_base",
+      "unrepaired breach must not return tidy_base within 6000-tick cooldown, got: " .. tostring(fbUnrepaired))
+
+    -- #191: post-repair re-audit fires immediately (40 ticks).
+    memory.set("base_defects", { count = 1, byKind = { enclosure = { count = 1, repaired = true, summary = "enclosure breach" } }, summary = "enclosure breach" })
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
+      home = { x = 0, y = 71, z = 0 }, lastRun = { tidy_base = tick - 50 },
+      failedUntil = {}, history = {} })
+    local fbRepaired = pickFallbackIdle({ cobblestone = 200, spruce_planks = 64, torch = 16 })
+    assert(fbRepaired == "tidy_base",
+      "post-repair re-audit must return tidy_base immediately, got: " .. tostring(fbRepaired))
+    memory.set("base_defects", nil)
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

@@ -492,17 +492,21 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       const yOffsets = [0.0, -6.0, 6.0, -10.0, 10.0]
       let phase = int(view.tick div 20) mod 5
       reqY = view.y + yOffsets[phase]
-      if nav.stuckTicks >= 25:
+      if nav.stuckTicks >= 25 or (nav.guardDrops and not nav.completePath):
         # Hold one sidestep direction for 12s (240 ticks) so we cleanly arc around wide cliffs/ridges.
-        let side = if ((view.tick div 240) mod 2) == 0: 1.0 else: -1.0
+        var side = if ((view.tick div 240) mod 2) == 0: 1.0 else: -1.0
+        if nav.stuckTicks >= 35: side = -side
         let dirX = (nav.targetX - view.x) / max(dHoriz, 1.0)
         let dirZ = (nav.targetZ - view.z) / max(dHoriz, 1.0)
-        reqX = view.x + dirX * 8.0 - dirZ * 28.0 * side
-        reqZ = view.z + dirZ * 8.0 + dirX * 28.0 * side
+        let lateral = if nav.guardDrops and not nav.completePath: 12.0 else: 28.0
+        reqX = view.x + dirX * 8.0 - dirZ * lateral * side
+        reqZ = view.z + dirZ * 8.0 + dirX * lateral * side
+        if nav.guardDrops and not nav.completePath: reqY = view.y
     elif nav.escapeGate.isNone and not anyY and (nav.guardDrops or nav.minimumRouteY.isSome) and
         not nav.completePath and nav.stuckTicks >= 15:
       # A truncated explicit-Y guarded walk hit a drop: probe a lateral detour around it.
-      let side = if ((view.tick div 120) mod 2) == 0: 1.0 else: -1.0
+      var side = if ((view.tick div 120) mod 2) == 0: 1.0 else: -1.0
+      if nav.stuckTicks >= 35: side = -side
       let dirX = (nav.targetX - view.x) / max(dHoriz, 1.0)
       let dirZ = (nav.targetZ - view.z) / max(dHoriz, 1.0)
       reqX = view.x + dirX * 4.0 - dirZ * 10.0 * side

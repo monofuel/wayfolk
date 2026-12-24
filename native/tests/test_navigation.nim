@@ -485,3 +485,46 @@ block truncatedExplicitYWalkProbesLateralDetour:
   let directX = view.x + dirX * 4.0
   let directZ = view.z + dirZ * 4.0
   doAssert hypot(rx - directX, rz - directZ) > 2.0
+
+block truncatedGuardedWalkFlipsLateralDetourSide:
+  # #191: a truncated guarded walk flips its lateral detour side between
+  # stuckTicks = 16 and stuckTicks = 36 before MaxStuckTicks = 60 aborts.
+  var task: BotTask
+  let view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl 6)
+  task.startGoto(view, 8.5, -999.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":false,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":67,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath and task.nav.waypoints.len == 1
+  task.nav.stuckTicks = 16
+  task.nav.waitingPath = false
+  task.nav.gateScanTick = view.tick
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert query.isSome and query.get().kind == "path"
+  let req16 = parseJson(query.get().payload)
+  let rx16 = req16{"x"}.getFloat()
+  let rz16 = req16{"z"}.getFloat()
+  let dHoriz = hypot(8.5 - view.x, 0.5 - view.z)
+  let dirX = (8.5 - view.x) / max(dHoriz, 1.0)
+  let dirZ = (0.5 - view.z) / max(dHoriz, 1.0)
+  let directX = view.x + dirX * 4.0
+  let directZ = view.z + dirZ * 4.0
+  let lateral16 = (rx16 - directX) * (-dirZ) + (rz16 - directZ) * dirX
+
+  task.nav.stuckTicks = 36
+  task.nav.waitingPath = false
+  task.nav.gateScanTick = view.tick + 1
+  input = neutralInput(0,0)
+  query = none(BotQueryReq)
+  task.stepGoto(view,input,query)
+  doAssert query.isSome and query.get().kind == "path"
+  let req36 = parseJson(query.get().payload)
+  let rx36 = req36{"x"}.getFloat()
+  let rz36 = req36{"z"}.getFloat()
+  let lateral36 = (rx36 - directX) * (-dirZ) + (rz36 - directZ) * dirX
+
+  doAssert lateral16 * lateral36 < 0.0,
+    "lateral detour side must flip between stuckTicks 16 and 36, got " &
+    $lateral16 & " and " & $lateral36
