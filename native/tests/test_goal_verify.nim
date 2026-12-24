@@ -1,4 +1,4 @@
-## Unit tests for #215/#216/#217: night walk guard bounds, server-refused place/mine backoffs, smelt hints, and #217 idle fallback gates.
+## Unit tests for #215-#219: night walk guard bounds, support backoffs, idle fallback gates, and torch/place hints.
 
 import
   std/os,
@@ -167,8 +167,49 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
       "top-layer lantern must give the 2-cell hanging fix: " .. tostring(errJ))
     assert(not errJ:find("layer 4", 1, true),
       "top-layer hint must never mention a nonexistent layer 4: " .. tostring(errJ))
+
+    -- (k) #219: torch top-support rejects non-supporting blocks; occupied-light hint; blank-sign message.
+    local function mkBlocks(specials)
+      return { world_name = function(x, y, z)
+        local key = x .. "," .. y .. "," .. z
+        if specials[key] then return specials[key] end
+        return "air"
+      end }
+    end
+    local botK = { count = function() return 16 end }
+    for _, b in ipairs({ "oak_leaves", "dirt_path", "farmland", "short_grass", "ice", "oak_fence_gate" }) do
+      local bl = mkBlocks({ ["0,63,0"] = b })
+      local okK, errK = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "torch", 0, 64, 0, bl, botK, {})
+      assert(not okK, "torch over " .. b .. " must be rejected: " .. tostring(errK))
+    end
+    for _, b in ipairs({ "grass_block", "oak_fence", "packed_ice" }) do
+      local bl = mkBlocks({ ["0,63,0"] = b })
+      local okK = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "torch", 0, 64, 0, bl, botK, {})
+      assert(okK, "torch over " .. b .. " must be allowed")
+    end
+    local blLight = mkBlocks({ ["0,64,0"] = "torch" })
+    local okL, errL = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "torch", 0, 64, 0, blLight, botK, {})
+    assert(not okL and errL:find("a light is already there", 1, true),
+      "torch on torch must say a light is already there: " .. tostring(errL))
+    assert(not errL:find("above it is air", 1, true),
+      "torch-on-torch hint must omit above-it-is-air: " .. tostring(errL))
+    local blRed = mkBlocks({ ["0,64,0"] = "redstone_torch", ["1,64,0"] = "air", ["0,65,0"] = "air" })
+    local okR, errR = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "cobblestone", 0, 64, 0, blRed, botK, {})
+    assert(not okR and errR:find("Open adjacent cell:", 1, true),
+      "cobblestone on redstone_torch must suggest an open adjacent cell: " .. tostring(errR))
+    assert(not errR:find("above it is air", 1, true),
+      "redstone_torch occupied hint must omit above-it-is-air: " .. tostring(errR))
+    local blPlanks = mkBlocks({ ["0,64,0"] = "oak_planks", ["0,65,0"] = "stone",
+      ["1,64,0"] = "stone", ["-1,64,0"] = "stone", ["0,64,1"] = "stone", ["0,64,-1"] = "stone",
+      ["0,66,0"] = "air" })
+    local okP, errP = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "cobblestone", 0, 64, 0, blPlanks, botK, {})
+    assert(not okP and errP:find("Open adjacent cell: (0,66,0)", 1, true),
+      "solid-surrounded occupied cell must fall back to two-up: " .. tostring(errP))
+    local okS, errS = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "oak_sign", 0, 64, 0, nil, nil, nil)
+    assert(not okS and errS:find("place_sign with name=", 1, true),
+      "blank sign must point to place_sign with name=: " .. tostring(errS))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
 
-echo "PASS goal_verify (#215/#216/#217 night walk bounds, refused place/mine backoffs, smelt hints, idle fallback gates)"
+echo "PASS goal_verify (#215-#219 night walk bounds, support backoffs, idle fallback gates, torch/place hints)"

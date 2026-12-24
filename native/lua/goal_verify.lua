@@ -896,11 +896,27 @@ local TORCH_ITEMS = { torch = true, soul_torch = true, redstone_torch = true }
 local NON_TORCH_FRAGMENTS = {
   "_slab", "_stairs", "_carpet", "_trapdoor", "_door", "_bed", "_banner",
   "_sign", "_pane", "_rail", "_button", "_pressure_plate",
-  "chest", "iron_bars", "chain", "ladder", "flower_pot"
+  "chest", "iron_bars", "chain", "ladder", "flower_pot",
+  "_leaves", "_fence_gate", "_sapling", "_tulip", "_vine"
+}
+-- #219: blocks that never support a torch on top, matched exactly (never as substrings,
+-- since grass_block, packed_ice and blue_ice ARE valid torch supports).
+local NON_TORCH_EXACT = {
+  dirt_path = true, farmland = true, snow = true, snow_layer = true, ice = true,
+  frosted_ice = true, grass = true, short_grass = true, tall_grass = true,
+  fern = true, large_fern = true, dead_bush = true, vine = true, sugar_cane = true,
+  wheat = true, carrots = true, potatoes = true, beetroots = true, scaffolding = true,
+  anvil = true, chipped_anvil = true, damaged_anvil = true, composter = true,
+  hopper = true, cauldron = true, water_cauldron = true, lava_cauldron = true,
+  powder_snow_cauldron = true, lily_pad = true, azalea = true, flowering_azalea = true,
+  poppy = true, dandelion = true, cornflower = true, oxeye_daisy = true,
+  lily_of_the_valley = true, pink_petals = true, sweet_berry_bush = true,
+  cobweb = true, cactus = true, bamboo = true, glow_lichen = true
 }
 local function isTorchTopSupport(b)
   if type(b) ~= "string" or b == "" then return false end
   if b:match("air$") or b == "water" or b == "lava" or b:match("torch$") or b:match("lantern$") or b:match("campfire$") then return false end
+  if NON_TORCH_EXACT[b] then return false end
   for _, frag in ipairs(NON_TORCH_FRAGMENTS) do
     if b:find(frag, 1, true) then return false end
   end
@@ -1077,7 +1093,7 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
     return false, "rejected: place_block requires a safe placeable block item ID in name."
   end
   if item:sub(-5) == "_sign" or item:sub(-13) == "_hanging_sign" then
-    return false, "rejected: place_block creates a blank uneditable sign; use place_sign with text instead (or label_chest to label a chest)."
+    return false, "rejected: place_block creates a blank uneditable sign; use place_sign with name=\"<text>\" and x, y, z instead (or label_chest to label a chest)."
   end
   if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
     return false, "rejected: place_block requires exact coordinates x, y, z."
@@ -1097,12 +1113,19 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz) .. signHint
     end
     if existing and not REPLACEABLE_PLACE_CELLS[existing] then
+      -- #219: a torch/lantern already occupies the cell; never stack another light on top.
+      if (TORCH_ITEMS[item] or LANTERN_ITEMS[item])
+          and (existing:match("torch$") or existing:match("lantern$")) then
+        return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; a light is already there — pick an unlit open spot 4-6 blocks away.", tx, ty, tz, existing)
+      end
       local above = blocksApi.world_name(tx, ty + 1, tz)
-      local aboveHint = (above == "air" or above == "cave_air")
-        and string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz) or ""
-      -- #214: when the cell above is solid, suggest an open horizontal neighbor.
+      local aboveHint = ""
+      if isTorchTopSupport(existing) and (above == "air" or above == "cave_air") then
+        aboveHint = string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz)
+      end
+      -- #214/#219: when no above-hint applies, suggest an open adjacent cell (including two up).
       if aboveHint == "" then
-        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1} }) do
+        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
           local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
           if nb == "air" or nb == "cave_air" then
             aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
