@@ -40,6 +40,8 @@ proc buildSupplyReady*(task: var BotTask, view: ActorView, item: string, count: 
       protected.add ["cobbled_deepslate", "polished_deepslate"]
     if craft.item == "glass_pane": protected.add "glass"
     if craft.item == "hay_block": protected.add "wheat"
+    if craft.item == "barrel": protected.add task.woodPrefix & "_slab"
+    if craft.item == "campfire": protected.add task.woodPrefix & "_log"
     if craft.item.endsWith("_wall"):
       let base = if craft.item == "cobblestone_wall": "cobblestone"
         elif craft.item == "stone_brick_wall": "stone_bricks"
@@ -195,6 +197,7 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
 
   var extraPlanksNeeded = 0
   var extraSticksNeeded = 0
+  var extraLogsNeeded = 0
 
   # Prioritize enchanting_table BEFORE bookshelves so the table always reserves its 1 book first.
   if freshNeeded.getOrDefault("enchanting_table") > virtualHave.getOrDefault("enchanting_table"):
@@ -461,6 +464,31 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
       if craftable > 0:
         task.craftQueue.add ("hay_block", craftable)
         virtualHave["wheat"] = virtualHave.getOrDefault("wheat") - craftable * 9
+    elif item == "barrel":
+      let slabItem = task.woodPrefix & "_slab"
+      let slabsNeed = deficit * 2
+      withdrawFromChests(slabItem, freshNeeded.getOrDefault(slabItem) + slabsNeed)
+      let availSlabs = max(0, virtualHave.getOrDefault(slabItem) - freshNeeded.getOrDefault(slabItem))
+      if availSlabs < slabsNeed:
+        let sb = (slabsNeed - availSlabs + 5) div 6
+        task.craftQueue.add (slabItem, sb)
+        extraPlanksNeeded += sb * 3
+      task.craftQueue.add ("barrel", deficit)
+      extraPlanksNeeded += deficit * 6
+    elif item == "campfire":
+      withdrawFromChests("coal", deficit)
+      var fuel = virtualHave.getOrDefault("coal")
+      if fuel < deficit:
+        withdrawFromChests("charcoal", deficit - fuel)
+        fuel += virtualHave.getOrDefault("charcoal")
+      let craftable = min(deficit, fuel)
+      if craftable > 0:
+        task.craftQueue.add ("campfire", craftable)
+        extraLogsNeeded += craftable * 3
+        extraSticksNeeded += craftable * 3
+        let useCoal = min(craftable, virtualHave.getOrDefault("coal"))
+        virtualHave["coal"] = virtualHave.getOrDefault("coal") - useCoal
+        virtualHave["charcoal"] = virtualHave.getOrDefault("charcoal") - (craftable - useCoal)
     elif item.endsWith("_trapdoor") and item.startsWith(task.woodPrefix & "_"):
       let batches = (deficit + 1) div 2
       task.craftQueue.add (item, batches)
@@ -507,12 +535,13 @@ proc planSupplies*(task: var BotTask, view: ActorView) =
 
   # Reserve 4 extra planks for a temporary crafting_table only when the blueprint itself already needs wood
   # (stone/copper builds use existing base crafting tables via bsFindTable instead of chopping trees!).
-  let needsWood = freshNeeded.getOrDefault(planks) > 0 or freshNeeded.getOrDefault(logItem) > 0 or extraPlanksNeeded > 0
+  let needsWood = freshNeeded.getOrDefault(planks) > 0 or freshNeeded.getOrDefault(logItem) > 0 or
+    extraPlanksNeeded > 0 or extraLogsNeeded > 0
   if needsWood and task.craftQueue.len > 0 and virtualHave.getOrDefault("crafting_table") <= freshNeeded.getOrDefault("crafting_table"):
     extraPlanksNeeded += 4
 
   # Account for planks needed directly + for crafted wood items, reserving logs placed directly (e.g. corner pillars).
-  let directLogsNeeded = freshNeeded.getOrDefault(logItem)
+  let directLogsNeeded = freshNeeded.getOrDefault(logItem) + extraLogsNeeded
   let totalPlanksNeeded = freshNeeded.getOrDefault(planks) + extraPlanksNeeded
   var plankDeficit = totalPlanksNeeded - virtualHave.getOrDefault(planks)
   let spareLogs = max(0, virtualHave.getOrDefault(logItem) - directLogsNeeded)

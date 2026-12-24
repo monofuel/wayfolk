@@ -170,3 +170,28 @@ block planSuppliesCraftsHayBlockFromWheat:
   for step in task.craftQueue:
     if step.item == "hay_block": hayCount += step.count
   doAssert hayCount == 2
+
+block planSuppliesCraftsBarrelFromSlabsAndPlanks:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "barrel")]
+  task.planSupplies(ActorView())
+  var hasSlab, hasBarrel, hasPlanks = false
+  for step in task.craftQueue:
+    if step.item == "oak_slab": hasSlab = true
+    if step.item == "barrel": hasBarrel = true
+    if step.item == "oak_planks": hasPlanks = true
+  doAssert hasSlab and hasBarrel and hasPlanks,
+    "barrel must plan slabs, barrel and planks: " & $task.craftQueue
+
+block planSuppliesCraftsCampfireFromCoalLogsAndSticks:
+  var task = entryTask()
+  task.blueprint.cells = @[BlueprintCell(dx: 0, item: "campfire")]
+  let view = ActorView(inventory: @[InvItem(item: "coal", count: 1)])
+  task.planSupplies(view)
+  var hasCampfire, hasStick = false
+  for step in task.craftQueue:
+    if step.item == "campfire": hasCampfire = true
+    if step.item == "stick": hasStick = true
+  doAssert hasCampfire and hasStick,
+    "campfire must plan crafting with sticks: " & $task.craftQueue
+  doAssert task.logsWanted >= 3, "campfire must reserve 3 logs, got: " & $task.logsWanted

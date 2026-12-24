@@ -933,6 +933,8 @@ local function startIdleDecision(stock)
   elseif type(inventory) == "table" and #inventory >= 32 and bot.count("wheat") >= 64 then
     hints[#hints + 1] = "pack full of wheat: place_sign \"Food & Crops\" on an empty base chest or run base_upkeep to bake/stash"
   end
+  local storHint = _WF.goalVerify.storageOverflowHint(cfg, tick, inventory)
+  if storHint then hints[#hints + 1] = storHint end
   if #hints > 0 then ctxParts[#ctxParts + 1] = "Hints: " .. table.concat(hints, "; ") .. "." end
   local context = table.concat(ctxParts, " ")
   if type(settlementBrief) == "function" then
@@ -2475,6 +2477,9 @@ function on_task_done(kind, ok, message)
           message:lower():find("everything looks in good shape", 1, true)) then
         cfg.failedUntil["base_upkeep"] = tick + 2400
         idleLastActivityTick = tick - (cfg.quietDelayTicks or 400)
+      elseif type(message) == "string" and message:find("Shared storage is full", 1, true) then
+        cfg.failedUntil["base_upkeep"] = tick + 6000
+        cfg.failedUntil["storage_full"] = tick + 12000
       end
       saveIdleCfg(cfg)
     end

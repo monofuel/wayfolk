@@ -608,7 +608,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
     let step = task.craftQueue[0]
     # Ensure a crafting table is placed nearby if this item needs 3x3 crafting.
     let needsTable = step.item in ["chest", "furnace", "paper", "bookshelf", "enchanting_table",
-        "copper_block", "rail", "powered_rail", "ladder", "lantern", "chain", "glass_pane", "hay_block"] or
+        "copper_block", "rail", "powered_rail", "ladder", "lantern", "chain", "glass_pane", "hay_block", "barrel", "campfire"] or
       step.item.endsWith("_door") or step.item.endsWith("_fence") or
       step.item.endsWith("_fence_gate") or step.item.endsWith("_sign") or step.item.endsWith("_boat") or
       step.item.endsWith("_slab") or step.item.endsWith("_stairs") or

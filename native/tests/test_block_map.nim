@@ -802,6 +802,39 @@ block settlementBriefAndCreativeAgency:
     local okFloor194 = _WF.goalVerify.validateFreePlaceBlock(
       0.5, 64.0, 0.5, "lantern", 0, 64, 0, blocksFloor194, nil, nil)
     assert(okFloor194 == true, "floor lantern must be accepted")
+
+    -- #195: storageOverflowHint stays nil until storage_full backoff is active and the pack is full.
+    assert(_WF.goalVerify.storageOverflowHint({ failedUntil = {} }, 100, {}) == nil,
+      "hint must be nil when storage_full backoff is inactive")
+    local inv195 = {}
+    for i = 1, 30 do inv195[i] = { item = "cobblestone", count = 1 } end
+    inv195[1] = { item = "paper", count = 324 }
+    inv195[2] = { item = "bread", count = 248 }
+    inv195[3] = { item = "iron_sword", count = 1 }
+    local hint195 = _WF.goalVerify.storageOverflowHint(
+      { failedUntil = { storage_full = 200 } }, 100, inv195)
+    assert(hint195 ~= nil, "hint must fire while storage_full backoff is active")
+    assert(hint195:find("shared storage is full (30 slots carried", 1, true),
+      "hint must name the carried slot count: " .. tostring(hint195))
+    assert(hint195:find("paper x324, bread x248", 1, true),
+      "hint must rank top surplus items: " .. tostring(hint195))
+    assert(hint195:find("craft_item(name='chest')", 1, true),
+      "hint must give expansion advice: " .. tostring(hint195))
+    assert(not hint195:find("iron_sword", 1, true),
+      "hint must skip tools/weapons: " .. tostring(hint195))
+
+    -- #195: an occupied place_sign target suggests the first open adjacent cell.
+    local blocksSign195 = { world_name = function(x, y, z)
+      if x == 0 and y == 65 and z == 0 then return "stone" end
+      if y == 66 then return "air" end
+      return "stone"
+    end }
+    local okSign195, errSign195 = _WF.goalVerify.validateIdlePlaceSign(
+      0.5, 64.0, 0.5, { x = 0, y = 65, z = 0, name = "Hi" },
+      blocksSign195, { place_sign = function() end })
+    assert(not okSign195, "occupied sign target must be rejected")
+    assert(errSign195:find("Open adjacent cell: (0,66,0)", 1, true),
+      "rejection must suggest the open neighbor above: " .. tostring(errSign195))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr

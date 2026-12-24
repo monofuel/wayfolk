@@ -1239,7 +1239,15 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
     end
     if existing and existing ~= "air" and existing ~= "cave_air"
         and existing ~= "snow" and existing ~= "snow_layer" then
-      return false, string.format("rejected: target (%d,%d,%d) is occupied by %s; pick an open cell.", sx, sy, sz, existing)
+      local reject = string.format("rejected: target (%d,%d,%d) is occupied by %s; pick an open cell.", sx, sy, sz, existing)
+      for _, d in ipairs({ {0,1,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1} }) do
+        local neighbor = blocksApi.world_name(sx + d[1], sy + d[2], sz + d[3])
+        if neighbor == "air" or neighbor == "cave_air" then
+          reject = reject .. string.format(" Open adjacent cell: (%d,%d,%d).", sx + d[1], sy + d[2], sz + d[3])
+          break
+        end
+      end
+      return false, reject
     end
   end
   local raw = tostring(args.name or args.code or ""):gsub("^[|%s]+", ""):gsub("[|%s]+$", "")
@@ -1659,6 +1667,41 @@ local function buildIdleStockAndCompleted(stock, botApi, msDone, cfg, counts, ro
   return stockParts, completedAll
 end
 
+local function storageOverflowHint(cfg, nowTick, inventory)
+  if not (type(cfg) == "table" and type(cfg.failedUntil) == "table"
+      and (cfg.failedUntil.storage_full or 0) > (nowTick or 0)) then return nil end
+  if not (type(inventory) == "table" and #inventory >= 30) then return nil end
+  local function isGear(item)
+    return item:find("_sword$") or item:find("_axe$")
+      or item:find("_pickaxe$") or item:find("_shovel$")
+      or item:find("_hoe$") or item:find("_helmet$")
+      or item:find("_chestplate$") or item:find("_leggings$")
+      or item:find("_boots$") or item:find("_bed$")
+      or item == "shield" or item == "torch" or item == "wall_torch"
+      or item == "redstone_torch" or item == "water_bucket" or item == "crafting_table"
+  end
+  local counts = {}
+  for _, slot in ipairs(inventory) do
+    local item = type(slot) == "table" and type(slot.item) == "string" and slot.item:lower() or ""
+    if item ~= "" and not isGear(item) then
+      counts[item] = (counts[item] or 0) + (slot.count or 0)
+    end
+  end
+  local ranked = {}
+  for name, count in pairs(counts) do ranked[#ranked + 1] = { name = name, count = count } end
+  table.sort(ranked, function(a, b)
+    if a.count ~= b.count then return a.count > b.count end
+    return a.name < b.name
+  end)
+  local top = {}
+  for i = 1, math.min(2, #ranked) do
+    top[#top + 1] = string.format("%s x%d", ranked[i].name, ranked[i].count)
+  end
+  local topStr = table.concat(top, ", ")
+  return string.format("shared storage is full (%d slots carried%s): craft_item(name='chest') + place_block indoors, build_design a small storage annex with chests, or drop_item excess renewable clutter (paper/sugar_cane/wheat_seeds) to free slots",
+    #inventory, topStr ~= "" and ("; top surplus: " .. topStr) or "")
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
@@ -1691,6 +1734,7 @@ _WF.goalVerify = {
   canOfferUseHeld = canOfferUseHeld,
   canOfferPlaceSign = canOfferPlaceSign,
   validateIdlePlaceSign = validateIdlePlaceSign,
+  storageOverflowHint = storageOverflowHint,
   canOfferBuildRoad = canOfferBuildRoad,
   validateIdleBuildRoad = validateIdleBuildRoad,
   nextPostTaskActivityTick = nextPostTaskActivityTick,
