@@ -1,4 +1,4 @@
-## Unit tests for #215/#216: night walk guard bounds, server-refused place/mine backoffs, and smelt hints.
+## Unit tests for #215/#216/#217: night walk guard bounds, server-refused place/mine backoffs, smelt hints, and #217 idle fallback gates.
 
 import
   std/os,
@@ -107,8 +107,58 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(okG == false, "copper_block must be rejected as unsmeltable")
     assert(cfgG.lastFailure:find("smelt the ingot first", 1, true),
       "copper_block rejection must hint smelt the ingot first: " .. tostring(cfgG.lastFailure))
+
+    -- (g) #217: storage_full backoff gates the stockpile_resources fallback even with mineSign set.
+    bot = { count = function() return 0 end }
+    memory.set("basePlan", { mineSign = true })
+    local function idleDeps(storageFull)
+      return {
+        getIdleCfg = function() return { home = { x = 0, y = 64, z = 0 }, failedUntil = { storage_full = storageFull }, lastRun = {} } end,
+        getWornEquipment = function() return {} end,
+        idleBuildReady = function() return false end,
+        idleBuilt = function() return true end,
+        nearbyThreat = function() return false end,
+        nextLandmark = function() return nil end,
+        getWorldDifficulty = function() return "normal" end
+      }
+    end
+    local nameG = _WF.goalVerify.pickFallbackIdle({}, idleDeps(tick + 1200))
+    assert(nameG ~= "stockpile_resources",
+      "storage_full backoff must gate stockpile_resources even with mineSign: " .. tostring(nameG))
+    local nameH = _WF.goalVerify.pickFallbackIdle({}, idleDeps(0))
+    assert(nameH == "stockpile_resources",
+      "control: without storage_full backoff the stockpile fallback must still be chosen: " .. tostring(nameH))
+
+    -- (h) #217: protected-block break refusal backs off break_block via dispatchIdleDesignOrFree.
+    local cfgB2 = { home = { x = 0, y = 64, z = 0 }, failedUntil = {}, lastRun = {} }
+    local blocksB2 = { world_name = function() return "wall_torch" end, world_solid = function() return true end }
+    local botB2 = { mine_block = function() return false, "protected" end }
+    local okB2, resB2 = _WF.goalVerify.dispatchIdleDesignOrFree("break_block",
+      { x = 1, y = 64, z = 1 }, cfgB2, { x = 0, y = 64, z = 0, nearStructure = false },
+      blocksB2, botB2, 1000, function() end, function() end)
+    assert(okB2 == true and resB2 == false, "protected break must return true, false")
+    assert(cfgB2.failedUntil.break_block >= 1400,
+      "protected break must back off break_block by at least 400 ticks: " .. tostring(cfgB2.failedUntil.break_block))
+
+    -- (i) #217: no-support blocked sites are refused with "recently failed placement" and tagged in hints.
+    local cfgI = { blockedBuildSites = {
+      ["5,64,5"] = { x = 5, y = 64, z = 5, untilTick = tick + 4800, reason = "no valid support face" },
+      ["7,64,7"] = { x = 7, y = 64, z = 7, untilTick = tick + 4800, reason = "block was not placed" },
+      ["9,64,9"] = { x = 9, y = 64, z = 9, untilTick = tick + 4800, reason = "unreachable" } } }
+    local msgI = _WF.goalVerify.blockedUnreachableTarget(cfgI, 5, 64, 5, tick)
+    assert(msgI ~= nil and msgI:find("recently failed placement", 1, true),
+      "no-support site must be refused with recently failed placement: " .. tostring(msgI))
+    local msgJ = _WF.goalVerify.blockedUnreachableTarget(cfgI, 7, 64, 7, tick)
+    assert(msgJ ~= nil and msgJ:find("recently failed placement", 1, true),
+      "block-was-not-placed site must be refused with recently failed placement: " .. tostring(msgJ))
+    local msgK = _WF.goalVerify.blockedUnreachableTarget(cfgI, 9, 64, 9, tick)
+    assert(msgK ~= nil and msgK:find("was recently unreachable", 1, true),
+      "unreachable site must keep the existing refusal: " .. tostring(msgK))
+    local hintI = _WF.goalVerify.blockedBuildSitesHint(cfgI)
+    assert(hintI:find("— no valid support", 1, true),
+      "hint must tag no-support sites with '— no valid support': " .. tostring(hintI))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
 
-echo "PASS goal_verify (#215/#216 night walk bounds, refused place/mine backoffs, smelt hints)"
+echo "PASS goal_verify (#215/#216/#217 night walk bounds, refused place/mine backoffs, smelt hints, idle fallback gates)"

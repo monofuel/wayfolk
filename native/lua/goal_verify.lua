@@ -446,6 +446,8 @@ local function blockedBuildSitesHint(cfg)
         reason = " — unreachable"
       elseif rlow:find("collides with", 1, true) or rlow:find("too close to a completed build", 1, true) then
         reason = " — collides with completed build"
+      elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true) then
+        reason = " — no valid support"
       end
     end
     coords[#coords + 1] = string.format("(%d,%d,%d)%s", entry.x, entry.y, entry.z, reason)
@@ -462,9 +464,13 @@ local function blockedUnreachableTarget(cfg, x, y, z, nowTick)
   local bx, by, bz = math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0)
   local entry = type(cfg.blockedBuildSites) == "table"
     and cfg.blockedBuildSites[string.format("%d,%d,%d", bx, by, bz)] or nil
-  if entry and (nowTick or 0) < (entry.untilTick or 0)
-      and tostring(entry.reason or ""):lower():find("unreachable", 1, true) then
-    return string.format("Target (%d,%d,%d) was recently unreachable; walk closer by a safe route or pick a different reachable coordinate.", bx, by, bz)
+  if entry and (nowTick or 0) < (entry.untilTick or 0) then
+    local rlow = tostring(entry.reason or ""):lower()
+    if rlow:find("unreachable", 1, true) then
+      return string.format("Target (%d,%d,%d) was recently unreachable; walk closer by a safe route or pick a different reachable coordinate.", bx, by, bz)
+    elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true) then
+      return string.format("Target (%d,%d,%d) recently failed placement (%s); pick a supported open coordinate.", bx, by, bz, tostring(entry.reason))
+    end
   end
   return nil
 end
@@ -582,7 +588,7 @@ end
 local function pickFallbackIdle(stock, deps)
   local cfg = deps.getIdleCfg()
   local function ready(name, cooldown)
-    if name == "stockpile_resources" and not (memory.get("basePlan") or {}).mineSign then return false end
+    if name == "stockpile_resources" and (not (memory.get("basePlan") or {}).mineSign or (cfg.failedUntil.storage_full or 0) > tick) then return false end
     if name == "tend_crops" and not (memory.get("basePlan") or {}).farmBed and not deps.idleBuilt("farm_9x9") then return false end
     if name == "start_project" and not deps.nextLandmark() then return false end
     local prev = cfg.lastRun[name]
@@ -686,7 +692,7 @@ local function pickFallbackIdle(stock, deps)
 
   local hasIronPick = (bot.count("iron_pickaxe") + bot.count("diamond_pickaxe") + bot.count("netherite_pickaxe")
     + (stock.iron_pickaxe or 0) + (stock.diamond_pickaxe or 0) + (stock.netherite_pickaxe or 0)) > 0
-  if rawIron >= 6 and ready("smelt_item", 1800) then
+  if rawIron >= 6 and (coalTotal > 0 or logs > 0 or planks >= 2) and ready("smelt_item", 1800) then
     return "smelt_item", { name = "iron_ingot", count = math.min(16, rawIron) }
   end
   if (hasIronPick or ironIngotTotal >= 3) and (ironTotal >= 10) and diamonds < 16 and ready("stockpile_resources", 4800) then
@@ -1621,6 +1627,10 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     local okB, bxOrErr, by, bz = validateFreeBreakBlock(me.x, me.y, me.z, args.x, args.y, args.z, blocksApi, me.nearStructure)
     if not okB then
+      if tostring(bxOrErr or ""):find("cannot break protected block", 1, true) then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.break_block = math.max(cfg.failedUntil.break_block or 0, (tickNow or 0) + 400)
+      end
       cfg.lastFailure = bxOrErr; saveIdleCfg(cfg); logFn("idle: " .. bxOrErr); return true, false
     end
     local mOk, mErr = botApi.mine_block(bxOrErr, by, bz, true)
