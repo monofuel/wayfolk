@@ -821,6 +821,20 @@ local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
         and (head == nil or isWalkPassable(head))
         and (above == nil or isWalkPassable(above)) then
       msg = msg .. string.format(" Try (%d,%d,%d) above %s.", x, y + 1, z, feet)
+    elseif blocksApi then
+      -- #223: no lift-off option; point at a nearby open dry foot cell instead.
+      for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
+        local nx, ny, nz = x + d[1], y + d[2], z + d[3]
+        local nf = blocksApi.world_name(nx, ny - 1, nz)
+        local nfeet = blocksApi.world_name(nx, ny, nz)
+        local nhead = blocksApi.world_name(nx, ny + 1, nz)
+        if nf ~= nil and not isBadWalkFloor(nf)
+            and nfeet ~= nil and isWalkPassable(nfeet)
+            and nhead ~= nil and isWalkPassable(nhead) then
+          msg = msg .. string.format(" Open dry foot cell nearby: (%d,%d,%d).", nx, ny, nz)
+          break
+        end
+      end
     end
     return false, msg
   end
@@ -1053,6 +1067,7 @@ local function normalizeBuildDesign(raw)
       if ch == "." or ch == " " then return "" end
       return pal[ch] or ""
     end
+    local firstLightErr, extraLights = nil, {}
     for ly = 2, #grid do
       for rz, row in ipairs(grid[ly]) do
         for cx = 1, #row do
@@ -1068,9 +1083,15 @@ local function normalizeBuildDesign(raw)
               local belowLabel = below ~= "" and below or "air"
               local above = cellItem(ly + 1, rz, cx)
               local ceilingHint = above ~= "" and " Or use lantern to hang from the block above." or ""
-              return nil, string.format(
+              local errText = string.format(
                 "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).%s",
                 item, ly, belowLabel, rz, cx, ceilingHint)
+              -- #223: keep the first violation as the main error; list later ones compactly.
+              if not firstLightErr then
+                firstLightErr = errText
+              elseif #extraLights < 4 then
+                extraLights[#extraLights + 1] = string.format("%s at layer %d row %d col %d", item, ly, rz, cx)
+              end
             end
           elseif LANTERN_ITEMS[item] then
             local belowItem = cellItem(ly - 1, rz, cx)
@@ -1079,18 +1100,33 @@ local function normalizeBuildDesign(raw)
             if not okSup then
               local belowLbl = belowItem ~= "" and belowItem or "air"
               local aboveLbl = aboveItem ~= "" and aboveItem or "air"
+              local errText
               if ly == #grid then
-                return nil, string.format(
+                errText = string.format(
                   "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, top layer — no ceiling above); put a roof block at layer %d row %d col %d and hang the lantern beneath it at layer %d row %d col %d, or put a solid block below at layer %d row %d col %d, or replace it with '.'.",
                   item, ly, rz, cx, ly - 1, belowLbl, ly, rz, cx, ly - 1, rz, cx, ly - 1, rz, cx)
+              else
+                errText = string.format(
+                  "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d. (or replace it with '.' if unneeded).",
+                  item, ly, rz, cx, ly - 1, belowLbl, ly + 1, aboveLbl, ly - 1, rz, cx, ly + 1, rz, cx)
               end
-              return nil, string.format(
-                "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d. (or replace it with '.' if unneeded).",
-                item, ly, rz, cx, ly - 1, belowLbl, ly + 1, aboveLbl, ly - 1, rz, cx, ly + 1, rz, cx)
+              -- #223: keep the first violation as the main error; list later ones compactly.
+              if not firstLightErr then
+                firstLightErr = errText
+              elseif #extraLights < 4 then
+                extraLights[#extraLights + 1] = string.format("%s at layer %d row %d col %d", item, ly, rz, cx)
+              end
             end
           end
         end
       end
+    end
+    -- #223: report every unsupported light in one rejection instead of one per turn.
+    if firstLightErr then
+      if #extraLights > 0 then
+        return nil, firstLightErr .. " Also unsupported in this blueprint: " .. table.concat(extraLights, "; ") .. "."
+      end
+      return nil, firstLightErr
     end
   end
   return { palette = pal, layers = layers }, nil

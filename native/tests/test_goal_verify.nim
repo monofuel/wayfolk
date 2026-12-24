@@ -210,6 +210,7 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(not okS and errS:find("place_sign with name=", 1, true),
       "blank sign must point to place_sign with name=: " .. tostring(errS))
 
+    do
     -- (l) #220: double-axis sign flip, place_sign ground support, headroom backoff, midair Y-anchor.
     local _, errL1 = _WF.goalVerify.planWalkHop(-31, 65, -361, 27, 64, 355, 64, 16, nil)
     assert(errL1:find("Did you mean (-27,64,-355)?", 1, true),
@@ -254,7 +255,9 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     local okM, errM = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "cobblestone", 0, 72, 0, mkBlocks({}), botK, {})
     assert(not okM and errM:find("You are at (0,64,0)", 1, true) and errM:find("near Y=64", 1, true),
       "midair place must anchor to bot Y: " .. tostring(errM))
+    end
 
+    do
     -- (m) #221: unreachable tkBuild origins tag as unreachable; sign supply shortage backs off place_sign.
     local cfgM = { blockedBuildSites = {
       ["2,70,8"] = { x = 2, y = 70, z = 8, untilTick = tick + 4800,
@@ -282,7 +285,9 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     on_task_done("tkMineResource", false, "Check base chests for torches or craft torches before mining.")
     assert((getIdleCfg().failedUntil.stockpile_resources or 0) >= tickBeforeM + 600,
       "torch-less mining refusal must back off stockpile_resources")
+    end
 
+    do
     -- (n) #222: rail/path clearance and existing-block tags; dry walk back and ingot craft backoffs.
     local cfgN = { blockedBuildSites = {
       ["-5,71,1"] = { x = -5, y = 71, z = 1, untilTick = tick + 4800, reason = "Keep rail clear at -5,71,1." },
@@ -312,6 +317,27 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(cfgCraft.lastWork:find("Missing materials to craft copper_block", 1, true)
       and cfgCraft.lastWork:find("Use smelt_item", 1, true),
       "ingot craft failure must keep the prefix and hint smelt_item: " .. tostring(cfgCraft.lastWork))
+    end
+
+    do
+    -- (o) #223: nearby dry foot cell hint; multiple unsupported lights in one rejection.
+    local blBlocked = mkBlocks({ ["0,70,0"] = "dirt", ["0,71,0"] = "cobblestone", ["0,72,0"] = "cobblestone",
+      ["1,70,0"] = "grass_block", ["1,71,0"] = "air", ["1,72,0"] = "air" })
+    local okO1, errO1 = _WF.goalVerify.planWalkHop(0, 64, 0, 0, 71, 0, 64, 16, blBlocked)
+    assert(not okO1 and errO1:find("Open dry foot cell nearby: (1,71,0).", 1, true),
+      "blocked foot cell must suggest a nearby dry foot cell: " .. tostring(errO1))
+    local blLift = mkBlocks({ ["0,70,0"] = "dirt", ["0,71,0"] = "cobblestone", ["0,72,0"] = "air" })
+    local okO2, errO2 = _WF.goalVerify.planWalkHop(0, 64, 0, 0, 71, 0, 64, 16, blLift)
+    assert(not okO2 and errO2:find("Try (0,72,0) above cobblestone.", 1, true),
+      "positive control must keep the above-hint: " .. tostring(errO2))
+
+    local _, errO3 = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { C = "cobblestone", L = "lantern" }, layers = { "CCC/CCC", ".../...", ".L./L.." } }, nil, nil, nil, nil)
+    assert(errO3 ~= nil and errO3:find("top layer — no ceiling above", 1, true),
+      "top-layer lantern must say top layer: " .. tostring(errO3))
+    assert(errO3:find("Also unsupported in this blueprint: lantern at layer 3 row 2 col 1.", 1, true),
+      "second top-layer lantern must be listed: " .. tostring(errO3))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
