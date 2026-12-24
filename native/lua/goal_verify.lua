@@ -566,6 +566,40 @@ local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveId
   return false
 end
 
+-- #242: unified tkMineResource failure backoffs shared by the idle and background completion paths.
+local function applyMineResourceFailureBackoff(cfg, message, tick)
+  if type(cfg) ~= "table" or type(message) ~= "string" then return false end
+  local function backoff(key, delay)
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil[key] = math.max(cfg.failedUntil[key] or 0, (tick or 0) + delay)
+  end
+  local applied = false
+  if message:find("End of open marked stairs", 1, true) then
+    backoff("stockpile_resources", 3600)
+    applied = true
+  elseif message:find("return stairs are obstructed", 1, true) then
+    backoff("stockpile_resources", 3600)
+    applied = true
+  elseif message:find("Returned without", 1, true) then
+    backoff("stockpile_resources", 2400)
+    applied = true
+  elseif message:find("mine entrance is unreachable", 1, true)
+      or message:find("reach the remembered mine entrance", 1, true)
+      or message:find("mine marker is no longer visible", 1, true)
+      or message:find("No surveyed dry walk back", 1, true) then
+    backoff("stockpile_resources", 1200)
+    applied = true
+  elseif message:find("craft torches before mining", 1, true) then
+    backoff("stockpile_resources", 600)
+    applied = true
+  elseif message:find("No safe storage space", 1, true) then
+    backoff("stockpile_resources", 6000)
+    backoff("storage_full", 12000)
+    applied = true
+  end
+  return applied
+end
+
 local function isSiteBlockReason(msg)
   local low = tostring(msg or ""):lower()
   -- Blueprint schema errors are never site obstructions (#158).
@@ -2427,6 +2461,7 @@ _WF.goalVerify = {
   dispatchIdleSmelt = dispatchIdleSmelt,
   blockedUnreachableTarget = blockedUnreachableTarget,
   recordUnreachablePlaceFailure = recordUnreachablePlaceFailure,
+  applyMineResourceFailureBackoff = applyMineResourceFailureBackoff,
   dispatchIdlePlaceSign = dispatchIdlePlaceSign,
   pruneIdleMemory = pruneIdleMemory,
   pruneRejectedSites = pruneRejectedSites,

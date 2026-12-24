@@ -2441,20 +2441,8 @@ function on_task_done(kind, ok, message)
       elseif kind == "tkMineResource" and not ok then
         local result = message or ""
         cfg.lastWork = result:sub(1, 200)
-        if result:find("return stairs are obstructed", 1, true) then
-          cfg.failedUntil.stockpile_resources = tick + 3600
-        elseif result:find("Returned without", 1, true) then
-          cfg.failedUntil.stockpile_resources = tick + 2400
-        elseif result:find("mine entrance is unreachable", 1, true) or result:find("reach the remembered mine entrance", 1, true) or result:find("mine marker is no longer visible", 1, true) or result:find("No surveyed dry walk back", 1, true) then
-          cfg.failedUntil.stockpile_resources = tick + 1200
-        elseif result:find("craft torches before mining", 1, true) then
-          -- #221: mining refused for lack of torches backs off stockpile briefly.
-          cfg.failedUntil.stockpile_resources = tick + 600
-        elseif result:find("No safe storage space", 1, true) then
-          -- #238: mining load had no safe storage; back off stockpile and storage.
-          cfg.failedUntil.stockpile_resources = math.max(cfg.failedUntil.stockpile_resources or 0, tick + 6000)
-          cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
-        end
+        -- #242: unified mine-resource failure backoffs shared with the background path.
+        _WF.goalVerify.applyMineResourceFailureBackoff(cfg, result, tick)
       elseif kind == "tkBuild" and (finishedChoice == "build_design" or (not ok and (message or ""):find("flat, clear spot",1,true))) then
         cfg.lastWork = message:sub(1,180)
         if ok and finishedChoice == "build_design" and not recordedAsciiLandmark then
@@ -2726,12 +2714,10 @@ function on_task_done(kind, ok, message)
       cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
       saveIdleCfg(cfg)
     end
-    -- #238: persist storage backoff for background/post-reload tkMineResource storage-full failures.
-    if kind == "tkMineResource" and not ok and type(message) == "string" and message:find("No safe storage space", 1, true) then
+    -- #242: unified mine-resource failure backoffs for background/post-reload completions.
+    if kind == "tkMineResource" and not ok and type(message) == "string" then
       local cfg = getIdleCfg()
-      cfg.failedUntil.stockpile_resources = math.max(cfg.failedUntil.stockpile_resources or 0, tick + 6000)
-      cfg.failedUntil.storage_full = math.max(cfg.failedUntil.storage_full or 0, tick + 12000)
-      saveIdleCfg(cfg)
+      if _WF.goalVerify.applyMineResourceFailureBackoff(cfg, message, tick) then saveIdleCfg(cfg) end
     end
     log("background task done (" .. tostring(kind) .. "): " .. tostring(message))
   end
@@ -2898,18 +2884,20 @@ function on_query(id, reply)
   local duskAbortable = curActive and type(vrMod.duskAbortableTasks) == "table"
     and vrMod.duskAbortableTasks[curK] == true
   if (idle or duskAbortable) and type(vrMod.shouldReturnBeforeDusk) == "function"
-      and (type(reply.timeOfDay) == "number" or reply.isThundering == true)
-      and idleCurrentChoice ~= "return_home" then
+      and (type(reply.timeOfDay) == "number" or reply.isThundering == true) then
     local cfg = getIdleCfg()
     local h = type(cfg.home) == "table" and cfg.home or nil
     local storming = (reply.isThundering == true)
-    if vrMod.shouldReturnBeforeDusk(reply.timeOfDay, h, curK, curActive, storming) and tick >= (cfg.failedUntil.return_home or 0) then
+    -- #242: pass the in-flight choice so water escapes and underway returns are never blind-aborted.
+    if vrMod.shouldReturnBeforeDusk(reply.timeOfDay, h, curK, curActive, storming, idleCurrentChoice)
+        and tick >= (cfg.failedUntil.return_home or 0) then
       if curActive then bot.cancel_all() end
       local dx, dz = h.x - me.x, h.z - me.z
       local dist = math.sqrt(dx * dx + dz * dz)
       local hop = math.min(dist, 24)
       idleTaskActive = true
       idleCurrentChoice = "return_home"
+      idleDecisionKey = nil -- #242: drop any in-flight pre-dusk LLM request so it cannot fire stale actions.
       bot.goto_pos(me.x + dx * hop / dist, dist <= 24 and (h.y or -999) or -999, me.z + dz * hop / dist, 3.0)
       if curActive then
         log("safety: aborting " .. curK .. " at dusk to head home")
@@ -3037,6 +3025,7 @@ function update()
   end
   if idleTaskActive then
     idleTaskActive = false
+    idleCurrentChoice = nil -- #242: a stale "return_home" choice must never stick if a task ends outside on_task_done.
     idleLastActivityTick = tick
   end
 
@@ -3294,6 +3283,7 @@ function update()
         cfg.home = nil
         saveIdleCfg(cfg)
         idleTaskActive = true
+        idleCurrentChoice = "shore" -- #242: mark the swim so dusk safety never blind-aborts it.
         bot.goto_pos(curX + 12.0, -999, curZ, 2.0)
         log("safety: home tile was wet — clearing home and swimming toward dry shore")
         return
@@ -3310,6 +3300,7 @@ function update()
       local tx = (rot == 0 and dist <= 20.0) and cfg.home.x or (curX + rx * hop)
       local tz = (rot == 0 and dist <= 20.0) and cfg.home.z or (curZ + rz * hop)
       idleTaskActive = true
+      idleCurrentChoice = "return_home" -- #242: mark the swim so dusk safety never blind-aborts it.
       bot.goto_pos(tx, -999, tz, 2.0)
       log("safety: escaping water back toward base home")
       return

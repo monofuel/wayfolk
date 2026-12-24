@@ -703,6 +703,75 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(_WF.goalVerify.getBaseDefectsState().byKind.yard ~= nil,
       "pending-fill survey must keep recording the yard defect")
     end
+
+    do
+    -- (af) #242: dusk/storm safety never blind-aborts water escapes or underway returns,
+    -- and tkMineResource failure backoffs are unified across idle and background paths.
+    -- Reset policy.lua's LOCAL idle state first (locals are not globals!).
+    on_task_done("tkGoto", true, "")
+    memory.set("idle", { enabled = true, home = { x = 10, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    local gotoAF = 0
+    bot = {
+      task = function() return { active = true, kind = "tkGoto", status = "moving" } end,
+      jobs = function() return {} end,
+      queued = function() return {} end,
+      goto_pos = function() gotoAF = gotoAF + 1; return true end,
+      cancel_all = function() end,
+      count = function() return 0 end
+    }
+    -- In-water swim: never blind-aborted while local idleCurrentChoice is genuinely nil.
+    me.inWater = true
+    gotoAF = 0
+    on_query("q_water", { timeOfDay = 11800, isThundering = false })
+    assert(gotoAF == 0, "in-water escape must not be aborted by dusk safety")
+
+    -- Dusk survival still aborts an abortable field task far from home.
+    me.inWater = false
+    bot.task = function() return { active = true, kind = "tkHarvestTrees", status = "working" } end
+    gotoAF = 0
+    on_query("q_dusk", { timeOfDay = 11800, isThundering = false })
+    assert(gotoAF == 1, "dusk survival must still abort tkHarvestTrees far from home")
+
+    -- Underway return: the active local "return_home" choice blocks re-abort.
+    bot.task = function() return { active = true, kind = "tkGoto", status = "moving" } end
+    gotoAF = 0
+    on_query("q_underway", { timeOfDay = 11800, isThundering = false })
+    assert(gotoAF == 0, "underway return_home must not be re-aborted")
+
+    -- Direct guard checks on the exported shouldReturnBeforeDusk.
+    local vrAF = _WF.vrSocial.init({ nearbyThreat = function() return false end })
+    local homeAF = { x = 10, y = 64, z = -340 }
+    for _, choice in ipairs({ "return_home", "return_up", "shore" }) do
+      assert(vrAF.shouldReturnBeforeDusk(11800, homeAF, "tkGoto", true, false, choice) == false,
+        "underway " .. choice .. " return must not be re-aborted")
+    end
+    assert(vrAF.shouldReturnBeforeDusk(11800, homeAF, "tkGoto", true, false, "walk_to") == true,
+      "dry walk_to far from home must still abort at dusk")
+    me.inWater = true
+    assert(vrAF.shouldReturnBeforeDusk(11800, homeAF, "tkGoto", true, false, "walk_to") == false,
+      "in-water walk_to must not be aborted")
+    me.inWater = false
+
+    -- Background/post-reload tkMineResource failures share the unified backoffs.
+    on_task_done("tkGoto", true, "")
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    on_task_done("tkMineResource", false, "The signed mine entrance is unreachable.")
+    local cfgAF = getIdleCfg()
+    assert(cfgAF.lastWork == nil, "unreachable-entrance failure must hit the background branch, not the idle branch")
+    assert((cfgAF.failedUntil.stockpile_resources or 0) >= tick + 1200,
+      "background unreachable-entrance failure must back off stockpile_resources by 1200 ticks")
+    assert((cfgAF.failedUntil.storage_full or 0) == 0,
+      "unreachable-entrance failure must not set storage_full")
+
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    on_task_done("tkMineResource", false, "No safe storage space for a mining load of raw_iron.")
+    local cfgAF2 = getIdleCfg()
+    assert(cfgAF2.lastWork == nil, "storage-full failure must hit the background branch, not the idle branch")
+    assert((cfgAF2.failedUntil.stockpile_resources or 0) >= tick + 6000,
+      "background storage-full mining failure must back off stockpile_resources by 6000 ticks")
+    assert((cfgAF2.failedUntil.storage_full or 0) >= tick + 12000,
+      "background storage-full mining failure must back off storage_full by 12000 ticks")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

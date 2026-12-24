@@ -669,10 +669,14 @@ local function initVrSocial(deps)
     tkTendCrops = true, tkFishing = true, tkTendLivestock = true
   }
 
-  local function shouldReturnBeforeDusk(tod, home, curKind, active, storming)
+  local function shouldReturnBeforeDusk(tod, home, curKind, active, storming, currentChoice)
     local isStorm = (storming == true) or (storming == nil and me.isThundering == true)
     local isLateDay = (type(tod) == "number" and tod >= 11400 and tod < 12541)
     if (not isStorm) and (not isLateDay) then return false end
+    -- #242: never blind-abort a shore/water-escape swim with a distant home bearing,
+    -- and never re-abort a return that is already underway.
+    if me.inWater then return false end
+    if currentChoice == "return_home" or currentChoice == "return_up" or currentChoice == "shore" then return false end
     if me.nonOverworld or isTourActive() or deps.nearbyThreat() then return false end
     if type(home) ~= "table" or not home.x or not home.z then return false end
     if active and curKind ~= "tkNone" then
