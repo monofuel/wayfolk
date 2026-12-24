@@ -1054,7 +1054,7 @@ local function startIdleDecision(stock)
           offered[name] = desc
           offeredNonRest = offeredNonRest + 1
         end
-      elseif name == "stockpile_resources" and not _WF.goalVerify.canOfferStockpile({ hasMineSign = (memory.get("basePlan") or {}).mineSign ~= nil, iron = ironTotal + rawIronTotal, diamonds = diamondTotal, coal = coalTotal, cobble = cobbleTotal, logs = logs, planks = planks, holdWood = isDusk or (isNight and worldDifficulty ~= "peaceful"), woodOnCooldown = tick < (cfg.failedUntil.harvest_trees or 0) }) then
+      elseif name == "stockpile_resources" and not _WF.goalVerify.canOfferStockpile({ hasMineSign = (memory.get("basePlan") or {}).mineSign ~= nil, iron = ironTotal + rawIronTotal, diamonds = diamondTotal, coal = coalTotal, cobble = cobbleTotal, logs = logs, planks = planks, holdWood = isDusk or (isNight and worldDifficulty ~= "peaceful"), woodOnCooldown = tick < (cfg.failedUntil.harvest_trees or 0), storageFull = (cfg.failedUntil.storage_full or 0) > tick }) then
         -- An idle supply run must not search for new shafts around the settlement.
       elseif (isNight or isDusk) and nightUnsafe[name] then
         -- avoid venturing into unlit wild terrain at night or in thunderstorms
@@ -1082,9 +1082,7 @@ local function startIdleDecision(stock)
         -- only advance when the active passion project has an executable next step
       elseif name == "build_farm" and (memory.get("basePlan") or {}).farmBed then
         -- already have a proper 9x9 irrigated farm at base
-      elseif name == "smelt_item" and rawIronTotal < 4 and rawCopperTotal < 4 and rawGoldTotal < 4
-          and sandTotal < 4 and clayBallTotal < 4 and rawFoodTotal < 2
-          and coalTotal >= 48 and (cobbleTotal == 0 or bot.count("stone") + (idleLastStock.stone or 0) >= 128) then
+      elseif name == "smelt_item" and not _WF.goalVerify.canOfferSmelt({ rawIron = rawIronTotal, rawCopper = rawCopperTotal, rawGold = rawGoldTotal, sand = sandTotal, clayBall = clayBallTotal, rawFood = rawFoodTotal, coal = coalTotal, logs = logs, planks = planks, cobble = cobbleTotal, stone = bot.count("stone") + (idleLastStock.stone or 0) }) then
         -- nothing useful to smelt right now
       elseif name == "go_fishing" and not canFishNow(idleLastStock) then
         -- wait until a fishing rod or string is available

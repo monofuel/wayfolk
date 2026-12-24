@@ -68,8 +68,10 @@ proc completedFootprints*(memory: JsonNode): seq[BaseHull] =
 
 proc buildOriginSignHint*(bx, bz, x, y, z: int, maxHoriz = 24): string =
   ## Suggest a sign-flipped origin when the requested build site mirrors across the bot.
-  let sx = if abs(-x - bx) < abs(x - bx): -x else: x
-  let sz = if abs(-z - bz) < abs(z - bz): -z else: z
-  if (sx != x or sz != z) and abs(sx - bx) <= maxHoriz and abs(sz - bz) <= maxHoriz:
+  let flipX = abs(x - bx) > maxHoriz * 2 and abs(-x - bx) <= maxHoriz
+  let flipZ = abs(z - bz) > maxHoriz * 2 and abs(-z - bz) <= maxHoriz
+  if flipX or flipZ:
+    let sx = if flipX: -x else: x
+    let sz = if flipZ: -z else: z
     return " Check +/- sign on X/Z (your X=" & $bx & ", Z=" & $bz & "). Did you mean (" & $sx & "," & $y & "," & $sz & ")?"
   ""

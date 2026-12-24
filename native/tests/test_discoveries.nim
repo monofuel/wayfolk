@@ -797,6 +797,19 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
       { x = -30, y = 64, z = -340, name = "Harbor Pier|Est. Day 5" }, nil, signBot206)
     assert(okReal, "real plaque lines must be accepted")
     end
+
+    do
+    -- #207: full storage suppresses stockpile offers; smelt offers need fuel.
+    assert(_WF.goalVerify.canOfferStockpile({ hasMineSign = true, iron = 0, storageFull = true }) == false,
+      "full storage must suppress stockpile offers")
+    assert(_WF.goalVerify.canOfferSmelt({ rawIron = 8, coal = 0, logs = 0, planks = 0 }) == false,
+      "smelt without fuel must not be offered")
+    assert(_WF.goalVerify.canOfferSmelt({ rawIron = 8, coal = 4, logs = 0, planks = 0 }) == true,
+      "smelt with fuel and ore must be offered")
+    local okWalk207, msgWalk207 = _WF.goalVerify.planWalkHop(1, 72, 10, -4, 63, -16, 24, 10, nil)
+    assert(not okWalk207 and not (msgWalk207:find("Did you mean", 1, true)),
+      "near-miss walk target must not suggest a sign flip: " .. tostring(msgWalk207))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

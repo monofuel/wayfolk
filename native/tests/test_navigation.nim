@@ -457,6 +457,19 @@ block explicitYPartialPathStopsWhenWaypointsEndAtDrop:
   task.stepGoto(view,input,query)
   doAssert input.forward == 0 and input.sneak
 
+block explicitYTerraceDipWithinFourBlocksStaysComplete:
+  # #207: a gentle 1-block-per-step surface dip down to 68 stays complete,
+  # while a descent below 71 - 4 is still truncated at the route floor.
+  var task: BotTask
+  let view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl 6)
+  task.startGoto(view, 8.5, 71.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":70,"z":0.5},{"x":2.5,"y":69,"z":0.5},{"x":3.5,"y":68,"z":0.5},{"x":4.5,"y":69,"z":0.5},{"x":5.5,"y":70,"z":0.5},{"x":6.5,"y":71,"z":0.5}]}""",20)
+  doAssert task.nav.completePath and task.nav.waypoints.len == 7
+  task.startGoto(view, 8.5, 71.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":true,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":70,"z":0.5},{"x":2.5,"y":69,"z":0.5},{"x":3.5,"y":68,"z":0.5},{"x":4.5,"y":67,"z":0.5},{"x":5.5,"y":66,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath
+
 block truncatedExplicitYWalkProbesLateralDetour:
   # #183: an explicit-Y guarded walk truncated at a drop probes a lateral
   # detour instead of re-requesting the same straight-line path.

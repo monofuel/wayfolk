@@ -671,8 +671,8 @@ end
 
 local function coordSignHint(mx, my, mz, tx, ty, tz, maxReach)
   local hint = string.format(" You are at (%d,%d,%d).", mx, my, mz)
-  local flipX = math.abs(tx - mx) > maxReach and math.abs(tx + mx) <= maxReach
-  local flipZ = math.abs(tz - mz) > maxReach and math.abs(tz + mz) <= maxReach
+  local flipX = math.abs(tx - mx) > maxReach * 2 and math.abs(tx + mx) <= maxReach
+  local flipZ = math.abs(tz - mz) > maxReach * 2 and math.abs(tz + mz) <= maxReach
   if flipX or flipZ then
     local sx = flipX and -tx or tx
     local sz = flipZ and -tz or tz
@@ -1802,11 +1802,22 @@ end
 -- #204: stockpile_resources is only worth offering when some stockpile is short.
 local function canOfferStockpile(opts)
   opts = opts or {}
-  if not opts.hasMineSign then return false end
+  if not opts.hasMineSign or opts.storageFull then return false end
   if (opts.iron or 0) < 32 or (opts.diamonds or 0) < 24 or (opts.coal or 0) < 24 or (opts.cobble or 0) < 64 then
     return true
   end
   return (not opts.holdWood) and (not opts.woodOnCooldown) and (opts.logs or 0) < 24 and (opts.planks or 0) < 48
+end
+
+-- #207: smelt_item is only worth offering when the bot has fuel and something to smelt.
+local function canOfferSmelt(opts)
+  opts = opts or {}
+  local hasFuel = (opts.coal or 0) > 0 or (opts.logs or 0) > 0 or (opts.planks or 0) >= 2
+  if not hasFuel then return false end
+  local needsItem = (opts.rawIron or 0) >= 4 or (opts.rawCopper or 0) >= 4 or (opts.rawGold or 0) >= 4 or (opts.sand or 0) >= 4 or (opts.clayBall or 0) >= 4 or (opts.rawFood or 0) >= 2
+  local needsCharcoal = (opts.coal or 0) < 48 and (opts.logs or 0) >= 2
+  local needsStone = (opts.cobble or 0) > 0 and (opts.stone or 0) < 128
+  return needsItem or needsCharcoal or needsStone
 end
 
 _WF.goalVerify = {
@@ -1846,6 +1857,7 @@ _WF.goalVerify = {
   validateIdleBuildRoad = validateIdleBuildRoad,
   nightWalkGuard = nightWalkGuard,
   canOfferStockpile = canOfferStockpile,
+  canOfferSmelt = canOfferSmelt,
   pruneIdleMemory = pruneIdleMemory,
   pruneRejectedSites = pruneRejectedSites,
   nextPostTaskActivityTick = nextPostTaskActivityTick,

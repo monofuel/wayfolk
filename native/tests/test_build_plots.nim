@@ -305,3 +305,5 @@ block buildOriginSignHintSuggestsFlippedCoords:
   let hint = buildOriginSignHint(-32, -301, -36, 63, 302)
   doAssert "Did you mean (-36,63,-302)?" in hint, hint
   doAssert buildOriginSignHint(0, 0, 50, 64, 50) == ""
+  # #207: a target barely past maxReach never suggests a bogus sign flip.
+  doAssert buildOriginSignHint(1, 10, -4, 63, -16) == ""

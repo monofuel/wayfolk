@@ -33,7 +33,7 @@ proc startGoto*(task: var BotTask, view: ActorView, x, y, z: float64, radius = 1
     if y <= -900:
       task.nav.guardDrops = true
     elif y >= view.y - 3.0:
-      task.nav.minimumRouteY = some(min(y, view.y) - 2.0)
+      task.nav.minimumRouteY = some(min(y, view.y) - 4.0)
 
 proc startFollow*(task: var BotTask, view: ActorView, playerName: string, recipient = "") =
   ## Continuously follow the named player until stopped.
