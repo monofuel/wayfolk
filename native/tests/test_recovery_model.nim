@@ -233,4 +233,23 @@ proc main() =
   joinThread(fixture)
   fixturePort.close()
 
+block idleArgumentRejectionsNameOffenders:
+  # #224: idle action rejections must name the offending field, not a generic message.
+  let offered = {"craft_item": "Craft"}.toOrderedTable
+  try:
+    discard validateIdleAction("game_action", """{"action":"craft_item","name":"torch","items":[{"item":"stone"}]}""", offered, 0)
+    doAssert false, "items must be rejected for idle actions"
+  except ValueError as e:
+    doAssert "use name and count" in e.msg, "items rejection must name the field: " & e.msg
+  try:
+    discard validateIdleAction("game_action", """{"action":"craft_item","name":"torch","count":32}""", offered, 0)
+    doAssert false, "count over 16 must be rejected"
+  except ValueError as e:
+    doAssert "between 1 and 16" in e.msg, "count rejection must name the range: " & e.msg
+  try:
+    discard validateIdleAction("game_action", """{"action":"craft_item","name":"torch","destination":"chest"}""", offered, 0)
+    doAssert false, "destination must be rejected for idle actions"
+  except ValueError as e:
+    doAssert "omit destination" in e.msg, "destination rejection must name the field: " & e.msg
+
 when isMainModule: main()

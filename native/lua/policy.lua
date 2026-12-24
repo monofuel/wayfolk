@@ -2398,8 +2398,17 @@ function on_task_done(kind, ok, message)
         _WF.goalVerify.recordUnreachablePlaceFailure(cfg, kind, message, tick, saveIdleCfg)
       end
       if kind == "tkSmelt" then
-        cfg.lastWork = ok and "Furnace loaded. Check actual output stock before crafting."
-          or "Smelting failed. Check fuel, input and available furnaces or change approach."
+        if ok then
+          cfg.lastWork = "Furnace loaded. Check actual output stock before crafting."
+        else
+          if (message or ""):find("carried or in nearby chests", 1, true)
+              or (message or ""):find("No fuel", 1, true) then
+            cfg.lastWork = message:sub(1, 200)
+            cfg.failedUntil.smelt_item = math.max(cfg.failedUntil.smelt_item or 0, tick + 600)
+          else
+            cfg.lastWork = "Smelting failed. Check fuel, input and available furnaces or change approach."
+          end
+        end
       elseif (message or ""):find("No marked crop bed",1,true) then
         cfg.lastWork = "No marked crop bed in range. Leave scattered plants alone."
         cfg.failedUntil.tend_crops = tick + 2400

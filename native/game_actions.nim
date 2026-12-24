@@ -193,6 +193,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   let code = string(input.code)
   if code.len > 16_384:
     raise newException(ValueError, "Lua code exceeds 16 KiB limit")
+  if idle and input.items.len > 0:
+    raise newException(ValueError, "Unsupported idle action argument: idle actions use name and count (not items).")
   if input.items.len > itemSlots:
     raise newException(ValueError, "too many requested items")
   var decodedDesign: Option[DesignSpec]
@@ -294,9 +296,16 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if input.action == "build_road" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
       raise newException(ValueError, "Build_road needs destination X and Z.")
     let maxIdleCount = if input.action == "drop_item" and dropItem in ["wheat_seeds", "beetroot_seeds", "rotten_flesh"]: 64 else: 16
-    if code != "" or destination != "" or input.structure.isSome or
-        input.items.len > 0 or cleanCount.get(1) notin 1..maxIdleCount:
-      raise newException(ValueError, "Unsupported idle action argument.")
+    if input.items.len > 0:
+      raise newException(ValueError, "Unsupported idle action argument: idle actions use name and count (not items).")
+    if cleanCount.get(1) notin 1..maxIdleCount:
+      raise newException(ValueError, "Unsupported idle action argument: count must be between 1 and " & $maxIdleCount & ".")
+    if code != "" or destination != "" or input.structure.isSome:
+      var badFields: seq[string]
+      if code != "": badFields.add "code"
+      if destination != "": badFields.add "destination"
+      if input.structure.isSome: badFields.add "structure"
+      raise newException(ValueError, "Unsupported idle action argument: omit " & badFields.join(", ") & " for idle actions.")
   var cleanName = strippedName
   if input.action in ["place_block", "drop_item", "use_held", "craft_item", "smelt_item", "mine_resource"]:
     cleanName = cleanName.toLowerAscii()

@@ -338,6 +338,19 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(errO3:find("Also unsupported in this blueprint: lantern at layer 3 row 2 col 1.", 1, true),
       "second top-layer lantern must be listed: " .. tostring(errO3))
     end
+
+    do
+    -- (p) #224: smelt failure with no raw copper must back off smelt_item and keep the message.
+    memory.set("idle", { enabled = true, home = { x = -30, y = 64, z = -340 }, lastRun = {}, failedUntil = {} })
+    idleTaskActive = true
+    idleCurrentChoice = "smelt_item"
+    on_task_done("tkSmelt", false, "No raw_copper carried or in nearby chests to smelt copper_ingot.")
+    local cfgSmelt = getIdleCfg()
+    assert((cfgSmelt.failedUntil.smelt_item or 0) >= tick + 600,
+      "no-copper smelt failure must back off smelt_item by 600 ticks")
+    assert(cfgSmelt.lastWork:find("No raw_copper carried or in nearby chests", 1, true),
+      "no-copper smelt failure must preserve the message: " .. tostring(cfgSmelt.lastWork))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
