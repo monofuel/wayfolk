@@ -1,4 +1,4 @@
-## Unit tests for #215: night walk guard safe home bounds and no-support tkPlace backoff.
+## Unit tests for #215/#216: night walk guard bounds, server-refused place/mine backoffs, and smelt hints.
 
 import
   std/os,
@@ -71,8 +71,44 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
       "chat build_design description must mention lantern support")
     assert(_WF.catalog.IDLE_ACTIONS.build_design:find("lantern", 1, true),
       "idle build_design description must mention lantern support")
+
+    -- (d) #216: server-refused "block was not placed" tkPlace failure records site + backs off.
+    local cfgD = { home = { x = 0, y = 64, z = 0 }, failedUntil = {} }
+    local okD = _WF.goalVerify.recordUnreachablePlaceFailure(cfgD, "tkPlace",
+      "Could not place lantern at -5, 72, 4: block was not placed at BlockPos{x=-5, y=72, z=4}.",
+      1000, nil)
+    assert(okD == true, "block-was-not-placed tkPlace failure must be handled")
+    local siteD = cfgD.blockedBuildSites["-5,72,4"]
+    assert(siteD and siteD.reason == "block was not placed",
+      "failure must record -5,72,4 as block was not placed")
+    assert(cfgD.failedUntil.place_block >= 1400,
+      "failure must back off place_block by at least 400 ticks")
+
+    -- (e) #216: protected-block tkMine refusal backs off break_block.
+    local cfgE = { home = { x = 0, y = 64, z = 0 }, failedUntil = {} }
+    local okE = _WF.goalVerify.recordUnreachablePlaceFailure(cfgE, "tkMine",
+      "Refused to break protected block stone_bricks at -4, 71, -4.", 1000, nil)
+    assert(okE == true, "protected tkMine refusal must be handled")
+    assert(cfgE.failedUntil.break_block >= 1600,
+      "protected tkMine refusal must back off break_block by at least 600 ticks")
+
+    -- (f) #216: smelt rejection hints the prerequisite step for crafted blocks.
+    local botF = { count = function() return 0 end }
+    local cfgF = { failedUntil = {}, lastRun = {} }
+    local okF = _WF.goalVerify.dispatchIdleSmelt({ name = "stone_bricks" },
+      cfgF, botF, 1000, {}, function() end, function() end)
+    assert(okF == false, "stone_bricks must be rejected as unsmeltable")
+    assert(cfgF.lastFailure:find("has no furnace recipe", 1, true)
+      and cfgF.lastFailure:find("smelt stone first", 1, true),
+      "stone_bricks rejection must hint smelt stone first: " .. tostring(cfgF.lastFailure))
+    local cfgG = { failedUntil = {}, lastRun = {} }
+    local okG = _WF.goalVerify.dispatchIdleSmelt({ name = "copper_block" },
+      cfgG, botF, 1000, {}, function() end, function() end)
+    assert(okG == false, "copper_block must be rejected as unsmeltable")
+    assert(cfgG.lastFailure:find("smelt the ingot first", 1, true),
+      "copper_block rejection must hint smelt the ingot first: " .. tostring(cfgG.lastFailure))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
 
-echo "PASS goal_verify (#215 night walk bounds, no-support tkPlace backoff, lantern hints)"
+echo "PASS goal_verify (#215/#216 night walk bounds, refused place/mine backoffs, smelt hints)"

@@ -492,15 +492,23 @@ local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveId
     cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 600)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
     return true
-  elseif kind == "tkPlace" and msg:find("no valid support face", 1, true) then
-    -- #215: fence/lantern placed with no support face backs off place_block briefly.
+  elseif kind == "tkPlace" and (msg:find("no valid support face", 1, true)
+      or msg:find("block was not placed", 1, true)) then
+    -- #215/#216: server-refused placements (no support face / block was not placed) back off place_block.
+    local reason = msg:find("no valid support face", 1, true) and "no valid support face" or "block was not placed"
     local sx, sy, sz = msg:match("x=(-?%d+),%s*y=(-?%d+),%s*z=(-?%d+)")
     if not sx then sx, sy, sz = msg:match("at (-?%d+), ?(-?%d+), ?(-?%d+)") end
     if sx and sy and sz then
-      recordBlockedBuildSite(cfg, sx, sy, sz, "no valid support face", nil, nil)
+      recordBlockedBuildSite(cfg, sx, sy, sz, reason, nil, nil)
     end
     cfg.failedUntil = cfg.failedUntil or {}
     cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
+    if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+    return true
+  elseif kind == "tkMine" and msg:find("Refused to break protected block", 1, true) then
+    -- #216: server-refused protected-block breaks back off break_block briefly.
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.break_block = math.max(cfg.failedUntil.break_block or 0, (tickNow or 0) + 600)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
     return true
   end
@@ -2102,7 +2110,16 @@ local function dispatchIdleSmelt(args, cfg, botApi, tickNow, stock, saveIdleCfg,
   local coalTotal = botApi.count("coal") + (stock.coal or 0) + botApi.count("charcoal") + (stock.charcoal or 0)
   local stoneTotal = botApi.count("stone") + (stock.stone or 0)
   if not smeltable[item] then
-    cfg.lastWork = "smelt_item rejected: " .. item .. " has no furnace recipe; use craft_item instead."
+    -- #216: name the prerequisite smelt/craft step for crafted blocks that have no furnace recipe.
+    local hint
+    if item == "stone_bricks" or item:find("^stone_brick_") then
+      hint = "smelt stone first (from cobblestone), then use craft_item for " .. item .. "."
+    elseif item == "copper_block" or item == "iron_block" or item == "gold_block" then
+      hint = "smelt the ingot first (copper_ingot/iron_ingot/gold_ingot), then use craft_item for " .. item .. "."
+    else
+      hint = "use craft_item instead."
+    end
+    cfg.lastWork = "smelt_item rejected: " .. item .. " has no furnace recipe; " .. hint
     cfg.lastFailure = cfg.lastWork
     cfg.failedUntil = cfg.failedUntil or {}
     cfg.failedUntil.smelt_item = tickNow + 1200

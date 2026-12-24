@@ -2388,7 +2388,7 @@ function on_task_done(kind, ok, message)
       if not ok and kind == "tkCraft" and (message or ""):find("^Missing materials to craft ") then
         cfg.lastWork = message:sub(1, 240)
       end
-      if not ok and (kind == "tkPlace" or kind == "tkPlaceSign") then
+      if not ok and (kind == "tkPlace" or kind == "tkPlaceSign" or kind == "tkMine") then
         _WF.goalVerify.recordUnreachablePlaceFailure(cfg, kind, message, tick, saveIdleCfg)
       end
       if kind == "tkSmelt" then
