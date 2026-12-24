@@ -65,3 +65,24 @@ block placementErrorSurfacing:
   handlePlacementReply(clean, ActorView(), "interact", """{"ok":false}""")
   doAssert clean.finished and not clean.ok
   doAssert clean.message == "Could not place torch at -30, 64, -348."
+
+block stepAsideWhenInsideSolidTarget:
+  # #206: standing inside a solid placement target steps aside instead of placing into the bot.
+  let target: BlockPos = (0, 64, 0)
+  let view = ActorView(x: 0.5, y: 64.0, z: 0.5, onGround: true)
+  var input = neutralInput(0, 0)
+  var q = none(BotQueryReq)
+  var inside = BotTask(kind: tkPlace, targetPos: target, targetItem: "spruce_planks", deadlineTick: 400)
+  inside.stepPlacement(view, input, q)
+  doAssert input.forward > 0 and q.isNone and not inside.finished
+  doAssert inside.placeRetries == 1
+  var exhausted = BotTask(kind: tkPlace, targetPos: target, targetItem: "spruce_planks",
+    deadlineTick: 400, placeRetries: 25)
+  q = none(BotQueryReq)
+  exhausted.stepPlacement(view, input, q)
+  doAssert exhausted.finished and not exhausted.ok
+  doAssert "standing inside the target block" in exhausted.message
+  var torch = BotTask(kind: tkPlace, targetPos: target, targetItem: "torch", deadlineTick: 400)
+  q = none(BotQueryReq)
+  torch.stepPlacement(view, input, q)
+  doAssert q.isSome and q.get().kind == "interact" and not torch.finished

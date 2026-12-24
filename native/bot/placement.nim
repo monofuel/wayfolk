@@ -129,6 +129,17 @@ proc stepBlockApproach*(task: var BotTask, view: ActorView, reach: float64,
   task.message = &"Cannot reach {p} from here. Move closer by a safe route or choose a reachable block."
   if task.nav.failReason != "": task.message.add " " & task.nav.failReason
 
+proc isNonCollidingPlaceItem(item: string): bool =
+  ## True for passable decorations that never trap the builder inside the target block.
+  item in ["torch", "wall_torch", "soul_torch", "redstone_torch", "lever",
+      "rail", "powered_rail", "detector_rail", "activator_rail", "ladder",
+      "vine", "string", "tripwire_hook", "snow", "poppy", "dandelion",
+      "allium", "cornflower", "oxeye_daisy", "lily_of_the_valley",
+      "blue_orchid", "azure_bluet"] or
+    item.endsWith("_carpet") or item.endsWith("_button") or
+    item.endsWith("_pressure_plate") or item.endsWith("_sapling") or
+    item.endsWith("_sign") or item.endsWith("_banner") or item.endsWith("_tulip")
+
 proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery: var Option[BotQueryReq]) =
   ## A horizontal navigation arrival on a ledge is not arm's reach.
@@ -145,6 +156,38 @@ proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
     x = p.x.float64 + 0.5
     y = p.y.float64 + 0.5
     z = p.z.float64 + 0.5
+  if not task.joinSlab and not isNonCollidingPlaceItem(task.targetItem) and
+      abs(view.x - x) < 0.85 and abs(view.z - z) < 0.85 and
+      view.y < p.y.float64 + 1.0 and view.y + 1.8 > p.y.float64:
+    if task.placeRetries < 25:
+      inc task.placeRetries
+      var ax = view.x - x
+      var az = view.z - z
+      if abs(ax) + abs(az) < 0.05 or isCliffDirection(view, ax, az):
+        let dirs = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+        let rot = task.placeRetries div 6
+        var picked = false
+        for i in 0 ..< 4:
+          let (dx, dz) = dirs[(rot + i) mod 4]
+          if not isCliffDirection(view, dx, dz):
+            ax = dx
+            az = dz
+            picked = true
+            break
+        if not picked:
+          task.finished = true
+          task.ok = false
+          task.message = &"Cannot place {task.targetItem} at {p.x}, {p.y}, {p.z}: standing inside the target block; step aside first."
+          return
+      input.yaw = radToDeg(arctan2(-ax, az)).float32
+      input.pitch = 0.0'f32
+      input.forward = 0.8'f32
+      input.sprint = false
+      return
+    task.finished = true
+    task.ok = false
+    task.message = &"Cannot place {task.targetItem} at {p.x}, {p.y}, {p.z}: standing inside the target block; step aside first."
+    return
   if task.joinSlab:
     task.stepJoin(view,input,outQuery)
     return

@@ -214,7 +214,8 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
             "The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y. " &
             "Requested (" & $x & "," & $y & "," & $z & ") (" & $blueprint.width & "x" & $blueprint.depth &
             ") from your position (" & $bx & "," & $by & "," & $bz & "). " &
-            "Pick coordinates within 24 blocks of your position, walk closer first, or omit x/y/z for automatic plot selection.")
+            "Pick coordinates within 24 blocks of your position, walk closer first, or omit x/y/z for automatic plot selection." &
+            buildOriginSignHint(bx, bz, x, y, z))
         let collision = overlappingBuilding((x, y, z), blueprint.width, blueprint.depth,
           cur.settlementPlots())
         if collision.isSome:

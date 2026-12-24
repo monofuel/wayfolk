@@ -299,3 +299,9 @@ block originalPlotsCappedAt96:
   let capped = folk.memory{"basePlan", "originalPlots"}
   doAssert capped.len == 96
   doAssert capped.elems[^1]{"kind"}.getStr == "ascii:new_shed"
+
+block buildOriginSignHintSuggestsFlippedCoords:
+  # #206: a sign-flipped Z build site within reach gets a "Did you mean" hint.
+  let hint = buildOriginSignHint(-32, -301, -36, 63, 302)
+  doAssert "Did you mean (-36,63,-302)?" in hint, hint
+  doAssert buildOriginSignHint(0, 0, 50, 64, 50) == ""

@@ -1305,6 +1305,7 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   local dx, dz = sx - mx, sz - mz
   if dx * dx + dz * dz > 16 * 16 then
     return false, string.format("rejected: place_sign target (%d,%d,%d) is more than 16 blocks away; pick a nearby spot.", sx, sy, sz)
+      .. coordSignHint(mx, my, mz, sx, sy, sz, 16)
   end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(sx, sy, sz)
@@ -1330,6 +1331,12 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   local raw = tostring(args.name or args.code or ""):gsub("^[|%s]+", ""):gsub("[|%s]+$", "")
   if raw == "" then
     return false, "rejected: place_sign requires 1-4 short plaque lines in name (separate with '|')."
+  end
+  local lowRaw = raw:lower():gsub("^minecraft:", "")
+  if lowRaw == "hand" or lowRaw == "none" or lowRaw == "null" or lowRaw == "air"
+      or lowRaw == "sign" or lowRaw == "plaque" or lowRaw == "text"
+      or lowRaw:sub(-5) == "_sign" or lowRaw:sub(-13) == "_hanging_sign" then
+    return false, string.format("rejected: place_sign name cannot be a placeholder ('%s'); write 1-4 short real plaque lines (e.g. 'Harbor Pier|Est. Day 5').", raw)
   end
   local lines, count = {}, 0
   for part in (raw .. "|"):gmatch("([^|]*)|") do

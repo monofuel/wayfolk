@@ -777,6 +777,26 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     assert(rej205.monument ~= nil, "builtin monument rejects must survive")
     bot.unfinished_builds = nil
     end
+
+    do
+    -- #206: place_sign hints sign-flipped Z targets and rejects placeholder plaque text.
+    local signBot206 = { place_sign = function() end }
+    local okFlip, msgFlip = _WF.goalVerify.validateIdlePlaceSign(-30, 64, -340,
+      { x = -37, y = 64, z = 334, name = "Harbor Pier" }, nil, signBot206)
+    assert(not okFlip and msgFlip:find("Did you mean (-37,64,-334)?", 1, true),
+      "sign-flipped Z must suggest the corrected target: " .. tostring(msgFlip))
+    local okHand, msgHand = _WF.goalVerify.validateIdlePlaceSign(-30, 64, -340,
+      { x = -30, y = 64, z = -340, name = "hand" }, nil, signBot206)
+    assert(not okHand and msgHand:find("placeholder", 1, true),
+      "hand must be rejected as placeholder: " .. tostring(msgHand))
+    local okSign, msgSign = _WF.goalVerify.validateIdlePlaceSign(-30, 64, -340,
+      { x = -30, y = 64, z = -340, name = "oak_sign" }, nil, signBot206)
+    assert(not okSign and msgSign:find("placeholder", 1, true),
+      "oak_sign must be rejected as placeholder: " .. tostring(msgSign))
+    local okReal = _WF.goalVerify.validateIdlePlaceSign(-30, 64, -340,
+      { x = -30, y = 64, z = -340, name = "Harbor Pier|Est. Day 5" }, nil, signBot206)
+    assert(okReal, "real plaque lines must be accepted")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

@@ -65,3 +65,11 @@ proc completedFootprints*(memory: JsonNode): seq[BaseHull] =
     if (kind, x, z) notin originals:
       # Older landmarks kept the origin, but not the rotated width and depth.
       result.add footprint((x, 0, z), MaxOriginalSide, MaxOriginalSide)
+
+proc buildOriginSignHint*(bx, bz, x, y, z: int, maxHoriz = 24): string =
+  ## Suggest a sign-flipped origin when the requested build site mirrors across the bot.
+  let sx = if abs(-x - bx) < abs(x - bx): -x else: x
+  let sz = if abs(-z - bz) < abs(z - bz): -z else: z
+  if (sx != x or sz != z) and abs(sx - bx) <= maxHoriz and abs(sz - bz) <= maxHoriz:
+    return " Check +/- sign on X/Z (your X=" & $bx & ", Z=" & $bz & "). Did you mean (" & $sx & "," & $y & "," & $sz & ")?"
+  ""
