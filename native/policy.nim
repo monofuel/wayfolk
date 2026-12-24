@@ -786,6 +786,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         folk.task.blueprint.width, folk.task.blueprint.depth)
     let retryBed = folk.task.kind == tkCombat and folk.combatEnded()
     if folk.task.kind == tkSleep: folk.sleepEnded()
+    if folk.task.upkeepEmergencyFood: folk.recoveryMealEnded()
     if (folk.task.kind in [tkCombat, tkExtinguish, tkSalvageDrops] or folk.task.upkeepEmergencyFood) and
         folk.hasSuspendedTask:
       let wasExtinguish = folk.task.kind == tkExtinguish

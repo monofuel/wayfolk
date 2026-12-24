@@ -135,4 +135,25 @@ block onlyObservedHungerInterruptsInjuredWorkers:
   folk.nextRecoveryMealTick = 0
   folk.stepSafety()
   doAssert folk.task.kind == tkSalvageDrops
+
+block failedRecoveryMealBacksOffWithoutBlockingSuccess:
+  # #244: a failed recovery-meal interruption backs off for 1200 ticks instead of
+  # re-interrupting every tick, while a successful meal adds no backoff.
+  tickNow = 1000
+  let failed = Folk(name: "meal-fail", memory: newJObject(),
+    lastView: ActorView(health: 10, onGround: true, tick: tickNow),
+    task: BotTask(kind: tkTendCrops, upkeepEmergencyFood: true, ok: false),
+    survivalFood: 0, survivalFoodUntil: tickNow + 10_000)
+  failed.recoveryMealEnded()
+  doAssert failed.nextRecoveryMealTick >= tickNow + 1200
+  failed.task = BotTask(kind: tkTendCrops)
+  tickNow += 200
+  failed.lastView.tick = tickNow
+  failed.stepSafety()
+  doAssert failed.task.kind == tkTendCrops and not failed.task.upkeepEmergencyFood
+  let successful = Folk(name: "meal-ok", memory: newJObject(),
+    lastView: ActorView(health: 10, onGround: true, tick: tickNow),
+    task: BotTask(kind: tkTendCrops, upkeepEmergencyFood: true, ok: true))
+  successful.recoveryMealEnded()
+  doAssert successful.nextRecoveryMealTick < tickNow + 1200
   closeLogs()

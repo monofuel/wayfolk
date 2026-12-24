@@ -232,6 +232,32 @@ block buildDesignNotOfferedHintAndMalformedJson:
   except ValueError as e:
     doAssert "Malformed JSON in build_design arguments" in e.msg, e.msg
 
+block idleCountOverCapRejected:
+  # #244: junk drops allow up to 64; over-cap counts are rejected with an
+  # action-named message, and negative counts are still rejected.
+  let offered = {"craft_item": "Craft", "drop_item": "Drop"}.toOrderedTable
+  try:
+    discard validateIdleAction("craft_item",
+      """{"action":"craft_item","name":"oak_planks","count":24}""", offered, 0)
+    doAssert false, "over-cap craft_item count must be rejected"
+  except ValueError as e:
+    doAssert "craft_item count must be between 1 and 16" in e.msg, e.msg
+  let dropped = validateIdleAction("drop_item",
+    """{"action":"drop_item","name":"pumpkin_seeds","count":48}""", offered, 0)
+  doAssert dropped.arguments.count == some(48)
+  try:
+    discard validateIdleAction("craft_item",
+      """{"action":"craft_item","name":"oak_planks","count":-1}""", offered, 0)
+    doAssert false, "negative idle count must be rejected"
+  except ValueError as e:
+    doAssert "count must be between 1 and" in e.msg, e.msg
+  try:
+    discard validateIdleAction("drop_item",
+      """{"action":"drop_item","name":"wheat_seeds","count":65}""", offered, 0)
+    doAssert false, "over-cap drop_item count must be rejected, not clamped"
+  except ValueError as e:
+    doAssert "count must be between 1 and" in e.msg, e.msg
+
 block lanternBlocksCenterWalkHeadroom:
   # #240: a lantern hanging in the center walk column of a roofed 5x5 gazebo must
   # steer the author to move it or raise the roof, not the generic height guidance.

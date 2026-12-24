@@ -181,3 +181,8 @@ proc sleepEnded*(folk: Folk) =
     folk.sleepClearPending = folk.sleepBlockedCount == 0
     folk.sleepBlockedCount = min(3, folk.sleepBlockedCount + 1)
     folk.sleepRetryAt = tickNow + 1200 * folk.sleepBlockedCount
+
+proc recoveryMealEnded*(folk: Folk) =
+  ## Back off failed recovery-meal interruptions when no food storage is reachable nearby (#244).
+  if not folk.task.ok:
+    folk.nextRecoveryMealTick = max(folk.nextRecoveryMealTick, tickNow + 1200)

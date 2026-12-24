@@ -296,11 +296,13 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       raise newException(ValueError, "Sail_boat needs destination X and Z.")
     if input.action == "build_road" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
       raise newException(ValueError, "Build_road needs destination X and Z.")
-    let maxIdleCount = if input.action == "drop_item" and dropItem in ["wheat_seeds", "beetroot_seeds", "rotten_flesh"]: 64 else: 16
+    let maxIdleCount = if input.action == "drop_item" and dropItem in
+        ["wheat_seeds", "beetroot_seeds", "pumpkin_seeds", "melon_seeds", "rotten_flesh",
+         "poisonous_potato", "spider_eye", "string"]: 64 else: 16
     if input.items.len > 0:
       raise newException(ValueError, "Unsupported idle action argument: idle actions use name and count (not items).")
     if cleanCount.get(1) notin 1..maxIdleCount:
-      raise newException(ValueError, "Unsupported idle action argument: count must be between 1 and " & $maxIdleCount & ".")
+      raise newException(ValueError, "Unsupported idle action argument: " & input.action & " count must be between 1 and " & $maxIdleCount & ".")
     if code != "" or destination != "" or input.structure.isSome:
       var badFields: seq[string]
       if code != "": badFields.add "code"
