@@ -902,6 +902,26 @@ block luaPolicyTourPacingCombatAndNoHomeYank:
     on_task_done("tkBuild", false, "Unfinished ascii:spruce_lookout_deck at -17,71,-38. Couldn't reach build site for ascii:spruce_lookout_deck around -3,68,-11.")
     assert(getIdleCfg().failedUntil.build_design >= tick + 1200, "unreachable build site must widen build_design backoff to 1200")
     end
+    do
+    -- #212: completed-build footprint collisions record blocked sites, tag hints, and emit clamped midpoint hops.
+    assert(_WF.goalVerify.isSiteBlockReason("That footprint is too close to a completed build. Requested X -4..2, Z -16..-12 collides with a completed build at X -1..3, Z -19..-17.") == true,
+      "completed-build collision message must be a site block reason")
+    local cfg212 = { blockedBuildSites = {
+      ["1,64,1"] = { x = 1, y = 64, z = 1, untilTick = tick + 4800, reason = "unreachable" },
+      ["2,64,2"] = { x = 2, y = 64, z = 2, untilTick = tick + 4800, reason = "collides with a completed build" }
+    } }
+    local hint212 = _WF.goalVerify.blockedBuildSitesHint(cfg212)
+    assert(hint212:find("— unreachable", 1, true), "hint must tag unreachable sites: " .. hint212)
+    assert(hint212:find("— collides with completed build", 1, true), "hint must tag completed-build collisions: " .. hint212)
+    local ok212, msg212 = _WF.goalVerify.planWalkHop(35, 63, -343, -30, 64, -340, 64, 16, nil)
+    assert(ok212 == false and msg212:find("Try an intermediate waypoint around (-21,64,-340).", 1, true),
+      "far walk target must suggest a clamped midpoint: " .. tostring(msg212))
+    assert(not msg212:find("Did you mean", 1, true), "midpoint hint must not include sign-flip suggestion")
+    local okFlip212, msgFlip212 = _WF.goalVerify.planWalkHop(-29, 65, -345, -15, 65, 330, 16, 4, nil)
+    assert(okFlip212 == false and msgFlip212:find("Did you mean (-15,65,-330)?", 1, true),
+      "sign-flipped target must keep sign hint: " .. tostring(msgFlip212))
+    assert(not msgFlip212:find("intermediate waypoint", 1, true), "sign-flipped target must not add midpoint hint")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua discovery/tour test failed: " & checkErr

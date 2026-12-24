@@ -437,7 +437,17 @@ local function blockedBuildSitesHint(cfg)
   pruneBlockedBuildSites(cfg)
   local coords = {}
   for _, entry in pairs(cfg.blockedBuildSites) do
-    local reason = entry.wetDesign and " — water in the footprint; move this design to dry ground" or ""
+    local reason = ""
+    if entry.wetDesign then
+      reason = " — water in the footprint; move this design to dry ground"
+    else
+      local rlow = tostring(entry.reason or ""):lower()
+      if rlow:find("unreachable", 1, true) then
+        reason = " — unreachable"
+      elseif rlow:find("collides with", 1, true) or rlow:find("too close to a completed build", 1, true) then
+        reason = " — collides with completed build"
+      end
+    end
     coords[#coords + 1] = string.format("(%d,%d,%d)%s", entry.x, entry.y, entry.z, reason)
   end
   if #coords == 0 then return "" end
@@ -727,8 +737,16 @@ local function planWalkHop(meX, meY, meZ, x, y, z, maxReach, maxDy, blocksApi)
   local dx, dy, dz = x - mx, y - my, z - mz
   local adx, ady, adz = math.abs(dx), math.abs(dy), math.abs(dz)
   if adx > maxReach or adz > maxReach or ady > maxDy then
+    local hint = coordSignHint(mx, my, mz, x, y, z, maxReach)
+    if not hint:find("Did you mean", 1, true) then
+      local step = math.max(1, maxReach - 8)
+      local wx = mx + math.max(-step, math.min(step, dx))
+      local wy = my + math.max(-maxDy, math.min(maxDy, dy))
+      local wz = mz + math.max(-step, math.min(step, dz))
+      hint = hint .. string.format(" Try an intermediate waypoint around (%d,%d,%d).", wx, wy, wz)
+    end
     return false, string.format("Walk target (%d,%d,%d) exceeds %d blocks on X/Z or %d blocks on Y. Pick a closer waypoint.", x, y, z, maxReach, maxDy)
-      .. coordSignHint(mx, my, mz, x, y, z, maxReach)
+      .. hint
   end
   local floor = blocksApi and blocksApi.world_name(x, y - 1, z) or nil
   local feet = blocksApi and blocksApi.world_name(x, y, z) or nil
