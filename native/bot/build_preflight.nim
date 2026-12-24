@@ -1,7 +1,7 @@
 ## Verify terrain and carried materials before committing a survival build.
 
 import
-  std/[strformat, strutils, tables],
+  std/[algorithm, strformat, strutils, tables],
   ./[blueprints, build_checks, build_entry, build_site, demolition, door_landings, nav, types, visual_capture]
 
 proc readSite*(reply: string, terrain: var Table[BlockPos,string]): bool =
@@ -84,16 +84,51 @@ proc prepareBuildSite*(task: var BotTask, view: ActorView, kind, reply: string) 
     for cell in planned.cells:
       if cell.dy == 0 and (cell.dx, cell.dz) notin baseCols:
         baseCols.add (cell.dx, cell.dz)
+    var anchored, overWater: seq[tuple[dx, dz: int]]
     for (dx, dz) in baseCols:
       let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
       let b = existing.getOrDefault(below)
       if task.buildAdditive:
         let lower = existing.getOrDefault((below.x, below.y - 1, below.z))
-        if isHazardFluid(b) or (isReplaceable(b) and (isReplaceable(lower) or isHazardFluid(lower))):
+        let isLava = b in ["lava", "flowing_lava"] or lower in ["lava", "flowing_lava"]
+        let isWater = b in ["water", "flowing_water"] or (isReplaceable(b) and lower in ["water", "flowing_water"])
+        if isLava or (not isWater and (isHazardFluid(b) or (isReplaceable(b) and (isReplaceable(lower) or isHazardFluid(lower))))):
           task.stopBuild(&"Need dry, solid footing under {below.x},{below.y + 1},{below.z}. Move the footprint or step down to solid ground.")
           return
+        if isWater:
+          overWater.add (dx, dz)
+          continue
+        anchored.add (dx, dz)
       if b == "" or isReplaceable(b) or isHazardFluid(b):
         foundations.add BlueprintCell(dx: dx, dy: -1, dz: dz, item: "")
+    if task.buildAdditive and overWater.len > 0:
+      # Over-water deck cells are allowed only when at least two dry bank columns
+      # anchor the span and every water column is BFS-reachable from them, so the
+      # deck cantilevers outward with vanilla-legal side faces instead of floating.
+      var waterDist = initTable[tuple[dx, dz: int], int]()
+      var q = anchored
+      for a in anchored: waterDist[a] = 0
+      var qi = 0
+      while qi < q.len:
+        let c = q[qi]
+        inc qi
+        for (sdx, sdz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+          let n = (c.dx + sdx, c.dz + sdz)
+          if n in baseCols and n notin waterDist:
+            waterDist[n] = waterDist[c] + 1
+            q.add n
+      if anchored.len < 2:
+        task.stopBuild(&"Need dry, solid footing under {task.origin.x + overWater[0].dx},{task.origin.y},{task.origin.z + overWater[0].dz}. Move the footprint or step down to solid ground.")
+        return
+      for w in overWater:
+        if w notin waterDist:
+          task.stopBuild(&"Need dry, solid footing under {task.origin.x + w.dx},{task.origin.y},{task.origin.z + w.dz}. Move the footprint or step down to solid ground.")
+          return
+      # Order dy=0 deck cells bank-outward so shoreline abutments place first.
+      planned.cells.sort(proc(a, b: BlueprintCell): int =
+        if a.dy != b.dy: cmp(a.dy, b.dy)
+        elif a.dy == 0: cmp(waterDist.getOrDefault((a.dx, a.dz), 0), waterDist.getOrDefault((b.dx, b.dz), 0))
+        else: 0)
   if foundations.len > 0:
     let planks = task.woodPrefix & "_planks"
     let bpPlanks = materialCounts(task.blueprint).getOrDefault(planks)

@@ -113,9 +113,19 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
     let
       midX = (result.xMin + result.xMax) div 2
       midZ = (result.zMin + result.zMax) div 2
+      flipX = abs(bot.x) >= 24 and bot.x * midX < 0
+      flipZ = abs(bot.z) >= 24 and bot.z * midZ < 0
     var signHint = ""
-    if (abs(bot.x) >= 24 and bot.x * midX < 0) or (abs(bot.z) >= 24 and bot.z * midZ < 0):
+    if flipX or flipZ:
       signHint = "; check +/- sign on X/Z"
+      let
+        sx1 = if flipX: -result.xMax else: result.xMin
+        sx2 = if flipX: -result.xMin else: result.xMax
+        sz1 = if flipZ: -result.zMax else: result.zMin
+        sz2 = if flipZ: -result.zMin else: result.zMax
+      if sx1 >= bot.x - MaxPerceptionHoriz and sx2 <= bot.x + MaxPerceptionHoriz and
+          sz1 >= bot.z - MaxPerceptionHoriz and sz2 <= bot.z + MaxPerceptionHoriz:
+        signHint.add &" (try X={sx1}..{sx2}, Z={sz1}..{sz2})"
     reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range{signHint}")
 
 proc fitsLocalSnapshot*(bounds: BlockMapBounds, bot: BlockPos): bool =

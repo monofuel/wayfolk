@@ -125,6 +125,7 @@ block signFlipHintOnPerceptionRejection:
   except ValueError as error:
     doAssert "extends past perception range" in error.msg, error.msg
     doAssert "check +/- sign on X/Z" in error.msg, error.msg
+    doAssert "(try X=" in error.msg and "Z=-367..-357" in error.msg, error.msg
   # An ordinary same-sign out-of-range box keeps the plain rejection without the hint.
   try:
     discard resolveBlockMapBounds(BlockMapArguments(

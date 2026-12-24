@@ -306,6 +306,42 @@ block authoredFooting:
     else:
       doAssert t.finished and "Need dry, solid footing" in t.message
 
+block anchoredWaterBridgeSpansCleanly:
+  # #203: a 5x1 footbridge over water is allowed when two dry bank columns anchor
+  # the span; the deck places bank-outward and no underwater foundations are queued.
+  let actor = ActorView(inventory: @[InvItem(item: "oak_planks", count: 8)])
+  let plan = BotTask(kind: tkBuild, buildingKind: "ascii:arched_footbridge",
+    buildPhase: bsSurveySite, buildAdditive: true, origin: (0, 64, 0),
+    blueprint: Blueprint(width: 5, height: 3, depth: 1, cells: @[
+      BlueprintCell(dx: 0, item: "oak_planks"), BlueprintCell(dx: 1, item: "oak_planks"),
+      BlueprintCell(dx: 2, item: "oak_planks"), BlueprintCell(dx: 3, item: "oak_planks"),
+      BlueprintCell(dx: 4, item: "oak_planks"),
+      BlueprintCell(dx: 1, dy: 1, item: "oak_planks"),
+      BlueprintCell(dx: 1, dy: 2, item: "oak_planks")]))
+  var t = plan
+  t.handleBuildReply(actor, "region",
+    "0,63,0,water;1,63,0,water;2,63,0,water;3,63,0,grass_block;4,63,0,grass_block")
+  doAssert not t.finished, t.message
+  doAssert t.buildPhase == bsPlaceWalk
+  var deckDx: seq[int] = @[]
+  var lastLayer = -1
+  for cell in t.blueprint.cells:
+    doAssert cell.dy >= 0, "no underwater foundations expected: dy=" & $cell.dy
+    doAssert cell.dy >= lastLayer,
+      "arch layers must order dy=0 before dy=1 before dy=2, got dy=" & $cell.dy
+    lastLayer = cell.dy
+    if cell.dy == 0: deckDx.add cell.dx
+  doAssert deckDx.len == 5, "all deck cells must remain: " & $deckDx
+  doAssert deckDx[0] in {3, 4} and deckDx[1] in {3, 4} and deckDx[0] != deckDx[1],
+    "bank abutments must place first: " & $deckDx
+  doAssert deckDx[2] == 2 and deckDx[3] == 1 and deckDx[4] == 0,
+    "deck must cantilever outward: " & $deckDx
+  # The same span over lava at dx=1 must still be rejected outright.
+  var lavaTask = plan
+  lavaTask.handleBuildReply(actor, "region",
+    "0,63,0,water;1,63,0,lava;2,63,0,water;3,63,0,grass_block;4,63,0,grass_block")
+  doAssert lavaTask.finished and "Need dry, solid footing" in lavaTask.message
+
 block outdoorFixtureApproach:
   let cells = @[BlueprintCell(item: "cobblestone"), BlueprintCell(dy: 1, item: "oak_fence"),
     BlueprintCell(dy: 2, item: "torch")]

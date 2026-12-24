@@ -264,7 +264,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   if idle:
     if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block", "use_held",
         "build_road", "place_sign", "build_farm", "build_building"]:
-      raise newException(ValueError, "Idle coordinates belong to walk_to, sail_boat, place_block, break_block, use_held or build_design.")
+      raise newException(ValueError, &"Omit x/y/z for {input.action}; coordinates belong to walk_to, sail_boat, place_block, break_block, use_held, place_sign, build_road, build_farm, build_building or build_design.")
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
     if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
