@@ -848,3 +848,19 @@ block longNamesAllowedForSignAndProject:
     rejected = true
     doAssert "name exceeds 64 characters" in e.msg, e.msg
   doAssert rejected, "80-char craft_item name must still be rejected"
+
+block authoredEntrancesFixtureAndWideFacade:
+  # #198: an open-air pedestal topped with a lantern must not be mistaken for a
+  # roofed room, and a 7-wide facade must find an off-center doorway.
+  let p1 = parseAsciiBlueprint("shrine", {'P': "spruce_planks", 'L': "lantern"}.toTable,
+    @["PPPPP\nPPPPP\nPPPPP", ".....\n..P..\n.....", ".....\n..L..\n....."])
+  doAssert p1.ok
+  discard p1.bp.prepareAuthoredBlueprint()  # open-air pedestal: no headroom error
+  let p2 = parseAsciiBlueprint("hall7", {'S': "cobblestone"}.toTable,
+    @["SSSSSSS\nSSSSSSS\nSSSSSSS\nSSSSSSS\nSSSSSSS",
+      "S.SSSSS\nS.....S\nS.....S\nS.....S\nSSSSSSS",
+      "S.SSSSS\nS.....S\nS.....S\nS.....S\nSSSSSSS",
+      "SSSSSSS\nSSSSSSS\nSSSSSSS\nSSSSSSS\nSSSSSSS"])
+  doAssert p2.ok
+  doAssert 0 in p2.bp.authoredEntrances()  # off-center doorway at dx=1, north facade
+  discard p2.bp.prepareAuthoredBlueprint()

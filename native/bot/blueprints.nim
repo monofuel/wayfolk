@@ -879,16 +879,22 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
     cells.getOrDefault((x, y, z)) in ["", "torch", "wall_torch"]
   proc covered(x, z: int): bool =
     for y in 2..<bp.height:
-      if (x, y, z) in cells: return true
+      if cells.getOrDefault((x, y, z)) notin ["", "torch", "wall_torch", "soul_torch",
+          "lantern", "soul_lantern", "campfire", "flower_pot"]:
+        return true
   let cx = bp.width div 2
   let cz = bp.depth div 2
   if (cx, 0, cz) notin cells or not covered(cx, cz): return
   for facing in 0..3:
     let (x, z) = bp.entranceCenter(facing)
     let (dx, dz) = entranceDir(facing)
-    for side in -1..1:
+    let edgeLen = if facing mod 2 == 0: bp.width else: bp.depth
+    let half = max(1, (edgeLen - 1) div 2)
+    for side in -half..half:
       let ax = x - dz * side
       let az = z + dx * side
+      if ax notin 0..<bp.width or az notin 0..<bp.depth: continue
+      if ax - dx notin 0..<bp.width or az - dz notin 0..<bp.depth: continue
       let feet = cells.getOrDefault((ax, 1, az))
       if (ax, 0, az) in cells and (clear(ax, 1, az) or feet.endsWith("_door")) and clear(ax, 2, az) and
           clear(ax - dx, 1, az - dz) and clear(ax - dx, 2, az - dz): result.incl facing
@@ -901,8 +907,10 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
       if not clear(cx, 1, cz): blockers.add(c1)
       if not clear(cx, 2, cz): blockers.add(c2)
       reason = "blocking block(s) at (" & $cx & ", 1..2, " & $cz & "): " & blockers.join(", ") & ". "
-      if bp.width <= 3 or bp.depth <= 3:
+      if bp.width <= 3 and bp.depth <= 3:
         reason &= "On a 3x3 roofed footprint, leave center dy=1..2 open (or use 5x5 for a center well/pedestal)."
+      elif bp.width <= 3 or bp.depth <= 3:
+        reason &= "On a narrow " & $bp.width & "x" & $bp.depth & " roofed footprint, leave at least one edge column and its inner cell clear at dy=1..2."
       else:
         reason &= "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
     else:

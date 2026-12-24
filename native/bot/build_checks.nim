@@ -350,20 +350,28 @@ proc openAuthoredApproach*(blocks: Table[BlockPos, string], bp: Blueprint, origi
     if facing notin faces: continue
     let center = bp.entranceCenter(facing)
     let dir = entranceDir(facing)
-    var previousY = o.y + 1
-    for step in 1..2:
-      let x = o.x + center.dx + dir.dx * step
-      let z = o.z + center.dz + dir.dz * step
-      var foot = none(BlockPos)
-      for y in [o.y, o.y + 1, o.y - 1]:
-        let below = at((x, y - 1, z))
-        if abs(y - previousY) <= 1 and (ground(below) or below.endsWith("_planks") or below == "dirt_path") and
-            clear(at((x, y, z))) and clear(at((x, y + 1, z))):
-          foot = some((x, y, z))
-          break
-      if foot.isNone: break
-      previousY = foot.get().y
-      if step == 2: return some((facing, foot.get()))
+    let perpX = -dir.dz
+    let perpZ = dir.dx
+    for side in [0, -1, 1]:
+      let sx = center.dx + perpX * side
+      let sz = center.dz + perpZ * side
+      if sx notin 0..<bp.width or sz notin 0..<bp.depth: continue
+      var previousY = o.y + 1
+      for step in 1..2:
+        let x = o.x + sx + dir.dx * step
+        let z = o.z + sz + dir.dz * step
+        var foot = none(BlockPos)
+        for y in [o.y, o.y + 1, o.y - 1]:
+          let below = at((x, y - 1, z))
+          let walkableBelow = ground(below) or below.endsWith("_planks") or below.endsWith("_slab") or
+            below in ["dirt_path", "gravel", "sand", "sandstone", "deepslate_bricks", "polished_deepslate", "moss_block"]
+          if abs(y - previousY) <= 1 and walkableBelow and
+              clear(at((x, y, z))) and clear(at((x, y + 1, z))):
+            foot = some((x, y, z))
+            break
+        if foot.isNone: break
+        previousY = foot.get().y
+        if step == 2: return some((facing, foot.get()))
 
 proc openAuthoredApproach*(task: BotTask, faces: set[0..3]):
     Option[tuple[facing: int, feet: BlockPos]] =

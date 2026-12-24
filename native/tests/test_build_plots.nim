@@ -258,3 +258,19 @@ block additiveSiteAvoidsLeavesInsideFootprint:
   let ox = task.origin.x
   let oz = task.origin.z
   doAssert not ((0 in ox ..< ox + 3) and (0 in oz ..< oz + 3))
+
+block openAuthoredApproachAcceptsSlabRoadAndSideOffset:
+  # #198: settlement slab roads are walkable approach ground, and a blocked center
+  # approach falls back to the ±1 column along the facade.
+  let bp = alcoveBlueprint()
+  var blocks = initTable[BlockPos, string]()
+  # Case A: cobblestone_slab road at the center approach cells.
+  blocks[(1, 63, -1)] = "cobblestone_slab"
+  blocks[(1, 63, -2)] = "cobblestone_slab"
+  doAssert openAuthoredApproach(blocks, bp, (0, 64, 0), 0, {0}).isSome
+  # Case B: center approach blocked by water; the side=-1 column is open.
+  blocks[(1, 63, -1)] = "water"
+  blocks[(0, 63, -1)] = "cobblestone_slab"
+  blocks[(0, 63, -2)] = "cobblestone_slab"
+  let app = openAuthoredApproach(blocks, bp, (0, 64, 0), 0, {0})
+  doAssert app.isSome and app.get().feet.x == 0
