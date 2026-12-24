@@ -1075,6 +1075,16 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       local above = blocksApi.world_name(tx, ty + 1, tz)
       local aboveHint = (above == "air" or above == "cave_air")
         and string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz) or ""
+      -- #214: when the cell above is solid, suggest an open horizontal neighbor.
+      if aboveHint == "" then
+        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1} }) do
+          local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
+          if nb == "air" or nb == "cave_air" then
+            aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
+            break
+          end
+        end
+      end
       return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; pick an open cell.%s", tx, ty, tz, existing, aboveHint)
     end
   end

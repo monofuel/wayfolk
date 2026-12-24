@@ -87,7 +87,7 @@ proc parseHook(input: string, offset: var int, name: var OptionalName) =
 proc renameHook(value: var ActionInput, key: var string) =
   ## Reject unknown fields instead of silently dropping them.
   if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure", "design"]:
-    raise newException(ValueError, "unknown action argument: " & key)
+    raise newException(ValueError, "unknown action argument: " & key & " (valid fields: action, name, count, x, y, z, items, destination, project, building, structure, design)")
 
 proc normalizeBuildDesignJson*(encoded: string): string =
   ## Normalize LLM build_design arguments before strict Jsony decoding:
@@ -99,7 +99,29 @@ proc normalizeBuildDesignJson*(encoded: string): string =
     doc = parseJson(encoded)
   except CatchableError:
     return encoded
-  if doc == nil or doc.kind != JObject or not doc.hasKey("design"):
+  if doc == nil or doc.kind != JObject:
+    return encoded
+  # #214: fold common LLM argument aliases into the canonical fields.
+  var changed = false
+  let act = doc.getOrDefault("action").getStr().strip().toLowerAscii()
+  let nameMissing = not doc.hasKey("name") or
+    (doc["name"].kind == JString and doc["name"].getStr().strip().len == 0)
+  if act in ["place_sign", "label_chest"]:
+    for alias in ["label", "text", "message"]:
+      if doc.hasKey(alias) and doc[alias].kind == JString and nameMissing:
+        doc["name"] = doc[alias]
+        doc.delete(alias)
+        changed = true
+  elif act in ["place_block", "smelt_item", "craft_item", "drop_item", "use_held", "stockpile_resources"]:
+    if not doc.hasKey("items"):
+      for alias in ["item", "block", "resource"]:
+        if doc.hasKey(alias) and doc[alias].kind == JString and nameMissing:
+          doc["name"] = doc[alias]
+          doc.delete(alias)
+          changed = true
+  if changed:
+    return $doc
+  if not doc.hasKey("design"):
     return encoded
   var design = doc["design"]
   if design.kind == JString:

@@ -121,6 +121,22 @@ block idleBuildCoordsAndSeedDrops:
     doAssert "on cooldown" in msg,
       "rejection must explain the build_design cooldown: " & msg
 
+block actionArgumentAliasesNormalize:
+  # #214: LLM argument aliases fold into name before strict decoding.
+  let offered = {"place_sign": "Sign", "place_block": "Block"}.toOrderedTable
+  let signAct = validateIdleAction("game_action",
+    """{"action":"place_sign","label":"Cave Opening","x":-5,"y":72,"z":4}""", offered, 0)
+  doAssert signAct.choice == "place_sign" and signAct.arguments.name == "Cave Opening"
+  let blockAct = validateIdleAction("game_action",
+    """{"action":"place_block","item":"torch","x":-5,"y":72,"z":4}""", offered, 0)
+  doAssert blockAct.choice == "place_block" and blockAct.arguments.name == "torch"
+  try:
+    discard validateIdleAction("game_action", """{"action":"place_sign","bogus":"x"}""", offered, 0)
+    doAssert false, "unknown argument must be rejected"
+  except ValueError as e:
+    doAssert "unknown action argument: bogus" in e.msg, e.msg
+    doAssert "valid fields:" in e.msg, e.msg
+
 proc recoveryProvider() {.thread.} =
   ## Return a map call, a truncated action response, and a complete observed move.
   let listener = newSocket()

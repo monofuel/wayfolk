@@ -809,6 +809,19 @@ do
     "live-occupied rejection must not ask the bot to craft materials: " .. tostring(cfg22.lastFailure))
   assert(placedCalls22 == 0, "occupied rejection must not call place_block")
 
+  -- #214: occupied cell with solid above suggests an open horizontal neighbor.
+  local blocksSide22 = {
+    world_name = function(x, y, z)
+      if x == 10 and y == 72 and z == 4 then return "cobblestone" end
+      if x == 10 and y == 73 and z == 4 then return "cobblestone" end
+      if x == 11 and y == 72 and z == 4 then return "air" end
+      return "stone"
+    end
+  }
+  local okSide, msgSide = _WF.goalVerify.validateFreePlaceBlock(me22.x, me22.y, me22.z, "spruce_fence", 10, 72, 4, blocksSide22, fakeBot22)
+  assert(not okSide and msgSide:find("Open adjacent cell: (11,72,4).", 1, true),
+    "occupied cell with solid above must suggest open horizontal neighbor: " .. tostring(msgSide))
+
   -- Out-of-sight cached-occupied cell: world_name returns nil, cache entry is active.
   local blocksFar22 = { world_name = function() return nil end }
   local cfg22b = {
