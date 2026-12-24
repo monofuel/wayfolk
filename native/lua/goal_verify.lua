@@ -446,7 +446,8 @@ local function blockedBuildSitesHint(cfg)
         reason = " — unreachable"
       elseif rlow:find("collides with", 1, true) or rlow:find("too close to a completed build", 1, true) then
         reason = " — collides with completed build"
-      elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true) then
+      elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true)
+          or rlow:find("no clear ground for sign", 1, true) then
         reason = " — no valid support"
       end
     end
@@ -468,7 +469,8 @@ local function blockedUnreachableTarget(cfg, x, y, z, nowTick)
     local rlow = tostring(entry.reason or ""):lower()
     if rlow:find("unreachable", 1, true) then
       return string.format("Target (%d,%d,%d) was recently unreachable; walk closer by a safe route or pick a different reachable coordinate.", bx, by, bz)
-    elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true) then
+    elseif rlow:find("no valid support face", 1, true) or rlow:find("block was not placed", 1, true)
+        or rlow:find("no clear ground for sign", 1, true) then
       return string.format("Target (%d,%d,%d) recently failed placement (%s); pick a supported open coordinate.", bx, by, bz, tostring(entry.reason))
     end
   end
@@ -486,6 +488,17 @@ local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveId
     end
     cfg.failedUntil = cfg.failedUntil or {}
     cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 600)
+    if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+    return true
+  elseif kind == "tkPlaceSign" and msg:find("no clear open spot with overhead headroom", 1, true) then
+    -- #220: server-refused sign placement for lack of ground headroom backs off place_sign.
+    local sx, sy, sz = msg:match("%((-?%d+), ?(-?%d+), ?(-?%d+)%)")
+    if not sx then sx, sy, sz = msg:match("(-?%d+),%s*(-?%d+),%s*(-?%d+)") end
+    if sx and sy and sz then
+      recordBlockedBuildSite(cfg, sx, sy, sz, "no clear ground for sign", nil, nil)
+    end
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 400)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
     return true
   elseif kind == "tkPlace" and msg:find("Cannot reach", 1, true) then
@@ -749,6 +762,18 @@ local function coordSignHint(mx, my, mz, tx, ty, tz, maxReach)
   local hint = string.format(" You are at (%d,%d,%d).", mx, my, mz)
   local flipX = math.abs(tx - mx) > maxReach * 2 and math.abs(tx + mx) <= maxReach
   local flipZ = math.abs(tz - mz) > maxReach * 2 and math.abs(tz + mz) <= maxReach
+  -- #220: also flip an axis whose mirrored target lands within reach even when the
+  -- raw distance does not exceed 2*maxReach (e.g. X off by 58 with maxReach 64).
+  if flipX or flipZ then
+    if not flipX and tx * mx < 0
+        and math.abs(tx + mx) <= math.min(maxReach, math.floor(math.abs(tx - mx) / 2)) then
+      flipX = true
+    end
+    if not flipZ and tz * mz < 0
+        and math.abs(tz + mz) <= math.min(maxReach, math.floor(math.abs(tz - mz) / 2)) then
+      flipZ = true
+    end
+  end
   if flipX or flipZ then
     local sx = flipX and -tx or tx
     local sz = flipZ and -tz or tz
@@ -1154,15 +1179,21 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
     end
     if allObserved and not hasSupport then
       local msg = string.format("rejected: target (%d,%d,%d) floats in mid-air with no adjacent solid support.", tx, ty, tz)
+      local foundGround = false
       for dy = 1, 8 do
         local gb = blocksApi.world_name(tx, ty - dy, tz)
         if gb ~= nil and gb ~= "air" and gb ~= "cave_air" and gb ~= "water" and gb ~= "lava" then
+          foundGround = true
           local above = blocksApi.world_name(tx, ty - dy + 1, tz)
           if above == "air" or above == "cave_air" then
             msg = msg .. string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).", gb, tx, ty - dy, tz, tx, ty - dy + 1, tz)
           end
           break
         end
+      end
+      -- #220: no solid ground within 8 blocks below; anchor the hint to the bot's own Y.
+      if not foundGround then
+        msg = msg .. string.format(" You are at (%d,%d,%d); pick a cell resting on solid ground near Y=%d.", mx, my, mz, my)
       end
       return false, msg
     end
@@ -1448,6 +1479,28 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
         end
       end
       return false, reject
+    end
+    -- #220: signs need solid ground support; refuse cells floating over air/non-support.
+    local below = blocksApi.world_name(sx, sy - 1, sz)
+    if below ~= nil and not isTorchTopSupport(below) then
+      local groundHint = ""
+      if below == "air" or below == "cave_air" then
+        for dy = 2, 8 do
+          local gb = blocksApi.world_name(sx, sy - dy, sz)
+          if gb ~= nil and isTorchTopSupport(gb) then
+            local ga = blocksApi.world_name(sx, sy - dy + 1, sz)
+            if ga == "air" or ga == "cave_air" then
+              groundHint = string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).",
+                gb, sx, sy - dy, sz, sx, sy - dy + 1, sz)
+              break
+            end
+          end
+        end
+        if groundHint == "" then
+          groundHint = string.format(" You are at (%d,%d,%d); pick solid ground near Y=%d.", mx, my, mz, my)
+        end
+      end
+      return false, string.format("rejected: cannot place sign at (%d,%d,%d) over %s; pick an open cell resting on solid ground.", sx, sy, sz, below) .. groundHint
     end
   end
   local raw = tostring(args.name or args.code or ""):gsub("^[|%s]+", ""):gsub("[|%s]+$", "")

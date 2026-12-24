@@ -208,6 +208,51 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     local okS, errS = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "oak_sign", 0, 64, 0, nil, nil, nil)
     assert(not okS and errS:find("place_sign with name=", 1, true),
       "blank sign must point to place_sign with name=: " .. tostring(errS))
+
+    -- (l) #220: double-axis sign flip, place_sign ground support, headroom backoff, midair Y-anchor.
+    local _, errL1 = _WF.goalVerify.planWalkHop(-31, 65, -361, 27, 64, 355, 64, 16, nil)
+    assert(errL1:find("Did you mean (-27,64,-355)?", 1, true),
+      "Softmax seq 27603 must flip both axes: " .. tostring(errL1))
+    local _, errL2 = _WF.goalVerify.planWalkHop(-31, 65, -361, -20, 64, 355, 64, 16, nil)
+    assert(errL2:find("Did you mean (-20,64,-355)?", 1, true),
+      "positive control must flip only Z: " .. tostring(errL2))
+    local _, errL3 = _WF.goalVerify.planWalkHop(-10, 64, 0, 10, 90, 0, 64, 16, nil)
+    assert(not errL3:find("Did you mean", 1, true),
+      "Y-only out-of-range target must not falsely flip X: " .. tostring(errL3))
+
+    local botSign = { place_sign = function() return true end }
+    local signArgs = { x = 0, y = 64, z = 0, name = "Harbor Pier" }
+    local okW, errW = _WF.goalVerify.validateIdlePlaceSign(0, 64, 0, signArgs,
+      mkBlocks({ ["0,63,0"] = "wall_torch" }), botSign)
+    assert(not okW and errW:find("over wall_torch", 1, true),
+      "sign over wall_torch must be rejected: " .. tostring(errW))
+    local okG, errG = _WF.goalVerify.validateIdlePlaceSign(0, 64, 0, signArgs,
+      mkBlocks({ ["0,61,0"] = "stone" }), botSign)
+    assert(not okG and errG:find("try (0,62,0)", 1, true),
+      "sign over air with ground at (0,61,0) must hint try (0,62,0): " .. tostring(errG))
+    local okA, errA = _WF.goalVerify.validateIdlePlaceSign(0, 64, 0, signArgs, mkBlocks({}), botSign)
+    assert(not okA and errA:find("near Y=64", 1, true),
+      "sign over all air must anchor to bot Y: " .. tostring(errA))
+    local okOk = _WF.goalVerify.validateIdlePlaceSign(0, 64, 0, signArgs,
+      mkBlocks({ ["0,63,0"] = "grass_block" }), botSign)
+    assert(okOk, "sign over grass_block must be allowed")
+
+    local cfgL = { home = { x = 0, y = 64, z = 0 }, failedUntil = {} }
+    local okR = _WF.goalVerify.recordUnreachablePlaceFailure(cfgL, "tkPlaceSign",
+      "Couldn't place sign at (-33,67,-336)—no clear open spot with overhead headroom nearby", 1000, nil)
+    assert(okR == true, "headroom sign failure must be handled")
+    local siteL = cfgL.blockedBuildSites["-33,67,-336"]
+    assert(siteL and siteL.reason == "no clear ground for sign",
+      "failure must record -33,67,-336 as no clear ground for sign")
+    assert(cfgL.failedUntil.place_sign >= 1400,
+      "failure must back off place_sign by at least 400 ticks")
+    local msgL = _WF.goalVerify.blockedUnreachableTarget(cfgL, -33, 67, -336, tick)
+    assert(msgL ~= nil and msgL:find("recently failed placement", 1, true),
+      "headroom site must be refused: " .. tostring(msgL))
+
+    local okM, errM = _WF.goalVerify.validateFreePlaceBlock(0, 64, 0, "cobblestone", 0, 72, 0, mkBlocks({}), botK, {})
+    assert(not okM and errM:find("You are at (0,64,0)", 1, true) and errM:find("near Y=64", 1, true),
+      "midair place must anchor to bot Y: " .. tostring(errM))
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
