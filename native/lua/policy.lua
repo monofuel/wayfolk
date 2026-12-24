@@ -631,7 +631,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     if choice == "start_project" or type(proj) ~= "table" then
       local stock = idleLastStock or {}
       local kind = tostring(args.building or args.name or ""):lower():gsub("%s+", "_")
-      if not CREATIVE_IDEAS[kind] or not idleSite(kind) or not idleLandmarkReady(kind, stock) then
+      if not CREATIVE_IDEAS[kind] or idleBuilt(kind) or not idleSite(kind) or not idleLandmarkReady(kind, stock) then
         kind = nextLandmark(stock) or ""
       end
       local spec = not idleBuilt(kind) and CREATIVE_IDEAS[kind]

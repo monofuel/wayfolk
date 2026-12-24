@@ -840,9 +840,11 @@ local function normalizeBuildDesign(raw)
               or isTorchWallSupport(cellItem(ly, rz + 1, cx))
             if not okSup then
               local belowLabel = below ~= "" and below or "air"
+              local above = cellItem(ly + 1, rz, cx)
+              local ceilingHint = above ~= "" and " Or use lantern to hang from the block above." or ""
               return nil, string.format(
-                "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).",
-                item, ly, belowLabel, rz, cx)
+                "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).%s",
+                item, ly, belowLabel, rz, cx, ceilingHint)
             end
           end
         end
@@ -929,7 +931,18 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
     end
     if allObserved and not hasSupport then
-      return false, string.format("rejected: target (%d,%d,%d) floats in mid-air with no adjacent solid support.", tx, ty, tz)
+      local msg = string.format("rejected: target (%d,%d,%d) floats in mid-air with no adjacent solid support.", tx, ty, tz)
+      for dy = 1, 8 do
+        local gb = blocksApi.world_name(tx, ty - dy, tz)
+        if gb ~= nil and gb ~= "air" and gb ~= "cave_air" and gb ~= "water" and gb ~= "lava" then
+          local above = blocksApi.world_name(tx, ty - dy + 1, tz)
+          if above == "air" or above == "cave_air" then
+            msg = msg .. string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).", gb, tx, ty - dy, tz, tx, ty - dy + 1, tz)
+          end
+          break
+        end
+      end
+      return false, msg
     end
   end
   return true, item, tx, ty, tz

@@ -654,6 +654,51 @@ block settlementBriefAndCreativeAgency:
       0.5, 64.0, 0.5, { x = 0, y = 65, z = 0 }, blocksChest184, fakeBotSign184)
     assert(not okIC184 and errIC184:find("Pick a different open air cell", 1, true),
       "idle place_sign must steer past protected chests: " .. tostring(errIC184))
+
+    -- #190: midair place_block rejection includes solid ground hint when ground is below.
+    local blocksGround190 = { world_name = function(x, y, z)
+      if y == 64 then return "grass_block" end
+      if y >= 65 and y <= 69 then return "air" end
+      return "air"
+    end }
+    local okMid190, errMid190 = _WF.goalVerify.validateFreePlaceBlock(
+      0.5, 68.0, 0.5, "cobblestone", 0, 68, 0, blocksGround190, nil, nil)
+    assert(not okMid190, "midair target must be rejected")
+    assert(errMid190:find("Solid ground below is grass_block at (0,64,0); try (0,65,0).", 1, true),
+      "midair rejection must include ground hint: " .. tostring(errMid190))
+
+    -- #190: floating torch under a ceiling block includes lantern hang hint.
+    local torchCeilErr = select(2, _WF.goalVerify.normalizeBuildDesign(
+      { palette = { T = "torch", S = "cobblestone" },
+        layers = { "...", ".T.", ".S." } }, nil, nil, nil, nil))
+    assert(torchCeilErr ~= nil, "floating torch under ceiling must be rejected")
+    assert(torchCeilErr:find("puts torch on layer 2 over air", 1, true),
+      "torch rejection must name the layer: " .. tostring(torchCeilErr))
+    assert(torchCeilErr:find("no adjacent solid wall", 1, true),
+      "torch rejection must mention wall support: " .. tostring(torchCeilErr))
+    assert(torchCeilErr:find("use lantern to hang", 1, true),
+      "torch rejection under ceiling must hint lantern: " .. tostring(torchCeilErr))
+
+    -- #190: start_project with already-built landmark falls back to nextLandmark.
+    memory.set("base_milestones", { watchtower = true })
+    memory.set("idle", { enabled = true, useLlm = true, mood = "creative",
+      home = { x = 0, y = 71, z = 0 }, lastRun = {}, failedUntil = {}, history = {} })
+    me.x, me.y, me.z = 0, 71, 0
+    me.canSleepNow = false
+    worldDifficulty = "normal"
+    local stock190 = { cobblestone = 200, oak_planks = 128, spruce_planks = 64, torch = 16 }
+    idleLastStock = stock190
+    memory.set("passion_project", nil)
+    local origBuildNear = bot.build_near
+    bot.build_near = function() end
+    local okProj190 = dispatchIdleChoice("start_project", { name = "watchtower" })
+    bot.build_near = origBuildNear
+    local proj190 = memory.get("passion_project")
+    assert(okProj190 ~= false, "start_project with built landmark must fall back, not fail")
+    assert(proj190 ~= nil and proj190.kind ~= "watchtower",
+      "start_project must fall back to unbuilt landmark, got: " .. tostring(proj190 and proj190.kind))
+    memory.set("base_milestones", nil)
+    memory.set("passion_project", nil)
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "creative agency Lua check failed: " & checkErr
