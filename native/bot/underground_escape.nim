@@ -38,6 +38,9 @@ proc `<`(a, b: PQNode): bool = a.cost < b.cost
 proc isFluidBlock(name: string): bool =
   name in ["lava", "flowing_lava", "water", "flowing_water"]
 
+proc isWaterBlock(name: string): bool =
+  name in ["water", "flowing_water"]
+
 proc hasAdjacentFluid(blocks: Table[BlockPos, string], p: BlockPos): bool =
   if isFluidBlock(blocks.getOrDefault(p)): return true
   for (dx, dy, dz) in Dirs6:
@@ -248,6 +251,21 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         let n: BlockPos = (p.x + dx, p.y + dy, p.z + dz)
         if n.x notin x0..x1 or n.y notin y0..y1 or n.z notin z0..z1: continue
         if n in avoid: continue
+        # #229: horizontal water-surface swim step across a flooded basin (water -> water,
+        # open head). Never a final goal (isWalkFloor("water") is false) and lava is never entered.
+        if not descentMode and dy == 0 and isWaterBlock(blocks.getOrDefault(p)) and
+            isWaterBlock(blocks.getOrDefault(n)) and
+            isPassableEscape(blocks.getOrDefault((n.x, n.y + 1, n.z))):
+          let nextCost = cur.cost + 2 + (if hasNearbyLava(blocks, n, 3): 35 else: 0)
+          if nextCost < dist.getOrDefault(n, high(int)):
+            dist[n] = nextCost
+            parent[n] = p
+            edgeClear[n] = @[]
+            edgePlace[n] = @[]
+            usedScaffold[n] = usedSoFar
+            pillarNodes.excl n
+            pq.push(PQNode(cost: nextCost, pos: n))
+          continue
         if isFluidBlock(blocks.getOrDefault(n)) or isFluidBlock(blocks.getOrDefault((n.x, n.y + 1, n.z))):
           continue
 
@@ -615,6 +633,9 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
   if view.inLava:
     task.finishEscape(false, "Aborted underground escape due to lava.")
     return
+  # #229: keep treading water so the bot never sinks during survey/mine/place steps.
+  if view.inWater:
+    input.jump = true
 
   case es.phase
   of ueSurvey:
@@ -777,12 +798,32 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       task.prepareNextEscapeStep(view)
       return
     inc es.landingTicks
+    # #229: water-surface step — swim across the pool instead of demanding dry footing.
+    let targetBlk = task.tidyBlocks.getOrDefault(target)
+    let waterStep = isWaterBlock(targetBlk) and
+      isPassableEscape(task.tidyBlocks.getOrDefault((target.x, target.y + 1, target.z)))
+    if waterStep:
+      if dHoriz <= 0.45 and abs(view.y - ty) <= 0.9:
+        es.standPos = target
+        inc es.stepIdx
+        es.landingTicks = 0
+        task.prepareNextEscapeStep(view)
+        return
+      elif es.landingTicks >= 120:
+        task.rejectLanding(view, target)
+        return
+      else:
+        input.yaw = radToDeg(arctan2(-dx, dz)).float32
+        input.forward = 0.85'f32
+        input.jump = true
+        return
     let maxYDelta = max(1.25, abs(target.y - es.standPos.y).float64 + 0.35)
     if view.onGround and (not floorOk or dHoriz > 1.85 or
         abs(ty - view.y) > maxYDelta or es.landingTicks >= 70):
       task.rejectLanding(view,target)
       return
-    if not floorOk or dHoriz > 1.85 or view.y < min(ty,es.standPos.y.float)-0.3:
+    if not floorOk or dHoriz > 1.85 or
+        (not view.inWater and view.y < min(ty,es.standPos.y.float)-0.3):
       # Settle after a fall before resurveying. Do not steer further into an unobserved gallery.
       return
     if isFluidBlock(task.tidyBlocks.getOrDefault(target)) or
@@ -802,15 +843,20 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
     let rising = target.y > es.standPos.y
     input.yaw = radToDeg(arctan2(-dx, dz)).float32
     if rising and ty > view.y + 0.08:
-      # Jump from the old tread before pushing into the face of the higher one.
-      let sx = es.standPos.x.float+0.5-view.x
-      let sz = es.standPos.z.float+0.5-view.z
-      if view.onGround and hypot(sx,sz) > 0.27:
-        input.yaw = radToDeg(arctan2(-sx,sz)).float32
-        input.forward = 0.5
-        input.sneak = true
+      if view.inWater:
+        # #229: push smoothly out of the water onto the dry bank; onGround is false while swimming.
+        input.forward = 0.85'f32
+        input.jump = true
       else:
-        input.jump = view.onGround
+        # Jump from the old tread before pushing into the face of the higher one.
+        let sx = es.standPos.x.float+0.5-view.x
+        let sz = es.standPos.z.float+0.5-view.z
+        if view.onGround and hypot(sx,sz) > 0.27:
+          input.yaw = radToDeg(arctan2(-sx,sz)).float32
+          input.forward = 0.5
+          input.sneak = true
+        else:
+          input.jump = view.onGround
     elif dHoriz > 0.20:
       input.forward = if dHoriz > 0.55: 0.85 else: 0.45
       input.sneak = not rising and target.y >= es.standPos.y

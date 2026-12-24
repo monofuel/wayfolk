@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  bot/[blueprints, coop_shell, forestry, mining, nav, types],
+  bot/[blueprints, coop_shell, forestry, mining, nav, types, underground_escape],
   observations/block_map
 
 block roofedSignedMine:
@@ -164,3 +164,44 @@ block clampedSpanHint:
   except ValueError as error:
     doAssert "block cube is too wide" in error.msg, error.msg
     doAssert "try clamped box" notin error.msg, error.msg
+
+block waterBasinUndergroundEscape:
+  # #229 live Snowhaven regression: a bot trapped in a steep-walled flooded stone
+  # basin at (19, 62, 41) must swim across the pool, dig through the 1-block wall
+  # at X=18 and land on dry ground at (17, 63, 41) instead of looping dead ends.
+  var blocks: Table[BlockPos, string]
+  for x in 16 .. 22:
+    for z in 39 .. 43:
+      blocks[(x, 61, z)] = "stone"
+  for x in 18 .. 21:
+    for z in 40 .. 42:
+      for y in 62 .. 65:
+        blocks[(x, y, z)] = "stone"
+  for x in 19 .. 20:
+    blocks[(x, 62, 41)] = "water"
+    for y in 63 .. 65:
+      blocks[(x, y, 41)] = "air"
+  blocks[(17, 62, 41)] = "stone"
+  for y in 63 .. 65:
+    blocks[(17, y, 41)] = "air"
+  let plan = planUndergroundEscape(blocks, (20, 62, 41), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), true, 4)
+  doAssert plan.found, "flooded basin must escape via swim + wall dig: " & plan.reason
+  doAssert plan.targetPos.y >= 63, "escape must land on dry ground: " & $plan.targetPos
+  doAssert blocks.getOrDefault(plan.targetPos) != "water",
+    "final landing must not be water: " & $plan.targetPos
+  var swam = false
+  var clearedWall = false
+  for st in plan.steps:
+    if st.pos == (19, 62, 41): swam = true
+    for cb in st.clearBlocks:
+      if cb == (18, 63, 41) or cb == (18, 64, 41): clearedWall = true
+  doAssert swam, "plan must swim across (19, 62, 41)"
+  doAssert clearedWall, "plan must clear the 1-block wall at X=18"
+  # Lava adjacent to the pool must never be entered by any step.
+  var lavaBlocks = blocks
+  lavaBlocks[(19, 62, 41)] = "lava"
+  let lavaPlan = planUndergroundEscape(lavaBlocks, (20, 62, 41), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), true, 4)
+  for st in lavaPlan.steps:
+    doAssert st.pos != (19, 62, 41), "lava cell must never be entered"

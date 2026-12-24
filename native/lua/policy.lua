@@ -3213,6 +3213,16 @@ function update()
       waterEscapeAttempts = 0
     end
     waterEscapeLastX, waterEscapeLastZ = curX, curZ
+    -- #229: repeated dead ends in a flooded basin mean blind swimming will never free us;
+    -- hand off to the surveyed survival escape planner instead of looping forever.
+    if waterEscapeAttempts >= 6 and type(bot.escape_underground) == "function" then
+      waterEscapeAttempts = 0
+      waterEscapeCooldownTick = tick + 240
+      idleTaskActive, idleCurrentChoice = true, "escape_underground"
+      bot.escape_underground()
+      log("safety: water escape blocked after repeated dead ends — starting surveyed survival escape")
+      return
+    end
     local cfg = getIdleCfg()
     -- Swim to an exposed lip first. A distant home bearing can pin the
     -- swimmer beneath a bridge, even alongside a reachable ice sheet.

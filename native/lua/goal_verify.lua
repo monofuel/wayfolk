@@ -2120,10 +2120,12 @@ local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
       cfg.failedUntil.walk_to = math.max(cfg.failedUntil.walk_to or 0, tickNow + 1200)
     end
     -- #215: keep the dawn prefix but add target distance and concrete safe home bounds.
+    -- #229: ceil the distance so rejected targets always print >= 23 blocks away, and hint the
+    -- inscribed safe square (15^2+15^2 <= 22^2) so every coordinate inside it is guaranteed to pass.
     local hx, hy, hz = math.floor(cfg.home.x), math.floor(cfg.home.y or 64), math.floor(cfg.home.z)
-    local dist = math.floor(math.sqrt(tdx * tdx + tdz * tdz) + 0.5)
+    local dist = math.ceil(math.sqrt(tdx * tdx + tdz * tdz))
     return string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d) (target (%d,%d,%d) is %d blocks away; stay within X=%d..%d, Z=%d..%d or rest).",
-      hx, hy, hz, math.floor(tx), math.floor(ty or hy), math.floor(tz), dist, hx - 22, hx + 22, hz - 22, hz + 22)
+      hx, hy, hz, math.floor(tx), math.floor(ty or hy), math.floor(tz), dist, hx - 15, hx + 15, hz - 15, hz + 15)
   end
   return nil
 end

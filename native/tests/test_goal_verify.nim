@@ -52,7 +52,7 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(msgA:find("Wait for dawn before walking farther than 22 blocks from home (-30,64,-340)", 1, true),
       "guard must keep the exact dawn prefix: " .. tostring(msgA))
     assert(msgA:find("is 30 blocks away", 1, true), "guard must state target distance: " .. tostring(msgA))
-    assert(msgA:find("stay within X=-52..-8, Z=-362..-318", 1, true),
+    assert(msgA:find("stay within X=-45..-15, Z=-355..-325", 1, true),
       "guard must give concrete safe home bounds: " .. tostring(msgA))
 
     -- (b) no-valid-support-face tkPlace failure records the blocked site and backs off place_block.
@@ -434,6 +434,23 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
       cfgT, { x = -14, y = 71, z = -8 }, nil, botT, 1000, function() end, function() end)
     assert(okT2 == true and resT2 == true, "distant spot must be allowed: " .. tostring(cfgT.lastFailure))
     assert(builtT == 1, "allowed build must call build_ascii once")
+    end
+
+    do
+    -- (u) #229: night walk guard ceils distance and hints an inscribed safe square.
+    local msgU = _WF.goalVerify.nightWalkGuard(-30, -340, -31, 64, -362,
+      { home = { x = -30, y = 64, z = -340 } }, 1000, true)
+    assert(msgU ~= nil, "target 22.02 blocks from home must be refused at night")
+    assert(msgU:find("is 23 blocks away", 1, true),
+      "rejected target must ceil to 23 blocks away: " .. tostring(msgU))
+    assert(msgU:find("stay within X=-45..-15, Z=-355..-325", 1, true),
+      "guard must hint the inscribed safe square: " .. tostring(msgU))
+    local cornerU1 = _WF.goalVerify.nightWalkGuard(-30, -340, -45, 64, -355,
+      { home = { x = -30, y = 64, z = -340 } }, 1000, true)
+    assert(cornerU1 == nil, "corner (-45,-355) inside the inscribed box must be allowed")
+    local cornerU2 = _WF.goalVerify.nightWalkGuard(-30, -340, -15, 64, -325,
+      { home = { x = -30, y = 64, z = -340 } }, 1000, true)
+    assert(cornerU2 == nil, "corner (-15,-325) inside the inscribed box must be allowed")
     end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
