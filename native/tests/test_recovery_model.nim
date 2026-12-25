@@ -82,10 +82,8 @@ block idleBuildCoordsAndSeedDrops:
     discard validateIdleAction("game_action", """{"action":"build_road","x":10}""", offered, 0)
     doAssert false, "build_road must require both X and Z"
   except ValueError: discard
-  try:
-    discard validateIdleAction("game_action", """{"action":"tend_crops","x":10,"y":64,"z":-4}""", offered, 0)
-    doAssert false, "tend_crops must not accept coordinates"
-  except ValueError: discard
+  let tended = validateIdleAction("game_action", """{"action":"tend_crops","x":10,"y":64,"z":-4}""", offered, 0)
+  doAssert tended.choice == "tend_crops" and tended.arguments.x.isNone and tended.arguments.y.isNone and tended.arguments.z.isNone
   doAssert validateIdleAction("game_action", """{"action":"drop_item","name":"wheat_seeds","count":64}""", offered, 0).choice == "drop_item"
   doAssert validateIdleAction("game_action", """{"action":"drop_item","name":"rotten_flesh","count":64}""", offered, 0).choice == "drop_item"
   try:

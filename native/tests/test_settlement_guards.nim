@@ -465,3 +465,25 @@ block normalizeNestedLayerCellsAndProjectList:
     {"walk_to": "Walk"}.toOrderedTable, 0)
   doAssert walkRes.choice == "walk_to"
   doAssert walkRes.arguments.project == some("scout; build"), $walkRes.arguments.project
+
+block strayCoordsIgnoredOnNonCoordinateIdleActions:
+  # #287: harvest_trees with stray x/y/z from the shared game_action schema
+  # succeeds with coordinates cleared, while walk_to still requires all three.
+  let offered = {"harvest_trees": "Harvest", "walk_to": "Walk"}.toOrderedTable
+  let harvested = validateIdleAction("game_action",
+    """{"action":"harvest_trees","count":4,"x":-7,"y":66,"z":-319}""", offered, 0)
+  doAssert harvested.choice == "harvest_trees"
+  doAssert harvested.arguments.x.isNone
+  doAssert harvested.arguments.y.isNone
+  doAssert harvested.arguments.z.isNone
+  doAssert harvested.arguments.count == some(4)
+  try:
+    discard validateIdleAction("game_action",
+      """{"action":"walk_to","x":-7,"y":66}""", offered, 0)
+    doAssert false, "walk_to with missing z must be rejected"
+  except ValueError as e:
+    doAssert "Walk_to needs all three coordinates" in e.msg, e.msg
+  let walked = validateIdleAction("game_action",
+    """{"action":"walk_to","x":-7,"y":66,"z":-319}""", offered, 0)
+  doAssert walked.arguments.x == some(-7) and walked.arguments.y == some(66)
+  doAssert walked.arguments.z == some(-319)

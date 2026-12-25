@@ -401,10 +401,15 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     if dropItem.startsWith("minecraft:"): dropItem = dropItem[10..^1]
     if not dropItem.shortItemId:
       raise newException(ValueError, "drop_item requires an exact Minecraft item ID in name.")
+  var cleanX = input.x
+  var cleanY = input.y
+  var cleanZ = input.z
   if idle:
     if coordinateCount > 0 and input.action notin ["walk_to", "build_design", "sail_boat", "place_block", "break_block", "use_held",
         "build_road", "place_sign", "build_farm", "build_building"]:
-      raise newException(ValueError, &"Omit x/y/z for {input.action}; coordinates belong to walk_to, sail_boat, place_block, break_block, use_held, place_sign, build_road, build_farm, build_building or build_design.")
+      # #287: stray x/y/z from the shared game_action schema are ignored for
+      # non-coordinate idle actions instead of rejecting the whole call.
+      cleanX = none(int); cleanY = none(int); cleanZ = none(int)
     if input.action == "walk_to" and coordinateCount != 3:
       raise newException(ValueError, "Walk_to needs all three coordinates of a supported foot cell.")
     if input.action == "sail_boat" and coordinateCount > 0 and (input.x.isNone or input.z.isNone):
@@ -436,7 +441,7 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
       structure: input.structure,
       design: decodedDesign,
       count: cleanCount,
-      x: input.x, y: input.y, z: input.z
+      x: cleanX, y: cleanY, z: cleanZ
     )
   )
   if destination != "": result.arguments.destination = some(destination)

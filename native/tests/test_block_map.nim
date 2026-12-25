@@ -143,11 +143,11 @@ block idleBuildCoordinates:
   let wire = """{"action":"build_design","name":"roofed_rest","x":-34,"y":64,"z":-343,"design":{"palette":[{"symbol":"C","item":"cobblestone"}],"layers":[["CCC"]]}}"""
   let action = validateAction(wire, offered, 0, idle = true)
   doAssert action.arguments.x == some(-34) and action.arguments.y == some(64) and action.arguments.z == some(-343)
-  for broken in [wire.replace("\"y\":64,", ""), """{"action":"tidy_base","x":1,"y":70,"z":2}"""]:
-    try:
-      discard validateAction(broken, offered, 0, idle = true)
-      doAssert false, "unsafe or incomplete idle coordinates must fail"
-    except ValueError: discard
+  try:
+    discard validateAction(wire.replace("\"y\":64,", ""), offered, 0, idle = true); doAssert false, "incomplete idle build_design coordinates must fail"
+  except ValueError: discard
+  let tidy = validateAction("""{"action":"tidy_base","x":1,"y":70,"z":2}""", offered, 0, idle = true)
+  doAssert tidy.choice == "tidy_base" and tidy.arguments.x.isNone and tidy.arguments.y.isNone and tidy.arguments.z.isNone
 
 block regionObservationOmittedAirAndUnloaded:
   # End-to-end wide cube through beginObservation -> oqRegion -> recordAnswer -> completeObservation.
