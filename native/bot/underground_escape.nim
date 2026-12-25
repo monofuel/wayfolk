@@ -507,7 +507,7 @@ proc finishEscape(task: var BotTask, ok: bool, msg: string) =
 proc resurveyEscape(task: var BotTask, view: ActorView): bool =
   ## Replan from grounded footing after a real gain or a rejected transition.
   let es = task.escapeState
-  if not view.onGround or view.inWater or view.inLava or es.surveys >= 4: return false
+  if (not view.onGround and not view.inWater) or view.inLava or es.surveys >= 4: return false
   inc es.surveys
   task.tidyCenter = (floor(view.x).int, floor(view.y + 0.08).int, floor(view.z).int)
   task.tidyTileIdx = 0
@@ -876,8 +876,9 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
         input.jump = true
         return
     let maxYDelta = max(1.25, abs(target.y - es.standPos.y).float64 + 0.35)
-    if view.onGround and (not floorOk or dHoriz > 1.85 or
-        abs(ty - view.y) > maxYDelta or es.landingTicks >= 70):
+    if (view.onGround and (not floorOk or dHoriz > 1.85 or
+        abs(ty - view.y) > maxYDelta or es.landingTicks >= 70)) or
+        (view.inWater and es.landingTicks >= 120):
       task.rejectLanding(view,target)
       return
     if not floorOk or dHoriz > 1.85 or
@@ -901,7 +902,7 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       return
     let rising = target.y > es.standPos.y
     input.yaw = radToDeg(arctan2(-dx, dz)).float32
-    if rising and ty > view.y + 0.08:
+    if (rising or view.inWater) and ty > view.y + 0.08:
       if view.inWater:
         # #229: push smoothly out of the water onto the dry bank; onGround is false while swimming.
         input.forward = 0.85'f32

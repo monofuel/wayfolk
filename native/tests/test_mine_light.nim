@@ -462,3 +462,56 @@ block seaLevelBobbingWaterEscapeSwimsToShore:
     inWater: true, onGround: false), inp, outQ)
   doAssert task.escapeState.stepIdx == 1,
     "swimming view must advance through the bobbing water-surface step"
+
+block waterEscapeResurveyAndSameYShoreJump:
+  var wBlocks: Table[BlockPos, string]
+  wBlocks[(30, 62, -6)] = "water"
+  wBlocks[(30, 63, -6)] = "air"
+  var task1 = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (31, 62, -6), mineHome: some((0, 71, 10)), tidyBlocks: wBlocks,
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (31, 62, -6),
+      steps: @[EscapeStep(pos: (30, 62, -6))], stepIdx: 0, landingTicks: 119))
+  var inp: ActorInput
+  var outQ: Option[BotQueryReq]
+  task1.stepUndergroundEscape(ActorView(tick: 10, x: 31.5, y: 61.7, z: -5.5,
+    inWater: true, onGround: false), inp, outQ)
+  doAssert not task1.finished and task1.escapeState.phase == ueSurvey and
+    task1.escapeState.surveys == 1 and (30, 62, -6) in task1.escapeState.failedLandings,
+    "water-step timeout must resurvey around failed water cell"
+
+  var taskLava = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (31, 62, -6), mineHome: some((0, 71, 10)), tidyBlocks: wBlocks,
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (31, 62, -6),
+      steps: @[EscapeStep(pos: (30, 62, -6))], stepIdx: 0, landingTicks: 119))
+  taskLava.stepUndergroundEscape(ActorView(tick: 10, x: 31.5, y: 61.7, z: -5.5,
+    inWater: true, inLava: true, onGround: false), inp, outQ)
+  doAssert taskLava.finished and not taskLava.ok, "inLava must still refuse resurvey"
+
+  var taskCap = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (31, 62, -6), mineHome: some((0, 71, 10)), tidyBlocks: wBlocks,
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (31, 62, -6),
+      steps: @[EscapeStep(pos: (30, 62, -6))], stepIdx: 0, landingTicks: 119, surveys: 4))
+  taskCap.stepUndergroundEscape(ActorView(tick: 10, x: 31.5, y: 61.7, z: -5.5,
+    inWater: true, onGround: false), inp, outQ)
+  doAssert taskCap.finished and not taskCap.ok, "survey cap >= 4 must still abort"
+
+  var sBlocks: Table[BlockPos, string]
+  sBlocks[(30, 62, 1)] = "grass_block"
+  sBlocks[(30, 63, 1)] = "air"
+  sBlocks[(30, 64, 1)] = "air"
+  var taskShore = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (31, 63, 1), mineHome: some((0, 71, 10)), tidyBlocks: sBlocks,
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (31, 63, 1),
+      steps: @[EscapeStep(pos: (30, 63, 1))], stepIdx: 0))
+  var sInp: ActorInput
+  taskShore.stepUndergroundEscape(ActorView(tick: 10, x: 31.4, y: 62.65, z: 1.5,
+    inWater: true, onGround: false), sInp, outQ)
+  doAssert sInp.jump and sInp.forward > 0.5'f32 and not taskShore.finished,
+    "exiting bobbing water onto same-Y dry shore must jump and push forward"
+
+  taskShore.escapeState.landingTicks = 119
+  taskShore.stepUndergroundEscape(ActorView(tick: 120, x: 31.4, y: 62.65, z: 1.5,
+    inWater: true, onGround: false), sInp, outQ)
+  doAssert not taskShore.finished and taskShore.escapeState.phase == ueSurvey and
+    taskShore.escapeState.surveys == 1 and (30, 63, 1) in taskShore.escapeState.failedLandings,
+    "obstructed water-to-shore exit must time out at 120 ticks and resurvey"
