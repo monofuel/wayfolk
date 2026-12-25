@@ -370,3 +370,63 @@ block flatOpenGroundNeverNeedlePillars:
   let plan = planUndergroundEscape(blocks, (0, 63, 0), @[], some((0, 64, 0)),
     none(BaseHull), none(BlockPos), hasPick = false, scaffoldCount = 64)
   doAssert not plan.found, "flat open ground must never needle-pillar upward"
+
+block slabPocketEscapePlansOverConstructedRim:
+  # Snowhaven 1x1 spruce_slab pocket at (-19,70,-1) with a constructed rim at Y=71.
+  var blocks: Table[BlockPos, string]
+  blocks[(-19, 70, -1)] = "spruce_slab"
+  blocks[(-19, 71, -2)] = "polished_andesite"
+  blocks[(-19, 71, 0)] = "polished_andesite"
+  blocks[(-20, 71, -1)] = "oxidized_copper"
+  blocks[(-18, 71, -1)] = "polished_granite"
+  for y in 71 .. 75:
+    blocks[(-19, y, -1)] = "air"
+  for y in 72 .. 75:
+    blocks[(-19, y, -2)] = "air"
+    blocks[(-19, y, 0)] = "air"
+    blocks[(-20, y, -1)] = "air"
+    blocks[(-18, y, -1)] = "air"
+  let plan = planUndergroundEscape(blocks, (-19, 70, -1), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = true, scaffoldCount = 42, slabCount = 16)
+  doAssert plan.found and plan.steps.len == 2, "slab pocket must escape over rim: " & plan.reason
+  doAssert plan.steps[0].pos == (-19, 72, -1) and plan.steps[0].placeBlocks == @[(-19, 71, -1)]
+  doAssert plan.steps[1].pos.y == 72 and plan.steps[1].placeBlocks.len == 0 and
+    plan.steps[1].clearBlocks.len == 0
+  let noSlab = planUndergroundEscape(blocks, (-19, 70, -1), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = true, scaffoldCount = 42, slabCount = 0)
+  doAssert not noSlab.found, "without slabs the pocket must not plan an escape"
+
+block slabPocketExecutorJumpsPlacesAndSettles:
+  # The uePlaceWalk executor must jump in place while grounded, then emit the
+  # placeBlock interact once airborne above the target cell.
+  var task = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (-19, 70, -1),
+    tidyBlocks: {(-19, 70, -1): "spruce_slab", (-19, 71, 0): "polished_andesite"}.toTable(),
+    escapeState: EscapeState(phase: uePlaceWalk, standPos: (-19, 70, -1),
+      placeQueue: @[(-19, 71, -1)],
+      steps: @[EscapeStep(pos: (-19, 72, -1), placeBlocks: @[(-19, 71, -1)]),
+               EscapeStep(pos: (-19, 72, 0))],
+      stepIdx: 0))
+  let inv = @[InvItem(item: "spruce_slab", count: 16, slot: 0),
+              InvItem(item: "cobblestone", count: 26, slot: 1)]
+  var inp: ActorInput
+  var outQ: Option[BotQueryReq]
+  task.stepUndergroundEscape(ActorView(tick: 10, x: -18.5, y: 70.50, z: -0.5, onGround: true,
+    inventory: inv), inp, outQ)
+  doAssert outQ.isNone and inp.jump, "grounded jump-pillar must jump in place without querying"
+  var inp2: ActorInput
+  var outQ2: Option[BotQueryReq]
+  task.stepUndergroundEscape(ActorView(tick: 11, x: -18.5, y: 71.65, z: -0.5, onGround: false,
+    inventory: inv), inp2, outQ2)
+  doAssert outQ2.isSome and "\"item\":\"spruce_slab\"" in outQ2.get().payload and
+    "\"y\":71" in outQ2.get().payload, "placement must target the slab cell: " & outQ2.get().payload
+  doAssert task.escapeState.phase == uePlaceStep
+  task.handleUndergroundEscapeReply(ActorView(tick: 12, x: -18.5, y: 71.65, z: -0.5,
+    onGround: false, inventory: inv), "interact", "{\"ok\":true}")
+  doAssert task.tidyBlocks[(-19, 71, -1)] == "spruce_slab"
+  doAssert task.escapeState.phase == ueWalkStep
+  var inp3: ActorInput
+  var outQ3: Option[BotQueryReq]
+  task.stepUndergroundEscape(ActorView(tick: 13, x: -18.5, y: 71.50, z: -0.5, onGround: true,
+    inventory: inv), inp3, outQ3)
+  doAssert task.escapeState.stepIdx == 1, "settled on slab must advance to rim step"

@@ -59,7 +59,28 @@ proc hasNearbyLava(blocks: Table[BlockPos, string], p: BlockPos, r = 3): bool =
 
 proc isWalkFloor(name: string): bool =
   ground(name) or name.endsWith("_slab") or name.endsWith("_stairs") or
-    name.endsWith("_planks") or name in ["dirt_path", "netherrack", "deepslate_bricks", "bricks"]
+    name.endsWith("_planks") or name in ["dirt_path", "netherrack", "deepslate_bricks", "bricks"] or
+    name.startsWith("polished_") or name.endsWith("_bricks") or name.endsWith("_tiles") or
+    name.endsWith("_log") or name.endsWith("_wood") or name.endsWith("_copper") or
+    name.endsWith("_terracotta") or name.endsWith("_concrete") or name.endsWith("_wool") or
+    name in ["sandstone", "red_sandstone", "smooth_stone", "smooth_sandstone", "cut_sandstone",
+      "copper_block", "terracotta", "calcite", "basalt", "blackstone", "moss_block",
+      "packed_mud", "gravel", "sand", "red_sand", "farmland", "hay_block", "bookshelf",
+      "crafting_table"]
+
+proc isSlabBlock(name: string): bool =
+  name.endsWith("_slab")
+
+proc pickSlabScaffoldItem*(view: ActorView): string =
+  for it in view.inventory:
+    if it.count > 0 and it.item.endsWith("_slab"):
+      return it.item
+  ""
+
+proc countSlabScaffoldBlocks*(view: ActorView): int =
+  for it in view.inventory:
+    if it.item.endsWith("_slab"):
+      result += it.count
 
 proc isSoftEarth(name: string): bool =
   ## Natural unconsolidated earth a stranded bot can break out by hand (#150).
@@ -148,7 +169,7 @@ proc escapeScanQuery*(task: BotTask): BotQueryReq =
 proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
     routeSteps: seq[BlockPos], home: Option[BlockPos], hull: Option[BaseHull],
     mineSign: Option[BlockPos], hasPick: bool, scaffoldCount: int,
-    radius = EscapeRadius, avoid: seq[BlockPos] = @[]): EscapePlan =
+    radius = EscapeRadius, avoid: seq[BlockPos] = @[], slabCount = 0): EscapePlan =
   ## Pure-Nim 3D Dijkstra survival escape planner (#131).
   ## Finds the lowest-cost safe path from `start` to a `mineSteps` node or highest safe landing.
   var dummyTask = BotTask(
@@ -384,6 +405,30 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
           pillarNodes.incl n
           pq.push(PQNode(cost: nextCost, pos: n))
 
+    # #247: bottom-slab 1x1 jump-pillar — a bot standing on a bottom *_slab places a slab
+    # one block up and hops onto it, clearing constructed rims above the 1.25 jump height.
+    if not descentMode and p == start and isSlabBlock(blocks.getOrDefault(p)) and slabCount > 0:
+      let p1: BlockPos = (p.x, p.y + 1, p.z)
+      let n: BlockPos = (p.x, p.y + 2, p.z)
+      let head2: BlockPos = (p.x, p.y + 3, p.z)
+      if n.y in y0..y1 and n notin avoid and
+          isScaffoldReplaceable(blocks.getOrDefault(p1)) and
+          not dummyTask.protectedEscapeCell(blocks, p1, true) and
+          not hasAdjacentFluid(blocks, p1) and
+          isPassableEscape(blocks.getOrDefault(n)) and not isFluidBlock(blocks.getOrDefault(n)) and
+          isPassableEscape(blocks.getOrDefault(head2)) and not isFluidBlock(blocks.getOrDefault(head2)):
+        let lavaPenalty = if hasNearbyLava(blocks, n, 3): 35 else: 0
+        let yardPlaceCost = if dummyTask.inYard(p): 4 else: 0
+        let nextCost = cur.cost + 14 + lavaPenalty + yardPlaceCost
+        if nextCost < dist.getOrDefault(n, high(int)):
+          dist[n] = nextCost
+          parent[n] = p
+          edgeClear[n] = @[]
+          edgePlace[n] = @[p1]
+          usedScaffold[n] = usedSoFar
+          pillarNodes.incl n
+          pq.push(PQNode(cost: nextCost, pos: n))
+
   let chosen =
     if descentMode: bestLowGoal
     elif bestRouteGoal.isSome: bestRouteGoal
@@ -490,7 +535,8 @@ proc queueNextLayerPlacements(task: var BotTask, view: ActorView): bool =
   var seen: HashSet[BlockPos]
   for i in es.stepIdx ..< es.steps.len:
     for b in es.steps[i].placeBlocks:
-      if b.y <= curY and b notin seen:
+      if (b.y <= curY or (b.y == curY + 1 and
+          isSlabBlock(task.tidyBlocks.getOrDefault((b.x, b.y - 1, b.z))))) and b notin seen:
         let curBlk = task.tidyBlocks.getOrDefault(b)
         if not isPassableEscape(curBlk): continue
         let belowSolid = isWalkFloor(task.tidyBlocks.getOrDefault((b.x, b.y - 1, b.z))) or
@@ -579,7 +625,7 @@ proc handleUndergroundEscapeReply*(task: var BotTask, view: ActorView, kind, rep
       let plan = planUndergroundEscape(
         task.tidyBlocks, task.tidyCenter, task.mineRoute, task.mineHome,
         task.mineHull, task.mineSign, view.hasUsablePickaxe(), view.countScaffoldBlocks(),
-        task.tidyRadius, es.failedLandings
+        task.tidyRadius, es.failedLandings, view.countSlabScaffoldBlocks()
       )
       if not plan.found:
         task.finishEscape(false, plan.reason)
@@ -595,8 +641,9 @@ proc handleUndergroundEscapeReply*(task: var BotTask, view: ActorView, kind, rep
     if es.placeQueue.len > 0:
       let p = es.placeQueue[0]
       if ok:
-        task.tidyBlocks[p] = pickScaffoldItem(view)
-        if task.tidyBlocks[p] == "": task.tidyBlocks[p] = "cobblestone"
+        let slabStep = isSlabBlock(task.tidyBlocks.getOrDefault((p.x, p.y - 1, p.z)))
+        task.tidyBlocks[p] = if slabStep: pickSlabScaffoldItem(view) else: pickScaffoldItem(view)
+        if task.tidyBlocks[p] == "": task.tidyBlocks[p] = (if slabStep: "spruce_slab" else: "cobblestone")
         inc es.placedCount
         es.placeQueue.delete(0)
         es.retries = 0
@@ -647,13 +694,21 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       task.prepareNextEscapeStep(view)
       return
     let p = es.placeQueue[0]
-    let item = pickScaffoldItem(view)
+    let pillarUnderSelf = es.stepIdx < es.steps.len and es.steps[es.stepIdx].pos == (p.x, p.y + 1, p.z)
+    let slabPillar = pillarUnderSelf and isSlabBlock(task.tidyBlocks.getOrDefault((p.x, p.y - 1, p.z)))
+    let item = if slabPillar: pickSlabScaffoldItem(view) else: pickScaffoldItem(view)
     if item == "":
       task.finishEscape(false, "Ran out of scaffold blocks while building escape stairs.")
       return
     let
       by = floor(view.y).int
-      insideTarget = aabbOverlapsBlock(view.x, view.y, view.z, p)
+      insideTarget =
+        if slabPillar:
+          (view.x + 0.35 > p.x.float64 and view.x - 0.35 < p.x.float64 + 1.0) and
+          (view.z + 0.35 > p.z.float64 and view.z - 0.35 < p.z.float64 + 1.0) and
+          (view.y + 1.85 > p.y.float64 and view.y < p.y.float64 + 0.55)
+        else:
+          aabbOverlapsBlock(view.x, view.y, view.z, p)
       d = dist3(view.x, view.y + EyeHeight, view.z, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
     if not insideTarget and d <= 4.1:
       es.phase = uePlaceStep
@@ -661,8 +716,7 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": item}
       outQuery = some(BotQueryReq(kind: "interact", payload: $req))
       return
-    # #200: jump-pillar — the placement target is the block directly under the bot's feet.
-    let pillarUnderSelf = es.stepIdx < es.steps.len and es.steps[es.stepIdx].pos == (p.x, p.y + 1, p.z)
+    # #200/#247: jump-pillar — the placement target is directly under the bot's feet (or 1 above a bottom slab).
     if pillarUnderSelf:
       let
         pdx = p.x.float64 + 0.5 - view.x
@@ -830,10 +884,11 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
         isFluidBlock(task.tidyBlocks.getOrDefault((target.x,target.y+1,target.z))):
       task.rejectLanding(view,target)
       return
-    # #200: straight-up jump-pillar step — jump in place instead of steering into the block face.
-    let sameColRise = target.x == es.standPos.x and target.z == es.standPos.z and target.y == es.standPos.y + 1
+    # #200/#247: straight-up jump-pillar step — jump in place instead of steering into the block face.
+    let sameColRise = target.x == es.standPos.x and target.z == es.standPos.z and target.y in es.standPos.y + 1 .. es.standPos.y + 2
     if sameColRise:
-      if view.onGround and view.y < ty - 0.1:
+      let needJumpY = if isSlabBlock(task.tidyBlocks.getOrDefault((target.x, target.y - 1, target.z))): ty - 0.55 else: ty - 0.1
+      if view.onGround and view.y < needJumpY:
         input.jump = true
       elif dHoriz > 0.20:
         input.yaw = radToDeg(arctan2(-dx, dz)).float32
@@ -859,7 +914,7 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
           input.jump = view.onGround
     elif dHoriz > 0.20:
       input.forward = if dHoriz > 0.55: 0.85 else: 0.45
-      input.sneak = not rising and target.y >= es.standPos.y
+      input.sneak = not rising and target.y >= es.standPos.y and ty <= view.y + 0.08
 
   of ueClimbRoute:
     if task.mineHome.isSome and view.onGround and floor(view.y).int >= task.mineHome.get().y - 3:
