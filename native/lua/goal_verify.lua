@@ -1342,12 +1342,20 @@ end
 
 local carriedPlaceableSummary -- forward decl; defined after the PLACEABLE_DECOR tables below
 
+-- #264: the bot's own feet and head cells must never be suggested as placement targets.
+local function isSelfBodyCell(nx, ny, nz, mx, my, mz)
+  if mx == nil or my == nil or mz == nil then return false end
+  local bx, by, bz = math.floor(mx), math.floor(my), math.floor(mz)
+  return nx == bx and nz == bz and (ny == by or ny == by + 1)
+end
+
 -- #256: module-level nearby-support scan; skips cells recorded unreachable in cfg.
-local function findNearbyPlaceSupportAt(tx, ty, tz, mode, blocksApi, cfg, tickNow)
+local function findNearbyPlaceSupportAt(tx, ty, tz, mode, blocksApi, cfg, tickNow, mx, my, mz)
   if not (blocksApi and type(blocksApi.world_name) == "function") then return "" end
   for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2} }) do
     local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
-    if isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
+    if not (mode == "solid" and isSelfBodyCell(nx, ny, nz, mx, my, mz))
+        and isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
       local belowB = blocksApi.world_name(nx, ny - 1, nz)
       local ok
       if mode == "torch" then
@@ -1387,7 +1395,7 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
     return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24, 10)
   end
-  local function findNearbyPlaceSupport(mode) return findNearbyPlaceSupportAt(tx, ty, tz, mode, blocksApi, nil, nil) end
+  local function findNearbyPlaceSupport(mode) return findNearbyPlaceSupportAt(tx, ty, tz, mode, blocksApi, nil, nil, mx, my, mz) end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
     if existing and isProtectedBlockName(existing) then
@@ -1405,7 +1413,9 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
       local above = blocksApi.world_name(tx, ty + 1, tz)
       local aboveHint = ""
-      if isTorchTopSupport(existing) and (above == "air" or above == "cave_air") then
+      local solidItem = not (TORCH_ITEMS[item] or LANTERN_ITEMS[item])
+      if isTorchTopSupport(existing) and (above == "air" or above == "cave_air")
+          and not (solidItem and isSelfBodyCell(tx, ty + 1, tz, mx, my, mz)) then
         aboveHint = string.format(" (%d,%d,%d) above it is air.", tx, ty + 1, tz)
       end
       -- #214/#219: when no above-hint applies, suggest an open adjacent cell (including two up).
@@ -1416,10 +1426,13 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
         end
         if aboveHint == "" then
           for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
-            local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
-            if isDryOpenCell(nb) then
-              aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
-              break
+            local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
+            if not (solidItem and isSelfBodyCell(nx, ny, nz, mx, my, mz)) then
+              local nb = blocksApi.world_name(nx, ny, nz)
+              if isDryOpenCell(nb) then
+                aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", nx, ny, nz)
+                break
+              end
             end
           end
         end
@@ -1971,7 +1984,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
           local hintMode = LANTERN_ITEMS[itemLow] and "lantern" or (TORCH_ITEMS[itemLow] and "torch" or "solid")
           cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
             ctx_, cty, ctz, tostring(occEntry.block or "solid"))
-            .. findNearbyPlaceSupportAt(ctx_, cty, ctz, hintMode, blocksApi, cfg, tickNow)
+            .. findNearbyPlaceSupportAt(ctx_, cty, ctz, hintMode, blocksApi, cfg, tickNow, me.x, me.y, me.z)
           saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
         end
       end
@@ -2001,7 +2014,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       local hintMode2 = LANTERN_ITEMS[itemLow2] and "lantern" or (TORCH_ITEMS[itemLow2] and "torch" or "solid")
       cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
         px, py, pz, tostring(cfg.occupiedPlaceCells[occKey].block or "solid"))
-        .. findNearbyPlaceSupportAt(px, py, pz, hintMode2, blocksApi, cfg, tickNow)
+        .. findNearbyPlaceSupportAt(px, py, pz, hintMode2, blocksApi, cfg, tickNow, me.x, me.y, me.z)
       saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
     end
     local pOk, pErr = botApi.place_block(px, py, pz, itemOrErr)

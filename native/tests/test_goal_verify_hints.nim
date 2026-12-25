@@ -244,6 +244,38 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(errPlain ~= nil and errPlain:find("Also unsupported in this blueprint: lantern at layer 3 row 2 col 1.", 1, true),
         "extra light with no nearby support must keep plain formatting: " .. tostring(errPlain))
     end
+    -- (m) #264: solid place_block hints must skip the bot's own feet/head cells.
+    do
+      me.x, me.y, me.z = -2.7, 68.0, -10.4
+      local blocksM = { world_name = function(x, y, z)
+        if x == -3 and y == 68 and z == -10 then return "cobblestone" end
+        if x == -3 and y == 69 and z == -10 then return "cobblestone" end
+        if x == -2 and y == 68 and z == -10 then return "cobblestone" end
+        if x == -4 and y == 68 and z == -10 then return "cobblestone" end
+        if x == -3 and y == 68 and z == -9 then return "cobblestone" end
+        if x == -3 and y == 68 and z == -11 then return "air" end
+        if x == -3 and y == 69 and z == -11 then return "air" end
+        if x == -3 and y == 70 and z == -10 then return "air" end
+        if x == -3 and y == 67 and z == -11 then return "cobblestone" end
+        return nil
+      end }
+      local botApiM = { place_block = function() return true, "" end, count = function() return 1 end }
+      local cfgM = { failedUntil = {}, blockedBuildSites = {} }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "spruce_planks", x = -3, y = 68, z = -10 },
+        cfgM, me, blocksM, botApiM, 1000, function() end, function() end)
+      assert(cfgM.lastFailure ~= nil and cfgM.lastFailure:find("Open adjacent cell: (-3,70,-10).", 1, true),
+        "solid hint must skip bot feet and suggest another open cell: " .. tostring(cfgM.lastFailure))
+      assert(not cfgM.lastFailure:find("(-3,68,-11)", 1, true),
+        "solid hint must never suggest the bot's own feet: " .. tostring(cfgM.lastFailure))
+
+      local cfgT = { failedUntil = {}, blockedBuildSites = {} }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "torch", x = -3, y = 68, z = -10 },
+        cfgT, me, blocksM, botApiM, 1000, function() end, function() end)
+      assert(cfgT.lastFailure ~= nil and cfgT.lastFailure:find("Open supported cell nearby: (-3,68,-11).", 1, true),
+        "torch hint may still point at the feet cell: " .. tostring(cfgT.lastFailure))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
