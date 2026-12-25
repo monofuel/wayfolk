@@ -2423,6 +2423,8 @@ local function buildIdleStockAndCompleted(stock, botApi, msDone, cfg, counts, ro
   local carriedBread, carriedWheat = botApi.count("bread"), botApi.count("wheat")
   local sharedBread, sharedWheat = stock.bread or 0, stock.wheat or 0
   local stoneTotal = botApi.count("stone") + (stock.stone or 0)
+  local carriedSticks = botApi.count("stick") or 0
+  local sticksTotal = carriedSticks + (stock.stick or 0)
   local stockParts = {
     string.format("logs=%d(hand=%d)", counts.logs, carriedLogs),
     string.format("planks=%d(hand=%d)", counts.planks, carriedPlanks),
@@ -2435,6 +2437,9 @@ local function buildIdleStockAndCompleted(stock, botApi, msDone, cfg, counts, ro
     string.format("bread=%d(shared=%d,hand=%d)", counts.bread, sharedBread, carriedBread),
     string.format("wheat=%d(shared=%d,hand=%d)", carriedWheat + sharedWheat, sharedWheat, carriedWheat)
   }
+  if sticksTotal > 0 then
+    table.insert(stockParts, 3, string.format("sticks=%d(hand=%d)", sticksTotal, carriedSticks))
+  end
   if counts.rawIron > 0 then stockParts[#stockParts + 1] = string.format("raw_iron=%d", counts.rawIron) end
   if counts.copper > 0 or counts.rawCopper > 0 or counts.copperBlocks > 0
       or (not idleBuiltFn("pyramid")) or (not idleBuiltFn("monument")) then

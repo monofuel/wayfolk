@@ -778,6 +778,31 @@ block blueprintLightHintsAndNightHomeLeash:
       assert((cfgZ3.failedUntil.build_design or 0) == 0,
         "sign-flip night build must not lock out build_design")
     end
+
+    -- (aa) #290: buildIdleStockAndCompleted surfaces shared/carried stick stock
+    -- so the LLM can see sticks in base chests instead of re-crafting them.
+    do
+      local function stickStockSummary(stickCount, carried)
+        local botApiAA = { count = function(pattern)
+          if pattern == "stick" then return carried end
+          return 0
+        end }
+        local countsAA = { logs = 0, planks = 0, cobble = 0, stoneBricks = 0, iron = 0,
+          coal = 0, torches = 0, bread = 0, rawIron = 0, copper = 0, rawCopper = 0,
+          copperBlocks = 0, diamond = 0, obsidian = 0, gold = 0, rawGold = 0,
+          redstone = 0, string = 0, fish = 0 }
+        local parts = _WF.goalVerify.buildIdleStockAndCompleted({ stick = stickCount },
+          botApiAA, {}, { completedProjects = {} }, countsAA, "no",
+          function() return true end)
+        return table.concat(parts, ", ")
+      end
+      local s1 = stickStockSummary(292, 0)
+      assert(s1:find("sticks=292(hand=0)", 1, true),
+        "292 shared sticks must surface in stock summary: " .. s1)
+      local s2 = stickStockSummary(8, 4)
+      assert(s2:find("sticks=12(hand=4)", 1, true),
+        "8 shared + 4 carried sticks must total 12: " .. s2)
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
