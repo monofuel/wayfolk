@@ -163,17 +163,25 @@ proc stepPlacement*(task: var BotTask, view: ActorView, input: var ActorInput,
       inc task.placeRetries
       var ax = view.x - x
       var az = view.z - z
-      if abs(ax) + abs(az) < 0.05 or isCliffDirection(view, ax, az):
+      if abs(ax) + abs(az) < 0.05 or task.placeRetries > 6 or not isSafeStepDirection(view, ax, az):
         let dirs = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
         let rot = task.placeRetries div 6
         var picked = false
         for i in 0 ..< 4:
           let (dx, dz) = dirs[(rot + i) mod 4]
-          if not isCliffDirection(view, dx, dz):
+          if isSafeStepDirection(view, dx, dz):
             ax = dx
             az = dz
             picked = true
             break
+        if not picked:
+          for i in 0 ..< 4:
+            let (dx, dz) = dirs[(rot + i) mod 4]
+            if not isCliffDirection(view, dx, dz):
+              ax = dx
+              az = dz
+              picked = true
+              break
         if not picked:
           task.finished = true
           task.ok = false

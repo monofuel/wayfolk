@@ -86,3 +86,22 @@ block stepAsideWhenInsideSolidTarget:
   q = none(BotQueryReq)
   torch.stepPlacement(view, input, q)
   doAssert q.isSome and q.get().kind == "interact" and not torch.finished
+
+block stepAsidePrefersSafeDirAndAvoidsWallsAndCliffs:
+  # #251: off-center inside a solid target steers toward a safeDirMask-open cardinal,
+  # never into a walled or cliff direction.
+  let target: BlockPos = (0, 64, 0)
+  let view = ActorView(x: 0.3, y: 64.0, z: 0.5, onGround: true, safeDirMask: 1'u8 shl 6)
+  var input = neutralInput(0, 0)
+  var q = none(BotQueryReq)
+  var t = BotTask(kind: tkPlace, targetPos: target, targetItem: "spruce_planks", deadlineTick: 400)
+  t.stepPlacement(view, input, q)
+  doAssert not t.finished and input.forward > 0
+  doAssert abs(input.yaw - (-90.0'f32)) < 1.0'f32
+  let cliffView = ActorView(x: 0.3, y: 64.0, z: 0.5, onGround: true,
+    cliffDirMask: 0xFF'u8, safeDirMask: 0'u8)
+  var t2 = BotTask(kind: tkPlace, targetPos: target, targetItem: "spruce_planks", deadlineTick: 400)
+  q = none(BotQueryReq)
+  input = neutralInput(0, 0)
+  t2.stepPlacement(cliffView, input, q)
+  doAssert t2.finished and not t2.ok and "standing inside the target block" in t2.message

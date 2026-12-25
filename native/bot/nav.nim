@@ -172,6 +172,15 @@ proc isCliffDirection*(view: ActorView, dx, dz: float64): bool =
     return false
   (view.cliffDirMask and (1'u8 shl nearestCompassIdx(dx/norm,dz/norm))) != 0'u8
 
+proc isSafeStepDirection*(view: ActorView, dx, dz: float64): bool =
+  ## Return true when walking along (dx, dz) avoids cliffs and (when safeDirMask is populated) walls.
+  let norm = hypot(dx, dz)
+  if norm < 0.05 or isCliffDirection(view, dx, dz):
+    return false
+  if view.safeDirMask == 0'u8:
+    return true
+  (view.safeDirMask and (1'u8 shl nearestCompassIdx(dx / norm, dz / norm))) != 0'u8
+
 proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInput): bool =
   ## Aim at and press a nearby button or lever to open a blocking iron door or trapdoor.
   if nav.triggerTarget.isNone:
