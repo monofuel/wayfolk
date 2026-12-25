@@ -451,3 +451,17 @@ block buildDesignCooldownAndRowCounts:
   except ValueError as e:
     err3 = e.msg
   doAssert "needs 1 to 11 Z rows (got 12)" in err3, err3
+
+block normalizeNestedLayerCellsAndProjectList:
+  # #281: a 3D cell-array layer and an array-formatted project list are flattened.
+  let offered = {"build_design": "Build"}.toOrderedTable
+  let payload = """{"action":"build_design","name":"bench","project":["step 1","step 2"],"design":{"palette":{"P":"oak_planks"},"layers":[[["P","P","P"],["P",".","P"]]]}}"""
+  let res = validateIdleAction("build_design", payload, offered, 0)
+  doAssert res.choice == "build_design"
+  doAssert res.arguments.design.isSome
+  doAssert res.arguments.design.get().layers == @["PPP/P.P"], $res.arguments.design.get().layers
+  doAssert res.arguments.project == some("step 1; step 2"), $res.arguments.project
+  let walkRes = validateAction("""{"action":"walk_to","project":["scout","build"]}""",
+    {"walk_to": "Walk"}.toOrderedTable, 0)
+  doAssert walkRes.choice == "walk_to"
+  doAssert walkRes.arguments.project == some("scout; build"), $walkRes.arguments.project

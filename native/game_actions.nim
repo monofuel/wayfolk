@@ -199,10 +199,18 @@ proc normalizeBuildDesignJson*(encoded: string): string =
           doc["name"] = doc[alias]
           doc.delete(alias)
           changed = true
-  if changed:
-    return $doc
+  # #281: flatten an array-formatted project list into one "; "-joined string.
+  if doc.hasKey("project") and doc["project"].kind == JArray:
+    var parts: seq[string] = @[]
+    for item in doc["project"]:
+      if item.kind == JString:
+        let cleaned = item.getStr().strip()
+        if cleaned.len > 0:
+          parts.add(cleaned)
+    doc["project"] = %parts.join("; ")
+    changed = true
   if not doc.hasKey("design"):
-    return (if cleanedTop: $doc else: encoded)
+    return (if changed or cleanedTop: $doc else: encoded)
   var design = doc["design"]
   if design.kind == JString:
     let raw = cleanJsonObjectText(design.getStr())
@@ -245,6 +253,26 @@ proc normalizeBuildDesignJson*(encoded: string): string =
           var rows = newJArray()
           for row in layer.getStr().split('/'):
             rows.add(%row)
+          normLayers.add(rows)
+        elif layer.kind == JArray:
+          # #281: a 3D cell-array layer holds row arrays; join all-string rows.
+          var rows = newJArray()
+          for row in layer:
+            if row.kind == JArray:
+              var allStrings = true
+              for elem in row:
+                if elem.kind != JString:
+                  allStrings = false
+                  break
+              if allStrings:
+                var joined = ""
+                for elem in row:
+                  joined.add(elem.getStr())
+                rows.add(%joined)
+              else:
+                rows.add(row)
+            else:
+              rows.add(row)
           normLayers.add(rows)
         else:
           normLayers.add(layer)
