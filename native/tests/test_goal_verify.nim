@@ -897,6 +897,37 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(errAI:find("Open supported cell nearby: (-40,64,-325).", 1, true),
       "torch hint must suggest the grass-backed cell two blocks away: " .. tostring(errAI))
     end
+
+    do
+    -- (aj) #249: unreachable Unfinished build origins must be rejected at the build
+    -- site, not the bot's standing position; wide spruce_slab sign support hints scan
+    -- distance-2/3 cardinal cells.
+    memory.set("idle", { enabled = true, home = { x = 0, y = 71, z = 10 }, lastRun = {}, failedUntil = {} })
+    memory.set("rejected_sites", {})
+    memory.set("base_intrusion_pending", true)
+    me.nonOverworld = false
+    bot = { task = function() return { active = false, kind = "tkNone" } end,
+      jobs = function() return {} end, queued = function() return {} end,
+      goto_pos = function() end,
+      light_base = function() end, count = function() return 0 end }
+    on_query("q_aj", { timeOfDay = 4000 })
+    on_task_done("tkBuild", false, "Unfinished ascii:arched_footbridge at -40,72,-10. Couldn't reach build site for ascii:arched_footbridge around -33,70,5.")
+    local rejAJ = memory.get("rejected_sites")["ascii:arched_footbridge"] or {}
+    assert(rejAJ["-40,72,-10"] == "unreachable",
+      "unreachable build origin must be rejected at the site: " .. tostring(rejAJ["-40,72,-10"]))
+    assert(rejAJ["-33,70,5"] == "unreachable", "anchor must remain rejected for idleSite rotation: " .. tostring(rejAJ["-33,70,5"]))
+    assert(type((getIdleCfg().blockedBuildSites or {})["-40,72,-10"]) == "table",
+      "blocked build site must be recorded for the unreachable origin")
+
+    local blAJ = mkBlocks({ ["1,70,10"] = "spruce_slab", ["2,70,10"] = "spruce_slab",
+      ["0,70,10"] = "spruce_slab", ["1,70,11"] = "spruce_slab", ["1,70,9"] = "spruce_slab",
+      ["3,70,10"] = "grass_block" })
+    local okAJ, errAJ = _WF.goalVerify.validateIdlePlaceSign(1, 71, 10,
+      { x = 1, y = 71, z = 10, name = "Courtyard" }, blAJ, { place_sign = function() return true end })
+    assert(not okAJ, "sign over wide spruce_slab must be rejected")
+    assert(errAJ:find("Open supported cell nearby: (3,71,10).", 1, true),
+      "sign hint must suggest the grass-backed cell three blocks away: " .. tostring(errAJ))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

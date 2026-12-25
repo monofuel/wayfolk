@@ -1656,7 +1656,9 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
   local function findNearbySignCell(cx, cy, cz)
     for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1},
         {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1},
-        {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
+        {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1},
+        {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2},
+        {3,0,0}, {-3,0,0}, {0,0,3}, {0,0,-3} }) do
       local nx, ny, nz = cx + d[1], cy + d[2], cz + d[3]
       if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
           and isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz)) then

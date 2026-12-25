@@ -2263,6 +2263,14 @@ function on_task_done(kind, ok, message)
       failed[building][site] = reason
       memory.set("rejected_sites", failed)
     end
+    if ubKind and msg:find("Couldn't reach", 1, true) then
+      local originSite = string.format("%s,%s,%s", ux, uy, uz)
+      local failed = memory.get("rejected_sites") or {}
+      failed[ubKind] = failed[ubKind] or {}
+      failed[ubKind][originSite] = "unreachable"
+      memory.set("rejected_sites", failed)
+      _WF.goalVerify.recordBlockedBuildSite(cfg, tonumber(ux), tonumber(uy), tonumber(uz), "unreachable", nil, saveIdleCfg)
+    end
     if rkey and isSiteBlockReason(msg) then
       local wet = msg:find("Existing water at ", 1, true) or msg:find("Existing seagrass at ", 1, true)
       local detail = msg:sub(detailAt):match("^%s*([^.]+)") or reason
