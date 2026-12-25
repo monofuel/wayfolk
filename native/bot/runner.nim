@@ -87,9 +87,17 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
         else: &"Could not use {task.targetItem}: {err}."
   of tkDropItem:
     if kind == "interact":
-      task.finished = true
-      task.ok = true
-      task.message = ""
+      let doc = (try: parseJson(reply) except CatchableError: newJObject())
+      let ok = doc{"ok"}.getBool()
+      let dropped = doc{"dropped"}.getInt(0)
+      if not ok or dropped <= 0:
+        task.finished = true
+        task.ok = false
+        task.message = doc{"error"}.getStr(&"Could not drop {task.targetItem}.")
+      else:
+        task.placedCount = dropped
+        task.placeRetries = 0
+        task.status = &"stepping back after dropping {dropped} {task.targetItem}"
   of tkChestTransfer:
     if kind == "path":
       applyPathReply(task.nav, reply, view.tick)
@@ -401,15 +409,36 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   of tkDropItem:
     if view.tick >= task.deadlineTick:
       task.finished = true
-      task.ok = false
+      task.ok = task.placedCount > 0
       task.message = ""
       return
     if task.waitingQueryId != 0: return
-    let bx = floor(view.x).int
-    let by = floor(view.y).int
-    let bz = floor(view.z).int
-    let req = %*{"action": "dropItem", "x": bx, "y": by, "z": bz, "item": task.targetItem, "count": task.targetCount}
-    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+    if task.placedCount == 0:
+      if view.tick - task.startedTick < 2:
+        input.yaw = view.yaw
+        input.pitch = -8.0'f32
+        input.forward = 0
+        input.strafe = 0
+        return
+      input.yaw = view.yaw
+      input.pitch = -8.0'f32
+      let bx = floor(view.x).int
+      let by = floor(view.y).int
+      let bz = floor(view.z).int
+      let req = %*{"action": "dropItem", "x": bx, "y": by, "z": bz, "item": task.targetItem, "count": task.targetCount}
+      outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+    else:
+      if task.placeRetries >= 14 or view.inWater or view.nearLava or not isBackpedalDirSafe(view, view.yaw):
+        task.finished = true
+        task.ok = true
+        task.message = ""
+        return
+      inc task.placeRetries
+      input.yaw = view.yaw
+      input.pitch = 0.0'f32
+      input.forward = -0.65'f32
+      input.strafe = 0.0'f32
+      input.sneak = true
 
   of tkCraft:
     stepCrafting(task, view, input, outQuery, itemIds)

@@ -105,3 +105,61 @@ block stepAsidePrefersSafeDirAndAvoidsWallsAndCliffs:
   input = neutralInput(0, 0)
   t2.stepPlacement(cliffView, input, q)
   doAssert t2.finished and not t2.ok and "standing inside the target block" in t2.message
+
+block dropItemAimsAndBacksAwaySafely:
+  let itemIds = initTable[string, int32]()
+  var v = ActorView(tick: 100, x: 10.5, y: 64.0, z: -20.5, yaw: 0.0'f32, pitch: 45.0'f32, onGround: true)
+  var dt: BotTask
+  startDropItem(dt, v, "sugar_cane", 16)
+  var inp = neutralInput(0, 0)
+  var dq = none(BotQueryReq)
+  # Ticks 0..1 aim slightly upward (-8.0) with no interact query yet.
+  for i in 0 .. 1:
+    v.tick = 100 + i
+    inp = neutralInput(0, 0)
+    dq = none(BotQueryReq)
+    dt.stepTask(v, inp, dq, itemIds)
+    doAssert dq.isNone and not dt.finished and abs(inp.pitch - (-8.0'f32)) < 0.01'f32
+  # Tick 2 sends dropItem interact query while holding pitch -8.0.
+  v.tick = 102
+  inp = neutralInput(0, 0)
+  dq = none(BotQueryReq)
+  dt.stepTask(v, inp, dq, itemIds)
+  doAssert dq.isSome and dq.get().kind == "interact" and "dropItem" in dq.get().payload
+  doAssert abs(inp.pitch - (-8.0'f32)) < 0.01'f32
+  dt.waitingQueryId = 7
+  dt.waitingQueryKind = "interact"
+  dt.handleTaskReply(v, 7, """{"ok":true,"dropped":16}""")
+  doAssert not dt.finished and dt.placedCount == 16
+  # 14 safe ticks sneak-backpedal away from the tossed stack, then tick 15 finishes ok.
+  for step in 1 .. 14:
+    v.tick = 102 + step
+    inp = neutralInput(0, 0)
+    dq = none(BotQueryReq)
+    dt.stepTask(v, inp, dq, itemIds)
+    doAssert not dt.finished and inp.forward < 0.0'f32 and inp.sneak
+  v.tick = 117
+  inp = neutralInput(0, 0)
+  dt.stepTask(v, inp, dq, itemIds)
+  doAssert dt.finished and dt.ok
+
+  # Unsafe backpedal (cliffDirMask or nearLava) finishes immediately without stepping back.
+  for unsafeMode in 0 .. 1:
+    var uv = ActorView(tick: 200, x: 0.5, y: 64.0, z: 0.5, onGround: true,
+      cliffDirMask: (if unsafeMode == 0: 0xFF'u8 else: 0'u8),
+      nearLava: unsafeMode == 1)
+    var ut: BotTask
+    startDropItem(ut, uv, "wheat_seeds", 8)
+    ut.placedCount = 8
+    inp = neutralInput(0, 0)
+    dq = none(BotQueryReq)
+    ut.stepTask(uv, inp, dq, itemIds)
+    doAssert ut.finished and ut.ok and inp.forward == 0.0'f32
+
+  # Failed/zero drop reply finishes immediately with ok = false.
+  var ft: BotTask
+  startDropItem(ft, v, "sugar_cane", 16)
+  ft.waitingQueryId = 9
+  ft.waitingQueryKind = "interact"
+  ft.handleTaskReply(v, 9, """{"ok":true,"dropped":0}""")
+  doAssert ft.finished and not ft.ok
