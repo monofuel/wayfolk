@@ -627,6 +627,76 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(msgW5:find("too far", 1, true) or msgW5:find("Did you mean", 1, true),
         "use_held count 2 must still get the reach/sign-flip hint: " .. msgW5)
     end
+
+    -- (x) #283: at dusk/night, out-of-leash Walk-closer hints in place_sign/place_block
+    -- are replaced by the dawn guard, and the real cfg.nightWalkFails is not mutated.
+    do
+      local meN = { x = 0, y = 68, z = -15 }
+      local blocksN = { world_name = function() return "air" end }
+      local botN = {
+        place_sign = function() return true, "" end,
+        place_block = function() return true, "" end,
+        count = function() return 4 end
+      }
+      local function newCfgN()
+        return { home = { x = 0, y = 71, z = 10 }, failedUntil = {}, blockedBuildSites = {} }
+      end
+
+      -- Dusk/night place_sign: dawn guard replaces Walk closer first; no nightWalkFails bump.
+      local cfgX1 = newCfgN()
+      local okX1 = _WF.goalVerify.dispatchIdlePlaceSign(
+        meN, { x = 5, y = 63, z = -34, name = "Trailhead" }, blocksN, botN, cfgX1, 1000,
+        function() end, function() end, true)
+      assert(okX1 == false, "night place_sign far target must be rejected")
+      local msgX1 = tostring(cfgX1.lastFailure)
+      assert(msgX1:find("Wait for dawn", 1, true),
+        "night place_sign must give the dawn guard: " .. msgX1)
+      assert(not msgX1:find("Walk closer first", 1, true),
+        "night place_sign must drop the Walk closer hint: " .. msgX1)
+      assert((cfgX1.nightWalkFails or 0) == 0,
+        "night place_sign must not bump cfg.nightWalkFails: " .. tostring(cfgX1.nightWalkFails))
+
+      -- Actual full night (canSleepNow) with duskOrStorm=false must still fire the dawn guard.
+      meN.canSleepNow = true
+      meN.nonOverworld = false
+      local cfgXN = newCfgN()
+      local okXN = _WF.goalVerify.dispatchIdlePlaceSign(
+        meN, { x = 5, y = 63, z = -34, name = "Trailhead" }, blocksN, botN, cfgXN, 1000,
+        function() end, function() end, false)
+      assert(okXN == false, "full-night place_sign far target must be rejected")
+      local msgXN = tostring(cfgXN.lastFailure)
+      assert(msgXN:find("Wait for dawn", 1, true),
+        "full-night place_sign must give the dawn guard: " .. msgXN)
+      assert(not msgXN:find("Walk closer first", 1, true),
+        "full-night place_sign must drop the Walk closer hint: " .. msgXN)
+      meN.canSleepNow = false
+
+      -- Dusk/night place_block: dawn guard replaces Walk closer first; no nightWalkFails bump.
+      local cfgX2 = newCfgN()
+      local _, okX2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "torch", x = 5, y = 63, z = -40 }, cfgX2, meN, blocksN, botN,
+        1000, function() end, function() end, true)
+      assert(okX2 == false, "night place_block far target must be rejected")
+      local msgX2 = tostring(cfgX2.lastFailure)
+      assert(msgX2:find("Wait for dawn", 1, true),
+        "night place_block must give the dawn guard: " .. msgX2)
+      assert(not msgX2:find("Walk closer first", 1, true),
+        "night place_block must drop the Walk closer hint: " .. msgX2)
+      assert((cfgX2.nightWalkFails or 0) == 0,
+        "night place_block must not bump cfg.nightWalkFails: " .. tostring(cfgX2.nightWalkFails))
+
+      -- Daytime place_sign: keeps the Walk closer first hint, no dawn guard.
+      local cfgX3 = newCfgN()
+      local okX3 = _WF.goalVerify.dispatchIdlePlaceSign(
+        meN, { x = 5, y = 63, z = -34, name = "Trailhead" }, blocksN, botN, cfgX3, 1000,
+        function() end, function() end, false)
+      assert(okX3 == false, "daytime place_sign far target must be rejected")
+      local msgX3 = tostring(cfgX3.lastFailure)
+      assert(msgX3:find("Walk closer first", 1, true),
+        "daytime place_sign must keep the Walk closer hint: " .. msgX3)
+      assert(not msgX3:find("Wait for dawn", 1, true),
+        "daytime place_sign must not add the dawn guard: " .. msgX3)
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

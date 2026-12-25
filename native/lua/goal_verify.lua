@@ -1885,11 +1885,31 @@ end
 -- #213: forward declaration so dispatchIdlePlaceSign can prune occupied place cells.
 local pruneOccupiedPlaceCells
 
+-- #283: forward declaration so replaceFarWalkHintAtNight can reuse nightWalkGuard's
+-- dawn message without mutating the real cfg (it gets a shallow { home = cfg.home } copy).
+local nightWalkGuard
+
+-- #283: at dusk/night, replace an out-of-leash "Walk closer first" hint with the dawn
+-- guard message so the bot is not sent on a walk nightWalkGuard would refuse. Returns the
+-- original message unchanged when it is daytime, the hint is absent, the target is within
+-- the night leash, or nightWalkGuard has no dawn message to offer.
+local function replaceFarWalkHintAtNight(msg, me, tx, ty, tz, cfg, tickNow, duskOrStorm)
+  local duskOrNight = duskOrStorm or (type(me) == "table" and (me.canSleepNow or me.isThundering) and not me.nonOverworld)
+  if not duskOrNight or type(msg) ~= "string" then return msg end
+  local idx = msg:find(" Walk closer first", 1, true)
+  if not idx or type(tx) ~= "number" or type(tz) ~= "number" then return msg end
+  local dawn = nightWalkGuard(me and me.x, me and me.z, tx, tonumber(ty) or (me and me.y) or 64, tz, { home = cfg and cfg.home }, tickNow, true)
+  if not dawn then return msg end
+  return msg:sub(1, idx - 1) .. " " .. dawn
+end
+
 -- #211: place_sign idle dispatch that also refuses recently unreachable targets.
-local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, saveIdleCfg, logFn)
+local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, saveIdleCfg, logFn, isDuskOrNight)
   local okS, a, b, c, d, e, f, g =
     validateIdlePlaceSign(me.x, me.y, me.z, args, blocksApi, botApi, cfg, tickNow)
   if not okS then
+    -- #283: at dusk/night, swap an out-of-leash Walk-closer hint for the dawn guard.
+    a = replaceFarWalkHintAtNight(a, me, tonumber(args and args.x), tonumber(args and args.y), tonumber(args and args.z), cfg, tickNow, isDuskOrNight)
     -- #213: repeated occupied place_sign cells back off place_sign and record the cell.
     if a and tostring(a):find("is occupied by", 1, true) and args and args.x and args.y and args.z then
       pruneOccupiedPlaceCells(cfg, tickNow)
@@ -2046,6 +2066,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         end
         recordOccupiedPlaceCell(cfg, math.floor(args.x), math.floor(args.y), math.floor(args.z), occBlk, tickNow)
       end
+      itemOrErr = replaceFarWalkHintAtNight(itemOrErr, me, args.x, args.y, args.z, cfg, tickNow, duskOrStorm)
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
     end
     local blk = blockedUnreachableTarget(cfg, px, py, pz, tickNow)
@@ -2150,6 +2171,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     local okU, itemOrErr, ux, uy, uz = validateFreeUseHeld(me.x, me.y, me.z, args.name, args.x, args.y, args.z, blocksApi, botApi)
     if not okU then
+      itemOrErr = replaceFarWalkHintAtNight(itemOrErr, me, args.x, args.y, args.z, cfg, tickNow, duskOrStorm)
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
     end
     local uOk, uErr = botApi.use_item_at(ux, uy, uz, itemOrErr, true)
@@ -2465,7 +2487,7 @@ end
 
 -- #202: at dusk/night, refuse walk_to targets farther than 22 blocks from home
 -- than the bot currently is; two failures within 2400 ticks back off walk_to.
-local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
+nightWalkGuard = function(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
   if not duskOrNight or type(cfg) ~= "table" or type(cfg.home) ~= "table"
       or not cfg.home.x or not cfg.home.z then return nil end
   local tdx, tdz = tx - cfg.home.x, tz - cfg.home.z

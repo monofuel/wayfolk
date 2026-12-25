@@ -320,7 +320,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
     end
     started = true
   elseif choice == "place_sign" then
-    if not _WF.goalVerify.dispatchIdlePlaceSign(me, args, blocks, bot, cfg, tick, saveIdleCfg, log) then
+    if not _WF.goalVerify.dispatchIdlePlaceSign(me, args, blocks, bot, cfg, tick, saveIdleCfg, log, isDuskOrStormWindow()) then
       return false
     end
     started = true
