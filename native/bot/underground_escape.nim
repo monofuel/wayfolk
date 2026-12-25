@@ -66,7 +66,7 @@ proc isWalkFloor(name: string): bool =
     name in ["sandstone", "red_sandstone", "smooth_stone", "smooth_sandstone", "cut_sandstone",
       "copper_block", "terracotta", "calcite", "basalt", "blackstone", "moss_block",
       "packed_mud", "gravel", "sand", "red_sand", "farmland", "hay_block", "bookshelf",
-      "crafting_table"]
+      "crafting_table", "ice", "packed_ice", "blue_ice", "snow_block"]
 
 proc isSlabBlock(name: string): bool =
   name.endsWith("_slab")
@@ -89,7 +89,9 @@ proc isSoftEarth(name: string): bool =
 
 proc isEscapeDiggable(name: string): bool =
   ## Blocks an underground escape may clear: natural mine rock, soft earth, or sandstone.
-  isNaturalMineRock(name) or isSoftEarth(name) or name in ["sandstone", "red_sandstone"]
+  ## packed_ice/blue_ice break cleanly to air; regular ice is excluded (creates water).
+  isNaturalMineRock(name) or isSoftEarth(name) or
+    name in ["sandstone", "red_sandstone", "packed_ice", "blue_ice"]
 
 proc hasAdjacentStructure(blocks: Table[BlockPos, string], p: BlockPos): bool =
   ## True when any Dirs6 neighbor of p is a player structure (masonry, farm, path...).
@@ -277,12 +279,12 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         let n: BlockPos = (p.x + dx, p.y + dy, p.z + dz)
         if n.x notin x0..x1 or n.y notin y0..y1 or n.z notin z0..z1: continue
         if n in avoid: continue
-        # #229: horizontal water-surface swim step across a flooded basin (water -> water,
-        # open head). Never a final goal (isWalkFloor("water") is false) and lava is never entered.
-        if not descentMode and dy == 0 and isWaterSurfaceNode(blocks, p) and
-            isWaterSurfaceNode(blocks, n) and
+        # #229/#297: horizontal swim step across water (water->water cost 2, dry->water cost 12).
+        # Never a final goal; lava is never entered. Dry routes always win over getting wet.
+        if not descentMode and dy == 0 and isWaterSurfaceNode(blocks, n) and
             isPassableEscape(blocks.getOrDefault((n.x, n.y + 1, n.z))):
-          let nextCost = cur.cost + 2 + (if hasNearbyLava(blocks, n, 3): 35 else: 0)
+          let swimCost = if isWaterSurfaceNode(blocks, p): 2 else: 12
+          let nextCost = cur.cost + swimCost + (if hasNearbyLava(blocks, n, 3): 35 else: 0)
           if nextCost < dist.getOrDefault(n, high(int)):
             dist[n] = nextCost
             parent[n] = p

@@ -205,6 +205,69 @@ block waterBasinUndergroundEscape:
   for st in lavaPlan.steps:
     doAssert st.pos != (19, 62, 41), "lava cell must never be entered"
 
+block snowhavenFrozenOceanIcebergEscape:
+  # #297 live Snowhaven regression: Wayfarer stranded at (42, 63, 11) on a sea-level
+  # frozen-ocean ice floe beside a packed_ice iceberg (Y=62..65) and open water (Y=62),
+  # 5 blocks from its cobblestone bridge at (38..39, 63, 7). The planner must find a
+  # safe escape off the ice floe without breaking regular ice (which creates water).
+  var blocks: Table[BlockPos, string]
+  # Sea-level water surface at Y=62 across the surveyed area.
+  for x in 34 .. 50:
+    for z in 3 .. 15:
+      blocks[(x, 62, z)] = "water"
+  # Ice floe the bot stands on at (42, 63, 11).
+  for x in 40 .. 44:
+    for z in 9 .. 13:
+      blocks[(x, 63, z)] = "ice"
+      blocks[(x, 62, z)] = "ice"  # ice replaces water under the floe
+  # Packed_ice iceberg at Y=62..65 near the floe.
+  for x in 45 .. 47:
+    for z in 10 .. 12:
+      for y in 62 .. 65:
+        blocks[(x, y, z)] = "packed_ice"
+  # Cobblestone bridge at (38..39, 63, 7) — the bot's own structure.
+  blocks[(38, 63, 7)] = "cobblestone"
+  blocks[(39, 63, 7)] = "cobblestone"
+  blocks[(38, 62, 7)] = "stone"
+  blocks[(39, 62, 7)] = "stone"
+  # Dry shore further out (stone at Y=63) reachable by swimming.
+  for x in 34 .. 36:
+    for z in 13 .. 15:
+      blocks[(x, 63, z)] = "stone"
+      blocks[(x, 62, z)] = "stone"
+  let plan = planUndergroundEscape(blocks, (42, 63, 11), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), true, 60)
+  doAssert plan.found, "frozen-ocean floe must escape: " & plan.reason
+  doAssert plan.targetPos.y >= 63, "escape must land on dry ground: " & $plan.targetPos
+  doAssert blocks.getOrDefault(plan.targetPos) != "water",
+    "final landing must not be water: " & $plan.targetPos
+  # Regular ice must never be broken (it creates water without Silk Touch).
+  for st in plan.steps:
+    for cb in st.clearBlocks:
+      doAssert blocks.getOrDefault(cb) != "ice",
+        "planner must not break regular ice at " & $cb
+  # Isolated ice floe surrounded only by water can swim to a dry shore.
+  var isoBlocks: Table[BlockPos, string]
+  for x in 34 .. 50:
+    for z in 3 .. 15:
+      isoBlocks[(x, 62, z)] = "water"
+  # Small ice floe at (42, 63, 11) with no packed_ice nearby.
+  for x in 41 .. 43:
+    for z in 10 .. 12:
+      isoBlocks[(x, 63, z)] = "ice"
+      isoBlocks[(x, 62, z)] = "ice"
+  # Dry shore at X=34..36, Y=63.
+  for x in 34 .. 36:
+    for z in 13 .. 15:
+      isoBlocks[(x, 63, z)] = "stone"
+      isoBlocks[(x, 62, z)] = "stone"
+  let isoPlan = planUndergroundEscape(isoBlocks, (42, 63, 11), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), true, 60)
+  doAssert isoPlan.found, "isolated floe must swim to shore: " & isoPlan.reason
+  doAssert isoPlan.targetPos.y >= 63, "swim escape must land dry: " & $isoPlan.targetPos
+  doAssert isoBlocks.getOrDefault(isoPlan.targetPos) != "water",
+    "swim landing must not be water: " & $isoPlan.targetPos
+
 block buildDesignNotOfferedHintAndMalformedJson:
   # #235: an unoffered build_design must only suggest walk_to when walk_to is offered,
   # and malformed build_design JSON must raise a helpful ValueError instead of a raw parse error.
