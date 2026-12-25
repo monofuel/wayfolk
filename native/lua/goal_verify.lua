@@ -2044,6 +2044,28 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     if not okD then
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
     end
+    local curCount = type(botApi.count) == "function" and (tonumber(botApi.count(itemOrErr)) or 0) or nil
+    local lastTick = tonumber(cfg.lastDropTick) or -999999
+    if cfg.lastDropItem == itemOrErr and (tickNow - lastTick) <= 600
+        and curCount ~= nil and cfg.lastDropBefore ~= nil and curCount >= cfg.lastDropBefore then
+      cfg.failedUntil = cfg.failedUntil or {}
+      cfg.failedUntil.drop_item = math.max(cfg.failedUntil.drop_item or 0, tickNow + 1200)
+      cfg.dropStreak = 0
+      cfg.lastFailure = string.format(
+        "rejected: dropped %s was picked right back up (still carrying %d); walk away before dropping, craft surplus, or build a storage annex instead.",
+        itemOrErr, curCount)
+      saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+    end
+    local streak = ((tickNow - lastTick) <= 600) and ((tonumber(cfg.dropStreak) or 0) + 1) or 1
+    cfg.dropStreak = streak
+    cfg.lastDropTick = tickNow
+    cfg.lastDropItem = itemOrErr
+    cfg.lastDropBefore = curCount
+    if streak >= 3 then
+      cfg.failedUntil = cfg.failedUntil or {}
+      cfg.failedUntil.drop_item = math.max(cfg.failedUntil.drop_item or 0, tickNow + 1200)
+    end
+    saveIdleCfg(cfg)
     botApi.drop_item(itemOrErr, qty)
     return true, true
   elseif choice == "use_held" then

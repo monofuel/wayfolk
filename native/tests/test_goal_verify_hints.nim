@@ -169,6 +169,54 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(cfgI.lastFailure:find("Open supported cell nearby: (9,76,17).", 1, true),
         "occupied cache must hint open supported cell: " .. tostring(cfgI.lastFailure))
     end
+
+    -- (j) Re-pickup detection: dropping the same item again within 600 ticks while still carrying it is rejected.
+    do
+      me.x, me.y, me.z = 0, 64, 0
+      local dropsJ = {}
+      local botApiJ = {
+        drop_item = function(item, qty) dropsJ[#dropsJ + 1] = { item = item, qty = qty } end,
+        count = function() return 64 end
+      }
+      local cfgJ = { failedUntil = {}, blockedBuildSites = {} }
+      local okJ, reasonJ = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "drop_item", { name = "wheat_seeds", count = 64 }, cfgJ, me, nil, botApiJ, 1000, function() end, function() end)
+      assert(okJ and reasonJ == true, "first drop must succeed: " .. tostring(reasonJ))
+      assert(#dropsJ == 1, "first drop must drop once")
+      local okJ2, reasonJ2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "drop_item", { name = "wheat_seeds", count = 64 }, cfgJ, me, nil, botApiJ, 1100, function() end, function() end)
+      assert(okJ2 and reasonJ2 == false, "re-pickup drop must reject")
+      assert(#dropsJ == 1, "rejected drop must not drop again")
+      assert(cfgJ.lastFailure ~= nil and cfgJ.lastFailure:find("was picked right back up (still carrying 64)", 1, true),
+        "re-pickup must say picked right back up: " .. tostring(cfgJ.lastFailure))
+      assert(cfgJ.failedUntil.drop_item ~= nil and cfgJ.failedUntil.drop_item >= 2300,
+        "re-pickup must set drop cooldown: " .. tostring(cfgJ.failedUntil.drop_item))
+    end
+
+    -- (k) Three distinct drops within 600 ticks trigger the streak cooldown on the third.
+    do
+      me.x, me.y, me.z = 0, 64, 0
+      local dropsK = {}
+      local botApiK = {
+        drop_item = function(item, qty) dropsK[#dropsK + 1] = item end,
+        count = function() return 64 end
+      }
+      local cfgK = { failedUntil = {}, blockedBuildSites = {} }
+      local okK1 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "drop_item", { name = "wheat_seeds", count = 1 }, cfgK, me, nil, botApiK, 2000, function() end, function() end)
+      assert(okK1 == true, "first streak drop must succeed")
+      assert(cfgK.failedUntil.drop_item == nil, "first drop must not set cooldown")
+      local okK2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "drop_item", { name = "rotten_flesh", count = 1 }, cfgK, me, nil, botApiK, 2050, function() end, function() end)
+      assert(okK2 == true, "second streak drop must succeed")
+      assert(cfgK.failedUntil.drop_item == nil, "second drop must not set cooldown")
+      local okK3, reasonK3 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "drop_item", { name = "sugar_cane", count = 1 }, cfgK, me, nil, botApiK, 2100, function() end, function() end)
+      assert(okK3 == true and reasonK3 == true, "third streak drop must still succeed: " .. tostring(reasonK3))
+      assert(#dropsK == 3, "all three drops must drop")
+      assert(cfgK.failedUntil.drop_item ~= nil and cfgK.failedUntil.drop_item >= 3300,
+        "third streak drop must set cooldown: " .. tostring(cfgK.failedUntil.drop_item))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
