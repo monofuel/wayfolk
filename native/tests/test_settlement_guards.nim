@@ -334,6 +334,42 @@ block groundHintCoversNaturalTerrain:
   doAssert cobbleTask.finished and not cobbleTask.ok, cobbleTask.message
   doAssert "is inside the ground" notin cobbleTask.message, cobbleTask.message
 
+block additiveBuildQueuesLeavesForClearance:
+  # #291: overhanging *_leaves in an additive build_design are queued into
+  # clearCells for bsClearWalk/bsClearMine instead of aborting the build.
+  let origin: BlockPos = (10, 70, -20)
+  var leafTask = BotTask(kind: tkBuild, buildingKind: "custom", origin: origin,
+    buildAdditive: true,
+    blueprint: Blueprint(width: 3, height: 3, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 1, dz: 0, item: "oak_planks"),
+      BlueprintCell(dx: 1, dy: 1, dz: 0, item: "oak_planks"),
+      BlueprintCell(dx: 2, dy: 2, dz: 0, item: "oak_planks")]))
+  let leafExisting = {
+    (10, 71, -20): "birch_leaves",
+    (11, 71, -20): "oak_leaves",
+    (12, 72, -20): "spruce_leaves"
+  }.toTable
+  leafTask.planClearance(leafExisting, leafTask.blueprint.cells)
+  doAssert not leafTask.finished, "leaves must not stop an additive build"
+  doAssert leafTask.clearCells.len == 3, "all three leaf cells queued: " & $leafTask.clearCells
+  # Deduplicates when planClearance runs again over the same leaves.
+  leafTask.planClearance(leafExisting, leafTask.blueprint.cells)
+  doAssert leafTask.clearCells.len == 3, "duplicate leaf cells must not be re-added: " & $leafTask.clearCells
+  # Tree trunks still stop the build.
+  var logTask = BotTask(kind: tkBuild, buildingKind: "custom", origin: origin,
+    buildAdditive: true,
+    blueprint: Blueprint(width: 1, height: 2, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 1, dz: 0, item: "oak_planks")]))
+  logTask.planClearance({(10, 71, -20): "birch_log"}.toTable, logTask.blueprint.cells)
+  doAssert logTask.finished and not logTask.ok, "a trunk must still stop the build"
+  # Solid building blocks still stop the build.
+  var plankTask = BotTask(kind: tkBuild, buildingKind: "custom", origin: origin,
+    buildAdditive: true,
+    blueprint: Blueprint(width: 1, height: 2, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 1, dz: 0, item: "oak_planks")]))
+  plankTask.planClearance({(10, 71, -20): "oak_planks"}.toTable, plankTask.blueprint.cells)
+  doAssert plankTask.finished and not plankTask.ok, "oak_planks must still stop the build"
+
 block unofferedToolMessageSteersIdleCallers:
   # #237: unoffered tool messages must steer idle callers to game_action and explain
   # build_design cooldown, instead of a bare "not offered".
