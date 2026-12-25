@@ -736,6 +736,48 @@ block blueprintLightHintsAndNightHomeLeash:
       assert((cfgY2.failedUntil.place_sign or 0) >= 1600,
         "unreachable crafting table must back off place_sign by 600 ticks")
     end
+
+    -- (z) #286: repeated explicit out-of-leash night build_design rejections back off
+    -- build_design on the 2nd; a sign-flip rejection does not bump the fail counter.
+    do
+      local botApiZ = { build_ascii = function() return true, "" end }
+      local designZ = { palette = { C = "cobblestone" }, layers = { "CCC", "CCC" } }
+      local function newCfgZ()
+        return { home = { x = 100, y = 71, z = 10 }, failedUntil = {}, blockedBuildSites = {} }
+      end
+      local meZ = { x = 100, y = 71, z = 10, canSleepNow = true }
+
+      -- First explicit out-of-leash night build: dawn guard, no immediate backoff.
+      local cfgZ1 = newCfgZ()
+      local okZ1, resZ1 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+        { name = "hut", design = designZ, x = 30, y = 63, z = 40 },
+        cfgZ1, meZ, nil, botApiZ, 1000, function() end, function() end)
+      assert(okZ1 == true and resZ1 == false, "first night build must be rejected")
+      assert(tostring(cfgZ1.lastFailure):find("Wait for dawn", 1, true),
+        "first night build must give the dawn guard: " .. tostring(cfgZ1.lastFailure))
+      assert((cfgZ1.failedUntil.build_design or 0) == 0,
+        "first night build must not back off build_design immediately")
+
+      -- Second explicit out-of-leash night build within 2400 ticks backs off build_design.
+      local okZ2, resZ2 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+        { name = "hut", design = designZ, x = 30, y = 63, z = 40 },
+        cfgZ1, meZ, nil, botApiZ, 1500, function() end, function() end)
+      assert(okZ2 == true and resZ2 == false, "second night build must be rejected")
+      assert((cfgZ1.failedUntil.build_design or 0) >= 2100,
+        "second night build must back off build_design by 600 ticks: "
+          .. tostring(cfgZ1.failedUntil.build_design))
+
+      -- Sign-flip explicit night build does NOT bump nightBuildFails or lock out build_design.
+      local cfgZ3 = newCfgZ()
+      local okZ3, resZ3 = _WF.goalVerify.dispatchIdleDesignOrFree("build_design",
+        { name = "hut", design = designZ, x = -100, y = 63, z = 40 },
+        cfgZ3, meZ, nil, botApiZ, 1000, function() end, function() end)
+      assert(okZ3 == true and resZ3 == false, "sign-flip night build must be rejected")
+      assert((cfgZ3.nightBuildFails or 0) == 0,
+        "sign-flip night build must not bump nightBuildFails: " .. tostring(cfgZ3.nightBuildFails))
+      assert((cfgZ3.failedUntil.build_design or 0) == 0,
+        "sign-flip night build must not lock out build_design")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

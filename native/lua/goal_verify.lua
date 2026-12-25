@@ -2276,12 +2276,23 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         if useExplicit then
           local signHint = coordSignHint(hx, hy, hz, math.floor(args.x), math.floor(args.y or hy), math.floor(args.z), 64):match(" Check %+/%- sign.*") or ""
           cfg.lastFailure = base .. signHint
+          -- #286: track repeated explicit out-of-leash rejections; back off build_design on the 2nd.
+          if signHint == "" then
+            local prevTick = tonumber(cfg.nightBuildFailTick) or -999999
+            cfg.nightBuildFails = ((tickNow - prevTick) <= 2400) and ((tonumber(cfg.nightBuildFails) or 0) + 1) or 1
+            cfg.nightBuildFailTick = tickNow
+            if cfg.nightBuildFails >= 2 then
+              cfg.failedUntil = cfg.failedUntil or {}
+              cfg.failedUntil.build_design = math.max(cfg.failedUntil.build_design or 0, (tickNow or 0) + 600)
+            end
+          end
         else
           local mx, my, mz = math.floor(me.x or hx), math.floor(me.y or hy), math.floor(me.z or hz)
           local wx = math.max(mx - 48, math.min(mx + 48, hx))
           local wy = math.max(my - 12, math.min(my + 12, hy))
           local wz = math.max(mz - 48, math.min(mz + 48, hz))
           cfg.lastFailure = base .. string.format(" Walk home first: walk_to (%d,%d,%d).", wx, wy, wz)
+          cfg.failedUntil = cfg.failedUntil or {}
           cfg.failedUntil.build_design = math.max(cfg.failedUntil.build_design or 0, (tickNow or 0) + 400)
         end
         saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
