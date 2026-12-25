@@ -474,7 +474,7 @@ local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign, saveIdleC
   cfg.blockedBuildSites[key] = {
     x = bx, y = by, z = bz,
     untilTick = tick + ttl,
-    reason = tostring(reason or "occupied"):sub(1, 100),
+    reason = tostring(reason or "occupied"):sub(1, 260),
     wetDesign = wetDesign
   }
   if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
@@ -1276,6 +1276,9 @@ local function normalizeBuildDesign(raw)
               end
               if LANTERN_ITEMS[belowItem] or TORCH_ITEMS[belowItem] then
                 errText = errText .. " Cannot stack lights on top of " .. belowLbl .. "."
+              end
+              if LANTERN_ITEMS[aboveItem] or TORCH_ITEMS[aboveItem] then
+                errText = errText .. " Cannot hang a lantern from another " .. aboveLbl .. "."
               end
               if sideWall then
                 errText = errText .. " Lanterns cannot attach to side walls — use torch next to " .. sideWall .. " instead."

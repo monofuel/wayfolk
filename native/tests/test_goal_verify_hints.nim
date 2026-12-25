@@ -338,6 +338,24 @@ block blueprintLightHintsAndNightHomeLeash:
       assert((cfgO.failedUntil.place_sign or 0) >= 1400,
         "unreachable place_sign must back off 400 ticks: " .. tostring(cfgO.failedUntil.place_sign))
     end
+
+    -- (p) #269: recordBlockedBuildSite keeps full collision reasons with clear origin shifts,
+    -- and normalizeBuildDesign warns when a lantern hangs under another lantern.
+    do
+      local cfgP = { failedUntil = {}, blockedBuildSites = {} }
+      local longReason = "build_design at (-38,64,-338) collides with a completed build; (clear origin shifts: try (-35,64,-338) or (-41,64,-338))"
+      _WF.goalVerify.recordBlockedBuildSite(cfgP, -38, 64, -338, longReason, false, nil)
+      local entryP = cfgP.blockedBuildSites["-38,64,-338"]
+      assert(entryP ~= nil and entryP.reason == longReason,
+        "reason must survive intact past 100 chars: " .. tostring(entryP and entryP.reason))
+      assert(entryP.reason:find("(clear origin shifts:", 1, true),
+        "clear origin shift hint must survive: " .. tostring(entryP.reason))
+
+      local _, errP = _WF.goalVerify.normalizeBuildDesign(
+        { palette = { L = "lantern" }, layers = { "...", ".L.", ".L." } }, nil, nil, nil, nil)
+      assert(errP ~= nil and errP:find("Cannot hang a lantern from another lantern.", 1, true),
+        "lantern under lantern must warn about hanging from another lantern: " .. tostring(errP))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
