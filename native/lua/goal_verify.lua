@@ -1077,6 +1077,8 @@ local NON_TORCH_EXACT = {
 local function isTorchTopSupport(b)
   if type(b) ~= "string" or b == "" then return false end
   if b:match("air$") or b == "water" or b == "lava" or b:match("torch$") or b:match("lantern$") or b:match("campfire$") then return false end
+  -- #278: glass variants cannot support a torch on top in MC 1.20.1.
+  if b == "glass" or b == "tinted_glass" or b:sub(-14) == "_stained_glass" then return false end
   if NON_TORCH_EXACT[b] then return false end
   for _, frag in ipairs(NON_TORCH_FRAGMENTS) do
     if b:find(frag, 1, true) then return false end
@@ -1093,10 +1095,21 @@ local LANTERN_CEILING_BLOCKERS = {
   tall_grass = true, fern = true, large_fern = true, dead_bush = true, vine = true,
 }
 local LANTERN_CEILING_SUFFIXES = { "_carpet", "_pressure_plate", "_button", "rail", "_banner", "_sign" }
+-- #278: non-hanging block shapes that can never hang a lantern from above.
+local LANTERN_CEILING_BAD_FRAGMENTS = {
+  "_leaves", "_bed", "_door", "_fence_gate", "chest", "flower_pot",
+  "ladder", "_pane", "_sapling", "_tulip", "_vine"
+}
 local function isLanternCeilingSupport(name)
   if type(name) ~= "string" or name == "" then return false end
   if name:match("air$") or name == "water" or name == "lava" then return false end
   if LANTERN_CEILING_BLOCKERS[name] or TORCH_ITEMS[name] or LANTERN_ITEMS[name] then return false end
+  -- #278: crops/paths/cauldrons/etc. and campfires cannot hang a lantern.
+  if NON_TORCH_EXACT[name] or name:match("campfire$") then return false end
+  if name == "glass" or name == "tinted_glass" or name:sub(-14) == "_stained_glass" then return false end
+  for _, frag in ipairs(LANTERN_CEILING_BAD_FRAGMENTS) do
+    if name:find(frag, 1, true) then return false end
+  end
   for _, suffix in ipairs(LANTERN_CEILING_SUFFIXES) do
     if name:sub(-#suffix) == suffix then return false end
   end
@@ -1981,7 +1994,7 @@ local function recordOccupiedPlaceCell(cfg, x, y, z, blk, tickNow)
   }
 end
 
-local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi, tickNow, saveIdleCfg, logFn)
+local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi, tickNow, saveIdleCfg, logFn, duskOrStorm)
   if choice == "place_block" then
     if type(botApi.place_block) ~= "function" then
       cfg.lastFailure = "rejected: place_block API is unavailable right now."
@@ -2216,7 +2229,8 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     else
       cfg.lastDesignSite = nil
     end
-    if me.canSleepNow and not me.nonOverworld and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+    -- #278: align with nightWalkGuard's duskOrNight window so dusk build_design is leashed too.
+    if (me.canSleepNow or duskOrStorm == true or me.isThundering == true) and not me.nonOverworld and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
       local checkX, checkZ
       if useExplicit then
         checkX, checkZ = math.floor(args.x), math.floor(args.z)

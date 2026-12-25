@@ -502,7 +502,7 @@ local function dispatchIdleChoice(choice, args, tableScan)
       return false
     end
   elseif choice == "place_block" or choice == "break_block" or choice == "drop_item" or choice == "use_held" or choice == "build_design" then
-    local _, okFree = _WF.goalVerify.dispatchIdleDesignOrFree(choice, args, cfg, me, blocks, bot, tick, saveIdleCfg, log)
+    local _, okFree = _WF.goalVerify.dispatchIdleDesignOrFree(choice, args, cfg, me, blocks, bot, tick, saveIdleCfg, log, isDuskOrStormWindow())
     if not okFree then return false end
     started = true
   elseif choice == "build_farm" then
@@ -1959,6 +1959,9 @@ function on_task_done(kind, ok, message)
     undergroundEscapeLastFailTick = -999
     undergroundEscapeWaitTicks = 100
     stCheck = checkStrandingProgress(stHome)
+  end
+  if kind == "tkSleep" and ok and tostring(message or ""):lower():find("morning", 1, true) then
+    lastTimeOfDay = 0
   end
   if kind == "tkSleep" and not ok then
     local low = tostring(message or ""):lower()

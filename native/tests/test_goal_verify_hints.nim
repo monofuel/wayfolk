@@ -524,6 +524,45 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(entryT.reason:find("(clear origin shifts:", 1, true),
         "clear origin shift hint must survive: " .. tostring(entryT.reason))
     end
+
+    -- (u) #278: lantern/torch support tightening and dusk build_design leash.
+    do
+      -- Lanterns must be rejected under non-hanging ceiling blocks.
+      local badCeilings = { "oak_leaves", "chest", "wheat", "glass" }
+      for _, ceil in ipairs(badCeilings) do
+        local _, errU = _WF.goalVerify.normalizeBuildDesign(
+          { palette = { L = "lantern", C = ceil }, layers = { "...", ".L.", ".C." } }, nil, nil, nil, nil)
+        assert(errU ~= nil, "lantern under " .. ceil .. " must be rejected")
+      end
+      -- Torches must be rejected on top of glass variants.
+      local badTorchBases = { "glass", "white_stained_glass" }
+      for _, base in ipairs(badTorchBases) do
+        local _, errU2 = _WF.goalVerify.normalizeBuildDesign(
+          { palette = { T = "torch", B = base }, layers = { "B", "T" } }, nil, nil, nil, nil)
+        assert(errU2 ~= nil, "torch on " .. base .. " must be rejected")
+      end
+      -- Lanterns still allowed under chain/oak_fence/oak_planks ceilings.
+      local goodCeilings = { "chain", "oak_fence", "oak_planks" }
+      for _, ceil in ipairs(goodCeilings) do
+        local _, errU3 = _WF.goalVerify.normalizeBuildDesign(
+          { palette = { L = "lantern", C = ceil }, layers = { "...", ".L.", ".C." } }, nil, nil, nil, nil)
+        assert(errU3 == nil, "lantern under " .. ceil .. " must be allowed: " .. tostring(errU3))
+      end
+      -- Dusk build_design far from home is rejected via the duskOrStorm leash.
+      me.canSleepNow = false
+      me.nonOverworld = false
+      me.isThundering = false
+      me.x, me.y, me.z = 0, 71, -20
+      local cfgU = { home = { x = 0, y = 71, z = 10 }, failedUntil = {}, blockedBuildSites = {} }
+      local botApiU = { build_ascii = function() error("build_ascii should not be called") end }
+      local okU, reasonU = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design",
+        { name = "test", design = { palette = { P = "oak_planks" }, layers = { "P" } }, x = 0, y = 71, z = -20 },
+        cfgU, me, nil, botApiU, 1000, function() end, function() end, true)
+      assert(okU and reasonU == false, "dusk build_design must reject")
+      assert(cfgU.lastFailure ~= nil and cfgU.lastFailure:find("Wait for dawn before building farther than 22 blocks from home (0,71,10)", 1, true),
+        "dusk leash must give dawn message: " .. tostring(cfgU.lastFailure))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
