@@ -430,3 +430,35 @@ block slabPocketExecutorJumpsPlacesAndSettles:
   task.stepUndergroundEscape(ActorView(tick: 13, x: -18.5, y: 71.50, z: -0.5, onGround: true,
     inventory: inv), inp3, outQ3)
   doAssert task.escapeState.stepIdx == 1, "settled on slab must advance to rim step"
+
+block seaLevelBobbingWaterEscapeSwimsToShore:
+  # Live Snowhaven #259: a bot treading water at (33,63,1) bobs to y=63 with air
+  # directly above y=62 water; the planner must accept those bobbing surface nodes.
+  var blocks: Table[BlockPos, string]
+  for x in 31..34:
+    blocks[(x, 62, 1)] = "water"
+  for x in 29..34:
+    for y in 63..66:
+      blocks[(x, y, 1)] = "air"
+  blocks[(30, 62, 1)] = "grass_block"
+  blocks[(29, 63, 1)] = "grass_block"
+  blocks[(29, 62, 1)] = "dirt"
+  blocks[(34, 62, 1)] = "lava"
+  let plan = planUndergroundEscape(blocks, (33, 63, 1), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = false, scaffoldCount = 0)
+  doAssert plan.found, "sea-level bobbing water must still plan an escape: " & plan.reason
+  doAssert plan.steps[^1].pos.x <= 30 and plan.steps[^1].pos.y >= 63,
+    "final step must land on the dry shore: " & $plan.steps[^1].pos
+  for st in plan.steps:
+    doAssert st.pos.x != 34, "escape must never enter the lava pool at x=34"
+  # The executor must swim through a y=63 air-above-water step without rejecting it.
+  var task = BotTask(kind: tkUndergroundEscape, deadlineTick: 1000,
+    tidyCenter: (33, 63, 1), mineHome: some((0, 71, 10)), tidyBlocks: blocks,
+    escapeState: EscapeState(phase: ueWalkStep, standPos: (33, 63, 1),
+      steps: @[EscapeStep(pos: (32, 63, 1)), EscapeStep(pos: (31, 63, 1))], stepIdx: 0))
+  var inp: ActorInput
+  var outQ: Option[BotQueryReq]
+  task.stepUndergroundEscape(ActorView(tick: 10, x: 32.5, y: 62.7, z: 1.5,
+    inWater: true, onGround: false), inp, outQ)
+  doAssert task.escapeState.stepIdx == 1,
+    "swimming view must advance through the bobbing water-surface step"

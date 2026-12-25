@@ -127,6 +127,11 @@ proc canEscapeDigBlock*(task: BotTask, blocks: Table[BlockPos, string], p: Block
 proc isPassableEscape(name: string): bool =
   isAirLike(name) or name == "ladder"
 
+proc isWaterSurfaceNode(blocks: Table[BlockPos, string], pos: BlockPos): bool =
+  ## A node the bot can tread: real water, or air directly above water (#259 sea-level bobbing).
+  let b = blocks.getOrDefault(pos)
+  isWaterBlock(b) or (isPassableEscape(b) and isWaterBlock(blocks.getOrDefault((pos.x, pos.y - 1, pos.z))))
+
 proc isDescentEscape*(home: Option[BlockPos], y: int): bool =
   ## True when the bot is stranded well above home and must descend, not climb.
   home.isSome and y > home.get().y + 3
@@ -274,8 +279,8 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         if n in avoid: continue
         # #229: horizontal water-surface swim step across a flooded basin (water -> water,
         # open head). Never a final goal (isWalkFloor("water") is false) and lava is never entered.
-        if not descentMode and dy == 0 and isWaterBlock(blocks.getOrDefault(p)) and
-            isWaterBlock(blocks.getOrDefault(n)) and
+        if not descentMode and dy == 0 and isWaterSurfaceNode(blocks, p) and
+            isWaterSurfaceNode(blocks, n) and
             isPassableEscape(blocks.getOrDefault((n.x, n.y + 1, n.z))):
           let nextCost = cur.cost + 2 + (if hasNearbyLava(blocks, n, 3): 35 else: 0)
           if nextCost < dist.getOrDefault(n, high(int)):
@@ -853,8 +858,7 @@ proc stepUndergroundEscape*(task: var BotTask, view: ActorView, input: var Actor
       return
     inc es.landingTicks
     # #229: water-surface step — swim across the pool instead of demanding dry footing.
-    let targetBlk = task.tidyBlocks.getOrDefault(target)
-    let waterStep = isWaterBlock(targetBlk) and
+    let waterStep = isWaterSurfaceNode(task.tidyBlocks, target) and
       isPassableEscape(task.tidyBlocks.getOrDefault((target.x, target.y + 1, target.z)))
     if waterStep:
       if dHoriz <= 0.45 and abs(view.y - ty) <= 0.9:
