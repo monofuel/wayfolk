@@ -883,6 +883,17 @@ block buildAsciiCollisionNamesClearOriginShifts:
     assert(msg:find("Z<=", 1, true), msg)
   """, "collision_check")
   doAssert err == "", "build_design collision shift check failed: " & err
+  # #279: distant colliding site fails immediately on overlap before asking to walk closer;
+  # non-colliding distant site still returns Walk closer first (same-sign X=-80 avoids sign flip).
+  cur.lastView = ActorView(x: -80.0, y: 64.0, z: -302.0)
+  let errFar = L.load("""
+    local ok1, msg1 = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS", "SSS", "SSS" }, -31, 64, -303, true)
+    assert(ok1 == false and msg1:find("too close to a completed build", 1, true), msg1)
+    assert(msg1:find("clear origin shifts:", 1, true) and not msg1:find("Walk closer first", 1, true), msg1)
+    local ok2, msg2 = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS", "SSS", "SSS" }, -50, 64, -303, true)
+    assert(ok2 == false and msg2:find("Walk closer first", 1, true), msg2)
+  """, "distant_collision_check")
+  doAssert errFar == "", "distant build_design collision check failed: " & errFar
 
 block longNamesAllowedForSignAndProject:
   # #196: place_sign and start_project accept up to 120-char names; other actions keep 64.

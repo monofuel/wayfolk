@@ -207,10 +207,26 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
         let y = oy.get()
         let z = oz.get()
         let (bx, by, bz) = (floor(v.x).int, floor(v.y).int, floor(v.z).int)
+        let signHint = buildOriginSignHint(bx, bz, x, y, z)
+        if signHint == "":
+          let collision = overlappingBuilding((x, y, z), blueprint.width, blueprint.depth,
+            cur.settlementPlots())
+          if collision.isSome:
+            let hull = collision.get()
+            raise newException(ValueError,
+              "That footprint is too close to a completed build. Requested X " & $x & ".." &
+              $(x + blueprint.width - 1) & ", Z " & $z & ".." & $(z + blueprint.depth - 1) &
+              " collides with a completed build at X " & $hull.minX & ".." & $hull.maxX &
+              ", Z " & $hull.minZ & ".." & $hull.maxZ &
+              ". Choose a clear plot with one block of clearance, or omit coordinates." &
+              " (clear origin shifts: X<=" & $(hull.minX - blueprint.width - 1) & " or X>=" & $(hull.maxX + 2) &
+              ", Z<=" & $(hull.minZ - blueprint.depth - 1) & " or Z>=" & $(hull.maxZ + 2) & ").")
+        for direction in blueprint.authoredEntrances():
+          facing = direction
+          break
         if x < bx - 24 or x > bx + 25 - blueprint.width or
             z < bz - 24 or z > bz + 25 - blueprint.depth or
             y < max(-62, by - 12) or y > min(320 - blueprint.height, by + 12):
-          let signHint = buildOriginSignHint(bx, bz, x, y, z)
           var boundsHint = ""
           if signHint == "":
             let wx = clamp(x + blueprint.width div 2, bx - 48, bx + 48)
@@ -226,21 +242,6 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
             ") from your position (" & $bx & "," & $by & "," & $bz & "). " &
             "Pick coordinates within 24 blocks of your position, walk closer first, or omit x/y/z for automatic plot selection." &
             signHint & boundsHint)
-        let collision = overlappingBuilding((x, y, z), blueprint.width, blueprint.depth,
-          cur.settlementPlots())
-        if collision.isSome:
-          let hull = collision.get()
-          raise newException(ValueError,
-            "That footprint is too close to a completed build. Requested X " & $x & ".." &
-            $(x + blueprint.width - 1) & ", Z " & $z & ".." & $(z + blueprint.depth - 1) &
-            " collides with a completed build at X " & $hull.minX & ".." & $hull.maxX &
-            ", Z " & $hull.minZ & ".." & $hull.maxZ &
-            ". Choose a clear plot with one block of clearance, or omit coordinates." &
-            " (clear origin shifts: X<=" & $(hull.minX - blueprint.width - 1) & " or X>=" & $(hull.maxX + 2) &
-            ", Z<=" & $(hull.minZ - blueprint.depth - 1) & " or Z>=" & $(hull.maxZ + 2) & ").")
-        for direction in blueprint.authoredEntrances():
-          facing = direction
-          break
       else:
         blueprint = blueprint.prepareAuthoredBlueprint()
     except ValueError as error:
