@@ -151,6 +151,47 @@ local function pruneIdleMemory(cfg, nowTick)
   end
 end
 
+-- #246: clear stale pre-restart lockouts so a server tick reset never wedges escape/cooldowns.
+local function prunePreRestartLockouts(cfg, tickNow, memoryApi, saveIdleCfg)
+  local idlePruned, memPruned = 0, 0
+  if type(cfg) == "table" then
+    if type(cfg.lastRun) == "table" then
+      for k, v in pairs(cfg.lastRun) do
+        if type(v) ~= "number" or v > tickNow then
+          cfg.lastRun[k] = nil
+          idlePruned = idlePruned + 1
+        end
+      end
+    end
+    if type(cfg.failedUntil) == "table" then
+      for k, v in pairs(cfg.failedUntil) do
+        if type(v) ~= "number" or v > tickNow + 24000 or
+            (v > tickNow + 6000 and (cfg.savedTick or math.huge) > tickNow) then
+          cfg.failedUntil[k] = nil
+          idlePruned = idlePruned + 1
+        end
+      end
+    end
+    if idlePruned > 0 and type(saveIdleCfg) == "function" then
+      saveIdleCfg(cfg)
+    end
+  end
+  if type(memoryApi) == "table" and type(memoryApi.get) == "function"
+      and type(memoryApi.set) == "function" then
+    local su = memoryApi.get("stuck_escape_until")
+    if su ~= nil and (type(su) ~= "number" or su > tickNow + 600) then
+      memoryApi.set("stuck_escape_until", nil)
+      memPruned = memPruned + 1
+    end
+    local pu = memoryApi.get("pit_escape_pause_until")
+    if pu ~= nil and (type(pu) ~= "number" or pu > tickNow + 24000) then
+      memoryApi.set("pit_escape_pause_until", nil)
+      memPruned = memPruned + 1
+    end
+  end
+  return idlePruned + memPruned
+end
+
 -- #205: prune rejected_sites so orphaned ascii entries and oversized builtin lists stay bounded.
 local function pruneRejectedSites(rejected, activeUnfinished)
   if type(rejected) ~= "table" then return false end
@@ -2473,6 +2514,7 @@ _WF.goalVerify = {
   applyMineResourceFailureBackoff = applyMineResourceFailureBackoff,
   dispatchIdlePlaceSign = dispatchIdlePlaceSign,
   pruneIdleMemory = pruneIdleMemory,
+  prunePreRestartLockouts = prunePreRestartLockouts,
   pruneRejectedSites = pruneRejectedSites,
   nextPostTaskActivityTick = nextPostTaskActivityTick,
   dispatchIdleDesignOrFree = dispatchIdleDesignOrFree,

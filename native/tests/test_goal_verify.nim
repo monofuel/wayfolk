@@ -813,6 +813,43 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(errOnSign:find("Open supported cell nearby: (-27,65,-338).", 1, true),
       "existing-sign rejection must hint the supported cell: " .. tostring(errOnSign))
     end
+
+    do
+    -- (ah) #246: prune stale pre-restart lockouts and self-heal stuck_escape_until in the watchdog.
+    memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    memory.set("stuck_escape_until", tick + 788380)
+    memory.set("pit_escape_pause_until", tick + 50000)
+    local p1 = _WF.goalVerify.prunePreRestartLockouts(getIdleCfg(), tick, memory, saveIdleCfg)
+    assert(p1 >= 2, "prune must clear both stale memory lockouts: " .. tostring(p1))
+    assert(memory.get("stuck_escape_until") == nil, "stale stuck_escape_until must be pruned")
+    assert(memory.get("pit_escape_pause_until") == nil, "stale pit_escape_pause_until must be pruned")
+    memory.set("stuck_escape_until", tick + 300)
+    _WF.goalVerify.prunePreRestartLockouts(getIdleCfg(), tick, memory, saveIdleCfg)
+    assert(memory.get("stuck_escape_until") == tick + 300,
+      "near-future stuck_escape_until must be left intact")
+
+    -- Stuck-watchdog self-heal: a stale pre-restart lockout must not block escape_underground.
+    memory.set("stuck_escape_until", tick + 788380)
+    me.x, me.y, me.z = 110, 70, 0
+    me.nearStructure = false
+    me.inWater = false
+    me.nonOverworld = false
+    local escAH = 0
+    bot = {
+      task = function() return { active = false, kind = "tkNone" } end,
+      jobs = function() return {} end,
+      queued = function() return {} end,
+      goto_pos = function() end,
+      escape_underground = function() escAH = escAH + 1 end,
+      count = function() return 0 end
+    }
+    local deadEnd = "I hit a dead end trying to get over there."
+    on_query("q_ah1", { timeOfDay = 11800, isThundering = false })
+    for i = 1, 5 do on_task_done("tkGoto", false, deadEnd) end
+    assert(escAH == 1, "watchdog must run escape_underground once after clearing the stale lockout: " .. tostring(escAH))
+    assert(memory.get("stuck_escape_until") == tick + 600,
+      "watchdog must set a fresh short escape lockout: " .. tostring(memory.get("stuck_escape_until")))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

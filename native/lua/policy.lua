@@ -2583,7 +2583,12 @@ function on_task_done(kind, ok, message)
         if navStuckFails >= 5 then
           navStuckFails = 0
           navStuckLastX = nil
-          if (not me.nonOverworld) and (not me.inWater) and tick >= (memory.get("stuck_escape_until") or 0)
+          local su = memory.get("stuck_escape_until") or 0
+          if type(su) ~= "number" or su > tick + 600 then
+            su = 0
+            memory.set("stuck_escape_until", nil)
+          end
+          if (not me.nonOverworld) and (not me.inWater) and tick >= su
               and type(bot.escape_underground) == "function" then
             memory.set("stuck_escape_until", tick + 600)
             idleTaskActive = true
@@ -2946,24 +2951,8 @@ function update()
     botSpawnTick = tick
     -- Server tick resets to 0 on restart while SQLite memory persists; clear stale pre-restart
     -- cooldowns/lockouts so bots are never locked out of mining/building/crafting for hours after reboot!
-    local cfg = getIdleCfg()
-    local pruned = 0
-    for k, v in pairs(cfg.lastRun) do
-      if type(v) ~= "number" or v > tick then
-        cfg.lastRun[k] = nil
-        pruned = pruned + 1
-      end
-    end
-    for k, v in pairs(cfg.failedUntil) do
-      -- A native hot reload preserves the world clock and long cooldowns.
-      if type(v) ~= "number" or v > tick + 24000 or
-          (v > tick + 6000 and (cfg.savedTick or math.huge) > tick) then
-        cfg.failedUntil[k] = nil
-        pruned = pruned + 1
-      end
-    end
+    local pruned = _WF.goalVerify.prunePreRestartLockouts(getIdleCfg(), tick, memory, saveIdleCfg)
     if pruned > 0 then
-      saveIdleCfg(cfg)
       log("idle: cleared " .. tostring(pruned) .. " stale pre-restart cooldown/lockout entries")
     end
   end
