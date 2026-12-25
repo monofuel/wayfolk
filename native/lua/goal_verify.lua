@@ -1412,7 +1412,17 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
   end
   local tx, ty, tz = math.floor(x), math.floor(y), math.floor(z)
   local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  local function missingPlaceErr()
+    if botApi and type(botApi.count) == "function" and (botApi.count(item) or 0) <= 0 then
+      local summary = carriedPlaceableSummary(invTbl)
+      local carryHint = summary ~= "" and (" Carried placeable blocks: " .. summary .. ".") or ""
+      return string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.%s", item, tx, ty, tz, carryHint)
+    end
+    return nil
+  end
   if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
+    local miss = missingPlaceErr()
+    if miss then return false, miss end
     return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24, 10)
   end
@@ -1461,11 +1471,8 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       return false, string.format("rejected: target (%d,%d,%d) is already occupied by %s; pick an open cell.%s", tx, ty, tz, existing, aboveHint)
     end
   end
-  if botApi and type(botApi.count) == "function" and botApi.count(item) <= 0 then
-    local summary = carriedPlaceableSummary(invTbl)
-    local carryHint = summary ~= "" and (" Carried placeable blocks: " .. summary .. ".") or ""
-    return false, string.format("rejected: not carrying %s to place at (%d,%d,%d); craft/gather it first or place a carried block.%s", item, tx, ty, tz, carryHint)
-  end
+  local miss = missingPlaceErr()
+  if miss then return false, miss end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local dirs = { {0,-1,0}, {0,1,0}, {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
     local allObserved, hasSupport = true, false
@@ -1705,12 +1712,12 @@ local function validateFreeUseHeld(meX, meY, meZ, rawItem, x, y, z, blocksApi, b
   end
   local tx, ty, tz = math.floor(x), math.floor(y), math.floor(z)
   local mx, my, mz = math.floor(meX or 0), math.floor(meY or 64), math.floor(meZ or 0)
+  if item ~= "hand" and botApi and type(botApi.count) == "function" and (botApi.count(item) or 0) <= 0 then
+    return false, string.format("rejected: not carrying %s to use at (%d,%d,%d).", item, tx, ty, tz)
+  end
   if math.abs(tx - mx) > 24 or math.abs(tz - mz) > 24 or math.abs(ty - my) > 10 then
     return false, string.format("rejected: use_held target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24, 10)
-  end
-  if item ~= "hand" and botApi and type(botApi.count) == "function" and (botApi.count(item) or 0) <= 0 then
-    return false, string.format("rejected: not carrying %s to use at (%d,%d,%d).", item, tx, ty, tz)
   end
   if item == "hand" and blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)

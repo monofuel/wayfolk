@@ -575,6 +575,58 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(not msgV:find("Did you mean", 1, true),
         "near-origin false positive must not hint sign flip: " .. msgV)
     end
+
+    -- (w) #282: the carried-item count check must run BEFORE the reach check, so a bot
+    -- that is not carrying the item gets "not carrying" instead of a distance/sign-flip hint.
+    do
+      -- count == 0: sign-flipped/out-of-range coords must reject with "not carrying" immediately.
+      local botZero = { count = function() return 0 end }
+      local okW1, reasonW1 = _WF.goalVerify.validateFreePlaceBlock(
+        -29, 66, -335, "cobbled_deepslate", -29, 64, 332, nil, botZero, nil)
+      assert(okW1 == false, "place_block with count 0 must be rejected")
+      local msgW1 = tostring(reasonW1)
+      assert(msgW1:find("not carrying cobbled_deepslate", 1, true),
+        "count 0 must reject with not carrying: " .. msgW1)
+      assert(not msgW1:find("Did you mean", 1, true),
+        "count 0 must not reach the sign-flip hint: " .. msgW1)
+      assert(not msgW1:find("too far", 1, true),
+        "count 0 must not reach the reach hint: " .. msgW1)
+
+      -- count == nil: must reject cleanly (no Lua error from nil <= 0).
+      local botNil = { count = function() return nil end }
+      local okW2, reasonW2 = _WF.goalVerify.validateFreePlaceBlock(
+        -29, 66, -335, "cobbled_deepslate", -29, 64, 332, nil, botNil, nil)
+      assert(okW2 == false, "place_block with count nil must be rejected")
+      assert(tostring(reasonW2):find("not carrying", 1, true),
+        "count nil must reject with not carrying: " .. tostring(reasonW2))
+
+      -- count == 4: inventory check passes, so the reach/sign-flip hint still applies.
+      local botFour = { count = function() return 4 end }
+      local okW3, reasonW3 = _WF.goalVerify.validateFreePlaceBlock(
+        -29, 66, -335, "cobbled_deepslate", -29, 64, 332, nil, botFour, nil)
+      assert(okW3 == false, "distant target with count 4 must be rejected")
+      assert(tostring(reasonW3):find("Did you mean (-29,64,-332)?", 1, true),
+        "count 4 must still get the sign-flip hint: " .. tostring(reasonW3))
+
+      -- use_held: count == 0 must reject with "not carrying bone_meal" immediately.
+      local okW4, reasonW4 = _WF.goalVerify.validateFreeUseHeld(
+        -29, 66, -335, "bone_meal", -29, 64, 332, nil, botZero)
+      assert(okW4 == false, "use_held with count 0 must be rejected")
+      local msgW4 = tostring(reasonW4)
+      assert(msgW4:find("not carrying bone_meal", 1, true),
+        "use_held count 0 must reject with not carrying: " .. msgW4)
+      assert(not msgW4:find("too far", 1, true),
+        "use_held count 0 must not reach the reach hint: " .. msgW4)
+
+      -- use_held: count == 2 passes the inventory check, so "too far"/sign-flip still applies.
+      local botTwo = { count = function() return 2 end }
+      local okW5, reasonW5 = _WF.goalVerify.validateFreeUseHeld(
+        -29, 66, -335, "bone_meal", -29, 64, 332, nil, botTwo)
+      assert(okW5 == false, "distant target with count 2 must be rejected")
+      local msgW5 = tostring(reasonW5)
+      assert(msgW5:find("too far", 1, true) or msgW5:find("Did you mean", 1, true),
+        "use_held count 2 must still get the reach/sign-flip hint: " .. msgW5)
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
