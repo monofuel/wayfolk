@@ -515,3 +515,43 @@ block waterEscapeResurveyAndSameYShoreJump:
   doAssert not taskShore.finished and taskShore.escapeState.phase == ueSurvey and
     taskShore.escapeState.surveys == 1 and (30, 63, 1) in taskShore.escapeState.failedLandings,
     "obstructed water-to-shore exit must time out at 120 ticks and resurvey"
+
+block waterEscapePrefersSwimmingToOpenShoreOverMining:
+  var blocks: Table[BlockPos, string]
+  for x in 24..29:
+    blocks[(x, 62, 0)] = "water"
+  blocks[(24, 62, 1)] = "water"
+  for x in 22..30:
+    for z in 0..1:
+      for y in 63..72:
+        blocks[(x, y, z)] = "air"
+  blocks[(30, 62, 0)] = "stone"
+  blocks[(30, 63, 0)] = "stone"
+  blocks[(30, 64, 0)] = "stone"
+  blocks[(23, 62, 1)] = "grass_block"
+  blocks[(22, 62, 1)] = "dirt"
+  blocks[(22, 63, 1)] = "grass_block"
+  let plan = planUndergroundEscape(blocks, (29, 63, 0), @[], some((0, 64, 10)),
+    none(BaseHull), none(BlockPos), hasPick = true, scaffoldCount = 16)
+  doAssert plan.found, "open shore escape must be found: " & plan.reason
+  for st in plan.steps:
+    doAssert st.clearBlocks.len == 0 and st.placeBlocks.len == 0,
+      "must swim to open shore instead of mining/scaffolding from water: " & $st
+  doAssert plan.steps[^1].pos == (22, 64, 1),
+    "must land on the open west shore: " & $plan.steps[^1].pos
+
+  var walled: Table[BlockPos, string]
+  walled[(29, 62, 0)] = "water"
+  for y in 63..72:
+    walled[(29, y, 0)] = "air"
+    walled[(30, y, 0)] = "air"
+  walled[(30, 62, 0)] = "stone"
+  walled[(30, 63, 0)] = "stone"
+  walled[(30, 64, 0)] = "stone"
+  for y in 62..66:
+    walled[(28, y, 0)] = "bedrock"
+    walled[(29, y, -1)] = "bedrock"
+    walled[(29, y, 1)] = "bedrock"
+  let fallback = planUndergroundEscape(walled, (29, 63, 0), @[], some((0, 71, 10)),
+    none(BaseHull), none(BlockPos), hasPick = true, scaffoldCount = 0)
+  doAssert fallback.found, "walled flooded pit must still fall back to mining out: " & fallback.reason

@@ -371,11 +371,17 @@ proc planUndergroundEscape*(blocks: Table[BlockPos, string], start: BlockPos,
         for pl in places:
           if dummyTask.inYard(pl): inc yardPlaceCost
         let dropPenalty = if dy <= -2: abs(dy) * 2 else: 0
+        # #261: digging/scaffolding from a water-surface node is heavily penalized so the
+        # planner swims to an open dry shore first; walled-in flooded pits still break out.
+        let waterWorkPenalty =
+          if (clears.len > 0 or places.len > 0) and isWaterSurfaceNode(blocks, p):
+            clears.len * 45 + places.len * 35
+          else: 0
         let stepCost =
           (if clears.len == 0 and places.len == 0: 1
            elif clears.len == 0: 4 + places.len * 3
            else: 6 + clears.len * 6 + places.len * 4) + lavaPenalty +
-          dropPenalty +
+          dropPenalty + waterWorkPenalty +
           yardDigCost * 16 + yardPlaceCost * 4
         let nextCost = cur.cost + stepCost
         if nextCost < dist.getOrDefault(n, high(int)):
