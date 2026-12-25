@@ -90,7 +90,7 @@ proc renameHook(value: var ActionInput, key: var string) =
     raise newException(ValueError, "unknown action argument: " & key & " (valid fields: action, name, count, x, y, z, items, destination, project, building, structure, design)")
 
 proc cleanJsonObjectText(raw: string): string =
-  ## Strip outer markdown fences and trailing commas outside string literals.
+  ## Strip outer markdown fences, prose wrappers, comments and trailing commas outside strings.
   var s = raw.strip()
   if s.startsWith("```"):
     let nl = s.find('\n')
@@ -99,27 +99,52 @@ proc cleanJsonObjectText(raw: string): string =
       s = s.strip()
       s = s[0 ..< s.len - 3]
     s = s.strip()
+  if not s.startsWith("{") and not s.startsWith("\""):
+    let firstBrace = s.find('{')
+    let lastBrace = s.rfind('}')
+    if firstBrace >= 0 and lastBrace > firstBrace:
+      s = s[firstBrace .. lastBrace]
   result = newStringOfCap(s.len)
   var inStr = false
   var esc = false
-  for i in 0 ..< s.len:
+  var i = 0
+  while i < s.len:
     let ch = s[i]
     if inStr:
-      result.add ch
-      if esc: esc = false
-      elif ch == '\\': esc = true
-      elif ch == '"': inStr = false
+      if esc:
+        result.add ch
+        esc = false
+      elif ch == '\\':
+        result.add ch
+        esc = true
+      elif ch == '\n':
+        result.add "\\n"
+      elif ch == '\t':
+        result.add "\\t"
+      elif ch == '\r':
+        discard
+      else:
+        if ch == '"': inStr = false
+        result.add ch
+      inc i
     else:
       if ch == '"':
         inStr = true
         result.add ch
+        inc i
+      elif ch == '/' and i + 1 < s.len and s[i + 1] == '/':
+        while i < s.len and s[i] != '\n': inc i
       elif ch == ',':
         var j = i + 1
         while j < s.len and s[j] in {' ', '\t', '\r', '\n'}: inc j
-        if j < s.len and s[j] in {'}', ']'}: continue
+        if j < s.len and s[j] in {'}', ']'}:
+          inc i
+          continue
         result.add ch
+        inc i
       else:
         result.add ch
+        inc i
 
 proc normalizeBuildDesignJson*(encoded: string): string =
   ## Normalize LLM build_design arguments before strict Jsony decoding:
@@ -127,11 +152,13 @@ proc normalizeBuildDesignJson*(encoded: string): string =
   ## - accepts object-map `palette` (`{"W":"oak_planks"}`) or `minecraft:` item prefixes,
   ## - accepts slash-delimited string layers (`["WWW/W.W/WWW"]`) alongside nested row arrays.
   var doc: JsonNode
+  var cleanedTop = false
   try:
     doc = parseJson(encoded)
   except CatchableError:
     try:
       doc = parseJson(cleanJsonObjectText(encoded))
+      cleanedTop = true
     except CatchableError:
       return encoded
   if doc == nil or doc.kind != JObject:
@@ -157,7 +184,7 @@ proc normalizeBuildDesignJson*(encoded: string): string =
   if changed:
     return $doc
   if not doc.hasKey("design"):
-    return encoded
+    return (if cleanedTop: $doc else: encoded)
   var design = doc["design"]
   if design.kind == JString:
     let raw = cleanJsonObjectText(design.getStr())

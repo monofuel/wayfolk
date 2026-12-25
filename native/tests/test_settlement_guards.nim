@@ -344,3 +344,24 @@ block buildDesignRecoversFencedTrailingCommaAndDoubleEncodedJson:
     doAssert false, "Expected ValueError for empty design"
   except ValueError:
     discard
+  
+  # (e) Raw literal newline inside a stringified design parses cleanly
+  let e1 = validateIdleAction("build_design",
+    "{\"name\":\"bench\",\"design\":\"{\\\"palette\\\":{\\\"P\\\":\\\"oak_planks\\\"},\n\\\"layers\\\":[\\\"P\\\"]}\"}", offered, 0)
+  doAssert e1.choice == "build_design" and e1.arguments.design.isSome
+  
+  # (f) Leading prose + // comment inside a stringified design parses cleanly
+  let f1 = validateIdleAction("build_design",
+    "Sure!\n{\"name\":\"bench\",\"design\":\"{\\\"palette\\\":{\\\"P\\\":\\\"oak_planks\\\"}, // wood\n\\\"layers\\\":[\\\"P\\\"]}\"}", offered, 0)
+  doAssert f1.choice == "build_design" and f1.arguments.design.isSome
+  
+  # (g) Top-level trailing comma on game_action walk_to succeeds cleanly
+  let g1 = validateAction("""{"action":"walk_to","x":1,"y":64,"z":2,}""", {"walk_to": "Walk"}.toOrderedTable, 0, idle = true)
+  doAssert g1.choice == "walk_to"
+  
+  # (h) Genuinely malformed JSON still raises ValueError
+  try:
+    discard validateAction("{not valid json", {"walk_to": "Walk"}.toOrderedTable, 0, idle = true)
+    doAssert false, "Expected ValueError for malformed JSON"
+  except ValueError:
+    discard
