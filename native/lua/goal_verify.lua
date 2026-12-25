@@ -1806,24 +1806,21 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi, cfg
     if existing and existing ~= "air" and existing ~= "cave_air"
         and existing ~= "snow" and existing ~= "snow_layer" then
       local reject = string.format("rejected: target (%d,%d,%d) is occupied by %s; pick an open cell.", sx, sy, sz, existing)
-      local fallbackHint = ""
+      local foundAdj = false
       for _, d in ipairs({ {0,1,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0} }) do
         local nx, ny, nz = sx + d[1], sy + d[2], sz + d[3]
         local neighbor = blocksApi.world_name(nx, ny, nz)
         if isDryOpenCell(neighbor) then
-          if fallbackHint == "" then
-            fallbackHint = string.format(" Open adjacent cell: (%d,%d,%d).", nx, ny, nz)
-          end
           local nbBelow = blocksApi.world_name(nx, ny - 1, nz)
           if nbBelow == nil or isTorchTopSupport(nbBelow) then
             reject = reject .. string.format(" Open adjacent cell: (%d,%d,%d).", nx, ny, nz)
-            fallbackHint = nil
+            foundAdj = true
             break
           end
         end
       end
-      if fallbackHint then
-        reject = reject .. fallbackHint
+      if not foundAdj then
+        reject = reject .. findNearbySignCell(sx, sy, sz)
       end
       return false, reject
     end
@@ -2230,7 +2227,7 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     local designObj, designErr = normalizeBuildDesign(args.design)
     if not designObj then
       local lastReject = cfg.lastDesignRejectTick or 0
-      local streak = ((tickNow or 0) - lastReject <= 600) and ((tonumber(cfg.designRejectStreak) or 0) + 1) or 1
+      local streak = ((tickNow or 0) - lastReject <= 2400) and ((tonumber(cfg.designRejectStreak) or 0) + 1) or 1
       cfg.designRejectStreak = streak
       cfg.lastDesignRejectTick = tickNow or 0
       if streak >= 3 then

@@ -945,6 +945,47 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(cfgPlain.noFlatSpotFails == nil,
         "non-ascii buildings must not track noFlatSpotFails")
     end
+
+    -- (ae) #295: occupied redstone_torch must not suggest an unsupported adjacent cell,
+    -- and 3 blueprint validation errors spaced 900t apart back off build_design.
+    do
+      local cellsAE = {
+        ["-4,71,3"] = "redstone_torch",
+        ["-4,72,3"] = "air",
+        ["-3,70,3"] = "air",
+        ["-3,69,3"] = "stone"
+      }
+      local function worldNameAE(x, y, z)
+        return cellsAE[string.format("%d,%d,%d", x, y, z)]
+      end
+      local blocksAE = { world_name = worldNameAE }
+      local botAE = { place_sign = function() return true end }
+      local cfgAE = { failedUntil = {} }
+      local okA, msgA = _WF.goalVerify.validateIdlePlaceSign(
+        -4, 71, 4, { x = -4, y = 71, z = 3, name = "Harbor|Pier" },
+        blocksAE, botAE, cfgAE, 1000)
+      assert(okA == false, "occupied redstone_torch target must be rejected")
+      assert(not tostring(msgA):find("(-4,72,3)", 1, true),
+        "must not suggest unsupported (-4,72,3) over redstone_torch: " .. tostring(msgA))
+      assert(tostring(msgA):find("Open supported cell nearby: (-3,70,3)", 1, true),
+        "must suggest a nearby supported cell: " .. tostring(msgA))
+
+      local cfgStreak = { failedUntil = {} }
+      local botStreak = { build_ascii = function() return true end }
+      local meStreak = { x = 0, y = 71, z = 0 }
+      local blocksStreak = { world_name = function() return "air" end }
+      local badDesign = {}
+      for i, t in ipairs({ 1000, 1900, 2800 }) do
+        local h, r = _WF.goalVerify.dispatchIdleDesignOrFree(
+          "build_design", { name = "test_well", design = badDesign },
+          cfgStreak, meStreak, blocksStreak, botStreak, t,
+          function() end, function() end, false)
+        assert(h == true and r == false, "blueprint validation error " .. i .. " must reject")
+      end
+      assert((cfgStreak.failedUntil.build_design or 0) == 3200,
+        "3 errors spaced 900t apart must back off build_design by 400t, got: "
+          .. tostring(cfgStreak.failedUntil.build_design))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
