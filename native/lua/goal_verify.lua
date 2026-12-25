@@ -868,8 +868,8 @@ end
 
 local function coordSignHint(mx, my, mz, tx, ty, tz, maxReach, maxDy)
   local hint = string.format(" You are at (%d,%d,%d).", mx, my, mz)
-  local flipX = math.abs(tx - mx) > maxReach * 2 and math.abs(tx + mx) <= maxReach
-  local flipZ = math.abs(tz - mz) > maxReach * 2 and math.abs(tz + mz) <= maxReach
+  local flipX = math.abs(tx - mx) > maxReach * 2 and math.abs(tx + mx) <= maxReach and math.abs(mx) >= 20 and math.abs(tx + mx) < math.abs(mx)
+  local flipZ = math.abs(tz - mz) > maxReach * 2 and math.abs(tz + mz) <= maxReach and math.abs(mz) >= 20 and math.abs(tz + mz) < math.abs(mz)
   -- #220: also flip an axis whose mirrored target lands within reach even when the
   -- raw distance does not exceed 2*maxReach (e.g. X off by 58 with maxReach 64).
   if flipX or flipZ then

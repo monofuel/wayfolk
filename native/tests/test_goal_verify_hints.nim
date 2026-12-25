@@ -563,6 +563,18 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(cfgU.lastFailure ~= nil and cfgU.lastFailure:find("Wait for dawn before building farther than 22 blocks from home (0,71,10)", 1, true),
         "dusk leash must give dawn message: " .. tostring(cfgU.lastFailure))
     end
+
+    -- (v) #280: a near-origin bot (|mz| < 20) must not get a false-positive sign-flip hint.
+    do
+      local okV, reasonV = _WF.goalVerify.validateFreePlaceBlock(
+        -20, 74, 16, "cobblestone", 5, 63, -34, nil, nil, nil)
+      assert(okV == false, "near-origin distant target must be rejected")
+      local msgV = tostring(reasonV)
+      assert(msgV:find("Walk closer first", 1, true),
+        "near-origin false positive must hint walk closer: " .. msgV)
+      assert(not msgV:find("Did you mean", 1, true),
+        "near-origin false positive must not hint sign flip: " .. msgV)
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

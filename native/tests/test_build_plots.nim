@@ -307,6 +307,8 @@ block buildOriginSignHintSuggestsFlippedCoords:
   doAssert buildOriginSignHint(0, 0, 50, 64, 50) == ""
   # #207: a target barely past maxReach never suggests a bogus sign flip.
   doAssert buildOriginSignHint(1, 10, -4, 63, -16) == ""
+  # #280: a near-origin bot (|bz| < 20) must not get a false-positive sign-flip hint.
+  doAssert buildOriginSignHint(-20, 16, 5, 63, -34) == ""
 
 block crossFacingBackupRotatesBlueprint:
   # #243: a backup plot whose only valid facing differs from the winner's is
