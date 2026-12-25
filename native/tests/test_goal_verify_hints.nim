@@ -399,6 +399,44 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(tostring(cfgQ4.lastFailure):find("Open supported cell nearby:", 1, true),
         "mid-air place_block must suggest nearby supported cell: " .. tostring(cfgQ4.lastFailure))
     end
+
+    -- (r) #271: repeated occupied place_block cells back off and hint walking closer out of sight.
+    do
+      me.x, me.y, me.z = -20, 75, -8
+      local blocksR = { world_name = function() return nil end }
+      local botApiR = { place_block = function() error("place_block should not be called") end, count = function() return 4 end }
+      local cfgR = { failedUntil = {}, blockedBuildSites = {}, occupiedPlaceCells = {
+        ["-20,75,-8"] = { block = "spruce_log", untilTick = 7000 } } }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "spruce_log", x = -20, y = 75, z = -8 },
+        cfgR, me, blocksR, botApiR, 1000, function() end, function() end)
+      assert(cfgR.lastFailure ~= nil and cfgR.lastFailure:find("Walk closer to survey open cells nearby before placing.", 1, true),
+        "first occupied hit must hint walking closer: " .. tostring(cfgR.lastFailure))
+      assert(cfgR.failedUntil.place_block == nil,
+        "first occupied hit must not back off yet: " .. tostring(cfgR.failedUntil.place_block))
+
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "spruce_log", x = -20, y = 75, z = -8 },
+        cfgR, me, blocksR, botApiR, 1000, function() end, function() end)
+      assert((cfgR.failedUntil.place_block or 0) >= 1400,
+        "second occupied hit must back off 400 ticks: " .. tostring(cfgR.failedUntil.place_block))
+
+      local blocksR2 = { world_name = function(x, y, z)
+        if x == -20 and y == 75 and z == -8 then return "spruce_door" end
+        return "air"
+      end }
+      local cfgR2 = { failedUntil = {}, blockedBuildSites = {} }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "spruce_planks", x = -20, y = 75, z = -8 },
+        cfgR2, me, blocksR2, botApiR, 1000, function() end, function() end)
+      assert(cfgR2.failedUntil.place_block == nil,
+        "first observed occupied hit must not back off yet: " .. tostring(cfgR2.failedUntil.place_block))
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "spruce_planks", x = -20, y = 75, z = -8 },
+        cfgR2, me, blocksR2, botApiR, 1000, function() end, function() end)
+      assert((cfgR2.failedUntil.place_block or 0) >= 1400,
+        "repeated observed occupied cell must back off 400 ticks: " .. tostring(cfgR2.failedUntil.place_block))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

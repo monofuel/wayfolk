@@ -2001,9 +2001,15 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
         if type(occEntry) == "table" and tickNow < (occEntry.untilTick or 0) then
           local itemLow = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
           local hintMode = LANTERN_ITEMS[itemLow] and "lantern" or (TORCH_ITEMS[itemLow] and "torch" or "solid")
+          local nearHint = findNearbyPlaceSupportAt(ctx_, cty, ctz, hintMode, blocksApi, cfg, tickNow, me.x, me.y, me.z)
+          if nearHint == "" then nearHint = " Walk closer to survey open cells nearby before placing." end
+          occEntry.hits = (occEntry.hits or 0) + 1
+          if occEntry.hits >= 2 then
+            cfg.failedUntil = cfg.failedUntil or {}
+            cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
+          end
           cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
-            ctx_, cty, ctz, tostring(occEntry.block or "solid"))
-            .. findNearbyPlaceSupportAt(ctx_, cty, ctz, hintMode, blocksApi, cfg, tickNow, me.x, me.y, me.z)
+            ctx_, cty, ctz, tostring(occEntry.block or "solid")) .. nearHint
           saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
         end
       end
@@ -2012,6 +2018,12 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     if not okP then
       local occBlk = tostring(itemOrErr or ""):match("is already occupied by ([%w_]+);")
       if occBlk and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
+        local occKeyObs = string.format("%d,%d,%d", math.floor(args.x), math.floor(args.y), math.floor(args.z))
+        local prevOcc = type(cfg.occupiedPlaceCells) == "table" and cfg.occupiedPlaceCells[occKeyObs] or nil
+        if type(prevOcc) == "table" and (tickNow or 0) < (prevOcc.untilTick or 0) then
+          cfg.failedUntil = cfg.failedUntil or {}
+          cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
+        end
         recordOccupiedPlaceCell(cfg, math.floor(args.x), math.floor(args.y), math.floor(args.z), occBlk, tickNow)
       end
       cfg.lastFailure = itemOrErr; saveIdleCfg(cfg); logFn("idle: " .. itemOrErr); return true, false
@@ -2031,11 +2043,18 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     if obs ~= nil then
       cfg.occupiedPlaceCells[occKey] = nil
     elseif cfg.occupiedPlaceCells[occKey] then
+      local occEntry2 = cfg.occupiedPlaceCells[occKey]
       local itemLow2 = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
       local hintMode2 = LANTERN_ITEMS[itemLow2] and "lantern" or (TORCH_ITEMS[itemLow2] and "torch" or "solid")
+      local nearHint2 = findNearbyPlaceSupportAt(px, py, pz, hintMode2, blocksApi, cfg, tickNow, me.x, me.y, me.z)
+      if nearHint2 == "" then nearHint2 = " Walk closer to survey open cells nearby before placing." end
+      occEntry2.hits = (occEntry2.hits or 0) + 1
+      if occEntry2.hits >= 2 then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
+      end
       cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
-        px, py, pz, tostring(cfg.occupiedPlaceCells[occKey].block or "solid"))
-        .. findNearbyPlaceSupportAt(px, py, pz, hintMode2, blocksApi, cfg, tickNow, me.x, me.y, me.z)
+        px, py, pz, tostring(occEntry2.block or "solid")) .. nearHint2
       saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
     end
     local pOk, pErr = botApi.place_block(px, py, pz, itemOrErr)
