@@ -366,6 +366,29 @@ block buildDesignRecoversFencedTrailingCommaAndDoubleEncodedJson:
   except ValueError:
     discard
 
+  # (i) #273: stray extra closing brace after balanced JSON object recovers cleanly
+  let i1 = validateIdleAction("build_design",
+    """{"name":"bench","design":{"palette":{"P":"oak_planks"},"layers":["P"]}}}""", offered, 0)
+  doAssert i1.choice == "build_design" and i1.arguments.design.isSome
+
+  # (j) #273: trailing prose or concatenated duplicate JSON object after balanced object recovers cleanly
+  let j1 = validateIdleAction("build_design",
+    """{"name":"bench","design":{"palette":{"P":"oak_planks"},"layers":["P"]}} Extra note {"name":"dup"}""", offered, 0)
+  doAssert j1.choice == "build_design" and j1.arguments.name == "bench" and j1.arguments.design.isSome
+
+  # (k) #273: closing brace inside a quoted string does not cut the object early
+  let k1 = validateIdleAction("build_design",
+    """{"name":"bench","project":"cozy } nook","design":{"palette":{"P":"oak_planks"},"layers":["P"]}}}""", offered, 0)
+  doAssert k1.choice == "build_design" and k1.arguments.name == "bench" and k1.arguments.project == some("cozy } nook") and k1.arguments.design.isSome
+
+  # (l) #273: truncated unclosed JSON still raises ValueError
+  try:
+    discard validateIdleAction("build_design",
+      """{"name":"bench","design":{"palette":{"P":"oak_planks"},"layers":["P"]""", offered, 0)
+    doAssert false, "Expected ValueError for truncated JSON"
+  except ValueError:
+    discard
+
 block authoredEntrancesNamesClosestDoorwayFix:
   # #267: headroom rejections on 5x5+ roofed blueprints name the closest 1-based doorway fix.
   let fenced = parseAsciiBlueprint("fenced_gazebo",

@@ -146,6 +146,24 @@ proc cleanJsonObjectText(raw: string): string =
         result.add ch
         inc i
 
+  if result.startsWith("{"):
+    var depth = 0
+    var sIn = false
+    var sEsc = false
+    for k, c in result:
+      if sIn:
+        if sEsc: sEsc = false
+        elif c == '\\': sEsc = true
+        elif c == '"': sIn = false
+      else:
+        if c == '"': sIn = true
+        elif c == '{': inc depth
+        elif c == '}':
+          dec depth
+          if depth == 0:
+            result.setLen(k + 1)
+            break
+
 proc normalizeBuildDesignJson*(encoded: string): string =
   ## Normalize LLM build_design arguments before strict Jsony decoding:
   ## - parses stringified JSON `design` objects (common on local Qwen4),
