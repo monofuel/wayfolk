@@ -474,7 +474,7 @@ local function recordBlockedBuildSite(cfg, x, y, z, reason, wetDesign, saveIdleC
   cfg.blockedBuildSites[key] = {
     x = bx, y = by, z = bz,
     untilTick = tick + ttl,
-    reason = tostring(reason or "occupied"):sub(1, 260),
+    reason = tostring(reason or "occupied"):sub(1, 340),
     wetDesign = wetDesign
   }
   if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
@@ -2145,8 +2145,19 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     local designObj, designErr = normalizeBuildDesign(args.design)
     if not designObj then
+      local lastReject = cfg.lastDesignRejectTick or 0
+      local streak = ((tickNow or 0) - lastReject <= 600) and ((tonumber(cfg.designRejectStreak) or 0) + 1) or 1
+      cfg.designRejectStreak = streak
+      cfg.lastDesignRejectTick = tickNow or 0
+      if streak >= 3 then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.build_design = math.max(cfg.failedUntil.build_design or 0, (tickNow or 0) + 400)
+        cfg.designRejectStreak = 0
+        designErr = designErr .. " Repeated blueprint validation errors — take a non-build step (craft, gather, walk_to, or place_block) before retrying build_design."
+      end
       cfg.lastFailure = designErr; saveIdleCfg(cfg); logFn("idle: " .. designErr); return true, false
     end
+    cfg.designRejectStreak = 0
     local design = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub(" ", "_"):gsub("^ascii:", "")
     if design == "" then
       cfg.lastFailure = "rejected: build_design requires a short lowercase design name alongside design { palette, layers }."

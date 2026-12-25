@@ -474,6 +474,56 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(cfgS3.lastFailure ~= nil and cfgS3.lastFailure:find("Check +/- sign", 1, true),
         "explicit sign-flipped night build_design must hint sign flip: " .. tostring(cfgS3.lastFailure))
     end
+
+    -- (t) #276: repeated build_design validation rejections back off after 3, and recordBlockedBuildSite keeps 340-char reasons.
+    do
+      me.canSleepNow = false
+      me.nonOverworld = false
+      me.x, me.y, me.z = 0, 71, -20
+      local cfgT = { home = { x = 0, y = 71, z = 10 }, failedUntil = {}, blockedBuildSites = {} }
+      local botApiT = { build_ascii = function() return true, "" end }
+      local badDesign = { palette = { P = "oak_planks", T = "torch" }, layers = { "PPP", "P..", ".T." } }
+      -- 1st and 2nd invalid designs must NOT back off build_design.
+      local okT1 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "test", design = badDesign }, cfgT, me, nil, botApiT, 1000, function() end, function() end)
+      assert(okT1 == true, "first invalid design must still dispatch")
+      assert(cfgT.failedUntil.build_design == nil,
+        "first invalid design must not back off: " .. tostring(cfgT.failedUntil.build_design))
+      local okT2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "test", design = badDesign }, cfgT, me, nil, botApiT, 1100, function() end, function() end)
+      assert(okT2 == true, "second invalid design must still dispatch")
+      assert(cfgT.failedUntil.build_design == nil,
+        "second invalid design must not back off: " .. tostring(cfgT.failedUntil.build_design))
+      -- 3rd within 600 ticks sets failedUntil.build_design >= tickNow + 400 and appends the non-build hint.
+      local okT3 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "test", design = badDesign }, cfgT, me, nil, botApiT, 1200, function() end, function() end)
+      assert(okT3 == true, "third invalid design must still dispatch")
+      assert((cfgT.failedUntil.build_design or 0) >= 1600,
+        "third invalid design must back off 400 ticks: " .. tostring(cfgT.failedUntil.build_design))
+      assert(cfgT.lastFailure ~= nil and cfgT.lastFailure:find("Repeated blueprint validation errors", 1, true),
+        "third invalid design must append non-build hint: " .. tostring(cfgT.lastFailure))
+      assert(cfgT.lastFailure:find("take a non-build step", 1, true),
+        "hint must name non-build steps: " .. tostring(cfgT.lastFailure))
+      assert(cfgT.designRejectStreak == 0, "streak must reset after backoff: " .. tostring(cfgT.designRejectStreak))
+      -- A valid design resets the streak.
+      local okT4 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "test", design = { palette = { P = "oak_planks" }, layers = { "P" } }, x = 0, y = 71, z = -20 },
+        cfgT, me, nil, botApiT, 1300, function() end, function() end)
+      assert(okT4 == true, "valid design must succeed: " .. tostring(okT4))
+      assert(cfgT.designRejectStreak == 0, "valid design must reset streak: " .. tostring(cfgT.designRejectStreak))
+      -- recordBlockedBuildSite preserves a 300-char reason with clear origin shifts.
+      local cfgT5 = { failedUntil = {}, blockedBuildSites = {} }
+      local longReasonT = string.rep("x", 260) .. " (clear origin shifts: X<=-60 or X>=-44, Z<=-11 or Z>=-3)."
+      assert(#longReasonT >= 300 and #longReasonT <= 340,
+        "fixture reason must be 300-340 chars: " .. #longReasonT)
+      _WF.goalVerify.recordBlockedBuildSite(cfgT5, -50, 64, -20, longReasonT, false, nil)
+      local entryT = cfgT5.blockedBuildSites["-50,64,-20"]
+      assert(entryT ~= nil, "blocked site must be recorded")
+      assert(entryT.reason == longReasonT,
+        "300-char reason must survive intact: len=" .. tostring(#entryT.reason))
+      assert(entryT.reason:find("(clear origin shifts:", 1, true),
+        "clear origin shift hint must survive: " .. tostring(entryT.reason))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
