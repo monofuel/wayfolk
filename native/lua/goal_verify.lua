@@ -2264,9 +2264,11 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
                 or rlow:find("couldn't reach", 1, true) then
               blocked = entry; break
             end
-            -- #236: road/path/slab/rail clearance blocks also block a 1-block nudge.
+            -- #236/#293: road/clearance, blocks-the-design, and completed-build blocks also catch a 1-block nudge.
             local cheb = math.max(math.abs(entry.x-x), math.abs(entry.z-z))
-            if cheb <= 1 and rlow:find("keep ", 1, true) and rlow:find(" clear at ", 1, true) then
+            if cheb <= 1 and ((rlow:find("keep ", 1, true) and rlow:find(" clear at ", 1, true))
+                or rlow:find("blocks the design", 1, true)
+                or rlow:find("too close to a completed build", 1, true)) then
               blocked = entry; break
             end
           end

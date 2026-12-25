@@ -856,6 +856,49 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(tostring(cfgSup.lastFailure):find("Switching off build_design briefly", 1, true),
         "2nd supply-cooldown hit must advise switching off build_design: " .. tostring(cfgSup.lastFailure))
     end
+
+    -- (ac) #293: 1-block nudges near a "blocks the design" / completed-build blocked site
+    -- are caught on 1st hit and fall back to automatic plot selection on 2nd hit.
+    do
+      local meAC = { x = -24, y = 74, z = 6 }
+      local blocksAC = { world_name = function() return "air" end }
+      local callsAC = {}
+      local botAC = {
+        build_ascii = function(name, pal, layers, a4)
+          callsAC[#callsAC + 1] = { name = name, x = (type(a4) == "number") and a4 or nil }
+          return true, ""
+        end
+      }
+      local cfgAC = {
+        failedUntil = {},
+        blockedBuildSites = {
+          ["-25,74,6"] = {
+            x = -25, y = 74, z = 6, untilTick = 5000,
+            reason = "Existing torch at -25,74,6 blocks the design."
+          }
+        }
+      }
+      local designAC = { palette = { C = "cobblestone" }, layers = { { "C" } } }
+      -- 1st 1-block nudge (-26,74,5): rejected and increments rejectCount to 1.
+      local h1, s1 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "pyramid_lookout", x = -26, y = 74, z = 5, design = designAC },
+        cfgAC, meAC, blocksAC, botAC, 1000, function() end, function() end, false)
+      assert(h1 == true and s1 == false, "1st 1-block nudge over blocked site must reject")
+      assert(#callsAC == 0, "1st nudge must not start build_ascii")
+      -- 2nd 1-block nudge (-26,74,5): falls back to automatic plot selection (x == nil).
+      local h2, s2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "pyramid_lookout", x = -26, y = 74, z = 5, design = designAC },
+        cfgAC, meAC, blocksAC, botAC, 1100, function() end, function() end, false)
+      assert(h2 == true and s2 == true, "2nd 1-block nudge must fall back to auto plot selection")
+      assert(#callsAC == 1 and callsAC[1].x == nil,
+        "fallback must call build_ascii without explicit x/y/z")
+      -- A 2-block shift (-27,74,6) is outside cheb<=1 and allowed directly.
+      local h3, s3 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "pyramid_lookout", x = -27, y = 74, z = 6, design = designAC },
+        cfgAC, meAC, blocksAC, botAC, 1200, function() end, function() end, false)
+      assert(h3 == true and s3 == true and #callsAC == 2 and callsAC[2].x == -27,
+        "2-block shift must be allowed directly")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
