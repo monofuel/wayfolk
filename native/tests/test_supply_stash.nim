@@ -321,3 +321,36 @@ block placeSignHeadroomRejectionNamesCoordsAndBlocks:
   doAssert task.finished and not task.ok, task.message
   doAssert "(-12,72,9)" in task.message, task.message
   doAssert "below=chest" in task.message, task.message
+
+block placeSignSpeciesSelectionAccountsForStickPlankCost:
+  # #285: carrying 6 oak_planks and no sticks anywhere, a chest of 8 spruce_planks must be
+  # chosen (needPlanks=8) instead of failing on the 6-plank oak shortfall.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  view.inventory.add InvItem(item: "oak_planks", slot: 0, count: 6)
+  var task = BotTask(kind: tkPlaceSign, targetPos: (5, 64, 5), signPhase: sgCheckChests,
+    deadlineTick: 100000)
+  task.handlePlaceSignReply(view, "craftIngredients",
+    """{"ok":true,"chests":[{"x":3,"y":64,"z":0,"items":{"spruce_planks":8}}]}""")
+  doAssert not task.finished, task.message
+  doAssert task.targetItem == "spruce_sign", task.targetItem
+  doAssert task.craftQueue.len > 0 and task.craftQueue[^1].item == "spruce_sign", $task.craftQueue
+  doAssert task.withdrawQueue.len > 0 and task.withdrawQueue[0].item == "spruce_planks",
+    $task.withdrawQueue
+
+block placeSignWalkChestResetsNavAfterUnreachableDrop:
+  # #285: an unreachable first chest drops entry 0 and re-points nav at entry 1, so the
+  # remaining withdrawal isn't dropped immediately on the next tick.
+  var view = ActorView(x: 0.5, y: 64, z: 0.5, tick: 10, onGround: true)
+  var task = BotTask(kind: tkPlaceSign, targetPos: (5, 64, 5), signPhase: sgWalkChest,
+    deadlineTick: 100000,
+    withdrawQueue: @[((20, 64, 0), "oak_planks", 4), ((30, 64, 0), "spruce_planks", 8)])
+  task.nav = initNav(20.5, 64.0, 0.5, 3.0)
+  task.nav.failed = true
+  var input: ActorInput
+  var q: Option[BotQueryReq]
+  task.stepPlaceSign(view, input, q, initTable[string, int32]())
+  doAssert task.withdrawQueue.len == 1, $task.withdrawQueue
+  doAssert task.withdrawQueue[0].item == "spruce_planks", $task.withdrawQueue
+  doAssert not task.nav.failed, "nav must be reset for the next chest"
+  doAssert task.nav.targetX == 30.5 and task.nav.targetZ == 0.5,
+    "nav must point at the second chest"

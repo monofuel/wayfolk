@@ -54,19 +54,7 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
       var havePlanks = view.countCarried(planksItem)
       var haveLogs = view.countCarried(wood & "_log")
       var haveSticks = view.countCarried("stick")
-      # Pick a wood species that actually has enough planks/logs across inventory + chests.
-      if havePlanks + haveLogs * 4 < 6:
-        for species in ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia"]:
-          var tot = view.countCarried(species & "_planks") + view.countCarried(species & "_log") * 4
-          for c in task.chests:
-            tot += c.items.getOrDefault(species & "_planks") + c.items.getOrDefault(species & "_log") * 4
-          if tot >= 6:
-            wood = species
-            planksItem = species & "_planks"
-            havePlanks = view.countCarried(planksItem)
-            haveLogs = view.countCarried(species & "_log")
-            break
-      let logItem = wood & "_log"
+      # #285: resolve the stick cost first so species selection sees the full plank need.
       var needSticks = max(0, 1 - haveSticks)
       if needSticks > 0:
         for c in task.chests:
@@ -76,6 +64,19 @@ proc handlePlaceSignReply*(task: var BotTask, view: ActorView, kind, reply: stri
             needSticks = 0
             break
       let needPlanks = 6 + (if needSticks > 0: 2 else: 0)
+      # Pick a wood species that actually has enough planks/logs across inventory + chests.
+      if havePlanks + haveLogs * 4 < needPlanks:
+        for species in ["spruce", "oak", "birch", "dark_oak", "jungle", "acacia"]:
+          var tot = view.countCarried(species & "_planks") + view.countCarried(species & "_log") * 4
+          for c in task.chests:
+            tot += c.items.getOrDefault(species & "_planks") + c.items.getOrDefault(species & "_log") * 4
+          if tot >= needPlanks:
+            wood = species
+            planksItem = species & "_planks"
+            havePlanks = view.countCarried(planksItem)
+            haveLogs = view.countCarried(species & "_log")
+            break
+      let logItem = wood & "_log"
       var plankDef = max(0, needPlanks - havePlanks)
       if plankDef > 0:
         for c in task.chests:
@@ -260,6 +261,10 @@ proc stepPlaceSign*(task: var BotTask, view: ActorView, input: var ActorInput,
       task.signPhase = sgWithdraw
     elif task.nav.failed:
       task.withdrawQueue.delete(0)
+      # #285: re-point navigation at the next queued chest so later withdrawals don't all drop.
+      if task.withdrawQueue.len > 0:
+        let nw = task.withdrawQueue[0]
+        task.nav = initNav(nw.pos.x.float64 + 0.5, nw.pos.y.float64, nw.pos.z.float64 + 0.5, 3.0)
 
   of sgWithdraw:
     if task.withdrawQueue.len == 0:
