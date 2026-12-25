@@ -211,9 +211,15 @@ proc luaBotBuildAscii(L: PState): cint {.cdecl.} =
             z < bz - 24 or z > bz + 25 - blueprint.depth or
             y < max(-62, by - 12) or y > min(320 - blueprint.height, by + 12):
           let signHint = buildOriginSignHint(bx, bz, x, y, z)
-          let boundsHint = if signHint == "": " Allowed origin X=" & $(bx - 24) & ".." & $(bx + 25 - blueprint.width) &
+          var boundsHint = ""
+          if signHint == "":
+            let wx = clamp(x + blueprint.width div 2, bx - 48, bx + 48)
+            let wy = clamp(y, by - 12, by + 12)
+            let wz = clamp(z + blueprint.depth div 2, bz - 48, bz + 48)
+            boundsHint = " Allowed origin X=" & $(bx - 24) & ".." & $(bx + 25 - blueprint.width) &
               ", Y=" & $max(-62, by - 12) & ".." & $min(320 - blueprint.height, by + 12) &
-              ", Z=" & $(bz - 24) & ".." & $(bz + 25 - blueprint.depth) & "." else: ""
+              ", Z=" & $(bz - 24) & ".." & $(bz + 25 - blueprint.depth) & "." &
+              " Walk closer first: walk_to (" & $wx & "," & $wy & "," & $wz & ")."
           raise newException(ValueError,
             "The footprint must fit within 24 blocks on X/Z and its floor within 12 on Y. " &
             "Requested (" & $x & "," & $y & "," & $z & ") (" & $blueprint.width & "x" & $blueprint.depth &

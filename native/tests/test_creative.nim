@@ -854,10 +854,15 @@ block buildDesignRangeRejectionAddsBoundsHint:
     assert(msg:find("Allowed origin X=", 1, true), msg)
     assert(msg:find("Z=", 1, true), msg)
     assert(not msg:find("Did you mean", 1, true), msg)
+    assert(msg:find("Walk closer first: walk_to (41,64,-10).", 1, true), msg)
     local ok2, msg2 = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS" }, 10, 64, 30, true)
     assert(ok2 == false, "sign-flipped site must be rejected")
     assert(msg2:find("Did you mean", 1, true), msg2)
     assert(not msg2:find("Allowed origin", 1, true), msg2)
+    assert(not msg2:find("Walk closer first", 1, true), msg2)
+    local ok3, msg3 = bot.build_ascii("test_hut", { S = "cobblestone" }, { "SSS" }, 120, 90, -120, true)
+    assert(ok3 == false, "far site must be rejected")
+    assert(msg3:find("Walk closer first: walk_to (58,76,-76).", 1, true), msg3)
   """, "bounds_check")
   doAssert err == "", "build_design bounds hint check failed: " & err
 
