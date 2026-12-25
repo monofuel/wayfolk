@@ -1303,13 +1303,39 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
     return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24, 10)
   end
+  local function findNearbyPlaceSupport(mode)
+    for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2} }) do
+      local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
+      if isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
+        local belowB = blocksApi.world_name(nx, ny - 1, nz)
+        local ok
+        if mode == "torch" then
+          ok = isTorchTopSupport(belowB)
+            or isTorchWallSupport(blocksApi.world_name(nx + 1, ny, nz))
+            or isTorchWallSupport(blocksApi.world_name(nx - 1, ny, nz))
+            or isTorchWallSupport(blocksApi.world_name(nx, ny, nz + 1))
+            or isTorchWallSupport(blocksApi.world_name(nx, ny, nz - 1))
+        elseif mode == "lantern" then
+          ok = isTorchTopSupport(belowB)
+            or isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz))
+        else
+          ok = belowB ~= nil and not isPlaceReplaceable(belowB)
+        end
+        if ok then
+          return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
+        end
+      end
+    end
+    return ""
+  end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
     if existing and isProtectedBlockName(existing) then
       local signHint = (existing:sub(-5) == "_sign" or existing:sub(-13) == "_hanging_sign")
         and " A sign already exists there; pick a different open cell or choose another task."
         or " Pick a different open air cell instead of overwriting protected blocks."
-      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz) .. signHint
+      local hintMode = LANTERN_ITEMS[item] and "lantern" or (TORCH_ITEMS[item] and "torch" or "solid")
+      return false, string.format("rejected: cannot replace protected block %s at (%d,%d,%d).", existing, tx, ty, tz) .. signHint .. findNearbyPlaceSupport(hintMode)
     end
     if existing and not REPLACEABLE_PLACE_CELLS[existing] then
       -- #219: a torch/lantern already occupies the cell; never stack another light on top.
@@ -1325,11 +1351,16 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       -- #214/#219: when no above-hint applies, suggest an open adjacent cell (including two up).
       -- #232: also scan stepped-up cardinal neighbors so wall/structure hits get a concrete hint.
       if aboveHint == "" then
-        for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
-          local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
-          if isDryOpenCell(nb) then
-            aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
-            break
+        if TORCH_ITEMS[item] or LANTERN_ITEMS[item] then
+          aboveHint = findNearbyPlaceSupport(LANTERN_ITEMS[item] and "lantern" or "torch")
+        end
+        if aboveHint == "" then
+          for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,2,0}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
+            local nb = blocksApi.world_name(tx + d[1], ty + d[2], tz + d[3])
+            if isDryOpenCell(nb) then
+              aboveHint = string.format(" Open adjacent cell: (%d,%d,%d).", tx + d[1], ty + d[2], tz + d[3])
+              break
+            end
           end
         end
       end
@@ -1374,29 +1405,6 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
       return false, msg
     end
-    -- #239: suggest a nearby dry open cell that already supports a light.
-    -- #248: also scan cardinal distance-2 cells so wide dirt_path roads get a hint.
-    local function findNearbyLightSupport(isLantern)
-      local offsets = { {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1},
-        {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2} }
-      for _, d in ipairs(offsets) do
-        local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
-        if isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
-          local topOrCeiling = isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz))
-            or (isLantern and isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz)))
-          -- #248: torches may also go against an adjacent solid wall face.
-          local wallNeighbor = not isLantern and (
-            isTorchWallSupport(blocksApi.world_name(nx + 1, ny, nz))
-              or isTorchWallSupport(blocksApi.world_name(nx - 1, ny, nz))
-              or isTorchWallSupport(blocksApi.world_name(nx, ny, nz + 1))
-              or isTorchWallSupport(blocksApi.world_name(nx, ny, nz - 1)))
-          if topOrCeiling or wallNeighbor then
-            return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
-          end
-        end
-      end
-      return ""
-    end
     if TORCH_ITEMS[item] then
       local below = blocksApi.world_name(tx, ty - 1, tz)
       local sides = { {-1,0,0}, {1,0,0}, {0,0,-1}, {0,0,1} }
@@ -1411,14 +1419,14 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       end
       if below ~= nil and allSidesObserved
           and not isTorchTopSupport(below) and not wallSupport then
-        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — below is %s with no adjacent solid wall; place torches on full blocks/fences/walls or against a solid wall.", item, tx, ty, tz, below) .. findNearbyLightSupport(false)
+        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — below is %s with no adjacent solid wall; place torches on full blocks/fences/walls or against a solid wall.", item, tx, ty, tz, below) .. findNearbyPlaceSupport("torch")
       end
     elseif LANTERN_ITEMS[item] then
       local below = blocksApi.world_name(tx, ty - 1, tz)
       local above = blocksApi.world_name(tx, ty + 1, tz)
       if below ~= nil and above ~= nil
           and not isTorchTopSupport(below) and not isLanternCeilingSupport(above) then
-        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — neither below (%s) nor above (%s) can support a lantern; place on a solid block or hanging beneath a ceiling.", item, tx, ty, tz, below, above) .. findNearbyLightSupport(true)
+        return false, string.format("rejected: cannot place %s at (%d,%d,%d) — neither below (%s) nor above (%s) can support a lantern; place on a solid block or hanging beneath a ceiling.", item, tx, ty, tz, below, above) .. findNearbyPlaceSupport("lantern")
       end
     end
   end

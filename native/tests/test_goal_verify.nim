@@ -928,6 +928,23 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(errAJ:find("Open supported cell nearby: (3,71,10).", 1, true),
       "sign hint must suggest the grass-backed cell three blocks away: " .. tostring(errAJ))
     end
+
+    do
+    -- (ak) #250: protected-block rejections suggest a nearby supported cell.
+    local blAK = mkBlocks({ ["4,71,-12"] = "spruce_sign", ["5,70,-12"] = "grass_block" })
+    local okAK1, errAK1 = _WF.goalVerify.validateFreePlaceBlock(4, 71, -12, "torch", 4, 71, -12,
+      blAK, { count = function() return 4 end }, {})
+    assert(not okAK1, "torch over protected spruce_sign must be rejected")
+    assert(errAK1:find("Open supported cell nearby: (5,71,-12).", 1, true),
+      "protected-block hint must suggest the grass-backed cell: " .. tostring(errAK1))
+
+    local blAK2 = mkBlocks({ ["-30,65,-344"] = "white_bed", ["-29,64,-344"] = "oak_planks" })
+    local okAK2, errAK2 = _WF.goalVerify.validateFreePlaceBlock(-30, 65, -344, "cobblestone", -30, 65, -344,
+      blAK2, { count = function() return 8 end }, {})
+    assert(not okAK2, "cobblestone over protected white_bed must be rejected")
+    assert(errAK2:find("Open supported cell nearby: (-29,65,-344).", 1, true),
+      "protected-block hint must suggest the plank-backed cell: " .. tostring(errAK2))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
