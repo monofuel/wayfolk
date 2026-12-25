@@ -345,4 +345,11 @@ doAssert IdleSystemPrompt.contains("P0") and IdleSystemPrompt.contains("P1")
 doAssert IdleSystemPrompt.contains("P2") and IdleSystemPrompt.contains("P3")
 doAssert IdleSystemPrompt.contains("Creeper") and IdleSystemPrompt.contains("hunger")
 
+# #275: actionOffers warns when build_design is on cooldown in idle turns.
+let noBuild = {"walk_to": "Walk", "place_block": "Place"}.toOrderedTable
+let withBuild = {"walk_to": "Walk", "build_design": "Build"}.toOrderedTable
+doAssert "build_design tool is on cooldown" in actionOffers(noBuild, idle = true)
+doAssert "build_design tool is on cooldown" notin actionOffers(withBuild, idle = true)
+doAssert "build_design tool is on cooldown" notin actionOffers(noBuild, idle = false)
+
 when isMainModule: main()

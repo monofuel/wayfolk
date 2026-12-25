@@ -173,12 +173,14 @@ proc gameActionTool(itemSlots: int, idle: bool): FunctionTool =
   functionTool("game_action", "Carry out the player's requested available gameplay action immediately.",
     properties, ["action"])
 
-proc actionOffers(actions: OrderedTable[string, string]): string =
+proc actionOffers*(actions: OrderedTable[string, string], idle = false): string =
   ## Put the exact current choices and skill-specific instructions after the reusable prefix.
   if actions.len == 0: return "\nAvailable game actions this turn: none."
   result = "\nAvailable game actions this turn (use only these):"
   for name, description in actions:
     result.add "\n- " & name & ": " & description
+  if idle and actions.len > 0 and "build_design" notin actions:
+    result.add "\nNote: the build_design tool is on cooldown and NOT available this turn — call game_action with one of the listed actions above instead."
 
 proc idleContext(detail: string): string =
   ## Omit redundant instructions and empty status fields from the generated settlement snapshot.
@@ -317,7 +319,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     "Companion context (your own name is " & job.context.player & "; do not address the human player by your own name): " &
     toJson(job.context)
   if stableTools or (not recovery and agentActions.len > 0):
-    turnContext.add actionOffers(agentActions)
+    turnContext.add actionOffers(agentActions, idle)
   if companion:
     let names = enabledMemoryTools.mapIt(it.name).join(", ")
     turnContext.add "\nAvailable memory tools this turn: " & (if names == "": "none" else: names) & "."

@@ -420,3 +420,34 @@ block authoredEntrancesNamesClosestDoorwayFix:
   except ValueError as e:
     err2 = e.msg
   doAssert "Closest doorway fix (1-based): clear/fix missing floor at layer 1 row 1 col 3." in err2, err2
+
+block buildDesignCooldownAndRowCounts:
+  # #275: build_design cooldown check before JSON parsing, and row-count hints.
+  var err1 = ""
+  try:
+    discard validateIdleAction("build_design", "{truncated bad json",
+      {"walk_to": "Walk", "place_block": "Place"}.toOrderedTable, 0)
+    doAssert false, "Expected ValueError for unoffered build_design"
+  except ValueError as e:
+    err1 = e.msg
+  doAssert "NOT available this turn" in err1, err1
+  doAssert "like walk_to" in err1, err1
+  doAssert "Malformed JSON" notin err1, err1
+
+  var err2 = ""
+  try:
+    discard validateAction("""{"action":"build_design","name":"bench","design":{"palette":{"O":"oak_planks"},"layers":[["OOOOOOOOOOOO"]]}}""",
+      {"build_design": "Build"}.toOrderedTable, 0)
+    doAssert false, "Expected ValueError for 12-char row"
+  except ValueError as e:
+    err2 = e.msg
+  doAssert "needs 1 to 11 characters (got 12)" in err2, err2
+
+  var err3 = ""
+  try:
+    discard validateAction("""{"action":"build_design","name":"bench","design":{"palette":{"O":"oak_planks"},"layers":[["O","O","O","O","O","O","O","O","O","O","O","O"]]}}""",
+      {"build_design": "Build"}.toOrderedTable, 0)
+    doAssert false, "Expected ValueError for 12 Z rows"
+  except ValueError as e:
+    err3 = e.msg
+  doAssert "needs 1 to 11 Z rows (got 12)" in err3, err3

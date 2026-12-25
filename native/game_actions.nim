@@ -251,22 +251,25 @@ proc normalizeBuildDesignJson*(encoded: string): string =
       design["layers"] = normLayers
   $doc
 
+proc unofferedActionError(action: string, offered: OrderedTable[string, string]): string =
+  ## Build a helpful error when an action is not in the offered set.
+  var names: seq[string] = @[]
+  for key in offered.keys:
+    names.add(key)
+  var hint = ""
+  if action == "build_design":
+    let suggestion = if "walk_to" in offered: "like walk_to" else: "from the offered list above"
+    hint = " build_design is NOT available this turn (on cooldown or gated)—do NOT call build_design; pick an offered action " & suggestion & " instead."
+  result = "the selected game action was not offered (" & action &
+    "); choose one of: " & names.join(", ") & hint
+
 proc validateAction*(encoded: string, offered: OrderedTable[string, string], itemSlots: int,
     idle = false): GameAction =
   ## Decode and validate a game action tool call before executing it.
   let normalized = normalizeBuildDesignJson(encoded)
   let input = fromJson(normalized, ActionInput)
   if input.action.len == 0 or input.action notin offered:
-    var names: seq[string] = @[]
-    for key in offered.keys:
-      names.add(key)
-    var hint = ""
-    if input.action == "build_design":
-      let suggestion = if "walk_to" in offered: "like walk_to" else: "from the offered list above"
-      hint = " build_design is NOT available this turn (on cooldown or gated)—do NOT call build_design; pick an offered action " & suggestion & " instead."
-    raise newException(ValueError,
-      "the selected game action was not offered (" & input.action &
-      "); choose one of: " & names.join(", ") & hint)
+    raise newException(ValueError, unofferedActionError(input.action, offered))
   let strippedName = string(input.name).strip()
   let maxNameLen = if input.action in ["place_sign", "start_project"]: 120 else: 64
   if strippedName.len > maxNameLen:
@@ -312,11 +315,11 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
     var encodedLayers: seq[string]
     for y, rows in design.layers:
       if rows.len notin 1..11:
-        raise newException(ValueError, &"Layer {y + 1} needs 1 to 11 Z rows.")
+        raise newException(ValueError, &"Layer {y + 1} needs 1 to 11 Z rows (got {rows.len}).")
       var cleanRows: seq[string]
       for z, row in rows:
         if row.len notin 1..11:
-          raise newException(ValueError, &"Layer {y + 1}, row {z + 1} needs 1 to 11 characters.")
+          raise newException(ValueError, &"Layer {y + 1}, row {z + 1} needs 1 to 11 characters (got {row.len}).")
         let cleanRow = row.replace(' ', '.')
         for x, symbol in cleanRow:
           if symbol notin seen + {'.'}:
@@ -431,6 +434,8 @@ proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, st
     itemSlots: int): GameAction =
   ## Normalize the blueprint tool to the same survival action as player orders.
   if tool == "build_design":
+    if "build_design" notin offered:
+      raise newException(ValueError, unofferedActionError("build_design", offered))
     var args: JsonNode
     try:
       args = parseJson(encoded)
