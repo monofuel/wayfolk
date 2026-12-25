@@ -181,6 +181,45 @@ proc isSafeStepDirection*(view: ActorView, dx, dz: float64): bool =
     return true
   (view.safeDirMask and (1'u8 shl nearestCompassIdx(dx / norm, dz / norm))) != 0'u8
 
+proc pickLedgeBackoffDir*(view: ActorView, dirX, dirZ: float64): tuple[x, z: float64] =
+  ## Pick a safe direction to back off from a ledge, preferring directions away from the cliff/target.
+  var bestScore = -1e9
+  var bestDir: tuple[x, z: float64] = (0.0, 0.0)
+  var found = false
+
+  # Pass 1: Check directions that are not cliffs and are safe (or safeDirMask is empty)
+  for i in 0..<8:
+    let d = CompassDirVecs[i]
+    if (view.cliffDirMask and (1'u8 shl i)) == 0'u8 and
+       (view.safeDirMask == 0'u8 or (view.safeDirMask and (1'u8 shl i)) != 0'u8):
+      let score = -(d[0] * dirX + d[1] * dirZ) +
+                  (if (view.nearDropDirMask and (1'u8 shl i)) == 0'u8: 0.35 else: 0.0)
+      if score > bestScore:
+        bestScore = score
+        bestDir = (d[0], d[1])
+        found = true
+
+  # Pass 2: If no safe direction found, try non-cliff directions regardless of safeDirMask
+  if not found and view.safeDirMask != 0'u8:
+    for i in 0..<8:
+      let d = CompassDirVecs[i]
+      if (view.cliffDirMask and (1'u8 shl i)) == 0'u8:
+        let score = -(d[0] * dirX + d[1] * dirZ) +
+                    (if (view.nearDropDirMask and (1'u8 shl i)) == 0'u8: 0.35 else: 0.0)
+        if score > bestScore:
+          bestScore = score
+          bestDir = (d[0], d[1])
+          found = true
+
+  # Fallback: if all directions are cliffs, normalize (-dirX, -dirZ)
+  if not found:
+    let norm = hypot(dirX, dirZ)
+    if norm < 0.05:
+      return (-1.0, 0.0)
+    return (-dirX / norm, -dirZ / norm)
+
+  return bestDir
+
 proc stepRedstoneTrigger(view: ActorView, nav: var NavState, input: var ActorInput): bool =
   ## Aim at and press a nearby button or lever to open a blocking iron door or trapdoor.
   if nav.triggerTarget.isNone:
@@ -511,6 +550,11 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
         reqX = view.x + dirX * 8.0 - dirZ * lateral * side
         reqZ = view.z + dirZ * 8.0 + dirX * lateral * side
         if nav.guardDrops and not nav.completePath: reqY = view.y
+        if nav.guardDrops and not nav.completePath and nav.stuckTicks >= 45:
+          let (bx, bz) = pickLedgeBackoffDir(view, dirX, dirZ)
+          reqX = view.x + bx * 8.0
+          reqZ = view.z + bz * 8.0
+          reqY = view.y
     elif nav.escapeGate.isNone and not anyY and (nav.guardDrops or nav.minimumRouteY.isSome) and
         not nav.completePath and nav.stuckTicks >= 15:
       # A truncated explicit-Y guarded walk hit a drop: probe a lateral detour around it.
@@ -521,6 +565,11 @@ proc stepNav*(view: ActorView, nav: var NavState, input: var ActorInput,
       reqX = view.x + dirX * 4.0 - dirZ * 10.0 * side
       reqZ = view.z + dirZ * 4.0 + dirX * 10.0 * side
       reqY = view.y
+      if (nav.guardDrops or nav.minimumRouteY.isSome) and not nav.completePath and nav.stuckTicks >= 45:
+        let (bx, bz) = pickLedgeBackoffDir(view, dirX, dirZ)
+        reqX = view.x + bx * 8.0
+        reqZ = view.z + bz * 8.0
+        reqY = view.y
     let req = %*{
       "x": reqX,
       "z": reqZ,

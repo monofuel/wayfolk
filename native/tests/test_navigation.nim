@@ -541,3 +541,55 @@ block truncatedGuardedWalkFlipsLateralDetourSide:
   doAssert lateral16 * lateral36 < 0.0,
     "lateral detour side must flip between stuckTicks 16 and 36, got " &
     $lateral16 & " and " & $lateral36
+
+block truncatedGuardedWalkProbesSafeLedgeBackoff:
+  # #254: at stuckTicks >= 45, a truncated guarded walk probes a safe-direction
+  # ledge backoff instead of repeatedly freezing and aborting.
+  var task: BotTask
+  let view = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl nearestCompassIdx(1.0, 0.0),
+    safeDirMask: 1'u8 shl nearestCompassIdx(-1.0, 0.0))
+  
+  # (a) anyY guarded walk: requests a path away from the cliff
+  task.startGoto(view, 8.5, -999.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":false,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":67,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath and task.nav.waypoints.len == 1
+  task.nav.stuckTicks = 46
+  task.nav.waitingPath = false
+  task.nav.gateScanTick = view.tick
+  var
+    input = neutralInput(0,0)
+    query: Option[BotQueryReq]
+  task.stepGoto(view,input,query)
+  doAssert query.isSome and query.get().kind == "path"
+  let reqA = parseJson(query.get().payload)
+  let rx = reqA{"x"}.getFloat()
+  let targetY = reqA{"targetY"}.getFloat()
+  doAssert rx < view.x - 4.0, "anyY ledge backoff should request x < view.x - 4.0, got " & $rx
+  doAssert targetY == view.y, "anyY ledge backoff should keep targetY == view.y, got " & $targetY
+  
+  # (b) explicit-Y guarded walk: requests a path away from the cliff in -Z direction
+  task = BotTask()
+  let viewB = ActorView(tick: 20, x: 0.5, y: 71, z: 0.5, onGround: true,
+    cliffDirMask: 1'u8 shl nearestCompassIdx(1.0, 0.0),
+    safeDirMask: 1'u8 shl nearestCompassIdx(0.0, -1.0))
+  task.startGoto(viewB, 8.5, 71.0, 0.5)
+  task.nav.applyPathReply("""{"ok":true,"reached":false,"nodes":[{"x":0.5,"y":71,"z":0.5},{"x":1.5,"y":67,"z":0.5}]}""",20)
+  doAssert not task.nav.completePath and task.nav.waypoints.len == 1
+  task.nav.stuckTicks = 46
+  task.nav.waitingPath = false
+  task.nav.gateScanTick = viewB.tick + 1
+  input = neutralInput(0,0)
+  query = none(BotQueryReq)
+  task.stepGoto(viewB,input,query)
+  doAssert query.isSome and query.get().kind == "path"
+  let reqB = parseJson(query.get().payload)
+  let rz = reqB{"z"}.getFloat()
+  let targetYB = reqB{"targetY"}.getFloat()
+  doAssert rz < viewB.z - 4.0, "explicit-Y ledge backoff should request z < view.z - 4.0, got " & $rz
+  doAssert targetYB == viewB.y, "explicit-Y ledge backoff should keep targetY == view.y, got " & $targetYB
+  
+  # (c) pickLedgeBackoffDir fallback when all directions are cliffs
+  let allCliffs = ActorView(cliffDirMask: 0xFF'u8)
+  let (bx, bz) = pickLedgeBackoffDir(allCliffs, 1.0, 0.0)
+  doAssert bx == -1.0 and bz == 0.0, "fallback should return (-1.0, 0.0), got (" & $bx & ", " & $bz & ")"
