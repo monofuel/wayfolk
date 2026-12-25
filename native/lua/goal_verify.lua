@@ -2612,11 +2612,43 @@ local function dispatchIdleSmelt(args, cfg, botApi, tickNow, stock, saveIdleCfg,
   end
 end
 
+-- #265: cap surplus crafting of stock-sufficient items (planks/torch/stone_bricks/stick).
+-- Returns the cap message when the item's total stock reaches its threshold, else nil.
+local function craftStockCapMsg(item, botApi, stock, planksTotal)
+  local low = tostring(item or ""):lower()
+  stock = stock or {}
+  local function total(name)
+    local c = (botApi and type(botApi.count) == "function") and botApi.count(name) or 0
+    return c + (stock[name] or 0)
+  end
+  if (low == "planks" or low:find("_planks$")) and (planksTotal or 0) >= 64 then
+    return "Plank stock is sufficient (" .. planksTotal .. "). Use existing supplies."
+  end
+  if low == "torch" then
+    local t = total("torch")
+    if t >= 64 then
+      return "Torch stock is sufficient (" .. t .. "). Use existing torches or choose a new settlement project."
+    end
+  elseif low == "stone_bricks" then
+    local b = total("stone_bricks")
+    if b >= 128 then
+      return "Stone brick stock is sufficient (" .. b .. "). Use existing bricks or choose a new settlement project."
+    end
+  elseif low == "stick" then
+    local s = total("stick")
+    if s >= 32 then
+      return "Stick stock is sufficient (" .. s .. "). Smelt charcoal or mine coal for torches, or choose another project."
+    end
+  end
+  return nil
+end
+
 _WF.goalVerify = {
   normalizeGoalIdentity = normalizeGoalIdentity,
   goalMatchesVerifiedOutcome = goalMatchesVerifiedOutcome,
   summarizeChestStock = summarizeChestStock,
   totalLogsAndPlanks = totalLogsAndPlanks,
+  craftStockCapMsg = craftStockCapMsg,
   canFishNow = canFishNow,
   findUnfinishedBuild = findUnfinishedBuild,
   getBaseDefectsState = getBaseDefectsState,

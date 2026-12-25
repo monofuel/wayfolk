@@ -276,6 +276,30 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(cfgT.lastFailure ~= nil and cfgT.lastFailure:find("Open supported cell nearby: (-3,68,-11).", 1, true),
         "torch hint may still point at the feet cell: " .. tostring(cfgT.lastFailure))
     end
+    -- (n) #265: craftStockCapMsg caps surplus stick and preserves planks/torch/stone_bricks caps.
+    do
+      local function mkBot(counts)
+        return { count = function(name) return counts[name] or 0 end }
+      end
+      local stickMsg = _WF.goalVerify.craftStockCapMsg("stick", mkBot({ stick = 40 }), {}, 0)
+      assert(stickMsg ~= nil and stickMsg:find("Stick stock is sufficient (40)", 1, true),
+        "stick >= 32 must be capped: " .. tostring(stickMsg))
+      assert(stickMsg:find("Smelt charcoal or mine coal for torches", 1, true),
+        "stick cap must hint charcoal/coal: " .. tostring(stickMsg))
+      local stickOk = _WF.goalVerify.craftStockCapMsg("stick", mkBot({ stick = 31 }), {}, 0)
+      assert(stickOk == nil, "stick < 32 must not be capped: " .. tostring(stickOk))
+      local torchMsg = _WF.goalVerify.craftStockCapMsg("torch", mkBot({ torch = 70 }), {}, 0)
+      assert(torchMsg ~= nil and torchMsg:find("Torch stock is sufficient (70)", 1, true),
+        "torch >= 64 must be capped: " .. tostring(torchMsg))
+      local brickMsg = _WF.goalVerify.craftStockCapMsg("stone_bricks", mkBot({ stone_bricks = 130 }), {}, 0)
+      assert(brickMsg ~= nil and brickMsg:find("Stone brick stock is sufficient (130)", 1, true),
+        "stone_bricks >= 128 must be capped: " .. tostring(brickMsg))
+      local plankMsg = _WF.goalVerify.craftStockCapMsg("planks", mkBot({}), {}, 64)
+      assert(plankMsg ~= nil and plankMsg:find("Plank stock is sufficient (64)", 1, true),
+        "planks >= 64 must be capped: " .. tostring(plankMsg))
+      local plankLow = _WF.goalVerify.craftStockCapMsg("planks", mkBot({}), {}, 63)
+      assert(plankLow == nil, "planks < 64 must not be capped: " .. tostring(plankLow))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

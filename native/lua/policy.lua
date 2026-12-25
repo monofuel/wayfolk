@@ -351,11 +351,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
       or item:find("_leggings$") or item:find("_boots$")
     local stringTotal = bot.count("string") + (stock.string or 0)
     local _, planksTotal = totalLogsAndPlanks(stock)
-    local torchTotal = bot.count("torch") + (stock.torch or 0)
-    local stoneBricksTotal = bot.count("stone_bricks") + (stock.stone_bricks or 0)
-    local stocked = ((item == "planks" or item:find("_planks$")) and planksTotal >= 64)
-      or (item == "torch" and torchTotal >= 64)
-      or (item == "stone_bricks" and stoneBricksTotal >= 128)
+    local stockCapMsg = _WF.goalVerify.craftStockCapMsg(item, bot, stock, planksTotal)
+    local stocked = stockCapMsg ~= nil
     if item == "planks" and not stocked then
       local bestWood, bestLogCount = nil, 0
       for _, w in ipairs({"oak", "spruce", "birch", "dark_oak", "acacia", "jungle", "cherry", "mangrove"}) do
@@ -365,12 +362,8 @@ local function dispatchIdleChoice(choice, args, tableScan)
       if bestWood then item = bestWood .. "_planks" end
     end
     if stocked or not itemId(item) or blueprintNames[item] then
-      cfg.lastWork = (item == "torch" and torchTotal >= 64)
-          and ("Torch stock is sufficient (" .. torchTotal .. "). Use existing torches or choose a new settlement project.")
-        or (item == "stone_bricks" and stoneBricksTotal >= 128)
-          and ("Stone brick stock is sufficient (" .. stoneBricksTotal .. "). Use existing bricks or choose a new settlement project.")
-        or stocked and ("Plank stock is sufficient (" .. planksTotal .. "). Use existing supplies.")
-        or item == "planks" and "planks is not an item ID. Specify the wood species if needed."
+      cfg.lastWork = stockCapMsg
+        or (item == "planks" and "planks is not an item ID. Specify the wood species if needed.")
         or "craft_item rejected: expected a Minecraft output item ID in name"
       cfg.lastFailure = cfg.lastWork
       cfg.failedUntil.craft_item = tick + 1200
