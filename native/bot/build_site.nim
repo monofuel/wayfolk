@@ -197,15 +197,20 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
   var distinctSpots: seq[BlockPos]
   # Additions can share an edge with masonry. The footprint, roads and door
   # approaches are still checked, and additive construction never clears blocks.
+  var rejOverlap, rejBuildings, rejNature, rejSlope, rejApron = 0
   for tierIdx, (maxSlope, allowFoliage, margin) in plots:
     if foundAny and distinctSpots.len >= 4: break
+    let countDiag = tierIdx == plots.high
     for turn in 0..ord(baseBp.width != baseBp.depth):
       let
         w = if turn == 0: baseBp.width else: baseBp.depth
         d = if turn == 0: baseBp.depth else: baseBp.width
       for (ox,oz) in siteOrigins(ax,az,w,d,searchRadius):
-        if task.buildAdditive and overlapsBuilding((ox, ay, oz), w, d, task.completedPlots): continue
+        if task.buildAdditive and overlapsBuilding((ox, ay, oz), w, d, task.completedPlots):
+          if countDiag: inc rejOverlap
+          continue
         var blocked = false
+        var blockKind = 0
         var minGround = 99999
         var maxGround = -99999
         var clearPenalty = 0
@@ -221,47 +226,64 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
               let alongside = dx in -1 .. w and dz in -1 .. d
               if (not task.buildAdditive or inMargin or alongside) and
                   (b.endsWith("_door") or b.endsWith("_fence_gate")):
-                blocked = true
+                blocked = true; blockKind = 1
                 break
               if not inMargin and not alongside: continue
-              if inMargin and ((isBuildingBlock(b) and (b != "torch" or (inside and task.buildAdditive))) or isCropOrFarmBlock(b) or isTreeTrunk(b)):
-                blocked = true
+              if inMargin and isBuildingBlock(b) and (b != "torch" or (inside and task.buildAdditive)):
+                blocked = true; blockKind = 1
+                break
+              if inMargin and (isCropOrFarmBlock(b) or isTreeTrunk(b)):
+                blocked = true; blockKind = 2
                 break
               if inMargin and isSoftFoliage(b):
                 if not allowFoliage or (inside and task.buildAdditive and not isReplaceable(b) and b notin ["vine", "glow_lichen"]):
-                  blocked = true
+                  blocked = true; blockKind = 2
                   break
                 elif inside:
                   inc clearPenalty
-              if inside and (isHazardFluid(b) or isOpenRoad(blocks, ox + dx, y, oz + dz) or b.endsWith("_slab")):
-                blocked = true
+              if inside and isHazardFluid(b):
+                blocked = true; blockKind = 2
+                break
+              if inside and (isOpenRoad(blocks, ox + dx, y, oz + dz) or b.endsWith("_slab")):
+                blocked = true; blockKind = 1
                 break
               # With a shared edge, a high wall cap isn't ground-level paving.
               if not inside and alongside and (margin > 0 or y <= ay) and
                   (b.endsWith("_slab") or isOpenRoad(blocks, ox + dx, y, oz + dz)):
-                blocked = true
+                blocked = true; blockKind = 1
                 break
-        if blocked: continue
+        if blocked:
+          if countDiag:
+            if blockKind == 2: inc rejNature else: inc rejBuildings
+          continue
 
         for dx in 0 ..< w:
           for dz in 0 ..< d:
             let ground = groundAt(blocks, ox + dx, oz + dz, ay)
             if ground.isNone:
-              blocked = true
+              blocked = true; blockKind = 3
               break
             let gy = ground.get()
             minGround = min(minGround, gy)
             maxGround = max(maxGround, gy)
             if gy > ay:
               clearPenalty += gy - ay
-            if isHazardFluid(blocks.getOrDefault((ox + dx, gy, oz + dz))) or
-                isCropOrFarmBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))) or
-                isPathOrRailBlock(blocks.getOrDefault((ox + dx, gy, oz + dz))):
-              blocked = true
-        if blocked: continue
+            let gb = blocks.getOrDefault((ox + dx, gy, oz + dz))
+            if isHazardFluid(gb) or isCropOrFarmBlock(gb):
+              blocked = true; blockKind = 2
+            elif isPathOrRailBlock(gb):
+              blocked = true; blockKind = 1
+        if blocked:
+          if countDiag:
+            if blockKind == 3: inc rejSlope
+            elif blockKind == 2: inc rejNature
+            else: inc rejBuildings
+          continue
 
         let slope = maxGround - minGround
-        if slope > maxSlope: continue
+        if slope > maxSlope:
+          if countDiag: inc rejSlope
+          continue
         # #97: Wall-aware site selection — reject buildings straddling the base outer hull or
         # placed 0..3 blocks outside it (which creates hostile-mob siege ramps against walls),
         # and prefer clean interior footprints when an exact base hull is known.
@@ -281,6 +303,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
             let dzOut = max(0, max(h.minZ - bz1, bz0 - h.maxZ))
             let outerClearance = max(dxOut, dzOut)
             if outerClearance < 4:
+              if countDiag: inc rejOverlap
               continue
         let originY = maxGround + 1
         # Preflight parity: the build floor itself must not carry rails, paths,
@@ -291,12 +314,16 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
             if isPathOrRailBlock(blocks.getOrDefault((ox + dx, originY, oz + dz))):
               blocked = true
               break
-        if blocked: continue
+        if blocked:
+          if countDiag: inc rejBuildings
+          continue
         let cx = ox.float64 + w.float64 * 0.5
         let cz = oz.float64 + d.float64 * 0.5
         let dPlayer = dist2(ax.float64, az.float64, cx, cz)
         let distPen = if dPlayer < 3.0: (3.0 - dPlayer) * 10.0 else: dPlayer * 1.2
 
+        var originAccepted = false
+        var originApronBad = false
         for facing in 0 .. 3:
           if w != d and facing mod 2 != turn: continue
           if baseBp.name == "fishing_pier" and not blocks.fishingShore((ox,originY,oz),facing): continue
@@ -324,12 +351,15 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
                 apronBad = true
                 break
             if apronBad: break
-          if apronBad: continue
+          if apronBad:
+            originApronBad = true
+            continue
 
           if task.buildAdditive and not rotBp.outdoorFixture():
             let authoredFaces = openAuthoredFaces(rotBp, true)
             if authoredFaces != {} and
                 openAuthoredApproach(blocks, rotBp, (ox, originY, oz), facing, authoredFaces).isNone:
+              originApronBad = true
               continue
 
           let ec = entranceCenter(rotBp, facing)
@@ -381,6 +411,7 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
 
           let score = slope.float64 * 22.0 + clearPenalty.float64 * 2.5 + distPen + roadBonus + faceBonus + hullBonus +
             tierIdx.float64 * 1000.0
+          originAccepted = true
           runners.add (score, (ox, originY, oz), facing)
           var spotDup = false
           for s in distinctSpots:
@@ -394,6 +425,8 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
             bestFacing = facing
             bestRoadConn = conn
             foundAny = true
+        if not originAccepted and originApronBad and countDiag:
+          inc rejApron
 
   if foundAny:
     task.origin = bestOrigin
@@ -429,6 +462,18 @@ proc pickFlatClearSite*(task: var BotTask, view: ActorView, searchRadius = 13,
     task.message = &"I couldn't find a flat, clear spot nearby for the {baseBp.name} around {ax},{ay},{az} without hitting trees, water, buildings, or crops."
     if task.buildAdditive:
       task.message.add &" That design needs a {baseBp.width}x{baseBp.depth} plot. Try a smaller footprint or walk toward an open clearing and survey again."
+    var causes: seq[tuple[cnt: int, label: string]]
+    if rejSlope > 0: causes.add (rejSlope, "uneven terrain/slope")
+    if rejOverlap > 0: causes.add (rejOverlap, "completed build clearance")
+    if rejBuildings > 0: causes.add (rejBuildings, "buildings/roads")
+    if rejNature > 0: causes.add (rejNature, "trees/water/crops")
+    if rejApron > 0: causes.add (rejApron, "blocked doorway approach")
+    if causes.len > 0:
+      causes.sort(proc(a, b: tuple[cnt: int, label: string]): int = cmp(b.cnt, a.cnt))
+      var topParts: seq[string]
+      for i in 0 ..< min(2, causes.len):
+        topParts.add &"{causes[i].label} ({causes[i].cnt})"
+      task.message.add " Top blockers: " & topParts.join(", ") & "."
     return
   task.siteBlocks.clear()
   let facingName = ["north", "east", "south", "west"][task.buildFacing mod 4]

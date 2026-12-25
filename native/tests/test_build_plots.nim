@@ -352,3 +352,31 @@ block relaxedTierBackupBehindTierZeroWinner:
   doAssert not task.finished
   doAssert task.origin == (0, 64, 0)
   doAssert (8, 64, 0) in task.candidates
+
+block pickFlatClearSiteReportsTopBlockers:
+  # #272: auto-plot failure reports the dominant final-tier rejection causes.
+  let view = ActorView(x: 0.5, y: 64, z: 0.5, onGround: true)
+
+  var slopeTask = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite,
+    buildAdditive: true)
+  for x in -6..6:
+    for z in -6..6:
+      let gy = if (x + z) mod 2 == 0: 63 else: 65
+      slopeTask.siteBlocks[(x, gy, z)] = "grass_block"
+  slopeTask.pickFlatClearSite(view, searchRadius = 4)
+  doAssert slopeTask.finished and not slopeTask.ok, slopeTask.message
+  doAssert "Top blockers:" in slopeTask.message and "uneven terrain/slope" in slopeTask.message,
+    slopeTask.message
+
+  var overlapTask = BotTask(kind: tkBuild, buildingKind: "ascii:demo",
+    blueprint: alcoveBlueprint(), origin: (0, 64, 0), buildPhase: bsPickSite,
+    buildAdditive: true,
+    completedPlots: @[BaseHull(minX: -10, minZ: -10, maxX: 10, maxZ: 10)])
+  for x in -6..6:
+    for z in -6..6:
+      overlapTask.siteBlocks[(x, 63, z)] = "grass_block"
+  overlapTask.pickFlatClearSite(view, searchRadius = 4)
+  doAssert overlapTask.finished and not overlapTask.ok, overlapTask.message
+  doAssert "Top blockers:" in overlapTask.message and "completed build clearance" in overlapTask.message,
+    overlapTask.message
