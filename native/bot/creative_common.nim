@@ -1,7 +1,7 @@
 ## Shared surface, inventory, chest, and block-lookup helpers for survival creative skills.
 
 import
-  std/[json, options, strutils, tables],
+  std/[algorithm, json, options, strutils, tables],
   ./types
 
 proc isReplaceableSurface*(b: string): bool =
@@ -37,16 +37,24 @@ proc parseChestsReply*(reply: string, view: ActorView, maxDist = 48.0): seq[Ches
   except CatchableError:
     discard
 
-proc findNearestBlockPos*(reply: string, view: ActorView): Option[BlockPos] =
-  var bestD = 1e9
+proc findSortedBlockPositions*(reply: string, view: ActorView): seq[BlockPos] =
+  ## All block positions from a findBlocks reply, sorted nearest-first by horizontal distance.
   try:
     let doc = parseJson(reply)
     if doc{"rows"} != nil and doc["rows"].kind == JArray:
+      var items: seq[(float64, BlockPos)]
       for b in doc["rows"]:
         let p: BlockPos = (b{"x"}.getInt(), b{"y"}.getInt(), b{"z"}.getInt())
         let d = dist2(view.x, view.z, p.x.float64 + 0.5, p.z.float64 + 0.5)
-        if d < bestD:
-          bestD = d
-          result = some(p)
+        items.add (d, p)
+      items.sort(proc(a, b: (float64, BlockPos)): int =
+        if a[0] < b[0]: -1 elif a[0] > b[0]: 1 else: 0)
+      for it in items:
+        result.add it[1]
   except CatchableError:
     discard
+
+proc findNearestBlockPos*(reply: string, view: ActorView): Option[BlockPos] =
+  let sorted = findSortedBlockPositions(reply, view)
+  if sorted.len > 0:
+    result = some(sorted[0])

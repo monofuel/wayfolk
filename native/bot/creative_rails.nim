@@ -142,10 +142,12 @@ proc handleLayRailsReply*(task: var BotTask, view: ActorView, kind, reply: strin
       task.railPhase = rlWalkCell
 
   of rlFindTable:
-    let best = findNearestBlockPos(reply, view)
-    if best.isSome:
-      task.tablePos = best
-      let tp = best.get()
+    let cands = findSortedBlockPositions(reply, view)
+    if cands.len > 0:
+      task.candidates = cands
+      task.candidateIdx = 0
+      task.tablePos = some(cands[0])
+      let tp = cands[0]
       task.nav = initNav(tp.x.float64 + 0.5, tp.y.float64, tp.z.float64 + 0.5, 3.0)
       task.railPhase = rlWalkTable
     else:
@@ -327,9 +329,16 @@ proc stepLayRails*(task: var BotTask, view: ActorView, input: var ActorInput,
     if d <= 3.8 or stepNav(view, task.nav, input, outQuery):
       task.railPhase = rlCraft
     elif task.nav.failed:
-      task.finished = true
-      task.ok = false
-      task.message = "Couldn't reach crafting table to craft rails."
+      # #262: one unreachable table is not fatal; try the next candidate before giving up.
+      if task.candidateIdx + 1 < task.candidates.len:
+        inc task.candidateIdx
+        let nt = task.candidates[task.candidateIdx]
+        task.tablePos = some(nt)
+        task.nav = initNav(nt.x.float64 + 0.5, nt.y.float64, nt.z.float64 + 0.5, 3.0)
+      else:
+        task.finished = true
+        task.ok = false
+        task.message = "Couldn't reach crafting table to craft rails."
 
   of rlCraft:
     if task.craftQueue.len == 0:

@@ -934,3 +934,31 @@ block authoredEntrancesHeightThreeRoofGuidance:
   except ValueError as e:
     err4 = e.msg
   doAssert "On a 3x3 roofed footprint, leave center dy=1..2 open" in err4, err4
+
+block creativeSkillsFallbackAlternateCraftingTable:
+  # #262: an unreachable nearest crafting table must fall through to the next candidate, not abort.
+  let view = ActorView(tick: 10, x: 40.5, y: 71.0, z: 40.5)
+  var inp: ActorInput
+  var q: Option[BotQueryReq]
+  let noIds = initTable[string, int32]()
+  let reply = """{"rows":[{"x":2,"y":71,"z":2},{"x":30,"y":71,"z":40}]}"""
+
+  var signTask = BotTask(kind: tkPlaceSign, targetPos: (0, 71, 0), signPhase: sgFindTable, deadlineTick: 100000)
+  handlePlaceSignReply(signTask, view, "findBlocks", reply)
+  doAssert signTask.candidates.len == 2 and signTask.tablePos.get() == (30, 71, 40) and signTask.signPhase == sgWalkTable
+  signTask.nav.failed = true
+  stepPlaceSign(signTask, view, inp, q, noIds)
+  doAssert not signTask.finished and signTask.candidateIdx == 1 and signTask.tablePos.get() == (2, 71, 2), signTask.message
+  signTask.nav.failed = true
+  stepPlaceSign(signTask, view, inp, q, noIds)
+  doAssert signTask.finished and not signTask.ok and "Couldn't reach crafting table" in signTask.message, signTask.message
+
+  var railTask = BotTask(kind: tkLayRails, railPhase: rlFindTable, railCells: @[(0, 71, 0)], deadlineTick: 100000)
+  handleLayRailsReply(railTask, view, "findBlocks", reply)
+  doAssert railTask.candidates.len == 2 and railTask.tablePos.get() == (30, 71, 40) and railTask.railPhase == rlWalkTable
+  railTask.nav.failed = true
+  stepLayRails(railTask, view, inp, q, noIds)
+  doAssert not railTask.finished and railTask.candidateIdx == 1 and railTask.tablePos.get() == (2, 71, 2), railTask.message
+  railTask.nav.failed = true
+  stepLayRails(railTask, view, inp, q, noIds)
+  doAssert railTask.finished and not railTask.ok and "Couldn't reach crafting table" in railTask.message, railTask.message
