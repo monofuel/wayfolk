@@ -876,7 +876,10 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
   var cells: Table[tuple[x, y, z: int], string]
   for cell in bp.cells: cells[(cell.dx, cell.dy, cell.dz)] = cell.item
   template clear(x, y, z: int): bool =
-    cells.getOrDefault((x, y, z)) in ["", "torch", "wall_torch"]
+    let item = cells.getOrDefault((x, y, z))
+    item in ["", "torch", "wall_torch", "soul_torch", "soul_wall_torch", "lever"] or
+      item.endsWith("_sign") or item.endsWith("_carpet") or item.endsWith("_pressure_plate") or
+      item.endsWith("_button") or item.endsWith("_banner")
   proc covered(x, z: int): bool =
     for y in 2..<bp.height:
       if cells.getOrDefault((x, y, z)) notin ["", "torch", "wall_torch", "soul_torch",

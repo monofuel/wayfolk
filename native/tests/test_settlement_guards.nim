@@ -274,6 +274,33 @@ block lanternBlocksCenterWalkHeadroom:
   doAssert "blocks 2-block walking headroom" in err, err
   doAssert "layer 4/dy=3" in err, err
 
+block authoredEntrancesAllowsWalkthroughDecor:
+  # #289: non-colliding walk-through decor (signs, carpets, soul torches, etc.)
+  # at the entrance must not block authoredEntrances headroom checks.
+  let signBp = parseAsciiBlueprint("sign_hut", {'O': "oak_planks", 'S': "oak_sign"}.toTable,
+    @["OOO\nOOO\nOOO",
+      ".S.\nO.O\nOOO",
+      "...\nO.O\nOOO",
+      "OOO\nO.O\nOOO",
+      "OOO\nOOO\nOOO"])
+  doAssert signBp.ok, signBp.err
+  let entrances = signBp.bp.authoredEntrances()
+  doAssert entrances.len > 0, "sign at entrance must not block entrances"
+
+  # #240 invariant: a lantern at the entrance still raises ValueError.
+  let lanternBp = parseAsciiBlueprint("lantern_hut", {'O': "oak_planks", 'L': "lantern"}.toTable,
+    @["OOO\nOOO\nOOO",
+      ".L.\nO.O\nOOO",
+      "...\nO.O\nOOO",
+      "OOO\nO.O\nOOO",
+      "OOO\nOOO\nOOO"])
+  doAssert lanternBp.ok, lanternBp.err
+  try:
+    discard lanternBp.bp.authoredEntrances()
+    doAssert false, "lantern at entrance must be rejected"
+  except ValueError:
+    discard
+
 block slabCollisionNamesShiftBounds:
   # #236: a build footprint colliding with a protected road/path/slab/stair/rail/farmland
   # cell must append exact clear-origin shift bounds (matching #226) after the Keep prefix.
