@@ -370,6 +370,27 @@ block additiveBuildQueuesLeavesForClearance:
   plankTask.planClearance({(10, 71, -20): "oak_planks"}.toTable, plankTask.blueprint.cells)
   doAssert plankTask.finished and not plankTask.ok, "oak_planks must still stop the build"
 
+block additiveBuildQueuesLilyPadForClearance:
+  # #296: floating lily_pad in an additive build_design is queued into clearCells
+  # for bsClearMine instead of aborting the build, and counts as entrance clutter.
+  doAssert entranceClutter("lily_pad"), "lily_pad must be entrance clutter"
+  let origin: BlockPos = (10, 70, -20)
+  var padTask = BotTask(kind: tkBuild, buildingKind: "custom", origin: origin,
+    buildAdditive: true,
+    blueprint: Blueprint(width: 2, height: 2, depth: 1, cells: @[
+      BlueprintCell(dx: 0, dy: 1, dz: 0, item: "cobblestone"),
+      BlueprintCell(dx: 1, dy: 1, dz: 0, item: "cobblestone")]))
+  let padExisting = {
+    (10, 71, -20): "lily_pad",
+    (11, 71, -20): "lily_pad"
+  }.toTable
+  padTask.planClearance(padExisting, padTask.blueprint.cells)
+  doAssert not padTask.finished, "lily_pad must not stop an additive build"
+  doAssert padTask.clearCells.len == 2, "both lily_pad cells queued: " & $padTask.clearCells
+  # Deduplicates when planClearance runs again over the same lily pads.
+  padTask.planClearance(padExisting, padTask.blueprint.cells)
+  doAssert padTask.clearCells.len == 2, "duplicate lily_pad cells must not be re-added: " & $padTask.clearCells
+
 block unofferedToolMessageSteersIdleCallers:
   # #237: unoffered tool messages must steer idle callers to game_action and explain
   # build_design cooldown, instead of a bare "not offered".

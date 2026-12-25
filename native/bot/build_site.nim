@@ -28,7 +28,7 @@ proc isHazardFluid*(name: string): bool =
 proc entranceClutter*(name: string): bool =
   ## Clear only soft natural clutter. Entrance work never cuts a solid obstruction.
   name notin ["", "air", "cave_air", "void_air"] and
-    (isReplaceable(name) or name.endsWith("_leaves") or name == "vine")
+    (isReplaceable(name) or name.endsWith("_leaves") or name == "vine" or name == "lily_pad")
 
 proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCells: seq[BlueprintCell]) =
   ## Check the footprint and collect any allowed clearance work before placing blocks.
@@ -38,7 +38,7 @@ proc planClearance*(task: var BotTask, existing: Table[BlockPos, string], planCe
       let occupied = existing.getOrDefault(p)
       let alreadyBuilt = (task.buildPlan.len > 0 or cell.dy == 0) and cell.matchesBuildCell(occupied)
       if not alreadyBuilt and not isReplaceable(occupied) and occupied notin ["vine", "glow_lichen"]:
-        if occupied.endsWith("_leaves"):
+        if occupied.endsWith("_leaves") or occupied == "lily_pad":
           if p notin task.clearCells: task.clearCells.add p
           continue
         let groundHint = if cell.dy == 0 and occupied in ["grass_block", "dirt", "coarse_dirt", "podzol",

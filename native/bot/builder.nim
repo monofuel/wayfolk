@@ -686,7 +686,8 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
       return
     let c = task.clearCells[task.clearIdx]
     let clearHeight =
-      if task.siteBlocks.getOrDefault(c) == "torch" or entranceClutter(task.siteBlocks.getOrDefault(c)): 0.25
+      if task.siteBlocks.getOrDefault(c) == "lily_pad": 0.05
+      elif task.siteBlocks.getOrDefault(c) == "torch" or entranceClutter(task.siteBlocks.getOrDefault(c)): 0.25
       elif c.y <= task.origin.y: 0.95
       elif task.chopTicks >= 5: 0.25
       else: 0.5
