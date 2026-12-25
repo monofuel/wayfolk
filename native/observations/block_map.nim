@@ -119,9 +119,24 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
       result.yMin < bot.y - MaxPerceptionVert or result.yMax > bot.y + MaxPerceptionVert:
     let
       midX = (result.xMin + result.xMax) div 2
+      midY = (result.yMin + result.yMax) div 2
       midZ = (result.zMin + result.zMax) div 2
       flipX = abs(bot.x) >= 24 and bot.x * midX < 0
       flipZ = abs(bot.z) >= 24 and bot.z * midZ < 0
+    # #288: when the requested center is already inside perception range, clamp the
+    # overhanging edges to the nearest in-range box and return it cleanly instead of
+    # rejecting; only sign-flipped or center-outside boxes still raise.
+    if not (flipX or flipZ) and
+        midX in (bot.x - MaxPerceptionHoriz)..(bot.x + MaxPerceptionHoriz) and
+        midZ in (bot.z - MaxPerceptionHoriz)..(bot.z + MaxPerceptionHoriz) and
+        midY in (bot.y - MaxPerceptionVert)..(bot.y + MaxPerceptionVert):
+      result.xMin = max(result.xMin, bot.x - MaxPerceptionHoriz)
+      result.xMax = min(result.xMax, bot.x + MaxPerceptionHoriz)
+      result.yMin = max(result.yMin, bot.y - MaxPerceptionVert)
+      result.yMax = min(result.yMax, bot.y + MaxPerceptionVert)
+      result.zMin = max(result.zMin, bot.z - MaxPerceptionHoriz)
+      result.zMax = min(result.zMax, bot.z + MaxPerceptionHoriz)
+      return
     var signHint = ""
     if flipX or flipZ:
       signHint = "; check +/- sign on X/Z"
@@ -146,7 +161,6 @@ proc resolveBlockMapBounds*(args: BlockMapArguments, bot: BlockPos): BlockMapBou
         signHint = &"; nearest in-range box: X={cx1}..{cx2}, Y={cy1}..{cy2}, Z={cz1}..{cz2}"
       else:
         # #227: completely disjoint box — point the bot toward the target center.
-        let midY = (result.yMin + result.yMax) div 2
         signHint = &"; target box is completely outside perception range — walk_to closer toward ({midX},{midY},{midZ}) first"
     reject(&"Requested X={result.xMin}..{result.xMax}, Y={result.yMin}..{result.yMax}, Z={result.zMin}..{result.zMax} extends past perception range{signHint}")
 

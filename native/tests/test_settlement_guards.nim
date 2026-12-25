@@ -114,17 +114,15 @@ block rememberedMineSignApproach:
   doAssert query.isSome and query.get().kind == "findBlocks"
 
 block nearestInRangeBoxHint:
-  # #213: an out-of-range box without a sign flip suggests the nearest in-range box.
+  # #213/#288: an edge-overhang box whose center is inside perception range is
+  # clamped to the nearest in-range box and returned cleanly (no longer raises).
   let bot: BlockPos = (-33, 65, -358)
-  try:
-    discard resolveBlockMapBounds(BlockMapArguments(
-      x1: some(-59), y1: some(59), z1: some(-362),
-      x2: some(-49), y2: some(65), z2: some(-352)), bot)
-    doAssert false, "out-of-range box must be rejected"
-  except ValueError as error:
-    doAssert "extends past perception range" in error.msg, error.msg
-    doAssert "nearest in-range box: X=-57..-49, Y=59..65, Z=-362..-352" in error.msg, error.msg
-    doAssert "check +/- sign" notin error.msg, error.msg
+  let clamped = resolveBlockMapBounds(BlockMapArguments(
+    x1: some(-59), y1: some(59), z1: some(-362),
+    x2: some(-49), y2: some(65), z2: some(-352)), bot)
+  doAssert clamped.xMin == -57 and clamped.xMax == -49
+  doAssert clamped.yMin == 59 and clamped.yMax == 65
+  doAssert clamped.zMin == -362 and clamped.zMax == -352
   # A completely disjoint box omits the nearest-box hint.
   try:
     discard resolveBlockMapBounds(BlockMapArguments(
@@ -487,3 +485,32 @@ block strayCoordsIgnoredOnNonCoordinateIdleActions:
     """{"action":"walk_to","x":-7,"y":66,"z":-319}""", offered, 0)
   doAssert walked.arguments.x == some(-7) and walked.arguments.y == some(66)
   doAssert walked.arguments.z == some(-319)
+
+block edgeOverhangClampsWhenCenterInRange:
+  # #288: a box whose center is inside perception range but edges overhang is
+  # clamped to the nearest in-range box and returned cleanly (no ValueError).
+  let bot: BlockPos = (-17, 63, -333)
+  let clamped = resolveBlockMapBounds(BlockMapArguments(
+    x1: some(-42), y1: some(61), z1: some(-342),
+    x2: some(-28), y2: some(67), z2: some(-328)), bot)
+  doAssert clamped.xMin == -41 and clamped.xMax == -28
+  doAssert clamped.yMin == 61 and clamped.yMax == 67
+  doAssert clamped.zMin == -342 and clamped.zMax == -328
+  # A sign-flipped box still raises with the sign hint.
+  let flipBot: BlockPos = (30, 65, 10)
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(-40), y1: some(60), z1: some(-4),
+      x2: some(-30), y2: some(70), z2: some(4)), flipBot)
+    doAssert false, "sign-flipped box must be rejected"
+  except ValueError as e:
+    doAssert "check +/- sign on X/Z" in e.msg, e.msg
+  # A box whose center is outside perception range still raises.
+  let farBot: BlockPos = (0, 65, 0)
+  try:
+    discard resolveBlockMapBounds(BlockMapArguments(
+      x1: some(30), y1: some(60), z1: some(-4),
+      x2: some(40), y2: some(70), z2: some(4)), farBot)
+    doAssert false, "center-outside box must be rejected"
+  except ValueError as e:
+    doAssert "completely outside" in e.msg, e.msg
