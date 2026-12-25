@@ -300,6 +300,44 @@ block blueprintLightHintsAndNightHomeLeash:
       local plankLow = _WF.goalVerify.craftStockCapMsg("planks", mkBot({}), {}, 63)
       assert(plankLow == nil, "planks < 64 must not be capped: " .. tostring(plankLow))
     end
+
+    -- (o) #268: unreachable place_block/place_sign retries back off 400 ticks, and over-air sign hints skip unreachable ground.
+    do
+      me.x, me.y, me.z = -32, 64, -338
+      local cfgO = {
+        failedUntil = {},
+        blockedBuildSites = {
+          ["-38,64,-338"] = { x = -38, y = 64, z = -338, untilTick = 2000, reason = "unreachable" }
+        }
+      }
+      local blocksO = { world_name = function(x, y, z)
+        if y == 63 and (x == -38 or x == -37 or x == -36 or x == -35) and z == -338 then return "grass_block" end
+        return "air"
+      end }
+      local botO = {
+        place_block = function() return true, "" end,
+        place_sign = function() return true, "" end,
+        count = function() return 4 end
+      }
+      local okAir = _WF.goalVerify.dispatchIdlePlaceSign(
+        me, { x = -38, y = 65, z = -338, name = "Trailhead" }, blocksO, botO, cfgO, 1000, function() end, function() end)
+      assert(okAir == false, "over-air sign must be rejected")
+      assert(not tostring(cfgO.lastFailure):find("try (-38,64,-338)", 1, true),
+        "must not hint unreachable ground: " .. tostring(cfgO.lastFailure))
+      assert(tostring(cfgO.lastFailure):find("Open supported cell nearby: (-35,64,-338).", 1, true),
+        "must fall back to reachable cell outside blocked neighborhood: " .. tostring(cfgO.lastFailure))
+
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "torch", x = -37, y = 64, z = -338 }, cfgO, me, blocksO, botO, 1000, function() end, function() end)
+      assert((cfgO.failedUntil.place_block or 0) >= 1400,
+        "unreachable place_block must back off 400 ticks: " .. tostring(cfgO.failedUntil.place_block))
+
+      local okSign = _WF.goalVerify.dispatchIdlePlaceSign(
+        me, { x = -37, y = 64, z = -338, name = "Trailhead" }, blocksO, botO, cfgO, 1000, function() end, function() end)
+      assert(okSign == false, "adjacent unreachable place_sign must be rejected")
+      assert((cfgO.failedUntil.place_sign or 0) >= 1400,
+        "unreachable place_sign must back off 400 ticks: " .. tostring(cfgO.failedUntil.place_sign))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

@@ -1731,7 +1731,7 @@ local function canOfferPlaceSign(opts)
   return false
 end
 
-local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
+local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi, cfg, tickNow)
   args = args or {}
   if type(botApi) ~= "table" or type(botApi.place_sign) ~= "function" then
     return false, "rejected: place_sign API is unavailable right now."
@@ -1746,7 +1746,8 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
         {3,0,0}, {-3,0,0}, {0,0,3}, {0,0,-3} }) do
       local nx, ny, nz = cx + d[1], cy + d[2], cz + d[3]
       if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
-          and isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz)) then
+          and isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz))
+          and not (cfg and blockedUnreachableTarget(cfg, nx, ny, nz, tickNow)) then
         return string.format(" Open supported cell nearby: (%d,%d,%d).", nx, ny, nz)
       end
     end
@@ -1805,8 +1806,12 @@ local function validateIdlePlaceSign(meX, meY, meZ, args, blocksApi, botApi)
             local ga = blocksApi.world_name(sx, sy - dy + 1, sz)
             -- #231: dry open cells (grass, snow, ...) count as standable ground.
             if isDryOpenCell(ga) then
-              groundHint = string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).",
-                gb, sx, sy - dy, sz, sx, sy - dy + 1, sz)
+              if not (cfg and blockedUnreachableTarget(cfg, sx, sy - dy + 1, sz, tickNow)) then
+                groundHint = string.format(" Solid ground below is %s at (%d,%d,%d); try (%d,%d,%d).",
+                  gb, sx, sy - dy, sz, sx, sy - dy + 1, sz)
+              else
+                groundHint = findNearbySignCell(sx, sy - dy + 1, sz)
+              end
               break
             end
           end
@@ -1853,7 +1858,7 @@ local pruneOccupiedPlaceCells
 -- #211: place_sign idle dispatch that also refuses recently unreachable targets.
 local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, saveIdleCfg, logFn)
   local okS, a, b, c, d, e, f, g =
-    validateIdlePlaceSign(me.x, me.y, me.z, args, blocksApi, botApi)
+    validateIdlePlaceSign(me.x, me.y, me.z, args, blocksApi, botApi, cfg, tickNow)
   if not okS then
     -- #213: repeated occupied place_sign cells back off place_sign and record the cell.
     if a and tostring(a):find("is occupied by", 1, true) and args and args.x and args.y and args.z then
@@ -1876,6 +1881,8 @@ local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, 
   end
   local blk = blockedUnreachableTarget(cfg, a, b, c, tickNow)
   if blk then
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 400)
     cfg.lastFailure = blk
     saveIdleCfg(cfg)
     logFn("idle: " .. blk)
@@ -1974,6 +1981,8 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       local ctx_, cty, ctz = math.floor(args.x), math.floor(args.y), math.floor(args.z)
       local preBlk = blockedUnreachableTarget(cfg, ctx_, cty, ctz, tickNow)
       if preBlk then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
         cfg.lastFailure = preBlk; saveIdleCfg(cfg); logFn("idle: " .. preBlk); return true, false
       end
       local obsPre = blocksApi and type(blocksApi.world_name) == "function" and blocksApi.world_name(ctx_, cty, ctz) or nil
@@ -1999,6 +2008,8 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     local blk = blockedUnreachableTarget(cfg, px, py, pz, tickNow)
     if blk then
+      cfg.failedUntil = cfg.failedUntil or {}
+      cfg.failedUntil.place_block = math.max(cfg.failedUntil.place_block or 0, (tickNow or 0) + 400)
       cfg.lastFailure = blk
       saveIdleCfg(cfg)
       logFn("idle: " .. blk)
