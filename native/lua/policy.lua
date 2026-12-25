@@ -2258,6 +2258,7 @@ function on_task_done(kind, ok, message)
       failed[building] = failed[building] or {}
       failed[building][site] = reason
       memory.set("rejected_sites", failed)
+      if reason == "no safe footprint" then _WF.goalVerify.recordNoFlatSpotFailure(cfg, building, tick, saveIdleCfg) end
     end
     if ubKind and msg:find("Couldn't reach", 1, true) then
       local originSite = string.format("%s,%s,%s", ux, uy, uz)

@@ -1908,6 +1908,26 @@ local function replaceFarWalkHintAtNight(msg, me, tx, ty, tz, cfg, tickNow, dusk
   return prefix .. " " .. dawn
 end
 
+-- #294: repeated ascii no-flat-spot build_design failures back off build_design itself.
+local function recordNoFlatSpotFailure(cfg, building, tickNow, saveIdleCfg)
+  if type(cfg) ~= "table" then return false end
+  if not tostring(building):find("^ascii:") then return false end
+  local nf = cfg.noFlatSpotFails
+  if nf and (tickNow or 0) - (nf.lastTick or 0) <= 2400 then
+    nf.count = (nf.count or 0) + 1
+  else
+    nf = { count = 1, lastTick = tickNow or 0 }
+    cfg.noFlatSpotFails = nf
+  end
+  nf.lastTick = tickNow or 0
+  if nf.count >= 2 then
+    cfg.failedUntil = cfg.failedUntil or {}
+    cfg.failedUntil.build_design = math.max(cfg.failedUntil.build_design or 0, (tickNow or 0) + 600)
+  end
+  if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
+  return nf.count >= 2
+end
+
 -- #211: place_sign idle dispatch that also refuses recently unreachable targets.
 local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, saveIdleCfg, logFn, isDuskOrNight)
   local okS, a, b, c, d, e, f, g =
@@ -1929,8 +1949,9 @@ local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, 
         block = tostring(a):match("is occupied by ([%w_]+)") or "block"
       }
     end
-    -- #292: repeated far-range place_sign rejections back off place_sign itself.
-    if a and tostring(a):find("is more than 16 blocks away", 1, true) then
+    -- #292/#294: repeated far-range or placeholder place_sign rejections back off place_sign itself.
+    if a and (tostring(a):find("is more than 16 blocks away", 1, true)
+        or tostring(a):find("cannot be a placeholder", 1, true)) then
       local ff = cfg.farSignFails
       if ff and (tickNow or 0) - (ff.lastTick or 0) <= 2400 then
         ff.count = (ff.count or 0) + 1
@@ -2853,6 +2874,7 @@ _WF.goalVerify = {
   recordUnreachablePlaceFailure = recordUnreachablePlaceFailure,
   applyMineResourceFailureBackoff = applyMineResourceFailureBackoff,
   dispatchIdlePlaceSign = dispatchIdlePlaceSign,
+  recordNoFlatSpotFailure = recordNoFlatSpotFailure,
   pruneIdleMemory = pruneIdleMemory,
   prunePreRestartLockouts = prunePreRestartLockouts,
   pruneRejectedSites = pruneRejectedSites,

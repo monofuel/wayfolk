@@ -899,6 +899,52 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(h3 == true and s3 == true and #callsAC == 2 and callsAC[2].x == -27,
         "2-block shift must be allowed directly")
     end
+
+    -- (ad) #294: repeated placeholder place_sign and ascii no-flat-spot build_design
+    -- retries back off; non-ascii buildings never trigger the no-flat-spot backoff.
+    do
+      -- Placeholder place_sign: 2nd rejection within the window backs off place_sign.
+      local meAD = { x = 0, y = 71, z = 0 }
+      local blocksAD = { world_name = function() return nil end }
+      local botAD = { place_sign = function() return true end }
+      local cfgAD = { failedUntil = {} }
+      local ok1 = _WF.goalVerify.dispatchIdlePlaceSign(
+        meAD, { x = 2, y = 71, z = 0, name = "spruce_sign" }, blocksAD, botAD, cfgAD, 1000,
+        function() end, function() end, false)
+      assert(ok1 == false, "1st placeholder place_sign must be rejected")
+      assert((cfgAD.failedUntil.place_sign or 0) == 0,
+        "1st placeholder place_sign must not back off yet")
+      local ok2 = _WF.goalVerify.dispatchIdlePlaceSign(
+        meAD, { x = 2, y = 71, z = 0, name = "spruce_sign" }, blocksAD, botAD, cfgAD, 1100,
+        function() end, function() end, false)
+      assert(ok2 == false, "2nd placeholder place_sign must be rejected")
+      assert((cfgAD.failedUntil.place_sign or 0) == 1700,
+        "2nd placeholder place_sign must back off place_sign by 600 ticks, got: "
+          .. tostring(cfgAD.failedUntil.place_sign))
+
+      -- ascii no-flat-spot build_design: 2nd failure within the window backs off build_design.
+      local cfgNF = { failedUntil = {} }
+      local savedNF = 0
+      local saveNF = function() savedNF = savedNF + 1 end
+      _WF.goalVerify.recordNoFlatSpotFailure(cfgNF, "ascii:stone_courtyard_well", 1000, saveNF)
+      assert((cfgNF.failedUntil.build_design or 0) == 0,
+        "1st no-flat-spot failure must not back off build_design yet")
+      _WF.goalVerify.recordNoFlatSpotFailure(cfgNF, "ascii:stone_courtyard_well", 1100, saveNF)
+      assert((cfgNF.failedUntil.build_design or 0) == 1700,
+        "2nd no-flat-spot failure must back off build_design by 600 ticks, got: "
+          .. tostring(cfgNF.failedUntil.build_design))
+      assert(savedNF == 2, "both 1st and 2nd no-flat-spot failures must persist idle cfg")
+
+      -- Non-ascii buildings never trigger the no-flat-spot backoff.
+      local cfgPlain = { failedUntil = {} }
+      for t = 1000, 1200, 100 do
+        _WF.goalVerify.recordNoFlatSpotFailure(cfgPlain, "stone_courtyard_well", t, nil)
+      end
+      assert((cfgPlain.failedUntil.build_design or 0) == 0,
+        "non-ascii buildings must never back off build_design")
+      assert(cfgPlain.noFlatSpotFails == nil,
+        "non-ascii buildings must not track noFlatSpotFails")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
