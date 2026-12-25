@@ -899,6 +899,40 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
       if (ax, 0, az) in cells and (clear(ax, 1, az) or feet.endsWith("_door")) and clear(ax, 2, az) and
           clear(ax - dx, 1, az - dz) and clear(ax - dx, 2, az - dz): result.incl facing
   if result.len == 0:
+    proc closestDoorwayFix(): string =
+      var bestIssues: seq[string] = @[]
+      var bestKey = (high(int), high(int), high(int))
+      for facing in 0..3:
+        let (x, z) = bp.entranceCenter(facing)
+        let (dx, dz) = entranceDir(facing)
+        let edgeLen = if facing mod 2 == 0: bp.width else: bp.depth
+        let half = max(1, (edgeLen - 1) div 2)
+        for side in -half..half:
+          let ax = x - dz * side
+          let az = z + dx * side
+          let ix = ax - dx
+          let iz = az - dz
+          if ax notin 0..<bp.width or az notin 0..<bp.depth: continue
+          if ix notin 0..<bp.width or iz notin 0..<bp.depth: continue
+          var issues: seq[string] = @[]
+          if (ax, 0, az) notin cells:
+            issues.add("missing floor at layer 1 row " & $(az + 1) & " col " & $(ax + 1))
+          let e1 = cells.getOrDefault((ax, 1, az))
+          if not (clear(ax, 1, az) or e1.endsWith("_door")):
+            issues.add("layer 2 row " & $(az + 1) & " col " & $(ax + 1) & " (" & e1 & ")")
+          if not clear(ax, 2, az):
+            issues.add("layer 3 row " & $(az + 1) & " col " & $(ax + 1) & " (" & cells.getOrDefault((ax, 2, az)) & ")")
+          if not clear(ix, 1, iz):
+            issues.add("layer 2 row " & $(iz + 1) & " col " & $(ix + 1) & " (" & cells.getOrDefault((ix, 1, iz)) & ")")
+          if not clear(ix, 2, iz):
+            issues.add("layer 3 row " & $(iz + 1) & " col " & $(ix + 1) & " (" & cells.getOrDefault((ix, 2, iz)) & ")")
+          let key = (issues.len, abs(side), facing)
+          if issues.len > 0 and key < bestKey:
+            bestKey = key
+            bestIssues = issues
+      if bestIssues.len > 0:
+        return " Closest doorway fix (1-based): clear/fix " & bestIssues.join(", ") & "."
+      ""
     let c1 = cells.getOrDefault((cx, 1, cz))
     let c2 = cells.getOrDefault((cx, 2, cz))
     var reason = ""
@@ -918,13 +952,13 @@ proc authoredEntrances*(bp: Blueprint): set[0..3] =
       elif bp.width <= 3 or bp.depth <= 3:
         reason &= "On a narrow " & $bp.width & "x" & $bp.depth & " roofed footprint, leave at least one edge column and its inner cell clear at dy=1..2."
       else:
-        reason &= "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
+        reason &= "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside." & closestDoorwayFix()
     else:
       if bp.height <= 3:
         # #228: defensive mirror of the blocked-center height-3 guidance.
         reason = "A roofed design needs at least 4 layers (floor at layer 1/dy=0, 2 blocks of open headroom at layers 2-3/dy=1..2, roof at layer 4+/dy=3+); raise the roof to layer 4+ or omit the roof."
       else:
-        reason = "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside."
+        reason = "At least one edge needs floor at dy=0 and clear air (or a door at dy=1) at dy=1..2 on both the edge and one block inside." & closestDoorwayFix()
     raise newException(ValueError,
       "Leave two full blocks of headroom at the entrance and through to the floor under the roof. " &
       "Design is " & $bp.width & "x" & $bp.depth & " footprint, " & $bp.height & " tall; " & reason)

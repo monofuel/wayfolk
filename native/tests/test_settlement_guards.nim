@@ -365,3 +365,35 @@ block buildDesignRecoversFencedTrailingCommaAndDoubleEncodedJson:
     doAssert false, "Expected ValueError for malformed JSON"
   except ValueError:
     discard
+
+block authoredEntrancesNamesClosestDoorwayFix:
+  # #267: headroom rejections on 5x5+ roofed blueprints name the closest 1-based doorway fix.
+  let fenced = parseAsciiBlueprint("fenced_gazebo",
+    {'O': "oak_planks", 'F': "oak_fence"}.toTable,
+    @["OOOOO\nOOOOO\nOOOOO\nOOOOO\nOOOOO",
+      "FFFFF\nF...F\nF...F\nF...F\nFFFFF",
+      ".....\n.....\n.....\n.....\n.....",
+      "OOOOO\nOOOOO\nOOOOO\nOOOOO\nOOOOO"])
+  doAssert fenced.ok, fenced.err
+  var err1 = ""
+  try:
+    discard fenced.bp.authoredEntrances()
+    doAssert false, "fenced gazebo must be rejected"
+  except ValueError as e:
+    err1 = e.msg
+  doAssert "Closest doorway fix (1-based): clear/fix layer 2 row 1 col 3 (oak_fence)." in err1, err1
+
+  let noEdgeFloor = parseAsciiBlueprint("pedestal_gazebo",
+    {'O': "oak_planks"}.toTable,
+    @[".....\n.OOO.\n.OOO.\n.OOO.\n.....",
+      ".....\n.....\n..O..\n.....\n.....",
+      ".....\n.....\n.....\n.....\n.....",
+      "OOOOO\nOOOOO\nOOOOO\nOOOOO\nOOOOO"])
+  doAssert noEdgeFloor.ok, noEdgeFloor.err
+  var err2 = ""
+  try:
+    discard noEdgeFloor.bp.authoredEntrances()
+    doAssert false, "gazebo without edge floor must be rejected"
+  except ValueError as e:
+    err2 = e.msg
+  doAssert "Closest doorway fix (1-based): clear/fix missing floor at layer 1 row 1 col 3." in err2, err2
