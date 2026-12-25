@@ -697,6 +697,45 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(not msgX3:find("Wait for dawn", 1, true),
         "daytime place_sign must not add the dawn guard: " .. msgX3)
     end
+
+    -- (y) #284: canOfferPlaceSign requires 6 plank-equivalents (planks + logs*4 >= 6),
+    -- and recordUnreachablePlaceFailure backs off place_sign on all sign-craft failures.
+    do
+      local botApiY = { place_sign = function() return true, "" end }
+
+      -- 2 planks alone: 2 < 6 -> false (old code offered with >= 2).
+      assert(_WF.goalVerify.canOfferPlaceSign({ botApi = botApiY, planks = 2 }) == false,
+        "2 planks must not offer place_sign")
+      -- 1 log alone: 4 < 6 -> false.
+      assert(_WF.goalVerify.canOfferPlaceSign({ botApi = botApiY, logs = 1 }) == false,
+        "1 log must not offer place_sign")
+      -- 6 planks: 6 >= 6 -> true.
+      assert(_WF.goalVerify.canOfferPlaceSign({ botApi = botApiY, planks = 6 }) == true,
+        "6 planks must offer place_sign")
+      -- 2 logs: 8 >= 6 -> true.
+      assert(_WF.goalVerify.canOfferPlaceSign({ botApi = botApiY, logs = 2 }) == true,
+        "2 logs must offer place_sign")
+      -- carried oak_sign with no planks/logs -> true via inventory scan.
+      assert(_WF.goalVerify.canOfferPlaceSign({
+        botApi = botApiY, inventory = { { item = "oak_sign", count = 1 } } }) == true,
+        "carried oak_sign must offer place_sign")
+
+      -- recordUnreachablePlaceFailure: bare craft failure backs off place_sign 600 ticks.
+      local cfgY1 = { home = { x = 0, y = 64, z = 0 }, failedUntil = {} }
+      local okY1 = _WF.goalVerify.recordUnreachablePlaceFailure(cfgY1, "tkPlaceSign",
+        "Couldn't craft a plaque sign.", 1000, nil)
+      assert(okY1 == true, "bare plaque-sign craft failure must be handled")
+      assert((cfgY1.failedUntil.place_sign or 0) >= 1600,
+        "craft failure must back off place_sign by 600 ticks")
+
+      -- recordUnreachablePlaceFailure: unreachable crafting table backs off place_sign 600 ticks.
+      local cfgY2 = { home = { x = 0, y = 64, z = 0 }, failedUntil = {} }
+      local okY2 = _WF.goalVerify.recordUnreachablePlaceFailure(cfgY2, "tkPlaceSign",
+        "Couldn't reach crafting table to craft a plaque sign.", 1000, nil)
+      assert(okY2 == true, "unreachable crafting table must be handled")
+      assert((cfgY2.failedUntil.place_sign or 0) >= 1600,
+        "unreachable crafting table must back off place_sign by 600 ticks")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

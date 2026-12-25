@@ -568,8 +568,10 @@ local function recordUnreachablePlaceFailure(cfg, kind, message, tickNow, saveId
     cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 400)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
     return true
-  elseif kind == "tkPlaceSign" and msg:find("not enough planks or logs", 1, true) then
-    -- #221: sign plaque supply shortage backs off place_sign without blocking the site.
+  elseif kind == "tkPlaceSign" and (msg:find("not enough planks or logs", 1, true)
+      or msg:find("Couldn't craft a plaque sign", 1, true)
+      or msg:find("Couldn't reach crafting table", 1, true)) then
+    -- #221/#284: sign plaque supply or craft failures back off place_sign without blocking the site.
     cfg.failedUntil = cfg.failedUntil or {}
     cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 600)
     if type(saveIdleCfg) == "function" then saveIdleCfg(cfg) end
@@ -1744,7 +1746,7 @@ local function canOfferPlaceSign(opts)
   opts = opts or {}
   if type(opts.botApi) ~= "table" or type(opts.botApi.place_sign) ~= "function" then return false end
   if opts.isNight and not opts.safeAtLitBase then return false end
-  if ((opts.planks or 0) + (opts.logs or 0)) >= 2 then return true end
+  if ((opts.planks or 0) + (opts.logs or 0) * 4) >= 6 then return true end
   local inv = opts.inventory
   if type(inv) == "table" then
     for _, slot in ipairs(inv) do
