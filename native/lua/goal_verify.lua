@@ -2215,7 +2215,19 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       local dx, dz = checkX - cfg.home.x, checkZ - cfg.home.z
       if dx * dx + dz * dz > 22 * 22 then
         local hx, hy, hz = math.floor(cfg.home.x), math.floor(cfg.home.y or 64), math.floor(cfg.home.z)
-        cfg.lastFailure = string.format("Wait for dawn before building farther than 22 blocks from home (%d,%d,%d) (stay within X=%d..%d, Z=%d..%d or rest).", hx, hy, hz, hx - 15, hx + 15, hz - 15, hz + 15)
+        local base = string.format("Wait for dawn before building farther than 22 blocks from home (%d,%d,%d) (stay within X=%d..%d, Z=%d..%d or rest).", hx, hy, hz, hx - 15, hx + 15, hz - 15, hz + 15)
+        -- #274: append sign-flip hint for explicit coordinates, or walk-home hint + backoff for auto-plot.
+        if useExplicit then
+          local signHint = coordSignHint(hx, hy, hz, math.floor(args.x), math.floor(args.y or hy), math.floor(args.z), 64):match(" Check %+/%- sign.*") or ""
+          cfg.lastFailure = base .. signHint
+        else
+          local mx, my, mz = math.floor(me.x or hx), math.floor(me.y or hy), math.floor(me.z or hz)
+          local wx = math.max(mx - 48, math.min(mx + 48, hx))
+          local wy = math.max(my - 12, math.min(my + 12, hy))
+          local wz = math.max(mz - 48, math.min(mz + 48, hz))
+          cfg.lastFailure = base .. string.format(" Walk home first: walk_to (%d,%d,%d).", wx, wy, wz)
+          cfg.failedUntil.build_design = math.max(cfg.failedUntil.build_design or 0, (tickNow or 0) + 400)
+        end
         saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
       end
     end
@@ -2439,8 +2451,11 @@ local function nightWalkGuard(meX, meZ, tx, ty, tz, cfg, tickNow, duskOrNight)
     -- inscribed safe square (15^2+15^2 <= 22^2) so every coordinate inside it is guaranteed to pass.
     local hx, hy, hz = math.floor(cfg.home.x), math.floor(cfg.home.y or 64), math.floor(cfg.home.z)
     local dist = math.ceil(math.sqrt(tdx * tdx + tdz * tdz))
-    return string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d) (target (%d,%d,%d) is %d blocks away; stay within X=%d..%d, Z=%d..%d or rest).",
+    local base = string.format("Wait for dawn before walking farther than 22 blocks from home (%d,%d,%d) (target (%d,%d,%d) is %d blocks away; stay within X=%d..%d, Z=%d..%d or rest).",
       hx, hy, hz, math.floor(tx), math.floor(ty or hy), math.floor(tz), dist, hx - 15, hx + 15, hz - 15, hz + 15)
+    -- #274: append sign-flip hint when the target looks like a mirrored coordinate.
+    local signHint = coordSignHint(hx, hy, hz, math.floor(tx), math.floor(ty or hy), math.floor(tz), 64):match(" Check %+/%- sign.*") or ""
+    return base .. signHint
   end
   return nil
 end

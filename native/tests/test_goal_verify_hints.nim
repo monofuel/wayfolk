@@ -437,6 +437,43 @@ block blueprintLightHintsAndNightHomeLeash:
       assert((cfgR2.failedUntil.place_block or 0) >= 1400,
         "repeated observed occupied cell must back off 400 ticks: " .. tostring(cfgR2.failedUntil.place_block))
     end
+
+    -- (s) #274: night leash sign-flip hints and walk-home backoff.
+    do
+      local cfgS = { home = { x = -30, y = 64, z = -340 }, failedUntil = {} }
+      -- Sign-flipped walk_to: target Z is mirrored, should hint sign flip.
+      local hintS1 = _WF.goalVerify.nightWalkGuard(-30, -340, -25, 72, 308, cfgS, 1000, true)
+      assert(hintS1 ~= nil and hintS1:find("Check +/- sign", 1, true),
+        "sign-flipped walk_to must hint sign flip: " .. tostring(hintS1))
+
+      -- Normal walk_to within range: should not hint sign flip.
+      local hintS2 = _WF.goalVerify.nightWalkGuard(-30, -340, -25, 72, -335, cfgS, 1000, true)
+      assert(hintS2 == nil or not hintS2:find("Check +/- sign", 1, true),
+        "normal walk_to must not hint sign flip: " .. tostring(hintS2))
+
+      -- Auto-plot night build_design far from home: should hint walk-home and set backoff.
+      local meS = { x = -30, y = 64, z = -300, canSleepNow = true, nonOverworld = false }
+      local cfgS2 = { home = { x = -30, y = 64, z = -340 }, failedUntil = {}, blockedBuildSites = {} }
+      local botApiS = { build_ascii = function() error("build_ascii should not be called") end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design",
+        { name = "bench", design = { palette = { P = "oak_planks" }, layers = { "P" } } },
+        cfgS2, meS, nil, botApiS, 1000, function() end, function() end)
+      assert(cfgS2.lastFailure ~= nil and cfgS2.lastFailure:find("Walk home first: walk_to", 1, true),
+        "auto-plot night build_design must hint walk-home: " .. tostring(cfgS2.lastFailure))
+      assert((cfgS2.failedUntil.build_design or 0) >= 1400,
+        "auto-plot night build_design must back off 400 ticks: " .. tostring(cfgS2.failedUntil.build_design))
+
+      -- Explicit sign-flipped night build_design: should hint sign flip.
+      local cfgS3 = { home = { x = -30, y = 64, z = -340 }, failedUntil = {}, blockedBuildSites = {} }
+      local meS2 = { x = -30, y = 64, z = -300, canSleepNow = true, nonOverworld = false }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design",
+        { name = "bench", design = { palette = { P = "oak_planks" }, layers = { "P" } }, x = -25, y = 72, z = 308 },
+        cfgS3, meS2, nil, botApiS, 1000, function() end, function() end)
+      assert(cfgS3.lastFailure ~= nil and cfgS3.lastFailure:find("Check +/- sign", 1, true),
+        "explicit sign-flipped night build_design must hint sign flip: " .. tostring(cfgS3.lastFailure))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr
