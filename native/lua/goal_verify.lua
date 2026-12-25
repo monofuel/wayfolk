@@ -1106,6 +1106,7 @@ local function normalizeBuildDesign(raw)
   local design = raw
   if type(design) == "string" then
     local trimmed = design:match("^%s*(.-)%s*$") or ""
+    trimmed = trimmed:gsub("^```[%w_-]*%s*\n?", ""):gsub("\n?```%s*$", ""):match("^%s*(.-)%s*$") or ""
     if trimmed == "" then
       return nil, "rejected: build_design design JSON string was empty; pass design { palette, layers }."
     end
@@ -1219,6 +1220,14 @@ local function normalizeBuildDesign(raw)
             if not okSup then
               local belowLbl = belowItem ~= "" and belowItem or "air"
               local aboveLbl = aboveItem ~= "" and aboveItem or "air"
+              local sideWall
+              for _, nb in ipairs({ cellItem(ly, rz, cx - 1), cellItem(ly, rz, cx + 1),
+                  cellItem(ly, rz - 1, cx), cellItem(ly, rz + 1, cx) }) do
+                if isTorchWallSupport(nb) then
+                  sideWall = nb
+                  break
+                end
+              end
               local errText
               if ly == #grid then
                 errText = string.format(
@@ -1228,6 +1237,9 @@ local function normalizeBuildDesign(raw)
                 errText = string.format(
                   "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d. (or replace it with '.' if unneeded).",
                   item, ly, rz, cx, ly - 1, belowLbl, ly + 1, aboveLbl, ly - 1, rz, cx, ly + 1, rz, cx)
+              end
+              if sideWall then
+                errText = errText .. " Lanterns cannot attach to side walls — use torch next to " .. sideWall .. " instead."
               end
               -- #223: keep the first violation as the main error; list later ones compactly.
               if not firstLightErr then

@@ -945,6 +945,25 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(errAK2:find("Open supported cell nearby: (-29,65,-344).", 1, true),
       "protected-block hint must suggest the plank-backed cell: " .. tostring(errAK2))
     end
+
+    do
+    -- (al) #252: side-wall floating lanterns hint a torch swap; markdown-fenced JSON parses.
+    local dAL1, errAL1 = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { p = "spruce_planks", l = "lantern" }, layers = { "pp", "p.", "pl" } })
+    assert(dAL1 == nil, "side-wall lantern must be rejected")
+    assert(errAL1:find("Lanterns cannot attach to side walls — use torch next to spruce_planks instead.", 1, true),
+      "side-wall hint must name the wall block: " .. tostring(errAL1))
+
+    local dAL2, errAL2 = _WF.goalVerify.normalizeBuildDesign(
+      { palette = { p = "spruce_planks", l = "lantern" }, layers = { "pp", "..", ".l" } })
+    assert(dAL2 == nil, "floating lantern with no side wall must still be rejected")
+    assert(not errAL2:find("side walls", 1, true),
+      "no side-wall hint when no wall neighbor exists: " .. tostring(errAL2))
+
+    local dAL3 = _WF.goalVerify.normalizeBuildDesign("```json\n{\"palette\":{\"p\":\"oak_planks\"},\"layers\":[\"p\"]}\n```")
+    assert(type(dAL3) == "table" and dAL3.palette.p == "oak_planks" and dAL3.layers[1] == "p",
+      "markdown-fenced JSON design must parse")
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr
