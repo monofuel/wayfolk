@@ -89,6 +89,38 @@ proc renameHook(value: var ActionInput, key: var string) =
   if key notin ["action", "items", "name", "destination", "project", "building", "code", "count", "x", "y", "z", "structure", "design"]:
     raise newException(ValueError, "unknown action argument: " & key & " (valid fields: action, name, count, x, y, z, items, destination, project, building, structure, design)")
 
+proc cleanJsonObjectText(raw: string): string =
+  ## Strip outer markdown fences and trailing commas outside string literals.
+  var s = raw.strip()
+  if s.startsWith("```"):
+    let nl = s.find('\n')
+    s = if nl >= 0: s[nl + 1 .. ^1] else: s[3 .. ^1]
+    if s.strip().endsWith("```"):
+      s = s.strip()
+      s = s[0 ..< s.len - 3]
+    s = s.strip()
+  result = newStringOfCap(s.len)
+  var inStr = false
+  var esc = false
+  for i in 0 ..< s.len:
+    let ch = s[i]
+    if inStr:
+      result.add ch
+      if esc: esc = false
+      elif ch == '\\': esc = true
+      elif ch == '"': inStr = false
+    else:
+      if ch == '"':
+        inStr = true
+        result.add ch
+      elif ch == ',':
+        var j = i + 1
+        while j < s.len and s[j] in {' ', '\t', '\r', '\n'}: inc j
+        if j < s.len and s[j] in {'}', ']'}: continue
+        result.add ch
+      else:
+        result.add ch
+
 proc normalizeBuildDesignJson*(encoded: string): string =
   ## Normalize LLM build_design arguments before strict Jsony decoding:
   ## - parses stringified JSON `design` objects (common on local Qwen4),
@@ -98,7 +130,10 @@ proc normalizeBuildDesignJson*(encoded: string): string =
   try:
     doc = parseJson(encoded)
   except CatchableError:
-    return encoded
+    try:
+      doc = parseJson(cleanJsonObjectText(encoded))
+    except CatchableError:
+      return encoded
   if doc == nil or doc.kind != JObject:
     return encoded
   # #214: fold common LLM argument aliases into the canonical fields.
@@ -125,11 +160,15 @@ proc normalizeBuildDesignJson*(encoded: string): string =
     return encoded
   var design = doc["design"]
   if design.kind == JString:
-    let raw = design.getStr().strip()
+    let raw = cleanJsonObjectText(design.getStr())
     if raw.len == 0:
       raise newException(ValueError, "design JSON string is empty; pass a design object with palette and layers.")
     try:
       design = parseJson(raw)
+      if design.kind == JString:
+        let inner = cleanJsonObjectText(design.getStr())
+        if inner.len > 0:
+          design = parseJson(inner)
     except CatchableError:
       raise newException(ValueError, "design JSON string could not be parsed; pass a valid design object with palette and layers.")
     if design.kind != JObject:
@@ -351,7 +390,10 @@ proc validateIdleAction*(tool, encoded: string, offered: OrderedTable[string, st
     try:
       args = parseJson(encoded)
     except JsonParsingError as e:
-      raise newException(ValueError, "Malformed JSON in build_design arguments (" & e.msg & "); pass a single valid JSON object with name and design { palette, layers }.")
+      try:
+        args = parseJson(cleanJsonObjectText(encoded))
+      except CatchableError:
+        raise newException(ValueError, "Malformed JSON in build_design arguments (" & e.msg & "); pass a single valid JSON object with name and design { palette, layers }.")
     if args.kind != JObject:
       raise newException(ValueError, "A build_design call needs an object with a name and design.")
     args["action"] = %"build_design"

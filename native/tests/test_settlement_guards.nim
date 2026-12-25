@@ -1,7 +1,7 @@
 ## Exercise signed-mine entry, stump replanting and physical coop verification.
 
 import
-  std/[options, strutils, tables],
+  std/[json, options, strutils, tables],
   bot/[blueprints, build_preflight, build_site, coop_shell, forestry, mining, nav, types, underground_escape],
   game_actions,
   observations/block_map
@@ -320,3 +320,27 @@ block unofferedToolMessageSteersIdleCallers:
     "build_design is currently on cooldown and not offered this turn. Call game_action with one of the offered actions instead."
   doAssert unofferedToolMessage("mystery_tool", true, actions) ==
     "This tool was not offered. Call game_action for a skill or build_design for a new blueprint when offered."
+
+block buildDesignRecoversFencedTrailingCommaAndDoubleEncodedJson:
+  let offered = {"build_design": "Build"}.toOrderedTable
+  
+  # (a) Trailing commas in top-level args & nested design
+  let a1 = validateIdleAction("build_design", """{"name":"bench","design":{"palette":{"P":"oak_planks",},"layers":["P",],},}""", offered, 0)
+  doAssert a1.choice == "build_design" and a1.arguments.design.isSome and a1.arguments.design.get().layers.len == 1
+  
+  # (b) Markdown-fenced stringified design
+  let a2 = validateIdleAction("build_design", """{"name":"bench","design":"```json\n{\"palette\":{\"P\":\"oak_planks\"},\"layers\":[\"P\"]}\n```"}""", offered, 0)
+  doAssert a2.choice == "build_design" and a2.arguments.design.isSome
+  
+  # (c) Double-encoded JSON string design + comma inside quoted string preserved
+  let innerStr = """{"palette":{"P":"oak_planks"},"layers":["P"]}"""
+  let dbl = %*{"name": "bench", "design": $(%innerStr)}
+  let a3 = validateIdleAction("build_design", $dbl, offered, 0)
+  doAssert a3.choice == "build_design" and a3.arguments.name == "bench" and a3.arguments.design.isSome
+  
+  # (d) Empty design: "" still raises ValueError
+  try:
+    discard validateIdleAction("build_design", """{"name":"bench","design":""}""", offered, 0)
+    doAssert false, "Expected ValueError for empty design"
+  except ValueError:
+    discard
