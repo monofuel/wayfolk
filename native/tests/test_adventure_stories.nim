@@ -402,7 +402,7 @@ block luaAdventureLoggingAndPreDuskSafety:
     -- 7. recordBuiltLandmark fallback preserves true build origin even when bot walks away before completion,
     --    and design material-shortage cooldown uses bounded 1200/160-tick ergonomics with actionable lastFailure hint!
     tick = 22000
-    me.x, me.y, me.z = 16, 66, -22
+    me.x, me.y, me.z, me.canSleepNow = 16, 66, -22, false
     local startedDesign = dispatchIdleChoice("build_design", {
       name = "lantern_arch", x = 18, y = 66, z = -24,
       design = { palette = { P = "oak_planks" }, layers = { { "PPP" } } }

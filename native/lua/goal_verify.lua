@@ -1187,6 +1187,34 @@ local function normalizeBuildDesign(raw)
       if ch == "." or ch == " " then return "" end
       return pal[ch] or ""
     end
+    local function findNearbyBlueprintLightSpot(ly, rz, cx, isLantern)
+      local offsets = { {0,-1}, {0,1}, {-1,0}, {1,0}, {-1,-1}, {-1,1}, {1,-1}, {1,1}, {0,-2}, {0,2}, {-2,0}, {2,0} }
+      for _, off in ipairs(offsets) do
+        local nr, nc = rz + off[1], cx + off[2]
+        if nr >= 1 and nr <= #grid[ly] and nc >= 1 and nc <= #grid[ly][nr] then
+          if cellItem(ly, nr, nc) == "" then
+            local below = cellItem(ly - 1, nr, nc)
+            if isTorchTopSupport(below) then
+              return nr, nc, "above " .. below
+            end
+            if isLantern then
+              local above = cellItem(ly + 1, nr, nc)
+              if isLanternCeilingSupport(above) then
+                return nr, nc, "under " .. above
+              end
+            else
+              for _, nb in ipairs({ cellItem(ly, nr, nc-1), cellItem(ly, nr, nc+1),
+                  cellItem(ly, nr-1, nc), cellItem(ly, nr+1, nc) }) do
+                if isTorchWallSupport(nb) then
+                  return nr, nc, "next to " .. nb
+                end
+              end
+            end
+          end
+        end
+      end
+      return nil
+    end
     local firstLightErr, extraLights = nil, {}
     for ly = 2, #grid do
       for rz, row in ipairs(grid[ly]) do
@@ -1206,6 +1234,13 @@ local function normalizeBuildDesign(raw)
               local errText = string.format(
                 "rejected: build_design puts %s on layer %d over %s (row %d, col %d) with no adjacent solid wall; place torches on full blocks/fences or against a solid wall (never on slabs, stairs, or air).%s (or replace it with '.' if unneeded).",
                 item, ly, belowLabel, rz, cx, ceilingHint)
+              if LANTERN_ITEMS[below] or TORCH_ITEMS[below] then
+                errText = errText .. " Cannot stack lights on top of " .. belowLabel .. "."
+              end
+              local nr, nc, how = findNearbyBlueprintLightSpot(ly, rz, cx, false)
+              if nr then
+                errText = errText .. string.format(" Supported cell on layer %d nearby: row %d col %d (%s).", ly, nr, nc, how)
+              end
               -- #223: keep the first violation as the main error; list later ones compactly.
               if not firstLightErr then
                 firstLightErr = errText
@@ -1238,8 +1273,15 @@ local function normalizeBuildDesign(raw)
                   "rejected: build_design puts %s on layer %d in midair (row %d, col %d; layer %d=%s, layer %d=%s); put a solid block directly below at layer %d row %d col %d, or a ceiling block directly above at layer %d row %d col %d. (or replace it with '.' if unneeded).",
                   item, ly, rz, cx, ly - 1, belowLbl, ly + 1, aboveLbl, ly - 1, rz, cx, ly + 1, rz, cx)
               end
+              if LANTERN_ITEMS[belowItem] or TORCH_ITEMS[belowItem] then
+                errText = errText .. " Cannot stack lights on top of " .. belowLbl .. "."
+              end
               if sideWall then
                 errText = errText .. " Lanterns cannot attach to side walls — use torch next to " .. sideWall .. " instead."
+              end
+              local nr, nc, how = findNearbyBlueprintLightSpot(ly, rz, cx, true)
+              if nr then
+                errText = errText .. string.format(" Supported cell on layer %d nearby: row %d col %d (%s).", ly, nr, nc, how)
               end
               -- #223: keep the first violation as the main error; list later ones compactly.
               if not firstLightErr then
@@ -2067,6 +2109,20 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       end
     else
       cfg.lastDesignSite = nil
+    end
+    if me.canSleepNow and not me.nonOverworld and type(cfg.home) == "table" and cfg.home.x and cfg.home.z then
+      local checkX, checkZ
+      if useExplicit then
+        checkX, checkZ = math.floor(args.x), math.floor(args.z)
+      else
+        checkX, checkZ = me.x or cfg.home.x, me.z or cfg.home.z
+      end
+      local dx, dz = checkX - cfg.home.x, checkZ - cfg.home.z
+      if dx * dx + dz * dz > 22 * 22 then
+        local hx, hy, hz = math.floor(cfg.home.x), math.floor(cfg.home.y or 64), math.floor(cfg.home.z)
+        cfg.lastFailure = string.format("Wait for dawn before building farther than 22 blocks from home (%d,%d,%d) (stay within X=%d..%d, Z=%d..%d or rest).", hx, hy, hz, hx - 15, hx + 15, hz - 15, hz + 15)
+        saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
+      end
     end
     local ok, reason
     if useExplicit then
