@@ -850,6 +850,53 @@ block goalVerifyNightWalkBoundsAndSupportBackoff:
     assert(memory.get("stuck_escape_until") == tick + 600,
       "watchdog must set a fresh short escape lockout: " .. tostring(memory.get("stuck_escape_until")))
     end
+
+    do
+    -- (ai) #248: below-grade "dark covered floor" lighting defects must not trigger surface
+    -- light_base fallback; an empty surface light_base sweep backs off for an hour; torch
+    -- support hints scan distance-2 cells over wide dirt_path roads.
+    memory.set("base_defects", { byKind = { lighting = { count = 12, summary = "12 dark covered floor cells below grade near 4,67,10" } }, updatedAt = tick })
+    bot = { count = function(n) return n == "torch" and 4 or 0 end }
+    local depsAI = {
+      getIdleCfg = function() return { home = { x = 0, y = 64, z = 0 }, failedUntil = {}, lastRun = { base_upkeep = tick } } end,
+      getWornEquipment = function() return {} end,
+      idleBuildReady = function() return false end,
+      idleBuilt = function() return true end,
+      nearbyThreat = function() return false end,
+      nextLandmark = function() return nil end,
+      getWorldDifficulty = function() return "normal" end,
+      isDuskOrStorm = function() return false end
+    }
+    local nameAI = _WF.goalVerify.pickFallbackIdle({}, depsAI)
+    assert(nameAI ~= "light_base",
+      "below-grade dark covered floor must not trigger surface light_base: " .. tostring(nameAI))
+    memory.set("base_defects", { byKind = { lighting = { count = 12, summary = "dark courtyard tiles near base" } }, updatedAt = tick })
+    local nameAICtrl = _WF.goalVerify.pickFallbackIdle({}, depsAI)
+    assert(nameAICtrl == "light_base",
+      "control: surface lighting defect must still trigger light_base: " .. tostring(nameAICtrl))
+
+    memory.set("idle", { enabled = true, home = { x = 0, y = 64, z = 0 }, lastRun = {}, failedUntil = {} })
+    memory.set("base_intrusion_pending", true)
+    me.nonOverworld = false
+    bot = { task = function() return { active = false, kind = "tkNone" } end,
+      jobs = function() return {} end, queued = function() return {} end,
+      goto_pos = function() end,
+      light_base = function() end, count = function() return 4 end }
+    on_query("q_ai", { timeOfDay = 4000 })
+    on_task_done("tkLightBase", true, "No dark tiles or unattended doors found within 14 blocks.")
+    local cfgAI = getIdleCfg()
+    assert((cfgAI.failedUntil.light_base or 0) >= tick + 3600,
+      "empty surface light_base sweep must back off light_base by 3600 ticks: " .. tostring(cfgAI.failedUntil.light_base))
+
+    local blAI = mkBlocks({ ["-40,63,-327"] = "dirt_path", ["-39,63,-327"] = "dirt_path",
+      ["-41,63,-327"] = "dirt_path", ["-40,63,-326"] = "dirt_path", ["-40,63,-328"] = "dirt_path",
+      ["-40,63,-325"] = "grass_block" })
+    local okAI, errAI = _WF.goalVerify.validateFreePlaceBlock(-40, 64, -327, "torch", -40, 64, -327,
+      blAI, { count = function(n) return n == "torch" and 4 or 0 end }, {})
+    assert(not okAI, "torch over dirt_path road must be rejected")
+    assert(errAI:find("Open supported cell nearby: (-40,64,-325).", 1, true),
+      "torch hint must suggest the grass-backed cell two blocks away: " .. tostring(errAI))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify test failed: " & checkErr

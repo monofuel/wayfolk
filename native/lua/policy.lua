@@ -2475,6 +2475,11 @@ function on_task_done(kind, ok, message)
           cfg.goalOutcome = tostring(message or cfg.lastWork):sub(1, 140)
         end
       end
+      if kind == "tkLightBase" and (message or ""):find("No dark tiles", 1, true) then
+        -- #248: a surface light_base sweep that found nothing must not re-fire every 60s
+        -- while below-grade "dark covered floor" defects keep tidy_base busy.
+        cfg.failedUntil.light_base = math.max(cfg.failedUntil.light_base or 0, tick + 3600)
+      end
       if not ok and not unchanged then cfg.lastFailure = cfg.lastWork end
       saveIdleCfg(cfg)
     end

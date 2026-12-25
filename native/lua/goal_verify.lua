@@ -743,7 +743,8 @@ local function pickFallbackIdle(stock, deps)
       return "repair_obsolete", { x = bk.obsolete.x, y = bk.obsolete.y, z = bk.obsolete.z,
         x2 = bk.obsolete.x2 or bk.obsolete.x, z2 = bk.obsolete.z2 or bk.obsolete.z }
     end
-    if bk.lighting and bot.count("torch") > 0 and ready("light_base", 1200) then
+    if bk.lighting and not tostring(bk.lighting.summary or ""):find("dark covered floor", 1, true)
+        and bot.count("torch") > 0 and ready("light_base", 1200) then
       return "light_base", { count = 14 }
     end
     local needsReaudit = (bk.breach and bk.breach.repaired) or (bk.enclosure and bk.enclosure.repaired)
@@ -1374,13 +1375,24 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       return false, msg
     end
     -- #239: suggest a nearby dry open cell that already supports a light.
+    -- #248: also scan cardinal distance-2 cells so wide dirt_path roads get a hint.
     local function findNearbyLightSupport(isLantern)
-      for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1} }) do
+      local offsets = { {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1},
+        {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2} }
+      for _, d in ipairs(offsets) do
         local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
-        if isDryOpenCell(blocksApi.world_name(nx, ny, nz))
-            and (isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz))
-              or (isLantern and isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz)))) then
-          return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
+        if isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
+          local topOrCeiling = isTorchTopSupport(blocksApi.world_name(nx, ny - 1, nz))
+            or (isLantern and isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz)))
+          -- #248: torches may also go against an adjacent solid wall face.
+          local wallNeighbor = not isLantern and (
+            isTorchWallSupport(blocksApi.world_name(nx + 1, ny, nz))
+              or isTorchWallSupport(blocksApi.world_name(nx - 1, ny, nz))
+              or isTorchWallSupport(blocksApi.world_name(nx, ny, nz + 1))
+              or isTorchWallSupport(blocksApi.world_name(nx, ny, nz - 1)))
+          if topOrCeiling or wallNeighbor then
+            return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
+          end
         end
       end
       return ""
