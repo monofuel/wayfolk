@@ -109,6 +109,66 @@ block blueprintLightHintsAndNightHomeLeash:
       cfgF, me, nil, botApiF, 1000, function() end, function() end)
     assert(calledF, "daytime must call build_ascii")
     assert(okF and reasonF == true, "daytime build must succeed: " .. tostring(reasonF))
+
+    -- (g) break_block on air clarifies nothing-to-break without a protected cooldown; oak_planks still protected.
+    do
+      me.x, me.y, me.z = 0, 64, 0
+      local botApiG = { mine_block = function() return true, "" end }
+      local cfgG = { failedUntil = {}, blockedBuildSites = {} }
+      local blocksAir = { world_name = function() return "air" end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "break_block", { x = 0, y = 64, z = 0 }, cfgG, me, blocksAir, botApiG, 1000, function() end, function() end)
+      assert(cfgG.lastFailure ~= nil and cfgG.lastFailure:find("already air — nothing to break", 1, true),
+        "air break must clarify nothing to break: " .. tostring(cfgG.lastFailure))
+      assert(not cfgG.lastFailure:find("protected block", 1, true),
+        "air break must not mention protected block: " .. tostring(cfgG.lastFailure))
+      assert(cfgG.failedUntil.break_block == nil, "air break must not set cooldown")
+      local cfgG2 = { failedUntil = {}, blockedBuildSites = {} }
+      local blocksPlanks = { world_name = function() return "oak_planks" end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "break_block", { x = 0, y = 64, z = 0 }, cfgG2, me, blocksPlanks, botApiG, 1000, function() end, function() end)
+      assert(cfgG2.lastFailure ~= nil and cfgG2.lastFailure:find("cannot break protected block oak_planks", 1, true),
+        "planks break must say protected: " .. tostring(cfgG2.lastFailure))
+      assert(cfgG2.failedUntil.break_block ~= nil and cfgG2.failedUntil.break_block >= 1400,
+        "planks break must set 400-tick cooldown")
+    end
+
+    -- (h) Explicit place_block at an unreachable recorded site rejects as unreachable, not occupied-cache hint.
+    do
+      me.x, me.y, me.z = -25, 74, -12
+      local cfgH = { failedUntil = {}, blockedBuildSites = {
+        ["-25,74,-12"] = { x = -25, y = 74, z = -12, untilTick = 1600, reason = "unreachable" } } }
+      local blocksH = { world_name = function(x, y, z)
+        if x == -25 and y == 74 and z == -12 then return "torch" end
+        return nil
+      end }
+      local botApiH = { place_block = function() return true, "" end, count = function() return 1 end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "torch", x = -25, y = 74, z = -12 }, cfgH, me, blocksH, botApiH, 1000, function() end, function() end)
+      assert(cfgH.lastFailure ~= nil and cfgH.lastFailure:find("was recently unreachable", 1, true),
+        "unreachable site must say recently unreachable: " .. tostring(cfgH.lastFailure))
+      assert(not cfgH.lastFailure:find("Open adjacent cell", 1, true),
+        "unreachable site must not hint adjacent cell: " .. tostring(cfgH.lastFailure))
+    end
+
+    -- (i) Occupied cached cell hints an open supported nearby cell when reachable.
+    do
+      me.x, me.y, me.z = 8, 76, 17
+      local cfgI = { failedUntil = {}, blockedBuildSites = {}, occupiedPlaceCells = {
+        ["8,76,17"] = { block = "torch", untilTick = 7000 } } }
+      local blocksI = { world_name = function(x, y, z)
+        if x == 9 and y == 76 and z == 17 then return "air" end
+        if x == 9 and y == 75 and z == 17 then return "stone" end
+        return nil
+      end }
+      local botApiI = { place_block = function() return true, "" end, count = function() return 1 end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "oak_planks", x = 8, y = 76, z = 17 }, cfgI, me, blocksI, botApiI, 1000, function() end, function() end)
+      assert(cfgI.lastFailure ~= nil and cfgI.lastFailure:find("was already occupied/placed as torch", 1, true),
+        "occupied cache must reject as occupied: " .. tostring(cfgI.lastFailure))
+      assert(cfgI.lastFailure:find("Open supported cell nearby: (9,76,17).", 1, true),
+        "occupied cache must hint open supported cell: " .. tostring(cfgI.lastFailure))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

@@ -1340,6 +1340,34 @@ end
 
 local carriedPlaceableSummary -- forward decl; defined after the PLACEABLE_DECOR tables below
 
+-- #256: module-level nearby-support scan; skips cells recorded unreachable in cfg.
+local function findNearbyPlaceSupportAt(tx, ty, tz, mode, blocksApi, cfg, tickNow)
+  if not (blocksApi and type(blocksApi.world_name) == "function") then return "" end
+  for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2} }) do
+    local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
+    if isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
+      local belowB = blocksApi.world_name(nx, ny - 1, nz)
+      local ok
+      if mode == "torch" then
+        ok = isTorchTopSupport(belowB)
+          or isTorchWallSupport(blocksApi.world_name(nx + 1, ny, nz))
+          or isTorchWallSupport(blocksApi.world_name(nx - 1, ny, nz))
+          or isTorchWallSupport(blocksApi.world_name(nx, ny, nz + 1))
+          or isTorchWallSupport(blocksApi.world_name(nx, ny, nz - 1))
+      elseif mode == "lantern" then
+        ok = isTorchTopSupport(belowB)
+          or isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz))
+      else
+        ok = belowB ~= nil and not isPlaceReplaceable(belowB)
+      end
+      if ok and not (cfg and blockedUnreachableTarget(cfg, nx, ny, nz, tickNow)) then
+        return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
+      end
+    end
+  end
+  return ""
+end
+
 local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi, botApi, invTbl)
   local item = tostring(rawItem or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
   if item == "" or not item:match("^[a-z0-9_]+$") or FORBIDDEN_PLACE_ITEMS[item] then
@@ -1357,31 +1385,7 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
     return false, string.format("rejected: place_block target (%d,%d,%d) is too far (keep within 24 blocks X/Z and 10 blocks Y).", tx, ty, tz)
       .. coordSignHint(mx, my, mz, tx, ty, tz, 24, 10)
   end
-  local function findNearbyPlaceSupport(mode)
-    for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {1,-1,0}, {-1,-1,0}, {0,-1,1}, {0,-1,-1}, {1,1,0}, {-1,1,0}, {0,1,1}, {0,1,-1}, {2,0,0}, {-2,0,0}, {0,0,2}, {0,0,-2} }) do
-      local nx, ny, nz = tx + d[1], ty + d[2], tz + d[3]
-      if isDryOpenCell(blocksApi.world_name(nx, ny, nz)) then
-        local belowB = blocksApi.world_name(nx, ny - 1, nz)
-        local ok
-        if mode == "torch" then
-          ok = isTorchTopSupport(belowB)
-            or isTorchWallSupport(blocksApi.world_name(nx + 1, ny, nz))
-            or isTorchWallSupport(blocksApi.world_name(nx - 1, ny, nz))
-            or isTorchWallSupport(blocksApi.world_name(nx, ny, nz + 1))
-            or isTorchWallSupport(blocksApi.world_name(nx, ny, nz - 1))
-        elseif mode == "lantern" then
-          ok = isTorchTopSupport(belowB)
-            or isLanternCeilingSupport(blocksApi.world_name(nx, ny + 1, nz))
-        else
-          ok = belowB ~= nil and not isPlaceReplaceable(belowB)
-        end
-        if ok then
-          return " Open supported cell nearby: (" .. nx .. "," .. ny .. "," .. nz .. ")."
-        end
-      end
-    end
-    return ""
-  end
+  local function findNearbyPlaceSupport(mode) return findNearbyPlaceSupportAt(tx, ty, tz, mode, blocksApi, nil, nil) end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
     if existing and isProtectedBlockName(existing) then
@@ -1592,6 +1596,10 @@ local function validateFreeBreakBlock(meX, meY, meZ, x, y, z, blocksApi, nearStr
   end
   if blocksApi and type(blocksApi.world_name) == "function" then
     local existing = blocksApi.world_name(tx, ty, tz)
+    local low = existing and tostring(existing):lower():gsub("^minecraft:", "") or ""
+    if low == "air" or low == "cave_air" or low == "void_air" then
+      return false, string.format("rejected: target (%d,%d,%d) is already %s — nothing to break; pick a solid block coordinate.", tx, ty, tz, low)
+    end
     if existing and (isProtectedBreakName(existing)
         or (nearStructure and (existing == "cobblestone" or existing == "cobbled_deepslate"))) then
       return false, string.format("rejected: cannot break protected block %s at (%d,%d,%d).", existing, tx, ty, tz)
@@ -1949,12 +1957,19 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     end
     if type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
       local ctx_, cty, ctz = math.floor(args.x), math.floor(args.y), math.floor(args.z)
+      local preBlk = blockedUnreachableTarget(cfg, ctx_, cty, ctz, tickNow)
+      if preBlk then
+        cfg.lastFailure = preBlk; saveIdleCfg(cfg); logFn("idle: " .. preBlk); return true, false
+      end
       local obsPre = blocksApi and type(blocksApi.world_name) == "function" and blocksApi.world_name(ctx_, cty, ctz) or nil
       if obsPre == nil and type(cfg.occupiedPlaceCells) == "table" then
         local occEntry = cfg.occupiedPlaceCells[string.format("%d,%d,%d", ctx_, cty, ctz)]
         if type(occEntry) == "table" and tickNow < (occEntry.untilTick or 0) then
+          local itemLow = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+          local hintMode = LANTERN_ITEMS[itemLow] and "lantern" or (TORCH_ITEMS[itemLow] and "torch" or "solid")
           cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
             ctx_, cty, ctz, tostring(occEntry.block or "solid"))
+            .. findNearbyPlaceSupportAt(ctx_, cty, ctz, hintMode, blocksApi, cfg, tickNow)
           saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
         end
       end
@@ -1980,8 +1995,11 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
     if obs ~= nil then
       cfg.occupiedPlaceCells[occKey] = nil
     elseif cfg.occupiedPlaceCells[occKey] then
+      local itemLow2 = tostring(args.name or ""):match("^%s*(.-)%s*$"):lower():gsub("^minecraft:", "")
+      local hintMode2 = LANTERN_ITEMS[itemLow2] and "lantern" or (TORCH_ITEMS[itemLow2] and "torch" or "solid")
       cfg.lastFailure = string.format("rejected: target (%d,%d,%d) was already occupied/placed as %s; pick a different open cell (check Y coordinate).",
         px, py, pz, tostring(cfg.occupiedPlaceCells[occKey].block or "solid"))
+        .. findNearbyPlaceSupportAt(px, py, pz, hintMode2, blocksApi, cfg, tickNow)
       saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
     end
     local pOk, pErr = botApi.place_block(px, py, pz, itemOrErr)
