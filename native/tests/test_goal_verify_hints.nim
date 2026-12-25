@@ -356,6 +356,49 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(errP ~= nil and errP:find("Cannot hang a lantern from another lantern.", 1, true),
         "lantern under lantern must warn about hanging from another lantern: " .. tostring(errP))
     end
+
+    -- (q) #270: out-of-range place_block hints carry a concrete clamped walk_to waypoint,
+    -- and mid-air place_block with no ground below suggests a nearby supported cell.
+    do
+      local cfgQ = { failedUntil = {}, blockedBuildSites = {} }
+      local meQ = { x = -12, y = 71, z = 11 }
+      local botQ = { place_block = function() return true, "" end, count = function() return 4 end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "cobblestone", x = -37, y = 72, z = -3 },
+        cfgQ, meQ, nil, botQ, 1000, function() end, function() end)
+      assert(tostring(cfgQ.lastFailure):find("Walk closer first: walk_to (-37,72,-3).", 1, true),
+        "out-of-range place_block must give clamped walk_to: " .. tostring(cfgQ.lastFailure))
+
+      local cfgQ2 = { failedUntil = {}, blockedBuildSites = {} }
+      local meQ2 = { x = 0, y = 64, z = 0 }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "cobblestone", x = 100, y = 90, z = -100 },
+        cfgQ2, meQ2, nil, botQ, 1000, function() end, function() end)
+      assert(tostring(cfgQ2.lastFailure):find("Walk closer first: walk_to (48,76,-48).", 1, true),
+        "far out-of-range place_block must clamp walk_to: " .. tostring(cfgQ2.lastFailure))
+
+      local cfgQ3 = { failedUntil = {}, blockedBuildSites = {} }
+      local meQ3 = { x = 20, y = 64, z = 0 }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "cobblestone", x = -30, y = 64, z = 0 },
+        cfgQ3, meQ3, nil, botQ, 1000, function() end, function() end)
+      assert(not tostring(cfgQ3.lastFailure):find("Walk closer first", 1, true),
+        "sign-flipped place_block must not hint walk_to: " .. tostring(cfgQ3.lastFailure))
+      assert(tostring(cfgQ3.lastFailure):find("Check +/- sign on X/Z", 1, true),
+        "sign-flipped place_block must hint sign flip: " .. tostring(cfgQ3.lastFailure))
+
+      local cfgQ4 = { failedUntil = {}, blockedBuildSites = {} }
+      local meQ4 = { x = 0, y = 64, z = 0 }
+      local blocksQ = { world_name = function(x, y, z)
+        if x == 1 and y == 69 and z == 0 then return "grass_block" end
+        return "air"
+      end }
+      _WF.goalVerify.dispatchIdleDesignOrFree(
+        "place_block", { name = "cobblestone", x = 0, y = 70, z = 0 },
+        cfgQ4, meQ4, blocksQ, botQ, 1000, function() end, function() end)
+      assert(tostring(cfgQ4.lastFailure):find("Open supported cell nearby:", 1, true),
+        "mid-air place_block must suggest nearby supported cell: " .. tostring(cfgQ4.lastFailure))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

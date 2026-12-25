@@ -895,6 +895,11 @@ local function coordSignHint(mx, my, mz, tx, ty, tz, maxReach, maxDy)
       hint = hint .. string.format(" Allowed X=%d..%d, Z=%d..%d, or walk_to closer first.",
         mx - maxReach, mx + maxReach, mz - maxReach, mz + maxReach)
     end
+    -- #270: give a concrete clamped walk_to waypoint instead of only the allowed box.
+    local wx = math.max(mx - 48, math.min(mx + 48, tx))
+    local wy = math.max(my - 12, math.min(my + 12, ty))
+    local wz = math.max(mz - 48, math.min(mz + 48, tz))
+    hint = hint .. string.format(" Walk closer first: walk_to (%d,%d,%d).", wx, wy, wz)
   end
   return hint
 end
@@ -1478,6 +1483,8 @@ local function validateFreePlaceBlock(meX, meY, meZ, rawItem, x, y, z, blocksApi
       -- #220: no solid ground within 8 blocks below; anchor the hint to the bot's own Y.
       if not foundGround then
         msg = msg .. string.format(" You are at (%d,%d,%d); pick a cell resting on solid ground near Y=%d.", mx, my, mz, my)
+        -- #270: also suggest a nearby supported cell when one exists.
+        msg = msg .. findNearbyPlaceSupport(LANTERN_ITEMS[item] and "lantern" or (TORCH_ITEMS[item] and "torch" or "solid"))
       end
       return false, msg
     end
