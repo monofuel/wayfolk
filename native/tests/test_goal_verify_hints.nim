@@ -217,6 +217,33 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(cfgK.failedUntil.drop_item ~= nil and cfgK.failedUntil.drop_item >= 3300,
         "third streak drop must set cooldown: " .. tostring(cfgK.failedUntil.drop_item))
     end
+    -- (l) #263: multi-light blueprints report up to 8 extra unsupported lights with per-light nearby hints.
+    do
+      local _, errL = _WF.goalVerify.normalizeBuildDesign({
+        palette = { P = "spruce_planks", F = "spruce_fence", L = "lantern", T = "torch" },
+        layers = {
+          "PPPPPPP/PPPPPPP/PPPPPPP",
+          "F.....F/F.....F/F.....F",
+          ".L...L./.L...L./.T...T."
+        }
+      }, nil, nil, nil, nil)
+      assert(errL ~= nil, "multi-light midair blueprint must reject")
+      assert(errL:find("Supported cell on layer 3 nearby: row 1 col 1 (above spruce_fence).", 1, true),
+        "first light must keep full nearby hint: " .. tostring(errL))
+      assert(errL:find("lantern at layer 3 row 1 col 6 (try row 1 col 7)", 1, true),
+        "2nd light must include nearby hint: " .. tostring(errL))
+      assert(errL:find("lantern at layer 3 row 2 col 2 (try row 2 col 1)", 1, true),
+        "3rd light must include nearby hint: " .. tostring(errL))
+      assert(errL:find("torch at layer 3 row 3 col 6 (try row 3 col 7)", 1, true),
+        "6th light must not be truncated at 4 extras and must include nearby hint: " .. tostring(errL))
+
+      local _, errPlain = _WF.goalVerify.normalizeBuildDesign({
+        palette = { P = "spruce_planks", L = "lantern" },
+        layers = { "PPP/PPP", ".../...", ".L./L.." }
+      }, nil, nil, nil, nil)
+      assert(errPlain ~= nil and errPlain:find("Also unsupported in this blueprint: lantern at layer 3 row 2 col 1.", 1, true),
+        "extra light with no nearby support must keep plain formatting: " .. tostring(errPlain))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

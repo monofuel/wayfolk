@@ -1244,8 +1244,9 @@ local function normalizeBuildDesign(raw)
               -- #223: keep the first violation as the main error; list later ones compactly.
               if not firstLightErr then
                 firstLightErr = errText
-              elseif #extraLights < 4 then
-                extraLights[#extraLights + 1] = string.format("%s at layer %d row %d col %d", item, ly, rz, cx)
+              elseif #extraLights < 8 then
+                local hint = nr and string.format(" (try row %d col %d)", nr, nc) or ""
+                extraLights[#extraLights + 1] = string.format("%s at layer %d row %d col %d%s", item, ly, rz, cx, hint)
               end
             end
           elseif LANTERN_ITEMS[item] then
@@ -1286,8 +1287,9 @@ local function normalizeBuildDesign(raw)
               -- #223: keep the first violation as the main error; list later ones compactly.
               if not firstLightErr then
                 firstLightErr = errText
-              elseif #extraLights < 4 then
-                extraLights[#extraLights + 1] = string.format("%s at layer %d row %d col %d", item, ly, rz, cx)
+              elseif #extraLights < 8 then
+                local hint = nr and string.format(" (try row %d col %d)", nr, nc) or ""
+                extraLights[#extraLights + 1] = string.format("%s at layer %d row %d col %d%s", item, ly, rz, cx, hint)
               end
             end
           end
