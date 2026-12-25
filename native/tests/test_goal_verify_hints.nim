@@ -803,6 +803,59 @@ block blueprintLightHintsAndNightHomeLeash:
       assert(s2:find("sticks=12(hand=4)", 1, true),
         "8 shared + 4 carried sticks must total 12: " .. s2)
     end
+
+    -- (ab) #292: repeated far place_sign and design-supply cooldown retries back off
+    -- place_sign / build_design, and night walk hint strips ", or walk_to closer first.".
+    do
+      local meAB = { x = -24, y = 72, z = 13, canSleepNow = true, nonOverworld = false }
+      local blocksAB = { world_name = function() return "air" end }
+      local botAB = {
+        count = function() return 0 end,
+        place_sign = function() return true end,
+        build_ascii = function() return true end
+      }
+      local cfgAB = { home = { x = 0, y = 71, z = 10 }, failedUntil = {} }
+      local ok1 = _WF.goalVerify.dispatchIdlePlaceSign(
+        meAB, { x = -52, y = 75, z = -15, name = "Harbor|Pier" }, blocksAB, botAB, cfgAB, 1000,
+        function() end, function() end, true)
+      assert(ok1 == false, "1st far place_sign must be rejected")
+      assert(tostring(cfgAB.lastFailure):find("Wait for dawn", 1, true),
+        "night far place_sign must show Wait for dawn: " .. tostring(cfgAB.lastFailure))
+      assert(not tostring(cfgAB.lastFailure):find("or walk_to closer first", 1, true),
+        "night far place_sign must strip 'or walk_to closer first': " .. tostring(cfgAB.lastFailure))
+      assert((cfgAB.failedUntil.place_sign or 0) == 0,
+        "1st far place_sign must not back off place_sign yet")
+      local ok2 = _WF.goalVerify.dispatchIdlePlaceSign(
+        meAB, { x = -52, y = 75, z = -15, name = "Harbor|Pier" }, blocksAB, botAB, cfgAB, 1100,
+        function() end, function() end, true)
+      assert(ok2 == false, "2nd far place_sign must be rejected")
+      assert((cfgAB.failedUntil.place_sign or 0) == 1700,
+        "2nd far place_sign must back off place_sign by 600 ticks, got: " .. tostring(cfgAB.failedUntil.place_sign))
+
+      local cfgSup = {
+        home = { x = 0, y = 71, z = 10 },
+        failedUntil = { ["design:stone_brick_pyramid_lookout"] = 3000 },
+        blockedBuildSites = {}
+      }
+      local validDesign = {
+        palette = { C = "cobblestone" },
+        layers = { { "C" } }
+      }
+      local h1, r1 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "stone_brick_pyramid_lookout", design = validDesign },
+        cfgSup, meAB, blocksAB, botAB, 2000, function() end, function() end, false)
+      assert(h1 == true and r1 == false, "1st supply-cooldown hit must reject")
+      assert((cfgSup.failedUntil.build_design or 0) == 0,
+        "1st supply-cooldown hit must not back off build_design yet")
+      local h2, r2 = _WF.goalVerify.dispatchIdleDesignOrFree(
+        "build_design", { name = "stone_brick_pyramid_lookout", design = validDesign },
+        cfgSup, meAB, blocksAB, botAB, 2100, function() end, function() end, false)
+      assert(h2 == true and r2 == false, "2nd supply-cooldown hit must reject")
+      assert((cfgSup.failedUntil.build_design or 0) == 2500,
+        "2nd supply-cooldown hit must back off build_design by 400 ticks, got: " .. tostring(cfgSup.failedUntil.build_design))
+      assert(tostring(cfgSup.lastFailure):find("Switching off build_design briefly", 1, true),
+        "2nd supply-cooldown hit must advise switching off build_design: " .. tostring(cfgSup.lastFailure))
+    end
   """
   let checkErr = L.loadPolicyBundle(luaDir, checks)
   doAssert checkErr == "", "Lua goal verify hints test failed: " & checkErr

@@ -1902,7 +1902,10 @@ local function replaceFarWalkHintAtNight(msg, me, tx, ty, tz, cfg, tickNow, dusk
   if not idx or type(tx) ~= "number" or type(tz) ~= "number" then return msg end
   local dawn = nightWalkGuard(me and me.x, me and me.z, tx, tonumber(ty) or (me and me.y) or 64, tz, { home = cfg and cfg.home }, tickNow, true)
   if not dawn then return msg end
-  return msg:sub(1, idx - 1) .. " " .. dawn
+  -- #292: strip the trailing ", or walk_to closer first." so the dawn guard does not
+  -- inherit a stale walk-to suggestion before "Wait for dawn...".
+  local prefix = msg:sub(1, idx - 1):gsub(", or walk_to closer first%.$", ".")
+  return prefix .. " " .. dawn
 end
 
 -- #211: place_sign idle dispatch that also refuses recently unreachable targets.
@@ -1926,6 +1929,21 @@ local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, 
         block = tostring(a):match("is occupied by ([%w_]+)") or "block"
       }
     end
+    -- #292: repeated far-range place_sign rejections back off place_sign itself.
+    if a and tostring(a):find("is more than 16 blocks away", 1, true) then
+      local ff = cfg.farSignFails
+      if ff and (tickNow or 0) - (ff.lastTick or 0) <= 2400 then
+        ff.count = (ff.count or 0) + 1
+      else
+        ff = { count = 1, lastTick = tickNow or 0 }
+        cfg.farSignFails = ff
+      end
+      ff.lastTick = tickNow or 0
+      if ff.count >= 2 then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.place_sign = math.max(cfg.failedUntil.place_sign or 0, (tickNow or 0) + 600)
+      end
+    end
     cfg.lastFailure = a
     saveIdleCfg(cfg)
     logFn("idle: " .. tostring(a))
@@ -1940,6 +1958,7 @@ local function dispatchIdlePlaceSign(me, args, blocksApi, botApi, cfg, tickNow, 
     logFn("idle: " .. blk)
     return false
   end
+  cfg.farSignFails = nil -- #292: clear far-sign backoff once a placement passes.
   botApi.place_sign(a, b, c, d, e, f, g)
   return true
 end
@@ -2208,9 +2227,24 @@ local function dispatchIdleDesignOrFree(choice, args, cfg, me, blocksApi, botApi
       saveIdleCfg(cfg); logFn("idle: " .. cfg.lastFailure); return true, false
     end
     if tickNow < (cfg.failedUntil["design:" .. design] or 0) then
+      -- #292: repeated supply-cooldown hits back off build_design itself.
+      local df = cfg.designSupplyFails
+      if df and (tickNow or 0) - (df.lastTick or 0) <= 2400 then
+        df.count = (df.count or 0) + 1
+      else
+        df = { count = 1, lastTick = tickNow or 0 }
+        cfg.designSupplyFails = df
+      end
+      df.lastTick = tickNow or 0
       cfg.lastFailure = string.format("Design ascii:%s recently lacked materials; try a smaller decorative build or alternate blocks currently in stock.", design)
+      if df.count >= 2 then
+        cfg.failedUntil = cfg.failedUntil or {}
+        cfg.failedUntil.build_design = math.max(cfg.failedUntil.build_design or 0, (tickNow or 0) + 400)
+        cfg.lastFailure = cfg.lastFailure .. " Switching off build_design briefly — craft/gather supplies or pick another task first."
+      end
       saveIdleCfg(cfg); logFn("idle: waiting for supplies for ascii:" .. design); return true, false
     end
+    cfg.designSupplyFails = nil -- #292: reset the supply-fail streak once the cooldown passes.
     pruneBlockedBuildSites(cfg)
     local useExplicit = (args.x and args.y and args.z) ~= nil
     if useExplicit then
